@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -234,9 +235,7 @@ const getSemanticLabelCaseCache = (
       texts.push(normalized);
       if (!seenTexts.has(normalized)) {
         seenTexts.add(normalized);
-        const bucket = byExact.get(normalized);
-        if (bucket === undefined) byExact.set(normalized, [entry.match]);
-        else bucket.push(entry.match);
+        appendToMapList(byExact, normalized, entry.match);
       }
     }
     normalizedEntries.push({ match: entry.match, texts });
@@ -246,6 +245,22 @@ const getSemanticLabelCaseCache = (
   else index.insensitive = built;
   return built;
 };
+
+const semanticDiscoveryPage = (
+  graph: JavaScriptSemanticGraph,
+  offset: number,
+  limit: number,
+  total: number,
+  matches: SemanticDiscoveryMatch[],
+) => ({
+  source_graph_id: graph.graph_id,
+  source_coverage: graph.coverage.status,
+  total,
+  offset,
+  limit,
+  next_offset: offset + matches.length < total ? offset + matches.length : null,
+  matches,
+});
 
 /** Semantic discovery is independent of the application graph traversal. */
 const discoverSemanticLabels = (
@@ -264,16 +279,7 @@ const discoverSemanticLabels = (
     if (mode === "exact") {
       const all = cache.byExact.get(query) ?? [];
       const matches = all.slice(offset, offset + limit);
-      return {
-        source_graph_id: graph.graph_id,
-        source_coverage: graph.coverage.status,
-        total: all.length,
-        offset,
-        limit,
-        next_offset:
-          offset + matches.length < all.length ? offset + matches.length : null,
-        matches,
-      };
+      return semanticDiscoveryPage(graph, offset, limit, all.length, matches);
     }
     const matches: SemanticDiscoveryMatch[] = [];
     let total = 0;
@@ -282,16 +288,7 @@ const discoverSemanticLabels = (
       if (total >= offset && matches.length < limit) matches.push(entry.match);
       total += 1;
     }
-    return {
-      source_graph_id: graph.graph_id,
-      source_coverage: graph.coverage.status,
-      total,
-      offset,
-      limit,
-      next_offset:
-        offset + matches.length < total ? offset + matches.length : null,
-      matches,
-    };
+    return semanticDiscoveryPage(graph, offset, limit, total, matches);
   }
   const matches: SemanticDiscoveryMatch[] = [];
   let total = 0;
@@ -306,16 +303,7 @@ const discoverSemanticLabels = (
       });
     total += 1;
   }
-  return {
-    source_graph_id: graph.graph_id,
-    source_coverage: graph.coverage.status,
-    total,
-    offset,
-    limit,
-    next_offset:
-      offset + matches.length < total ? offset + matches.length : null,
-    matches,
-  };
+  return semanticDiscoveryPage(graph, offset, limit, total, matches);
 };
 
 const nodeMatchesSemanticLabel = (

@@ -21,7 +21,7 @@ export const registerModelCommands = (
     INSPECT_MODEL_ARTIFACT_CONTRACT,
     {
       description:
-        "Inspect GGUF or safetensors headers without loading model weights",
+        "Inspect GGUF, safetensors, PyTorch checkpoint or pickle declarations without loading weights or unpickling",
       positionals: ["path"],
       callerPaths: ["path"],
       evidenceDelivery: true,

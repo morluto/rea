@@ -229,6 +229,10 @@ const packageFileSchema = z.strictObject({
   /** Each Depends entry as the file declares it, alternatives and version constraints included. */
   depends: z.array(z.string()),
   pre_depends: z.array(z.string()),
+  /** The installed packages that provided each dependency the host had no package of, by the dependency's name; absent when dpkg-query did not say, and from captures written before it was recorded. */
+  dependency_providers: z.record(z.string(), z.array(z.string())).optional(),
+  /** Why the providers of the dependencies are unknown. */
+  dependency_providers_reason: z.string().optional(),
 });
 export type DesktopPackageFile = z.infer<typeof packageFileSchema>;
 

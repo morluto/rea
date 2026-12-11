@@ -3,11 +3,12 @@ import { expect, it } from "vitest";
 import {
   createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
-  createJavaScriptApplicationNode,
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import {
+  graphComparisonInput,
   artifactEvidence,
+  canonicalModuleNode,
   completeCoverage,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
@@ -27,21 +28,8 @@ const buildGraph = (
   edges: readonly EdgeSpec[],
 ): JavaScriptApplicationGraph => {
   const nodes = NAMES.map((name) =>
-    createJavaScriptApplicationNode({
-      kind: "javascript-module",
-      identity: {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: artifactSha,
-        path: `${name}.js`,
-      },
-      observations: [
-        {
-          label: `${name}.js`,
-          properties: { source_sha256: sourceDigest(name) },
-          evidence: artifactEvidence(artifactSha, `${name}.js`),
-        },
-      ],
+    canonicalModuleNode(artifactSha, `${name}.js`, {
+      source_sha256: sourceDigest(name),
     }),
   );
   const idOf = (name: ModuleName): string => {
@@ -75,20 +63,9 @@ const compare = (
   left: JavaScriptApplicationGraph,
   right: JavaScriptApplicationGraph,
 ) => {
-  return compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: `ev_${"1".repeat(64)}`,
-      rootArtifactSha256: LEFT_SHA,
-      graph: left,
-    },
-    right: {
-      evidenceId: `ev_${"2".repeat(64)}`,
-      rootArtifactSha256: RIGHT_SHA,
-      graph: right,
-    },
-    leftNativeEvidence: [],
-    rightNativeEvidence: [],
-  });
+  return compareJavaScriptApplicationVersions(
+    graphComparisonInput(left, right),
+  );
 };
 
 const BASE_EDGES: readonly EdgeSpec[] = [

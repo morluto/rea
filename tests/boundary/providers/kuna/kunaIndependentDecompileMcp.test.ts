@@ -11,6 +11,7 @@ import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { callAdvertisedMcpTool } from "../../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import {
   fakeKunaCalls,
@@ -297,10 +298,10 @@ it("retains the independent run slot until an unproven stop is resolved", async 
       analysis: "independent_fresh",
     });
     expect(first.isError).toBe(true);
-    const failure = JSON.parse((first.content[0] as { text: string }).text) as {
-      error: { code: string };
-    };
+    const failure = parseMcpToolError(first);
     expect(failure.error.code).toBe("cleanup_incomplete");
+    const held = failure.error.details?.resources;
+    expect(held).toHaveLength(4);
     const acquire = KunaRunSlots.prototype.acquire;
     const slotAdmission = phaseArrival();
     let slotSettled = false;
@@ -330,7 +331,20 @@ it("retains the independent run slot until an unproven stop is resolved", async 
     await queued;
     restoreAcquire();
     restoreAcquire = undefined;
-    expect((await call("close_binary", {})).isError).toBe(true);
+    // Close refuses because of the held decompile, and names what it retains.
+    expect(
+      parseMcpToolError(await call("close_binary", {})).error,
+    ).toMatchObject({
+      code: "cleanup_incomplete",
+      recovery: { kind: "retry_cleanup", operation: "close_binary" },
+      details: {
+        provider_id: "kuna",
+        operation: "close_binary",
+        cleanup: "incomplete",
+        resources: held,
+        diagnostics: { reason: "decompile stop unproven" },
+      },
+    });
     unproven.release();
     expect((await call("close_binary", {})).isError).not.toBe(true);
     expect(

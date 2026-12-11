@@ -15,17 +15,18 @@ import { readElfImage } from "../../domain/native/elfImage.js";
 import {
   parseElfDebugLinkFromHandle,
   verifyElfDebugCandidate,
+  verifyElfDebugCandidateCooperative,
 } from "./ElfDebugLink.js";
 import {
   debugaltlinkSection,
   debuglinkSection,
   elfDebugCandidateFixture,
-  elfDebugLinkByteSource,
   elfDebugLinkFixture,
   FIXTURE_BUILD_ID_HEX,
   FIXTURE_DEBUG_NAME,
   XZ_DEBUGDATA_STUB,
 } from "./ElfDebugLink.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 
 const artifactPath = "/artifacts/prog";
 const digest = "ab".repeat(32);
@@ -36,11 +37,11 @@ const inputFor = (extra: { readonly max_entries?: number } = {}) =>
 const parse = async (
   bytes: Buffer,
   extra: { readonly max_entries?: number } = {},
-  readRange?: Parameters<typeof elfDebugLinkByteSource>[1],
+  readRange?: Parameters<typeof elfFixtureByteSource>[2],
 ) =>
   elfDebugLinkSchema.parse(
     await parseElfDebugLinkFromHandle(
-      elfDebugLinkByteSource(bytes, readRange),
+      elfFixtureByteSource(bytes, 4096, readRange),
       { path: artifactPath, sha256: digest, bytes: bytes.length },
       inputFor(extra),
     ),
@@ -384,19 +385,21 @@ const verify = async (
   candidatePath: string,
 ) => {
   const report = await parse(image);
-  return elfDebugLinkSchema.parse(
-    verifyElfDebugCandidate(
-      report,
-      {
-        path: candidatePath,
-        sha256: digest,
-        bytes: candidate.length,
-        crc32: crc32(candidate),
-        prefix: candidate,
-      },
-      inputFor(),
-    ),
+  const file = {
+    path: candidatePath,
+    sha256: digest,
+    bytes: candidate.length,
+    crc32: crc32(candidate),
+    prefix: candidate,
+  };
+  const input = inputFor();
+  const verified = await verifyElfDebugCandidateCooperative(
+    report,
+    file,
+    input,
   );
+  expect(verified).toEqual(verifyElfDebugCandidate(report, file, input));
+  return elfDebugLinkSchema.parse(verified);
 };
 
 it("counts legacy .zdebug_info as present candidate debug info", async () => {

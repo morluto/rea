@@ -18,6 +18,13 @@ const ADA = contact(1, "Ada Finch");
 const MINA = contact(2, "Mina Okafor");
 const RUI = contact(3, "Rui Castellanos");
 
+const initialContactReads = (): readonly TimedCaptureRow[] => [
+  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
+  ["GET", "/api/contacts/1", ADA],
+  ["GET", "/api/contacts/2", MINA],
+  ["GET", "/api/contacts/3", RUI],
+];
+
 /** An initial trash-style list includes an entity already marked deleted. */
 export const INITIAL_TRASH_ROWS: readonly TimedCaptureRow[] = [
   [
@@ -32,10 +39,7 @@ export const INITIAL_TRASH_ROWS: readonly TimedCaptureRow[] = [
 
 /** A contact deleted, then read by id as EspoCRM answers for soft-deleted records: still found, marked `deleted`. */
 export const SOFT_DELETED_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", true],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", true],
@@ -44,10 +48,7 @@ export const SOFT_DELETED_ROWS: readonly TimedCaptureRow[] = [
 
 /** Contacts deleted by calls that answer with the record already marked deleted, read back so too. */
 export const SOFT_DELETED_ANSWER_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", { ...MINA, deleted: true }],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", { ...RUI, deleted: true }],
@@ -56,10 +57,7 @@ export const SOFT_DELETED_ANSWER_ROWS: readonly TimedCaptureRow[] = [
 
 /** Contacts deleted by calls that answer with the record as it was, then read back marked deleted. */
 export const STALE_DELETE_ANSWER_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", MINA],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", RUI],
@@ -68,10 +66,7 @@ export const STALE_DELETE_ANSWER_ROWS: readonly TimedCaptureRow[] = [
 
 /** Contacts removed by one bulk call that answers them as they were, then read back marked deleted. */
 export const STALE_BULK_DELETE_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts", [MINA, RUI], 200, [{ id: 2 }, { id: 3 }]],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["GET", "/api/contacts/3", { ...RUI, deleted: true }],
@@ -97,10 +92,7 @@ export const OMITTED_FLAG_ROWS: readonly TimedCaptureRow[] = (() => {
 
 /** The same deletes read back only with a query, as a client that adds a cache-busting parameter does. */
 export const SOFT_DELETED_QUERY_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", true],
   ["GET", "/api/contacts/2?_=1761520000", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", true],

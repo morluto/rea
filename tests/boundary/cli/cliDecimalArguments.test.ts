@@ -1,5 +1,6 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
@@ -8,9 +9,6 @@ import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import { commandInputJsonSchema } from "../../../src/cli/commandManifests.js";
 
 const NON_DECIMAL = ["0x10", "1e3"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const numericBranches = (schema: unknown): boolean => {
   if (!isRecord(schema)) return false;

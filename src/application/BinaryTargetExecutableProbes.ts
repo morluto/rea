@@ -1,3 +1,4 @@
+import { hasElfMagic } from "../domain/binaryContainer.js";
 import type { FileHandle } from "node:fs/promises";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
@@ -51,6 +52,7 @@ import { readPeCoffHeader } from "../domain/peCoffHeader.js";
 import { peOptionalHeaderReadBytes } from "../domain/peOptionalHeader.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readRiscvElfDeclarations } from "../domain/riscvIsaDeclaration.js";
+import { readXtensaElfDeclarations } from "../domain/xtensaElfDeclarations.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
@@ -153,7 +155,7 @@ export const readExecutableMetadata = async (
     }
     return parseMzExecutableMetadata(bytes, evidence);
   }
-  if (bytes.length >= 4 && bytes.toString("hex", 0, 4) === "7f454c46")
+  if (hasElfMagic(bytes))
     return readElfMetadata(handle, bytes, {
       fileSize,
       hostArchitecture,
@@ -248,6 +250,19 @@ const readElfMetadata = async (
     signal,
   );
   if (!ranges.ok) return ranges;
+  if (parsed.value.architecture === "xtensa")
+    return ok({
+      ...parsed.value,
+      xtensa: {
+        ...parsed.value.xtensa,
+        ...(await readElfDeclarations(
+          handle,
+          bytes,
+          readXtensaElfDeclarations(bytes, fileSize),
+          signal,
+        )),
+      },
+    });
   if (parsed.value.architecture === "riscv")
     return ok({
       ...parsed.value,

@@ -1,5 +1,8 @@
 import { crc32 } from "node:zlib";
 
+import type { espFlashImageMetadataSchema } from "../formatMetadata/firmwareMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
+
 import { hex, u32 } from "./espImageStructures.js";
 import type { EspBootPartitions } from "./espPartitionTable.js";
 
@@ -16,13 +19,14 @@ export const ESP_OTA_DATA_MIN_BYTES = 2 * ESP_OTA_DATA_SECTOR_BYTES;
 export const ESP_OTA_SELECT_ENTRY_BYTES = 32;
 const UNSET = 0xffff_ffff;
 
-export type EspOtaStateName =
-  | "new"
-  | "pending-verify"
-  | "valid"
-  | "invalid"
-  | "aborted"
-  | "undefined";
+type EspFlashReport = ReadonlySchemaOutput<typeof espFlashImageMetadataSchema>;
+/** One OTA record, observed as written. */
+export type EspOtaRecord = NonNullable<
+  EspFlashReport["otadata"]
+>["records"][number];
+export type EspOtaStateName = NonNullable<EspOtaRecord["state_name"]>;
+export type EspBootSelection = EspFlashReport["boot_selection"];
+export type EspBootSelectionBasis = EspBootSelection["basis"];
 
 const STATE_NAMES: Readonly<Record<number, EspOtaStateName>> = {
   0x0: "new",
@@ -32,20 +36,6 @@ const STATE_NAMES: Readonly<Record<number, EspOtaStateName>> = {
   0x4: "aborted",
   [UNSET]: "undefined",
 };
-
-/** One `esp_ota_select_entry_t`, observed as written. */
-export interface EspOtaRecord {
-  readonly index: 0 | 1;
-  readonly ota_seq: number;
-  readonly seq_label: string;
-  readonly ota_state: number;
-  readonly state_name: EspOtaStateName | null;
-  readonly crc: number;
-  /** CRC-32 of `ota_seq`, seeded with `0xFFFFFFFF`, as the bootloader computes it. */
-  readonly crc_matches: boolean;
-  /** `bootloader_common_ota_select_valid`: set sequence, usable state, matching CRC. */
-  readonly valid: boolean;
-}
 
 export const decodeEspOtaRecord = (
   bytes: Uint8Array,
@@ -76,34 +66,6 @@ const BOOT_ASSUMPTIONS = [
   "The selected app is not checked for a loadable image; the bootloader falls back to other partitions when it fails to load or is not declared.",
   "Factory-reset and test-app GPIO holds and a wake from deep sleep, which can override the selection, are not applied.",
 ] as const;
-
-/**
- * The branch of `bootloader_utility_get_selected_boot_partition` that
- * selects the app: `no-otadata` for a table without an otadata partition,
- * `none` for its INVALID_INDEX, after which the bootloader resets, and
- * `unknown` when the dump lacks a record the bootloader reads.
- */
-export type EspBootSelectionBasis =
-  | "otadata"
-  | "factory-fallback"
-  | "ota_0-fallback"
-  | "no-otadata"
-  | "none"
-  | "unknown";
-
-export interface EspBootSelection {
-  readonly basis: EspBootSelectionBasis;
-  /** The record the bootloader reads as active: the higher valid `ota_seq`. */
-  readonly active_record: 0 | 1 | null;
-  /** `(ota_seq - 1) % ota_app_count`, the bootloader's slot arithmetic. */
-  readonly slot: number | null;
-  /** The table index of the selected app; null when none is declared. */
-  readonly partition_index: number | null;
-  /** What the derivation leaves out; empty when nothing is selected. */
-  readonly assumptions: readonly string[];
-  /** Rollback, anti-rollback and load fallback decide it at boot. */
-  readonly running_partition: "unknown";
-}
 
 /** `bootloader_common_ota_select_invalid`, which does not check the CRC. */
 const unusable = ({ ota_seq, ota_state }: EspOtaRecord): boolean =>

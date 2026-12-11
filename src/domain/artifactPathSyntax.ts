@@ -1,3 +1,4 @@
+import { hexDigitValue } from "../kernel/hexDigitValue.js";
 import { strictUtf8Decoder } from "./strictUtf8.js";
 /**
  * Pure string predicates for artifact path syntax. The local artifact
@@ -51,12 +52,6 @@ export const htmlUrlText = (value: string): string => {
 };
 
 const UTF8 = strictUtf8Decoder("preserve");
-const hexNibble = (byte: number): number => {
-  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
-  const lower = byte | 0x20;
-  return lower >= 0x61 && lower <= 0x66 ? lower - 0x61 + 10 : -1;
-};
-
 /**
  * Percent-decode a URL path as the URL standard does: valid `%XX` sequences
  * become bytes and any other `%` stays literal. Returns null when the bytes
@@ -72,8 +67,8 @@ export const percentDecodeUrlPath = (value: string): string | null => {
   for (let read = 0; read < bytes.length; read++) {
     const byte = bytes[read]!;
     if (byte === 0x25 && read + 2 < bytes.length) {
-      const high = hexNibble(bytes[read + 1]!);
-      const low = hexNibble(bytes[read + 2]!);
+      const high = hexDigitValue(bytes[read + 1]!);
+      const low = hexDigitValue(bytes[read + 2]!);
       if (high >= 0 && low >= 0) {
         bytes[written++] = (high << 4) | low;
         read += 2;

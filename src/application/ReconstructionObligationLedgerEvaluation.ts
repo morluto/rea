@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { ReconstructionObligationSources } from "./ReconstructionObligationLedgerRequest.js";
 import {
@@ -44,9 +45,7 @@ const groupByObligation = <T extends { readonly obligation_id: string }>(
 ): ReadonlyMap<string, readonly T[]> => {
   const groups = new Map<string, T[]>();
   for (const entry of entries) {
-    const group = groups.get(entry.obligation_id);
-    if (group === undefined) groups.set(entry.obligation_id, [entry]);
-    else group.push(entry);
+    appendToMapList(groups, entry.obligation_id, entry);
   }
   return groups;
 };
@@ -80,8 +79,12 @@ export const evaluateReconstructionObligationLedger = ({
   const candidates = [...candidatesInput].sort((left, right) =>
     compareUnicodeCodePoints(left.obligation_id, right.obligation_id),
   );
-  const orphanManifestIds = findOrphanManifestIds(candidates, manifest);
   const context = createEvaluationContext(candidates, records, manifest);
+  const orphanManifestIds = [
+    ...new Set([...context.bindings.keys(), ...context.contradictions.keys()]),
+  ]
+    .filter((id) => !context.candidates.has(id))
+    .sort();
   const obligations = applyDependencyDiagnostics(
     candidates.map((candidate) => evaluateObligation(candidate, context)),
     context,
@@ -146,27 +149,6 @@ const createEvaluationContext = (
   bindings: groupByObligation(manifest.bindings),
   contradictions: groupByObligation(manifest.contradictions),
 });
-
-const findOrphanManifestIds = (
-  candidates: readonly ReconstructionObligationCandidate[],
-  manifest: ReconstructionObligationManifest,
-): string[] => {
-  const candidateIds = new Set(
-    candidates.map(({ obligation_id: obligationId }) => obligationId),
-  );
-  return [
-    ...new Set(
-      [
-        ...manifest.bindings.map(
-          ({ obligation_id: obligationId }) => obligationId,
-        ),
-        ...manifest.contradictions.map(
-          ({ obligation_id: obligationId }) => obligationId,
-        ),
-      ].filter((obligationId) => !candidateIds.has(obligationId)),
-    ),
-  ].sort();
-};
 
 const ledgerLimitations = (
   generationLimitations: readonly string[],

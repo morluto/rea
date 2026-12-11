@@ -8,6 +8,7 @@ import {
   ZIP_EOCD_BYTES,
   readZip64DirectoryRecord,
   readZip64Locator,
+  zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
@@ -55,13 +56,7 @@ const directoryEnd = (reader: BinaryReader) => {
   // Like Python's zipfile, follow a locator whether or not the classic record defers to it.
   const locator = readZip64Locator(reader, locatorOffset);
   if (locator === undefined) return classic;
-  const declared = locator.recordOffset;
-  const fallback = locatorOffset - ZIP64_END.fixedBytes;
-  // Keep the fixed-record fallback for archives with an unadjusted prepended offset.
-  for (const at of [
-    declared <= BigInt(fallback) ? Number(declared) : -1,
-    fallback,
-  ]) {
+  for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorOffset)) {
     const record = readZip64DirectoryRecord(reader, at, locatorOffset);
     if (!record.ok || record.value.end !== locatorOffset) continue;
     if (

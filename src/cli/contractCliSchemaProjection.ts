@@ -5,12 +5,14 @@ import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { safeParseJson } from "../domain/safeJson.js";
 import { schemaAnnotations } from "../domain/schemaAnnotations.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { cliJsonText } from "./cliJsonOption.js";
 import type {
   CliEvidenceTargets,
   CliInputBranches,
+  CliOnlyOption,
+  CliOptionShape,
   CliSessionTarget,
   CliTargetOpening,
   CliViewDelivery,
@@ -25,6 +27,23 @@ import { cliDecimalField, cliDecimalShape } from "./options.js";
 
 /** The CLI key of a session target, which no contract field supplies. */
 export const SESSION_TARGET_KEY = "path";
+
+/** Describe a CLI-only positional or option from its declared schema entry. */
+export const describeCliOnlyOption = ([key, schema]: readonly [
+  string,
+  z.ZodType,
+]): CliOnlyOption => ({ key, description: schema.description, schema });
+
+/** Select the projection's declared options, keeping every supplied value. */
+export const selectCliOptionValues = (
+  shape: CliOptionShape,
+  values: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(
+    Object.keys(shape).flatMap((key) =>
+      values[key] === undefined ? [] : [[key, values[key]]],
+    ),
+  );
 
 /** Help for `--view`, which names the delivery it needs. */
 export const viewOptionHelp = (viewDelivery: CliViewDelivery): string =>
@@ -103,18 +122,7 @@ export const jsonTextField = (declared: z.ZodType, flag: string): z.ZodType => {
       : declared;
   const expected =
     core(value) instanceof z.ZodObject ? "a JSON object" : "valid JSON";
-  const decoded = z
-    .string()
-    .transform((text, context) => {
-      const parsed = safeParseJson(text);
-      if (parsed.ok) return parsed.value;
-      context.addIssue({
-        code: "custom",
-        message: `${flag} must be ${expected}`,
-      });
-      return z.NEVER;
-    })
-    .pipe(value);
+  const decoded = cliJsonText(`${flag} must be ${expected}`).pipe(value);
   const admitted = admitsOmission(declared) ? decoded.optional() : decoded;
   return declared.description === undefined
     ? admitted

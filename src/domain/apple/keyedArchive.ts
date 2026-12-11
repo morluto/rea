@@ -102,14 +102,6 @@ const record = (
   !wrappedScalars.has(value)
     ? value
     : undefined;
-/** Only producer-marked binary UIDs or the XML UID convention form references. */
-const uid = (
-  value: JsonValue | undefined,
-  wrappedScalars: WeakSet<object>,
-): number | undefined => {
-  const object = record(value, wrappedScalars);
-  return object === undefined ? undefined : plistUidValue(object);
-};
 
 /**
  * The declared archiver of a keyed archive, or undefined for another plist.
@@ -128,7 +120,7 @@ const keyedArchiver = (
   return archiver === "NSKeyedArchiver" ||
     (Array.isArray(archive?.$objects) &&
       record(top, wrappedScalars) !== undefined &&
-      uid(top, wrappedScalars) === undefined)
+      plistUidValue(top) === undefined)
     ? archiver
     : undefined;
 };
@@ -207,12 +199,22 @@ export const projectKeyedArchive = (
       : { [selection.root]: top[selection.root] ?? null };
   const references: z.infer<typeof linkSchema>[] = [];
   type Pending = { value: JsonValue; path: (string | number)[] };
+  const enqueueFields = (
+    fields: Record<string, JsonValue>,
+    path: Pending["path"],
+    pending: Pending[] = [],
+  ): Pending[] => {
+    for (const key of Object.keys(fields).sort().reverse()) {
+      const value = fields[key];
+      if (value !== undefined) pending.push({ value, path: [...path, key] });
+    }
+    return pending;
+  };
   // Nesting needs no bound here: projectPlistValue above refuses the whole
   // archive past MAX_PLIST_DEPTH, and every scanned value sits at least two
   // levels below the archive root ($top or $objects, then its key or index).
-  // `initial` is popped from the end, so callers list it in reverse order.
-  const scan = (source: number | null, initial: Pending[]) => {
-    const pending = initial;
+  // The queue is popped from the end, so enqueue in reverse order.
+  const scan = (source: number | null, pending: Pending[]) => {
     let visited = 0;
     while (pending.length > 0) {
       const item = pending.pop();
@@ -227,7 +229,8 @@ export const projectKeyedArchive = (
           },
         );
 
-      const target = uid(item.value, wrappedScalars);
+      const fields = record(item.value, wrappedScalars);
+      const target = plistUidValue(fields);
       if (target !== undefined) {
         const index =
           Number.isSafeInteger(target) && target >= 0 ? target : null;
@@ -251,14 +254,8 @@ export const projectKeyedArchive = (
           if (child !== undefined)
             pending.push({ value: child, path: [...item.path, index] });
         }
-      } else {
-        const fields = record(item.value, wrappedScalars);
-        if (fields !== undefined)
-          for (const key of Object.keys(fields).sort().reverse()) {
-            const child = fields[key];
-            if (child !== undefined)
-              pending.push({ value: child, path: [...item.path, key] });
-          }
+      } else if (fields !== undefined) {
+        enqueueFields(fields, item.path, pending);
       }
       if (references.length > MAX_REFERENCE_EDGES)
         throw decodeLimit(
@@ -275,20 +272,11 @@ export const projectKeyedArchive = (
   // that wrapper makes a sole scalar root named `UID` look like a UID marker.
   // Seed one scan with each value under its key to preserve paths and share
   // the existing aggregate visit budget across every root.
-  scan(
-    null,
-    Object.keys(roots)
-      .sort()
-      .reverse()
-      .flatMap((key) => {
-        const value = roots[key];
-        return value === undefined ? [] : [{ value, path: [key] }];
-      }),
-  );
+  scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
     const fields = record(value, wrappedScalars);
-    const classUid = uid(fields?.$class, wrappedScalars);
+    const classUid = plistUidValue(record(fields?.$class, wrappedScalars));
     const classId =
       classUid !== undefined && Number.isSafeInteger(classUid) && classUid >= 0
         ? classUid

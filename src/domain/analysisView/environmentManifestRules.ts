@@ -1,3 +1,5 @@
+import { appendToMapList } from "../appendToMapList.js";
+import type { jsonValueType } from "../jsonShape.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   spelledLikeObserved,
@@ -19,13 +21,7 @@ export type TemplateRule = (typeof TEMPLATE_RULES)[number];
 /** The opt-in rules whose parameters a prefix-variance parameter can share; never itself, so shared evidence does not chain. */
 type SharedRule = Exclude<TemplateRule, "prefix-variance">;
 
-export type JsonTypeName =
-  | "string"
-  | "number"
-  | "boolean"
-  | "object"
-  | "array"
-  | "null";
+export type JsonTypeName = ReturnType<typeof jsonValueType>;
 
 /** Value-free top-level JSON key types of one recorded request body. */
 export interface BodyShape {
@@ -165,9 +161,7 @@ const rebucket = (
       group.origin,
       ...group.parts.map(keyOf),
     ]);
-    const bucket = buckets.get(key);
-    if (bucket === undefined) buckets.set(key, [group]);
-    else bucket.push(group);
+    appendToMapList(buckets, key, group);
   }
   return [...buckets.values()].map((bucket) =>
     mergeGroups(bucket, shapeOf(bucket)),
@@ -276,15 +270,20 @@ const mergeSiblings = (
   ];
 };
 
-/** Merge groups that differ in exactly one identifier-like segment at index two or later. */
-const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
+const mergeSiblingPositions = (
+  groups: readonly ToolGroup[],
+  width: 1 | 2,
+  mergeBucket: (bucket: readonly ToolGroup[], position: number) => ToolGroup[],
+  eligible?: (group: ToolGroup, position: number) => boolean,
+): ToolGroup[] => {
   let current = [...groups];
   const longest = Math.max(0, ...current.map((group) => group.parts.length));
-  for (let position = 2; position < longest; position += 1) {
+  for (let position = 2; position + width <= longest; position += 1) {
     const buckets = new Map<string, ToolGroup[]>();
     const output: ToolGroup[] = [];
+    const end = position + width;
     for (const group of current) {
-      if (position >= group.parts.length) {
+      if (end > group.parts.length || eligible?.(group, position) === false) {
         output.push(group);
         continue;
       }
@@ -293,19 +292,21 @@ const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
         group.origin,
         group.parts.length,
         ...group.parts.map((part, index) =>
-          index === position ? null : partKey(part),
+          index >= position && index < end ? null : partKey(part),
         ),
       ]);
-      const bucket = buckets.get(key);
-      if (bucket === undefined) buckets.set(key, [group]);
-      else bucket.push(group);
+      appendToMapList(buckets, key, group);
     }
     for (const bucket of buckets.values())
-      appendAll(output, mergeSiblings(bucket, position));
+      appendAll(output, mergeBucket(bucket, position));
     current = output;
   }
   return current;
 };
+
+/** Merge groups that differ in exactly one identifier-like segment at index two or later. */
+const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] =>
+  mergeSiblingPositions(groups, 1, mergeSiblings);
 
 /** Fewest distinct literal pairs that make two adjacent positions one templated pair. */
 export const SIBLING_PAIR_MINIMUM = 3;
@@ -371,35 +372,8 @@ const mergePairBucket = (
 };
 
 /** Merge groups that differ in two adjacent literals after a plural literal, such as `/repos/{owner}/{repo}/…`. */
-const mergeSiblingPairs = (groups: readonly ToolGroup[]): ToolGroup[] => {
-  let current = [...groups];
-  const longest = Math.max(0, ...current.map((group) => group.parts.length));
-  for (let position = 2; position + 1 < longest; position += 1) {
-    const buckets = new Map<string, ToolGroup[]>();
-    const output: ToolGroup[] = [];
-    for (const group of current) {
-      if (!pairCandidate(group, position)) {
-        output.push(group);
-        continue;
-      }
-      const key = compositeKey([
-        group.method,
-        group.origin,
-        group.parts.length,
-        ...group.parts.map((part, index) =>
-          index === position || index === position + 1 ? null : partKey(part),
-        ),
-      ]);
-      const bucket = buckets.get(key);
-      if (bucket === undefined) buckets.set(key, [group]);
-      else bucket.push(group);
-    }
-    for (const bucket of buckets.values())
-      appendAll(output, mergePairBucket(bucket, position));
-    current = output;
-  }
-  return current;
-};
+const mergeSiblingPairs = (groups: readonly ToolGroup[]): ToolGroup[] =>
+  mergeSiblingPositions(groups, 2, mergePairBucket, pairCandidate);
 
 /** A part by the rule that names it: a prefix-variance parameter keys as the parameter it shares. */
 const nameKey = (part: RoutePart): unknown =>

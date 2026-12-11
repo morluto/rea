@@ -1,7 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { desktopLibraryPolicyInputSchema } from "../domain/desktop/libraryPolicy.js";
 import { desktopViewPolicyInputSchema } from "../domain/desktop/desktopViewPolicy.js";
-import { safeParseJson } from "../domain/safeJson.js";
 import { createInterface } from "node:readline";
 
 import { z } from "zod";
@@ -20,6 +19,7 @@ import {
 import type { Evidence } from "../domain/evidence.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { err, ok } from "../domain/result.js";
+import { cliJsonText } from "./cliJsonOption.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -42,19 +42,7 @@ import { writeCliProgressLine } from "./cliProgress.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** One coherent view policy; invalid JSON and unknown controls fail at admission. */
-const viewPolicyOption = z
-  .string()
-  .transform((text, context) => {
-    const parsed = safeParseJson(text);
-    if (!parsed.ok) {
-      context.addIssue({
-        code: "custom",
-        message: "view-policy must be a JSON object",
-      });
-      return z.NEVER;
-    }
-    return parsed.value;
-  })
+const viewPolicyOption = cliJsonText("view-policy must be a JSON object")
   .pipe(desktopViewPolicyInputSchema)
   .optional()
   .describe(
@@ -62,19 +50,7 @@ const viewPolicyOption = z
   );
 
 /** Caller-selected inventory headroom; does not raise content-retention budgets. */
-const libraryPolicyOption = z
-  .string()
-  .transform((text, context) => {
-    const parsed = safeParseJson(text);
-    if (!parsed.ok) {
-      context.addIssue({
-        code: "custom",
-        message: "library-policy must be a JSON object",
-      });
-      return z.NEVER;
-    }
-    return parsed.value;
-  })
+const libraryPolicyOption = cliJsonText("library-policy must be a JSON object")
   .pipe(desktopLibraryPolicyInputSchema)
   .optional()
   .describe(

@@ -41,19 +41,27 @@ const containsSortedOffset = (
 };
 
 export interface BinaryPlistScalarDecodePlan {
+  /** Unique reachable date records in the selected value graph. */
   readonly reachableDateOffsets: readonly number[];
+  /** Precision-unknown date offsets requiring decoder-copy isolation. */
   readonly overlappingDateOffsets: readonly number[];
+  /** Unique reachable 16-byte integer records in the selected value graph. */
   readonly reachableWideIntegerOffsets: readonly number[];
+  /** Source offsets requiring isolated decoder-compatible scalar records. */
   readonly overlappingWideIntegerOffsets: readonly number[];
+  /** Reachable integer and real source records for exact number association. */
   readonly reachableNumericOffsets: readonly number[];
-  /** Reachable UID records whose encoded width plist@5 cannot read. */
+  /** Reachable UID records cloned to one of plist@5's supported widths. */
   readonly uidOffsetsToNormalize: readonly { offset: number; width: number }[];
+  /** Validated container headers and references needed for decoder-copy normalization. */
   readonly containersToNormalize?: readonly {
     readonly offset: number;
     readonly headerLength: number;
     readonly references: readonly number[];
   }[];
+  /** Decoder-supported width selected for the source offset table. */
   readonly normalizedOffsetSize?: number;
+  /** Decoder-supported width selected for array and dictionary references. */
   readonly normalizedReferenceSize?: number;
 }
 
@@ -123,11 +131,9 @@ const binaryPlistUidRecord = (
 
 const binaryPlistContainerRecord = (
   bytes: Buffer,
-  container: {
-    readonly offset: number;
-    readonly headerLength: number;
-    readonly references: readonly number[];
-  },
+  container: NonNullable<
+    BinaryPlistScalarDecodePlan["containersToNormalize"]
+  >[number],
   targetWidth: number,
 ): Buffer => {
   const record = Buffer.alloc(
@@ -149,28 +155,6 @@ const binaryPlistContainerRecord = (
     }
   }
   return record;
-};
-
-/** Select a width that can address the appended clone records and table. */
-export const binaryPlistCloneOffsetWidth = (
-  currentWidth: number,
-  firstCloneOffset: number,
-  cloneRecordLengths: readonly number[],
-): number | undefined => {
-  const tableOffset =
-    firstCloneOffset +
-    cloneRecordLengths.reduce((sum, length) => sum + length, 0);
-  const widths = [1, 2, 4, 8];
-  if (
-    widths.includes(currentWidth) &&
-    (currentWidth === 8 || tableOffset < 2 ** (currentWidth * 8))
-  )
-    return currentWidth;
-  return widths.find((width) =>
-    width === 8
-      ? tableOffset <= Number.MAX_SAFE_INTEGER
-      : tableOffset < 2 ** (width * 8),
-  );
 };
 
 const APPLE_EPOCH_MILLISECONDS = 978_307_200_000;
@@ -267,9 +251,13 @@ export const scanBinaryPlistScalars = (
   const safeMaximum = BigInt(Number.MAX_SAFE_INTEGER);
   if (countRaw === 0n || countRaw > safeMaximum || tableRaw > safeMaximum)
     return result(true);
-  if (tableRaw < 8n || tableRaw >= BigInt(trailer)) return result(true);
+  // Decoder bounds admit an offset table that runs into the trailer. Observe
+  // dates that end before both the table and the trailer: a payload inside
+  // the trailer would share its width bytes.
+  if (tableRaw < 8n || tableRaw >= BigInt(bytes.length)) return result(true);
   const offsetTable = Number(tableRaw);
-  const capacity = Math.floor((trailer - offsetTable) / offsetWidth);
+  const datesEnd = Math.min(offsetTable, trailer);
+  const capacity = Math.floor((bytes.length - offsetTable) / offsetWidth);
   if (countRaw > BigInt(capacity)) return result(true);
   const count = Number(countRaw);
   const tableEnd = offsetTable + count * offsetWidth;
@@ -316,7 +304,7 @@ export const scanBinaryPlistScalars = (
       const marker = bytes[offset] ?? 0;
       if (
         marker === 0x33 &&
-        offset + 9 <= offsetTable &&
+        offset + 9 <= datesEnd &&
         (scalarPlan === undefined ||
           containsSortedOffset(scalarPlan.reachableDateOffsets, offset))
       ) {
@@ -475,39 +463,31 @@ const cloneBinaryPlistObjects = (
   bytes: Buffer,
   sourceLayout: BinaryPlistLayout,
   replacements: ReadonlyMap<number, Buffer>,
-  normalizedOffsetSize?: number,
-  normalizedReferenceSize?: number,
+  newOffsetSize: number,
+  normalizedReferenceSize: number,
 ): Buffer => {
   const trailerOffset = sourceLayout.trailerOffset;
-  const offsetSize = sourceLayout.offsetWidth;
   const objectCount = Number(sourceLayout.objectCount);
   const offsets = [...sourceLayout.objectOffsets()];
   const cloneEntries = [...replacements.entries()];
-  const replacementLengths = cloneEntries.map(([, record]) => record.length);
-  const newOffsetSize =
-    normalizedOffsetSize ??
-    binaryPlistCloneOffsetWidth(offsetSize, trailerOffset, replacementLengths);
-  if (newOffsetSize === undefined)
-    throw unsupportedInput(
-      "plist",
-      "binary plist cloned scalar offset exceeds supported width",
-    );
-  // Preserve every source offset, including objects after the old table. The
-  // decoder copy keeps the old table as inert bytes and appends a new one.
-  const cloneStart = trailerOffset;
-  const cloneBytes = replacementLengths.reduce(
-    (sum, length) => sum + length,
+  // Preserve every source offset, including objects after the old table and
+  // any that decoder bounds admit inside the old trailer. The decoder copy
+  // keeps the old table and trailer as inert bytes and appends new ones.
+  const cloneStart = bytes.length;
+  const cloneBytes = cloneEntries.reduce(
+    (sum, [, record]) => sum + record.length,
     0,
   );
   const newTableOffset = cloneStart + cloneBytes;
-  const newLength = bytes.length + cloneBytes + objectCount * newOffsetSize;
+  const newLength =
+    bytes.length + cloneBytes + objectCount * newOffsetSize + 32;
   if (!Number.isSafeInteger(newLength))
     throw unsupportedInput(
       "plist",
       "binary plist cloned scalar representation is too large",
     );
   const compatible = Buffer.alloc(newLength);
-  bytes.copy(compatible, 0, 0, trailerOffset);
+  bytes.copy(compatible, 0);
   const cloneOffsetBySource = new Map<number, bigint>();
   let cloneCursor = cloneStart;
   cloneEntries.forEach(([sourceOffset, replacement]) => {
@@ -536,8 +516,7 @@ const cloneBinaryPlistObjects = (
   });
   const trailer = Buffer.from(bytes.subarray(trailerOffset));
   trailer[6] = newOffsetSize;
-  if (normalizedReferenceSize !== undefined)
-    trailer[7] = normalizedReferenceSize;
+  trailer[7] = normalizedReferenceSize;
   trailer.writeBigUInt64BE(BigInt(newTableOffset), 24);
   trailer.copy(compatible, tableEnd);
   return compatible;

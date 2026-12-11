@@ -279,6 +279,51 @@ cliTest(
 );
 
 cliTest(
+  "audits Node shebang maps using env option operand ownership",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-release-env-operands-cli-");
+    const path = join(root, "runner");
+    const map = Buffer.from(
+      JSON.stringify({
+        version: 3,
+        sources: ["source.ts"],
+        sourcesContent: ["export const value = 1;"],
+        mappings: "",
+      }),
+    ).toString("base64");
+    for (const [arguments_, status, exitCode] of [
+      ["-ia custom node", "exposed", 3],
+      ["--argv0 custom node", "exposed", 3],
+      ["-ia node deno", "not_observed", 0],
+      ["-iu NODE_OPTIONS node", "exposed", 3],
+      ["-i -u NODE_OPTIONS node", "exposed", 3],
+      ["MODE=production -i node", "not_observed", 0],
+    ] as const) {
+      const bytes = Buffer.from(
+        `#!/usr/bin/env -S ${arguments_}\nrun();\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
+      );
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: [
+          "audit-release-exposure",
+          root,
+          "--fail_on",
+          "high",
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stderr).toBe(exitCode);
+      const report = outputSchema.parse(result.json).normalized_result;
+      expect(
+        report.checks.find(({ id }) => id === "javascript.source_map_sources")
+          ?.status,
+      ).toBe(status);
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    }
+  },
+);
+
+cliTest(
   "omits checks that cannot apply to a single PE through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-release-exposure-pe-");
@@ -320,5 +365,41 @@ cliTest(
     const response = await call("audit_release_exposure", { path: image });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     expectCliMcpEvidenceParity(evidence, response.structuredContent, image);
+  },
+);
+
+cliTest(
+  "names max_file_bytes and its range when a selected file exceeds it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-release-exposure-budget-");
+    const path = join(root, "blob.bin");
+    await writeFile(path, Buffer.alloc(128, 1));
+    const command = ["audit-release-exposure", path, "--json"];
+    const refused = await cli.run({
+      arguments: [...command, "--max-file-bytes", "64"],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 64,
+          unit: "bytes",
+          minimum: 1,
+          maximum: Number.MAX_SAFE_INTEGER,
+          default_value: 256 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+      },
+    });
+    const admitted = await cli.run({
+      arguments: [...command, "--max-file-bytes", "128"],
+    });
+    expect(admitted.exitCode, admitted.stderr).toBe(0);
+    expect(outputSchema.parse(admitted.json).parameters).toMatchObject({
+      max_file_bytes: 128,
+    });
   },
 );

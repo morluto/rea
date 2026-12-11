@@ -1,6 +1,6 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -15,6 +15,12 @@ import {
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 
 export { change, checkpoint, retained };
+
+export const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
 
 /** A synthetic capture of a notes app: a settings key file, a document and a SQLite database. */
 export const HOME = "/home/ada";

@@ -13,6 +13,8 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
+  malformedArtifact,
+  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -137,6 +139,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         blob.set(
           key,
           await readArtifactFileBytes(
+            "android-ota-payload",
             handle,
             payload.header.blobOffset + operation.dataOffset,
             operation.dataLength,
@@ -206,6 +209,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
     const headerBytes = await readArtifactFileBytes(
+      "android-ota-payload",
       handle,
       0,
       Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
@@ -216,6 +220,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     if (!header.ok) throw parseFailure(header.error);
     const { manifestOffset, metadataPrefixEnd } = header.value;
     const metadata = await readArtifactFileBytes(
+      "android-ota-payload",
       handle,
       manifestOffset,
       metadataPrefixEnd - manifestOffset,
@@ -233,6 +238,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
       signatureRange === null
         ? undefined
         : await readArtifactFileBytes(
+            "android-ota-payload",
             handle,
             signatureRange.offset,
             signatureRange.bytes,
@@ -247,7 +253,10 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         : withAndroidOtaPayloadSignature(payload.value, payloadSignature);
     if (parsed.ok) {
       this.#payload = parsed.value;
-      this.#coverageStatus = "complete";
+      this.#coverageStatus =
+        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+          ? "unknown"
+          : "complete";
       this.#limitations = [...parsed.value.limitations];
     } else {
       if (parsed.error.kind === "limit") throw parseFailure(parsed.error);
@@ -296,15 +305,13 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   }
 }
 
+const FORMAT = "android-ota-payload";
+
 const formatFailure = (
   detail: string,
   options?: ErrorOptions,
 ): ArtifactReaderFailure =>
-  new ArtifactReaderFailure(
-    "format",
-    `${LABEL} is malformed: ${detail}`,
-    options,
-  );
+  malformedArtifact(FORMAT, `${LABEL} is malformed: ${detail}`, options);
 
 const parseFailure = (
   failure: AndroidOtaPayloadParseError,
@@ -320,9 +327,7 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return new ArtifactReaderFailure("format", failure.message, {
-        cause: failure,
-      });
+      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
@@ -380,6 +385,22 @@ const partitionInfo = (info: AndroidOtaPartition["newPartitionInfo"]) => ({
   hash_hex: info.hashHex,
 });
 
+const partitionMetadata = (partition: AndroidOtaPartition) => ({
+  new_partition_info: partitionInfo(partition.newPartitionInfo),
+  old_partition_info:
+    partition.oldPartitionInfo === null
+      ? null
+      : partitionInfo(partition.oldPartitionInfo),
+  version: partition.version,
+  run_postinstall: partition.runPostinstall,
+  postinstall_path: partition.postinstallPath,
+  filesystem_type: partition.filesystemType,
+  operation_counts: [...partition.operationCounts],
+  total_data_length: partition.totalDataLength,
+  merge_operation_count: partition.mergeOperationCount,
+  estimate_cow_size: partition.estimateCowSize,
+});
+
 const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
   const hash = partition.newPartitionInfo.hashHex;
   const sha256 =
@@ -406,19 +427,7 @@ const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
       index: partition.index,
       name: partition.name,
       extractable: partition.extractable,
-      new_partition_info: partitionInfo(partition.newPartitionInfo),
-      old_partition_info:
-        partition.oldPartitionInfo === null
-          ? null
-          : partitionInfo(partition.oldPartitionInfo),
-      version: partition.version,
-      run_postinstall: partition.runPostinstall,
-      postinstall_path: partition.postinstallPath,
-      filesystem_type: partition.filesystemType,
-      operation_counts: [...partition.operationCounts],
-      total_data_length: partition.totalDataLength,
-      merge_operation_count: partition.mergeOperationCount,
-      estimate_cow_size: partition.estimateCowSize,
+      ...partitionMetadata(partition),
     },
     sourcePath: partition.path,
     partition,
@@ -454,19 +463,7 @@ const toMetadata = (payload: AndroidOtaPayload): AndroidOtaPayloadMetadata => ({
     index: partition.index,
     name: partition.name,
     path: partition.path,
-    new_partition_info: partitionInfo(partition.newPartitionInfo),
-    old_partition_info:
-      partition.oldPartitionInfo === null
-        ? null
-        : partitionInfo(partition.oldPartitionInfo),
-    version: partition.version,
-    run_postinstall: partition.runPostinstall,
-    postinstall_path: partition.postinstallPath,
-    filesystem_type: partition.filesystemType,
-    operation_counts: [...partition.operationCounts],
-    total_data_length: partition.totalDataLength,
-    merge_operation_count: partition.mergeOperationCount,
-    estimate_cow_size: partition.estimateCowSize,
+    ...partitionMetadata(partition),
     extractable: partition.extractable,
   })),
   dynamic_partition_groups: payload.dynamicPartitionGroups.map((group) => ({

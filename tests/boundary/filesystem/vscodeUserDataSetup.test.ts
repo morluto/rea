@@ -5,6 +5,10 @@ import { expect, it } from "vitest";
 
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
+import {
+  ownedPackageCommand,
+  ownedPackageRegistration,
+} from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("registers VS Code in VSCODE_APPDATA and preserves its configuration", async () => {
@@ -22,12 +26,12 @@ it("registers VS Code in VSCODE_APPDATA and preserves its configuration", async 
   expect(client).toBeDefined();
   if (client === undefined) throw new Error("VS Code client missing");
   expect(
-    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({ status: "configured" });
   expect(parse(await readFile(expectedPath, "utf8"))).toMatchObject({
     servers: {
       other: { command: "other" },
-      rea: { command: "rea", args: ["mcp"] },
+      rea: ownedPackageRegistration,
     },
   });
   expect(await readFile(expectedPath, "utf8")).toContain(
@@ -35,7 +39,7 @@ it("registers VS Code in VSCODE_APPDATA and preserves its configuration", async 
   );
   expect(await readFile(`${expectedPath}.rea.backup`, "utf8")).toBe(original);
   expect(
-    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({ status: "unchanged" });
   await expect(access(join(home, ".config", "Code"))).rejects.toMatchObject({
     code: "ENOENT",
@@ -74,10 +78,10 @@ it.each([
   expect(client?.configPath).toBe(expectedPath);
   if (client === undefined) throw new Error("VS Code client missing");
   expect(
-    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({ status: "configured" });
   expect(parse(await readFile(expectedPath, "utf8"))).toMatchObject({
-    servers: { rea: { command: "rea" } },
+    servers: { rea: ownedPackageRegistration },
   });
   await expect(access(join(home, ".config", "Code"))).rejects.toMatchObject({
     code: "ENOENT",

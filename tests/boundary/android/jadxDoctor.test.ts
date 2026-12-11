@@ -1,3 +1,4 @@
+import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
 import {
   HOST_PLATFORM,
   type HostPlatform,
@@ -310,7 +311,7 @@ it("guides deadline correction when REA_JADX_OPERATION_TIMEOUT_MS is invalid", a
 it("guides JDK selection when the Java runtime is older than 17", async () => {
   const root = await createTestTempDirectory("rea-jadx-doctor-oldjdk-");
   const jar = join(root, "jadx-headless-mcp.jar");
-  const javaHome = await createFakeJdk(root, "11");
+  const javaHome = await createFakeJdk(root, { major: 11 });
   await writeJadxJarInventory(jar);
 
   const inspection = await inspectJadxProvider({
@@ -382,19 +383,6 @@ it("guides Java probe correction when the module listing is unparseable", async 
   expect(inspection.checks[0]?.remediation).toContain("java --list-modules");
   expect(inspection.checks[0]?.remediation).not.toContain("REA_JADX_MCP_JAR");
 });
-
-const createFakeJdk = async (root: string, major = "21"): Promise<string> => {
-  const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    `#!/bin/sh\nprintf 'java.base@${major}\\njdk.compiler@${major}\\n'\n`,
-  );
-  await chmod(java, 0o700);
-  return javaHome;
-};
 
 it("classifies missing Windows native artifacts as missing dependencies", async () => {
   const inspection = await inspectJadxProvider(

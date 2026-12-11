@@ -8,7 +8,6 @@ import { BYTE_ENTROPY_PROVIDER } from "../../domain/investigationProviders.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -22,7 +21,9 @@ import {
 } from "../../domain/evidence.js";
 import {
   byteEntropySchema,
+  byteEntropyWindowLimit,
   createBlockEntropyCalculator,
+  MAX_BYTE_ENTROPY_BLOCKS,
   entropyFromCounts,
   countByteValues,
   wholeFileByteCounts,
@@ -38,17 +39,15 @@ import {
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
   assertArtifactReadActive,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   artifactSelectedPathErrno,
+  projectSelectedArtifactFileFailure,
   ArtifactReaderFailure,
 } from "../../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { sameRegularFileState } from "../../filesystem/RegularFile.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-
-/** Bound retained result rows before constructing the Evidence representation. */
-const MAX_BYTE_ENTROPY_BLOCKS = 32_768;
 
 /** Generated files such as Linux /proc entries report size 0 but still hold bytes. */
 const ZERO_SIZE_LIMITATION =
@@ -150,42 +149,28 @@ export class ByteEntropyService {
     let admitted = false;
     const readFailure = (cause: unknown): AnalysisError => {
       if (cause instanceof AnalysisError) return cause;
-      if (cause instanceof Error && "code" in cause) {
-        if (cause.code === "EACCES" || cause.code === "EPERM")
-          return new AnalysisAccessDeniedError(
-            OPERATION,
-            input.path,
-            cause.code,
-            { cause },
-          );
-        const pathErrno = artifactSelectedPathErrno(cause);
-        if (pathErrno !== undefined)
-          return admitted
-            ? new AnalysisArtifactChangedError(
-                OPERATION,
-                input.path,
-                "Selected file path changed during entropy inspection.",
-                { cause },
-              )
-            : new AnalysisInputError(OPERATION, { cause }, [
-                {
-                  path: ["path"],
-                  reason: "invalid_value",
-                  message:
-                    pathErrno === "ENOENT" || pathErrno === "ENOTDIR"
-                      ? "Selected file could not be found."
-                      : pathErrno === "ELOOP"
-                        ? `Selected file path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${input.path}`
-                        : `Selected file path exceeds the host path or component length limit (ENAMETOOLONG): ${input.path}`,
-                },
-              ]);
-      }
-      return new AnalysisOutputError(
-        OPERATION,
-        cause instanceof ArtifactReaderFailure
-          ? cause.message
-          : "Could not read complete byte entropy evidence.",
-        { cause },
+      // Once admitted, losing the path is a change to the selected file.
+      if (admitted && artifactSelectedPathErrno(cause) !== undefined)
+        return new AnalysisArtifactChangedError(
+          OPERATION,
+          input.path,
+          "Selected file path changed during entropy inspection.",
+          { cause },
+        );
+      return (
+        projectSelectedArtifactFileFailure(
+          cause,
+          OPERATION,
+          input.path,
+          "file",
+        ) ??
+        new AnalysisOutputError(
+          OPERATION,
+          cause instanceof ArtifactReaderFailure
+            ? cause.message
+            : "Could not read complete byte entropy evidence.",
+          { cause },
+        )
       );
     };
     try {
@@ -251,8 +236,11 @@ export class ByteEntropyService {
               },
               {
                 retryable: false,
-                remediationAction:
-                  "Reduce the selected window length or increase block_size so the selected window contains at most 32768 blocks.",
+                limit: byteEntropyWindowLimit(
+                  input.block_size,
+                  length,
+                  size - input.offset,
+                ),
               },
             );
           const end = input.offset + length;
@@ -359,9 +347,9 @@ export class ByteEntropyService {
           outcome.cause instanceof ArtifactReaderFailure &&
           outcome.cause.reason === "cancelled"
         ) {
-          const cancelled = cancelledBy(
+          const cancelled = artifactFileCancellationError(
             OPERATION,
-            carriedReason(artifactFileCancellationCause(outcome.cause)),
+            outcome.cause,
             { cleanup: cause.cleanup },
           ).retainSecondaryFailure(cleanup);
           bindArtifactFileCleanup(cause, cancelled);
@@ -390,9 +378,9 @@ export class ByteEntropyService {
       }
       if (cause instanceof ArtifactReaderFailure) {
         if (cause.reason === "cancelled") {
-          const cancelled = cancelledBy(
+          const cancelled = artifactFileCancellationError(
             OPERATION,
-            carriedReason(artifactFileCancellationCause(cause)),
+            cause,
             completion === undefined
               ? {}
               : {

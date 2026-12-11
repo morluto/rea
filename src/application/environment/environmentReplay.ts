@@ -7,6 +7,7 @@ import {
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   iterateUrlQueryParameters,
+  parseUrlQueryParameterNames,
   recordedPathSegments,
 } from "../../domain/recordedTransportUrl.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -55,6 +56,15 @@ interface MatchScore {
   readonly exact: boolean;
 }
 
+const recordedNamesSupplied = (
+  query: string | null,
+  supplied: ReadonlyMap<string, readonly string[]>,
+): boolean => {
+  for (const name of parseUrlQueryParameterNames(query ?? ""))
+    if (!supplied.has(name)) return false;
+  return true;
+};
+
 /** Count how many supplied path and query values the recorded request line satisfies. */
 const scoreExchange = (
   tool: EnvironmentManifestTool,
@@ -63,6 +73,7 @@ const scoreExchange = (
   exchange: RecordedExchange,
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
+  queryScope: "supplied" | "all-recorded" = "supplied",
 ): MatchScore => {
   const providedPaths: { index: number; value: string }[] = [];
   for (const param of tool.params) {
@@ -165,7 +176,9 @@ const scoreExchange = (
     exact:
       pathMatches === pathProvided &&
       queryMatches === queryProvided &&
-      (observedPairs === undefined || observedOrderMatches === 1),
+      (observedPairs === undefined || observedOrderMatches === 1) &&
+      (queryScope === "supplied" ||
+        recordedNamesSupplied(exchange.query, supplied)),
   };
 };
 
@@ -273,44 +286,24 @@ export const selectsRecordedLine = (
   observedQuery?: ObservedQuery,
 ): boolean => {
   const argumentsMap = environmentToolArguments(tool);
-  if (
-    !tool.params.every(
+  return (
+    tool.params.every(
       (param) =>
         typeof ownMember(
           args,
           argumentsMap.path.get(param.name) ?? param.name,
         ) === "string",
-    ) ||
-    !scoreExchange(
+    ) &&
+    scoreExchange(
       tool,
       argumentsMap.path,
       argumentsMap.query,
       exchange,
       args,
       observedQuery,
+      "all-recorded",
     ).exact
-  )
-    return false;
-  const recorded = new Map<string, string[]>();
-  for (const [name, value] of iterateUrlQueryParameters(exchange.query ?? "")) {
-    const values = recorded.get(name) ?? [];
-    values.push(value);
-    recorded.set(name, values);
-  }
-  for (const [name, values] of recorded) {
-    const argument = argumentsMap.query.get(name);
-    const supplied = ownMember(args, argument ?? "");
-    if (
-      argument === undefined ||
-      (typeof supplied === "string"
-        ? values.length !== 1 || values[0] !== supplied
-        : !Array.isArray(supplied) ||
-          supplied.length !== values.length ||
-          !supplied.every((value, index) => value === values[index]))
-    )
-      return false;
-  }
-  return true;
+  );
 };
 
 /** Base64 bytes, in whole four-character groups, whose decoded bytes fit the replay limit. */

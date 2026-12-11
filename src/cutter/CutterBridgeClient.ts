@@ -5,16 +5,15 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
+  artifactFileCleanupError,
   ArtifactResourceScope,
   ArtifactReaderFailure,
   withArtifactRegularFile,
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
-  bindArtifactFileCleanup,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   assertArtifactReadActive,
 } from "../resources/index.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { isUtf8 } from "node:buffer";
 import {
   AnalysisCapabilityUnavailableError,
@@ -856,14 +855,23 @@ export class CutterBridgeClient {
       (candidate) => candidate.session_id === sessionId,
     );
     if (descriptor === undefined)
-      throw new AnalysisInputError("cutter_command", undefined, [
+      throw new AnalysisInputError(
+        "cutter_command",
         {
-          path: ["session_id"],
-          reason: "invalid_value",
-          message:
-            "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
+          userMessage: "This Cutter bridge session is unavailable or stale.",
+          remediationAction:
+            "Call list_cutter_sessions and retry with an available session_id.",
+          conformsToInputContract: true,
         },
-      ]);
+        [
+          {
+            path: ["session_id"],
+            reason: "invalid_value",
+            message:
+              "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
+          },
+        ],
+      );
     return descriptor;
   }
 
@@ -1314,14 +1322,8 @@ const discoveryFailure = (
     );
   }
   if (!(cause instanceof ArtifactReaderFailure)) return cause;
-  if (cause.cleanup !== undefined) {
-    const cleanup = new ProviderCleanupError(
-      "cutter",
-      cause.cleanup.resources,
-      { reason: cause.cleanup.reason },
-      { operation, cause },
-    );
-    bindArtifactFileCleanup(cause, cleanup);
+  const cleanup = artifactFileCleanupError(cause, "cutter", operation);
+  if (cleanup !== undefined) {
     const outcome =
       cause instanceof ArtifactFileCleanupFailure
         ? cause.fileCleanupFailure.outcome
@@ -1341,9 +1343,6 @@ const discoveryFailure = (
     return analysisErrorWithCleanupDependencies(original, cleanup, operation);
   }
   if (cause.reason === "cancelled")
-    return cancelledBy(
-      operation,
-      carriedReason(artifactFileCancellationCause(cause)),
-    );
+    return artifactFileCancellationError(operation, cause);
   return cause;
 };

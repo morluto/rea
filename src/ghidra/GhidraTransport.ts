@@ -26,6 +26,16 @@ import {
 /** Local bridge transports used by the current Ghidra session. */
 export type GhidraTransportKind = z.infer<typeof ghidraBridgeTransportSchema>;
 
+/**
+ * The bridge transport a host supports: Windows has no Unix sockets the Java
+ * bridge can share, so it uses the authenticated loopback TCP endpoint. This is
+ * the single owner of that decision for the provider client and the client.
+ */
+export const defaultGhidraTransport = (
+  platform: NodeJS.Platform,
+): GhidraTransportKind =>
+  platform === "win32" ? "authenticated-loopback-tcp" : "unix-socket";
+
 /** Private runtime coordinate used to discover one bridge listener. */
 export interface GhidraEndpoint {
   readonly transport: GhidraTransportKind;
@@ -130,6 +140,9 @@ export const observeGhidraEndpoint = async (
           MAX_TCP_ENDPOINT_BYTES,
         );
         assertArtifactReadActive(options.signal);
+        // Windows publishes in place. Its final newline commits the record;
+        // native reads can observe a prefix while the writer still owns it.
+        if (!encoded.endsWith("\n")) return null;
         return parseTcpEndpoint(endpoint, encoded);
       }
       return withArtifactRegularFile(

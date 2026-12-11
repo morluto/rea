@@ -4,7 +4,10 @@ import { expect, it } from "vitest";
 
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
 import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
-import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+import {
+  buildManagedPeFixture,
+  buildNativePeFixture,
+} from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const inspect = async (path: string) => {
@@ -23,16 +26,7 @@ const put = async (root: string, path: string, bytes: Buffer | string) => {
   await writeFile(destination, bytes);
 };
 
-/** A complete PE image whose CLI directory is cleared: a native Windows image. */
-const nativePe = (): Buffer => {
-  const bytes = buildManagedPeFixture({ references: [] });
-  const pe = bytes.readUInt32LE(0x3c);
-  const optional = pe + 24;
-  const directories =
-    optional + (bytes.readUInt16LE(optional) === 0x20b ? 112 : 96);
-  bytes.fill(0, directories + 14 * 8, directories + 15 * 8);
-  return bytes;
-};
+const nativePe = (): Buffer => buildNativePeFixture({ references: [] });
 
 const pathsOf = (
   report: ReturnType<typeof desktopApplicationSchema.parse>,
@@ -103,13 +97,19 @@ it("ranks a self-contained .NET release's own assemblies above counted runtime f
   const report = await inspect(root);
   expect(report.candidates.map(({ family }) => family)).toEqual(["dotnet"]);
   const rows = report.next_probes.map((probe) => [
+    probe.operation,
     pathsOf(report, [probe.file_id])[0],
     probe.priority,
   ]);
+  // The fixture embeds a manifest resource, so each assembly also gets a
+  // resource inventory probe beside its metadata probe.
   expect(rows).toEqual([
-    ["OpenRA.Game.dll", "application"],
-    ["RedAlert.dll", "application"],
-    ["BeaconLib.dll", "dependency"],
+    ["inspect_managed_artifact", "OpenRA.Game.dll", "application"],
+    ["inspect_artifact", "OpenRA.Game.dll", "application"],
+    ["inspect_managed_artifact", "RedAlert.dll", "application"],
+    ["inspect_artifact", "RedAlert.dll", "application"],
+    ["inspect_managed_artifact", "BeaconLib.dll", "dependency"],
+    ["inspect_artifact", "BeaconLib.dll", "dependency"],
   ]);
   expect(report.deferred_probes).toEqual([
     expect.objectContaining({

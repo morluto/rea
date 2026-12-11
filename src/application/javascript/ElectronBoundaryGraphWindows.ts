@@ -18,7 +18,6 @@ import { staticInferenceEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import {
   addElectronAstEdge,
   addElectronInferenceEdge,
-  ELECTRON_CANDIDATE_LIMITATION,
   electronFindingEvidence,
   electronFindingSourceNode,
 } from "./ElectronBoundaryGraphContext.js";
@@ -115,40 +114,23 @@ const addBrowserWindow = (
               }),
           absence_means_default: false,
         },
-        evidence:
-          value.resolution_sources === undefined
-            ? electronFindingEvidence(
-                {
-                  sha256: file.sha256,
-                  path: file.path,
-                  range: value.location,
-                  operation: "observe-browser-window-construction",
-                  coverage,
-                  limitations: [
-                    "Only explicitly present webPreferences are reported; omitted properties are not interpreted as Electron defaults.",
-                  ],
-                },
-                value.loader_authority,
-              )
-            : staticInferenceEvidence({
-                sha256: file.sha256,
-                path: file.path,
-                range: value.location,
-                operation:
-                  value.resolution_sources === undefined
-                    ? "observe-browser-window-construction"
-                    : "resolve-browser-window-constant-options",
-                coverage,
-                limitations: [
-                  "Only explicitly present webPreferences are reported; omitted properties are not interpreted as Electron defaults.",
-                  ...(value.loader_authority === "candidate"
-                    ? [ELECTRON_CANDIDATE_LIMITATION]
-                    : []),
-                ],
-                ...(value.loader_authority === "candidate"
-                  ? { confidence: "low" as const }
-                  : {}),
-              }),
+        evidence: electronFindingEvidence(
+          {
+            sha256: file.sha256,
+            path: file.path,
+            range: value.location,
+            operation:
+              value.resolution_sources === undefined
+                ? "observe-browser-window-construction"
+                : "resolve-browser-window-constant-options",
+            coverage,
+            limitations: [
+              "Only explicitly present webPreferences are reported; omitted properties are not interpreted as Electron defaults.",
+            ],
+          },
+          value.loader_authority,
+          value.resolution_sources === undefined ? "observation" : "inference",
+        ),
       },
     ],
   });
@@ -250,31 +232,19 @@ const addContextBridge = (
             ? { loader_authority: "candidate" }
             : {}),
         },
-        evidence:
-          value.resolution_basis !== "wrapper-substitution"
-            ? electronFindingEvidence(
-                {
-                  sha256: file.sha256,
-                  path: file.path,
-                  range: value.location,
-                  operation: "observe-context-bridge-api",
-                  coverage,
-                },
-                value.loader_authority,
-              )
-            : staticInferenceEvidence({
-                sha256: file.sha256,
-                path: file.path,
-                range: value.location,
-                operation: "observe-context-bridge-api",
-                coverage,
-                ...(value.loader_authority === "candidate"
-                  ? {
-                      confidence: "low" as const,
-                      limitations: [ELECTRON_CANDIDATE_LIMITATION],
-                    }
-                  : {}),
-              }),
+        evidence: electronFindingEvidence(
+          {
+            sha256: file.sha256,
+            path: file.path,
+            range: value.location,
+            operation: "observe-context-bridge-api",
+            coverage,
+          },
+          value.loader_authority,
+          value.resolution_basis === "wrapper-substitution"
+            ? "inference"
+            : "observation",
+        ),
       },
     ],
   });

@@ -1,5 +1,8 @@
+import { expectPreAdmissionCancellation } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -24,6 +27,7 @@ import {
 import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
+  esp8266Image,
   espImage,
   pattern,
 } from "../../tests/fixtures/espImage.js";
@@ -58,12 +62,6 @@ const root = (
 ) =>
   snapshot.occurrences.find(({ logical_path }) => logical_path === ".")
     ?.format_metadata;
-
-const list = async (reader: EspFlashImageArtifactReader) => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries()) entries.push(entry);
-  return entries;
-};
 
 describe("ESP flash layout inventory", () => {
   it("inventories the bootloader, table and partitions with app and otadata facts", async () => {
@@ -370,6 +368,49 @@ describe("ESP flash layout coverage and selection", () => {
     expect(nvs?.source_location).toEqual({ offset: 0x8000, length: 0x4000 });
   });
 
+  it("marks coverage unknown when a caller-selected table precedes the located bootloader", async () => {
+    const esp32 = espImage({
+      segments: ESP32C3_BOOTLOADER_SEGMENTS,
+      chipId: 0x0000,
+    });
+    // Cover the bootloader bytes with a declared partition so no undescribed gap
+    // masks the omitted bootloader region's effect on coverage.
+    const dump = espFlashDump({
+      size: 0x1_0000,
+      bootloader: { at: 0x1000, bytes: esp32 },
+      tableAt: 0x0,
+      table: partitionTable([
+        {
+          label: "data",
+          type: 0x01,
+          subtype: 0x82,
+          offset: 0x1000,
+          size: 0x3000,
+        },
+      ]),
+    });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeDump(dump),
+      { espFlashSelection: { partitionTableOffset: 0x0 } },
+    );
+    expect(snapshot.coverage).toEqual({
+      scope: "container-entries",
+      status: "unknown",
+    });
+    expect(
+      snapshot.occurrences.map(({ logical_path }) => logical_path),
+    ).toEqual([".", "partition-table.bin", "partitions/data.bin"]);
+    expect(root(snapshot)).toMatchObject({
+      chip: { target: "esp32" },
+      bootloader: null,
+      partition_table: { flash_address: 0x0, method: "caller" },
+      undescribed: [],
+    });
+    expect(snapshot.limitations).toContain(
+      "The partition table at 0x0 does not follow the bootloader at 0x1000; the bootloader region is not described.",
+    );
+  });
+
   it("refuses a selected dump without a readable table as not recognized", async () => {
     const reader = new EspFlashImageArtifactReader(
       await writeDump(pattern(0x2_0000, 7)),
@@ -402,7 +443,7 @@ describe("ESP flash layout reader identity", () => {
     const path = await writeDump(DUMP);
     const reader = new EspFlashImageArtifactReader(path);
     try {
-      const entry = (await list(reader)).find(
+      const entry = (await collectEntries(reader)).find(
         ({ path: name }) => name === "partitions/nvs.bin",
       );
       if (entry === undefined) throw new Error("Missing nvs partition");
@@ -432,15 +473,12 @@ describe("ESP flash layout reader identity", () => {
     const cut = DUMP.subarray(0, 0x2_8000);
     const reader = new EspFlashImageArtifactReader(await writeDump(cut));
     try {
-      const entry = (await list(reader)).find(
+      const entry = (await collectEntries(reader)).find(
         ({ path }) => path === "partitions/ota_1.bin",
       );
       if (entry === undefined) throw new Error("Missing entry");
       expect(entry).toMatchObject({ byteOffset: cut.length, declaredSize: 0 });
-      const chunks: Buffer[] = [];
-      for await (const chunk of await reader.open(entry))
-        chunks.push(chunk as Buffer);
-      expect(Buffer.concat(chunks)).toHaveLength(0);
+      expect(await buffer(await reader.open(entry))).toHaveLength(0);
     } finally {
       await reader.close();
     }
@@ -448,16 +486,7 @@ describe("ESP flash layout reader identity", () => {
 
   it("honors cancellation before admitting a file with the exact reason", async () => {
     const reader = new EspFlashImageArtifactReader(await writeDump(DUMP));
-    const controller = new AbortController();
-    const reason = { stage: "before admission" };
-    controller.abort(reason);
-    try {
-      await expect(
-        reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    } finally {
-      await reader.close();
-    }
+    await expectPreAdmissionCancellation(reader);
   });
 });
 
@@ -516,6 +545,56 @@ describe("ESP flash layout extraction and lifecycle", () => {
             dump.subarray(offset, offset + length),
           ),
         ).toBe(0);
+    } finally {
+      await resourceScope.close();
+    }
+  });
+
+  it("reads an ESP8266 image in a partition as the region refusal says: extracted, then named", async () => {
+    const dump = espFlashDump({
+      bootloader: { at: 0, bytes: BOOTLOADER },
+      parts: [
+        { at: 0xd000, bytes: otaData(otaRecord({ seq: 1 })) },
+        { at: 0x1_0000, bytes: APP },
+        { at: 0x2_0000, bytes: esp8266Image() },
+      ],
+    });
+    const directory = await createTestTempDirectory("rea-esp-flash-esp8266-");
+    const path = join(directory, "flash.bin");
+    await writeFile(path, dump);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const { apps } = root(snapshot) as {
+      apps: { path: string; facts: { status: string } }[];
+    };
+    expect(
+      apps.find(({ path: entry }) => entry === "partitions/ota_0.bin")?.facts,
+    ).toMatchObject({
+      status: "unrecognized",
+      limitations: [espImageDecoding.ESP8266_REGION_REFUSAL],
+    });
+    // The whole-file advice would name the dump, which is not the image.
+    expect(JSON.stringify(snapshot)).not.toContain(
+      espImageDecoding.ESP8266_REFUSAL,
+    );
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const extracted = await extractArtifact({
+        inputPath: path,
+        inputFormat: "esp-flash-image",
+        outputRoot: join(directory, "out"),
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+      const named = await scanCanonicalArtifactInventory(
+        join(extracted.output_root, "partitions/ota_0.bin"),
+        { selectedRootFormat: "esp8266-image" },
+      );
+      expect(named.manifest.root_format).toBe("esp8266-image");
+      expect(root(named)).toMatchObject({
+        kind: "esp8266-image",
+        checksum: { status: "valid" },
+      });
     } finally {
       await resourceScope.close();
     }
@@ -813,7 +892,7 @@ describe("ESP flash layout app images of overlapping partitions", () => {
     );
     const decode = vi.spyOn(regionReads, "decodeEspFlashImage");
     try {
-      await list(reader);
+      await collectEntries(reader);
       // The bootloader, the whole image and the image cut at 0x80000.
       expect(decode).toHaveBeenCalledTimes(3);
       const apps = reader.formatMetadata()?.apps ?? [];

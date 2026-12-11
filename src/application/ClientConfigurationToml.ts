@@ -1,4 +1,4 @@
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml } from "smol-toml";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   clientConfigurationRecordSchema,
@@ -10,12 +10,11 @@ const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 
 /**
- * Parse client TOML with TOML 1.0's signed 64-bit integer contract. Integers
- * beyond JavaScript's safe range stay exact as bigint; values outside Int64,
- * which Codex rejects, are malformed.
+ * Keep TOML integers distinct from integral floats: native client fields can
+ * require an integer, and a refresh must preserve the types of caller settings.
  */
 export const parseClientToml = (text: string): Record<string, unknown> => {
-  const parsed = parseToml(text, { integersAsBigInt: "asNeeded" });
+  const parsed = parseToml(text, { integersAsBigInt: true });
   const pending: unknown[] = [parsed];
   for (let value = pending.pop(); value !== undefined; value = pending.pop()) {
     if (typeof value === "bigint") {
@@ -37,7 +36,7 @@ export const parseClientToml = (text: string): Record<string, unknown> => {
 const TOML_HEX4_PATTERN = /^[0-9A-Fa-f]{4}$/u;
 const TOML_HEX8_PATTERN = /^[0-9A-Fa-f]{8}$/u;
 
-type TomlStringMode = "none" | "ml-basic" | "ml-literal";
+export type TomlStringMode = "none" | "ml-basic" | "ml-literal";
 
 const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
   b: "\b",
@@ -51,8 +50,9 @@ const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
 };
 
 /** A `[table]` or `[[array]]` header outside strings, with decoded key segments. */
-interface TomlTableHeader {
+export interface TomlTableHeader {
   readonly path: readonly string[];
+  readonly array: boolean;
 }
 
 const skipHorizontalSpace = (line: string, index: number): number => {
@@ -137,7 +137,9 @@ const parseBareKey = (
  * Parse a table header. Quoted segments stay one key, so `mcp_servers."rea.env"`
  * is not the dotted path `mcp_servers.rea.env`.
  */
-const parseTomlTableHeader = (line: string): TomlTableHeader | undefined => {
+export const parseTomlTableHeader = (
+  line: string,
+): TomlTableHeader | undefined => {
   let index = skipHorizontalSpace(line, 0);
   const array = line.startsWith("[[", index);
   if (!array && line[index] !== "[") return undefined;
@@ -159,14 +161,14 @@ const parseTomlTableHeader = (line: string): TomlTableHeader | undefined => {
   if (!line.startsWith(close, index)) return undefined;
   index = skipHorizontalSpace(line, index + close.length);
   if (index < line.length && line[index] !== "#") return undefined;
-  return { path };
+  return { path, array };
 };
 
 /**
  * String state after one physical line, starting at `start`. A multiline
  * closer does not end the scan: `""", """` closes one string and opens another.
  */
-const tomlStringModeAfter = (
+export const tomlStringModeAfter = (
   line: string,
   mode: TomlStringMode,
   start = 0,
@@ -234,7 +236,7 @@ const closeMultiline = (
   return undefined;
 };
 
-const isBlankOrComment = (line: string): boolean => {
+export const isBlankOrComment = (line: string): boolean => {
   const trimmed = line.trimStart();
   return trimmed === "" || trimmed.startsWith("#");
 };
@@ -273,7 +275,7 @@ const parseKeyPath = (
   }
 };
 
-const parseAssignment = (
+export const parseAssignment = (
   line: string,
 ):
   | { readonly segments: readonly string[]; readonly equals: number }
@@ -285,7 +287,7 @@ const parseAssignment = (
   return { segments: key.segments, equals };
 };
 
-const skipWsAndComments = (text: string, start: number): number => {
+export const skipWsAndComments = (text: string, start: number): number => {
   let index = start;
   while (index < text.length) {
     const char = text[index];
@@ -303,7 +305,7 @@ const skipWsAndComments = (text: string, start: number): number => {
 };
 
 /** Index after one TOML value. Containers and multiline strings may cross lines. */
-const endOfTomlValue = (text: string, start: number): number => {
+export const endOfTomlValue = (text: string, start: number): number => {
   const index = skipWsAndComments(text, start);
   if (index >= text.length) return index;
   if (text.startsWith('"""', index)) {
@@ -336,7 +338,7 @@ const endOfTomlValue = (text: string, start: number): number => {
   return cursor;
 };
 
-const endOfContainer = (text: string, open: number): number => {
+export const endOfContainer = (text: string, open: number): number => {
   const closers: string[] = [text[open] === "{" ? "}" : "]"];
   let index = open + 1;
   while (index < text.length && closers.length > 0) {
@@ -382,10 +384,10 @@ const endOfContainer = (text: string, open: number): number => {
 const tomlBasicString = (value: string): string =>
   JSON.stringify(value).replaceAll("\u007f", "\\u007f");
 
-const tomlInlineKey = (key: string): string =>
+export const tomlInlineKey = (key: string): string =>
   /^[A-Za-z0-9_-]+$/u.test(key) ? key : tomlBasicString(key);
 
-const tomlInlineValue = (value: unknown): string => {
+export const tomlInlineValue = (value: unknown): string => {
   if (typeof value === "string") return tomlBasicString(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") {
@@ -393,10 +395,7 @@ const tomlInlineValue = (value: unknown): string => {
     if (value === Infinity) return "inf";
     if (value === -Infinity) return "-inf";
     if (Object.is(value, -0)) return "-0.0";
-    // A float outside the safe integer range must not become an Int64 token.
-    return Number.isInteger(value) && !Number.isSafeInteger(value)
-      ? value.toFixed(1)
-      : String(value);
+    return Number.isInteger(value) ? value.toFixed(1) : String(value);
   }
   // TomlDate overrides toISOString to retain local date/time and offset kinds.
   if (value instanceof Date) return value.toISOString();
@@ -414,13 +413,37 @@ const tomlInlineValue = (value: unknown): string => {
   throw new TypeError("Unsupported TOML inline value");
 };
 
-interface InlinePair {
+/** Emit table headers separately so every assigned value uses the same TOML
+ * scalar writer, including signed zero in nested arrays and inline tables. */
+export const stringifyToml = (table: object, path = ""): string => {
+  const fields: string[] = [];
+  const sections: string[] = [];
+  for (const [name, value] of Object.entries(table) as [string, unknown][]) {
+    const key = tomlInlineKey(name);
+    if (
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      !(value instanceof Date)
+    )
+      sections.push(stringifyToml(value, path === "" ? key : `${path}.${key}`));
+    else fields.push(`${key} = ${tomlInlineValue(value)}`);
+  }
+  // Leave parents with only subtables implicit. The surrounding document may
+  // already declare the parent of a section being inserted.
+  if (path !== "" && (fields.length > 0 || sections.length === 0))
+    fields.unshift(`[${path}]`);
+  if (fields.length > 0) sections.unshift(`${fields.join("\n")}\n`);
+  return sections.join("\n");
+};
+
+export interface InlinePair {
   readonly leading: string;
   readonly text: string;
   readonly drop: boolean;
 }
 
-const readTrivia = (
+export const readTrivia = (
   text: string,
   start: number,
   limit: number,
@@ -465,66 +488,10 @@ const hasSeparatorComma = (trivia: string): boolean =>
   });
 
 /**
- * Replace or remove `serverKey` inside one `{ ... }` table. A closed inline
- * table cannot later grow a `[mcp_servers.rea]` header.
- */
-const editInlineServerTable = (
-  table: string,
-  serverKey: string,
-  entry: unknown,
-):
-  | { readonly text: string; readonly comments: readonly string[] }
-  | undefined => {
-  if (!table.startsWith("{")) return undefined;
-  const end = endOfContainer(table, 0);
-  if (table[end - 1] !== "}") return undefined;
-  const pairs: InlinePair[] = [];
-  const comments: string[] = [];
-  let index = 1;
-  let trailing = "";
-  while (index < end - 1) {
-    const trivia = readTrivia(table, index, end - 1);
-    if (trivia.next >= end - 1) {
-      trailing = trivia.text;
-      break;
-    }
-    const key = parseKeyPath(table, trivia.next);
-    if (key === undefined) return undefined;
-    const equals = skipWsAndComments(table, key.next);
-    if (table[equals] !== "=") return undefined;
-    const valueEnd = endOfTomlValue(table, equals + 1);
-    if (valueEnd > end - 1) return undefined;
-    const pairText = table.slice(trivia.next, valueEnd);
-    const drop = key.segments[0] === serverKey;
-    if (drop)
-      for (const comment of tomlCommentLines(pairText)) comments.push(comment);
-    pairs.push({
-      leading: trivia.text,
-      text: pairText,
-      drop,
-    });
-    index = valueEnd;
-  }
-  const insertion =
-    entry === undefined
-      ? undefined
-      : `${tomlInlineKey(serverKey)} = ${tomlInlineValue(entry)}`;
-  if (insertion === undefined && pairs.every((pair) => !pair.drop))
-    return { text: table, comments };
-  return { text: rebuildInlineTable(pairs, trailing, insertion), comments };
-};
-
-const rebuildInlineTable = (
-  pairs: readonly InlinePair[],
-  trailing: string,
-  insertion: string | undefined,
-): string => rebuildDelimitedEntries(pairs, trailing, insertion, "{", "}");
-
-/**
  * Rebuild `{ ... }` or `[ ... ]` after dropping entries. An empty container
  * keeps comment trivia; a table with no comments stays `{}`.
  */
-const rebuildDelimitedEntries = (
+export const rebuildDelimitedEntries = (
   pairs: readonly InlinePair[],
   trailing: string,
   insertion: string | undefined,
@@ -587,39 +554,60 @@ const tomlStringValue = (text: string): string | undefined => {
   }
 };
 
-/**
- * Array text with `serverKey` removed. `""` means the assignment itself can
- * be deleted. Undefined when the array cannot be edited safely.
- */
-const tomlArrayWithoutString = (
-  array: string,
+/** Scan and edit one server table or disabled-server list while retaining trivia. */
+const editDelimitedServerEntries = (
+  text: string,
+  open: "{" | "[",
   serverKey: string,
-): string | undefined => {
-  if (!array.startsWith("[")) return undefined;
-  const end = endOfContainer(array, 0);
-  if (end !== array.length || array[end - 1] !== "]") return undefined;
+  entry?: unknown,
+):
+  | { readonly text: string; readonly comments: readonly string[] }
+  | undefined => {
+  if (!text.startsWith(open)) return undefined;
+  const table = open === "{";
+  const close = table ? "}" : "]";
+  const end = endOfContainer(text, 0);
+  if (text[end - 1] !== close || (!table && end !== text.length))
+    return undefined;
   const pairs: InlinePair[] = [];
+  const comments: string[] = [];
   let index = 1;
   let trailing = "";
   while (index < end - 1) {
-    const trivia = readTrivia(array, index, end - 1);
+    const trivia = readTrivia(text, index, end - 1);
     if (trivia.next >= end - 1) {
       trailing = trivia.text;
       break;
     }
-    const valueEnd = endOfTomlValue(array, trivia.next);
+    let valueStart = trivia.next;
+    let drop = false;
+    if (table) {
+      const key = parseKeyPath(text, trivia.next);
+      if (key === undefined) return undefined;
+      const equals = skipWsAndComments(text, key.next);
+      if (text[equals] !== "=") return undefined;
+      valueStart = equals + 1;
+      drop = key.segments[0] === serverKey;
+    }
+    const valueEnd = endOfTomlValue(text, valueStart);
     if (valueEnd > end - 1) return undefined;
-    const text = array.slice(trivia.next, valueEnd);
-    pairs.push({
-      leading: trivia.text,
-      text,
-      drop: tomlStringValue(text) === serverKey,
-    });
+    const pairText = text.slice(trivia.next, valueEnd);
+    if (!table) drop = tomlStringValue(pairText) === serverKey;
+    else if (drop)
+      for (const comment of tomlCommentLines(pairText)) comments.push(comment);
+    pairs.push({ leading: trivia.text, text: pairText, drop });
     index = valueEnd;
   }
-  if (pairs.every((pair) => !pair.drop)) return array;
-  const rebuilt = rebuildDelimitedEntries(pairs, trailing, undefined, "[", "]");
-  return rebuilt === "[]" ? "" : rebuilt;
+  const insertion =
+    !table || entry === undefined
+      ? undefined
+      : `${tomlInlineKey(serverKey)} = ${tomlInlineValue(entry)}`;
+  if (insertion === undefined && pairs.every((pair) => !pair.drop))
+    return { text, comments };
+  return {
+    text: rebuildDelimitedEntries(pairs, trailing, insertion, open, close),
+    comments,
+  };
 };
 
 type DisabledServerListEdit =
@@ -654,9 +642,10 @@ const disabledServerListEdit = (
   const open = skipWsAndComments(input.text, input.valueOffset);
   if (input.text[open] !== "[") return { kind: "ignore" };
   const arrayText = input.text.slice(open, input.valueEnd);
-  const edited = tomlArrayWithoutString(arrayText, input.serverKey);
-  if (edited === undefined || edited === arrayText) return { kind: "keep" };
-  if (edited === "") {
+  const edited = editDelimitedServerEntries(arrayText, "[", input.serverKey);
+  if (edited === undefined || edited.text === arrayText)
+    return { kind: "keep" };
+  if (edited.text === "[]") {
     const suffix = input.text.slice(input.valueEnd, input.statementEnd);
     const hash = suffix.indexOf("#");
     return {
@@ -666,7 +655,7 @@ const disabledServerListEdit = (
   }
   return {
     kind: "replace",
-    text: `${input.text.slice(input.lineStart, open)}${edited}${input.text.slice(input.valueEnd, input.statementEnd)}`,
+    text: `${input.text.slice(input.lineStart, open)}${edited.text}${input.text.slice(input.valueEnd, input.statementEnd)}`,
   };
 };
 
@@ -694,14 +683,14 @@ const disabledServerListLines = (
 };
 
 /** Strip terminal LF without rescanning internal blank-line runs. */
-const withoutTrailingLineFeeds = (text: string): string => {
+export const withoutTrailingLineFeeds = (text: string): string => {
   let end = text.length;
   while (end > 0 && text.charCodeAt(end - 1) === 10) end -= 1;
   return text.slice(0, end);
 };
 
 /** Retain comment trivia from removed code without promoting string contents. */
-const tomlCommentLines = (text: string): readonly string[] => {
+export const tomlCommentLines = (text: string): readonly string[] => {
   const comments: string[] = [];
   let index = 0;
   while (index < text.length) {
@@ -854,8 +843,9 @@ const upsertTomlServerSection = (
       if (closesServerTable || isTomlServerTable(absolute, serverKey)) {
         if (closesServerTable) {
           flushPending();
-          const edited = editInlineServerTable(
+          const edited = editDelimitedServerEntries(
             text.slice(open, valueEnd),
+            "{",
             serverKey,
             entry,
           );

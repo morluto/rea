@@ -10,7 +10,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
@@ -27,7 +27,7 @@ export class MavenGradleMetadataService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectMavenGradleMetadataInputSchema,
@@ -36,9 +36,7 @@ export class MavenGradleMetadataService {
         invalidOutputMessage:
           "Maven/Gradle metadata provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,

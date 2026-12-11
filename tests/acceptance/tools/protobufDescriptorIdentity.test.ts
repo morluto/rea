@@ -13,7 +13,11 @@ import { z } from "zod";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.js";
-import { protobufHar } from "../../fixtures/protobufCapture.js";
+import {
+  protobufHar,
+  protobufHarRecordCliArguments,
+  protobufHarRecordMcpArguments,
+} from "../../fixtures/protobufCapture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -158,33 +162,19 @@ cliTest.for([
       };
       if (index === 0) {
         const output = await cli.run({
-          arguments: [
-            "inspect-web-network-capture",
+          arguments: protobufHarRecordCliArguments(
             capture,
-            "har",
-            "--record",
-            "0",
-            "--protobuf-schema",
             descriptor,
-            "--protobuf-message",
             "capture.Message",
-            "--json",
-          ],
+          ),
         });
         expect(output.exitCode, variant).toBe(1);
         expect(output.json, variant).toMatchObject(expected);
       }
-      const response = await call("inspect_web_network_capture", {
-        capture_path: capture,
-        format: "har",
-        record_ordinals: [0],
-        protobuf: {
-          schema: {
-            descriptor_set_path: descriptor,
-            message_type: "capture.Message",
-          },
-        },
-      });
+      const response = await call(
+        "inspect_web_network_capture",
+        protobufHarRecordMcpArguments(capture, descriptor, "capture.Message"),
+      );
       const error = parseMcpToolError(response).error;
       expect(error, variant).toMatchObject(expected);
       const source = retainedDetailsSchema.parse(
@@ -239,18 +229,11 @@ cliTest(
     await writeFile(capture, protobufHar(body, "application/x-protobuf"));
     await writeFile(descriptor, definition);
     const output = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
+      arguments: protobufHarRecordCliArguments(
         capture,
-        "har",
-        "--record",
-        "0",
-        "--protobuf-schema",
         descriptor,
-        "--protobuf-message",
         "capture.Message",
-        "--json",
-      ],
+      ),
     });
     expect(output.exitCode, output.stdout + output.stderr).toBe(0);
     const evidence = parseEvidence(output.json);
@@ -297,17 +280,10 @@ cliTest(
     ]);
     expect(decoded?.fields).toHaveLength(5);
     const call = await cli.sharedMcpCall!();
-    const response = await call("inspect_web_network_capture", {
-      capture_path: capture,
-      format: "har",
-      record_ordinals: [0],
-      protobuf: {
-        schema: {
-          descriptor_set_path: descriptor,
-          message_type: "capture.Message",
-        },
-      },
-    });
+    const response = await call(
+      "inspect_web_network_capture",
+      protobufHarRecordMcpArguments(capture, descriptor, "capture.Message"),
+    );
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     expect(parseEvidence(response.structuredContent).evidence_id).toBe(
       evidence.evidence_id,

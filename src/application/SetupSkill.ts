@@ -17,6 +17,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { withRegularFile } from "../process/RegularFileRead.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { clientSkillDirectories } from "./SupportedClients.js";
 import { preserveCurrentRecoveryBackup } from "./SetupRecoveryBackup.js";
 import {
@@ -44,6 +45,20 @@ export const isManagedSkillManifest = (content: string): boolean =>
   content.startsWith(`---\nname: ${PRODUCT_IDENTITY.skillName}\n`) ||
   content.startsWith(`---\r\nname: ${PRODUCT_IDENTITY.skillName}\r\n`);
 
+/** A skill or guide file larger than its caller's allowance. */
+export class SkillFileTooLargeError extends Error {
+  override readonly name = "SkillFileTooLargeError";
+  constructor(
+    readonly path: string,
+    readonly bytes: number,
+    readonly maxBytes: number,
+  ) {
+    super(
+      `${path} is ${String(bytes)} bytes, over the ${String(maxBytes)}-byte allowance.`,
+    );
+  }
+}
+
 export const readSkillFile = (
   path: string,
   resources?: ArtifactResourceScope,
@@ -61,7 +76,8 @@ const readSkillFileSnapshot = async (
   withRegularFile(
     path,
     async (handle, stats) => {
-      if (stats.size > maxBytes) throw new RegularFileChangedError(path);
+      if (stats.size > maxBytes)
+        throw new SkillFileTooLargeError(path, stats.size, maxBytes);
       const bytes = await readBoundedFileBytes(handle, stats.size, {
         expectedSize: stats.size,
       });
@@ -289,8 +305,7 @@ export const existingSkillDestinations = async (
       const content = await readSkillFile(manifest, resources);
       if (isManagedSkillManifest(content)) existing.push(destination);
     } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        continue;
+      if (isEnoentError(cause)) continue;
       if (
         cause instanceof RegularFileCleanupFailure ||
         cause instanceof ArtifactReaderFailure
@@ -315,8 +330,7 @@ const readOptionalSkillState = async (
   try {
     return await readSkillFileSnapshot(path, resources);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
+    if (isEnoentError(cause)) return undefined;
     throw cause;
   }
 };
@@ -340,8 +354,7 @@ const inspectSkillDirectory = async (
       });
     return ok(undefined);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(undefined);
+    if (isEnoentError(cause)) return ok(undefined);
     if (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR")
       return err({
         path,

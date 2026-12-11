@@ -3,11 +3,13 @@ import {
   TypeInfo,
   isExecutableDefinitionNode,
   type DocumentNode,
+  type ExecutableDefinitionNode,
   type GraphQLSchema,
   type FieldNode,
   type FragmentSpreadNode,
   type SelectionSetNode,
 } from "graphql";
+import { appendToMapList } from "../appendToMapList.js";
 import type {
   GraphqlDefinition,
   GraphqlReference,
@@ -96,8 +98,7 @@ const spread = (
           : "ambiguous",
     source,
   };
-  inventory.retain(row);
-  inventory.spreads.push(row);
+  inventory.retain(inventory.spreads, row);
 };
 
 /** Only output selections affect field binding; input values/directives remain outside this profile. */
@@ -115,8 +116,7 @@ function* collectSelections(
         let childParent = parentId;
         if (node.kind === Kind.FIELD) {
           const row = reference(node, parentId, context);
-          inventory.retain(row);
-          inventory.references.push(row);
+          inventory.retain(inventory.references, row);
           childParent = row.reference_id;
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
@@ -146,7 +146,7 @@ export function* collectGraphqlOperationFacts(
 ): Generator<void> {
   inventory.operations = "partial";
   const fragments = new Map<string, GraphqlDefinition[]>();
-  const owners = new Map<number, GraphqlDefinition>();
+  const owners: [ExecutableDefinitionNode, string][] = [];
   for (const definition of document.definitions) {
     if (!isExecutableDefinitionNode(definition)) {
       inventory.diagnostic(
@@ -171,28 +171,18 @@ export function* collectGraphqlOperationFacts(
           : null,
       source,
     };
-    inventory.retain(row);
-    inventory.definitions.push(row);
-    owners.set(source.start_utf16, row);
-    if (row.kind === "fragment" && row.name !== null) {
-      const candidates = fragments.get(row.name) ?? [];
-      candidates.push(row);
-      fragments.set(row.name, candidates);
-    }
+    inventory.retain(inventory.definitions, row);
+    owners.push([definition, row.definition_id]);
+    if (row.kind === "fragment" && row.name !== null)
+      appendToMapList(fragments, row.name, row);
     yield;
   }
   const progress = { examined: 0 };
-  for (const definition of document.definitions) {
-    if (!isExecutableDefinitionNode(definition)) continue;
-    const owner =
-      definition.loc === undefined
-        ? undefined
-        : owners.get(definition.loc.start);
-    if (owner === undefined) continue;
+  for (const [definition, definitionId] of owners) {
     const info = model === undefined ? undefined : new TypeInfo(model);
     const context = {
       progress,
-      definitionId: owner.definition_id,
+      definitionId,
       input,
       inventory,
       info,

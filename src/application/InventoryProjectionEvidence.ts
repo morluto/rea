@@ -39,12 +39,9 @@ export interface InventoryProjectionEvidenceResult {
   readonly sources: readonly Evidence[];
 }
 
-interface InventoryProjectionOptions<
+interface InventoryProjectionSpec<
   Output extends InventoryProjectionResult & JsonValue,
 > {
-  readonly rawInput: unknown;
-  readonly lookup?: EvidenceLookup;
-  readonly execution?: Pick<ExecutionOptions, "signal">;
   readonly project: (
     input: ParsedInventorySet,
   ) => Result<Output, AnalysisInputError>;
@@ -54,71 +51,71 @@ interface InventoryProjectionOptions<
 }
 
 /** Resolve source inventory once, then wrap its family projection in Evidence. */
-export const projectInventoryEvidence = <
-  Output extends InventoryProjectionResult & JsonValue,
->(
-  options: InventoryProjectionOptions<Output>,
-): Result<InventoryProjectionEvidenceResult, AnalysisError> => {
-  const request = resolveEvidenceRequest(
-    options.operation,
-    options.rawInput,
-    applicationInventoryProjectionInputSchema,
-    options.lookup,
-    options.execution,
-  );
-  if (!request.ok) return request;
-  const source = readApplicationInventoryProjection(
-    request.value.input,
-    options.operation,
-  );
-  if (!source.ok) return source;
-  const projected = options.project(source.value);
-  if (!projected.ok) return projected;
-  const result = projected.value;
-  const first = source.value.evidence[0];
-  return ok({
-    evidence: createEvidence(
-      first === undefined
-        ? unknownTarget("derived-from-linked-evidence")
-        : evidenceSubjectInput(first.subject),
-      options.provider,
-      {
-        predicateType: options.predicateType,
-        operation: options.operation,
-        parameters: { inventory_evidence_ids: [...result.source_evidence_ids] },
-        result,
-        rawResult: null,
-        confidence: "inferred",
-        authority: "analyst-inference",
-        environment: null,
-        limitations: result.limitations,
-        evidenceLinks: result.source_evidence_ids,
-      },
-    ),
-    sources: source.value.evidence,
-  });
-};
-
 const createApplicationProjection =
-  <Output extends InventoryProjectionResult & JsonValue>(spec: {
-    readonly project: (
-      input: ParsedInventorySet,
-    ) => Result<Output, AnalysisInputError>;
-    readonly operation: string;
-    readonly predicateType: string;
-    readonly provider: EvidenceProvider;
-  }) =>
+  <Output extends InventoryProjectionResult & JsonValue>(
+    spec: InventoryProjectionSpec<Output>,
+  ) =>
   (
     rawInput: unknown,
     lookup?: EvidenceLookup,
     execution?: Pick<ExecutionOptions, "signal">,
-  ): Result<InventoryProjectionEvidenceResult, AnalysisError> =>
-    projectInventoryEvidence({
+  ): Result<InventoryProjectionEvidenceResult, AnalysisError> => {
+    const request = resolveEvidenceRequest(
+      spec.operation,
       rawInput,
-      ...(lookup === undefined ? {} : { lookup }),
-      ...(execution === undefined ? {} : { execution }),
-      ...spec,
+      applicationInventoryProjectionInputSchema,
+      lookup,
+      execution,
+    );
+    if (!request.ok) return request;
+    const source = readApplicationInventoryProjection(
+      request.value.input,
+      spec.operation,
+    );
+    if (!source.ok) return source;
+    const projected = spec.project(source.value);
+    if (!projected.ok) return projected;
+    const result = projected.value;
+    const first = source.value.evidence[0];
+    return ok({
+      evidence: createEvidence(
+        first === undefined
+          ? unknownTarget("derived-from-linked-evidence")
+          : evidenceSubjectInput(first.subject),
+        spec.provider,
+        {
+          predicateType: spec.predicateType,
+          operation: spec.operation,
+          parameters: {
+            inventory_evidence_ids: [...result.source_evidence_ids],
+          },
+          result,
+          rawResult: null,
+          confidence: "inferred",
+          authority: "analyst-inference",
+          environment: null,
+          limitations: result.limitations,
+          evidenceLinks: result.source_evidence_ids,
+        },
+      ),
+      sources: source.value.evidence,
     });
+  };
+
+export const projectInventoryEvidence = <
+  Output extends InventoryProjectionResult & JsonValue,
+>(
+  options: InventoryProjectionSpec<Output> & {
+    readonly rawInput: unknown;
+    readonly lookup?: EvidenceLookup;
+    readonly execution?: Pick<ExecutionOptions, "signal">;
+  },
+): Result<InventoryProjectionEvidenceResult, AnalysisError> =>
+  createApplicationProjection(options)(
+    options.rawInput,
+    options.lookup,
+    options.execution,
+  );
 
 /** Project authenticated APK inventory Evidence into Android application Evidence. */
 export const projectAndroidApplicationEvidence = createApplicationProjection({

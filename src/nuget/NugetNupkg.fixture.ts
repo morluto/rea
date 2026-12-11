@@ -5,6 +5,7 @@ import {
   ZipWriter,
 } from "@zip.js/zip.js";
 import { crc32 } from "node:zlib";
+import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
 /** Real ZIP filename carriers and their independent, format-defined readings. */
 const nupkgNameEncodingCases = [
@@ -119,14 +120,6 @@ export const ungroupedNuspec = `<?xml version="1.0" encoding="utf-8"?>
 </package>
 `;
 
-const addText = async (
-  writer: ZipWriter<Uint8Array>,
-  name: string,
-  text: string,
-): Promise<void> => {
-  await writer.add(name, new TextReader(text), { level: 0 });
-};
-
 /** Inert ZIP with OPC relationships, a .nuspec, and conventional folders. */
 export const nugetNupkgFixture = async (
   options: {
@@ -135,6 +128,8 @@ export const nugetNupkgFixture = async (
     readonly nuspecBytes?: Uint8Array;
     readonly nuspecName?: string;
     readonly relsTarget?: string;
+    /** Exact OPC relationships document. Overrides `relsTarget`. */
+    readonly relationships?: string;
     readonly extraMembers?: Readonly<Record<string, string>>;
     readonly includeRels?: boolean;
     readonly includeContentTypes?: boolean;
@@ -148,7 +143,7 @@ export const nugetNupkgFixture = async (
     await addText(
       writer,
       "_rels/.rels",
-      relsXml(options.relsTarget ?? `/${nuspecName}`),
+      options.relationships ?? relsXml(options.relsTarget ?? `/${nuspecName}`),
     );
   if (options.nuspecBytes === undefined)
     await addText(writer, nuspecName, options.nuspec ?? defaultNuspec);

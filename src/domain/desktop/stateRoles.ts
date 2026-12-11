@@ -2,26 +2,16 @@ import type {
   DesktopApplicationCapture,
   DesktopStateChange,
 } from "./desktopCapture.js";
+import type { DesktopStatePath } from "./desktopState.js";
 import { isWithinAny } from "./desktopStateDiff.js";
 import { isLockName } from "./runtimeFiles.js";
 import { SQLITE_SIDECARS } from "./stateFormats.js";
 
 /** Why a path is, or is not, treated as the application's state. */
-export type DesktopStateReason =
-  | "state_directory"
-  | "opened_by_application"
-  | "named_in_window_title"
-  | "selected_path"
-  | "dconf_application_keys"
-  | "desktop_service"
-  | "desktop_trash";
+export type DesktopStateReason = DesktopStatePath["reasons"][number];
 
 /** How a later step should treat a path. */
-export type DesktopStateRole =
-  | "application_state"
-  | "document"
-  | "shared_desktop"
-  | "unrelated";
+export type DesktopStateRole = DesktopStatePath["role"];
 
 /** Home-relative locations that desktop services and toolkits share. */
 const SHARED_DESKTOP_PATHS = [

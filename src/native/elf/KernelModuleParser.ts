@@ -23,7 +23,11 @@ import {
   type ImageSection,
   type BinaryContainer,
 } from "../../domain/binaryContainer.js";
-import { readElfImageFromReader } from "../../domain/native/elfImage.js";
+import {
+  elfSectionFitsFile,
+  elfSectionLocation,
+  readElfImageFromReader,
+} from "../../domain/native/elfImage.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ByteSource } from "../../domain/byteSource.js";
@@ -44,32 +48,6 @@ const exceeds = (examined: number, maxEntries: number): void => {
       { boundary: "capacity" },
     );
 };
-
-const fits = (offset: bigint, size: bigint, fileLength: number): boolean =>
-  offset >= 0n &&
-  size >= 0n &&
-  offset <= BigInt(fileLength) &&
-  size <= BigInt(fileLength) - offset;
-
-const locationOf = (
-  section: ElfSection,
-): { offset: number; bytes: number } | null => {
-  if (
-    !fits(
-      section.declared_range.offset,
-      section.declared_range.size,
-      Number.MAX_SAFE_INTEGER,
-    )
-  )
-    return null;
-  return {
-    offset: Number(section.declared_range.offset),
-    bytes: Number(section.declared_range.size),
-  };
-};
-
-const inFile = (section: ElfSection, fileLength: number): boolean =>
-  fits(section.declared_range.offset, section.declared_range.size, fileLength);
 
 const rawHex = (bytes: Buffer): string | null =>
   bytes.length > MAX_KERNEL_MODULE_RAW_BYTES ? null : bytes.toString("hex");
@@ -258,6 +236,13 @@ const parseModinfoStored = (
   };
 };
 
+const versionsRecordLayout = (bits: 32 | 64) =>
+  ({
+    layout:
+      bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60",
+    entry_bytes: KERNEL_MODULE_VERSION_ENTRY_BYTES,
+  }) as const;
+
 const parseVersionsStored = (
   stored: Buffer,
   location: { offset: number; bytes: number },
@@ -267,35 +252,30 @@ const parseVersionsStored = (
   examined: { count: number },
   maxEntries: number,
 ): NonNullable<Report["versions"]> => {
-  const layout =
-    bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60";
-  const entryBytes = KERNEL_MODULE_VERSION_ENTRY_BYTES;
-  if (compressed)
-    return {
-      status: "unsupported",
-      layout,
-      entry_bytes: entryBytes,
-      location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "versions_section_compressed",
-    };
+  const { layout, entry_bytes: entryBytes } = versionsRecordLayout(bits);
+  type Versions = NonNullable<Report["versions"]>;
+  const finish = (
+    status: Versions["status"],
+    reason: Versions["reason"],
+    entries: Versions["entries"] = [],
+  ): Versions => ({
+    status,
+    layout,
+    entry_bytes: entryBytes,
+    location,
+    sha256: sha256Hex(stored),
+    entries,
+    reason,
+  });
+  if (compressed) return finish("unsupported", "versions_section_compressed");
   if (stored.length % entryBytes !== 0)
-    return {
-      status: "malformed",
-      layout,
-      entry_bytes: entryBytes,
-      location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "versions_size_not_multiple",
-    };
+    return finish("malformed", "versions_size_not_multiple");
   const nameBytes = bits === 64 ? 56 : 60;
   const crcBytes = bits === 64 ? 8 : 4;
   const reader = new BinaryReader(stored, little, "elf");
   const count = stored.length / entryBytes;
   exceeds(examined.count + count, maxEntries);
-  const entries: NonNullable<Report["versions"]>["entries"] = [];
+  const entries: Versions["entries"] = [];
   for (let index = 0; index < count; index += 1) {
     const start = index * entryBytes;
     const record = stored.subarray(start, start + entryBytes);
@@ -312,15 +292,7 @@ const parseVersionsStored = (
     });
   }
   examined.count += count;
-  return {
-    status: "present",
-    layout,
-    entry_bytes: entryBytes,
-    location,
-    sha256: sha256Hex(stored),
-    entries,
-    reason: null,
-  };
+  return finish("present", null, entries);
 };
 
 const presence = (
@@ -333,9 +305,9 @@ const presence = (
 } => {
   if (section === undefined)
     return { status: namesComplete ? "absent" : "unknown", location: null };
-  if (section.type === 8 || !inFile(section, fileLength))
+  if (section.type === 8 || !elfSectionFitsFile(section, fileLength))
     return { status: "present", location: null };
-  const location = locationOf(section);
+  const location = elfSectionLocation(section);
   if (section.compressed) return { status: "unsupported", location };
   return { status: "present", location };
 };
@@ -354,7 +326,7 @@ const sized = (
       bytes: null,
       compressed: null,
     };
-  if (!inFile(section, fileLength) || section.type === 8) {
+  if (!elfSectionFitsFile(section, fileLength) || section.type === 8) {
     limitations.push(
       `${label} is declared but not file-backed, so its size is unknown.`,
     );
@@ -365,7 +337,7 @@ const sized = (
       compressed: null,
     };
   }
-  const location = locationOf(section);
+  const location = elfSectionLocation(section);
   if (section.compressed)
     limitations.push(
       `${label} is stored compressed. The reported size is the file-backed storage size; the decoded size is unknown.`,
@@ -543,86 +515,36 @@ const signatureLimitation = (signature: Report["signature"]): string => {
   return "The appended signature trailer was not accepted as an unvalidated PKCS#7 range.";
 };
 
-const modinfoSectionLocation = (
+const locateStoredSection = <Reason extends string>(
   section: ElfSection | undefined,
   fileLength: number,
   use: SectionUse,
-):
-  | { readonly ready: false; readonly result: NonNullable<Report["modinfo"]> }
-  | {
-      readonly ready: true;
-      readonly location: { offset: number; bytes: number };
-      readonly compressed: boolean;
-    } => {
-  if (section === undefined)
-    return {
-      ready: false,
-      result: {
-        status: use.namesComplete ? "absent" : "unknown",
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: null,
-      },
-    };
-  const location = locationOf(section);
-  if (section.type === 8 || location === null || !inFile(section, fileLength))
-    return {
-      ready: false,
-      result: {
-        status: "malformed",
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: "modinfo_section_not_file_backed",
-      },
-    };
-  return { ready: true, location, compressed: section.compressed };
-};
-
-const versionsSectionLocation = (
-  section: ElfSection | undefined,
-  fileLength: number,
-  bits: 32 | 64,
-  use: SectionUse,
-):
-  | { readonly ready: false; readonly result: NonNullable<Report["versions"]> }
-  | {
-      readonly ready: true;
-      readonly location: { offset: number; bytes: number };
-      readonly compressed: boolean;
-    } => {
-  const layout =
-    bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60";
-  const entryBytes = KERNEL_MODULE_VERSION_ENTRY_BYTES;
-  if (section === undefined)
-    return {
-      ready: false,
-      result: {
-        status: use.namesComplete ? "absent" : "unknown",
-        layout,
-        entry_bytes: entryBytes,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: null,
-      },
-    };
-  const location = locationOf(section);
-  if (section.type === 8 || location === null || !inFile(section, fileLength))
-    return {
-      ready: false,
-      result: {
-        status: "malformed",
-        layout,
-        entry_bytes: entryBytes,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: "versions_section_not_file_backed",
-      },
-    };
-  return { ready: true, location, compressed: section.compressed };
+  malformedReason: Reason,
+) => {
+  const location = section === undefined ? null : elfSectionLocation(section);
+  if (
+    section !== undefined &&
+    section.type !== 8 &&
+    location !== null &&
+    elfSectionFitsFile(section, fileLength)
+  )
+    return { ready: true as const, location, compressed: section.compressed };
+  const status: "absent" | "unknown" | "malformed" =
+    section !== undefined
+      ? "malformed"
+      : use.namesComplete
+        ? "absent"
+        : "unknown";
+  return {
+    ready: false as const,
+    status,
+    report: {
+      location: null,
+      sha256: null,
+      entries: [],
+      reason: section === undefined ? null : malformedReason,
+    },
+  };
 };
 
 interface KernelModulePrepared {
@@ -710,7 +632,7 @@ const finalizeKernelModule = (
     (section) => section.name?.startsWith("__ksymtab") === true,
   );
   const ksymtabSections = ksymtabNamed.filter(
-    (section) => section.type !== 8 && inFile(section, fileLength),
+    (section) => section.type !== 8 && elfSectionFitsFile(section, fileLength),
   );
   const unbacked = ksymtabNamed.length - ksymtabSections.length;
   if (unbacked > 0)
@@ -718,7 +640,7 @@ const finalizeKernelModule = (
       `${String(unbacked)} __ksymtab* section(s) are declared but not file-backed, so their ranges are unknown.`,
     );
   const ksymtab = ksymtabSections.flatMap((section) => {
-    const location = locationOf(section);
+    const location = elfSectionLocation(section);
     if (section.name === null || location === null) return [];
     const fitsName =
       section.name.length <= MAX_KERNEL_MODULE_SECTION_NAME_BYTES;
@@ -819,14 +741,16 @@ export const parseKernelModuleFromHandle = async (
     source,
     "inspect_kernel_module",
     () => yieldArtifactRead(signal),
+    { structureBytes: input.max_structure_bytes },
   );
   const facts = headerFacts(image);
   if (facts.type !== 1) return notApplicable(artifact, facts);
   const prepared = prepareKernelModule(image);
-  const modinfoLoc = modinfoSectionLocation(
+  const modinfoLoc = locateStoredSection(
     prepared.modinfoSection,
     source.size,
     prepared.use,
+    "modinfo_section_not_file_backed",
   );
   const modinfo = modinfoLoc.ready
     ? parseModinfoStored(
@@ -841,12 +765,12 @@ export const parseKernelModuleFromHandle = async (
         prepared.examined,
         input,
       )
-    : modinfoLoc.result;
-  const versionsLoc = versionsSectionLocation(
+    : { status: modinfoLoc.status, ...modinfoLoc.report };
+  const versionsLoc = locateStoredSection(
     prepared.versionsSection,
     source.size,
-    image.bits,
     prepared.use,
+    "versions_section_not_file_backed",
   );
   const versions = versionsLoc.ready
     ? parseVersionsStored(
@@ -862,7 +786,11 @@ export const parseKernelModuleFromHandle = async (
         prepared.examined,
         input.max_entries,
       )
-    : versionsLoc.result;
+    : {
+        status: versionsLoc.status,
+        ...versionsRecordLayout(image.bits),
+        ...versionsLoc.report,
+      };
   const signature = await parseSignatureFromSource(source, signal);
   return finalizeKernelModule(
     source.size,

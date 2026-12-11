@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { z } from "zod";
@@ -105,9 +106,7 @@ export const projectManagedArtifactView = (
     requires_mvid: managedModuleRow(report)?.mvid ?? null,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_managed_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_managed_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [

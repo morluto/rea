@@ -12,7 +12,11 @@ import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { protobufHar } from "../../fixtures/protobufCapture.js";
+import {
+  protobufHar,
+  protobufHarRecordCliArguments,
+  protobufHarRecordMcpArguments,
+} from "../../fixtures/protobufCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -120,33 +124,19 @@ cliTest(
         // Keep CLI refusal parity on one collision and both orders in MCP.
         if (scope === "same-file" && !reverse) {
           const output = await cli.run({
-            arguments: [
-              "inspect-web-network-capture",
+            arguments: protobufHarRecordCliArguments(
               capture,
-              "har",
-              "--record",
-              "0",
-              "--protobuf-schema",
               descriptor,
-              "--protobuf-message",
               messageType,
-              "--json",
-            ],
+            ),
           });
           expect(output.exitCode).toBe(1);
           expect(output.json).toMatchObject(expected);
         }
-        const response = await call("inspect_web_network_capture", {
-          capture_path: capture,
-          format: "har",
-          record_ordinals: [0],
-          protobuf: {
-            schema: {
-              descriptor_set_path: descriptor,
-              message_type: messageType,
-            },
-          },
-        });
+        const response = await call(
+          "inspect_web_network_capture",
+          protobufHarRecordMcpArguments(capture, descriptor, messageType),
+        );
         expect(
           parseMcpToolError(response).error,
           `${scope}-${reverse}`,
@@ -200,17 +190,10 @@ cliTest(
       ["Outer.Message", "nested_value"],
       ["capture.Message", "package_value"],
     ] as const) {
-      const response = await call("inspect_web_network_capture", {
-        capture_path: capture,
-        format: "har",
-        record_ordinals: [0],
-        protobuf: {
-          schema: {
-            descriptor_set_path: descriptor,
-            message_type: messageType,
-          },
-        },
-      });
+      const response = await call(
+        "inspect_web_network_capture",
+        protobufHarRecordMcpArguments(capture, descriptor, messageType),
+      );
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       const report = webNetworkCaptureSchema.parse(
         parseEvidence(response.structuredContent).normalized_result,

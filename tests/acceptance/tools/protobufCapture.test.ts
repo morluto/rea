@@ -14,6 +14,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   protobufCaptureDescriptor,
   protobufHar,
+  protobufHarRecordCliArguments,
+  protobufHarRecordMcpArguments,
   protobufFrame,
   protobufCaptureBody,
 } from "../../fixtures/protobufCapture.js";
@@ -66,17 +68,11 @@ async function prepareMcpCapture(
   const descriptor = join(root, "capture.pb");
   await writeFile(capture, protobufHar());
   await writeFile(descriptor, protobufCaptureDescriptor());
-  const args: CaptureRequest = {
-    capture_path: capture,
-    format: "har",
-    record_ordinals: [0],
-    protobuf: {
-      schema: {
-        descriptor_set_path: descriptor,
-        message_type: "capture.Message",
-      },
-    },
-  };
+  const args: CaptureRequest = protobufHarRecordMcpArguments(
+    capture,
+    descriptor,
+    "capture.Message",
+  );
   return { call, args, root, capture, descriptor };
 }
 
@@ -525,18 +521,11 @@ captureTest(
       mcp.call,
     );
     const cliResult = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
+      arguments: protobufHarRecordCliArguments(
         capture,
-        "har",
-        "--record",
-        "0",
-        "--protobuf-schema",
         descriptor,
-        "--protobuf-message",
         "capture.Message",
-        "--json",
-      ],
+      ),
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
     const redacted = await call("inspect_web_network_capture", {

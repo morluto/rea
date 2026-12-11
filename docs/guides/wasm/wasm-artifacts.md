@@ -21,7 +21,10 @@ the caller's requested interpretation; ordinary .hop database routing is unchang
 ## Configure WABT
 
 Set `REA_WABT_BIN_DIRECTORY` to an absolute directory containing executable
-`wasm-validate`, `wasm-objdump` and `wasm2wat` (with `.exe` on Windows). Missing
+`wasm-validate`, `wasm-objdump` and `wasm2wat` (with `.exe` on Windows). This
+setting can be saved with `rea config --set REA_WABT_BIN_DIRECTORY=/path/to/bin`
+so a plugin install, which has no `rea setup` registration to carry the
+variable, does not need a client-wide environment variable. Missing
 executables, unsupported banners and inaccessible tools produce actionable
 unavailable diagnostics. Capability discovery reports configured availability;
 execution validates tool files and version banners. Host process-ownership and

@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
-import { projectAnalysisView } from "./analysisView.js";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
 const digest = (fill: string) => fill.repeat(64);
 const file = (index: number, ffs_file?: unknown) => ({
@@ -42,12 +41,7 @@ const project = (report: unknown, view: unknown) => {
     normalizedResult: report,
     limitations: [],
   };
-  const result = projectAnalysisView(
-    parent,
-    analysisViewRequestSchema.parse(view),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
+  return projectView(parent, view);
 };
 
 it("reads extraction Evidence saved before files recorded their FFS owner", () => {

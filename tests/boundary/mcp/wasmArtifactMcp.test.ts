@@ -16,7 +16,7 @@ import { wasmArtifactSummaryViewResultSchema } from "../../../src/domain/analysi
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createServer } from "../../../src/server/createServer.js";
-import { err, ok } from "../../../src/domain/result.js";
+import { ok } from "../../../src/domain/result.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -309,7 +309,10 @@ it.each([undefined, "summary"] as const)(
       },
       { signal: controller.signal },
     );
-    const rejected = expect(cancellation).rejects.toThrow();
+    const rejected = expect(cancellation).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("cancel after provider work starts"),
+    });
     try {
       await wasmProviderStart.reached(cancellation, "WASM provider start");
       controller.abort(new Error("cancel after provider work starts"));

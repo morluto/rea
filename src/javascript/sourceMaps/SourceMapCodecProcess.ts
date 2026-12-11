@@ -1,17 +1,19 @@
+import { createInterface } from "node:readline";
 import { readStableArtifact } from "../../resources/index.js";
 import {
   selectedSourceMapLimits,
-  sourceMapLimitRecovery,
   sourceMapLimitsSchema,
 } from "../../domain/sourceMapLimits.js";
 import { traceSourceMap } from "./TraceSourceMap.js";
 import {
   isSourceMapFailure,
+  isSourceMapLimit,
   SOURCE_MAP_FORMAT,
   sourceMapLimitFailure,
 } from "../../domain/sourceMapFormat.js";
 import { malformedInput } from "../../domain/parseFailure.js";
 import {
+  codecSourceMapLimitFieldSchema,
   sourceMapCodecInputSchema,
   sourceMapCodecReplySchema,
 } from "./SourceMapCodecProtocol.js";
@@ -19,14 +21,14 @@ import { z } from "zod";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 /** Dedicated process entrypoint invoked only for an explicitly selected map. */
-const execute = async (): Promise<string> => {
+const execute = async (
+  path: string | undefined,
+  selection: unknown,
+): Promise<string> => {
   try {
-    const path = process.argv[2];
     if (path === undefined)
       throw malformedInput(SOURCE_MAP_FORMAT, "Codec request path is missing.");
-    const selected = sourceMapLimitsSchema.parse(
-      JSON.parse(process.argv[3] ?? "{}"),
-    );
+    const selected = sourceMapLimitsSchema.parse(selection);
     const limits = selectedSourceMapLimits(selected);
     const data = await readStableArtifact(path, limits.outputBytes);
     // Source maps on disk may carry a BOM signature (RFC 8259 8.1).
@@ -64,17 +66,47 @@ const execute = async (): Promise<string> => {
       )
     )
       throw cause;
+    const parsedLimit = isSourceMapLimit(cause)
+      ? codecSourceMapLimitFieldSchema.safeParse(cause.failure.limit.name)
+      : undefined;
     return JSON.stringify({
       state: "failure",
       reason:
         !isSourceMapFailure(cause) ||
         cause.kind === "malformed" ||
         cause.kind === "truncated"
-          ? "format"
+          ? "malformed"
           : cause.kind,
       message: cause.message,
+      ...(parsedLimit?.success && isSourceMapLimit(cause)
+        ? {
+            limit: {
+              field: parsedLimit.data,
+              maximum: cause.failure.limit.maximum,
+            },
+          }
+        : {}),
     });
   }
 };
 
-process.stdout.write(await execute());
+if (process.argv[2] === "--session") {
+  const requests = createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  });
+  for await (const line of requests) {
+    const request = JSON.parse(line);
+    const reply = await execute(request.path, request.limits);
+    await new Promise<void>((resolve, reject) => {
+      process.stdout.write(reply + "\n", (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
+} else {
+  process.stdout.write(
+    await execute(process.argv[2], JSON.parse(process.argv[3] ?? "{}")),
+  );
+}

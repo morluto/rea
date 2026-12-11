@@ -1,3 +1,4 @@
+import { completeCapture } from "../../../src/domain/browserCompleteness.fixture.js";
 import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
 import { createWebTextArtifact } from "../../../src/domain/webContentArtifact.js";
 
@@ -37,23 +38,10 @@ export const createWebPageInspection = (
       observation_ms: 1_000,
     },
     completeness: {
+      ...completeCapture(),
       status: "attach_limited",
       conditions: ["attach_limited"],
-      policy_filtered_sections: [],
       attach_limited_sections: ["network_requests"],
-      truncated_sections: [],
-      unavailable_sections: [],
-      excluded: [],
-      dropped_events: {
-        scripts: 0,
-        network_requests: 0,
-        console_events: 0,
-        websocket_connections: 0,
-        websocket_frames: 0,
-        webmcp_tools: 0,
-        timeline_events: 0,
-        total: 0,
-      },
     },
     frames: [],
     dom: {

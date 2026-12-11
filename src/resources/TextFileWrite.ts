@@ -9,6 +9,7 @@ import {
   stat,
   type FileHandle,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
 import {
@@ -39,6 +40,15 @@ export interface TextWriteCancellation {
   readonly operation: string;
 }
 
+/**
+ * Whether an existing destination may be replaced. `exceptOpenTarget` allows
+ * replacement except of the open analysis target's files, compared by device
+ * and inode so another spelling of the same file is still refused.
+ */
+export type TextFileOverwrite =
+  | boolean
+  | { readonly exceptOpenTarget: readonly string[] };
+
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
 
@@ -46,7 +56,7 @@ type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
 export const writeTextFile = async (
   encoded: string,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
 ): Promise<TextWriteResult<EvidenceFileError>> =>
   writeTextParts([encoded], path, overwrite, resources);
@@ -55,20 +65,20 @@ export const writeTextFile = async (
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
 ): Promise<TextWriteResult<EvidenceFileError>>;
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation: TextWriteCancellation | undefined,
 ): Promise<TextWriteResult>;
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
 ): Promise<TextWriteResult> {
@@ -95,7 +105,7 @@ export function writeTextParts(
 const writeTextPartsOwned = async (
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
 ): Promise<TextWriteResult> => {
@@ -128,12 +138,22 @@ const writeTextPartsOwned = async (
         return err(
           new EvidenceFileError("write", "exists", { path: requestedPath }),
         );
+      if (
+        typeof overwrite === "object" &&
+        (await isAnyOf(existing, overwrite.exceptOpenTarget))
+      )
+        return err(
+          new EvidenceFileError("write", "exists", {
+            path: requestedPath,
+            userMessage: `${requestedPath} is the open analysis target; choose another destination.`,
+          }),
+        );
     }
     assertWriteActive(cancellation);
     const bytes = await publishFile(
       destination,
       parts,
-      overwrite,
+      overwrite !== false,
       resources,
       cancellation,
     );
@@ -242,6 +262,19 @@ export const fileAccessFailureReason = (
   if (code === "ENAMETOOLONG") return "path-limit";
   if (code === "ELOOP") return "symlink-traversal";
   return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "io";
+};
+
+/** Whether `file` is the same file as one of `paths`; unreadable paths match nothing. */
+const isAnyOf = async (
+  file: Stats,
+  paths: readonly string[],
+): Promise<boolean> => {
+  for (const path of paths) {
+    const other = await stat(path).catch(() => undefined);
+    if (other !== undefined && other.dev === file.dev && other.ino === file.ino)
+      return true;
+  }
+  return false;
 };
 
 const publishFile = async (

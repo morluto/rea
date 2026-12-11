@@ -6,7 +6,7 @@ import type { EvidenceLocation } from "../domain/evidence.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import {
   inspectMachoSchema,
@@ -311,14 +311,14 @@ export const inspectNativeMacho = async (
     if (binary.header.fileType !== MH_DSYM)
       return err(unusableNativeCommandOutput(unbackedTextFailure));
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         "inspect_macho",
         context.target.path,
-        "The selected Mach-O is a dSYM companion whose unbacked text sections are unsupported by dyld_info inspection",
+        "macho",
+        "The selected Mach-O is a dSYM companion whose unbacked text sections are unsupported by dyld_info inspection; select the matching linked executable",
         {
+          field: "filetype",
           capturedOutput: nativeMachoCapturedOutput(unbackedTextFailure),
-          remediationAction:
-            "Select the matching linked Mach-O executable for native inspection; this operation does not inspect dSYM companions with unbacked text sections.",
         },
       ),
     );
@@ -331,14 +331,14 @@ export const inspectNativeMacho = async (
       return err(unusableNativeCommandOutput(fileTypeFailure));
     const typeName = fileType === 4 ? "CORE" : "FVMLIB";
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         "inspect_macho",
         context.target.path,
-        `dyld_info refused the selected Mach-O file type MH_${typeName} (${fileType}): ${diagnostic}`,
+        "macho",
+        `dyld_info refused the selected Mach-O file type MH_${typeName} (${fileType}); it reads linked executables and relocatable objects: ${diagnostic}`,
         {
+          field: "filetype",
           capturedOutput: nativeMachoCapturedOutput(fileTypeFailure),
-          remediationAction:
-            "Select a linked Mach-O executable or relocatable object for native inspection; dyld_info refused the selected file type.",
         },
       ),
     );
@@ -388,10 +388,11 @@ export const inspectNativeMacho = async (
     sliceOutput(dyldImports),
     hasChainedFixups,
   );
-  if (parsedImports.needsNameInventory) {
+  if (parsedImports.needsNameInventory || parsedImports.needsImportTable) {
     // Chained rows print entries of the binary's own import table by ordinal.
     // Its exact names settle the ordinal spacing even for imports that the
-    // symbol table omits or lists as defined, such as weak-def coalescing.
+    // symbol table omits or lists as defined, such as weak-def coalescing,
+    // and separate a printed bind addend from the name it follows.
     const chainedTable = hasChainedFixups
       ? await readChainedImportNames(context, binary, offset, size)
       : undefined;
@@ -402,7 +403,13 @@ export const inspectNativeMacho = async (
         undefined,
         chainedTable.value,
       );
-    else {
+    else if (!parsedImports.needsNameInventory) {
+      // Symbol-table names cannot tell an addend from a literal name suffix.
+      if (chainedTable !== undefined)
+        limitations.push(
+          `The chained-fixup import table is unusable (${chainedTable.error}); chained import names ending in a +0x suffix stay ambiguous.`,
+        );
+    } else {
       if (chainedTable !== undefined)
         limitations.push(
           `The chained-fixup import table is unusable (${chainedTable.error}); chained import names are matched against the undefined symbol table instead.`,
@@ -659,7 +666,7 @@ const encryptionCoverage = ({
       limitations: [
         encryption.status === "not-mach-o"
           ? "Encryption load commands were not read: the structural reader did not recognize a Mach-O image."
-          : `Encryption load commands were not read: ${encryption.reason}`,
+          : `Encryption load commands were not read: ${encryption.status === "failed" ? encryption.failure.detail : encryption.reason}`,
       ],
     };
   const items = encryption.slices.map((slice) => {

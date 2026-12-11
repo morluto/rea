@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { createEvidence } from "../../../src/domain/evidence.js";
+import type { WasmInterface } from "../../../src/domain/wasm/wasmInterface.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { WasmArtifactExecution } from "../../../src/ports/wasm/WasmArtifactPort.js";
 import type { WasmArtifact } from "../../../src/domain/wasm/wasmArtifact.js";
@@ -45,6 +47,28 @@ export const wasmArtifactFixture = (
   network_fetch: "not-performed" as const,
   limitations: ["Source-owned transport seam."],
 });
+export const wasmEvidenceFixture = (
+  interfaceFacts?: WasmInterface,
+  format: "file" | "pe" = "file",
+) => {
+  const report = wasmArtifactFixture();
+  if (interfaceFacts !== undefined) report.interface = interfaceFacts;
+  return createEvidence(
+    {
+      path: report.artifact.path,
+      sha256: report.artifact.sha256,
+      format,
+    },
+    { id: "fixture", name: "typed fixture", version: "1" },
+    {
+      operation: "inspect_wasm_artifact",
+      parameters: { path: report.artifact.path },
+      result: report,
+      confidence: "observed",
+    },
+  );
+};
+
 export const wasmArtifactExecution = (
   value = wasmArtifactFixture(),
 ): WasmArtifactExecution => {

@@ -100,7 +100,6 @@ const childSchemaPosition = (
 
 class BudgetedSchemaSerializer {
   readonly chunks: string[] = [];
-  resolved = true;
   private readonly active = new Map<JsonSchemaScope, Set<string>>();
 
   constructor(
@@ -121,6 +120,14 @@ class BudgetedSchemaSerializer {
     return true;
   }
 
+  private isStrippedAnnotation(key: string, isRoot: boolean): boolean {
+    return (
+      this.strip &&
+      annotationKeys.has(key) &&
+      !(isRoot && key === "description")
+    );
+  }
+
   private isSkippedKey(
     key: string,
     position: SchemaPosition,
@@ -137,50 +144,25 @@ class BudgetedSchemaSerializer {
     )
       return true;
     const isRoot = mode === "root" || mode === "root-siblings";
-    return (
-      this.strip &&
-      annotationKeys.has(key) &&
-      !(isRoot && key === "description")
-    );
+    return this.isStrippedAnnotation(key, isRoot);
   }
 
-  private isEffectivelyEmpty(
+  private hasSchemaField(
     value: Record<string, unknown>,
     isRoot: boolean,
+    mode: "all" | "siblings",
   ): boolean {
     for (const key in value) {
       if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
       if (
-        this.strip &&
-        annotationKeys.has(key) &&
-        !(isRoot && key === "description")
+        mode === "siblings" &&
+        (key === "$ref" ||
+          key === "$id" ||
+          key === "$anchor" ||
+          key === "$schema")
       )
         continue;
-      return false;
-    }
-    return true;
-  }
-
-  private hasSiblings(
-    value: Record<string, unknown>,
-    isRoot: boolean,
-  ): boolean {
-    for (const key in value) {
-      if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
-      if (
-        key === "$ref" ||
-        key === "$id" ||
-        key === "$anchor" ||
-        key === "$schema"
-      )
-        continue;
-      if (
-        this.strip &&
-        annotationKeys.has(key) &&
-        !(isRoot && key === "description")
-      )
-        continue;
-      return true;
+      if (!this.isStrippedAnnotation(key, isRoot)) return true;
     }
     return false;
   }
@@ -239,10 +221,9 @@ class BudgetedSchemaSerializer {
       Object.hasOwn(value, "$dynamicAnchor") ||
       Object.hasOwn(value, "$recursiveAnchor")
     ) {
-      this.resolved = false;
       return false;
     }
-    if (this.isEffectivelyEmpty(value, isRoot))
+    if (!this.hasSchemaField(value, isRoot, "all"))
       return this.emitAscii(EMPTY_SCHEMA_JSON);
     if (Object.hasOwn(value, "$ref") && typeof value.$ref === "string")
       return this.visitReference(value, value.$ref, currentScope, isRoot);
@@ -261,25 +242,18 @@ class BudgetedSchemaSerializer {
     isRoot: boolean,
   ): boolean {
     let scopeRefs = this.active.get(currentScope);
-    if (scopeRefs?.has(ref)) {
-      this.resolved = false;
-      return false;
-    }
+    if (scopeRefs?.has(ref)) return false;
     const target = this.references.resolve(currentScope, ref);
     if (
       target.kind !== "target" ||
       (this.strip && this.isStrippedTarget(currentScope, target.path))
     ) {
-      this.resolved = false;
       return false;
     }
-    const siblings = this.hasSiblings(value, isRoot);
+    const siblings = this.hasSchemaField(value, isRoot, "siblings");
     // Draft 7 ignores siblings, while clients such as Ajv also apply them.
     // Do not label either interpretation an equivalent inline advertisement.
-    if (currentScope.dialect === "draft-07" && siblings) {
-      this.resolved = false;
-      return false;
-    }
+    if (currentScope.dialect === "draft-07" && siblings) return false;
     if (scopeRefs === undefined) {
       scopeRefs = new Set();
       this.active.set(currentScope, scopeRefs);
@@ -325,7 +299,7 @@ class BudgetedSchemaSerializer {
         position === "schema" &&
         key === "not" &&
         isSchemaObject(child) &&
-        this.isEffectivelyEmpty(child, false)
+        !this.hasSchemaField(child, false, "all")
       ) {
         if (!this.emitAscii("{}")) return false;
         continue;
@@ -450,10 +424,7 @@ export const inlineWithinBudget = (
     references,
     options?.stripAnnotations === true,
   );
-  if (
-    !serializer.visit(root, "schema", references.rootScope, true) ||
-    !serializer.resolved
-  )
+  if (!serializer.visit(root, "schema", references.rootScope, true))
     return undefined;
   const expanded: unknown = JSON.parse(serializer.chunks.join(""));
   if (!isSchemaObject(expanded)) return undefined;
@@ -464,51 +435,67 @@ export const inlineWithinBudget = (
   return serializedBytes(schema) <= budgetBytes ? schema : undefined;
 };
 
-/** Preserve every possible type, including referenced and nullable unions. */
-const detectedTypes = (
-  schema: unknown,
-  references: JsonSchemaReferences,
-  inherited: JsonSchemaScope | undefined,
-  active: ReadonlySet<object> = new Set(),
-): readonly string[] | undefined => {
-  if (!isSchemaObject(schema)) return undefined;
-  const scope = references.enter(schema, inherited);
-  if (scope === undefined) return undefined;
-  if (typeof schema.$ref === "string") {
-    if (active.has(schema)) return undefined;
-    const target = references.resolve(scope, schema.$ref);
-    return target.kind === "target"
-      ? detectedTypes(
-          target.value,
-          references,
-          scope,
-          new Set([...active, schema]),
-        )
-      : undefined;
-  }
-  if (typeof schema.type === "string") return [schema.type];
-  if (
-    Array.isArray(schema.type) &&
-    schema.type.every((type) => typeof type === "string")
-  )
-    return schema.type;
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    const enumTypes = enumValueTypes(schema.enum);
-    if (enumTypes.every((type) => jsonValueTypes.includes(type)))
-      return enumTypes;
-  }
-  const alternatives = Array.isArray(schema.anyOf)
-    ? schema.anyOf
-    : Array.isArray(schema.oneOf)
-      ? schema.oneOf
-      : [];
-  if (alternatives.length === 0) return undefined;
-  const types = alternatives.map((branch) =>
-    detectedTypes(branch, references, scope, active),
-  );
-  if (types.some((type) => type === undefined)) return undefined;
-  return [...new Set(types.flatMap((type) => type ?? []))];
+/** Resolve references and union branches without losing their source scopes. */
+const collectAlternatives = <Item>(
+  observe: (
+    schema: Record<string, unknown>,
+    scope: JsonSchemaScope,
+  ) => readonly Item[] | undefined | null,
+  combine: (items: Item[]) => readonly Item[] = (items) => items,
+) => {
+  const collect = (
+    schema: unknown,
+    references: JsonSchemaReferences,
+    inherited: JsonSchemaScope | undefined,
+    active: ReadonlySet<object> = new Set(),
+  ): readonly Item[] | undefined => {
+    if (!isSchemaObject(schema)) return undefined;
+    const scope = references.enter(schema, inherited);
+    if (scope === undefined) return undefined;
+    if (typeof schema.$ref === "string") {
+      if (active.has(schema)) return undefined;
+      const target = references.resolve(scope, schema.$ref);
+      return target.kind === "target"
+        ? collect(target.value, references, scope, new Set([...active, schema]))
+        : undefined;
+    }
+    // null asks to inspect the union; undefined is an unresolved result.
+    const observed = observe(schema, scope);
+    if (observed !== null) return observed;
+    const alternatives = Array.isArray(schema.anyOf)
+      ? schema.anyOf
+      : Array.isArray(schema.oneOf)
+        ? schema.oneOf
+        : [];
+    if (alternatives.length === 0) return undefined;
+    const nested = alternatives.map((branch) =>
+      collect(branch, references, scope, active),
+    );
+    return nested.some((items) => items === undefined)
+      ? undefined
+      : combine(nested.flatMap((items) => items ?? []));
+  };
+  return collect;
 };
+
+/** Preserve every possible type, including referenced and nullable unions. */
+const detectedTypes = collectAlternatives<string>(
+  (schema) => {
+    if (typeof schema.type === "string") return [schema.type];
+    if (
+      Array.isArray(schema.type) &&
+      schema.type.every((type) => typeof type === "string")
+    )
+      return schema.type;
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+      const enumTypes = enumValueTypes(schema.enum);
+      if (enumTypes.every((type) => jsonValueTypes.includes(type)))
+        return enumTypes;
+    }
+    return null;
+  },
+  (types) => [...new Set(types)],
+);
 
 interface ScopedSchema {
   readonly schema: Record<string, unknown>;
@@ -520,52 +507,21 @@ interface ScopedSchema {
  * schemas and unresolved references are unknown because one item type would
  * not describe every accepted element.
  */
-const arrayItemAlternatives = (
-  schema: unknown,
-  references: JsonSchemaReferences,
-  inherited: JsonSchemaScope | undefined,
-  active: ReadonlySet<object> = new Set(),
-): readonly ScopedSchema[] | undefined => {
-  if (!isSchemaObject(schema)) return undefined;
-  const scope = references.enter(schema, inherited);
-  if (scope === undefined) return undefined;
-  if (typeof schema.$ref === "string") {
-    if (active.has(schema)) return undefined;
-    const target = references.resolve(scope, schema.$ref);
-    return target.kind === "target"
-      ? arrayItemAlternatives(
-          target.value,
-          references,
-          scope,
-          new Set([...active, schema]),
-        )
-      : undefined;
-  }
-  const types =
-    typeof schema.type === "string"
-      ? [schema.type]
-      : Array.isArray(schema.type)
-        ? schema.type
-        : undefined;
-  if (types !== undefined) {
+const arrayItemAlternatives = collectAlternatives<ScopedSchema>(
+  (schema, scope) => {
+    const types =
+      typeof schema.type === "string"
+        ? [schema.type]
+        : Array.isArray(schema.type)
+          ? schema.type
+          : undefined;
+    if (types === undefined) return null;
     if (!types.includes("array")) return [];
     return isSchemaObject(schema.items) && schema.prefixItems === undefined
       ? [{ schema: schema.items, scope }]
       : undefined;
-  }
-  const alternatives = Array.isArray(schema.anyOf)
-    ? schema.anyOf
-    : Array.isArray(schema.oneOf)
-      ? schema.oneOf
-      : [];
-  if (alternatives.length === 0) return undefined;
-  const nested = alternatives.map((branch) =>
-    arrayItemAlternatives(branch, references, scope, active),
-  );
-  return nested.some((items) => items === undefined)
-    ? undefined
-    : nested.flatMap((items) => items ?? []);
-};
+  },
+);
 
 /** Nested arrays beyond this level advertise an unconstrained item schema. */
 const REDUCED_ITEM_MAX_DEPTH = 3;
@@ -648,14 +604,119 @@ const reducedPropertyTypes = (
 };
 
 /**
+ * A root property's schema at the end of its reference chain, each reference
+ * resolved in the scope of the schema that holds it, or undefined when one
+ * does not resolve. The hop bound also ends a reference cycle.
+ */
+export const resolveRootProperty = (
+  value: unknown,
+  references: JsonSchemaReferences,
+): unknown => {
+  let resolved = value;
+  let scope: JsonSchemaScope | undefined = references.rootScope;
+  for (let hops = 0; isSchemaObject(resolved) && hops < 8; hops++) {
+    scope = references.enter(resolved, scope);
+    if (scope === undefined || typeof resolved.$ref !== "string") break;
+    const target = references.resolve(scope, resolved.$ref);
+    if (target.kind !== "target") return undefined;
+    resolved = target.value;
+  }
+  return resolved;
+};
+
+/** Value rules a reduced scalar property keeps; each is a few bytes. */
+const SCALAR_RULE_KEYS = [
+  "enum",
+  "const",
+  "pattern",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+] as const;
+const SCALAR_TYPES: ReadonlySet<string> = new Set([
+  "string",
+  "integer",
+  "number",
+  "boolean",
+]);
+
+const onlyScalarRules = (schema: unknown): schema is Record<string, unknown> =>
+  isSchemaObject(schema) &&
+  Object.keys(schema).every((key) =>
+    (SCALAR_RULE_KEYS as readonly string[]).includes(key),
+  );
+
+/**
+ * The values of a union whose every member is a literal of one scalar type,
+ * such as `anyOf: [{const: "complete"}, {const: "summary"}]`, or undefined.
+ */
+const literalUnionValues = (
+  schema: Record<string, unknown>,
+  references: JsonSchemaReferences,
+): readonly unknown[] | undefined => {
+  if (!Array.isArray(schema.anyOf) || schema.anyOf.length === 0)
+    return undefined;
+  const values: unknown[] = [];
+  const types = new Set<unknown>();
+  for (const member of schema.anyOf) {
+    const resolved = resolveRootProperty(member, references);
+    if (!isSchemaObject(resolved)) return undefined;
+    types.add(resolved.type);
+    if (Object.hasOwn(resolved, "const")) values.push(resolved.const);
+    else if (Array.isArray(resolved.enum)) values.push(...resolved.enum);
+    else return undefined;
+  }
+  const [type] = types;
+  return types.size === 1 && typeof type === "string" && SCALAR_TYPES.has(type)
+    ? values
+    : undefined;
+};
+
+/**
+ * The value rules of a scalar root property: its enum, pattern and bounds,
+ * including `allOf` members that hold only such rules, or the values of a
+ * union of literals. A reduced schema keeps
+ * them because an agent cannot discover them from the type alone; object and
+ * array structure is what the reduction omits.
+ */
+const scalarRules = (
+  value: unknown,
+  references: JsonSchemaReferences,
+): Record<string, unknown> => {
+  const resolved = resolveRootProperty(value, references);
+  if (!isSchemaObject(resolved)) return {};
+  const literals = literalUnionValues(resolved, references);
+  if (literals !== undefined) return { enum: literals };
+  if (typeof resolved.type !== "string" || !SCALAR_TYPES.has(resolved.type))
+    return {};
+  const rules: Record<string, unknown> = {};
+  for (const key of SCALAR_RULE_KEYS)
+    if (Object.hasOwn(resolved, key)) rules[key] = resolved[key];
+  if (Array.isArray(resolved.allOf)) {
+    const members = resolved.allOf.filter(onlyScalarRules);
+    if (members.length > 0) rules.allOf = members;
+  }
+  return rules;
+};
+
+/**
  * Present only the root property shape with per-property guidance. Used for
  * schemas whose validation structure alone exceeds the compact budget; the
- * canonical schema still rejects malformed calls server-side.
+ * canonical schema still rejects malformed calls server-side. Without
+ * `keepScalarRules`, properties keep only their types, for a schema whose
+ * scalar rules alone would not fit. `keepDescription` selects the property
+ * descriptions that are kept.
  */
 export const reduceToShallowProperties = (
   schema: Record<string, unknown>,
   reducedAnnotation: string,
   references: JsonSchemaReferences = new JsonSchemaReferences(schema),
+  keepScalarRules = true,
+  keepDescription: (name: string, property: unknown) => boolean = () => true,
 ): Record<string, unknown> => {
   const properties = isSchemaObject(schema.properties) ? schema.properties : {};
   const description = [
@@ -667,12 +728,18 @@ export const reduceToShallowProperties = (
   const shallow = Object.fromEntries(
     Object.entries(properties).map(([name, value]) => {
       const description =
-        isSchemaObject(value) && typeof value.description === "string"
+        isSchemaObject(value) &&
+        typeof value.description === "string" &&
+        keepDescription(name, value)
           ? { description: value.description }
           : {};
       return [
         name,
-        { ...reducedPropertyTypes(value, references), ...description },
+        {
+          ...reducedPropertyTypes(value, references),
+          ...(keepScalarRules ? scalarRules(value, references) : {}),
+          ...description,
+        },
       ];
     }),
   );

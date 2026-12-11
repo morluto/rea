@@ -5,7 +5,7 @@ import { safeParseJson } from "./safeJson.js";
 import { jsonStringByteLength } from "./jsonStringByteLength.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import { err, ok, type Result } from "./result.js";
-import { strictUtf8Decoder } from "./strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 const jsonValueTypeSchema = z.enum([
@@ -82,15 +82,9 @@ export const inferJsonShape = (
     throw new RangeError(
       "JSON shape byte allowance must be a non-negative safe integer",
     );
-  let text: string;
-  try {
-    text =
-      typeof source === "string"
-        ? source
-        : strictUtf8Decoder("preserve").decode(source);
-  } catch {
-    return err({ kind: "invalid-json" });
-  }
+  const text =
+    typeof source === "string" ? source : decodeUtf8PreservingBomOrNull(source);
+  if (text === null) return err({ kind: "invalid-json" });
   const parsed = safeParseJson(text);
   if (!parsed.ok) return err({ kind: "invalid-json" });
   const root = parsed.value;

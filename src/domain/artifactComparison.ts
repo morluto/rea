@@ -1,9 +1,9 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { z } from "zod";
 
 import {
   artifactOccurrenceRelationshipCoverage,
-  type ArtifactInventoryResult,
   type ArtifactNode,
   type ArtifactOccurrence,
 } from "./artifactGraph.js";
@@ -211,17 +211,13 @@ export const compareArtifacts = (
     status:
       !leftComplete || !rightComplete
         ? "truncated"
-        : changes.some(
-              ({ classification }) => classification === "contradiction",
-            )
+        : summary.contradiction > 0
           ? "contradiction"
-          : !fullyCovered
+          : !fullyCovered || summary.unknown > 0
             ? "unknown"
-            : changes.some(({ classification }) => classification === "unknown")
-              ? "unknown"
-              : changes.length === 0
-                ? "unchanged"
-                : "changed",
+            : changes.length === 0
+              ? "unchanged"
+              : "changed",
     left_manifest_id: left.inventory.manifest.manifest_id,
     right_manifest_id: right.inventory.manifest.manifest_id,
     summary,
@@ -355,10 +351,24 @@ const compareOccurrences = (
   readonly hasUnknownAsarPacking: boolean;
   readonly hasUnknownFormatDeclaration: boolean;
 } => {
+  const leftEntriesCovered = hasCompleteInventoryCoverage(
+    left,
+    "container-entries",
+  );
+  const rightEntriesCovered = hasCompleteInventoryCoverage(
+    right,
+    "container-entries",
+  );
   const leftNodes = new Map(left.nodes.map((item) => [item.artifact_id, item]));
   const rightNodes = new Map(
     right.nodes.map((item) => [item.artifact_id, item]),
   );
+  const comparableRootDigest = hasComparableRootDigest(left, right);
+  const compareDirectorySourceNames =
+    left.manifest.root_format === "directory" &&
+    right.manifest.root_format === "directory";
+  const partialRootDigest =
+    hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
   const rightRelationsFor = relationsForOccurrence(right);
   const paths = [
@@ -392,7 +402,10 @@ const compareOccurrences = (
     }
     const leftOccurrence = leftMatches[0];
     const rightOccurrence = rightMatches[0];
-    const metadata = occurrenceMetadata({ leftOccurrence, rightOccurrence });
+    const metadata = occurrenceMetadata(
+      { leftOccurrence, rightOccurrence },
+      { compareDirectorySourceNames },
+    );
     if (leftOccurrence !== undefined && rightOccurrence !== undefined) {
       if (metadata.asarPacking === "unknown") hasUnknownAsarPacking = true;
       if (metadata.formatDeclaration === "unknown")
@@ -409,8 +422,16 @@ const compareOccurrences = (
         leftRelationsFor(leftOccurrence),
         rightRelationsFor(rightOccurrence),
       ),
-      rootCovered: coverage.root,
-      entriesCovered: coverage.entries,
+      compareRootContentDigest: path !== "." || comparableRootDigest,
+      rootContentIdentityUnknown:
+        path === "." &&
+        (partialRootDigest || (!comparableRootDigest && !coverage.entries)),
+      absenceCovered:
+        path === "."
+          ? coverage.root
+          : leftOccurrence === undefined
+            ? leftEntriesCovered
+            : rightEntriesCovered,
       evidenceLinks,
     });
     if (change !== null) output.push(change);
@@ -428,10 +449,7 @@ const occurrencesByPath = (
 ): ReadonlyMap<string, ArtifactOccurrence[]> => {
   const output = new Map<string, ArtifactOccurrence[]>();
   for (const occurrence of occurrences) {
-    const matches = output.get(occurrence.logical_path);
-    if (matches === undefined)
-      output.set(occurrence.logical_path, [occurrence]);
-    else matches.push(occurrence);
+    appendToMapList(output, occurrence.logical_path, occurrence);
   }
   return output;
 };
@@ -444,8 +462,9 @@ interface ClassifyPathInput {
   readonly leftNode: ArtifactNode | undefined;
   readonly rightNode: ArtifactNode | undefined;
   readonly relations: FactComparison;
-  readonly rootCovered: boolean;
-  readonly entriesCovered: boolean;
+  readonly compareRootContentDigest: boolean;
+  readonly rootContentIdentityUnknown: boolean;
+  readonly absenceCovered: boolean;
   readonly evidenceLinks: readonly string[];
 }
 
@@ -462,7 +481,7 @@ const classifyPresence = (
   input: ClassifyPathInput,
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
-  const covered = input.path === "." ? input.rootCovered : input.entriesCovered;
+  const covered = input.absenceCovered;
   if (input.leftOccurrence === undefined)
     return {
       ...base,
@@ -494,20 +513,6 @@ const classifyIntegrity = (
   return null;
 };
 
-const classifyAvailability = (
-  input: ClassifyPathInput,
-  base: ReturnType<typeof buildArtifactChangeBase>,
-): ArtifactChange | null => {
-  if (
-    input.leftOccurrence?.hash_status !== "verified" ||
-    input.rightOccurrence?.hash_status !== "verified" ||
-    input.leftNode === undefined ||
-    input.rightNode === undefined
-  )
-    return { ...base, classification: "unknown", dimensions: ["availability"] };
-  return null;
-};
-
 const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
   const base = buildArtifactChangeBase(input);
   // A declared/observed mismatch is known even without an opposite occurrence.
@@ -515,17 +520,22 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
   if (integrity !== null) return integrity;
   const presence = classifyPresence(input, base);
   if (presence !== null) return presence;
-  const declaration = classifyDeclarationRecord(input, base);
-  if (declaration.handled) return declaration.change;
-  const availability = classifyAvailability(input, base);
-  if (availability !== null) {
-    const known = occurrenceDifferences(input);
+  const stored = classifyStoredRecords(input, base);
+  if (stored !== undefined) return stored;
+  const occurrence = occurrenceDifferences(input);
+  const { leftNode: left, rightNode: right } = input;
+  if (
+    input.leftOccurrence?.hash_status !== "verified" ||
+    input.rightOccurrence?.hash_status !== "verified" ||
+    left === undefined ||
+    right === undefined
+  ) {
     const dimensions: ArtifactChange["dimensions"] = [];
-    if (known.kind) dimensions.push("kind");
-    if (known.format) dimensions.push("format");
-    if (known.executable) dimensions.push("executable");
+    if (occurrence.kind === "changed") dimensions.push("kind");
+    if (occurrence.format === "changed") dimensions.push("format");
+    if (occurrence.executable === "changed") dimensions.push("executable");
     if (input.relations === "changed") dimensions.push("relations");
-    if (known.metadata || declaredDigestsDiffer(input))
+    if (occurrence.metadata || declaredDigestsDiffer(input))
       dimensions.push("metadata");
     dimensions.push("availability");
     return {
@@ -536,22 +546,17 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
       dimensions,
     };
   }
-  const dimensions = changedDimensions(input);
-  const occurrence = occurrenceDifferences(input);
+  const dimensions = changedDimensions(left, right, occurrence, input);
   if (
+    input.rootContentIdentityUnknown ||
     declarationUnknown(input.metadata) ||
-    occurrence.kindUnknown ||
-    occurrence.formatUnknown ||
+    occurrence.kind === "unknown" ||
+    occurrence.format === "unknown" ||
+    occurrence.executable === "unknown" ||
     input.relations === "unknown" ||
-    differsWithUnknown(input.leftNode?.format, input.rightNode?.format) ||
-    differsWithMissing(
-      input.leftNode?.media_type,
-      input.rightNode?.media_type,
-    ) ||
-    differsWithMissing(
-      input.leftNode?.architecture,
-      input.rightNode?.architecture,
-    )
+    compareClassification(left.format, right.format) === "unknown" ||
+    differsWithMissing(left.media_type, right.media_type) ||
+    differsWithMissing(left.architecture, right.architecture)
   ) {
     if (dimensions.length === 0)
       return {
@@ -578,6 +583,8 @@ interface OccurrenceMetadata {
   readonly asarPacking: FactComparison;
   /** Every occurrence records `encrypted`, so a pair's comparison is known. */
   readonly encryption: Exclude<FactComparison, "unknown">;
+  /** Stored directory entry path, preserving non-NFC spellings normalized in `logical_path`. */
+  readonly directorySourcePath: Exclude<FactComparison, "unknown">;
   /** Absent when neither occurrence records a compared declaration. */
   readonly formatDeclaration: FactComparison | "absent";
   /** Unknown when either side could not read a compared field. */
@@ -587,6 +594,7 @@ interface OccurrenceMetadata {
 /** A declaration that differs even when content is unavailable. */
 const declarationChanged = (metadata: OccurrenceMetadata): boolean =>
   metadata.asarPacking === "changed" ||
+  metadata.directorySourcePath === "changed" ||
   metadata.formatDeclaration === "changed";
 
 /** A declared fact that differs: a declaration or the encryption. */
@@ -597,52 +605,48 @@ const declaredFactChanged = (metadata: OccurrenceMetadata): boolean =>
 const declarationUnknown = (metadata: OccurrenceMetadata): boolean =>
   Object.values(metadata).includes("unknown");
 
-/** Unknown classifications and absent node metadata cannot establish a difference. */
-const differsWithUnknown = (
+/** Compare observed classifications, preserving uncertainty across unequal values. */
+const compareClassification = (
   left: string | null | undefined,
   right: string | null | undefined,
-): boolean =>
-  left !== right &&
-  (left == null || right == null || left === "unknown" || right === "unknown");
+): FactComparison =>
+  left === right
+    ? "unchanged"
+    : left == null || right == null || left === "unknown" || right === "unknown"
+      ? "unknown"
+      : "changed";
 
 const differsWithMissing = (
   left: string | null | undefined,
   right: string | null | undefined,
 ): boolean => left !== right && (left == null || right == null);
 
+/** Missing permission observations cannot establish an executable-bit change. */
+const compareExecutable = (
+  left: ArtifactOccurrence | undefined,
+  right: ArtifactOccurrence | undefined,
+): FactComparison =>
+  left?.executable == null || right?.executable == null
+    ? "unknown"
+    : left.executable === right.executable
+      ? "unchanged"
+      : "changed";
+
 /** Occurrence facts remain independently comparable when content is unavailable. */
-const occurrenceDifferences = (input: {
+const occurrenceDifferences = ({
+  metadata,
+  leftOccurrence: left,
+  rightOccurrence: right,
+}: {
   readonly metadata: OccurrenceMetadata;
   readonly leftOccurrence: ArtifactOccurrence | undefined;
   readonly rightOccurrence: ArtifactOccurrence | undefined;
 }) => ({
-  kind:
-    input.leftOccurrence?.artifact_kind !==
-      input.rightOccurrence?.artifact_kind &&
-    !differsWithUnknown(
-      input.leftOccurrence?.artifact_kind,
-      input.rightOccurrence?.artifact_kind,
-    ),
-  kindUnknown: differsWithUnknown(
-    input.leftOccurrence?.artifact_kind,
-    input.rightOccurrence?.artifact_kind,
-  ),
-  format:
-    input.leftOccurrence?.artifact_format !==
-      input.rightOccurrence?.artifact_format &&
-    !differsWithUnknown(
-      input.leftOccurrence?.artifact_format,
-      input.rightOccurrence?.artifact_format,
-    ),
-  formatUnknown: differsWithUnknown(
-    input.leftOccurrence?.artifact_format,
-    input.rightOccurrence?.artifact_format,
-  ),
-  executable:
-    input.leftOccurrence?.executable !== input.rightOccurrence?.executable,
+  kind: compareClassification(left?.artifact_kind, right?.artifact_kind),
+  format: compareClassification(left?.artifact_format, right?.artifact_format),
+  executable: compareExecutable(left, right),
   metadata:
-    declaredFactChanged(input.metadata) ||
-    input.leftOccurrence?.entry_kind !== input.rightOccurrence?.entry_kind,
+    declaredFactChanged(metadata) || left?.entry_kind !== right?.entry_kind,
 });
 
 const compareAsarPacking = (
@@ -697,57 +701,101 @@ const compareFormatDeclarations = (
   };
 };
 
+/** Compare exact stored directory names without leaking format-specific archive aliases. */
+const compareDirectorySourcePath = (
+  left: ArtifactOccurrence | undefined,
+  right: ArtifactOccurrence | undefined,
+  compareDirectorySourceNames: boolean,
+): Exclude<FactComparison, "unknown"> => {
+  if (
+    !compareDirectorySourceNames ||
+    left === undefined ||
+    right === undefined ||
+    left.logical_path === "." ||
+    right.logical_path === "."
+  )
+    return "unchanged";
+  return (left.source_path ?? left.logical_path) ===
+    (right.source_path ?? right.logical_path)
+    ? "unchanged"
+    : "changed";
+};
+
 /** Interpret each pair's declarations once, preserving historical omission. */
-const occurrenceMetadata = (input: OccurrencePair): OccurrenceMetadata => {
+const occurrenceMetadata = (
+  input: OccurrencePair,
+  options: { readonly compareDirectorySourceNames: boolean },
+): OccurrenceMetadata => {
   const left = input.leftOccurrence;
   const right = input.rightOccurrence;
+  const bothTarLinkTargets =
+    left?.entry_kind === "symlink" &&
+    right?.entry_kind === "symlink" &&
+    left.link_target !== undefined &&
+    right.link_target !== undefined &&
+    left.format_metadata?.kind === "tar-entry" &&
+    right.format_metadata?.kind === "tar-entry";
+  // When both byte observations exist, compare the link through that owner.
+  // Historical TAR evidence still contributes its decoded link declaration.
+  const leftFormat =
+    bothTarLinkTargets && left.format_metadata?.kind === "tar-entry"
+      ? { ...left.format_metadata, link_name: null }
+      : left?.format_metadata;
+  const rightFormat =
+    bothTarLinkTargets && right.format_metadata?.kind === "tar-entry"
+      ? { ...right.format_metadata, link_name: null }
+      : right?.format_metadata;
   return {
     asarPacking: compareAsarPacking(left?.unpacked, right?.unpacked),
     encryption: left?.encrypted === right?.encrypted ? "unchanged" : "changed",
+    directorySourcePath: compareDirectorySourcePath(
+      left,
+      right,
+      options.compareDirectorySourceNames,
+    ),
     ...compareFormatDeclarations(
-      formatMetadataDeclaration(left?.format_metadata),
-      formatMetadataDeclaration(right?.format_metadata),
+      formatMetadataDeclaration(leftFormat),
+      formatMetadataDeclaration(rightFormat),
     ),
   };
 };
 
 /**
- * A node-less metadata record has no content node, so its declared facts are
- * all that comparison checks; an unread payload is not compared. Neither are
- * its limitations, which readers derive from those facts.
+ * Compare explicitly recorded declarations without content nodes, and stored
+ * symlink target bytes without following the links. Undefined leaves the path
+ * to ordinary content and availability comparison.
  */
-const classifyDeclarationRecord = (
+const classifyStoredRecords = (
   input: ClassifyPathInput,
   base: ReturnType<typeof buildArtifactChangeBase>,
-): { readonly handled: boolean; readonly change: ArtifactChange | null } => {
-  // Metadata is not inherently a declaration. Only apply this comparison
-  // when a producer explicitly recorded a compared one. A record that names
-  // content keeps the content comparison.
-  if (
-    input.leftOccurrence?.entry_kind !== "metadata" ||
-    input.rightOccurrence?.entry_kind !== "metadata" ||
-    input.leftOccurrence.artifact_id !== null ||
-    input.rightOccurrence.artifact_id !== null ||
-    input.metadata.formatDeclaration === "absent"
-  )
-    return { handled: false, change: null };
+): ArtifactChange | null | undefined => {
+  const left = input.leftOccurrence;
+  const right = input.rightOccurrence;
+  const declarations =
+    left?.entry_kind === "metadata" &&
+    right?.entry_kind === "metadata" &&
+    left.artifact_id === null &&
+    right.artifact_id === null &&
+    input.metadata.formatDeclaration !== "absent";
+  const leftTarget =
+    left?.entry_kind === "symlink" ? left.link_target : undefined;
+  const rightTarget =
+    right?.entry_kind === "symlink" ? right.link_target : undefined;
+  const linkTargets = leftTarget !== undefined && rightTarget !== undefined;
+  if (!declarations && !linkTargets) return undefined;
+
+  const executable = compareExecutable(left, right);
   const dimensions: ArtifactChange["dimensions"] = [];
-  if (input.leftOccurrence.executable !== input.rightOccurrence.executable)
-    dimensions.push("executable");
+  if (linkTargets && leftTarget.hex !== rightTarget.hex)
+    dimensions.push("content");
+  if (executable === "changed") dimensions.push("executable");
   if (declaredFactChanged(input.metadata)) dimensions.push("metadata");
-  const unknown = declarationUnknown(input.metadata);
-  if (dimensions.length === 0)
-    return {
-      handled: true,
-      change: unknown
-        ? { ...base, classification: "unknown", dimensions: ["availability"] }
-        : null,
-    };
-  if (unknown) dimensions.push("availability");
-  return {
-    handled: true,
-    change: { ...base, classification: "changed", dimensions },
-  };
+  const classification = dimensions.length === 0 ? "unknown" : "changed";
+  if (declarationUnknown(input.metadata) || executable === "unknown")
+    dimensions.push("availability");
+  return dimensions.length === 0
+    ? null
+    : { ...base, classification, dimensions };
 };
 
 /**
@@ -765,32 +813,25 @@ const declaredDigestsDiffer = (input: OccurrencePair): boolean => {
   return left.algorithm === right.algorithm && left.digest !== right.digest;
 };
 
-const changedDimensions = (input: {
-  readonly metadata: OccurrenceMetadata;
-  readonly leftNode: ArtifactNode | undefined;
-  readonly rightNode: ArtifactNode | undefined;
-  readonly leftOccurrence: ArtifactOccurrence | undefined;
-  readonly rightOccurrence: ArtifactOccurrence | undefined;
-  readonly relations: FactComparison;
-}): z.infer<typeof comparisonDimensionSchema>[] => {
-  const left = input.leftNode;
-  const right = input.rightNode;
-  if (left === undefined || right === undefined) return ["availability"];
-  const occurrence = occurrenceDifferences(input);
+const changedDimensions = (
+  left: ArtifactNode,
+  right: ArtifactNode,
+  occurrence: ReturnType<typeof occurrenceDifferences>,
+  input: Pick<ClassifyPathInput, "relations" | "compareRootContentDigest">,
+): ArtifactChange["dimensions"] => {
   const checks: readonly [
     z.infer<typeof comparisonDimensionSchema>,
     boolean,
   ][] = [
-    ["content", left.sha256 !== right.sha256],
-    ["kind", occurrence.kind],
+    ["content", input.compareRootContentDigest && left.sha256 !== right.sha256],
+    ["kind", occurrence.kind === "changed"],
     [
       "format",
-      (left.format !== right.format &&
-        !differsWithUnknown(left.format, right.format)) ||
-        occurrence.format,
+      compareClassification(left.format, right.format) === "changed" ||
+        occurrence.format === "changed",
     ],
     ["size", left.size !== right.size],
-    ["executable", occurrence.executable],
+    ["executable", occurrence.executable === "changed"],
     ["relations", input.relations === "changed"],
     ["metadata", occurrence.metadata || metadataChanged(left, right)],
   ];
@@ -848,7 +889,10 @@ const relationsForOccurrence = (
       // directory. Preserve that identity in the relation comparison.
       mapped_artifact_id:
         edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      child_artifact_id: occurrence.artifact_id,
+      // Containment identifies the child by path. Its digest is compared
+      // separately as content, including derived directory digests.
+      child_artifact_id:
+        edge.relation === "contains" ? null : occurrence.artifact_id,
       relation: edge.relation,
       logical_path: occurrence.logical_path,
       producer: edge.producer,
@@ -923,6 +967,33 @@ const summarize = (
   };
 };
 
+const hasPartialRootDigest = (inventory: InventorySet): boolean =>
+  inventory.rootDigest?.status === "partial";
+
+/**
+ * Root digests establish a content difference only when both sides carry a
+ * complete digest from the same scheme. Older directory inventories hash a
+ * listing rather than the directory tree.
+ */
+const hasComparableRootDigest = (
+  left: InventorySet,
+  right: InventorySet,
+): boolean => {
+  const leftDigest = left.rootDigest;
+  const rightDigest = right.rootDigest;
+  if (leftDigest === undefined && rightDigest === undefined)
+    return (
+      (left.manifest.root_format === "directory") ===
+      (right.manifest.root_format === "directory")
+    );
+  return (
+    leftDigest?.status === "complete" &&
+    rightDigest?.status === "complete" &&
+    leftDigest.algorithm === rightDigest.algorithm &&
+    leftDigest.version === rightDigest.version
+  );
+};
+
 // Differing manifest root digests prove a root content change even when node
 // details are unavailable. Fold that fact into an existing root row so one
 // logical path keeps one classification.
@@ -932,7 +1003,11 @@ const applyRootHashChange = (
   changes: ArtifactChange[],
   evidenceLinks: readonly string[],
 ): void => {
-  if (left.manifest.root_sha256 === right.manifest.root_sha256) return;
+  if (
+    !hasComparableRootDigest(left, right) ||
+    left.manifest.root_sha256 === right.manifest.root_sha256
+  )
+    return;
   const index = changes.findIndex((change) => change.logical_path === ".");
   const existing = changes[index];
   if (existing !== undefined) {

@@ -14,6 +14,7 @@ const repository = "example/rea";
 const repositoryId = 1;
 const now = Date.now();
 const headSha = "a".repeat(40);
+const noHistorySelection = { run_id: "", artifact_name: "" } as const;
 
 function artifact(id: number, overrides: Record<string, unknown> = {}) {
   return {
@@ -56,6 +57,7 @@ async function invoke(
     repositoryId?: string;
     tier?: string;
     successfulRuns?: unknown[];
+    successfulRunPages?: unknown[][];
   } = {},
 ) {
   const directory = await createTestTempDirectory("rea-ci-test-history-");
@@ -69,7 +71,9 @@ async function invoke(
     JSON.stringify({
       artifacts,
       runs,
-      successfulRuns: options.successfulRuns ?? [],
+      successfulRunPages: options.successfulRunPages ?? [
+        options.successfulRuns ?? [],
+      ],
     }),
   );
   await writeFile(output, "");
@@ -84,7 +88,7 @@ async function invoke(
       'if [ "$4" = "repos/example/rea/actions/artifacts" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({artifacts:x.artifacts}));\'',
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
-      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRuns}));\'',
+      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
       "else",
       '  run_id="${4##*/}"',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const run=x.runs[Number(process.argv[1])]; if(run===null){console.error("gh: Not Found (HTTP 404)"); process.exit(1);} process.stdout.write(JSON.stringify(run ?? {}));\' "$run_id"',
@@ -167,10 +171,7 @@ it("rejects expired, old, and pull-request candidates", async () => {
     { tier: "full" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
 });
 
@@ -183,10 +184,7 @@ it("writes an empty run id when GitHub history is unavailable", async () => {
       tier: "full",
     },
   );
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
 });
 
@@ -203,10 +201,7 @@ it("bounds run lookups to five artifacts even when inventory has more", async ()
     { tier: "full" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(5);
 });
 
@@ -221,10 +216,7 @@ it.each([
       {},
       { ...identity, tier: "full" },
     );
-    expect(JSON.parse(result.stdout)).toEqual({
-      run_id: "",
-      artifact_name: "",
-    });
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
     expect(output).toBe("run-id=\nartifact-name=\n");
     expect(calls).toBe("");
   },
@@ -275,10 +267,7 @@ it("ignores pull-request fast history instead of borrowing another artifact", as
     { tier: "fast" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(calls).toContain("name=test-timings-fast");
   expect(calls).not.toContain("name=test-timings-full");
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(1);
@@ -291,10 +280,7 @@ it("leaves fast history empty when only full-tier history was published", async 
     { tier: "fast" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
   expect(calls).toContain("name=test-timings-fast");
   expect(calls).not.toContain("name=test-timings-full");
@@ -306,10 +292,7 @@ it("does not query when the tier has no timing artifact", async () => {
     71: run(71, { event: "schedule" }),
   });
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
   expect(calls).toBe("");
 });
@@ -389,6 +372,56 @@ it("finds an older successful timing artifact beyond five unsuccessful runs", as
   expect(calls).toContain("status=success");
 });
 
+it("recovers older timing history beyond the first successful run page", async () => {
+  const failed = [107, 106, 105, 104, 103];
+  const { result, calls } = await invoke(
+    [...failed, 102].map((id) => artifact(id)),
+    Object.fromEntries(
+      failed.map((id) => [id, run(id, { conclusion: "failure" })]),
+    ),
+    {
+      tier: "full",
+      successfulRunPages: [
+        Array.from({ length: 100 }, (_, index) => run(400 - index)),
+        [run(102)],
+      ],
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_id: "102",
+    artifact_name: "test-timings-full",
+  });
+  expect(calls).toContain("page=2");
+  expect(calls).not.toContain("page=3");
+});
+
+it.each([
+  [1, 2],
+  [100, 4],
+])(
+  "stops at the page bound with %i unmatched runs per page",
+  async (pageSize, nextPage) => {
+    const failed = [107, 106, 105, 104, 103];
+    const { result, calls } = await invoke(
+      [...failed, 102].map((id) => artifact(id)),
+      Object.fromEntries(
+        failed.map((id) => [id, run(id, { conclusion: "failure" })]),
+      ),
+      {
+        tier: "full",
+        successfulRunPages: Array.from({ length: 4 }, (_, page) =>
+          Array.from({ length: pageSize }, (_, index) =>
+            run(1000 + page * 100 + index),
+          ),
+        ),
+      },
+    );
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+    expect(calls).toContain(`page=${nextPage - 1}`);
+    expect(calls).not.toContain(`page=${nextPage}`);
+  },
+);
+
 it.each([
   ["the commit SHAs differ", headSha, "b".repeat(40)],
   ["both commit SHAs are omitted", undefined, undefined],
@@ -415,9 +448,6 @@ it.each([
     artifact_name: "test-timings-full",
   });
   expect(fallback.output).toBe("run-id=50\nartifact-name=test-timings-full\n");
-  expect(JSON.parse(empty.result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(empty.result.stdout)).toEqual(noHistorySelection);
   expect(empty.output).toBe("run-id=\nartifact-name=\n");
 });

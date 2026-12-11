@@ -46,8 +46,10 @@ export const modelTensorSchema = z.strictObject({
   type: z.string(),
   type_id: count.nullable(),
   shape: z.array(decimal),
-  data_offset: count,
-  file_offset: count,
+  /** Null only for PyTorch tensors whose element size is unknown. */
+  data_offset: count.nullable(),
+  /** Null where storage bytes have no plain file position, such as ZIP records. */
+  file_offset: count.nullable(),
   byte_length: count.nullable(),
   parameter_count: decimal,
   byte_length_state: z.enum(["derived", "declared", "unknown"]),
@@ -55,13 +57,104 @@ export const modelTensorSchema = z.strictObject({
   ...location,
 });
 
+export const modelFormatSchema = z.enum([
+  "gguf",
+  "safetensors",
+  "pytorch-zip",
+  "pytorch-legacy",
+  "pickle",
+]);
+
+const pickleStreamSchema = z.strictObject({
+  index: count,
+  role: z.enum(["data", "magic", "protocol", "sys-info", "storage-keys"]),
+  /** Archive record holding the stream; null when it is read from the file itself. */
+  member: z.string().nullable(),
+  /** File offset of the stream's first byte; null inside an archive record. */
+  file_offset: count.nullable(),
+  length: count,
+  protocol: count.nullable(),
+  opcode_count: count,
+  persistent_ids: count,
+  /** Values left on the stack after STOP, which an unpickler ignores. */
+  trailing_values: count,
+});
+
+/** Every import or call the stream states; nothing was imported or called. */
+export const pickleReferenceSchema = z.strictObject({
+  index: count,
+  stream: count,
+  /** File offset, or the offset inside the stream's archive record. */
+  offset: count,
+  opcode: z.string(),
+  /** `module.name`; null when the stream does not state it. */
+  name: z.string().nullable(),
+  allow_listed: z.boolean(),
+});
+
+export const pickleSchema = z.strictObject({
+  streams: z.array(pickleStreamSchema),
+  opcodes: z.array(z.strictObject({ opcode: z.string(), code: count, count })),
+  references: z.array(pickleReferenceSchema),
+  callables: z.array(
+    z.strictObject({
+      name: z.string().nullable(),
+      allow_listed: z.boolean(),
+      references: count,
+      first_stream: count,
+      first_offset: count,
+    }),
+  ),
+});
+
+export const pytorchStorageSchema = z.strictObject({
+  index: count,
+  key: z.string(),
+  storage_type: z.string().nullable(),
+  dtype: z.string().nullable(),
+  location: z.string().nullable(),
+  element_count: decimal.nullable(),
+  byte_length: count.nullable(),
+  /** ZIP record that holds the storage bytes. */
+  record: z.string().nullable(),
+  record_bytes: count.nullable(),
+  /** File offset of legacy storage bytes after their element-count field. */
+  file_offset: count.nullable(),
+  validation: z.enum(["consistent", "unknown"]),
+});
+
+export const pytorchSchema = z.strictObject({
+  layout: z.enum(["zip", "legacy"]),
+  archive_prefix: z.string().nullable(),
+  records: z.array(
+    z.strictObject({
+      name: z.string(),
+      role: z.enum([
+        "data-pickle",
+        "version",
+        "byteorder",
+        "serialization-id",
+        "format-version",
+        "storage-alignment",
+        "storage",
+        "other",
+      ]),
+      bytes: count.nullable(),
+      value: z.string().nullable(),
+    }),
+  ),
+  storages: z.array(pytorchStorageSchema),
+});
+
 export const modelArtifactObjectSchema = z.strictObject({
   artifact: modelSourceSchema,
-  format: z.enum(["gguf", "safetensors"]),
+  format: modelFormatSchema,
   version: count.nullable(),
-  byte_order: z.enum(["little", "big"]),
+  /** Null when the file does not declare its storage byte order. */
+  byte_order: z.enum(["little", "big"]).nullable(),
   alignment: count.nullable(),
-  tensor_data_offset: count,
+  /** Null where tensor bytes have no single file position. */
+  tensor_data_offset: count.nullable(),
   metadata: z.array(modelMetadataSchema),
   tensors: z.array(modelTensorSchema),
   totals: z.strictObject({
@@ -84,23 +177,20 @@ export const modelArtifactObjectSchema = z.strictObject({
     tensor_ranges: knownCoverageStatusSchema,
     storage_sizes: knownCoverageStatusSchema,
   }),
+  pickle: pickleSchema.optional(),
+  pytorch: pytorchSchema.optional(),
   limitations: z.array(z.string()),
 });
 
 /** Facts proven before an interrupted model read reached final file identity checks. */
-export const modelArtifactPartialTensorSchema = z.strictObject({
-  index: count,
-  name: z.string(),
-  type: z.string(),
-  type_id: count.nullable(),
-  shape: z.array(decimal),
-  data_offset: count,
-  file_offset: count.nullable(),
-  byte_length: count.nullable(),
-  parameter_count: decimal,
-  byte_length_state: z.enum(["derived", "declared", "unknown"]),
-  storage_validation: z.enum(["consistent", "unknown", "not-established"]),
-  ...location,
+export const modelArtifactPartialTensorSchema = modelTensorSchema.extend({
+  // Partial tensors are GGUF directory rows, which always declare a data offset.
+  data_offset: modelTensorSchema.shape.data_offset.unwrap(),
+  file_offset: modelTensorSchema.shape.file_offset.nullable(),
+  storage_validation: z.enum([
+    ...modelTensorSchema.shape.storage_validation.options,
+    "not-established",
+  ]),
 });
 
 export const modelArtifactPartialSchema = z.strictObject({
@@ -112,7 +202,7 @@ export const modelArtifactPartialSchema = z.strictObject({
     sha256: z.null(),
     file_identity: z.literal("unverified"),
   }),
-  format: z.enum(["gguf", "safetensors"]),
+  format: modelFormatSchema,
   version: count.nullable(),
   byte_order: z.enum(["little", "big"]).nullable(),
   alignment: count.nullable(),
@@ -121,6 +211,8 @@ export const modelArtifactPartialSchema = z.strictObject({
   metadata: z.array(modelMetadataSchema),
   tensor_declarations: z.array(modelArtifactPartialTensorSchema),
   tensors: z.array(modelTensorSchema),
+  pickle: pickleSchema.optional(),
+  pytorch: pytorchSchema.optional(),
   coverage: z.strictObject({
     header: knownCoverageStatusSchema,
     metadata: z.enum(["not-started", ...knownCoverageStatusSchema.options]),
@@ -172,12 +264,21 @@ export const modelArtifactSchema = modelArtifactObjectSchema.superRefine(
 
 export type ModelArtifact = z.infer<typeof modelArtifactSchema>;
 export type ModelTensor = z.infer<typeof modelTensorSchema>;
+/** GGUF and safetensors rows always state both offsets. */
+export type LocatedModelTensor = ModelTensor & {
+  data_offset: number;
+  file_offset: number;
+};
 export type ModelMetadata = z.infer<typeof modelMetadataSchema>;
 export type ModelArtifactPartial = z.infer<typeof modelArtifactPartialSchema>;
+export type PickleFacts = z.infer<typeof pickleSchema>;
+export type PytorchFacts = z.infer<typeof pytorchSchema>;
 export type ModelArtifactPartialTensor = z.infer<
   typeof modelArtifactPartialTensorSchema
 >;
 export interface ModelArtifactInput {
   readonly path: string;
   readonly hash: "header" | "full";
+  readonly max_pickle_opcodes?: number | undefined;
+  readonly max_pickle_memo_entries?: number | undefined;
 }

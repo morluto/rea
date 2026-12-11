@@ -52,7 +52,7 @@ it.each([
       runInNewContext(source, { require: createRequire(import.meta.url) });
     if (operation === "load") expect(execute().join).toBe(path.join);
     else if (operation === "resolve") expect(execute()).toBe("node:path");
-    else expect(execute).toThrow();
+    else expect(execute).toThrow("require.main is not a function");
     const analysis = analyzeJavaScriptStaticSource(source);
     expect(analysis.parse_error_count).toBe(0);
     expect(analysis.references).toEqual(

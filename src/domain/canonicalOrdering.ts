@@ -5,13 +5,42 @@ export const uniqueSorted = <Value extends string>(
   values: readonly Value[],
 ): Value[] => [...new Set(values)].sort(compareUnicodeCodePoints);
 
-/** Retain the last value for each exact key, deriving keys once per input. */
+/** Index of the first string that does not follow its predecessor in code-point order. */
+export const firstNonIncreasingIndex = (
+  values: readonly string[],
+): number | undefined => {
+  for (let index = 1; index < values.length; index += 1)
+    if (
+      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
+      0
+    )
+      return index;
+  return undefined;
+};
+
+export const firstDuplicateIndex = (
+  values: readonly string[],
+): number | undefined => {
+  const seen = new Set<string>();
+  const index = values.findIndex((value) => {
+    if (seen.has(value)) return true;
+    seen.add(value);
+    return false;
+  });
+  return index < 0 ? undefined : index;
+};
+
+/** Retain the selected occurrence for each exact key, deriving keys once per input. */
 export const uniqueSortedBy = <Value>(
   values: readonly Value[],
   key: (value: Value) => string,
+  retain: "first" | "last" = "last",
 ): Value[] => {
   const byKey = new Map<string, Value>();
-  for (const value of values) byKey.set(key(value), value);
+  for (const value of values) {
+    const identity = key(value);
+    if (retain === "last" || !byKey.has(identity)) byKey.set(identity, value);
+  }
   return [...byKey]
     .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
     .map(([, value]) => value);

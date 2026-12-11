@@ -53,6 +53,8 @@ import type { JsonValue } from "../domain/jsonValue.js";
 export interface BrowserEvidenceReport {
   readonly source: JsonValue;
   readonly facts: BrowserEvidenceResult;
+  /** Retained Evidence a comparison read its captures from. */
+  readonly evidenceLinks?: readonly string[];
 }
 
 type BrowserEvidenceInput =
@@ -74,15 +76,18 @@ type BrowserEvidenceResult =
   | BrowserCaptureComparison
   | WebScreenshot
   | WebScreenshotDiff;
-type BrowserEvidenceOperation =
-  | "list_browser_targets"
-  | "inspect_web_page"
-  | "analyze_web_bundle"
-  | "observe_web_session"
-  | "discover_webmcp_tools"
-  | "compare_web_captures"
-  | "capture_web_screenshot"
-  | "compare_web_screenshots";
+const browserPredicates = {
+  list_browser_targets: "rea.browser-target-list",
+  inspect_web_page: "rea.web-page-inspection",
+  analyze_web_bundle: "rea.web-bundle-analysis",
+  observe_web_session: "rea.web-observation-session",
+  discover_webmcp_tools: "rea.webmcp-discovery",
+  compare_web_captures: "rea.web-capture-diff",
+  capture_web_screenshot: "rea.web-screenshot",
+  compare_web_screenshots: "rea.web-screenshot-diff",
+} as const;
+
+type BrowserEvidenceOperation = keyof typeof browserPredicates;
 
 const isBundleAcquisition = (
   result: BrowserEvidenceResult,
@@ -103,8 +108,9 @@ export const createBrowserEvidence = (
     operation === "compare_web_captures" ||
     operation === "compare_web_screenshots";
   return createEvidence(browserSubject(operation, observed), provider, {
-    predicateType: browserPredicate(operation),
+    predicateType: browserPredicates[operation],
     operation,
+    evidenceLinks: report.evidenceLinks ?? [],
     parameters: {
       ...browserParameters(input, result),
       ...(comparison
@@ -235,6 +241,10 @@ const browserParameters = (
     ...("observation_ms" in input
       ? { observation_ms: input.observation_ms }
       : {}),
+    ...("timeline_retained_bytes" in input &&
+    input.timeline_retained_bytes !== undefined
+      ? { timeline_retained_bytes: input.timeline_retained_bytes }
+      : {}),
     ...("include_accessibility_text" in input
       ? {
           include_accessibility_text: input.include_accessibility_text,
@@ -301,24 +311,3 @@ const browserResultTargetOrigin = (
 const isScreenshotComparison = (
   input: BrowserEvidenceInput,
 ): input is CompareWebScreenshotsInput => "channel_threshold" in input;
-
-const browserPredicate = (operation: BrowserEvidenceOperation): string => {
-  switch (operation) {
-    case "list_browser_targets":
-      return "rea.browser-target-list";
-    case "inspect_web_page":
-      return "rea.web-page-inspection";
-    case "analyze_web_bundle":
-      return "rea.web-bundle-analysis";
-    case "observe_web_session":
-      return "rea.web-observation-session";
-    case "discover_webmcp_tools":
-      return "rea.webmcp-discovery";
-    case "compare_web_captures":
-      return "rea.web-capture-diff";
-    case "capture_web_screenshot":
-      return "rea.web-screenshot";
-    case "compare_web_screenshots":
-      return "rea.web-screenshot-diff";
-  }
-};

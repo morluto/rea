@@ -1,25 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
+import { deflateSync } from "node:zlib";
 
 import { describe, expect } from "vitest";
 
 import { createWebScreenshotArtifact } from "../../../src/domain/webScreenshot.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { pngChunk } from "../../fixtures/pngChunk.js";
 
 // Linux limits one argument to 128 KiB and macOS all arguments to 1 MiB.
 const COMMAND_LINE_LIMIT_BYTES = 1024 * 1024;
-
-const pngChunk = (type: string, data: Buffer): Buffer => {
-  const typed = Buffer.concat([Buffer.from(type, "latin1"), data]);
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(data.length);
-  const checksum = Buffer.alloc(4);
-  checksum.writeUInt32BE(crc32(typed));
-  return Buffer.concat([length, typed, checksum]);
-};
 
 /** An incompressible RGB PNG whose artifact JSON exceeds command-line limits. */
 const noisePng = (width: number, height: number): Buffer => {
@@ -281,7 +273,7 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
       resource: "memory",
       reported_limits: {
         maximum_working_memory_bytes: 256 * 1024 * 1024,
-        estimated_working_memory_bytes: "34359738499",
+        estimated_working_memory_bytes: "25769803911",
         before_dimensions: { width: 0x7fffffff, height: 1 },
         after_dimensions: { width: 0x7fffffff, height: 1 },
       },

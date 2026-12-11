@@ -1,4 +1,5 @@
 import { JEB_PROVIDER_IDENTITY } from "./JebProviderIdentity.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import {
   JebMcpCleanupFailure,
   JebMcpPhysicalFailure,
@@ -56,7 +57,11 @@ import {
 } from "./JebMcpConnection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-const JEB_CONNECTION_REMEDIATION = `Start a JEB client serving MCP (default ${DEFAULT_JEB_MCP_ENDPOINT}) or set REA_JEB_MCP_URL to the running endpoint.`;
+const JEB_CONNECTION_STEPS = `Start a JEB client serving MCP (default ${DEFAULT_JEB_MCP_ENDPOINT}) or set REA_JEB_MCP_URL to the running endpoint.`;
+const JEB_CONNECTION_REMEDIATION = toolSetupRemediation(
+  "jeb",
+  JEB_CONNECTION_STEPS,
+);
 
 export interface JebProviderOptions {
   /** Caller environment carrying REA_JEB_MCP_URL. */
@@ -619,7 +624,7 @@ export class JebProvider implements JebAnalysisPort {
           "jeb",
           operation,
           errorMessage(physical),
-          { cause, diagnostics, userMessage: JEB_CONNECTION_REMEDIATION },
+          { cause, diagnostics, userMessage: JEB_CONNECTION_STEPS },
         );
       },
     };

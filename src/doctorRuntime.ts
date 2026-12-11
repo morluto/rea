@@ -31,11 +31,9 @@ import {
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
 import { ok } from "./domain/result.js";
-import type { ConfigurationError } from "./domain/configurationErrors.js";
 import { cancelledBy, carriedReason } from "./domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "./domain/providerCleanupError.js";
 import {
-  AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
   ArtifactResourceScope,
 } from "./resources/index.js";
@@ -44,7 +42,11 @@ import { RegularFileCleanupFailure } from "./filesystem/OwnedRegularFile.js";
 import {
   hasProjectRegistrationContribution,
   readEffectiveClientRegistrationConfiguration,
+  resolveClientProjectConfiguration,
+  type ProjectConfigurationReadOptions,
 } from "./application/ClientConfigurationFiles.js";
+import { mastracodeMcpDisabled } from "./application/MastraCodeSettings.js";
+import { vibeMcpEnvDisabled } from "./application/VibeClientSettings.js";
 import { clientRegistrationEnvironmentDetails } from "./application/ClientRegistrationEnvironment.js";
 import {
   mergeEnvironmentOverrides,
@@ -107,13 +109,28 @@ const selectedRegistrationEnvironment = async (
       unresolved: new Set(),
       unavailable: "unreadable",
     };
-  // Manual connectors have no local overlay, but host diagnostics still apply.
-  if (client.format === "unsupported") return undefined;
+  // Host diagnostics use the terminal when the client supplies no active overlay.
+  if (
+    client.format === "unsupported" ||
+    (client.name === "mastracode" &&
+      mastracodeMcpDisabled(processEnvironment)) ||
+    (client.name === "vibe" && vibeMcpEnvDisabled(processEnvironment))
+  )
+    return undefined;
+  const project = await resolveClientProjectConfiguration(
+    client,
+    projectDirectory,
+    {
+      environment: processEnvironment,
+      platform,
+      signal,
+    },
+  );
   const registered = await readSelectedRegistration(
     client,
     resourceScope,
     platform,
-    projectDirectory,
+    project,
   );
   if (registered === undefined) return undefined;
   if ("unavailable" in registered)
@@ -181,7 +198,7 @@ const readSelectedRegistration = async (
   client: Parameters<typeof readEffectiveClientRegistrationConfiguration>[0],
   resourceScope: RetainedResourceScope,
   platform: NodeJS.Platform,
-  projectDirectory: string | undefined,
+  project: ProjectConfigurationReadOptions | undefined,
 ): Promise<
   | SelectedRegistration
   | { readonly unavailable: RegistrationProbeRefusal }
@@ -195,7 +212,7 @@ const readSelectedRegistration = async (
         client,
         undefined,
         platform,
-        projectDirectory === undefined ? undefined : { projectDirectory },
+        project,
       ),
     )
     .catch((cause: unknown) => {
@@ -215,6 +232,12 @@ const readSelectedRegistration = async (
     return { unavailable: "unreadable" };
   }
   if (configuration.value.document === undefined) return undefined;
+  if (client.name === "vibe") {
+    const enabled = configuration.value.document.document.enable_mcp;
+    if (enabled === false) return undefined;
+    if (enabled !== undefined && typeof enabled !== "boolean")
+      return { unavailable: "unreadable" };
+  }
   if (hasProjectRegistrationContribution(configuration.value))
     return { unavailable: "project_scope" };
   const details = clientRegistrationEnvironmentDetails(
@@ -365,17 +388,8 @@ const withProbeResourceScope = <T>(
 ): Promise<T> =>
   parent.run(async () => {
     const child = new ArtifactResourceScope();
-    const scope: RetainedResourceScope = {
-      retain: (owner, resource) =>
-        child.retain({
-          kind: "lease",
-          resource,
-          lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-        }),
-      run: (work) => child.run(work),
-    };
     try {
-      return await operation(scope);
+      return await operation(child.forCloseOwners());
     } finally {
       if (child.hasPending) parent.retain(child, label);
       else await child.close();

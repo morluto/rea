@@ -1,42 +1,29 @@
 import {
   ArtifactReaderFailure,
   asarHeaderAdmissionRecovery,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   artifactFilePrimaryFacts,
   projectStableArtifactFailure,
+  projectSelectedArtifactFileFailure,
+  selectedFileRequirement,
   readerIntegrityFailure,
   type ArtifactFilePrimaryFacts,
 } from "../../resources/index.js";
 import type { ArtifactAdmissionLimit } from "../../domain/artifactOperationError.js";
 import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
+  AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { RELEASE_EXPOSURE_PROVIDER } from "../../domain/investigationProviders.js";
-import { MAX_RELEASE_EXPOSURE_FILE_BYTES } from "../../domain/releaseExposure.js";
+import { releaseExposureFileBytesLimit } from "../../domain/releaseExposure.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 export const RELEASE_EXPOSURE_AUDIT_OPERATION = "audit_release_exposure";
 const PROVIDER_ID = RELEASE_EXPOSURE_PROVIDER.id;
-
-export const fileSizeRecovery = (maxFileBytes: number) =>
-  maxFileBytes >= MAX_RELEASE_EXPOSURE_FILE_BYTES
-    ? fixedAllowanceOptions("The release exposure input allowance", "input", {
-        limit: MAX_RELEASE_EXPOSURE_FILE_BYTES,
-        unit: "bytes",
-      })
-    : {
-        retryable: false as const,
-        remediationAction: `Raise max_file_bytes above ${String(maxFileBytes)} bytes or select a smaller artifact. The ceiling is ${String(MAX_RELEASE_EXPOSURE_FILE_BYTES)} bytes.`,
-      };
 
 /**
  * The header admission is its own bound, not the selected-file ceiling, so
@@ -86,7 +73,14 @@ export const releaseExposureLimitFailure = (
         "file-size",
         cause.message,
         { max_file_bytes: maxFileBytes },
-        { cause, ...fileSizeRecovery(maxFileBytes) },
+        {
+          cause,
+          retryable: false,
+          limit: {
+            ...releaseExposureFileBytesLimit(maxFileBytes),
+            ...selectedFileRequirement(cause),
+          },
+        },
       )
     : asarHeaderAdmissionFailure(cause, cause.admission);
 
@@ -113,9 +107,9 @@ const releaseExposureFailurePrimary = (
     cause instanceof ArtifactReaderFailure &&
     cause.reason === "cancelled"
   )
-    return cancelledBy(
+    return artifactFileCancellationError(
       RELEASE_EXPOSURE_AUDIT_OPERATION,
-      carriedReason(artifactFileCancellationCause(cause)),
+      cause,
     );
   if (
     origin === "owned-or-classified" &&
@@ -123,36 +117,27 @@ const releaseExposureFailurePrimary = (
   ) {
     if (cause.reason === "limit")
       return releaseExposureLimitFailure(cause, maxFileBytes);
-    if (cause.reason === "path" || cause.reason === "format")
+    if (cause.parseFailure !== undefined)
+      return new AnalysisTargetFailureError(
+        RELEASE_EXPOSURE_AUDIT_OPERATION,
+        path,
+        cause.parseFailure,
+        { cause },
+      );
+    if (cause.reason === "path")
       return new AnalysisInputError(
         RELEASE_EXPOSURE_AUDIT_OPERATION,
         { cause },
         [{ path: ["path"], reason: "invalid_format", message: cause.message }],
       );
   }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(
-        RELEASE_EXPOSURE_AUDIT_OPERATION,
-        path,
-        cause.code,
-        {
-          cause,
-        },
-      );
-    if (isSelectedRegularFileError(cause))
-      return new AnalysisInputError(
-        RELEASE_EXPOSURE_AUDIT_OPERATION,
-        { cause },
-        [
-          {
-            path: ["path"],
-            reason: "invalid_value",
-            message: `Selected artifact could not be read (${String(cause.code)}): ${path}.`,
-          },
-        ],
-      );
-  }
+  const selected = projectSelectedArtifactFileFailure(
+    cause,
+    RELEASE_EXPOSURE_AUDIT_OPERATION,
+    path,
+    "artifact",
+  );
+  if (selected !== undefined) return selected;
   return new ProviderAdapterError(
     PROVIDER_ID,
     RELEASE_EXPOSURE_AUDIT_OPERATION,

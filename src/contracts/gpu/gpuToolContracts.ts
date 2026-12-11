@@ -17,7 +17,6 @@ export const GPU_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("inspect_gpu_code_objects", evidenceEffects),
     kind: "artifact-provider",
-    requiresActiveTarget: true,
     description:
       "Inspect CUDA/HIP code objects in local ELF/PE, fatbins, CUBIN, PTX or Clang HIP bundles without GPU tools or target execution. Default inventory hashes the full file; analysis kernels decodes selected object_ids/targets, with object_ids requiring the inventory expected_sha256. IDs are positional within that digest. Returns distinct PTX/CUBIN/AMDGPU kernel declarations, encoded/decoded provenance and explicit partial/unknown coverage; unsupported compression retains encoded locations. Default summary retains complete Evidence. Optional view selects targets/objects/kernels or PTX text; inspect_analysis_view kind gpu-code-objects pages retained facts without reopening (PTX offsets are UTF-16 units). No SASS disassembly, host-launch correlation or network; decoded-work/retention limits remain independent of selection.",
     inputSchema: inspectGpuCodeObjectsInputSchema,

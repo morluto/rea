@@ -1,9 +1,14 @@
+import {
+  javascriptFactGroupsViewRequestSchema,
+  projectJavaScriptFactGroups,
+} from "../../../src/domain/analysisView/javascriptFactsView.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { freezeOwnedJsonTreeSnapshot } from "../../../src/domain/immutableJson.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { expect, it } from "vitest";
+import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -28,16 +33,6 @@ app.whenReady().then(() => new BrowserWindow({
   webPreferences: { preload: path.join(__dirname, "preload.js") },
 }));`;
 
-const connect = async () => {
-  const harness = await createApplicationMcpHarness({
-    session: createTestBinarySession(() => {
-      throw new Error("Reading retained facts must not start a deep provider");
-    }),
-  });
-  onTestFinished(() => harness.close());
-  return harness;
-};
-
 it("counts distinct retained IPC channels per operation and reads one group's observations", async () => {
   const root = await createTestTempDirectory("rea-js-fact-groups-");
   await Promise.all([
@@ -48,7 +43,7 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     writeFile(join(root, "main.js"), main),
     writeFile(join(root, "preload.js"), preload),
   ]);
-  const harness = await connect();
+  const harness = await connectRetainedFacts();
   const analyzed = await harness.client.callTool({
     name: "analyze_javascript_application",
     arguments: { input_path: root, detail: "summary" },
@@ -115,6 +110,49 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     },
   ]);
   expect(groups.coverage).toMatchObject({ total: 4, exhausted: true });
+
+  const firstGroup = await view({
+    kind: "javascript-fact-groups",
+    where,
+    group_by: ["operation", "channel"],
+    limit: 1,
+  });
+  if (firstGroup.kind !== "javascript-fact-groups")
+    throw new Error("Expected first fact group");
+  expect(firstGroup.rows).toEqual(groups.rows.slice(0, 1));
+  expect(firstGroup.coverage).toMatchObject({
+    total: 4,
+    exhausted: false,
+    next_offset: 1,
+  });
+
+  const byOperation = javascriptFactGroupsViewRequestSchema.parse({
+    kind: "javascript-fact-groups",
+    where: { ...where, paths: ["preload.js", "main.js"] },
+    group_by: ["operation"],
+  });
+  const retained = harness.session.evidenceForAnalysis(source.evidence_id);
+  const analysis = freezeOwnedJsonTreeSnapshot(
+    javascriptApplicationAnalysisResultSchema.parse(
+      retained?.normalized_result,
+    ),
+  );
+  const indexed = projectJavaScriptFactGroups(
+    analysis.graph.nodes,
+    byOperation,
+    analysis,
+  );
+  const linear = projectJavaScriptFactGroups(analysis.graph.nodes, byOperation);
+  expect(indexed).toEqual(linear);
+  const operations = await view(byOperation);
+  if (operations.kind !== "javascript-fact-groups")
+    throw new Error("Expected operation groups");
+  expect(operations.rows).toEqual(indexed.rows);
+  expect(operations.rows).toContainEqual({
+    properties: { operation: "send" },
+    observation_count: 4,
+    node_count: 3,
+  });
 
   const sends = await view({
     kind: "javascript-fact-groups",

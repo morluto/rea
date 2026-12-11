@@ -244,22 +244,17 @@ const graphqlSourceObjectValue = (
 
 const graphqlDocumentSource = (
   node: t.ObjectExpression,
+  location: t.Node,
   index: JavaScriptBindingIndex,
 ): Omit<GraphqlSourceCopy, "operations"> | undefined => {
   const dependencies: GraphqlSourceDependency[] = [];
-  const loc = graphqlSourceObjectValue(
-    semanticFinalObjectProperty(node, "loc"),
+  const loc = graphqlSourceObjectValue(location, index, dependencies);
+  if (loc === undefined) return undefined;
+  const source = graphqlSourceObjectValue(
+    semanticFinalObjectProperty(loc, "source"),
     index,
     dependencies,
   );
-  const source =
-    loc === undefined
-      ? undefined
-      : graphqlSourceObjectValue(
-          semanticFinalObjectProperty(loc, "source"),
-          index,
-          dependencies,
-        );
   return source !== undefined &&
     graphqlContainerOwnership(node, index, dependencies)
     ? { source, dependencies }
@@ -455,12 +450,13 @@ export const createJavaScriptGraphqlScan = (
       if (t.isTemplateLiteral(node)) return graphqlOperationFromTemplate(node);
       if (!t.isObjectExpression(node)) return undefined;
       const operation = graphqlOperationFromDocumentNode(node);
-      if (semanticFinalObjectProperty(node, "loc") !== undefined) {
+      const location = semanticFinalObjectProperty(node, "loc");
+      if (location !== undefined) {
         const operations = graphqlDocumentOperations(node, operation);
         const source =
           operations.length === 0
             ? undefined
-            : graphqlDocumentSource(node, index);
+            : graphqlDocumentSource(node, location, index);
         if (source !== undefined) {
           copies.push({ ...source, operations });
         }

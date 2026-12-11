@@ -131,8 +131,9 @@ type AptPolicyRow =
 function* policyRows(
   output: string,
   statusFile: string,
-  sourceIndent: number,
+  table: "version" | "global",
 ): Generator<AptPolicyRow> {
+  const sourceIndent = table === "version" ? POLICY_VERSION_SOURCE_INDENT : 0;
   let start = 0;
   while (start < output.length) {
     const end = output.indexOf("\n", start);
@@ -180,11 +181,7 @@ export const parseAptPolicySources = (
 ): readonly string[] => {
   const sources: string[] = [];
   let installed = false;
-  for (const row of policyRows(
-    output,
-    statusFile,
-    POLICY_VERSION_SOURCE_INDENT,
-  )) {
+  for (const row of policyRows(output, statusFile, "version")) {
     if (row.kind === "line") {
       const version = POLICY_VERSION.exec(row.line);
       if (version !== null) installed = version.groups?.marker === "***";
@@ -208,11 +205,7 @@ export const parseAptPolicyPackageSources = (
 ): ReadonlyMap<string, readonly string[]> => {
   const packages = new Map<string, string[]>();
   let current: string[] | undefined;
-  for (const row of policyRows(
-    output,
-    statusFile,
-    POLICY_VERSION_SOURCE_INDENT,
-  )) {
+  for (const row of policyRows(output, statusFile, "version")) {
     if (row.kind === "line") {
       const name = POLICY_PACKAGE.exec(row.line)?.groups?.name;
       if (name !== undefined) {
@@ -243,7 +236,7 @@ export const parseAptPolicyOrigins = (
 ): ReadonlyMap<string, string | null> => {
   const origins = new Map<string, string | null>();
   let source: string | undefined;
-  for (const row of policyRows(output, statusFile, 0)) {
+  for (const row of policyRows(output, statusFile, "global")) {
     if (row.kind !== "line") {
       source = row.source;
       if (!origins.has(source)) origins.set(source, null);

@@ -21,14 +21,22 @@ import {
   MAX_PE_OPTIONAL_HEADER_BYTES,
   PE_RECORD_HEADER_BYTES,
 } from "../domain/binaryTarget.js";
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
+import {
+  ISO9660_DESCRIPTOR_OFFSET,
+  ISO9660_SIGNATURE_BYTES,
+} from "../domain/iso9660/iso9660Structures.js";
+import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   createAsarHeaderSignatureProbe,
   type FinalAsarHeaderProbeObservation,
 } from "../resources/index.js";
 
 /** Initial bytes required by the other bounded format classifiers. */
-export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES = 8_192;
+export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES =
+  ANDROID_SUPER_RECOGNITION_BYTES;
 /** Final bytes kept for formats identified by a trailer: the DFU suffix. */
 const ARTIFACT_CLASSIFICATION_SUFFIX_BYTES = DFUSE_SUFFIX_BYTES;
 
@@ -37,6 +45,10 @@ export interface ArtifactClassificationEvidence {
   readonly prefix: Buffer;
   /** The last bytes of the stream, when the producer observed its end. */
   readonly suffix?: Buffer;
+  /** The first ISO 9660 descriptor signature, when the stream reached it. */
+  readonly iso9660Descriptor?: Buffer;
+  /** Whether the candidate first JSON line is a Kubernetes audit event. */
+  readonly kubernetesAuditEvent?: boolean;
   /** The probe matched an XML plist prolog in the retained prefix. */
   readonly xmlPlistSignature: boolean;
   readonly asarHeader: FinalAsarHeaderProbeObservation;
@@ -97,12 +109,14 @@ const NO_FAT_SLICE_HEADERS: ReadonlyMap<number, MachoHeaderPrefixFacts> =
 const finishClassificationEvidence = (
   prefix: Buffer,
   suffix: Buffer | undefined,
+  iso9660Descriptor: Buffer | undefined,
   xmlPlistSignature: boolean,
   archiveBytes: number,
   finishAsar: (archiveBytes: number) => FinalAsarHeaderProbeObservation,
   sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts>,
   mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined,
   mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined,
+  kubernetesAuditEvent: boolean | undefined,
 ): ArtifactClassificationEvidence => {
   const finalHeader = readFatContainerHeader(prefix, archiveBytes);
   if (finalHeader.state === "parsed") {
@@ -126,7 +140,9 @@ const finishClassificationEvidence = (
   return {
     prefix,
     ...(suffix === undefined ? {} : { suffix }),
+    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
     xmlPlistSignature,
+    ...(kubernetesAuditEvent === undefined ? {} : { kubernetesAuditEvent }),
     asarHeader: finishAsar(archiveBytes),
     fatHeader: finalHeader,
     fatSliceHeadersByOffset:
@@ -146,6 +162,7 @@ export const createArtifactClassificationProbe = (
 ) => {
   const xml = createXmlPlistSignatureProbe();
   const asar = createAsarHeaderSignatureProbe(asarHeaderAdmission);
+  const kubernetesAudit = new KubernetesAuditEventProbe();
   const blocks: Buffer[] = [];
   let retainedBytes = 0;
   let observedBytes = 0;
@@ -161,6 +178,28 @@ export const createArtifactClassificationProbe = (
   let mzHeaderChecked = false;
   const suffixBuffer = Buffer.allocUnsafe(ARTIFACT_CLASSIFICATION_SUFFIX_BYTES);
   let suffixLength = 0;
+  // The descriptor lies past the retained prefix; keep its signature window.
+  const isoDescriptor = Buffer.alloc(ISO9660_SIGNATURE_BYTES);
+  let isoDescriptorBytes = 0;
+  const observeIsoDescriptor = (
+    sourceOffset: number,
+    bytes: Uint8Array,
+  ): void => {
+    const start = Math.max(
+      ISO9660_DESCRIPTOR_OFFSET + isoDescriptorBytes,
+      sourceOffset,
+    );
+    const end = Math.min(
+      ISO9660_DESCRIPTOR_OFFSET + ISO9660_SIGNATURE_BYTES,
+      sourceOffset + bytes.length,
+    );
+    if (start >= end) return;
+    isoDescriptor.set(
+      bytes.subarray(start - sourceOffset, end - sourceOffset),
+      start - ISO9660_DESCRIPTOR_OFFSET,
+    );
+    isoDescriptorBytes = end - ISO9660_DESCRIPTOR_OFFSET;
+  };
   const observeSuffix = (bytes: Uint8Array): void => {
     if (bytes.length === 0) return;
     if (bytes.length >= ARTIFACT_CLASSIFICATION_SUFFIX_BYTES) {
@@ -262,6 +301,16 @@ export const createArtifactClassificationProbe = (
     }
     return prefix;
   };
+  let signatureLimit: number | undefined;
+  const signaturePrefixLimit = (): number => {
+    if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
+      return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
+    return (signatureLimit ??= Math.max(
+      ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+      gzipTarProbePrefixBytes(blocks[0]!),
+    ));
+  };
+
   return {
     get length(): number {
       return observedBytes;
@@ -270,22 +319,25 @@ export const createArtifactClassificationProbe = (
       if (observedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
         return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
       return Math.max(
-        ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+        signaturePrefixLimit(),
         xml.state === "pending" ? MAX_XML_PLIST_PROBE_BYTES : 0,
         asar.observation.state === "pending" ? asar.limit : 0,
+        kubernetesAudit.limit,
       );
     },
     write(bytes: Uint8Array): void {
       const streamOffset = observedBytes;
       asar.write(bytes);
+      kubernetesAudit.write(bytes);
       let offset = 0;
       while (offset < bytes.length) {
-        const limit =
-          retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES
-            ? ARTIFACT_CLASSIFICATION_PREFIX_BYTES
-            : xml.state === "pending"
-              ? MAX_XML_PLIST_PROBE_BYTES
-              : retainedBytes;
+        const limit = Math.max(
+          signaturePrefixLimit(),
+          xml.state === "pending" &&
+            retainedBytes >= ARTIFACT_CLASSIFICATION_PREFIX_BYTES
+            ? MAX_XML_PLIST_PROBE_BYTES
+            : 0,
+        );
         if (retainedBytes >= limit) break;
         const selected = bytes.subarray(
           offset,
@@ -339,6 +391,7 @@ export const createArtifactClassificationProbe = (
         observeRecordWindow(mzWindowsHeaderOffset, streamOffset, bytes);
       }
       observeSuffix(bytes);
+      observeIsoDescriptor(streamOffset, bytes);
       observedBytes += bytes.length;
     },
     finish(archiveBytes: number): ArtifactClassificationEvidence {
@@ -348,12 +401,16 @@ export const createArtifactClassificationProbe = (
         observedBytes === archiveBytes
           ? suffixBuffer.subarray(0, suffixLength)
           : undefined,
+        isoDescriptorBytes === ISO9660_SIGNATURE_BYTES
+          ? Buffer.from(isoDescriptor)
+          : undefined,
         xml.state === "matched",
         archiveBytes,
         (bytes) => asar.finish(bytes),
         fatSliceHeadersByOffset,
         mzWindowsHeaderSignature,
         mzWindowsHeaderRecord,
+        kubernetesAudit.finish(archiveBytes),
       );
     },
   };

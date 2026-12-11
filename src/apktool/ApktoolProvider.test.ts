@@ -10,6 +10,7 @@ import {
   truncate,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 
@@ -20,10 +21,12 @@ import {
 } from "../process/ProcessOwnershipObservation.js";
 import { ApktoolWorkspace } from "./ApktoolWorkspace.js";
 import { createApktoolResourceAnalysisService } from "../application/ProviderOperationServices.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   apktoolRequestSchema,
   apktoolResultSchemas,
+  DEFAULT_APKTOOL_STRING_TABLE_BYTES,
 } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 
@@ -70,7 +73,7 @@ const DE_STRINGS = [
 const writeApktoolStub = async (
   body: (root: string) => string,
 ): Promise<{ readonly command: string; readonly root: string }> => {
-  const root = await mkdtemp(join("/tmp", "rea-apktool-stub-"));
+  const root = await mkdtemp(join(tmpdir(), "rea-apktool-stub-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const command = join(root, "apktool");
   await writeFile(command, `#!/bin/sh\n${body(root)}\n`, { mode: 0o755 });
@@ -726,13 +729,27 @@ it("notes a missing default strings table without strings", async () => {
   const apk = await apkFixture(root);
   const execution = await providerOver(command).execute({
     operation: "decode_android_resources",
-    input: { path: apk.path, include_strings: true },
+    input: {
+      path: apk.path,
+      include_strings: true,
+      max_string_table_bytes: DEFAULT_APKTOOL_STRING_TABLE_BYTES,
+    },
   });
   if (!execution.ok) throw execution.error;
-  expect(execution.value.result).toMatchObject({ strings: [] });
-  expect(execution.value.limitations).toContain(
-    "No default res/values/strings.xml was found in the decoded workspace",
-  );
+  expect(execution.value.result).toMatchObject({
+    strings: [],
+    coverage: "complete",
+    string_tables: [
+      {
+        locale: null,
+        status: "missing",
+        strings: [],
+        total_count: 0,
+        unparsed_count: 0,
+        coverage: "complete",
+      },
+    ],
+  });
 });
 
 it("reports a missing launcher as a capability gap with recovery", async () => {
@@ -751,7 +768,10 @@ it("reports a missing launcher as a capability gap with recovery", async () => {
   expect(projected).toMatchObject({ code: "capability_unavailable" });
   expect(projected.details).toMatchObject({
     provider_id: "apktool",
-    reason: expect.stringContaining("REA_APKTOOL_COMMAND") as unknown,
+    reason: "The selected apktool launcher was not found: /nonexistent/apktool",
+  });
+  expect(projected.remediation).toMatchObject({
+    action: expect.stringContaining("REA_APKTOOL_COMMAND") as unknown,
   });
 });
 
@@ -794,7 +814,15 @@ it("rejects a target that is not a readable file", async () => {
     operation: "decode_android_resources",
     input: { path: join(root, "absent.apk"), include_strings: true },
   });
-  expect(projected).toMatchObject({ code: "invalid_request" });
+  // A missing APK is the shared selected-file refusal, which names its own
+  // next step rather than pointing at the input schema.
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
+  expect(projected).not.toHaveProperty("recovery");
 });
 
 it("cancels before spawning anything", async () => {
@@ -1115,15 +1143,95 @@ it("marks an oversized strings document partial without claiming it is missing",
   const apk = await apkFixture(root);
   const result = await providerOver(command).execute({
     operation: "decode_android_resources",
-    input: { path: apk.path, include_strings: true },
+    input: {
+      path: apk.path,
+      include_strings: true,
+      max_string_table_bytes: DEFAULT_APKTOOL_STRING_TABLE_BYTES,
+    },
   });
   if (!result.ok) throw result.error;
   expect(result.value.result).toMatchObject({
     coverage: "partial",
     strings: [],
+    string_tables: [
+      {
+        locale: null,
+        status: "oversized",
+        strings: [],
+        total_count: null,
+        unparsed_count: null,
+        coverage: "partial",
+      },
+    ],
   });
-  expect(result.value.limitations.join(" ")).toContain("exceeds");
-  expect(result.value.limitations.join(" ")).not.toContain("No default");
+});
+
+describe("decoded manifest package fallback", () => {
+  it.each([
+    [
+      "Apktool 2 current name",
+      "<manifest/>",
+      "version: 2.7.0\npackageInfo: {cur_package: com.rea.current, orig_package: com.rea.original}\n",
+      "com.rea.current",
+    ],
+    [
+      "Apktool 2 original name",
+      "<manifest/>",
+      "version: 2.7.0\npackageInfo: {cur_package: null, orig_package: com.rea.original}\n",
+      "com.rea.original",
+    ],
+    [
+      "Apktool 2 quoted string",
+      "<manifest/>",
+      "version: 2.7.0\npackageInfo: {cur_package: 'null', orig_package: com.rea.original}\n",
+      "null",
+    ],
+    [
+      "Apktool 3 resource metadata",
+      "<manifest/>",
+      "version: 3.0.3\nresourcesInfo:\n  packageName: com.rea.resources\n",
+      "com.rea.resources",
+    ],
+    [
+      "manifest precedence",
+      '<manifest package="com.rea.manifest"/>',
+      "version: 3.0.3\nresourcesInfo:\n  packageName: com.rea.resources\n",
+      "com.rea.manifest",
+    ],
+    [
+      "explicitly empty manifest package",
+      '<manifest package=""/>',
+      "version: 3.0.3\nresourcesInfo:\n  packageName: com.rea.resources\n",
+      null,
+    ],
+    [
+      "truncated manifest",
+      "<manifest/>" + " ".repeat(512 * 1024),
+      "version: 3.0.3\nresourcesInfo:\n  packageName: com.rea.resources\n",
+      null,
+    ],
+  ] as const)(
+    "resolves package identity from %s",
+    async (_name, manifest, yml, expected) => {
+      const { command, root } = await writeApktoolStub((root) =>
+        decodeStub({
+          manifestFile: join(root, "fallback-manifest.xml"),
+          ymlFile: join(root, "fallback-apktool.yml"),
+        })(root),
+      );
+      await writeFile(join(root, "fallback-manifest.xml"), manifest);
+      await writeFile(join(root, "fallback-apktool.yml"), yml);
+      const apk = await apkFixture(root);
+      const result = await providerOver(command).execute({
+        operation: "decode_android_resources",
+        input: { path: apk.path, include_strings: false },
+      });
+      if (!result.ok) throw result.error;
+      expect(result.value.result).toMatchObject({
+        metadata: { package_name: expected },
+      });
+    },
+  );
 });
 
 describe("truncated manifest prefixes", () => {
@@ -1156,9 +1264,6 @@ describe("truncated manifest prefixes", () => {
       manifest: manifest.slice(0, 512 * 1024),
       metadata: { package_name: null, version_name: "1.2.3" },
     });
-    expect(result.value.limitations.join(" ")).toContain(
-      "manifest is truncated",
-    );
   });
 });
 
@@ -1300,7 +1405,11 @@ it.each([
       const result = await provider.execute(
         {
           operation: "decode_android_resources",
-          input: { path: apk.path, include_strings: true },
+          input: {
+            path: apk.path,
+            include_strings: true,
+            max_string_table_bytes: DEFAULT_APKTOOL_STRING_TABLE_BYTES,
+          },
         },
         { signal: controller.signal },
       );
@@ -1318,9 +1427,15 @@ it.each([
       });
       if (stringsXml !== undefined)
         expect(result.error.partialObservation).toMatchObject({
-          limitations: expect.arrayContaining([
-            expect.stringContaining("entry counts are unknown"),
-          ]),
+          normalized_result: {
+            string_tables: [
+              {
+                status: "malformed",
+                total_count: null,
+                unparsed_count: null,
+              },
+            ],
+          },
         });
       denied = false;
       await provider.close();
@@ -1368,7 +1483,7 @@ it.each(["decode", "projection"] as const)(
       expect(controller.signal.aborted).toBe(true);
       expect(result.error._tag).toBe(
         stage === "decode"
-          ? "AnalysisUnsupportedTargetError"
+          ? "AnalysisTargetFailureError"
           : "AnalysisProtocolError",
       );
       if (stage === "decode")
@@ -1720,33 +1835,34 @@ it.each([
     try {
       const result = await provider.execute({
         operation: "decode_android_resources",
-        input: { path: apk.path, include_strings: true },
+        input: {
+          path: apk.path,
+          include_strings: true,
+          max_string_table_bytes: DEFAULT_APKTOOL_STRING_TABLE_BYTES,
+        },
       });
       if (!result.ok) throw result.error;
       expect(result.value.result).toMatchObject({
         strings,
         target: { sha256: apk.sha256 },
         coverage: "partial",
+        string_tables: [
+          kind === "unsupported"
+            ? {
+                locale: null,
+                status: "present",
+                unparsed_count: 2,
+                coverage: "partial",
+              }
+            : {
+                locale: null,
+                status: "malformed",
+                total_count: null,
+                unparsed_count: null,
+                coverage: "partial",
+              },
+        ],
       });
-      const limitations = result.value.limitations.join("\n");
-      if (kind === "unsupported") {
-        expect(limitations).toMatch(/omitted[^\n]*2/iu);
-        expect(limitations).toMatch(
-          /omitted.*unsupported markup.*missing names/iu,
-        );
-        expect(limitations).not.toContain("entry counts are unknown");
-      } else {
-        expect(limitations).toContain(
-          'String table "res/values/strings.xml" could not be projected:',
-        );
-        expect(limitations).toContain("entry counts are unknown");
-        expect(limitations).not.toContain("String entries omitted");
-        expect(limitations).toContain(
-          kind === "wrong_root"
-            ? "root must be <resources>"
-            : "XML is not well-formed",
-        );
-      }
     } finally {
       await provider.close();
     }
@@ -1806,4 +1922,35 @@ it("matches the launcher variable by the selected host's environment rules", asy
   expect(await posix.inspectAvailability()).not.toMatchObject({
     diagnostics: { selected_command: command },
   });
+});
+
+test("reports a Windows batch launcher refusal as invalid configuration when decoding", async () => {
+  const provider = new ApktoolProvider({
+    platform: "win32",
+    environment: {
+      REA_APKTOOL_COMMAND: "C:\\tools\\apk%tool%.cmd",
+      COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+      SYSTEMROOT: "C:\\Windows",
+    },
+  });
+  try {
+    expect(await provider.inspectAvailability()).toMatchObject({
+      status: "unavailable",
+      code: "not_configured",
+    });
+    const result = await provider.execute({
+      operation: "decode_android_resources",
+      input: { path: "C:\\targets\\app.apk", include_strings: true },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(ConfigurationError);
+    const projected = projectAnalysisError(result.error);
+    expect(projected.code).toBe("configuration_invalid");
+    expect(projected.message).toContain("apk%tool%");
+    expect(projected.message).toContain("REA_APKTOOL_COMMAND");
+    expect(projected.message).not.toContain("rea doctor");
+  } finally {
+    await provider.close();
+  }
 });

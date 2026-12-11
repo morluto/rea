@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { spawn } from "@lydell/node-pty";
 import { afterEach, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  expectProcessRunning,
+  waitForPosixProcessStopped,
+} from "../../support/process/observePosixProcess.js";
 
 import {
   assertRizinProcessStartTimeStable,
@@ -168,7 +172,7 @@ it.skipIf(process.platform !== "linux")(
       await readFile(join(testDirectory!, "detach-readback"), "utf8"),
     ).toBe("o- 3");
     expect(inferiorPid).toBeDefined();
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
     const stat = await readFile(`/proc/${inferiorPid!}/stat`, "utf8");
     const commandEnd = stat.lastIndexOf(") ");
     expect(commandEnd).toBeGreaterThan(0);
@@ -270,7 +274,7 @@ it.skipIf(process.platform !== "linux")(
 );
 
 it.skipIf(process.platform !== "linux")(
-  "retains a verified active inferior after public command output truncation makes protocol state ambiguous",
+  "terminates the owned debugger and leaves the target running when output truncation blocks resynchronization",
   async () => {
     const sessionId = await startFakeInferiorSession({
       overflowPxCommand: true,
@@ -286,38 +290,37 @@ it.skipIf(process.platform !== "linux")(
           3_000,
         );
       }),
-    ])
-      .catch(async (error: unknown) => {
-        if (providerPid !== undefined) {
-          try {
-            process.kill(providerPid, "SIGKILL");
-          } catch {
-            // The watchdog may race with provider exit.
-          }
-        }
-        // The mutated path can leave commandTail permanently held. Prevent cleanup
-        // from awaiting that same tail; afterEach still kills both child processes.
-        manager = undefined;
-        throw error;
-      })
-      .finally(() => {
-        if (watchdog !== undefined) clearTimeout(watchdog);
-      });
+    ]).finally(() => {
+      if (watchdog !== undefined) clearTimeout(watchdog);
+    });
 
-    expect(completed.ok).toBe(false);
-    if (completed.ok) return;
-    expect(completed.error.cleanupIncomplete).toBe(true);
-    expect(completed.error.cleanupResources).toEqual([sessionId]);
-    const evidence = evidenceSchema.parse(completed.error.partialObservation);
+    if (!completed.ok) throw completed.error;
+    expect(completed.value.result).toMatchObject({
+      output_truncated: true,
+      completion_status: "unknown",
+    });
+    const evidence = evidenceSchema.parse(completed.value.evidence);
     expect(evidence.normalized_result).toMatchObject({
       output_truncated: true,
     });
     expect(evidence.limitations).toContainEqual(
       expect.stringMatching(
-        /debugger session.*retained.*cleanup could not be verified/iu,
+        /terminated without a verified inferior detach.*resynchroniz/iu,
       ),
     );
     expect(manager!.status(sessionId)?.state).toBe("closed");
+    expect(providerPid).toBeDefined();
+    await waitForPosixProcessStopped(providerPid!);
+    // The target was never signalled: it keeps running after owned cleanup.
+    expect(inferiorPid).toBeDefined();
+    await expectProcessRunning(inferiorPid);
+    const stat = await readFile(`/proc/${inferiorPid!}/stat`, "utf8");
+    const commandEnd = stat.lastIndexOf(") ");
+    expect(commandEnd).toBeGreaterThan(0);
+    expect(stat.slice(commandEnd + 2).trimStart()[0]).not.toBe("Z");
+    const closed = await manager!.close(sessionId);
+    if (!closed.ok) throw closed.error;
+    expect(manager!.status(sessionId)).toBeUndefined();
   },
 );
 
@@ -378,7 +381,7 @@ it.skipIf(
     const closed = await closing;
     expect(closed.ok, closed.ok ? "" : closed.error.message).toBe(true);
     inferiorPid = await waitForTestPidFile(pidPath, 5_000);
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
     await writeFile(releasePath, "release after close");
     const outputDeadline = Date.now() + 3_000;
     while (
@@ -389,7 +392,7 @@ it.skipIf(
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
     expect(terminalOutput).toContain("REA_RIZIN_STDOUT_MARKER");
     expect(terminalOutput).toContain("REA_RIZIN_STDERR_MARKER");
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
   },
 );
 

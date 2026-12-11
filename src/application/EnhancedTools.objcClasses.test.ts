@@ -20,6 +20,9 @@ import {
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { MachoTargetSelection } from "../domain/apple/machoTargetSelection.js";
 
+const objcClassesRequest = (pattern: string) =>
+  ({ name: "get_objc_classes", input: { pattern } }) as const;
+
 const sha256 = "a".repeat(64);
 const provider = { id: "native", name: "Native", version: "1" };
 const namesProvider = { id: "hopper", name: "Hopper", version: "2" };
@@ -148,10 +151,7 @@ it.each([
       },
     });
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
+      tools.executeValidated(objcClassesRequest("")),
     ).resolves.toMatchObject({
       ok: true,
       value: {
@@ -177,19 +177,16 @@ it("reports no applicable identity scan when names contain no owned class labels
     }).execute,
   );
   const tools = new EnhancedTools({ execute });
-  await expect(
-    tools.executeValidated({
-      name: "get_objc_classes",
-      input: { pattern: "" },
-    }),
-  ).resolves.toEqual({
-    ok: true,
-    value: {
-      count: 0,
-      classes: [],
-      identity_coverage: { status: "not_applicable", reason: null },
+  await expect(tools.executeValidated(objcClassesRequest(""))).resolves.toEqual(
+    {
+      ok: true,
+      value: {
+        count: 0,
+        classes: [],
+        identity_coverage: { status: "not_applicable", reason: null },
+      },
     },
-  });
+  );
   expect(execute).toHaveBeenCalledTimes(1);
   expect(execute.mock.calls[0]?.[0]).toBe("list_names");
 });
@@ -208,10 +205,7 @@ describe("Objective-C class import identity composition", () => {
     );
     const tools = new EnhancedTools({ execute });
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
+      tools.executeValidated(objcClassesRequest("")),
     ).resolves.toMatchObject({
       ok: true,
       value: {
@@ -231,10 +225,7 @@ describe("Objective-C class import identity composition", () => {
       },
     });
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "$GOT" },
-      }),
+      tools.executeValidated(objcClassesRequest("$GOT")),
     ).resolves.toMatchObject({
       ok: true,
       value: {
@@ -278,10 +269,7 @@ describe("Objective-C class import identity composition", () => {
   it("keeps rows unjoined when the native observation has a different subject", async () => {
     const tools = new EnhancedTools(createPort({ sha256: "b".repeat(64) }));
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
+      tools.executeValidated(objcClassesRequest("")),
     ).resolves.toMatchObject({
       ok: true,
       value: {
@@ -313,10 +301,7 @@ describe("Objective-C class import identity composition", () => {
     for (const overrides of cases) {
       const tools = new EnhancedTools(createPort(overrides));
       await expect(
-        tools.executeValidated({
-          name: "get_objc_classes",
-          input: { pattern: "" },
-        }),
+        tools.executeValidated(objcClassesRequest("")),
       ).resolves.toMatchObject({
         ok: true,
         value: { count: 2, identity_coverage: { status: "unknown" } },
@@ -331,10 +316,7 @@ describe("Objective-C class import coverage and failures", () => {
       createPort({ nameLimitations: ["provider capped the name inventory"] }),
     );
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
+      tools.executeValidated(objcClassesRequest("")),
     ).resolves.toMatchObject({
       ok: true,
       value: {
@@ -364,10 +346,7 @@ describe("Objective-C class import coverage and failures", () => {
       }),
     );
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
+      tools.executeValidated(objcClassesRequest("")),
     ).resolves.toMatchObject({
       ok: true,
       value: {
@@ -392,10 +371,7 @@ describe("Objective-C class import coverage and failures", () => {
     );
     const tools = new EnhancedTools(createPort({ metadataFailure: failure }));
     await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
+      tools.executeValidated(objcClassesRequest("")),
     ).resolves.toEqual({
       ok: false,
       error: failure,
@@ -428,10 +404,7 @@ it("preserves same-named rows with different exact import identities", async () 
   );
 
   await expect(
-    tools.executeValidated({
-      name: "get_objc_classes",
-      input: { pattern: "" },
-    }),
+    tools.executeValidated(objcClassesRequest("")),
   ).resolves.toMatchObject({
     ok: true,
     value: {
@@ -455,7 +428,7 @@ describe("EnhancedTools cancellation ownership", () => {
     const tools = new EnhancedTools({ execute });
 
     const result = await tools.executeValidated(
-      { name: "get_objc_classes", input: { pattern: "" } },
+      objcClassesRequest(""),
       controller.signal,
     );
 
@@ -478,7 +451,7 @@ describe("EnhancedTools cancellation ownership", () => {
     });
 
     const cancelled = await successTools.executeValidated(
-      { name: "get_objc_classes", input: { pattern: "" } },
+      objcClassesRequest(""),
       controller.signal,
     );
     expect(cancelled.ok).toBe(false);
@@ -502,7 +475,7 @@ describe("EnhancedTools cancellation ownership", () => {
       },
     });
     const failed = await failureTools.executeValidated(
-      { name: "get_objc_classes", input: { pattern: "" } },
+      objcClassesRequest(""),
       failingController.signal,
     );
     expect(failed).toEqual({ ok: false, error: physicalFailure });

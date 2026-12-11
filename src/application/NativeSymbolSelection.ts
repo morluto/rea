@@ -1,3 +1,4 @@
+import { carrySessionExecutionProvenance } from "./binary/SessionEvidenceReuse.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import {
   listNamesFact,
@@ -213,6 +214,10 @@ const unresolvedNameError = (
       ...(candidates.length > 0
         ? {}
         : { related: { operations: ["search_procedures", "list_names"] } }),
+      userMessage:
+        candidates.length > 0
+          ? `No observed name equals ${JSON.stringify(selector)}.`
+          : `No analyzed symbol is named ${JSON.stringify(selector)}.`,
       remediationAction:
         candidates.length > 0
           ? `Retry with one of the observed names or addresses: ${candidates.map(({ address, name }) => `${name} at ${address}`).join(", ")}. The provider does not report which library each name is imported from.`
@@ -299,13 +304,16 @@ const answeredByAddress = (
 ): Result<AnalysisExecution, AnalysisError> => {
   if (!answered.ok || resolution.address === selector) return answered;
   const { evidenceId: _resolvedEvidenceId, ...execution } = answered.value;
-  const resolvedExecution: AnalysisExecution = {
-    ...execution,
-    limitations: [
-      `REA resolved ${JSON.stringify(selector)} to ${resolution.name === selector ? "" : `${resolution.name} at `}${resolution.address} (${resolution.match}) and the provider answered by that address.`,
-      ...execution.limitations,
-    ],
-  };
+  const resolvedExecution: AnalysisExecution = carrySessionExecutionProvenance(
+    answered.value,
+    {
+      ...execution,
+      limitations: [
+        `REA resolved ${JSON.stringify(selector)} to ${resolution.name === selector ? "" : `${resolution.name} at `}${resolution.address} (${resolution.match}) and the provider answered by that address.`,
+        ...execution.limitations,
+      ],
+    },
+  );
   return analysis.retainResolvedExecution === undefined
     ? ok(resolvedExecution)
     : analysis.retainResolvedExecution(

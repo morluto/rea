@@ -25,19 +25,12 @@ import {
   isKeyfile,
   keyfileLines,
 } from "./desktopTextSyntax.js";
+import type { DesktopStatePath } from "./desktopState.js";
 import { decodeStateUtf16 } from "./stateTextEncoding.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 
 /** Formats the state view reads into JSON. */
-export type DesktopStateFormat =
-  | "text"
-  | "json"
-  | "keyfile"
-  | "xml"
-  | "sqlite"
-  | "dconf"
-  | "zip"
-  | "binary";
+export type DesktopStateFormat = NonNullable<DesktopStatePath["format"]>;
 
 /** Files beside a SQLite database that hold or undo its committed changes. */
 export const SQLITE_SIDECARS = [

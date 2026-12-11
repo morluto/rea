@@ -26,6 +26,7 @@ import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readStableFileBytes } from "../filesystem/readStableFileBytes.js";
 import { execFileOutput } from "./ExecFileOutput.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 /** Bumped when the entry layout or the key material changes meaning. */
 const CACHE_FORMAT = 2;
@@ -132,9 +133,6 @@ export const aclListingGrantsWrite = (listing: string): boolean =>
       (entry[2] ?? "").split(",").some((right) => ACL_WRITE_RIGHTS.has(right))
     );
   });
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 /** Identity of a file whose bytes shape the compiled helper. */
 const fileIdentity = async (path: string) => {
@@ -342,7 +340,8 @@ export const createDarwinHelperCache = (options: {
       try {
         entryStats = await lstat(entry);
       } catch (cause: unknown) {
-        if (isMissing(cause)) return { kind: "miss", key: entryKey };
+        if (systemCodeFromError(cause) === "ENOENT")
+          return { kind: "miss", key: entryKey };
         throw cause;
       }
       // An invalid entry is left in place: removing it could race another

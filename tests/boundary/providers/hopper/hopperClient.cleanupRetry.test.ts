@@ -32,6 +32,7 @@ import {
   type PhaseArrival,
 } from "../../../support/lifecycleHarness.js";
 import { testWaitDeadline } from "../../../support/testWait.js";
+import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
 
 class RetryCleanupLauncher implements BridgeLauncher {
   readonly sessions: BridgeSession[] = [];
@@ -40,7 +41,8 @@ class RetryCleanupLauncher implements BridgeLauncher {
 
   constructor(readonly externalDocument = false) {
     onTestFinished(async () => {
-      for (const process of this.processes) await stopFixture(process);
+      for (const process of this.processes)
+        await stopProviderProcessFixture(process);
       for (const session of this.sessions)
         await rm(session.directory, { recursive: true, force: true });
     });
@@ -76,22 +78,13 @@ class RetryCleanupLauncher implements BridgeLauncher {
                 cleaned: false,
                 reason: "fixture transient cleanup denial",
               };
-            await stopFixture(child);
+            await stopProviderProcessFixture(child);
             return { cleaned: true, signaled: true };
           },
         };
     return ok(launch);
   }
 }
-
-const stopFixture = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
-  child.kill("SIGKILL");
-  await exited;
-};
 
 const expectStoppedFixture = (
   child: Pick<ChildProcess, "exitCode" | "signalCode">,
@@ -375,7 +368,14 @@ it("retries a failed lease release after document, process, and runtime cleanup 
   await expect(client.start()).resolves.toMatchObject({ ok: false });
   await expect(client.close()).resolves.toMatchObject({
     ok: false,
-    error: { cleanupResources: ["hopper-lease"] },
+    error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
+  });
+  // Only the lease remains: the process and runtime directory are already gone.
+  expect(fixture.processes).toHaveLength(1);
+  expect(fixture.sessions).toHaveLength(1);
+  expectStoppedFixture(fixture.processes[0]!);
+  await expect(access(fixture.sessions[0]!.directory)).rejects.toMatchObject({
+    code: "ENOENT",
   });
   await expect(client.start()).resolves.toMatchObject({
     ok: false,

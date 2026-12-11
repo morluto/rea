@@ -95,7 +95,7 @@ const scanVolumesInRegion = async (
       parentLogicalPath,
       region.origin,
       regionEnd,
-      `Volume depth limit ${ctx.limits.maxDepth} reached under ${parentLogicalPath}.`,
+      `max_depth ${ctx.limits.maxDepth} reached at a volume under ${parentLogicalPath}.`,
     );
     return { volumes: localRecords, status: "limited" };
   }
@@ -633,7 +633,7 @@ const walkSectionChain = async (
           logicalPath,
           payload.range.offset,
           payload.range.offset + payload.range.length,
-          `Section depth limit reached under ${logicalPath}.`,
+          `max_depth ${ctx.limits.maxDepth} reached at a section chain under ${logicalPath}.`,
         );
       } else {
         const childUi = await walkSectionChain(

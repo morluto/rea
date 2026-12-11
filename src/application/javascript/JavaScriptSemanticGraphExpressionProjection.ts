@@ -156,10 +156,7 @@ export function* projectSemanticExpressionInfluence(
   );
   for (const [index, flow] of context.ir.expressionFlows.entries()) {
     if (index % 64 === 0) yield;
-    const owner =
-      flow.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(flow.ownerCallableId)?.node_id ?? null);
+    const owner = context.callableNodeId(flow.ownerCallableId);
     const node = retainSemanticGraphNode(context.state, context.file, {
       kind: "expression",
       roleKey: `operator:${index}`,
@@ -326,8 +323,22 @@ export function* projectSemanticExpressionInfluence(
       properties: { conditional },
     });
   };
-  for (const flow of context.ir.initializerFlows)
-    connect(expressions.get(key(flow.source)), bindings.get(key(flow.target)));
+  for (const flow of context.ir.initializerFlows) {
+    const target = bindings.get(key(flow.target));
+    const expression = expressions.get(key(flow.source));
+    if (expression !== undefined) {
+      connect(expression, target);
+      continue;
+    }
+    const read = reads.get(key(flow.source));
+    if (read !== undefined)
+      addSemanticGraphRelation(context.state, {
+        source: read,
+        target,
+        relation: "aliases",
+        resolution: "resolved",
+      });
+  }
   for (const flow of context.ir.assignmentFlows) {
     const source = expressions.get(key(flow.source));
     const target = writes.get(key(flow.target));

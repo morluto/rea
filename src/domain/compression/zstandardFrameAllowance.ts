@@ -130,11 +130,8 @@ export class ZstandardFrameAllowanceError extends ParseFailureError<"limit"> {
       detail,
       offset,
       field: facts.reason,
-      limit: {
-        name: facts.setting,
-        maximum: facts.value,
-        required: facts.value + 1,
-      },
+      // Frames are counted while decoding; the stream declares no total.
+      limit: { name: facts.setting, maximum: facts.value },
     });
     this.name = "ZstandardFrameAllowanceError";
     this.value = facts.value;

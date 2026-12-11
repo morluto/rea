@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import {
@@ -5,26 +6,19 @@ import {
   compositeKey,
 } from "../unicodeCodePointOrder.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
+import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 
 /** One deterministic one-to-one match between two graph versions. */
-type ApplicationVersionPairMatch =
-  | {
-      readonly basis:
-        | "exact-node-identity"
-        | "exact-content-digest"
-        | "exact-module-source-digest";
-      readonly confidence: "exact";
-    }
-  | {
-      readonly basis: "source-map-identity";
-      readonly confidence: "high";
-    }
-  | {
-      readonly basis: "structural-fingerprint" | "semantic-key";
-      readonly confidence: "medium";
-    };
+type ApplicationVersionPairMatch<
+  Match = Extract<
+    ApplicationVersionComparisonItem["match"],
+    { status: "matched" }
+  >,
+> = {
+  readonly [K in keyof Match as Extract<K, "basis" | "confidence">]: Match[K];
+};
 
 export type ApplicationVersionNodePair = {
   readonly left: ApplicationNode;
@@ -155,9 +149,7 @@ const nodesByKey = (
   for (const node of nodes) {
     const key = keyFor(node);
     if (key === null) continue;
-    const group = output.get(key);
-    if (group === undefined) output.set(key, [node]);
-    else group.push(node);
+    appendToMapList(output, key, node);
   }
   return output;
 };
@@ -303,7 +295,7 @@ const firstProperties = (node: ApplicationNode) =>
 const firstLabel = (node: ApplicationNode): string | null =>
   node.observations.find(({ label }) => label !== null)?.label ?? null;
 
-const uniqueStringProperty = (
+export const uniqueStringProperty = (
   node: ApplicationNode,
   name: string,
 ): string | null => {

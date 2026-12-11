@@ -1,6 +1,7 @@
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
@@ -19,7 +20,6 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createBinarySessionTargets } from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 interface Invocation {
   readonly name: string;
@@ -130,16 +130,11 @@ afterEach(async () => {
 
 const connect = async (analysis: AnalysisOperationPort) => {
   const server = createServer({ kind: "fixed", analysis });
-  const client = new Client(
+  return connectFixtureClient(
+    server,
     { name: "contract-test", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
 };
 
 describe("official tool input contracts", () => {
@@ -148,14 +143,11 @@ describe("official tool input contracts", () => {
     const client = await connect({
       execute: (name, arguments_) => {
         invocations.push({ name, arguments_ });
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok({}));
       },
     });
     const names = JSON.parse('{"0x1000":"entry","__proto__":"other"}');
-    await client.callTool({
-      name: "set_addresses_names",
-      arguments: { names },
-    });
+    await callOk(client, "set_addresses_names", { names });
     expect(invocations).toEqual([
       { name: "set_addresses_names", arguments_: { names } },
     ]);
@@ -182,7 +174,7 @@ describe("official tool input contracts", () => {
     const client = await connect({
       execute: (name, arguments_) => {
         invocations.push({ name, arguments_ });
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok({}));
       },
     });
     const { tools } = await client.listTools();

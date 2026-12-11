@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const NOTE = "Documents/today.txt";
@@ -53,12 +54,6 @@ const task = (checks: unknown[]) => ({
   prompt: "Write down that I need milk, and mark the second note.",
   checks,
 });
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 /** The capture with the note present before the edit but its bytes not retained. */
 const unretainedNoteCapture = () => {

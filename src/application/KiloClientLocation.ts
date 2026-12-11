@@ -145,7 +145,7 @@ export const kiloInlineConfiguration = (
   if (!text) return ok(undefined);
   const parsed = parseClientConfiguration(text, "kilo");
   return parsed.ok
-    ? ok({ origin: "KILO_CONFIG_CONTENT", parsed: parsed.value })
+    ? ok({ origin: "KILO_CONFIG_CONTENT", documents: [parsed.value] })
     : err(
         new ConfigurationError(
           "KILO_CONFIG_CONTENT cannot be admitted as Kilo configuration. Repair that selected inline configuration; no settings were written.",

@@ -1,3 +1,4 @@
+import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { access, readFile, symlink, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { EvmoleInterfaceProvider } from "../../../src/evm/EvmoleInterfaceProvide
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
@@ -237,7 +239,7 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
             request.reply_path,
             JSON.stringify({
               ok: true,
-              version: "0.9.4",
+              version: EVMOLE_VERSION,
               bytecode: {
                 sha256: createHash("sha256").update(bytes).digest("hex"),
                 bytes: bytes.length,
@@ -348,7 +350,7 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
         request.reply_path,
         JSON.stringify({
           ok: true,
-          version: "0.9.4",
+          version: EVMOLE_VERSION,
           bytecode: {
             sha256: createHash("sha256").update(bytes).digest("hex"),
             bytes: bytes.length,
@@ -390,7 +392,7 @@ it
   .runIf(!unsupportedHost)
   .each([
     "success",
-    "format",
+    "malformed",
     "unsupported",
     "output-limit",
     "wrong-version",
@@ -425,16 +427,17 @@ it
         const bytes = Buffer.from(hex, "hex");
         const encodedReplies: Partial<Record<string, string | Buffer>> = {
           "invalid-utf8": Buffer.concat([
-            Buffer.from('{"ok":false,"reason":"format","message":"'),
+            Buffer.from('{"ok":false,"reason":"malformed","message":"'),
             Buffer.from([0xff]),
             Buffer.from('"}'),
           ]),
           "literal-replacement": JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "valid �",
           }),
-          "bom-reply": '\uFEFF{"ok":false,"reason":"format","message":"valid"}',
+          "bom-reply":
+            '\uFEFF{"ok":false,"reason":"malformed","message":"valid"}',
         };
         const encodedReply = encodedReplies[scenario];
         if (encodedReply !== undefined)
@@ -445,7 +448,9 @@ it
             scenario === "broken-reply"
               ? "broken"
               : JSON.stringify(
-                  ["format", "unsupported", "output-limit"].includes(scenario)
+                  ["malformed", "unsupported", "output-limit"].includes(
+                    scenario,
+                  )
                     ? {
                         ok: false,
                         reason: scenario,
@@ -457,7 +462,9 @@ it
                     : {
                         ok: true,
                         version:
-                          scenario === "wrong-version" ? "0.0.0" : "0.9.4",
+                          scenario === "wrong-version"
+                            ? "0.0.0"
+                            : EVMOLE_VERSION,
                         bytecode: {
                           sha256: createHash("sha256")
                             .update(bytes)
@@ -492,7 +499,7 @@ it
     if (scenario === "literal-replacement")
       expect(result).toMatchObject({
         ok: false,
-        error: { issues: [{ message: "valid �" }] },
+        error: { failure: { kind: "malformed", detail: "valid �" } },
       });
     if (scenario === "success") {
       if (!result.ok) throw result.error;
@@ -507,10 +514,10 @@ it
         ok: false,
         error: {
           _tag:
-            scenario === "format" || scenario === "literal-replacement"
-              ? "AnalysisInputError"
+            scenario === "malformed" || scenario === "literal-replacement"
+              ? "AnalysisTargetFailureError"
               : scenario === "unsupported"
-                ? "AnalysisUnsupportedTargetError"
+                ? "AnalysisTargetFailureError"
                 : scenario === "output-limit"
                   ? "AnalysisResourceConstraintError"
                   : "AnalysisOutputError",
@@ -570,7 +577,7 @@ it.runIf(!unsupportedHost)(
         request.reply_path,
         JSON.stringify({
           ok: true,
-          version: "0.9.4",
+          version: EVMOLE_VERSION,
           bytecode: {
             sha256: createHash("sha256").update(bytes).digest("hex"),
             bytes: bytes.length,
@@ -662,7 +669,7 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
     });
     if (pid === undefined) throw new Error("worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -795,7 +802,7 @@ it.runIf(!unsupportedHost)(
           request.reply_path,
           JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "Odd selected hex.",
           }),
         );
@@ -818,7 +825,7 @@ it.runIf(!unsupportedHost)(
         cleanupResources: [root],
         diagnostics: {
           reason: "root cleanup failed",
-          previous_error: { category: "invalid_input" },
+          previous_error: { category: "unsupported_target" },
         },
       },
     });
@@ -856,7 +863,7 @@ it
           request.reply_path,
           JSON.stringify({
             ok: true,
-            version: "0.9.4",
+            version: EVMOLE_VERSION,
             bytecode: {
               sha256: createHash("sha256").update(bytes).digest("hex"),
               bytes: bytes.length,

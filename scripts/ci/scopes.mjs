@@ -20,8 +20,21 @@ const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
 ];
+const GHIDRA_PROJECT_COVERAGE_INPUTS = [
+  "scripts/verify-real-ghidra-project-coverage.mjs",
+  "tests/conformance/ghidra/selected-project-coverage.c",
+  "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
+];
 const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
+
+const CLI_LAUNCHER_INPUTS = [
+  "scripts/rea.mjs",
+  "scripts/lib/cli-compiled-runtime.mjs",
+  "scripts/lib/cli-process-environment.mjs",
+  "scripts/lib/runtime-admission.mjs",
+  "scripts/lib/runtime-admission.d.mts",
+];
 
 // Ownership of the native-host, real-provider and website verification lanes.
 // Shared build inputs are classified once in plan.mjs rather than repeated in
@@ -33,6 +46,8 @@ const PATH_SCOPES = {
     "scripts/run-python-tests.py",
   ],
   packet_capture: [
+    UBUNTU_ARCHIVE_ACTION,
+    ".github/actions/host-apt-packages/action.{yml,yaml}",
     "tests/boundary/captures/**",
     "tests/boundary/cli/captureCleanup.test.ts",
     "tests/boundary/mcp/packetCaptureMcp.test.ts",
@@ -82,6 +97,7 @@ const PATH_SCOPES = {
     "src/application/reverse/**",
     "src/application/binary/BinarySession.ts",
     "src/cutter/**",
+    "src/domain/analysisResourceLimits.ts",
     "src/gdb/**",
     "src/frida/frida-bindings.d.ts",
     "src/objdump/**",
@@ -135,6 +151,7 @@ const PATH_SCOPES = {
     "stryker.semantics.config.mjs",
     "tsconfig.reverse-tools-mutation.json",
     "scripts/prepare-reverse-tools-mutation.mjs",
+    "scripts/verify/mutation-target-tsconfig.mjs",
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   // Apple artifact CLI/MCP lane on macOS, including its focused regressions.
@@ -145,6 +162,52 @@ const PATH_SCOPES = {
     "tests/acceptance/inesContainer.test.ts",
     "tests/boundary/filesystem/inesArtifact.test.ts",
     "tests/boundary/filesystem/inesCancellation.test.ts",
+    "src/artifacts/HandheldRomArtifactReader*.ts",
+    "src/domain/gameBoyRomHeader*.ts",
+    "src/domain/gbaRomHeader*.ts",
+    "src/artifacts/NdsRomArtifactReader*.ts",
+    "src/domain/ndsRom*.ts",
+    "src/artifacts/Image4ArtifactReader*.ts",
+    "src/domain/apple/image4*.ts",
+    "docs/guides/apple/image4-containers.md",
+    "src/artifacts/MqlProgramArtifactReader*.ts",
+    "src/domain/mqlProgram*.ts",
+    "docs/guides/artifacts/mql-programs.md",
+    "src/artifacts/DotnetResourcesArtifactReader*.ts",
+    "src/artifacts/DotnetAssemblyArtifactReader*.ts",
+    "src/domain/managed/baml*.ts",
+    "src/domain/managed/protobufDescriptors.ts",
+    "src/dotnet/protobuf/**",
+    "src/application/managed/ProtobufDescriptorsService*.ts",
+    "src/domain/analysisView/protobufDescriptorsView.ts",
+    "docs/guides/managed/protobuf-descriptors.md",
+    "src/domain/managed/managedFeatureInventory.ts",
+    "src/dotnet/features/**",
+    "src/application/managed/ManagedFeatureInventoryService*.ts",
+    "src/domain/analysisView/managedFeatureInventoryView.ts",
+    "docs/guides/managed/feature-inventory.md",
+    "src/domain/native/uniffiLibrary*.ts",
+    "src/native/uniffi/**",
+    "src/application/binaryDiagnostics/UniffiLibraryService*.ts",
+    "src/domain/analysisView/uniffiLibraryView.ts",
+    "docs/guides/native/uniffi-libraries.md",
+    "src/domain/managed/wpfBamlKnownTypes.ts",
+    "src/dotnet/baml/**",
+    "src/application/managed/BamlService*.ts",
+    "src/domain/analysisView/bamlDocumentView.ts",
+    "docs/guides/managed/baml.md",
+    "src/artifacts/dotnet/ManagedImageLocation*.ts",
+    "src/domain/formatMetadata/dotnetAssemblyMetadata.ts",
+    "tests/boundary/providers/native/artifactProvider.dotnetAssembly.test.ts",
+    "src/domain/managed/dotnetResources*.ts",
+    "src/domain/formatMetadata/dotnetResourcesMetadata.ts",
+    "docs/guides/managed/dotnet-resources.md",
+    "src/artifacts/MegaDriveRomArtifactReader*.ts",
+    "src/domain/megaDriveRom*.ts",
+    "src/artifacts/N64RomArtifactReader*.ts",
+    "src/domain/n64Rom*.ts",
+    "src/artifacts/PsxExeArtifactReader*.ts",
+    "src/domain/psxExe*.ts",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
@@ -161,6 +224,9 @@ const PATH_SCOPES = {
     "bridge/native/**",
     "bridge/process/**",
     "scripts/verify/apple/**",
+    "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/ci/darwin-gate-candidates.mjs",
+    "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
     "tests/process-global/dmgCancellationReason.test.ts",
@@ -201,7 +267,7 @@ const PATH_SCOPES = {
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",
@@ -267,10 +333,7 @@ const PATH_SCOPES = {
     "scripts/lib/release-pull-request.mjs",
     "patches/release-please+17.11.2.patch",
     "tests/boundary/filesystem/releaseProposal.test.ts",
-    "scripts/rea.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
+    ...CLI_LAUNCHER_INPUTS,
     "install.sh",
     "src/config/**",
     "src/hopperPaths/**",
@@ -297,6 +360,8 @@ const PATH_SCOPES = {
     "src/contracts/sessionPathInputs.test.ts",
     "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
     "tests/boundary/mcp/rawBinaryMcp.test.ts",
+    "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+    "tests/boundary/mcp/serverIdentity.test.ts",
     "src/contracts/advertisedDialect*.ts",
     "tests/boundary/mcp/advertisedDialect.test.ts",
     // The advertised absolute-path pattern is host-specific (#7151).
@@ -307,9 +372,11 @@ const PATH_SCOPES = {
     "tests/boundary/filesystem/safeOutputTree.test.ts",
     "tests/boundary/filesystem/safeOutputTreePublication.test.ts",
     "tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts",
+    "tests/boundary/providers/native/artifactExtractionWindowsNames.test.ts",
     "tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts",
     "tests/boundary/filesystem/setupUnavailableProvider.test.ts",
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
+    "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
     "tests/boundary/filesystem/claudeDesktopSkillUninstallWindows.test.ts",
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
@@ -334,6 +401,8 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraInstallation.test.ts",
     "tests/boundary/filesystem/ghidraJavaProbe.test.ts",
     "tests/boundary/providers/ghidra/ghidraTransport.test.ts",
+    "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+    "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
     "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
@@ -344,6 +413,7 @@ const PATH_SCOPES = {
     "src/process/ProcessOwnership.part2.test.ts",
     "src/process/ProcessOwnership.part3.test.ts",
     "src/process/ProcessOwnership.validation.test.ts",
+    "src/process/WindowsBatchCommand.test.ts",
     "src/application/Update.test.ts",
     "tests/process-global/updateMaintenance.test.ts",
     "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
@@ -543,10 +613,7 @@ const PATH_SCOPES = {
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolContracts.ts",
     "src/contracts/toolEffects.ts",
-    "scripts/rea.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
+    ...CLI_LAUNCHER_INPUTS,
     "src/process/**",
     "src/resources/SafeOutputTree.ts",
     "scripts/verify/javascript/recovery.mjs",
@@ -686,6 +753,7 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
     "src/ghidra/GhidraJavaProperties.ts",
@@ -733,6 +801,7 @@ const PATH_SCOPES = {
     "README*.md",
     "docs/readme/README*.md",
     ".github/workflows/website-check.yml",
+    ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",
   ],
 };
@@ -806,7 +875,9 @@ export const CI_LANES = {
   web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"]),
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
-  ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"]),
+  ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
+    earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
+  }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
   android_metadata: sameJobs(
     PATH_SCOPES.android_metadata,
@@ -834,8 +905,8 @@ for (const [name, paths] of Object.entries(PATH_SCOPES))
 export const CI_FLAGS = Object.keys(CI_LANES);
 
 // Verifier entrypoints that only manual, licensed, or self-hosted workflows
-// run. No selected CI lane executes them, so their edits need only the static
-// checks and the source-test suite. Shared helpers under scripts/lib remain
+// run unless an explicit lane earlyInput owns one. Other edits need only the
+// static checks and the source-test suite. Shared helpers under scripts/lib remain
 // broad inputs.
 export const MANUAL_VERIFIERS = [
   "scripts/verify-real-electron.mjs",
@@ -854,3 +925,7 @@ export const MANUAL_VERIFIERS = [
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
 ];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];

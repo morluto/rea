@@ -1,12 +1,12 @@
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
-  machoSelectionAnswersArchitecture,
-  metadataReportSubjectFormat,
+  metadataReportAnswersSelection,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
   goBinarySchema,
   inspectGoBinaryInputSchema,
@@ -43,41 +43,23 @@ export class GoBinaryService {
         toParameters: ({ detail: _detail, ...providerInput }) => providerInput,
         selectRetainedView: ({ detail }) =>
           detail === "summary" ? { kind: "summary" } : undefined,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          machoSelectionAnswersArchitecture(
-            report.selected_slice,
-            parameters.architecture,
-          ),
+        validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
-          const architecture = binaryMetadataArchitecture(value.architecture);
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              sha256: value.artifact.sha256,
-              format: metadataReportSubjectFormat(value),
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path", path: value.artifact.path },
-                ...(value.build_info === null
-                  ? []
-                  : [
-                      {
-                        kind: "file-offset-range" as const,
-                        start: value.build_info.header_offset,
-                        end: value.build_info.header_offset + 32,
-                      },
-                    ]),
-              ],
-            },
+            OPERATION,
+            parameters,
+            value.build_info === null
+              ? []
+              : [
+                  {
+                    kind: "file-offset-range",
+                    start: value.build_info.header_offset,
+                    end: value.build_info.header_offset + 32,
+                  },
+                ],
+            metadataReportSubjectFacts(value),
           );
         },
       },

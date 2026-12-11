@@ -3,7 +3,7 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { joinCoverageStatus } from "../coverage.js";
-import { known, knownOrNull, unknownBecause, type Known } from "../known.js";
+import { known, unknownBecause, type Known } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import {
   javaScriptExportShapeComparisonResultSchema,
@@ -48,7 +48,7 @@ export const compareJavaScriptExportShapes = (
     input.left.evidenceId,
     input.right.evidenceId,
   );
-  const allChanges = sortChanges(
+  const changes = sortChanges(
     buildJavaScriptExportShapeChanges({
       leftSelection: left,
       rightSelection: right,
@@ -58,7 +58,7 @@ export const compareJavaScriptExportShapes = (
       evidenceLinks,
     }),
   );
-  const changes = allChanges;
+  const summary = summarize(changes);
   const omittedChanges = 0;
   const propertyInventories = buildJavaScriptExportShapeInventories({
     pairing,
@@ -72,7 +72,7 @@ export const compareJavaScriptExportShapes = (
     leftRetained,
     rightRetained,
     pairing,
-    allChanges,
+    summary,
     omittedChanges,
   });
   const limitations = comparisonLimitations(left, right, coverage.status);
@@ -80,7 +80,7 @@ export const compareJavaScriptExportShapes = (
     left: left.selection,
     right: right.selection,
     property_inventories: propertyInventories,
-    summary: summarize(allChanges),
+    summary,
     changes,
     coverage,
     evidence_links: evidenceLinks,
@@ -125,7 +125,7 @@ interface CoverageInput {
   readonly leftRetained: RetainedJavaScriptExportShapes;
   readonly rightRetained: RetainedJavaScriptExportShapes;
   readonly pairing: JavaScriptExportShapePairing;
-  readonly allChanges: readonly JavaScriptExportShapeComparisonChange[];
+  readonly summary: JavaScriptExportShapeComparisonResult["summary"];
   readonly omittedChanges: number;
 }
 
@@ -142,9 +142,20 @@ const sourceCoverage = (
     ? unknownBecause(`the export selection is ${selection.selection.status}`)
     : known(selection.projection.return_shape_coverage);
 
+const sourceOmissions = (selection: SelectedJavaScriptExport) => {
+  const coverage = sourceCoverage(selection);
+  return coverage.known
+    ? coverage.value
+    : {
+        omitted_return_sites: null,
+        omitted_fields: null,
+        omitted_property_coverage: null,
+      };
+};
+
 const comparisonCoverage = (context: CoverageInput) => {
-  const leftSource = sourceCoverage(context.left);
-  const rightSource = sourceCoverage(context.right);
+  const leftSource = sourceOmissions(context.left);
+  const rightSource = sourceOmissions(context.right);
   const omittedCandidates =
     context.left.selection.omitted_candidates +
     context.right.selection.omitted_candidates;
@@ -174,30 +185,12 @@ const comparisonCoverage = (context: CoverageInput) => {
     omitted_right_variants: context.rightRetained.omitted,
     // omitted_return_sites is itself null when the projection could not
     // count them.
-    left_source_omitted_variants: knownOrNull(
-      leftSource,
-      ({ omitted_return_sites }) => omitted_return_sites,
-    ),
-    right_source_omitted_variants: knownOrNull(
-      rightSource,
-      ({ omitted_return_sites }) => omitted_return_sites,
-    ),
-    left_omitted_fields: knownOrNull(
-      leftSource,
-      ({ omitted_fields }) => omitted_fields,
-    ),
-    right_omitted_fields: knownOrNull(
-      rightSource,
-      ({ omitted_fields }) => omitted_fields,
-    ),
-    left_omitted_property_coverage: knownOrNull(
-      leftSource,
-      ({ omitted_property_coverage }) => omitted_property_coverage,
-    ),
-    right_omitted_property_coverage: knownOrNull(
-      rightSource,
-      ({ omitted_property_coverage }) => omitted_property_coverage,
-    ),
+    left_source_omitted_variants: leftSource.omitted_return_sites,
+    right_source_omitted_variants: rightSource.omitted_return_sites,
+    left_omitted_fields: leftSource.omitted_fields,
+    right_omitted_fields: rightSource.omitted_fields,
+    left_omitted_property_coverage: leftSource.omitted_property_coverage,
+    right_omitted_property_coverage: rightSource.omitted_property_coverage,
     omitted_candidates: omittedCandidates,
     omitted_changes: context.omittedChanges,
   };
@@ -237,7 +230,7 @@ const comparisonPartial = (context: CoverageInput): boolean =>
   hasPartialJavaScriptExportPropertyCoverage(context.rightRetained.shapes) ||
   context.pairing.unpairedLeft.length > 0 ||
   context.pairing.unpairedRight.length > 0 ||
-  context.allChanges.some(({ status }) => status === "unknown");
+  context.summary.unknown > 0;
 
 const selectionPartial = (selection: SelectedJavaScriptExport): boolean => {
   const source = sourceCoverage(selection);
@@ -300,17 +293,11 @@ const comparisonLimitations = (
 
 const summarize = (
   changes: readonly JavaScriptExportShapeComparisonChange[],
-): JavaScriptExportShapeComparisonResult["summary"] => ({
-  added: countStatus(changes, "added"),
-  removed: countStatus(changes, "removed"),
-  changed: countStatus(changes, "changed"),
-  unknown: countStatus(changes, "unknown"),
-});
-
-const countStatus = (
-  changes: readonly JavaScriptExportShapeComparisonChange[],
-  status: JavaScriptExportShapeComparisonChange["status"],
-): number => changes.filter((change) => change.status === status).length;
+): JavaScriptExportShapeComparisonResult["summary"] => {
+  const summary = { added: 0, removed: 0, changed: 0, unknown: 0 };
+  for (const { status } of changes) summary[status] += 1;
+  return summary;
+};
 
 const evidencePair = (left: string, right: string): [string, string] => [
   left,

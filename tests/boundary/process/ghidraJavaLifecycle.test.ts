@@ -319,7 +319,10 @@ it("retains only the preparation owner's exact failed root through cancellation 
       _tag: "AnalysisCancelledError",
       cause: reason,
     });
-    await expect(resources.close()).rejects.toThrow();
+    await expect(resources.close()).rejects.toMatchObject({
+      reason: "unavailable",
+      cleanup: { resources: ["exact-helper-root"] },
+    });
     denied = false;
     await resources.close();
     expect(closes).toBe(2);

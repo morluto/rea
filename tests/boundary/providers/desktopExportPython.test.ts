@@ -405,7 +405,11 @@ _ensure_state_aliases(home)
         stdio: "pipe",
       },
     ),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "FileExistsError: Cannot restore selected state alias; path already exists",
+    ),
+  });
   expect(await readFile(join(other, "settings"), "utf8")).toBe("preserve");
 
   const empty = join(root, "empty-home");
