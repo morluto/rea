@@ -13,7 +13,7 @@ import { describeValidationFailure } from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
 import { canonicalJsonSerializer } from "./canonicalDigest.js";
-import { uniqueSortedBy } from "./canonicalOrdering.js";
+import { sortByStringKey, uniqueSortedBy } from "./canonicalOrdering.js";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
@@ -129,9 +129,7 @@ export const createEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
 ): EvidenceBundle => {
-  const sortedRecords = [...records].sort((left, right) =>
-    compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-  );
+  const sortedRecords = sortByStringKey([...records], "evidence_id");
   return {
     evidence_format: EVIDENCE_FORMAT_REVISION,
     artifacts: uniqueSortedBy(
