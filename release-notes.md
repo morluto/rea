@@ -1662,6 +1662,7 @@
 * reuse ISO 9660 calendar date validation ([#17734](https://github.com/morluto/rea/issues/17734)) ([c9bc373](https://github.com/morluto/rea/commit/c9bc37315b38a2a4bd08ac9327e88a0121792c8c))
 * reuse JavaScript route view parent identity ([#17758](https://github.com/morluto/rea/issues/17758)) ([13645f0](https://github.com/morluto/rea/commit/13645f0e405d1fe508659a193a03024305522acf))
 * reuse keyed ordering for application graph rows ([#18991](https://github.com/morluto/rea/issues/18991)) ([13fb989](https://github.com/morluto/rea/commit/13fb989f9858366177cd92e2c0f399f16bb08f15))
+* reuse keyed sorting in correlation and verification ([#19014](https://github.com/morluto/rea/issues/19014)) ([9420e96](https://github.com/morluto/rea/commit/9420e96a8c1b0fd974622192e3560d728d325bd9))
 * reuse lazy direct artifact composition ([#18398](https://github.com/morluto/rea/issues/18398)) ([1d4d77d](https://github.com/morluto/rea/commit/1d4d77d17d2e52fcfbda44593f4a5c8175d5d8d6))
 * reuse lint catalog source projections ([#18215](https://github.com/morluto/rea/issues/18215)) ([b3aa03d](https://github.com/morluto/rea/commit/b3aa03d0a7e1ece900b62ffb721fb96e91945c95))
 * reuse Mach-O fixed-name decoding ([#18318](https://github.com/morluto/rea/issues/18318)) ([dd4bc31](https://github.com/morluto/rea/commit/dd4bc31d998f29ea0cd83eadebcccb0ad64e105b))
