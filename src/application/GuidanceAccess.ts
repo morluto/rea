@@ -792,18 +792,16 @@ const contextFor = (content: string, matched: readonly string[]): string => {
   const lines = content.split("\n");
   const heading = lines[0] ?? "";
   const terms = new Set(matched);
-  let bestIndex = -1;
+  // Center an unmatched excerpt on the second body line.
+  let bestIndex = 2;
   let bestScore = 0;
-  lines.slice(1).forEach((line, index) => {
-    const score = words(line).filter((word) => terms.has(word)).length;
-    if (score > bestScore) {
-      bestScore = score;
-      bestIndex = index + 1;
-    }
-  });
-  const excerptStart = bestIndex < 0 ? 1 : Math.max(1, bestIndex - 1);
-  const excerptEnd = bestIndex < 0 ? 4 : bestIndex + 2;
-  return [heading, ...lines.slice(excerptStart, excerptEnd)]
+  for (let index = 1; index < lines.length; index += 1) {
+    const score = words(lines[index]!).filter((word) => terms.has(word)).length;
+    if (score <= bestScore) continue;
+    bestScore = score;
+    bestIndex = index;
+  }
+  return [heading, ...lines.slice(Math.max(1, bestIndex - 1), bestIndex + 2)]
     .join(" ")
     .replaceAll(/\s+/gu, " ")
     .slice(0, 500);
