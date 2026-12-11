@@ -2,7 +2,7 @@ import { completeSummaryView } from "./analysisViewBase.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
@@ -436,7 +436,10 @@ export const projectManagedMemberView = (
         : report.coverage,
   };
   type PageRow = (typeof page.rows)[number];
-  const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
+  const bounded = selectByteBoundedViewRowsWithSingleRowFallback<
+    PageRow,
+    PageRow
+  >(
     page.rows,
     { offset: 0, limit: page.rows.length },
     { matches: undefined, project: (row) => row },
@@ -450,9 +453,8 @@ export const projectManagedMemberView = (
       facet: `managed ${view.collection}`,
     },
   );
-  if (!bounded.ok) return bounded;
   // Every selection owns its row array. Keep the collection-specific row type.
-  page.rows.length = bounded.value.rows.length;
+  page.rows.length = bounded.rows.length;
   return ok({
     ...envelope,
     page,
