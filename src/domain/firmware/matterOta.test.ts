@@ -173,4 +173,69 @@ describe("Matter OTA domain parser", () => {
       },
     });
   });
+
+  it("refuses header text that is not valid UTF-8 instead of replacing it", () => {
+    const invalid = Buffer.from([0x31, 0xff, 0x32]);
+    for (const [tag, field] of [
+      [3, "SoftwareVersionString"],
+      [7, "ReleaseNotesURL"],
+    ] as const) {
+      const header = encodeMatterOtaHeaderTlv([
+        ...required.filter((item) => item.tag !== 3),
+        ...(tag === 3 ? [] : [{ tag: 3, utf8: "1.0" }]),
+        { tag, raw: Buffer.from([0x2c, tag, invalid.length, ...invalid]) },
+      ]);
+      // The string's bytes start after the structure byte, the preceding
+      // fields, and this element's control, tag and length bytes.
+      const offset =
+        MATTER_OTA_PREFIX_BYTES + header.indexOf(Buffer.from([0x2c, tag])) + 3;
+      expect(parseMatterOtaHeader(header)).toMatchObject({
+        ok: false,
+        error: {
+          failure: {
+            kind: "malformed",
+            field,
+            offset,
+            detail: expect.stringContaining("is not valid UTF-8"),
+          },
+        },
+      });
+    }
+  });
+
+  it("reads signed integers and refuses a 64-bit string length past the header", () => {
+    expect(
+      parseMatterOtaHeader(
+        encodeMatterOtaHeaderTlv([
+          ...required,
+          // Context tag 13: a signed 8-byte integer, -2.
+          {
+            tag: 13,
+            raw: Buffer.from([
+              0x23, 13, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            ]),
+          },
+        ]),
+      ),
+    ).toMatchObject({ ok: true, value: { unknownTags: [13] } });
+    expect(
+      parseMatterOtaHeader(
+        encodeMatterOtaHeaderTlv([
+          ...required,
+          // Context tag 14: an octet string with an 8-byte length of 2^64 - 1.
+          { tag: 14, raw: Buffer.from([0x33, 14, ...Buffer.alloc(8, 0xff)]) },
+        ]),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "malformed",
+          detail: expect.stringContaining(
+            "TLV string of 18446744073709551615 bytes runs past the header",
+          ),
+        },
+      },
+    });
+  });
 });

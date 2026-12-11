@@ -47,6 +47,11 @@ example `0-upgrade-image.bin`, `1-ecdsa-signature-suite-1.bin` or
 length header. Tags 0x0001 to 0x0006 (signatures, certificates, integrity code
 and picture data) are located but not checked.
 
+The format bounds no sub-element count, so
+`artifact_limits.zigbee_ota.sub_element_count` (default 100,000) bounds the
+sub-elements walked and listed. A file with more fails with
+`reason: "limit"` and names the field; select a larger count and retry.
+
 ## Matter OTA header and payload
 
 Root `format_metadata` has kind `matter-ota`:
@@ -65,9 +70,14 @@ Root `format_metadata` has kind `matter-ota`:
 | `trailing_bytes`                                                     | Bytes after `total_size`                                                                        |
 
 The header is Matter TLV. REA requires an anonymous structure with the required
-fields at their expected types, and refuses repeated tags, truncated elements
-and bytes after the structure. The prefix, header and `payload_size` must add
-up to `total_size`.
+fields at their expected types, and refuses repeated tags, truncated elements,
+UTF-8 strings that are not valid UTF-8, and bytes after the structure. The
+prefix, header and `payload_size` must add up to `total_size`.
+
+REA reads the whole header before parsing it, so
+`artifact_limits.matter_ota.header_bytes` (default 1 MiB) bounds the
+`header_size` the prefix declares. A larger header fails with
+`reason: "limit"` before it is read; select a larger value and retry.
 
 The single entry is `payload.bin`. REA hashes the payload with the declared
 algorithm (SHA-256 and its truncated forms, SHA-384, SHA-512 and SHA3). Under

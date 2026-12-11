@@ -1,5 +1,6 @@
 import { BinaryReader } from "../binaryContainer.js";
 import {
+  decodeLimit,
   malformedInput,
   truncatedInput,
   type ParseFailureError,
@@ -63,6 +64,10 @@ export type ZigbeeOtaParseError =
   | ParseFailureError<"malformed">
   | ParseFailureError<"truncated">;
 
+/** The named allowance a sub-element walk stops at. */
+export const ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT =
+  "The Zigbee OTA sub-element allowance";
+
 export interface ZigbeeOtaHeader {
   readonly headerVersion: number;
   readonly headerLength: number;
@@ -105,11 +110,7 @@ const hex = (value: number, digits: number): string =>
 /** Recognize the Zigbee OTA file identifier at the start of a file. */
 export const hasZigbeeOtaIdentifier = (prefix: Uint8Array): boolean =>
   prefix.length >= 4 &&
-  ((prefix[0] ?? 0) |
-    ((prefix[1] ?? 0) << 8) |
-    ((prefix[2] ?? 0) << 16) |
-    ((prefix[3] ?? 0) << 24)) >>>
-    0 ===
+  BinaryReader.fromView(prefix, true, "zigbee-ota").u32(0) ===
     ZIGBEE_OTA_FILE_IDENTIFIER;
 
 /** Name a sub-element tag; unnamed reserved tags return null. */
@@ -240,16 +241,33 @@ export const parseZigbeeOtaHeader = (
 /**
  * Walk the tag/length sub-element headers between the OTA header and the
  * declared total image size. `readHeader` returns the 6 header bytes at a file
- * offset, so values are never read.
+ * offset, so values are never read. The format bounds no sub-element count,
+ * so the walk stops with a limit failure before retaining more than
+ * `maximumCount` records.
  */
 export const parseZigbeeOtaSubElements = async (
   header: Pick<ZigbeeOtaHeader, "headerLength" | "totalImageSize">,
   readHeader: (offset: number) => Promise<Uint8Array>,
-): Promise<Result<readonly ZigbeeOtaSubElement[], ZigbeeOtaParseError>> => {
+  maximumCount: number,
+): Promise<
+  Result<
+    readonly ZigbeeOtaSubElement[],
+    ZigbeeOtaParseError | ParseFailureError<"limit">
+  >
+> => {
   const subElements: ZigbeeOtaSubElement[] = [];
   let cursor = header.headerLength;
   while (cursor < header.totalImageSize) {
     const index = subElements.length;
+    if (index === maximumCount)
+      return err(
+        decodeLimit(
+          "zigbee-ota",
+          `byte offset ${String(cursor)}: the file holds more than ${String(maximumCount)} sub-elements`,
+          { name: ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT, maximum: maximumCount },
+          { offset: cursor, field: "sub_element" },
+        ),
+      );
     if (cursor + ZIGBEE_OTA_SUB_ELEMENT_HEADER_BYTES > header.totalImageSize)
       return err(
         malformedInput(
@@ -258,14 +276,13 @@ export const parseZigbeeOtaSubElements = async (
           { offset: cursor, field: "sub_element" },
         ),
       );
-    const bytes = await readHeader(cursor);
-    const tag = (bytes[0] ?? 0) | ((bytes[1] ?? 0) << 8);
-    const length =
-      ((bytes[2] ?? 0) |
-        ((bytes[3] ?? 0) << 8) |
-        ((bytes[4] ?? 0) << 16) |
-        ((bytes[5] ?? 0) << 24)) >>>
-      0;
+    const fields = BinaryReader.fromView(
+      await readHeader(cursor),
+      true,
+      "zigbee-ota",
+    );
+    const tag = fields.u16(0);
+    const length = fields.u32(2);
     const valueOffset = cursor + ZIGBEE_OTA_SUB_ELEMENT_HEADER_BYTES;
     if (valueOffset + length > header.totalImageSize)
       return err(

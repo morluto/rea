@@ -298,3 +298,81 @@ it("fails Matter images that are truncated or whose sizes disagree", async () =>
     }
   }
 });
+
+it("refuses a Zigbee walk past artifact_limits.zigbee_ota.sub_element_count", async () => {
+  const path = await writeOta(
+    "zero-length.ota",
+    buildZigbeeOtaFile({
+      subElements: Array.from({ length: 4 }, () => ({
+        tag: 0xf000,
+        value: Buffer.alloc(0),
+      })),
+    }),
+  );
+  const refused = new ZigbeeOtaArtifactReader(path, undefined, {
+    sub_element_count: 3,
+  });
+  try {
+    await expect(collectEntriesWithCoverage(refused)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.zigbee_ota.sub_element_count",
+        effective_value: 3,
+        unit: "count",
+        update_mode: "parameter",
+      },
+    });
+  } finally {
+    await refused.close();
+  }
+  const raised = new ZigbeeOtaArtifactReader(path, undefined, {
+    sub_element_count: 4,
+  });
+  try {
+    const { entries } = await collectEntriesWithCoverage(raised);
+    expect(entries).toHaveLength(4);
+  } finally {
+    await raised.close();
+  }
+});
+
+it("refuses a declared Matter header past artifact_limits.matter_ota.header_bytes before reading it", async () => {
+  // A 2 MiB unknown octet string makes the declared header exceed the 1 MiB
+  // default; the reader must refuse it by its declared size.
+  const padding = Buffer.alloc(2 * 1024 * 1024);
+  const lengthBytes = Buffer.alloc(4);
+  lengthBytes.writeUInt32LE(padding.length, 0);
+  const file = buildMatterOtaImage({
+    extraFields: [
+      {
+        tag: 20,
+        raw: Buffer.concat([Buffer.from([0x32, 20]), lengthBytes, padding]),
+      },
+    ],
+  });
+  const declaredHeaderBytes = file.readUInt32LE(12);
+  const path = await writeOta("large-header.ota", file);
+  const refused = new MatterOtaArtifactReader(path);
+  try {
+    await expect(collectEntriesWithCoverage(refused)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.matter_ota.header_bytes",
+        effective_value: 1024 * 1024,
+        required_value: declaredHeaderBytes,
+        unit: "bytes",
+      },
+    });
+  } finally {
+    await refused.close();
+  }
+  const raised = new MatterOtaArtifactReader(path, undefined, "fail", {
+    header_bytes: declaredHeaderBytes,
+  });
+  try {
+    const { entries } = await collectEntriesWithCoverage(raised);
+    expect(entries.map((entry) => entry.path)).toEqual(["payload.bin"]);
+  } finally {
+    await raised.close();
+  }
+});

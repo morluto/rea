@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
+import {
+  DEFAULT_MATTER_OTA_READER_LIMITS,
+  DEFAULT_ZIGBEE_OTA_READER_LIMITS,
+  type MatterOtaReaderLimits,
+  type ZigbeeOtaReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { boundedList } from "../domain/boundedList.js";
 import {
@@ -12,6 +18,7 @@ import {
 import {
   ZIGBEE_OTA_HEADER_MIN_BYTES,
   ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT,
+  ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT,
   ZIGBEE_OTA_SUB_ELEMENT_HEADER_BYTES,
   parseZigbeeOtaHeader,
   parseZigbeeOtaSubElements,
@@ -26,6 +33,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
   artifactParseFailure,
+  artifactReaderLimitFailure,
   malformedArtifact,
   truncatedArtifact,
 } from "../resources/index.js";
@@ -57,7 +65,11 @@ type ZigbeeOtaEntry = PositionalArtifactEntry & {
 export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaMetadata> {
   override readonly format = "zigbee-ota" as const;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    private readonly limits: ZigbeeOtaReaderLimits = DEFAULT_ZIGBEE_OTA_READER_LIMITS,
+  ) {
     super(path, "Zigbee OTA", admitted, "Zigbee OTA file");
   }
 
@@ -135,9 +147,23 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
     const parsedSubElements = await parseZigbeeOtaSubElements(
       header,
       readHeader,
+      this.limits.sub_element_count,
     );
-    if (!parsedSubElements.ok)
+    if (!parsedSubElements.ok) {
+      const { failure } = parsedSubElements.error;
+      if (
+        failure.kind === "limit" &&
+        failure.limit.name === ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT
+      )
+        throw artifactReaderLimitFailure(
+          "artifact_limits.zigbee_ota.sub_element_count",
+          failure.limit.maximum,
+          "count",
+          undefined,
+          "memory",
+        );
       throw artifactParseFailure(parsedSubElements.error, signal);
+    }
     const subElements = parsedSubElements.value;
 
     const trailingBytes = initial.size - header.totalImageSize;
@@ -252,6 +278,7 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
     path: string,
     admitted?: StableRegularFileDescriptor,
     integrity: ArtifactIntegrityPolicyName = "fail",
+    private readonly limits: MatterOtaReaderLimits = DEFAULT_MATTER_OTA_READER_LIMITS,
   ) {
     super(path, "Matter OTA", admitted, "Matter OTA image");
     this.#integrity = integrity;
@@ -287,6 +314,16 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
         "matter-ota",
         `Matter OTA image is truncated: its prefix declares a total size of ${String(prefix.totalSize)} bytes, found ${String(initial.size)}`,
         { availableBytes: initial.size, requiredBytes: prefix.totalSize },
+      );
+    // The whole header is read before parsing, so admit its declared size
+    // before allocating it.
+    if (prefix.headerSize > this.limits.header_bytes)
+      throw artifactReaderLimitFailure(
+        "artifact_limits.matter_ota.header_bytes",
+        this.limits.header_bytes,
+        "bytes",
+        prefix.headerSize,
+        "memory",
       );
     const headerBytes = await readArtifactFileBytes(
       "matter-ota",

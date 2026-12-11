@@ -5,6 +5,7 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
 /**
  * Matter OTA image file (Matter Core Specification, OTA Software Update file
@@ -78,11 +79,7 @@ const hex = (value: number, digits: number): string =>
 /** Recognize the Matter OTA file identifier at the start of a file. */
 export const hasMatterOtaIdentifier = (prefix: Uint8Array): boolean =>
   prefix.length >= 4 &&
-  ((prefix[0] ?? 0) |
-    ((prefix[1] ?? 0) << 8) |
-    ((prefix[2] ?? 0) << 16) |
-    ((prefix[3] ?? 0) << 24)) >>>
-    0 ===
+  BinaryReader.fromView(prefix, true, "matter-ota").u32(0) ===
     MATTER_OTA_FILE_IDENTIFIER;
 
 /** Parse the 16-byte file prefix. */
@@ -138,7 +135,12 @@ export const parseMatterOtaPrefix = (
 type TlvValue =
   | { readonly kind: "uint"; readonly value: bigint }
   | { readonly kind: "int"; readonly value: bigint }
-  | { readonly kind: "utf8"; readonly value: Buffer }
+  | {
+      readonly kind: "utf8";
+      readonly value: Buffer;
+      /** File offset of the string's first byte. */
+      readonly offset: number;
+    }
   | { readonly kind: "bytes"; readonly value: Buffer }
   | { readonly kind: "other" };
 
@@ -146,6 +148,33 @@ type TlvValue =
 const TAG_BYTES = [0, 1, 2, 4, 2, 4, 6, 8] as const;
 const CONTEXT_TAG_CONTROL = 1;
 const END_OF_CONTAINER = 0x18;
+
+/** Read a little-endian TLV integer of 1, 2, 4 or 8 bytes. */
+const tlvUnsigned = (
+  view: BinaryReader,
+  offset: number,
+  width: number,
+): bigint =>
+  width === 8
+    ? view.word(offset, 64)
+    : BigInt(
+        width === 1
+          ? view.u8(offset)
+          : width === 2
+            ? view.u16(offset)
+            : view.u32(offset),
+      );
+
+const tlvSigned = (view: BinaryReader, offset: number, width: number): bigint =>
+  width === 8
+    ? view.i64(offset)
+    : BigInt(
+        width === 1
+          ? view.i8(offset)
+          : width === 2
+            ? view.i16(offset)
+            : view.i32(offset),
+      );
 
 /**
  * Read one Matter TLV header structure. Nested containers under unknown tags
@@ -163,7 +192,8 @@ const readTlvStructure = (
         { offset: base + offset, field: "header_tlv" },
       ),
     );
-  if (header.length === 0 || header[0] !== 0x15)
+  const view = BinaryReader.fromView(header, true, "matter-ota");
+  if (header.length === 0 || view.u8(0) !== 0x15)
     return fail(
       0,
       "Matter OTA header does not start with an anonymous TLV structure",
@@ -178,7 +208,7 @@ const readTlvStructure = (
         "Matter OTA header TLV ends before its structure is closed",
       );
     const elementOffset = cursor;
-    const control = header[cursor]!;
+    const control = view.u8(cursor);
     cursor += 1;
     const type = control & 0x1f;
     const tagControl = control >> 5;
@@ -193,7 +223,7 @@ const readTlvStructure = (
       return fail(elementOffset, "TLV tag runs past the header");
     const contextTag =
       depth === 1 && tagControl === CONTEXT_TAG_CONTROL
-        ? header[cursor]!
+        ? view.u8(cursor)
         : null;
     cursor += tagBytes;
     let value: TlvValue = { kind: "other" };
@@ -201,14 +231,10 @@ const readTlvStructure = (
       const width = 1 << (type & 0x03);
       if (cursor + width > header.length)
         return fail(elementOffset, "TLV integer runs past the header");
-      const raw = header.subarray(cursor, cursor + width);
-      let unsigned = 0n;
-      for (let index = width - 1; index >= 0; index -= 1)
-        unsigned = (unsigned << 8n) | BigInt(raw[index]!);
       value =
         type >= 0x04
-          ? { kind: "uint", value: unsigned }
-          : { kind: "int", value: BigInt.asIntN(width * 8, unsigned) };
+          ? { kind: "uint", value: tlvUnsigned(view, cursor, width) }
+          : { kind: "int", value: tlvSigned(view, cursor, width) };
       cursor += width;
     } else if (type === 0x08 || type === 0x09 || type === 0x14) {
       // Booleans and null carry no value bytes.
@@ -218,19 +244,18 @@ const readTlvStructure = (
       const lengthWidth = 1 << (type & 0x03);
       if (cursor + lengthWidth > header.length)
         return fail(elementOffset, "TLV string length runs past the header");
-      let length = 0;
-      for (let index = lengthWidth - 1; index >= 0; index -= 1)
-        length = length * 256 + header[cursor + index]!;
+      const declared = tlvUnsigned(view, cursor, lengthWidth);
       cursor += lengthWidth;
-      if (cursor + length > header.length)
+      if (declared > BigInt(header.length - cursor))
         return fail(
           elementOffset,
-          `TLV string of ${String(length)} bytes runs past the header`,
+          `TLV string of ${declared.toString()} bytes runs past the header`,
         );
-      const bytes = Buffer.from(header.subarray(cursor, cursor + length));
+      const length = Number(declared);
+      const bytes = Buffer.from(view.range(cursor, length, "TLV string"));
       value =
         type <= 0x0f
-          ? { kind: "utf8", value: bytes }
+          ? { kind: "utf8", value: bytes, offset: base + cursor }
           : { kind: "bytes", value: bytes };
       cursor += length;
     } else if (type >= 0x15 && type <= 0x17) {
@@ -282,9 +307,24 @@ export const parseMatterOtaHeader = (
       ? value.value
       : undefined;
   };
-  const utf8 = (tag: number): string | undefined => {
+  // Matter TLV UTF-8 strings must be valid UTF-8; a lossy decode would
+  // replace the source bytes, so invalid text refuses the header.
+  const utf8 = (
+    tag: number,
+    name: string,
+  ): Result<string | undefined, MatterOtaParseError> => {
     const value = fields.get(tag);
-    return value?.kind === "utf8" ? value.value.toString("utf8") : undefined;
+    if (value?.kind !== "utf8") return ok(undefined);
+    const text = decodeUtf8PreservingBomOrNull(value.value);
+    return text === null
+      ? err(
+          malformedInput(
+            "matter-ota",
+            `byte offset ${String(value.offset)}: Matter OTA ${name} (context tag ${String(tag)}) is not valid UTF-8`,
+            { offset: value.offset, field: name },
+          ),
+        )
+      : ok(text);
   };
   const optional = (tag: number) => fields.has(tag);
 
@@ -294,7 +334,9 @@ export const parseMatterOtaHeader = (
   if (productId === undefined) return missing(1, "ProductID");
   const softwareVersion = uint(2, 0xffff_ffffn);
   if (softwareVersion === undefined) return missing(2, "SoftwareVersion");
-  const softwareVersionString = utf8(3);
+  const softwareVersionStringText = utf8(3, "SoftwareVersionString");
+  if (!softwareVersionStringText.ok) return softwareVersionStringText;
+  const softwareVersionString = softwareVersionStringText.value;
   if (softwareVersionString === undefined)
     return missing(3, "SoftwareVersionString");
   const payloadSize = uint(4, BigInt(Number.MAX_SAFE_INTEGER));
@@ -305,7 +347,9 @@ export const parseMatterOtaHeader = (
   const maxApplicable = uint(6, 0xffff_ffffn);
   if (optional(6) && maxApplicable === undefined)
     return missing(6, "MaxApplicableSoftwareVersion");
-  const releaseNotesUrl = utf8(7);
+  const releaseNotesUrlText = utf8(7, "ReleaseNotesURL");
+  if (!releaseNotesUrlText.ok) return releaseNotesUrlText;
+  const releaseNotesUrl = releaseNotesUrlText.value;
   if (optional(7) && releaseNotesUrl === undefined)
     return missing(7, "ReleaseNotesURL");
   const imageDigestType = uint(8, 0xffn);
