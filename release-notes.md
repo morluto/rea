@@ -2076,6 +2076,7 @@
 * share native observation context page construction ([#17861](https://github.com/morluto/rea/issues/17861)) ([dce9478](https://github.com/morluto/rea/commit/dce94785fe2a1874778510a8683bd4f5957db578))
 * share native observation result wrapping ([#18052](https://github.com/morluto/rea/issues/18052)) ([034b59f](https://github.com/morluto/rea/commit/034b59f85c2d875654285eaafd9b8ccf48a4ce96))
 * share native operation serialization ([#18001](https://github.com/morluto/rea/issues/18001)) ([d2a3329](https://github.com/morluto/rea/commit/d2a3329a2f14cc76f2de6fa2112b55bfa912e54d))
+* share native runtime cleanup ownership ([#19159](https://github.com/morluto/rea/issues/19159)) ([d97741f](https://github.com/morluto/rea/commit/d97741f6f18b21f54576751de0dff69d4e39ce29))
 * share native runtime cleanup retries ([#18013](https://github.com/morluto/rea/issues/18013)) ([a1c626f](https://github.com/morluto/rea/commit/a1c626f0ebd4fb69a823c68de644ef014e52dc2c))
 * share native UI output budget errors ([#19125](https://github.com/morluto/rea/issues/19125)) ([1a56f8e](https://github.com/morluto/rea/commit/1a56f8e96c3a1a6a38b3fce2b4058e8e04218aa3))
 * share NativeAOT hydration budget classification ([#17952](https://github.com/morluto/rea/issues/17952)) ([739308a](https://github.com/morluto/rea/commit/739308a96be330a0d01833ade8624aabc7b09050))
