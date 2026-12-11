@@ -2,7 +2,7 @@ import { NUGET_NUPKG_PROVIDER_IDENTITY } from "./NugetNupkgProviderIdentity.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   translateArtifactFailure,
   withStableArtifactHandle,
 } from "../resources/index.js";
@@ -118,8 +118,8 @@ export class NugetNupkgProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NUGET_NUPKG_PROVIDER_IDENTITY,
       OPERATION,
     );

@@ -1,5 +1,5 @@
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -45,8 +45,8 @@ export class NativeToolchainProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_TOOLCHAIN_PROVIDER,
       OPERATION,
     );

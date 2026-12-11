@@ -1,3 +1,4 @@
+import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import type {
   AnalysisError,
   AnalysisErrorOptions,
@@ -269,14 +270,14 @@ export const artifactFileCleanupError = (
   return error;
 };
 
-/** Close a provider's descriptor scope and preserve its cleanup leases on failure. */
-export const closeArtifactResources = async (
-  close: () => Promise<void>,
+/** Close the provider's artifact scope and preserve its cleanup leases on failure. */
+export const closeArtifactScope = async (
+  resources: ArtifactResourceScope,
   provider: { readonly id: string },
   operation: string,
 ): Promise<void> => {
   try {
-    await close();
+    await resources.close();
   } catch (cause: unknown) {
     throw artifactFileCleanupError(cause, provider.id, operation) ?? cause;
   }

@@ -1,7 +1,7 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   yieldArtifactRead,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -31,11 +31,7 @@ export class ElfNotesProvider implements ElfNotesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      ELF_NOTES_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, ELF_NOTES_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectElfNotesInput, options?: ExecutionOptions) {

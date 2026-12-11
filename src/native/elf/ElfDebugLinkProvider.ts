@@ -5,7 +5,7 @@ import {
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   completedStableArtifactStream,
   streamStableArtifact,
@@ -51,8 +51,8 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEBUG_LINK_PROVIDER,
       OPERATION,
     );

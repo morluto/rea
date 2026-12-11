@@ -100,7 +100,7 @@ export type {
 } from "./ArtifactResourceScope.js";
 export {
   selectedFileRequirement,
-  closeArtifactResources,
+  closeArtifactScope,
   artifactFileCleanupError,
   withArtifactCleanupFailure,
   artifactFileCancellationError,

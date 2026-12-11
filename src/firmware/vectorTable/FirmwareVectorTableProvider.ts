@@ -8,7 +8,7 @@ import {
 import {
   ArtifactResourceScope,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   readAdmittedRange,
   withStableArtifactHandle,
   type StableArtifactFileSystem,
@@ -119,8 +119,8 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_VECTOR_TABLE_PROVIDER,
       OPERATION,
     );

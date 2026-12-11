@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { BAML_PROVIDER_IDENTITY } from "./BamlProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -78,8 +78,8 @@ export class BamlProvider implements BamlPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       BAML_PROVIDER_IDENTITY,
       OPERATION,
     );

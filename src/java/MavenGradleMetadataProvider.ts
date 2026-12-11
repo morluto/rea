@@ -2,7 +2,7 @@ import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtif
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   translateArtifactFailure,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
@@ -40,8 +40,8 @@ export class MavenGradleMetadataProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY,
       OPERATION,
     );

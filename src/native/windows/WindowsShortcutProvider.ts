@@ -2,7 +2,7 @@ import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { lstat, open } from "node:fs/promises";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   readStableArtifact,
   type StableArtifactFileSystem,
   type StableArtifactSnapshot,
@@ -137,8 +137,8 @@ export class WindowsShortcutProvider implements WindowsShortcutPort {
   ) {}
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       WINDOWS_SHORTCUT_PROVIDER,
       OPERATION,
     );

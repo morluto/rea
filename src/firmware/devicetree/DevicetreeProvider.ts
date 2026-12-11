@@ -4,7 +4,7 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -39,11 +39,7 @@ export class DevicetreeProvider implements DevicetreePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      DEVICETREE_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, DEVICETREE_PROVIDER, OPERATION);
   }
 
   inspect(input: InspectDevicetreeInput, options?: ExecutionOptions) {
