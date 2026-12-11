@@ -1,6 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DelphiClass } from "../../domain/native/delphiVmt.js";
 import { DelphiClassIndex } from "./delphiClassIndex.js";
+
+/**
+ * Runs `run` while counting Map and Set lookups and insertions, the steps a
+ * repeated walk multiplies. Unlike elapsed time, the count does not depend on
+ * how loaded the host is; past `allowed` each further step throws, so a
+ * quadratic walk stops at the bound instead of running on.
+ */
+const lookupsDuring = <T>(allowed: number, run: () => T) => {
+  let lookups = 0;
+  const counted = (original: (...args: never[]) => unknown) =>
+    function (this: unknown, ...args: never[]) {
+      if (++lookups > allowed)
+        throw new Error(`more than ${allowed.toString()} lookups`);
+      return original.apply(this, args);
+    } as never;
+  const { get, has, set } = Map.prototype;
+  const { has: setHas, add } = Set.prototype;
+  const spies = [
+    vi.spyOn(Map.prototype, "get").mockImplementation(counted(get)),
+    vi.spyOn(Map.prototype, "has").mockImplementation(counted(has)),
+    vi.spyOn(Map.prototype, "set").mockImplementation(counted(set)),
+    vi.spyOn(Set.prototype, "has").mockImplementation(counted(setHas)),
+    vi.spyOn(Set.prototype, "add").mockImplementation(counted(add)),
+  ];
+  try {
+    const result = run();
+    return { result, lookups };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+};
 
 type Spec = readonly [
   name: string,
@@ -155,7 +186,8 @@ describe("DelphiClassIndex", () => {
   it("binds many forms over many declaring classes in one pass", () => {
     // 16,000 classes that all publish the same 16 names and 8,000 forms that
     // use them: scanning each name's declarers per form would take about two
-    // billion checks; one pass over the tree answers every form.
+    // billion checks; one pass over the tree answers every form in about 1.5
+    // million lookups.
     const names = Array.from({ length: 16 }, (_, key) => `H${key.toString()}`);
     const specs: Spec[] = [
       ["TObject", null, {}],
@@ -168,15 +200,16 @@ describe("DelphiClassIndex", () => {
     const list = classes(specs);
     const index = new DelphiClassIndex(list);
     const keys = new Set(names.map((name) => name.toLowerCase()));
-    const started = performance.now();
-    const answers = index.nearestDeclarations(
-      Array.from({ length: 8_000 }, (_, form) => ({
-        root: list[1 + form * 2]!,
-        names: keys,
-      })),
+    const queries = Array.from({ length: 8_000 }, (_, form) => ({
+      root: list[1 + form * 2]!,
+      names: keys,
+    }));
+    // Linear in the published methods and the names the forms look up.
+    const allowed = 8 * names.length * (specs.length + queries.length);
+    const { result: answers, lookups } = lookupsDuring(allowed, () =>
+      index.nearestDeclarations(queries),
     );
-    const elapsed = performance.now() - started;
+    expect(lookups).toBeLessThanOrEqual(allowed);
     expect(answers[7_999]?.get("h3")).toBe(7_999 * 2 * 16 + 3);
-    expect(elapsed).toBeLessThan(1_000);
   });
 });
