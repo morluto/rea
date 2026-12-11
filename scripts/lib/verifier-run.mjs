@@ -158,13 +158,13 @@ export const assertVerifierCleanupComplete = (processLineage) => {
 };
 
 /**
- * Finish an interruptible fixture run only after the command owner and its
+ * Finish a fixture run only after the command owner and its
  * process lineage have cleared. A failed stage retains the diagnostic fixture.
  * @param {{
  *   readonly run: VerifierRunStart;
  *   readonly workspaceFixture: import("./verifier-fixture.mjs").VerifierFixture;
  *   readonly closeCommands: () => Promise<void>;
- *   readonly commandInterruption: {
+ *   readonly commandInterruption?: {
  *     readonly reason: () => unknown;
  *     readonly retainWorkspaceIfInterrupted: (fixture: import("./verifier-fixture.mjs").VerifierFixture) => void;
  *     readonly finish: () => unknown;
@@ -176,7 +176,7 @@ export const assertVerifierCleanupComplete = (processLineage) => {
  * }} options
  * @returns {Promise<VerifierRun>}
  */
-export const finalizeInterruptibleVerifierRun = async ({
+export const finalizeVerifierFixtureRun = async ({
   run,
   workspaceFixture,
   closeCommands,
@@ -207,39 +207,36 @@ export const finalizeInterruptibleVerifierRun = async ({
       },
     );
   const completed = await completeVerifierRun(run);
-  let lineageFailure;
   try {
     assertVerifierCleanupComplete(completed.process_lineage);
   } catch (cause) {
-    lineageFailure = cause;
-  }
-  if (lineageFailure !== undefined)
     throw workspaceFixture.retainedError(
       `Cleanup unverified; retained ${lineageWorkspace}: ${workspace}`,
       {
         cause:
           primaryFailure === undefined
-            ? lineageFailure
+            ? cause
             : new AggregateError(
-                [primaryFailure, lineageFailure],
+                [primaryFailure, cause],
                 `${commandLabel} verification failed and cleanup was unverified`,
               ),
       },
     );
+  }
   if (primaryFailure !== undefined)
     throw workspaceFixture.retainedError(
       `${label} verification failed; retained workspace: ${workspace}`,
       { cause: primaryFailure },
     );
-  const interrupted = commandInterruption.reason();
+  const interrupted = commandInterruption?.reason();
   if (interrupted !== undefined)
     throw workspaceFixture.retainedError(
       `${label} verification interrupted; retained diagnostic workspace: ${workspace}`,
       { cause: interrupted },
     );
-  commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
+  commandInterruption?.retainWorkspaceIfInterrupted(workspaceFixture);
   await workspaceFixture.release();
-  const releaseInterrupted = commandInterruption.finish();
+  const releaseInterrupted = commandInterruption?.finish();
   if (releaseInterrupted !== undefined) throw releaseInterrupted;
   return completed;
 };
