@@ -2103,6 +2103,7 @@
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
 * share source-to-bundle path signal collection ([#18431](https://github.com/morluto/rea/issues/18431)) ([995238a](https://github.com/morluto/rea/commit/995238a0c1cf14a4d3a42884483dc5f2db1bbfad))
 * share stable ELF artifact inspection ([#18015](https://github.com/morluto/rea/issues/18015)) ([fef7eaf](https://github.com/morluto/rea/commit/fef7eafcf48b396933723e48211f97cbfe5fb568))
+* share static Electron IPC listener classification ([#19100](https://github.com/morluto/rea/issues/19100)) ([ed6fb75](https://github.com/morluto/rea/commit/ed6fb7528aefa75831d63d9614026114919ab849))
 * share strict line framing for APT and dpkg ([#17882](https://github.com/morluto/rea/issues/17882)) ([d009fc4](https://github.com/morluto/rea/commit/d009fc49f06e49c610c8a7f01980185542be9876))
 * share strict missing-file detection ([#18225](https://github.com/morluto/rea/issues/18225)) ([fd2ea36](https://github.com/morluto/rea/commit/fd2ea3622a533cc27f562dc07d1b02d7bbfb7512))
 * share summary text truncation notices ([#17904](https://github.com/morluto/rea/issues/17904)) ([c228014](https://github.com/morluto/rea/commit/c228014ae4fe05d19b87f29312f3c73bb111b7d3))
