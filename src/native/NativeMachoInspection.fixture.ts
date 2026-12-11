@@ -14,7 +14,7 @@ import {
   assertSelectedMachoSlice,
   resolveSelectedMachoSlice,
 } from "./NativeMachoSelectedSlice.js";
-import type { NativeMachoSource } from "./NativeMachoSource.js";
+import type { MachoTargetSource } from "../resources/index.js";
 import type { ResolvedMachoSlice } from "./NativeMachoSelectedSlice.js";
 
 /** Preserve raw command arguments in the inspection test's provenance. */
@@ -74,7 +74,7 @@ export const inspectionFatContext = (
 
 /** Inspect and resolve from the same FAT bytes supplied by a test. */
 export const inspectionFatBytesContext = (bytes: Uint8Array) => {
-  const source: NativeMachoSource = {
+  const source: MachoTargetSource = {
     bytes: bytes.length,
     readSlice: async (_start, _size, offset, length) =>
       bytes.subarray(offset, offset + length),

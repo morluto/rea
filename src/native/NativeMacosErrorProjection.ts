@@ -8,6 +8,7 @@ import {
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  MachoTargetSourceVerificationFailure,
 } from "../resources/index.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { translateNativeCommandFailure } from "./NativeCommandAnalysisError.js";
@@ -72,7 +73,6 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { NativeMachoSourceVerificationFailure } from "./NativeMachoSource.js";
 import {
   isParseLimit,
   parseFailureAnalysisError,
@@ -170,11 +170,11 @@ const nativeMachoSourcePrimary = (
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;
   const completed =
-    cause instanceof NativeMachoSourceVerificationFailure
+    cause instanceof MachoTargetSourceVerificationFailure
       ? cause.completed
       : undefined;
   const failed =
-    cause instanceof NativeMachoSourceVerificationFailure &&
+    cause instanceof MachoTargetSourceVerificationFailure &&
     cause.outcome.kind === "failed"
       ? nativeMachoSourcePrimary(
           artifactFilePrimaryFacts(cause.outcome.cause),
@@ -303,7 +303,7 @@ const nativeMachoProducerFailure = (
   cause: unknown,
 ): AnalysisError | undefined => {
   if (cause instanceof AnalysisError) return cause;
-  if (!(cause instanceof NativeMachoSourceVerificationFailure))
+  if (!(cause instanceof MachoTargetSourceVerificationFailure))
     return undefined;
   return cause.outcome.kind === "failed"
     ? nativeMachoProducerFailure(cause.outcome.cause)
