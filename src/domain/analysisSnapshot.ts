@@ -371,6 +371,15 @@ const snapshotContentDigest = (
   });
 };
 
+const snapshotEntryContentDigest = (
+  entry: AnalysisSnapshotEntry | AnalysisSnapshotWorkflowEntry,
+): string =>
+  snapshotContentDigest(
+    entry.execution.result,
+    entry.execution.raw_result,
+    entry.execution,
+  );
+
 /** The subject facts a snapshot content digest commits to; the display name is not one. */
 const subjectContent = (subject: Evidence["subject"]) => ({
   identity: subject.identity,
@@ -727,20 +736,12 @@ const authenticateSnapshot = (
     parsed.entries.map((entry) => ({
       kind: "provider",
       entry,
-      digest: snapshotContentDigest(
-        entry.execution.result,
-        entry.execution.raw_result,
-        entry.execution,
-      ),
+      digest: snapshotEntryContentDigest(entry),
     })),
     parsed.workflow_entries.map((entry) => ({
       kind: "workflow",
       entry,
-      digest: snapshotContentDigest(
-        entry.execution.result,
-        entry.execution.raw_result,
-        entry.execution,
-      ),
+      digest: snapshotEntryContentDigest(entry),
     })),
   );
   return { parsed, restored };
@@ -759,6 +760,18 @@ const sealSnapshot = (snapshot: AnalysisSnapshot): AnalysisSnapshot => {
   validatedSnapshots.set(snapshot, snapshot);
   return snapshot;
 };
+
+const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
+  entry: Entry,
+  evidence: Evidence,
+) => ({
+  ...entry,
+  execution: {
+    ...entry.execution,
+    result: evidence.normalized_result,
+    raw_result: evidence.raw_result,
+  },
+});
 
 const restoreSnapshot = (
   header: Pick<AnalysisSnapshot, "target" | "binding">,
@@ -857,14 +870,7 @@ const restoreSnapshot = (
       "entry",
       entry.operation,
     );
-    return {
-      ...entry,
-      execution: {
-        ...entry.execution,
-        result: evidence.normalized_result,
-        raw_result: evidence.raw_result,
-      },
-    };
+    return restoreEntryPayload(entry, evidence);
   });
   const workflow_entries = workflowRows.map(({ entry, digest }) => {
     const provider = entry.execution.analysis_profile.provider;
@@ -879,14 +885,7 @@ const restoreSnapshot = (
       "workflow entry",
       entry.operation,
     );
-    return {
-      ...entry,
-      execution: {
-        ...entry.execution,
-        result: evidence.normalized_result,
-        raw_result: evidence.raw_result,
-      },
-    };
+    return restoreEntryPayload(entry, evidence);
   });
   return {
     target: header.target,
@@ -968,11 +967,7 @@ const entryEvidenceKey = (
 ): string =>
   compositeKey([
     entryQueryKey(entry, binding),
-    snapshotContentDigest(
-      entry.execution.result,
-      entry.execution.raw_result,
-      entry.execution,
-    ),
+    snapshotEntryContentDigest(entry),
   ]);
 
 const isWorkflowEvidence = (
