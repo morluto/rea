@@ -990,6 +990,16 @@ and truncated payloads are explicitly refused. No emulator or 6502 analysis is
 performed. See the
 [iNES guide](https://github.com/morluto/rea/blob/main/docs/ines-containers.md).
 
+For a Linux initramfs or another `newc`/`crc` cpio archive (magic `070701` or
+`070702`), `inspect_artifact` lists regular files with their stored ranges,
+directories, and symlinks with their stored targets; hard-link names that
+store no bytes share their group's stored range. Device nodes, FIFOs and
+sockets are omissions. Concatenated archives are read in order and
+`archive_index` names each member's archive. A compressed archive after the
+last trailer is reported as `end_state: "trailing-data"` with unknown
+coverage, not decompressed. See the
+[cpio guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/cpio-archives.md).
+
 Native DMG traversal automatically uses a read-only mount on supported macOS
 hosts, with an owned temporary mount directory and cleanup. It needs no approval
 flag. Unsupported hosts or mount failures remain explicit limitations; do not

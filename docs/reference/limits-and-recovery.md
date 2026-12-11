@@ -864,7 +864,7 @@ editable setting or active worker telemetry.
 ## Artifact reader admission
 
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
+`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar`, `cpio` and
 `android_sparse_image`, `android_super_image`, `android_vbmeta`,
 `media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
 `artifact_limits`. Their controls apply when
@@ -875,6 +875,7 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
+[cpio](../guides/artifacts/cpio-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),

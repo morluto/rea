@@ -472,6 +472,11 @@ export const documentationSections = [
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
       guideAtRoute(
+        "cpio archives and Linux initramfs images",
+        "/cpio-archives",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "MetaTrader compiled programs (EX4 and EX5)",
         "/mql-programs",
         "guides/artifacts/",

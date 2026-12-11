@@ -25,6 +25,10 @@ import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
 import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
+import {
+  cpioArchive,
+  CPIO_MODES,
+} from "../../../../src/domain/cpioFormat.fixture.js";
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import {
@@ -235,6 +239,49 @@ it("inventories a plain ar archive and its members", async () => {
       expect.objectContaining({ logical_path: "hello.o" }),
     ]),
   );
+});
+
+it("inventories a Linux initramfs cpio archive and its members", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "initramfs.cpio");
+  await writeFile(
+    path,
+    cpioArchive([
+      { name: ".", mode: CPIO_MODES.directory },
+      { name: "bin", mode: CPIO_MODES.directory },
+      { name: "bin/busybox", mode: CPIO_MODES.executable, data: "ELF" },
+      { name: "bin/sh", mode: CPIO_MODES.symlink, data: "busybox" },
+      { name: "init", mode: CPIO_MODES.executable, data: "#!/bin/sh\n" },
+      { name: "dev/console", mode: CPIO_MODES.characterDevice },
+    ]),
+  );
+
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("cpio");
+  const inventory = artifactInventoryResultSchema.parse(
+    inspection.substeps[0]?.evidence.normalized_result,
+  );
+  expect(
+    inventory.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "cpio", end_state: "trailer", archive_count: 1 });
+  expect(
+    inventory.occurrences.find((row) => row.logical_path === "init")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "cpio-entry", file_type: "file", mode: 0o755 });
+  expect(inventory.occurrences.map((row) => row.logical_path)).toEqual(
+    expect.arrayContaining(["bin", "bin/busybox", "bin/sh", "init"]),
+  );
+  expect(
+    inventory.occurrences.some((row) => row.logical_path === "dev/console"),
+  ).toBe(false);
 });
 
 it("inventories an Image4 IM4P payload", async () => {

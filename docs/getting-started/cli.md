@@ -383,6 +383,18 @@ Plaintext packages retain header, table and member facts with verbatim member
 bytes. `V1MMWX` packages are detected as encrypted coverage and refused on
 extraction. See [wxapkg](../wxapkg.md) for layout and coverage boundaries.
 
+Inspect a Linux initramfs or other `newc` cpio archive without cpio:
+
+```sh
+rea inspect-artifact initramfs.cpio --json
+rea extract-artifact initramfs.cpio --output-root /absolute/output --json
+```
+
+Concatenated archives are read in order; a compressed archive after the last
+trailer is reported, not decompressed. See
+[cpio archives](../guides/artifacts/cpio-archives.md) for hard links and
+coverage boundaries.
+
 Inspect an ESP32-family app or bootloader image without esptool:
 
 ```sh

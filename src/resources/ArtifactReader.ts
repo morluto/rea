@@ -276,6 +276,7 @@ export interface ArtifactReader {
     | "wxapkg"
     | "tar"
     | "ar"
+    | "cpio"
     | "dotnet-resources"
     | "dds"
     | "glb"
