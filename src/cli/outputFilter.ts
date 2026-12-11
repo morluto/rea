@@ -28,11 +28,12 @@ export interface OutputFilterError {
 const splitPaths = (expression: string): string[] => {
   const paths: string[] = [];
   let current = "";
-  let depth = 0;
+  let inSlice = false;
   for (const character of expression) {
-    if (character === "[") depth += 1;
-    else if (character === "]") depth -= 1;
-    if (character === "," && depth === 0) {
+    // parsePath closes a slice at its first ], including legacy doubled [.
+    if (character === "[") inSlice = true;
+    else if (character === "]") inSlice = false;
+    if (character === "," && !inSlice) {
       paths.push(current);
       current = "";
     } else current += character;
