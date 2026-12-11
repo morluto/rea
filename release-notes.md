@@ -2096,6 +2096,7 @@
 * share retained trace summary projection ([#18199](https://github.com/morluto/rea/issues/18199)) ([29b93d8](https://github.com/morluto/rea/commit/29b93d80cf30c416011ba8acf266e1d4ab38603f))
 * share retained UTF-16 text copying ([#17939](https://github.com/morluto/rea/issues/17939)) ([be94147](https://github.com/morluto/rea/commit/be94147d447693ddc3d8d3d65bb397057609efe1))
 * share RISC-V load preparation checks ([#18048](https://github.com/morluto/rea/issues/18048)) ([af8c039](https://github.com/morluto/rea/commit/af8c03905589ad7feff1a6e1f36be6ce0cafaaba))
+* share RISC-V memory access projection ([#19129](https://github.com/morluto/rea/issues/19129)) ([b179d08](https://github.com/morluto/rea/commit/b179d088da55835c963c6736faf76b0f0e85b189))
 * share Rizin command cleanup limitations ([#19128](https://github.com/morluto/rea/issues/19128)) ([b0126f2](https://github.com/morluto/rea/commit/b0126f24c37d488967e2f8693418ed8c8c0fd55b))
 * share row-key sorting for JavaScript graph reports ([#19009](https://github.com/morluto/rea/issues/19009)) ([7cb8344](https://github.com/morluto/rea/commit/7cb8344dd36e1d44058c3ff861eaf83a46e95e2b))
 * share runtime Evidence parameter validation ([#19122](https://github.com/morluto/rea/issues/19122)) ([cc55f3f](https://github.com/morluto/rea/commit/cc55f3f303baabed7fe2eb23d411416d59364fbb))
