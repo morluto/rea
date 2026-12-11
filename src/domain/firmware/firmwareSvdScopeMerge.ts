@@ -372,6 +372,44 @@ export function* rebindInheritedRegisterSteps(
   });
 }
 
+type ParentEntriesByOffset = ReadonlyMap<
+  bigint,
+  readonly (readonly [string, ResolvedRegisterEntry])[]
+>;
+
+const parentEntriesByOffsetCache = new WeakMap<
+  ReadonlyMap<string, ResolvedRegisterEntry>,
+  ParentEntriesByOffset
+>();
+
+function* getParentEntriesByOffsetSteps(
+  parentMap: ReadonlyMap<string, ResolvedRegisterEntry>,
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ParentEntriesByOffset, ParseFailureError<"limit">>,
+  void
+> {
+  const cached = parentEntriesByOffsetCache.get(parentMap);
+  if (cached !== undefined) return ok(cached);
+  const indexed = new Map<bigint, [string, ResolvedRegisterEntry][]>();
+  let steps = 0;
+  for (const entry of parentMap) {
+    if ((++steps & 0x3ff) === 0) yield "step";
+    const indexLim = chargeSvdChars(budget, 1);
+    if (indexLim !== null) return err(indexLim);
+    const relOffset = entry[1].relOffset;
+    let bucket = indexed.get(relOffset);
+    if (bucket === undefined) {
+      bucket = [];
+      indexed.set(relOffset, bucket);
+    }
+    bucket.push(entry);
+  }
+  parentEntriesByOffsetCache.set(parentMap, indexed);
+  return ok(indexed);
+}
+
 export function* copyInheritedParentMapSteps(
   parentMap: ReadonlyMap<string, ResolvedRegisterEntry>,
   dst: Map<string, ResolvedRegisterEntry>,
@@ -386,9 +424,11 @@ export function* copyInheritedParentMapSteps(
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   let steps = 0;
   const padding = target.budget.chargePerItemPadding === false ? 1 : 16;
-  for (const [rKey, rEntry] of parentMap) {
+  const copyEntry = function* (
+    rKey: string,
+    rEntry: ResolvedRegisterEntry,
+  ): Generator<"step", ParseFailureError<"limit"> | null, void> {
     if ((++steps & 0x3ff) === 0) yield "step";
-    if (target.overriddenOffsets?.has(rEntry.relOffset)) continue;
     const copyLim = chargeSvdChars(
       target.budget,
       target.periphName.length + rEntry.displayName.length + padding,
@@ -405,6 +445,39 @@ export function* copyInheritedParentMapSteps(
     );
     if (!reboundRes.ok) return reboundRes.error;
     dst.set(rKey, reboundRes.value);
+    return null;
+  };
+
+  if (
+    target.overriddenOffsets !== undefined &&
+    target.overriddenOffsets.size > 0
+  ) {
+    // Reuse a per-parent offset index so overriding an offset with thousands of
+    // aliases skips the entire bucket in O(1), while still charging every
+    // visited bucket (including skipped ones) against the SVD budget.
+    const indexedRes = yield* getParentEntriesByOffsetSteps(
+      parentMap,
+      target.budget,
+    );
+    if (!indexedRes.ok) return indexedRes.error;
+    for (const [relOffset, bucket] of indexedRes.value) {
+      if ((++steps & 0x3ff) === 0) yield "step";
+      if (target.overriddenOffsets.has(relOffset)) {
+        const skipLim = chargeSvdChars(target.budget, padding);
+        if (skipLim !== null) return skipLim;
+        continue;
+      }
+      for (const [rKey, rEntry] of bucket) {
+        const errRes = yield* copyEntry(rKey, rEntry);
+        if (errRes !== null) return errRes;
+      }
+    }
+    return null;
+  }
+
+  for (const [rKey, rEntry] of parentMap) {
+    const errRes = yield* copyEntry(rKey, rEntry);
+    if (errRes !== null) return errRes;
   }
   return null;
 }

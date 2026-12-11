@@ -408,4 +408,60 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
       );
     }
   });
+
+  it("reuses per-parent offset buckets and charges skipped overrides to prevent alias-override stalls", () => {
+    // 1) Parent with 1,000 aliases at offset 0x00 + 200 siblings overriding 0x00
+    //    resolves quickly in O(siblings + aliases) rather than O(siblings * aliases)
+    //    while preserving strict offset-override semantics.
+    const aliasSvd = `<device><peripherals>
+      <peripheral>
+        <name>BASE</name><baseAddress>0x40000000</baseAddress>
+        <registers>
+          <register><name>A_%s</name><dim>1000</dim><dimIncrement>0</dimIncrement><addressOffset>0x0</addressOffset></register>
+        </registers>
+      </peripheral>
+      <peripheral derivedFrom="BASE">
+        <name>S_%s</name><dim>200</dim><dimIncrement>0x100</dimIncrement>
+        <baseAddress>0x40010000</baseAddress>
+        <registers>
+          <register><name>OVR</name><addressOffset>0x0</addressOffset></register>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const aliasRes = parseSvdPeripheralMap(aliasSvd);
+    expect(aliasRes.ok).toBe(true);
+    if (aliasRes.ok) {
+      expect(aliasRes.value.peripherals).toHaveLength(201);
+      const match = matchSvdAddress(aliasRes.value.peripherals, 0x4001_0000n);
+      expect(match?.ambiguous).toBe(false);
+      if (match && !match.ambiguous) {
+        expect(match.peripheralName).toBe("S_0");
+        expect(match.registerName).toBe("OVR");
+      }
+    }
+
+    // 2) Distinct overridden offsets still charge skipped bucket visits against maxExpandedChars.
+    const distinctSvd = `<device><peripherals>
+      <peripheral>
+        <name>P</name><baseAddress>0x40000000</baseAddress>
+        <registers>
+          <register><name>R_%s</name><dim>400</dim><dimIncrement>4</dimIncrement><addressOffset>0x0</addressOffset></register>
+        </registers>
+      </peripheral>
+      <peripheral derivedFrom="P">
+        <name>C_%s</name><dim>40</dim><dimIncrement>0x1000</dimIncrement>
+        <baseAddress>0x50000000</baseAddress>
+        <registers>
+          <register><name>O_%s</name><dim>400</dim><dimIncrement>4</dimIncrement><addressOffset>0x0</addressOffset></register>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const capped = parseSvdPeripheralMap(distinctSvd, {
+      maxExpandedChars: 20_000,
+    });
+    expect(capped.ok).toBe(false);
+    if (!capped.ok) {
+      expect(capped.error.kind).toBe("limit");
+    }
+  });
 });
