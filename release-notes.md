@@ -2169,6 +2169,7 @@
 * share web inference source locations ([#17673](https://github.com/morluto/rea/issues/17673)) ([c8cc947](https://github.com/morluto/rea/commit/c8cc94734cb7c8e15eb0d4437ce5b7bbcc0f32b9))
 * share webpack getter shape check ([#18422](https://github.com/morluto/rea/issues/18422)) ([88587b1](https://github.com/morluto/rea/commit/88587b1abec197ef4f99d5e8e8fdbe8b5e68ff13))
 * share whole-file Evidence for package metadata ([#18391](https://github.com/morluto/rea/issues/18391)) ([be9d7ec](https://github.com/morluto/rea/commit/be9d7ecd87f5bcc8416839c6025c526a50fbb5c2))
+* share Windows sampling cancellation reports ([#19140](https://github.com/morluto/rea/issues/19140)) ([9eb1afd](https://github.com/morluto/rea/commit/9eb1afd39a09da731a81f1e916eee6faad28b477))
 * share XML local-name lookup in text placement ([#18996](https://github.com/morluto/rea/issues/18996)) ([4bdfe7d](https://github.com/morluto/rea/commit/4bdfe7d63cc9ed2b68417e63976400863ddf299f))
 * share ZIP truncation checks ([#17679](https://github.com/morluto/rea/issues/17679)) ([b1be162](https://github.com/morluto/rea/commit/b1be16240477730f9a31d9d22612b4d03beae7f0))
 * share zsh and fish completion rendering ([#18084](https://github.com/morluto/rea/issues/18084)) ([5e879fe](https://github.com/morluto/rea/commit/5e879feff8b222afde665ba5e73f558aef3a0724))
