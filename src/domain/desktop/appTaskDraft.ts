@@ -197,11 +197,10 @@ const plainChange = (
 /** The values a JSON or key file's change holds; every pointer is the document's, and none is noise. */
 const plainValues = (
   change: ReturnType<typeof plainChange>,
-  baseline: Version,
-  final: Version,
+  ends: ReturnType<typeof versions>,
 ) =>
   draftValues(change, {
-    ends: versions(baseline, final),
+    ends,
     listed: () => true,
     noise: () => undefined,
     format: () => "json",
@@ -229,8 +228,7 @@ const presenceOnly = (
       : format === "json" || format === "keyfile"
         ? plainValues(
             oneEnd(plainChange(format, baseline, final), created),
-            baseline,
-            final,
+            versions(baseline, final),
           )
         : { values: [], cut: false };
   return { values: listed.values, valuesCut: listed.cut };
@@ -310,8 +308,7 @@ const valueSuggestions = (
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
     plainChange(format, baseline, final),
-    baseline,
-    final,
+    ends,
   );
   if (format === "keyfile")
     return { suggested: suggestions, values, valuesCut: cut, guards: [] };
