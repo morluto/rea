@@ -836,6 +836,7 @@
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **deno:** share VFS child range declarations ([#16794](https://github.com/morluto/rea/issues/16794)) ([c94607f](https://github.com/morluto/rea/commit/c94607feb58a3d88e24d09c29dceac71d4311e88))
 * derive environment order name facts once ([#17701](https://github.com/morluto/rea/issues/17701)) ([2dc0956](https://github.com/morluto/rea/commit/2dc0956253c4821e9e2fb6c166110cc7e8704dda))
+* derive ledger coverage from limitation presence ([#18999](https://github.com/morluto/rea/issues/18999)) ([e1606c3](https://github.com/morluto/rea/commit/e1606c3f96941b974986a4c97e427eea4fafa442))
 * derive runtime reconciliation counts from candidate rows ([#18989](https://github.com/morluto/rea/issues/18989)) ([706f40c](https://github.com/morluto/rea/commit/706f40c6aa736705c059e27dece68bcd54f00406))
 * derive S-record variants from retained record types ([#18366](https://github.com/morluto/rea/issues/18366)) ([a922de3](https://github.com/morluto/rea/commit/a922de3feaecca5557deaac9da6a1b340bf15d8e))
 * **desktop:** carry checked fields into nested draft suggestions ([#18833](https://github.com/morluto/rea/issues/18833)) ([01118a9](https://github.com/morluto/rea/commit/01118a9e79def2fa4a71941c5c08a3ea88b37645))
