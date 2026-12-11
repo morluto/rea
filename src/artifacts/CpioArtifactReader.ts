@@ -2,6 +2,7 @@ import {
   DEFAULT_CPIO_READER_LIMITS,
   type CpioReaderLimits,
 } from "../domain/artifactReaderLimits.js";
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { ArtifactTraversalOmissionKind } from "../domain/artifactGraph.js";
 import { Budget } from "../domain/budget.js";
 import {
@@ -105,10 +106,28 @@ const entryMetadata = (
   check: header.check,
 });
 
-interface HardLinkMember {
-  readonly index: number;
-  readonly stored: boolean;
+/**
+ * One inode's names within an archive. `bodies` counts every record that
+ * stores bytes, including one whose name is left out, so a name that stores
+ * none is never mistaken for an empty file when its bytes are elsewhere.
+ */
+interface HardLinkGroup {
+  readonly aliases: number[];
+  readonly bodies: { readonly offset: number; readonly size: number }[];
 }
+
+/** A member name as the kernel reads it: the bytes before the first NUL. */
+type CpioName =
+  | { readonly kind: "name"; readonly bytes: Buffer }
+  | { readonly kind: "padding" | "unterminated" | "long" };
+
+const withoutContents = (entry: ArtifactEntry): ArtifactEntry => ({
+  ...entry,
+  kind: "metadata",
+  declaredSize: null,
+  byteOffset: null,
+  executable: null,
+});
 
 /**
  * Read standalone SVR4 `newc` and `crc` cpio archives, the format of Linux
@@ -126,6 +145,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     path: string,
     admitted?: StableRegularFileDescriptor,
     private readonly limits: CpioReaderLimits = DEFAULT_CPIO_READER_LIMITS,
+    private readonly expandedBytes?: number,
   ) {
     super(path, "cpio archive", admitted);
   }
@@ -150,6 +170,11 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     const limitations: string[] = [];
     const variants = new Set<CpioVariant>();
     const retained = new Budget(this.limits.metadata_bytes);
+    // Every file occurrence is hashed and can be extracted, including names
+    // that repeat one hard link's stored range, so each one is charged.
+    const expanded = new Budget(
+      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
+    );
     let terminalFailure: ArtifactReaderFailure | undefined;
     // Closures below update the state, so keep its declared type unnarrowed.
     let endState = "eof" as CpioMetadata["end_state"];
@@ -161,7 +186,8 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     let absoluteNames = 0;
     let prefixedNames = 0;
     let ambiguousLinkGroups = 0;
-    let hardLinks = new Map<string, HardLinkMember[]>();
+    let unresolvedLinkGroups = 0;
+    let hardLinks = new Map<string, HardLinkGroup>();
 
     const stop = (
       state: "malformed" | "truncated",
@@ -188,45 +214,104 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       );
       limitations.push(terminalFailure.message);
     };
+    const expansionLimit = (required: number, at: number) => {
+      endState = "limit";
+      endOffset = at;
+      terminalFailure = artifactReaderLimitFailure(
+        "artifact_limits.expanded_bytes",
+        expanded.maximum,
+        "bytes",
+        required,
+        "memory",
+      );
+      limitations.push(terminalFailure.message);
+    };
+
+    /** True when the bytes in [from, to) are all zero. */
+    const zeroFilled = async (from: number, to: number): Promise<boolean> => {
+      for (let position = from; position < to;) {
+        this.assertOpen(signal);
+        const chunk = await read(
+          position,
+          Math.min(PADDING_SCAN_BYTES, to - position),
+        );
+        if (chunk.some((byte) => byte !== 0)) return false;
+        position += chunk.length;
+      }
+      return true;
+    };
 
     /**
-     * Give the zero-byte members of each hard-link group the one stored range
+     * Read a name field. The kernel compares names up to their first NUL and
+     * requires only the field's last byte to be NUL, so writers can pad the
+     * field with extra NULs to align file data. Bytes after the first NUL
+     * must all be NUL. Only enough of the field to find a name within the
+     * allowance is read before the rest is checked in bounded chunks.
+     */
+    const readName = async (
+      nameOffset: number,
+      namesize: number,
+    ): Promise<CpioName> => {
+      const head = await read(
+        nameOffset,
+        Math.min(
+          namesize,
+          Math.max(this.limits.path_bytes, CPIO_TRAILER_NAME.length) + 1,
+        ),
+      );
+      const end = head.indexOf(0);
+      if (end === -1)
+        return { kind: namesize > head.length ? "long" : "unterminated" };
+      if ((await read(nameOffset + namesize - 1, 1))[0] !== 0)
+        return { kind: "unterminated" };
+      const padded =
+        head.subarray(end + 1).every((byte) => byte === 0) &&
+        (await zeroFilled(nameOffset + head.length, nameOffset + namesize));
+      return padded
+        ? { kind: "name", bytes: head.subarray(0, end) }
+        : { kind: "padding" };
+    };
+
+    /**
+     * Give the zero-byte names of each hard-link group the one stored range
      * of their group, as the kernel and `cpio -i` do when the writer stored
      * the bytes once (GNU cpio and gen_init_cpio store them on the last
-     * name). A group that stores bytes on several names has no single answer.
+     * name). After a trailer, a group with no stored bytes is an empty file.
+     * A group that stores bytes on several names has no single answer, and a
+     * group whose bytes were not reached before the walk stopped is unknown;
+     * their zero-byte names are listed without contents. Returns false when
+     * a name could not be admitted against the expansion allowance.
      */
-    const resolveHardLinks = () => {
-      for (const members of hardLinks.values()) {
-        const bodies = members.filter((member) => member.stored);
-        if (bodies.length === 0 || members.length === bodies.length) continue;
-        const body =
-          bodies.length === 1 ? entries[bodies[0]!.index]! : undefined;
-        if (body === undefined) ambiguousLinkGroups += 1;
-        for (const member of members) {
-          if (member.stored) continue;
-          const entry = entries[member.index]!;
-          const metadata = entry.formatMetadata as CpioEntryMetadata;
-          entries[member.index] =
-            body?.byteOffset === null || body === undefined
-              ? {
-                  ...entry,
-                  kind: "metadata",
-                  declaredSize: null,
-                  byteOffset: null,
-                  executable: null,
-                }
-              : {
-                  ...entry,
-                  declaredSize: body.declaredSize,
-                  byteOffset: body.byteOffset,
-                  formatMetadata: {
-                    ...metadata,
-                    link_data_offset: body.byteOffset,
-                  },
-                };
+    const resolveHardLinks = (complete: boolean, at: number): boolean => {
+      let admitted = true;
+      for (const { aliases, bodies } of hardLinks.values()) {
+        if (aliases.length === 0) continue;
+        if (bodies.length === 0 && complete) continue;
+        const body = bodies.length === 1 ? bodies[0] : undefined;
+        if (bodies.length > 1) ambiguousLinkGroups += 1;
+        else if (body === undefined) unresolvedLinkGroups += 1;
+        for (const index of aliases) {
+          const entry = entries[index]!;
+          if (body !== undefined && admitted) {
+            if (expanded.tryCharge(body.size)) {
+              const metadata = entry.formatMetadata as CpioEntryMetadata;
+              entries[index] = {
+                ...entry,
+                declaredSize: body.size,
+                byteOffset: body.offset,
+                formatMetadata: { ...metadata, link_data_offset: body.offset },
+              };
+              continue;
+            }
+            admitted = false;
+            if (terminalFailure === undefined)
+              expansionLimit(expanded.used + body.size, at);
+          }
+          entries[index] = withoutContents(entry);
         }
       }
       hardLinks = new Map();
+      return admitted;
     };
 
     /**
@@ -290,13 +375,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         stop("malformed", "Empty cpio member name", headerOffset);
         break;
       }
-      const nameBytes = header.namesize - 1;
-      // The trailer's own name is admitted whatever the allowance.
-      const trailerSized = nameBytes === CPIO_TRAILER_NAME.length;
-      if (nameBytes > this.limits.path_bytes && !trailerSized) {
-        limit("path_bytes", nameBytes, headerOffset);
-        break;
-      }
       const nameOffset = headerOffset + CPIO_NEWC_HEADER_BYTES;
       const dataOffset = cpioAligned(nameOffset + header.namesize);
       const dataEnd = dataOffset + header.filesize;
@@ -304,16 +382,22 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         stop("truncated", "Truncated cpio member", headerOffset);
         break;
       }
-      const rawName = await read(nameOffset, header.namesize);
-      if (rawName[rawName.length - 1] !== 0) {
+      const name = await readName(nameOffset, header.namesize);
+      if (name.kind === "unterminated") {
         stop("malformed", "Unterminated cpio member name", headerOffset);
         break;
       }
-      const storedName = rawName.subarray(0, rawName.length - 1);
+      if (name.kind === "long") {
+        limit("path_bytes", header.namesize - 1, headerOffset);
+        break;
+      }
       const next = Math.min(cpioAligned(dataEnd), fileSize);
 
-      if (storedName.equals(Buffer.from(CPIO_TRAILER_NAME, "latin1"))) {
-        resolveHardLinks();
+      if (
+        name.kind === "name" &&
+        name.bytes.equals(Buffer.from(CPIO_TRAILER_NAME, "latin1"))
+      ) {
+        if (!resolveHardLinks(true, headerOffset)) break;
         endOffset = next;
         const following = await afterTrailer(next);
         if (following === undefined) {
@@ -325,14 +409,25 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         continue;
       }
 
-      if (nameBytes > this.limits.path_bytes) {
-        limit("path_bytes", nameBytes, headerOffset);
+      if (name.kind === "name" && name.bytes.length > this.limits.path_bytes) {
+        limit("path_bytes", name.bytes.length, headerOffset);
         break;
       }
       const fileType = cpioFileType(header.mode);
-      const decoded = decodeUtf8PreservingBomOrNull(storedName);
+      // Link groups learn where their bytes are before any name is left out.
+      const linkKey =
+        fileType === "file" && header.nlink > 1
+          ? `${String(header.devmajor)}:${String(header.devminor)}:${String(header.ino)}`
+          : undefined;
+      if (linkKey !== undefined && header.filesize > 0) {
+        const group = hardLinks.get(linkKey) ?? { aliases: [], bodies: [] };
+        group.bodies.push({ offset: dataOffset, size: header.filesize });
+        hardLinks.set(linkKey, group);
+      }
+      // A name with bytes other than NUL after its first NUL is not one
+      // path, so it is counted with the names that are not safe paths.
       const sourcePath =
-        decoded === null || decoded.includes("\0") ? null : decoded;
+        name.kind === "name" ? decodeUtf8PreservingBomOrNull(name.bytes) : null;
       const path = sourcePath === null ? null : logicalMemberPath(sourcePath);
       if (path === null || sourcePath === null) {
         unsafeNames += 1;
@@ -386,11 +481,14 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           formatMetadata: metadata,
         };
         if (fileType === "file") {
-          if (header.nlink > 1) {
-            const key = `${String(header.devmajor)}:${String(header.devminor)}:${String(header.ino)}`;
-            const group = hardLinks.get(key) ?? [];
-            group.push({ index: entries.length, stored: header.filesize > 0 });
-            hardLinks.set(key, group);
+          if (!expanded.tryCharge(header.filesize)) {
+            expansionLimit(expanded.used + header.filesize, headerOffset);
+            break;
+          }
+          if (linkKey !== undefined && header.filesize === 0) {
+            const group = hardLinks.get(linkKey) ?? { aliases: [], bodies: [] };
+            group.aliases.push(entries.length);
+            hardLinks.set(linkKey, group);
           }
           entries.push({
             ...base,
@@ -423,11 +521,15 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       offset = next;
       endOffset = next;
     }
-    resolveHardLinks();
+    resolveHardLinks(false, endOffset);
 
     if (ambiguousLinkGroups > 0)
       limitations.push(
         `${String(ambiguousLinkGroups)} cpio hard-link group(s) store bytes on more than one name; their names that store no bytes are listed without contents.`,
+      );
+    if (unresolvedLinkGroups > 0)
+      limitations.push(
+        `${String(unresolvedLinkGroups)} cpio hard-link group(s) had no stored bytes before the walk stopped; their names that store no bytes are listed without contents.`,
       );
     if (endState === "eof")
       limitations.push(

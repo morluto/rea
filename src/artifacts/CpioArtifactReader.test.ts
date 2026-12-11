@@ -1,5 +1,8 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   DEFAULT_CPIO_READER_LIMITS,
@@ -17,11 +20,17 @@ import type {
   ArtifactReaderTraversal,
   ArtifactTraversalOmission,
 } from "../resources/index.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { CpioArtifactReader } from "./CpioArtifactReader.js";
+import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 
-const inspect = async (bytes: Buffer, limits?: CpioReaderLimits) => {
+const inspect = async (
+  bytes: Buffer,
+  limits?: CpioReaderLimits,
+  expandedBytes?: number,
+) => {
   const path = await createTestTempFile("rea-cpio-", "initramfs.cpio", bytes);
-  const reader = new CpioArtifactReader(path, undefined, limits);
+  const reader = new CpioArtifactReader(path, undefined, limits, expandedBytes);
   const entries: ArtifactEntry[] = [];
   const coverage: ArtifactReaderTraversal[] = [];
   const omissions: ArtifactTraversalOmission[] = [];
@@ -470,4 +479,216 @@ it("reads a trailer alone as a complete, empty archive", async () => {
     record_count: 1,
     end_state: "trailer",
   });
+});
+
+it("charges every name of a hard link against the expansion allowance", async () => {
+  const body = "x".repeat(100);
+  const aliases = Array.from({ length: 4 }, (_, index) => ({
+    name: `alias-${String(index)}`,
+    mode: CPIO_MODES.file,
+    ino: 3,
+    nlink: 5,
+  }));
+  const bytes = cpioArchive([
+    ...aliases,
+    { name: "stored", mode: CPIO_MODES.file, ino: 3, nlink: 5, data: body },
+  ]);
+
+  const admitted = await inspect(bytes, undefined, 500);
+  expect(admitted.failure).toBeUndefined();
+  expect(admitted.contents.get("alias-3")).toBe(body);
+
+  const refused = await inspect(bytes, undefined, 499);
+  expect(refused.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 499,
+      required_value: 500,
+    },
+  });
+  // The stored body and the names admitted before the limit keep their
+  // contents; the name that did not fit is listed without them.
+  expect(refused.entries.map(({ path, kind }) => `${path}:${kind}`)).toEqual([
+    "alias-0:file",
+    "alias-1:file",
+    "alias-2:file",
+    "alias-3:metadata",
+    "stored:file",
+  ]);
+  expect(refused.metadata).toMatchObject({ end_state: "limit" });
+  expect(refused.coverage[0]?.status).toBe("unknown");
+});
+
+it("stops at the expansion allowance on stored member bytes", async () => {
+  const refused = await inspect(
+    cpioArchive([
+      { name: "a", mode: CPIO_MODES.file, data: "1234" },
+      { name: "b", mode: CPIO_MODES.file, data: "5678" },
+    ]),
+    undefined,
+    6,
+  );
+  expect(refused.failure).toMatchObject({
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      required_value: 8,
+    },
+  });
+  expect(refused.entries.map((entry) => entry.path)).toEqual(["a"]);
+});
+
+it("lists a hard link without contents when the walk stops before its bytes", async () => {
+  const alias = cpioRecord({
+    name: "bin/true",
+    mode: CPIO_MODES.executable,
+    ino: 9,
+    nlink: 2,
+  });
+  const stored = cpioRecord({
+    name: "bin/busybox",
+    mode: CPIO_MODES.executable,
+    ino: 9,
+    nlink: 2,
+    data: "shared",
+  });
+  const result = await inspect(
+    Buffer.concat([alias, stored.subarray(0, stored.length - 8)]),
+  );
+  expect(result.entries.map(({ path, kind }) => ({ path, kind }))).toEqual([
+    { path: "bin/true", kind: "metadata" },
+  ]);
+  expect(result.metadata).toMatchObject({ end_state: "truncated" });
+  expect(result.coverage[0]?.limitations).toContain(
+    "1 cpio hard-link group(s) had no stored bytes before the walk stopped; their names that store no bytes are listed without contents.",
+  );
+});
+
+it("serves a hard link's bytes stored under a name that is left out", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "bin/true", mode: CPIO_MODES.executable, ino: 9, nlink: 2 },
+      {
+        name: "../escape",
+        mode: CPIO_MODES.executable,
+        ino: 9,
+        nlink: 2,
+        data: "shared",
+      },
+    ]),
+  );
+  expect(Object.fromEntries(result.contents)).toEqual({
+    "bin/true": "shared",
+  });
+  expect(result.coverage[0]?.limitations).toEqual([
+    "1 cpio member name(s) could not be decoded or represented as safe paths.",
+  ]);
+});
+
+it("reads names whose fields are padded with extra NUL bytes", async () => {
+  // gen_init_cpio can pad a name field with NULs so file data is aligned;
+  // the kernel reads each name up to its first NUL.
+  const padded = (name: string, padding: number) =>
+    Buffer.concat([Buffer.from(name), Buffer.alloc(padding + 1)]);
+  const result = await inspect(
+    Buffer.concat([
+      cpioRecord({
+        name: "init",
+        rawName: padded("init", 37),
+        mode: CPIO_MODES.executable,
+        data: "#!/bin/sh\n",
+      }),
+      cpioRecord({
+        name: "bad",
+        rawName: Buffer.from("bad\0x\0"),
+        mode: CPIO_MODES.file,
+        data: "?",
+      }),
+      cpioRecord({
+        name: "TRAILER!!!",
+        rawName: padded("TRAILER!!!", 5),
+        mode: 0,
+      }),
+    ]),
+    { ...DEFAULT_CPIO_READER_LIMITS, path_bytes: 4 },
+  );
+  expect(result.failure).toBeUndefined();
+  expect(Object.fromEntries(result.contents)).toEqual({ init: "#!/bin/sh\n" });
+  expect(result.metadata).toMatchObject({ end_state: "trailer" });
+  // A name with other bytes after its first NUL is not one path.
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 cpio member name(s) could not be decoded or represented as safe paths.",
+      ],
+    },
+  ]);
+});
+
+it("extracts regular files and hard-link names byte for byte, leaving out other members", async () => {
+  const busybox = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3, 0, 255]);
+  const init = Buffer.from("#!/bin/sh\nexec /bin/sh\n");
+  const path = await createTestTempFile(
+    "rea-cpio-",
+    "initramfs.cpio",
+    cpioArchive([
+      { name: ".", mode: CPIO_MODES.directory, ino: 1 },
+      { name: "bin", mode: CPIO_MODES.directory, ino: 2 },
+      { name: "bin/cat", mode: CPIO_MODES.executable, ino: 3, nlink: 2 },
+      {
+        name: "bin/busybox",
+        mode: CPIO_MODES.executable,
+        ino: 3,
+        nlink: 2,
+        data: busybox,
+      },
+      { name: "bin/sh", mode: CPIO_MODES.symlink, ino: 4, data: "busybox" },
+      { name: "/init", mode: CPIO_MODES.executable, ino: 5, data: init },
+      { name: "dev", mode: CPIO_MODES.directory, ino: 6 },
+      {
+        name: "dev/console",
+        mode: CPIO_MODES.characterDevice,
+        ino: 7,
+        rdevMajor: 5,
+        rdevMinor: 1,
+      },
+      { name: "run/initctl", mode: CPIO_MODES.fifo, ino: 8 },
+    ]),
+  );
+
+  const inventory = await scanCanonicalArtifactInventory(path);
+  // "." is the archive itself.
+  expect(
+    inventory.occurrences
+      .filter((row) => row.entry_kind === "file")
+      .map((row) => row.logical_path)
+      .sort(),
+  ).toEqual([".", "bin/busybox", "bin/cat", "init"]);
+
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "cpio",
+      outputRoot: join(path, "..", "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(extracted.containment_verified).toBe(true);
+    for (const [name, data] of [
+      ["bin/busybox", busybox],
+      ["bin/cat", busybox],
+      ["init", init],
+    ] as const)
+      expect(
+        (await readFile(join(extracted.output_root, name))).equals(data),
+      ).toBe(true);
+    const written = await readdir(extracted.output_root, { recursive: true });
+    expect(written).not.toContain("dev/console");
+    expect(written).not.toContain("run/initctl");
+  } finally {
+    await resourceScope.close();
+  }
 });
