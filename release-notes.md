@@ -1828,6 +1828,7 @@
 * **schema:** use serializer result for resolution ([#17407](https://github.com/morluto/rea/issues/17407)) ([baf2afa](https://github.com/morluto/rea/commit/baf2afa75fc8dd873c55c170e3dd72a980b6be93))
 * **screenshots:** reuse full-image region bounds ([#18545](https://github.com/morluto/rea/issues/18545)) ([3791f49](https://github.com/morluto/rea/commit/3791f4935f3247505a697ea0d15b260db1609540))
 * select desktop task seed views in one pass ([#18358](https://github.com/morluto/rea/issues/18358)) ([293506f](https://github.com/morluto/rea/commit/293506f17f3fc9127f4098a276b234ac36386bfc))
+* select export-shape coverage warnings by status ([#19006](https://github.com/morluto/rea/issues/19006)) ([e2a75d6](https://github.com/morluto/rea/commit/e2a75d6ba89033d772bbc50f748f76f602077227))
 * **semantic:** return static array projections directly ([#18818](https://github.com/morluto/rea/issues/18818)) ([c2bc8ba](https://github.com/morluto/rea/commit/c2bc8ba92d794ccf13684afd5917823d54e5b280))
 * **semantic:** share relationship counterpart counting ([#18837](https://github.com/morluto/rea/issues/18837)) ([743f0f1](https://github.com/morluto/rea/commit/743f0f1762992f91234257af6c8842feee222dcf))
 * **semantic:** share static route base matching ([#18826](https://github.com/morluto/rea/issues/18826)) ([7cb4eef](https://github.com/morluto/rea/commit/7cb4eefaaaaebb53e10a34532b0810f2674e52e1))
