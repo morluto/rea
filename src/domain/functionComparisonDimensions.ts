@@ -255,30 +255,31 @@ const compareStringsAndNames = (
       textDelta: null,
       limitations,
     });
-  if (stringFacts.changed)
-    return result("changed", [
-      ...stringFacts.limitations,
-      ...(leftNamesAndLiterals === null || rightNamesAndLiterals === null
-        ? [
-            "Reference source locations could not be normalized to function offsets.",
-          ]
-        : []),
-      ...(complete
-        ? []
-        : [
-            "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
-          ]),
-    ]);
-  if (leftNamesAndLiterals === null || rightNamesAndLiterals === null)
-    return unresolvedDimension({
+  const missingLocations =
+    "Reference source locations could not be normalized to function offsets.";
+  const coverageLimitations = complete
+    ? []
+    : [
+        "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
+      ];
+  const unresolved = (limitations: readonly string[]) =>
+    unresolvedDimension({
       dimension: "strings_names",
       links: context.links,
       leftCount: null,
       rightCount: null,
-      limitations: [
-        "Reference source locations could not be normalized to function offsets.",
-      ],
+      limitations,
     });
+  if (stringFacts.changed)
+    return result("changed", [
+      ...stringFacts.limitations,
+      ...(leftNamesAndLiterals === null || rightNamesAndLiterals === null
+        ? [missingLocations]
+        : []),
+      ...coverageLimitations,
+    ]);
+  if (leftNamesAndLiterals === null || rightNamesAndLiterals === null)
+    return unresolved([missingLocations]);
   if (!sameComparisonValues(leftNamesAndLiterals, rightNamesAndLiterals))
     return result("changed", stringFacts.limitations);
   // A retained literal differs only when the opposite dossier establishes its absence.
@@ -292,22 +293,10 @@ const compareStringsAndNames = (
     )
       return result("changed", stringFacts.limitations, leftAll, rightAll);
   }
-  const limitations = [
-    ...stringFacts.limitations,
-    ...(complete
-      ? []
-      : [
-          "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
-        ]),
-  ];
-  if (limitations.length === 0) return result("unchanged");
-  return unresolvedDimension({
-    dimension: "strings_names",
-    links: context.links,
-    leftCount: null,
-    rightCount: null,
-    limitations,
-  });
+  const limitations = [...stringFacts.limitations, ...coverageLimitations];
+  return limitations.length === 0
+    ? result("unchanged")
+    : unresolved(limitations);
 };
 
 type ReferencedStringFact = ReturnType<
