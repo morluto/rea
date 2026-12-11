@@ -96,10 +96,19 @@ export const createObjcProtocolReader = (input: {
             );
             continue;
           }
-          if (resolved.kind === "unsupported" || resolved.kind === "unknown") {
+          if (resolved.kind === "unsupported") {
             entryReasons.push(
               `entry at 0x${slot.toString(16)}: ${resolved.reason}`,
             );
+            continue;
+          }
+          if (resolved.kind === "unknown") {
+            entryReasons.push(
+              `entry at 0x${slot.toString(16)}: ${resolved.reason}`,
+            );
+            if (resolved.raw === 0n) continue;
+            names.push(name(resolved.raw));
+            yield resolved.raw;
             continue;
           }
           const protocol = resolved.target;
