@@ -162,7 +162,7 @@ const summarizeDossier = (dossier: FunctionDossier) => {
       swift_string_literal_omissions:
         dossier.swift_string_literal_omissions?.length ?? null,
       prototype_conflicts: dossier.native_api?.available
-        ? dossier.native_api.prototype_conflicts.length
+        ? (dossier.native_api.prototype_conflicts?.length ?? null)
         : null,
       // Value-flow rows are unknown, not zero, when value flow was not recorded
       // or the provider declared it unavailable; parentFields names which.
