@@ -1,9 +1,5 @@
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
-} from "./byteBoundedViewRows.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -26,6 +22,7 @@ import {
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { pickFields, matchingViewFields } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { ok } from "../result.js";
 
 const page = analysisViewPageFields("endpoint-comparison");
 export const endpointComparisonViewRequestSchema = z.discriminatedUnion(
@@ -82,7 +79,7 @@ const readReport = createAnalysisViewResultReader(
 const selectComparisonRows = (
   report: StaticObservedEndpointComparison,
   view: z.output<typeof endpointComparisonViewRequestSchema>,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
 ) => {
   const { static_endpoints, observed_groups, matches } = report;
   const filter = matchingViewFields<{
@@ -98,7 +95,13 @@ const selectComparisonRows = (
     rows: readonly Row[],
     project: (row: Row) => Item,
   ) =>
-    selectByteBoundedViewRows(rows, view, { matches: filter, project }, owner);
+    selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      { matches: filter, project },
+      context,
+      `endpoint comparison ${view.collection}`,
+    );
   if (view.collection === "static-endpoints") {
     const fields = view.fields ?? [
       "method",
@@ -172,17 +175,9 @@ export const projectEndpointComparisonView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, context);
-  const pageContext = { ...shared, ...context };
-  const selected = selectComparisonRows(
-    parsed.value,
-    view,
-    byteBoundedItemsPageOwner(
-      parent.evidenceId,
-      `endpoint comparison ${view.collection}`,
-      { ...pageContext, kind: view.kind, view },
-    ),
-  );
-  return selected.ok
-    ? selectedReportView(pageContext, view, {}, selected.value)
-    : selected;
+  const pageContext = { ...shared, ...context, kind: view.kind, view };
+  return ok({
+    ...pageContext,
+    ...selectComparisonRows(parsed.value, view, pageContext),
+  });
 };

@@ -58,13 +58,13 @@ it("continues filtered endpointComparison rows within the retained view byte bud
     evidence_links: [],
     limitations: [],
   };
-  const read = (offset: number) => {
+  const read = (offset: number, source = report) => {
     const result = projectAnalysisView(
       {
         evidenceId: `ev_${digest}`,
         operation: "compare_static_and_observed_endpoints",
         predicateType: "https://morluto.com/rea/analysis/v1",
-        normalizedResult: report,
+        normalizedResult: source,
         limitations: [],
       },
       analysisViewRequestSchema.parse({
@@ -79,11 +79,12 @@ it("continues filtered endpointComparison rows within the retained view byte bud
       }),
     );
     if (!result.ok) throw result.error;
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
+    if (source === report)
+      expect(
+        Buffer.byteLength(JSON.stringify(result.value)),
+      ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
     return result.value as {
-      items: { endpoint_id: string }[];
+      items: { endpoint_id: string; path: string }[];
       coverage: { next_offset: number | null; total: number };
     };
   };
@@ -103,4 +104,26 @@ it("continues filtered endpointComparison rows within the retained view byte bud
     ),
   );
   expect(last.coverage).toMatchObject({ total: count, next_offset: null });
+
+  const oversized = "/" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const twoRows = {
+    ...report,
+    static_endpoints: [{ ...rows[1]!, path: oversized }, rows[2]!],
+    summary: {
+      ...report.summary,
+      static_network_endpoint_observations: 2,
+      not_observed_in_capture: 0,
+      unknown: 2,
+    },
+  };
+  const singleton = read(0, twoRows);
+  expect(singleton.items).toMatchObject([
+    { endpoint_id: id("static_endpoint", 1), path: oversized },
+  ]);
+  expect(singleton.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const continued = read(1, twoRows);
+  expect(continued.items).toMatchObject([
+    { endpoint_id: id("static_endpoint", 2) },
+  ]);
+  expect(continued.coverage).toMatchObject({ total: 2, next_offset: null });
 });
