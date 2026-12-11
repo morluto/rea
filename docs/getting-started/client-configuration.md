@@ -1001,9 +1001,12 @@ registration policy.
 
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
-owned with a stale state, so setup can migrate it to the selected installation.
-Foreign or unresolved launchers remain unchanged. Verify the launcher before
-renaming or removing that entry; doctor's remediation names the file and entry.
+owned with a stale state, so setup can migrate it to the selected installation;
+setup backs the settings file up before replacing the entry. Foreign or
+unresolved launchers remain unchanged. For a missing launcher, follow the
+recovery guidance under [Launchers and PATH](#launchers-and-path). For a
+foreign entry, verify the launcher, then rename or remove the entry and rerun
+setup; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
