@@ -639,6 +639,33 @@ describe("Delphi VMT scan", () => {
       },
     );
   });
+
+  it.each([
+    ["a class-table count that runs past the section", "count"],
+    ["a class-table pointer outside the section", "pointer"],
+  ] as const)("reports %s as a malformed field table", async (_, damage) => {
+    const image = delphiPeFixture({ classes });
+    const bytes = Buffer.from(image.bytes);
+    // The field table is count u16, class-table pointer, then entries.
+    const table = bytes.indexOf("\u0007Button1", 0, "latin1") - 6 - 4 - 2;
+    const classTabVa = bytes.readUInt32LE(table + 2);
+    if (damage === "pointer") bytes.writeUInt32LE(0x7fff0000, table + 2);
+    else
+      bytes.writeUInt16LE(
+        0xffff,
+        classTabVa - FIXTURE_IMAGE_BASE - image.codeRva + image.codeOffset,
+      );
+    const scan = await scanDelphiVmts(
+      segmentsOf({ ...image, bytes }),
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    expect(scan.classes.find((entry) => entry.name === "TForm1")).toMatchObject(
+      { published_fields: [], tables: { fields: "malformed" } },
+    );
+  });
 });
 
 const markers = (
