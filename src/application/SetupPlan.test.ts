@@ -121,7 +121,7 @@ it.each([
     launcher: { command: "other", args: ["serve"] },
     state: "stale",
     identity: "foreign",
-    status: "needs_configuration",
+    status: "foreign",
   },
 ] as const)(
   "keeps $identity launcher ownership separate from $state readiness",
@@ -166,8 +166,11 @@ it.each([
     });
     expect(discovery.defaultClientIds).toEqual([]);
     expect(discovery.clientStates).toEqual([
-      expect.objectContaining({ status, configured: false }),
+      expect.objectContaining({ detected: true, status, configured: false }),
     ]);
+    // Setup refuses a registration it does not own, so the picker must not
+    // start with it selected.
+    expect(discovery.pickerClientIds).toEqual([]);
   },
 );
 

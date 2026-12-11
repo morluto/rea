@@ -434,15 +434,8 @@ export const parseNdsLayout = (
     );
   };
   const limitations = [...header.limitations, ...tableLimitations];
-  // A failed header checksum, or a table left unread, is already a limitation.
-  let complete = limitations.length === 0;
-  const incomplete = (message: string) => {
-    limitations.push(message);
-    complete = false;
-  };
   const repeated = new Map<string, number>();
   const note = (kind: string, message: string) => {
-    complete = false;
     const count = (repeated.get(kind) ?? 0) + 1;
     repeated.set(kind, count);
     if (count <= NDS_LIMITATION_EXAMPLES) limitations.push(message);
@@ -455,7 +448,7 @@ export const parseNdsLayout = (
     ["arm7", metadata.arm7],
   ] as const) {
     if (binary.rom_offset + binary.size > fileSize) {
-      incomplete(
+      limitations.push(
         `DS ${role.toUpperCase()} binary at ${String(binary.rom_offset)} (${String(binary.size)} bytes) ends past the ${String(fileSize)}-byte file; it is not listed.`,
       );
       continue;
@@ -481,7 +474,7 @@ export const parseNdsLayout = (
   const fat: (FatRange | undefined)[] = [];
   if (tables.fat !== undefined) {
     if (tables.fat.length % FAT_ENTRY_BYTES !== 0)
-      incomplete(
+      limitations.push(
         `DS FAT is ${String(tables.fat.length)} bytes, not a multiple of ${String(FAT_ENTRY_BYTES)}; the trailing bytes were ignored.`,
       );
     for (
@@ -536,7 +529,7 @@ export const parseNdsLayout = (
   ] as const) {
     if (bytes === undefined) continue;
     if (bytes.length % OVERLAY_ENTRY_BYTES !== 0)
-      incomplete(
+      limitations.push(
         `DS ${cpu.toUpperCase()} overlay table is ${String(bytes.length)} bytes, not a multiple of ${String(OVERLAY_ENTRY_BYTES)}; the trailing bytes were ignored.`,
       );
     const seen = new Set<number>();
@@ -588,7 +581,7 @@ export const parseNdsLayout = (
   const fnt = tables.fnt;
   if (fnt !== undefined && fnt.length > 0) {
     if (fnt.length < FNT_MAIN_ENTRY_BYTES)
-      incomplete(
+      limitations.push(
         "DS FNT is shorter than its root directory entry; no names were read.",
       );
     else {
@@ -597,7 +590,7 @@ export const parseNdsLayout = (
       const presentDirectories = Math.floor(fnt.length / FNT_MAIN_ENTRY_BYTES);
       if (mainTableBytes > fnt.length) {
         const missingDirectories = declaredDirectories - presentDirectories;
-        incomplete(
+        limitations.push(
           `DS FNT main table is missing ${String(missingDirectories)} of its ${String(declaredDirectories)} declared directory rows.`,
         );
       }
@@ -749,7 +742,7 @@ export const parseNdsLayout = (
       }
       const unreachableDirectories = walkableDirectories - directoryCount;
       if (unreachableDirectories > 0)
-        incomplete(
+        limitations.push(
           `DS FNT has ${String(unreachableDirectories)} declared directory row(s) not reached from the root.`,
         );
     }
@@ -779,6 +772,6 @@ export const parseNdsLayout = (
     },
     regions,
     limitations,
-    complete,
+    complete: limitations.length === 0,
   };
 };

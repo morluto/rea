@@ -5,14 +5,10 @@ import {
   CHOSEN_ID_TASK_ROWS,
   COUNTED_TASK_ROWS,
 } from "../../../tests/fixtures/environmentStateMadeValues.js";
-import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
-import { isObject } from "../../domain/analysisView/environmentStateRules.js";
-import type { JsonValue } from "../../domain/jsonValue.js";
-
-const objectOf = (body: JsonValue | undefined) => {
-  if (!isObject(body)) throw new Error("Expected an object body");
-  return body;
-};
+import {
+  objectBody,
+  servedFrom,
+} from "../../../tests/fixtures/environmentStateServing.js";
 
 describe("served creates that count and make values", () => {
   it("numbers created tasks on from the recorded counter and makes each one's subscription", () => {
@@ -41,13 +37,13 @@ describe("served creates that count and make values", () => {
       own: ["entity_id"],
       counts: [{ member: "id", start: 21 }],
     });
-    const first = objectOf(
+    const first = objectBody(
       tasks.answer("post_projects_tasks_by_id", {
         id: "5",
         body: { title: "Restock the fog-horn spares" },
       }).body,
     );
-    const second = objectOf(
+    const second = objectBody(
       tasks.answer("post_projects_tasks_by_id", {
         id: "5",
         body: { title: "Paint the gallery rail" },
@@ -55,7 +51,7 @@ describe("served creates that count and make values", () => {
     );
     expect([first["index"], first["identifier"]]).toEqual([15, "#15"]);
     expect([second["index"], second["identifier"]]).toEqual([16, "#16"]);
-    const read = objectOf(
+    const read = objectBody(
       tasks.answer("get_tasks_by_id", { id: String(second["id"]) }).body,
     );
     expect(read["subscription"]).toMatchObject({
@@ -71,7 +67,7 @@ describe("served creates that count and make values", () => {
       id: "5",
       body: { id: 99, title: "Restock the fog-horn spares" },
     });
-    const read = objectOf(tasks.answer("get_tasks_by_id", { id: "99" }).body);
+    const read = objectBody(tasks.answer("get_tasks_by_id", { id: "99" }).body);
     expect(read["subscription"]).toMatchObject({ entity_id: 99 });
   });
 
@@ -83,7 +79,7 @@ describe("served creates that count and make values", () => {
       served: true,
       body: { envelope: "tasks" },
     });
-    const body = objectOf(
+    const body = objectBody(
       tasks.answer("post_projects_tasks_bulk_by_id", {
         id: "5",
         body: { tasks: [{ title: "Restock the fog-horn spares" }] },
@@ -92,7 +88,7 @@ describe("served creates that count and make values", () => {
     expect(body["tasks"]).toMatchObject([
       { title: "Restock the fog-horn spares", index: 15, identifier: "#15" },
     ]);
-    const other = objectOf(
+    const other = objectBody(
       tasks.answer("post_projects_tasks_bulk_by_id", {
         id: "7",
         body: { tasks: [{ title: "Paint the gallery rail" }] },

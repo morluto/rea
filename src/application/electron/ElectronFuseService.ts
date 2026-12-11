@@ -34,7 +34,6 @@ export class ElectronFuseService {
         provider: this.provider,
         invalidOutputMessage:
           "Electron fuse reader returned a malformed report or changed the selected artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.selected_path === parameters.path,
         buildEvidence: (report, identity, parameters) =>

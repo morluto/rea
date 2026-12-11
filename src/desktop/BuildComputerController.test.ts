@@ -184,6 +184,15 @@ describe("fetchHomeFolder", () => {
 });
 
 describe("controller arguments", () => {
+  const emptyControllerReply = () =>
+    Promise.resolve({
+      exit_code: 0,
+      stdout: "{}\n",
+      stderr: "",
+      truncated: false,
+      timed_out: false,
+    });
+
   it("splits a full start request so each argument fits Linux and the pieces join back", async () => {
     const launchArguments = Array.from({ length: 32 }, () => "a".repeat(4096));
     const payload = {
@@ -200,13 +209,7 @@ describe("controller arguments", () => {
       {
         exec: (next) => {
           argv = next;
-          return Promise.resolve({
-            exit_code: 0,
-            stdout: "{}\n",
-            stderr: "",
-            truncated: false,
-            timed_out: false,
-          });
+          return emptyControllerReply();
         },
         homeFiles: () => Promise.resolve(new Map()),
         redacted: (text) => text,
@@ -240,13 +243,7 @@ describe("controller arguments", () => {
         {
           exec: () => {
             called = true;
-            return Promise.resolve({
-              exit_code: 0,
-              stdout: "{}\n",
-              stderr: "",
-              truncated: false,
-              timed_out: false,
-            });
+            return emptyControllerReply();
           },
           homeFiles: () => Promise.resolve(new Map()),
           redacted: (text) => text,
@@ -275,13 +272,7 @@ describe("controller arguments", () => {
       {
         exec: (next) => {
           argv = next;
-          return Promise.resolve({
-            exit_code: 0,
-            stdout: "{}\n",
-            stderr: "",
-            truncated: false,
-            timed_out: false,
-          });
+          return emptyControllerReply();
         },
         homeFiles: () => Promise.resolve(new Map()),
         redacted: (value) => value,

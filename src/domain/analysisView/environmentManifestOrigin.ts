@@ -6,6 +6,18 @@ export interface OriginStats {
   jsonLike: number;
 }
 
+/** Tally an admitted request for primary-origin selection. */
+export const countOriginRecord = (
+  origins: Map<string, OriginStats>,
+  origin: string,
+  jsonLike: boolean,
+): void => {
+  const stats = origins.get(origin) ?? { records: 0, jsonLike: 0 };
+  stats.records += 1;
+  if (jsonLike) stats.jsonLike += 1;
+  origins.set(origin, stats);
+};
+
 /** The origin with the most JSON-like records, then most records, then lowest code points: the application a capture records. */
 export const primaryOrigin = (
   origins: ReadonlyMap<string, Readonly<OriginStats>>,

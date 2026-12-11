@@ -34,6 +34,16 @@ import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const SHA = "ab".repeat(32);
 
+const directoryTarget = (
+  selectedPath: string,
+  kind: "directory" | "app",
+): ReleaseExposureScan["target"] => ({
+  selected_path: selectedPath,
+  kind,
+  format: "directory",
+  sha256: null,
+});
+
 const scan = (
   overrides: Partial<ReleaseExposureScan> = {},
 ): ReleaseExposureScan => ({
@@ -160,12 +170,7 @@ describe("ReleaseExposureService", () => {
   it("keeps one owner failure on that check", async () => {
     const { service, desktop, goBinaries, rustBinaries } = owners(
       scan({
-        target: {
-          selected_path: "/work/tree",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/tree", "directory"),
         subject: { path: "/work/tree", sha256: SHA, format: "directory" },
         native_images: [{ path: "/work/tree/app", format: "elf" }],
       }),
@@ -525,12 +530,7 @@ describe("ReleaseExposureService unfinished owner cleanup", () => {
   it("returns a desktop failure with the partial audit", async () => {
     const { service, desktop, goBinaries } = owners(
       scan({
-        target: {
-          selected_path: "/work/app",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/app", "directory"),
         subject: { path: "/work/app", sha256: SHA, format: "directory" },
         native_images: [{ path: "/work/app/app", format: "elf" }],
       }),
@@ -692,12 +692,7 @@ describe("ReleaseExposureService fuse image identity", () => {
   it("accepts an app bundle's fuse read when its file is an inventoried image", async () => {
     const framework = "/work/App.app/framework";
     const bundle = scan({
-      target: {
-        selected_path: "/work/App.app",
-        kind: "app",
-        format: "directory",
-        sha256: null,
-      },
+      target: directoryTarget("/work/App.app", "app"),
       fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
     });
     const status = async (sha256: string) => {
@@ -768,12 +763,7 @@ describe("ReleaseExposureService fuse implications", () => {
   it("reads fuse implications from the owner report", async () => {
     const { service, electronFuses } = owners(
       scan({
-        target: {
-          selected_path: "/work/App.app",
-          kind: "app",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/App.app", "app"),
         fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
       }),
     );
@@ -845,12 +835,7 @@ describe("ReleaseExposureService fuse sampling", () => {
     const { service, desktop, electronFuses, goBinaries, rustBinaries } =
       owners(
         scan({
-          target: {
-            selected_path: "/work/app",
-            kind: "directory",
-            format: "directory",
-            sha256: null,
-          },
+          target: directoryTarget("/work/app", "directory"),
           subject: { path: "/work/app", sha256: SHA, format: "directory" },
           native_images: images,
           fuse_candidates: images.map((image) => ({
@@ -893,12 +878,7 @@ describe("ReleaseExposureService fuse sampling", () => {
   it("keeps fuse checks unknown when a truncated desktop scan finds no Electron candidate", async () => {
     const { service, desktop } = owners(
       scan({
-        target: {
-          selected_path: "/work/app",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/app", "directory"),
         subject: { path: "/work/app", sha256: SHA, format: "directory" },
       }),
     );
@@ -933,12 +913,7 @@ describe("ReleaseExposureService fuse sampling", () => {
 const directoryScan = (paths: readonly string[]) => {
   const images = paths.map((path) => ({ path, format: "elf" as const }));
   return scan({
-    target: {
-      selected_path: "/work/app",
-      kind: "directory",
-      format: "directory",
-      sha256: null,
-    },
+    target: directoryTarget("/work/app", "directory"),
     subject: { path: "/work/app", sha256: SHA, format: "directory" },
     native_images: images,
     fuse_candidates: images.map((image) => ({
@@ -1695,12 +1670,7 @@ describe("ReleaseExposureService nested app layouts", () => {
 });
 
 const appScan = scan({
-  target: {
-    selected_path: "/work/App.app",
-    kind: "app",
-    format: "directory",
-    sha256: null,
-  },
+  target: directoryTarget("/work/App.app", "app"),
   fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
 });
 

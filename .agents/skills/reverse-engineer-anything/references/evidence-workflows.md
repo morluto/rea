@@ -96,6 +96,15 @@ or absence:
   `{kind: "retained-evidence", evidence_id}` (an `inspect_artifact` result,
   its nested inventory or its summary) or
   `{kind: "evidence-file", path, evidence_id?}` instead of resending Evidence.
+- `cluster_artifacts` accepts labelled inline inventory/inspection Evidence
+  or `{label, evidence: {kind: "retained-evidence", evidence_id}}`. Summaries
+  resolve to their complete retained parent. Exact root bytes establish
+  families; byte-identified children establish shared content. Directory nodes
+  do not establish byte identity, but eligible children can. Incomplete,
+  contradicted or incompatible-scope inventories remain unplaced with reasons.
+  Singletons remain unresolved unless all inventories can establish absence.
+  Compact summaries retain the complete clustering and source closure; use
+  `detail: "complete"` or an `evidence-json` view for rows.
 - `compare_functions` compares explicit function Evidence, not fuzzy
   whole-binary matches. It rejects an `analyze_function` summary reply; pass
   the summary's `parent_evidence_id` as a `retained-evidence` reference or

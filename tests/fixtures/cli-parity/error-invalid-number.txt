@@ -4,7 +4,7 @@ exit: 1
 code: VALIDATION_ERROR
 message: "REA could not read the command arguments. Check the named argument and its expected type, then try again."
 fieldErrors[1]{code,missing,path,expected,received,message}:
-  invalid_union,false,blockSize,"","",Invalid input
+  invalid_union,false,blockSize,"","",Expected a decimal integer
 <end>
 --- stderr
 <end>

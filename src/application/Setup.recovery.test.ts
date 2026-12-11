@@ -366,6 +366,31 @@ describe("setup failure cleanup projection", () => {
   );
 });
 
+describe("setup next step", () => {
+  it.each([
+    { closeFails: false, status: "ready", nextStep: true },
+    { closeFails: true, status: "needs_human", nextStep: false },
+  ])(
+    "follows the final status when host cleanup fails: $closeFails",
+    async ({ closeFails, status, nextStep }) => {
+      class Host extends FakeSetupHost {
+        close = async () =>
+          closeFails
+            ? setupCleanupError(undefined, {
+                reason: "Controlled host close failure",
+                resources: ["/fixture/home/retained/handle.bin"],
+              })
+            : undefined;
+      }
+      const host = new Host();
+      host.hopper = "/Applications/Hopper";
+      const result = await runSetup(options(true), host);
+      expect(result.status).toBe(status);
+      expect(result.nextStep !== undefined).toBe(nextStep);
+    },
+  );
+});
+
 describe("setup opaque failure cleanup", () => {
   it("retains the typed host cleanup report alongside an opaque primary", async () => {
     const primary = new Error("Controlled setup workflow failure");
@@ -1114,10 +1139,14 @@ describe("setup cancellation during final cleanup", () => {
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     if (!(failure instanceof AnalysisCancelledError))
       throw new Error("Expected setup to report its cancellation");
+    // A cancelled setup reports its result without a next step.
+    const { nextStep, ...settled } = control;
+    expect(nextStep?.action).toBe("restart_clients");
     expect(failure).toMatchObject({
       cause: reason,
-      diagnostics: { setup_result: control },
+      diagnostics: { setup_result: settled },
     });
+    expect(failure.diagnostics?.setup_result).not.toHaveProperty("nextStep");
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "cancelled",
       details: {

@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
-import { withGzipExtraField } from "../../src/artifacts/tar/tar.fixture.js";
+import { withGzipExtraField } from "../fixtures/tar.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";

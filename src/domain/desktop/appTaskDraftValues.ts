@@ -167,12 +167,9 @@ const localOf = (name: string) => name.split(":").at(-1) ?? name;
 
 /** An element's text when it holds only one text node, as `<act:name>Groceries</act:name>`. */
 const leafText = (node: JsonValue): string | undefined => {
-  const [only] = isXmlElement(node) ? node.children : [];
-  return isXmlElement(node) &&
-    node.children.length === 1 &&
-    typeof only === "string"
-    ? only
-    : undefined;
+  if (!isXmlElement(node) || node.children.length !== 1) return undefined;
+  const [only] = node.children;
+  return typeof only === "string" ? only : undefined;
 };
 
 /** An element as a reference shows it: its start tag, and its name where a child holds one, as `<gnc:account version="2.0.0"><act:name>Groceries</act:name>…`. */
@@ -486,6 +483,11 @@ const rank = (entry: DraftValue) =>
       ? 2
       : 3;
 
+type DraftChange = Pick<
+  DesktopStateDifference,
+  DraftValue["kind"] | `${DraftValue["kind"]}_count`
+>;
+
 /**
  * The values a file's net change added, changed and removed, at the pointers
  * the keyed diff names them by: a check's pointer and expected value ready to
@@ -495,15 +497,7 @@ const rank = (entry: DraftValue) =>
  * included.
  */
 export const draftValues = (
-  change: Pick<
-    DesktopStateDifference,
-    | "added"
-    | "changed"
-    | "removed"
-    | "added_count"
-    | "changed_count"
-    | "removed_count"
-  >,
+  change: DraftChange,
   context: ValueContext,
 ): { readonly values: DraftValue[]; readonly cut: boolean } => {
   const indexes = new Map<
@@ -558,17 +552,7 @@ export const draftValues = (
  * as only what its one end holds: added or removed. Against nothing, a
  * container's own entry changing says no more than that.
  */
-export const oneEnd = <
-  Change extends Pick<
-    DesktopStateDifference,
-    | "added"
-    | "changed"
-    | "removed"
-    | "added_count"
-    | "changed_count"
-    | "removed_count"
-  >,
->(
+export const oneEnd = <Change extends DraftChange>(
   change: Change,
   created: boolean,
 ): Change => ({

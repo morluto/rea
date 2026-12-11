@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/artifactInventoryMcp.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import {
   artifactExtractionResultSchema,
   artifactInventoryResultSchema,
@@ -86,10 +86,7 @@ it.each(["compact"] as const)(
         ],
       });
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(result.containment_verified).toBe(true);
       expect(result.coverage.status).toBe("unknown");
@@ -141,19 +138,16 @@ it("preserves valid regions while excluding a UF2 payload overlapping MD5 metada
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     const inspected = await call("inspect_artifact", {});
-    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.structuredContent).normalized_result,
+    const inspection = evidenceResult(
+      inspected,
+      artifactInspectionResultSchema,
     );
     expect(inspection.coverage.status).toBe("partial");
     expect(inspection.limitations).toContainEqual(
       expect.stringMatching(/invalid.*block 1.*MD5/iu),
     );
     const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(result.coverage.status).toBe("unknown");
     expect(
@@ -218,10 +212,7 @@ it("delivers a DfuSe CRC contradiction under both integrity policies through MCP
   const recorded = await call("inspect_artifact", {
     integrity_policy: "record-and-continue",
   });
-  expect(recorded.isError, JSON.stringify(recorded)).not.toBe(true);
-  const inspection = artifactInspectionResultSchema.parse(
-    parseEvidence(recorded.structuredContent).normalized_result,
-  );
+  const inspection = evidenceResult(recorded, artifactInspectionResultSchema);
   expect(inspection.contradictions).toEqual([
     expect.objectContaining({
       algorithm: "dfu-crc32",

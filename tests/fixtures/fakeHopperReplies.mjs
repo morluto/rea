@@ -16,6 +16,15 @@ const FIXTURE_PROCEDURE = Object.freeze({
   }),
 });
 
+const fixtureRows = () => [{ address: "0x1000", value: "fixture" }];
+const searchFixtureRows = (params) =>
+  typeof params.pattern === "string" &&
+  (params.case_sensitive === true
+    ? "fixture".includes(params.pattern)
+    : "fixture".includes(params.pattern.toLowerCase()))
+    ? fixtureRows()
+    : [];
+
 /**
  * Reply factories keyed by bridge method. The keys are the single list of
  * methods the fake answers, so the contract test covers every reply. A
@@ -42,8 +51,8 @@ export const FAKE_HOPPER_REPLIES = Object.freeze({
     },
   ],
   list_documents: () => ["fixture"],
-  list_procedures: () => [{ address: "0x1000", value: "fixture" }],
-  list_strings: () => [{ address: "0x1000", value: "fixture" }],
+  list_procedures: () => fixtureRows(),
+  list_strings: () => fixtureRows(),
   procedure_pseudo_code: () => "return 0;",
   rea_caller_scan_target: () => ({
     target: FIXTURE_PROCEDURE,
@@ -90,20 +99,8 @@ export const FAKE_HOPPER_REPLIES = Object.freeze({
     native_value_flow: null,
     limitations: [],
   }),
-  search_strings: (params = {}) =>
-    typeof params.pattern === "string" &&
-    (params.case_sensitive === true
-      ? "fixture".includes(params.pattern)
-      : "fixture".includes(params.pattern.toLowerCase()))
-      ? [{ address: "0x1000", value: "fixture" }]
-      : [],
-  search_procedures: (params = {}) =>
-    typeof params.pattern === "string" &&
-    (params.case_sensitive === true
-      ? "fixture".includes(params.pattern)
-      : "fixture".includes(params.pattern.toLowerCase()))
-      ? [{ address: "0x1000", value: "fixture" }]
-      : [],
+  search_strings: (params = {}) => searchFixtureRows(params),
+  search_procedures: (params = {}) => searchFixtureRows(params),
   xrefs: () => ["0x1000"],
   resolve_containing_procedure: (params = {}) => ({
     query_address:
