@@ -13,6 +13,7 @@ import {
   gpuTargetSchema,
   type GpuTarget,
   type GpuCodeObjects,
+  type GpuObject,
 } from "../gpu/gpuCodeObjects.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
@@ -37,12 +38,11 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
-import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { evidenceFileTarget } from "../evidence.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 export const gpuCodeObjectsViewRequestSchema = z.discriminatedUnion(
@@ -112,15 +112,28 @@ export const gpuCodeObjectsPtxPageSchema = z.strictObject({
   offset: z.number().int().nonnegative(),
   offset_unit: z.literal("utf16-code-unit"),
 });
-const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
+type CheckedGpu = {
+  report: GpuCodeObjects;
+  byId: Map<string, GpuObject>;
+  summary: z.infer<typeof gpuCodeObjectsSummarySchema>;
+  targets: GpuTarget[];
+};
+const buildGpuFacts = (report: GpuCodeObjects): CheckedGpu => {
+  const { objects, kernels, ptx_artifacts, ...context } = report;
+  const targetNames = new Set<string>();
+  const byId = new Map<string, GpuObject>();
   const groups = new Map<
     string | null,
-    { row: GpuTarget; encoded: bigint; decoded: bigint | null }
+    Omit<GpuTarget, "encoded_bytes" | "decoded_bytes"> & {
+      encoded_bytes: bigint;
+      decoded_bytes: bigint | null;
+    }
   >();
   const kernelCounts = new Map<string, number>();
-  for (const kernel of report.kernels)
-    incrementCount(kernelCounts, kernel.object_id);
-  for (const object of report.objects) {
+  for (const kernel of kernels) incrementCount(kernelCounts, kernel.object_id);
+  for (const object of objects) {
+    byId.set(object.id, object);
+    if (object.target !== null) targetNames.add(object.target);
     if (
       object.kind === "cuda-fatbin" ||
       object.kind === "hip-bundle" ||
@@ -131,64 +144,47 @@ const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
     let group = groups.get(object.target);
     if (group === undefined) {
       group = {
-        encoded: 0n,
-        decoded: 0n,
-        row: {
-          id: `target:${JSON.stringify(object.target)}`,
-          target: object.target,
-          confidence: "derived",
-          object_count: 0,
-          kernel_count: 0,
-          encoded_bytes: "0",
-          decoded_bytes: "0",
-          kernel_coverage:
-            report.analysis === "inventory" ? "not-requested" : "complete",
-          by_kind: { ptx: 0, cubin: 0, amdgpu: 0, unknown: 0 },
-        },
+        id: `target:${JSON.stringify(object.target)}`,
+        target: object.target,
+        confidence: "derived",
+        object_count: 0,
+        kernel_count: 0,
+        encoded_bytes: 0n,
+        decoded_bytes: 0n,
+        kernel_coverage:
+          report.analysis === "inventory" ? "not-requested" : "complete",
+        by_kind: { ptx: 0, cubin: 0, amdgpu: 0, unknown: 0 },
       };
       groups.set(object.target, group);
     }
-    group.row.object_count++;
-    group.row.by_kind[object.kind]++;
-    group.row.kernel_count += kernelCounts.get(object.id) ?? 0;
-    group.encoded += BigInt(object.encoded_size);
-    group.decoded =
-      group.decoded === null || object.decoded_size === null
+    group.object_count++;
+    group.by_kind[object.kind]++;
+    group.kernel_count += kernelCounts.get(object.id) ?? 0;
+    group.encoded_bytes += BigInt(object.encoded_size);
+    group.decoded_bytes =
+      group.decoded_bytes === null || object.decoded_size === null
         ? null
-        : group.decoded + BigInt(object.decoded_size);
+        : group.decoded_bytes + BigInt(object.decoded_size);
     if (report.analysis === "kernels" && object.inspection !== "complete")
-      group.row.kernel_coverage = "partial";
+      group.kernel_coverage = "partial";
   }
-  return [...groups.values()].map(({ row, encoded, decoded }) => ({
-    ...row,
-    encoded_bytes: encoded.toString(),
-    decoded_bytes: decoded?.toString() ?? null,
-  }));
-};
-type CheckedGpu = {
-  report: z.infer<typeof gpuCodeObjectsSchema>;
-  byId: Map<string, z.infer<typeof gpuObjectSchema>>;
-  summary: z.infer<typeof gpuCodeObjectsSummarySchema>;
-  targets: GpuTarget[];
-};
-const buildGpuFacts = (report: CheckedGpu["report"]): CheckedGpu => {
-  const { objects, kernels, ptx_artifacts, ...context } = report;
-  const targets = new Set(
-    objects.flatMap((row) => (row.target === null ? [] : [row.target])),
-  );
   return {
     report,
-    targets: summarizeGpuTargets(report),
-    byId: new Map(objects.map((row) => [row.id, row])),
+    byId,
+    targets: [...groups.values()].map((row) => ({
+      ...row,
+      encoded_bytes: row.encoded_bytes.toString(),
+      decoded_bytes: row.decoded_bytes?.toString() ?? null,
+    })),
     summary: {
       ...context,
       counts: {
         objects: objects.length,
         kernels: kernels.length,
         ptx_artifacts: ptx_artifacts.length,
-        targets: targets.size,
+        targets: targetNames.size,
       },
-      target_preview: [...targets]
+      target_preview: [...targetNames]
         .slice(0, 8)
         .map((target) => target.slice(0, 256)),
     },
@@ -339,10 +335,8 @@ export const projectGpuCodeObjectsView = (
     view,
     ...shared,
     source_coverage: report.coverage,
-    items: [],
-    ptx: null,
-    coverage: PLACEHOLDER_COVERAGE,
   };
+  const ptx = null;
   const project = (row: (typeof rows)[number]) =>
     pickSourceOrderedFields(row, fields);
   const page = selectByteBoundedViewRows(
@@ -352,17 +346,17 @@ export const projectGpuCodeObjectsView = (
       matches,
       project,
     },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: envelope as unknown as JsonValue,
-      facet: `GPU ${view.collection}`,
-    },
+    itemsPageOwner(parent.evidenceId, `GPU ${view.collection}`, {
+      ...envelope,
+      ptx,
+    }),
   );
   if (!page.ok) return page;
   const { rows: items, total } = page.value;
   return ok({
     ...envelope,
     items: gpuCodeObjectsItemsSchema.parse(items),
+    ptx,
     coverage: pageViewCoverage(view.offset, items.length, total),
   });
 };

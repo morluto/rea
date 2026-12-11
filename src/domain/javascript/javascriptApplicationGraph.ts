@@ -1,16 +1,13 @@
 import { z } from "zod";
 import {
+  addSortedUniqueIssue as sortedUniqueIssue,
   arrayContainerSchema,
   parseElementSteps,
 } from "../zodCollectionSteps.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import {
-  firstNonIncreasingIndex,
-  uniqueSorted,
-  uniqueSortedBy,
-} from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   freezeJsonSnapshot,
@@ -86,21 +83,6 @@ const edgeId = (edge: EdgeSemantic): string =>
 /** The issue sink shared by schema refinement and stepwise checking. */
 type GraphIssueContext = Pick<z.RefinementCtx, "addIssue">;
 
-const sortedUniqueIssue = (
-  values: readonly string[],
-  path: PropertyKey[],
-  label: string,
-  context: GraphIssueContext,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${label} must be sorted and unique by Unicode code point`,
-      path: [...path, index],
-    });
-};
-
 const checkEvidenceNormalization = (
   evidence: ApplicationGraphEvidence,
   path: PropertyKey[],
@@ -149,29 +131,22 @@ const sourceMapObservationMatchesIdentity = (
   >,
   observation: ApplicationNode["observations"][number],
 ): boolean => {
-  const { evidence, source_map_reference: reference } = observation;
+  const { evidence, properties, source_map_reference: reference } = observation;
+  const sourceDigest = identity.source_sha256;
+  const hasKnownSourceDigest = sourceDigest !== null;
+  const contentAvailable = properties.content_available;
   const sourceDigests = [
-    observation.properties.content_sha256,
+    properties.content_sha256,
     // Older graph producers used `source_sha256` for the same source-map fact.
-    observation.properties.source_sha256,
+    properties.source_sha256,
   ];
-  const hasKnownSourceDigest = identity.source_sha256 !== null;
-  const sourceDigestMatches =
-    sourceDigests.every(
-      (digest) =>
-        digest === undefined ||
-        digest === null ||
-        digest === identity.source_sha256,
-    ) &&
-    (!hasKnownSourceDigest || sourceDigests.includes(identity.source_sha256));
-  const contentAvailabilityMatches =
-    (observation.properties.content_available !== true ||
-      hasKnownSourceDigest) &&
-    (observation.properties.content_available !== false ||
-      !hasKnownSourceDigest);
   return (
-    sourceDigestMatches &&
-    contentAvailabilityMatches &&
+    sourceDigests.every(
+      (digest) => (digest ?? sourceDigest) === sourceDigest,
+    ) &&
+    (!hasKnownSourceDigest || sourceDigests.includes(sourceDigest)) &&
+    (typeof contentAvailable !== "boolean" ||
+      contentAvailable === hasKnownSourceDigest) &&
     reference !== null &&
     evidence.state === "observed" &&
     evidence.artifact.available &&

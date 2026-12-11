@@ -857,6 +857,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String disabledAnalyzers = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA disabled analyzers", null);
         if (disabledAnalyzers != null) result.add("disabled_analyzers", JsonParser.parseString(disabledAnalyzers));
+        // Written by ReaGhidraAnalyzerOptions before auto-analysis; REA checks it
+        // against the committed profile.
+        String analyzerOptions = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString("REA analyzer options", null);
+        if (analyzerOptions != null) result.add("analyzer_options", JsonParser.parseString(analyzerOptions));
         // Written by ReaGhidraMipsSoftFloat after analysis; REA requires it
         // exactly when the committed profile declares soft-float storage.
         String softFloat = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)

@@ -32,24 +32,23 @@ type Element = Record<string, JsonValue> & {
 const MAX_NESTED_CHECKS = 6;
 const MAX_PER_RECORD = 3;
 
-/** Whether an element is a record of attributes alone, as KMyMoney's `<SPLIT value="-1749/20" account="A000001" …/>`: no element or text of its own. */
-const attributesOnly = (item: JsonValue): item is Element =>
-  isXmlElement(item) &&
-  Object.keys(item.attributes).length > 0 &&
-  item.children.every(
-    (child) => typeof child === "string" && child.trim() === "",
-  );
-
 /** The records of attributes alone among an element's children, when they are all one tag; empty otherwise. */
 const recordsIn = (element: JsonValue | undefined): Element[] => {
-  const items = isXmlElement(element)
-    ? element.children.filter(isXmlElement)
-    : [];
-  const records = items.filter(attributesOnly);
-  return records.length === items.length &&
-    records.every((record) => record.name === records[0]?.name)
-    ? records
-    : [];
+  if (!isXmlElement(element)) return [];
+  const records: Element[] = [];
+  for (const child of element.children) {
+    if (!isXmlElement(child)) continue;
+    if (
+      (records[0] !== undefined && child.name !== records[0].name) ||
+      Object.keys(child.attributes).length === 0 ||
+      child.children.some(
+        (value) => typeof value !== "string" || value.trim() !== "",
+      )
+    )
+      return [];
+    records.push(child);
+  }
+  return records;
 };
 
 /** A list of records of attributes alone in an element: the steps from it to the element holding them, none for its own or a child's tag for a child's, as a transaction's `<SPLITS>`, and the records. */
@@ -72,10 +71,9 @@ export const recordListsOf = (element: JsonValue): RecordList[] => {
   const tags = new Map<string, number>();
   for (const { name } of children) tags.set(name, (tags.get(name) ?? 0) + 1);
   return children.flatMap((child) => {
+    if (tags.get(child.name) !== 1 || /[=[\]]/u.test(child.name)) return [];
     const records = recordsIn(child);
-    return records.length > 0 &&
-      tags.get(child.name) === 1 &&
-      !/[=[\]]/u.test(child.name)
+    return records.length > 0
       ? [
           {
             steps: ["children", escapeJsonPointerToken(`[name=${child.name}]`)],
@@ -223,28 +221,26 @@ export const nestedRecordChecks = (
           const key = recordKey(record, records, cousins, context.chars);
           if (key === undefined) return [];
           const at = [pointer, ...steps, "children", key.segment].join("/");
-          return (
-            checkedKeys(record, [...records, ...cousins], key.key)
-              .filter((name) => {
-                const value = record.attributes[name];
-                return (
-                  typeof value === "string" &&
-                  checkFits(
-                    context,
-                    `${at}/attributes/${escapeJsonPointerToken(name)}`,
-                    value,
-                  )
-                );
-              })
-              // generation-cap: suggested checks per nested record
-              .slice(0, MAX_PER_RECORD)
-              .flatMap((name) => {
-                const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;
-                const value = record.attributes[name];
-                return context.named(field) && typeof value === "string"
-                  ? [valueEqualsCheck(context.file, field, value)]
-                  : [];
-              })
+          const selected: { field: string; value: string }[] = [];
+          for (const name of checkedKeys(
+            record,
+            [...records, ...cousins],
+            key.key,
+          )) {
+            const value = record.attributes[name];
+            if (typeof value !== "string") continue;
+            const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;
+            // generation-cap: suggested checks per nested record
+            if (
+              checkFits(context, field, value) &&
+              selected.length < MAX_PER_RECORD
+            )
+              selected.push({ field, value });
+          }
+          return selected.flatMap(({ field, value }) =>
+            context.named(field)
+              ? [valueEqualsCheck(context.file, field, value)]
+              : [],
           );
         });
       })

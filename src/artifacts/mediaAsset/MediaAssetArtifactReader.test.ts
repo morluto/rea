@@ -21,6 +21,8 @@ import {
   opusTagsPacket,
   oggOpusManyTagsPagesFixture,
   oggOpusSpannedTagsFixture,
+  riffChunk as chunk,
+  riffWave as riff,
   riffXma2Fixture,
   vulkanPipelineCacheFixture,
 } from "./mediaAsset.fixture.js";
@@ -475,11 +477,7 @@ describe("RIFF XMA2 headers", () => {
 
   it("does not invent WAVE members past the declared RIFF end", async () => {
     const base = riffXma2Fixture(64);
-    const trailing = Buffer.concat([
-      Buffer.from("LIST", "latin1"),
-      Buffer.from([4, 0, 0, 0]),
-      Buffer.from("adtl", "latin1"),
-    ]);
+    const trailing = chunk("LIST", Buffer.from("adtl", "latin1"));
     const bytes = Buffer.concat([base, trailing]);
     const result = await read("riff-xma2", bytes);
     expect(result.metadata).toMatchObject({
@@ -514,18 +512,44 @@ describe("RIFF XMA2 headers", () => {
 });
 
 describe("RIFF chunk framing", () => {
-  const riff = (chunks: readonly Buffer[]): Buffer => {
-    const body = Buffer.concat([Buffer.from("WAVE", "latin1"), ...chunks]);
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(body.length, 0);
-    return Buffer.concat([Buffer.from("RIFF", "latin1"), size, body]);
-  };
-  const chunk = (id: string, payload: Buffer): Buffer => {
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(payload.length, 0);
-    return Buffer.concat([Buffer.from(id, "latin1"), size, payload]);
-  };
   const fmt = (): Buffer => riffXma2Fixture().subarray(12, 12 + 8 + 52);
+
+  it.each([
+    {
+      bytesAfterXma2: 6,
+      extent: "consistent",
+      status: "complete",
+      limitations: [],
+    },
+    {
+      bytesAfterXma2: 0,
+      extent: "truncated",
+      status: "unknown",
+      limitations: [expect.stringContaining("40 extra bytes")],
+    },
+  ])(
+    "checks a 40-byte fmt extension with $bytesAfterXma2 bytes after the known fields",
+    async ({ bytesAfterXma2, extent, status, limitations }) => {
+      const payload = Buffer.concat([
+        fmt().subarray(8),
+        Buffer.alloc(bytesAfterXma2, 0x7b),
+      ]);
+      payload.writeUInt16LE(40, 16);
+      const audio = Buffer.from([1, 2, 3, 4]);
+      const result = await read(
+        "riff-xma2",
+        riff([chunk("fmt ", payload), chunk("data", audio)]),
+      );
+      expect(result.metadata).toMatchObject({
+        extent_check: extent,
+        fmt_extra_bytes: 40,
+        xma2: { num_streams: 1, samples_encoded: 32_768 },
+      });
+      expect(result.coverage).toEqual([{ status, limitations }]);
+      expect(result.contents.get("chunks/0.fmt")?.equals(payload)).toBe(true);
+      expect(result.contents.get("chunks/1.data")?.equals(audio)).toBe(true);
+    },
+  );
 
   it("keeps an odd final chunk whose pad byte is omitted at the form end", async () => {
     const bytes = riff([fmt(), chunk("data", Buffer.from([1, 2, 3]))]);

@@ -6,6 +6,7 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { RustBinaryPort } from "../../ports/rust/RustBinaryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import { rustBinarySchema } from "../../domain/rust/rustBinary.js";
 import { inspectRustBinaryRequestSchema } from "../../domain/rust/rustBinaryQuery.js";
@@ -57,11 +58,10 @@ export class RustBinaryService {
             section === null
               ? []
               : [
-                  {
-                    kind: "file-offset-range",
-                    start: section.file_offset,
-                    end: section.file_offset + section.section_bytes,
-                  },
+                  fileOffsetRangeLocation(
+                    section.file_offset,
+                    section.file_offset + section.section_bytes,
+                  ),
                 ],
             metadataReportSubjectFacts(value),
           );

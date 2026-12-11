@@ -201,10 +201,28 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   }
 
   finish(): Result<Uf2Image, RegionDecodeFailure> {
-    const merged = mergeRuns(this.#runs, this.#arena);
+    // Undeclared families sort first; other families never merge with them.
+    const merged = mergeArenaRuns(
+      this.#runs,
+      this.#arena,
+      (run) => run.familyId ?? -1,
+    );
     this.#arena = new Uint8Array(0);
-    if (!merged.ok) return merged;
-    const { regions, duplicateBytes } = merged.value;
+    if (!merged.ok) return err(conflict(merged.error));
+    const { ranges, duplicateBytes } = merged.value;
+    const regions = ranges.map((range) => {
+      const { familyId } = range.head;
+      return {
+        familyId,
+        familyName: familyId === null ? null : uf2FamilyName(familyId),
+        start: range.start,
+        end: range.end,
+        bytes: range.bytes,
+        blockCount: range.sourceCount,
+        firstFileBlock: range.firstSource,
+        lastFileBlock: range.lastSource,
+      };
+    });
     if (regions.length > UF2_MAX_REGIONS)
       return err({
         kind: "limit",
@@ -429,35 +447,6 @@ const blockSpan = (run: BlockRun): string =>
   run.firstSource === run.lastSource
     ? `block ${String(run.firstSource)}`
     : `blocks ${String(run.firstSource)}-${String(run.lastSource)}`;
-
-/** Merge each family's runs by address; overlaps must repeat the same bytes. */
-const mergeRuns = (
-  runs: readonly BlockRun[],
-  arena: Uint8Array,
-): Result<
-  { readonly regions: Uf2Region[]; readonly duplicateBytes: number },
-  RegionDecodeFailure
-> => {
-  // Undeclared families sort first; other families never merge with them.
-  const merged = mergeArenaRuns(runs, arena, (run) => run.familyId ?? -1);
-  if (!merged.ok) return err(conflict(merged.error));
-  return ok({
-    regions: merged.value.ranges.map((range) => {
-      const { familyId } = range.head;
-      return {
-        familyId,
-        familyName: familyId === null ? null : uf2FamilyName(familyId),
-        start: range.start,
-        end: range.end,
-        bytes: range.bytes,
-        blockCount: range.sourceCount,
-        firstFileBlock: range.firstSource,
-        lastFileBlock: range.lastSource,
-      };
-    }),
-    duplicateBytes: merged.value.duplicateBytes,
-  });
-};
 
 const conflict = ({
   address,
