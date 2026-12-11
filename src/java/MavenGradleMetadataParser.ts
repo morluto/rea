@@ -191,6 +191,20 @@ const gradleObjects = (
     );
   });
 
+/** An absent field is `null`; a present one must be a string, kept as spelled. */
+const gradleStringField = (
+  record: Record<string, unknown> | null,
+  field: string,
+  path: string,
+): string | null => {
+  const entry = record?.[field];
+  if (entry === undefined || typeof entry === "string")
+    return gradleText(entry);
+  throw malformedMetadata(
+    `Gradle module metadata ${path}.${field} is present but is not a string.`,
+  );
+};
+
 const gradleVersionOf = (
   value: unknown,
 ): NonNullable<MavenGradleDependency["gradle_version"]> => {
@@ -200,14 +214,8 @@ const gradleVersionOf = (
     throw malformedMetadata(
       "Gradle module metadata version is present but is neither a string nor a JSON object.",
     );
-  const versionText = (field: "requires" | "prefers" | "strictly") => {
-    const entry = value[field];
-    if (entry === undefined || typeof entry === "string")
-      return gradleText(entry);
-    throw malformedMetadata(
-      `Gradle module metadata version.${field} is present but is not a string.`,
-    );
-  };
+  const versionText = (field: "requires" | "prefers" | "strictly") =>
+    gradleStringField(value, field, "version");
   const rejects = gradleArray(value.rejects, "version.rejects").map(
     (entry, index) => {
       const text = gradleText(entry);
@@ -455,15 +463,23 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  // Gradle writes the artifact a dependency selects, such as a classifier or a
+  // non-jar type, here; its POM writes the same choice as <classifier> and <type>.
+  const selectorPath = "thirdPartyCompatibility.artifactSelector";
+  const selector = gradleObject(
+    gradleObject(value.thirdPartyCompatibility, "thirdPartyCompatibility")
+      ?.artifactSelector,
+    selectorPath,
+  );
   return {
     ...coordinates,
     version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
     gradle_version,
     scope: null,
-    type: null,
+    type: gradleStringField(selector, "type", selectorPath),
     optional: null,
     optional_spelling: null,
-    classifier: null,
+    classifier: gradleStringField(selector, "classifier", selectorPath),
     exclusions: excludes.map(gradleModule),
     origin,
     variant,
