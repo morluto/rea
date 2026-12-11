@@ -11,6 +11,8 @@ import {
   type RequestField,
   readerIntegrityFailure,
   completedStableArtifactObservation,
+  type CompletedStableArtifact,
+  projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
   AnalysisError,
@@ -31,6 +33,11 @@ import {
   providerOutcomeOf,
   type ProviderOutcome,
 } from "../process/ProviderOutcome.js";
+
+import {
+  offlineArtifactFailureDialect,
+  type OfflineArtifactDialectOptions,
+} from "./offlineArtifactFailure.js";
 
 /** The selected file one provider phase reads, and how it names it. */
 export interface ProviderFileDialect {
@@ -308,4 +315,24 @@ export const classifyProviderFailure = (
   if (observation !== undefined) failure.retainPartialObservation(observation);
   bindArtifactFileCleanup(cause, failure);
   return failure;
+};
+
+/** Preserve the offline provider's classified cause, completed identity and cleanup lease. */
+export const projectOfflineArtifactFailure = (
+  cause: unknown,
+  options: OfflineArtifactDialectOptions,
+  snapshot?: CompletedStableArtifact,
+): AnalysisError => {
+  const facts = artifactFilePrimaryFacts(cause);
+  return projectStableArtifactFailure(
+    cause,
+    classifyProviderFailure(
+      facts.cause,
+      offlineArtifactFailureDialect(facts, options),
+    ),
+    options.path,
+    options.providerId,
+    options.operation,
+    snapshot,
+  );
 };
