@@ -321,6 +321,7 @@ const PATH_SCOPES = {
     "tests/process-global/runnerCancellation.test.ts",
     "tests/process-global/windowsOwnedCommand.test.ts",
     "tests/process-global/portableCommand.test.ts",
+    "tests/boundary/cli/portableLauncherTrace.test.ts",
     "tests/process-global/portableInventory.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
     "tests/acceptance/windowsProcessModulePathsCli.test.ts",
