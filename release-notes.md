@@ -2103,6 +2103,7 @@
 * simplify NuGet and VSIX report bounds ([#18246](https://github.com/morluto/rea/issues/18246)) ([ffe6302](https://github.com/morluto/rea/commit/ffe6302e4d0f8adc75b821a3a4c8c98e1d59d9b3))
 * simplify one-sided referenced string checks ([#18992](https://github.com/morluto/rea/issues/18992)) ([76ce6f4](https://github.com/morluto/rea/commit/76ce6f4d80e0f12cf1505054be9f959a1a35b937))
 * simplify source-map own property checks ([#17742](https://github.com/morluto/rea/issues/17742)) ([ca99724](https://github.com/morluto/rea/commit/ca9972486d0c40ea13e908f947681b7f7375164b))
+* simplify the desktop draft zero-change check ([#19013](https://github.com/morluto/rea/issues/19013)) ([d28208b](https://github.com/morluto/rea/commit/d28208b67443fdd13751a0f39cd2d5f88742e30b))
 * simplify UEFI file section previews ([#17783](https://github.com/morluto/rea/issues/17783)) ([54b5733](https://github.com/morluto/rea/commit/54b573352e68603ba2ff9966eefd2e9e5a809dff))
 * **skill:** share manifest metadata errors ([#16811](https://github.com/morluto/rea/issues/16811)) ([5412f4b](https://github.com/morluto/rea/commit/5412f4baffb12c2e740c3c74f324fec350c0f18b))
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
