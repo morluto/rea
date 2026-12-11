@@ -2016,6 +2016,7 @@
 * share Hopper artifact scope cleanup ([#19117](https://github.com/morluto/rea/issues/19117)) ([a630688](https://github.com/morluto/rea/commit/a630688fb16b1e7934750e47880893c43a3b3301))
 * share Hopper image rejection construction ([#17972](https://github.com/morluto/rea/issues/17972)) ([02ab427](https://github.com/morluto/rea/commit/02ab42739a18cb7da146bee51b2e6b4ee5e127cc))
 * share Hopper temporary cleanup reporting ([#19135](https://github.com/morluto/rea/issues/19135)) ([6093d42](https://github.com/morluto/rea/commit/6093d42b36b856180f9c1bf262b90c0a25ff031e))
+* share Hopper verifier finalization ([#19143](https://github.com/morluto/rea/issues/19143)) ([0ac34a1](https://github.com/morluto/rea/commit/0ac34a1cbbc622d37d8b5739ea49c2dd184a1b97))
 * share IDA search candidate pattern ([#19123](https://github.com/morluto/rea/issues/19123)) ([d9b02e9](https://github.com/morluto/rea/commit/d9b02e9d5fc41b962cc81b0d627a21a91d609dfa))
 * share IL2CPP scan overlay setup ([#19112](https://github.com/morluto/rea/issues/19112)) ([0348d96](https://github.com/morluto/rea/commit/0348d9652b961f2eb9a7a5f48e8b3539edd5c7d2))
 * share Image4 constructed value note ([#18425](https://github.com/morluto/rea/issues/18425)) ([c63f699](https://github.com/morluto/rea/commit/c63f69998f8429c397e01d5ff165ac4ab4e09e2e))
