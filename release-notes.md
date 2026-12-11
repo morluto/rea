@@ -2137,6 +2137,7 @@
 * share TOML assignment spans ([#17968](https://github.com/morluto/rea/issues/17968)) ([30a9545](https://github.com/morluto/rea/commit/30a9545f7a8480f00ab9ff223ba58b03f54de210))
 * share TOML configuration edit finalization ([#18232](https://github.com/morluto/rea/issues/18232)) ([65f48c3](https://github.com/morluto/rea/commit/65f48c3ccc3d662d2dbee48d53421c4c550e98fd))
 * share TOML edit validation across clients ([#18139](https://github.com/morluto/rea/issues/18139)) ([59f4654](https://github.com/morluto/rea/commit/59f4654e303e9f1aaa8965c18d3988b9a0515db7))
+* share UEFI execution provenance construction ([#19124](https://github.com/morluto/rea/issues/19124)) ([da79b23](https://github.com/morluto/rea/commit/da79b2300328e7d39584d157c41e2ac2c30cd889))
 * share UEFI offset formatting ([#18168](https://github.com/morluto/rea/issues/18168)) ([40b995b](https://github.com/morluto/rea/commit/40b995bc7fb1fef110865a7eb4cd258c5105e4ba))
 * share unflagged view page envelopes ([#18389](https://github.com/morluto/rea/issues/18389)) ([b3e1d27](https://github.com/morluto/rea/commit/b3e1d2727163fbfc8f412c1cf3bbb6d5879e85ea))
 * share universal Mach-O admission ([#18486](https://github.com/morluto/rea/issues/18486)) ([ea82eb9](https://github.com/morluto/rea/commit/ea82eb94db2634455645e1a28ae8aaa839d0c7fc))
