@@ -22,10 +22,10 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
-  clientConfigurationEnvironmentKey,
   effectiveClientServer,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
+import { clientConfigurationEnvironmentKey } from "./ClientConfigurationDialect.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";

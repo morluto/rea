@@ -30,8 +30,8 @@ import {
   withClientServers,
   type ClientConfigurationDocument,
   type ClientInlineConfiguration,
-  type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
+import type { ClientRegistrationDialect } from "./ClientConfigurationDialect.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import { DISCOVERED_REGISTRATION_SETTINGS } from "./SetupRegistrationEnvironment.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
