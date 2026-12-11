@@ -133,12 +133,7 @@ export class ArtifactOperationError extends AnalysisError {
       readonly integrityCheck?: ArtifactIntegrityCheck;
     },
   ) {
-    super(
-      artifactDetails === undefined
-        ? `Artifact ${operation} failed: ${reason}`
-        : artifactDetailsMessage(operation, reason, artifactDetails),
-      options,
-    );
+    super(artifactFailureMessage(operation, reason, artifactDetails), options);
     this.admission = options?.admission;
     this.boundary = options?.boundary;
     this.readerLimit = options?.readerLimit;
@@ -152,14 +147,16 @@ export class ArtifactOperationError extends AnalysisError {
   }
 }
 
-const artifactDetailsMessage = (
+const artifactFailureMessage = (
   operation: string,
   reason: string,
-  details: ArtifactIntegrityDetails,
+  details?: ArtifactIntegrityDetails,
 ): string => {
+  const message = `Artifact ${operation} failed: ${reason}`;
+  if (details === undefined) return message;
   const { logical_path, ...facts } = projectArtifactIntegrityDetails(details);
   const description = Object.entries(facts)
     .map(([key, value]) => `${key}=${String(value ?? "unavailable")}`)
     .join(", ");
-  return `Artifact ${operation} failed: ${reason} at ${logical_path} (${description})`;
+  return `${message} at ${logical_path} (${description})`;
 };

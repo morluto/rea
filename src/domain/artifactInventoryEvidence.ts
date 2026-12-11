@@ -1,5 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
 import { appendToMapList } from "./appendToMapList.js";
+import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import {
   canBorrowParsedJsonSnapshot,
   isImmutableJsonSnapshot,
@@ -278,7 +279,9 @@ const parseInspectionInventoryPayload = (
     throw new ArtifactInventoryValidationError(
       "Artifact inspection substep count does not match its coverage declaration",
     );
-  const substeps = inspection.substeps.map((step, index) => {
+  const pages: ArtifactInventoryResult[] = [];
+  const evidenceIds: string[] = [];
+  for (const [index, step] of inspection.substeps.entries()) {
     const sealedStep = immutableJsonSnapshotMember(
       sealedSubsteps,
       String(index),
@@ -310,22 +313,16 @@ const parseInspectionInventoryPayload = (
       throw new ArtifactInventoryValidationError(
         "Artifact inspection substep evidence ID does not match nested Evidence",
       );
-    return {
-      evidenceId: evidence.evidence_id,
-      page: parseInventoryEvidencePage(evidence),
-    };
-  });
-  const firstPage = substeps[0]?.page;
+    pages.push(parseInventoryEvidencePage(evidence));
+    evidenceIds.push(evidence.evidence_id);
+  }
+  const firstPage = pages[0];
   if (firstPage === undefined)
     throw new ArtifactInventoryValidationError(
       "Artifact inspection requires inventory substeps",
     );
   validateInspectionSubject(subject, inspection, firstPage);
-  return {
-    inspection,
-    pages: substeps.map(({ page }) => page),
-    evidenceIds: substeps.map(({ evidenceId }) => evidenceId),
-  };
+  return { inspection, pages, evidenceIds };
 };
 
 /** Ensure the inspection declaration and carrier identify its inventory. */
@@ -656,18 +653,12 @@ const orderedInventory = (
     >;
   },
 ): InventorySet => {
-  const nodes = [...values.nodes.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
+  const nodes = sortByStringKey([...values.nodes.values()], "artifact_id");
   const occurrences = orderOccurrences(first.manifest.root_artifact_id, [
     ...values.occurrences.values(),
   ]);
-  const edges = [...values.edges.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
-  const limitations = [
-    ...new Set(pages.flatMap((inventory) => inventory.limitations)),
-  ].sort(compareUnicodeCodePoints);
+  const edges = sortByStringKey([...values.edges.values()], "edge_id");
+  const limitations = uniqueSorted(pages.flatMap((page) => page.limitations));
   return {
     manifest: first.manifest,
     ...(first.root_digest === undefined

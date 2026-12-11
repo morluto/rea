@@ -143,6 +143,11 @@ type GuidanceBundleRead =
   | { readonly kind: "unavailable"; readonly message: string }
   | { readonly kind: "cleanup"; readonly error: ProviderCleanupError };
 
+const unavailableBundle = (message: string): GuidanceBundleRead => ({
+  kind: "unavailable",
+  message,
+});
+
 const guidanceCleanupFailure = (
   cause: unknown,
   resources: ArtifactResourceScope,
@@ -188,11 +193,9 @@ const readBundle = async (
       const content = await readGuide(relativePath, resources);
       bundleBytes += Buffer.byteLength(content, "utf8");
       if (bundleBytes > MAX_GUIDE_BUNDLE_BYTES)
-        return {
-          kind: "unavailable",
-          message:
-            "Installed REA guidance exceeds the 4 MiB bundle allowance; no partial bundle was indexed.",
-        };
+        return unavailableBundle(
+          "Installed REA guidance exceeds the 4 MiB bundle allowance; no partial bundle was indexed.",
+        );
       files.set(relativePath, content.replaceAll("\r\n", "\n"));
     }
   } catch (cause: unknown) {
@@ -203,16 +206,12 @@ const readBundle = async (
           error: guidanceCleanupFailure(cause, resources, operation),
         }
       : cause instanceof SkillFileTooLargeError
-        ? {
-            kind: "unavailable",
-            message:
-              "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
-          }
-        : {
-            kind: "unavailable",
-            message:
-              "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
-          };
+        ? unavailableBundle(
+            "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
+          )
+        : unavailableBundle(
+            "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
+          );
   }
   const digest = sha256Hex(
     [...files]
@@ -221,11 +220,9 @@ const readBundle = async (
   );
   const sections = parseGuidanceSections(files);
   if (sections === undefined)
-    return {
-      kind: "unavailable",
-      message:
-        "Installed REA guidance exceeds the 4,096-section or 25,165,824 expanded UTF-16-code-unit index allowance; no partial index was used.",
-    };
+    return unavailableBundle(
+      "Installed REA guidance exceeds the 4,096-section or 25,165,824 expanded UTF-16-code-unit index allowance; no partial index was used.",
+    );
   const ownWordsBySection = new Map<GuideSection, ReadonlySet<string>>();
   const headingWordsBySection = new Map<GuideSection, ReadonlySet<string>>();
   for (const section of sections) {

@@ -2,6 +2,8 @@ import { AnalysisError } from "./analysisErrorBase.js";
 import { groupByNonNullKey } from "./appendToMapList.js";
 import { z } from "zod";
 
+import { uniqueSorted } from "./canonicalOrdering.js";
+import { countValues } from "./valueCounts.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import type {
   ArtifactInventoryCoverage,
@@ -134,9 +136,6 @@ interface ComparableScope {
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
 }
 
-const orderedUnique = (values: readonly string[]): string[] =>
-  [...new Set(values)].sort(compareUnicodeCodePoints);
-
 const fixedLimitations = [
   "Content identity is measured; authorship, provenance and licensing are not.",
   "Identical content does not establish identical runtime behaviour or shared source.",
@@ -196,15 +195,6 @@ const hasByteRootDigest = (member: MemberInventory): boolean => {
   );
 };
 
-/** Count repeated values, retaining only the values that repeat. */
-const repeatedValues = (
-  values: readonly string[],
-): ReadonlyMap<string, number> => {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return counts;
-};
-
 /** Reuse authenticated records within one call; the format owner admits every new graph first. */
 const parseMembers = (
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
@@ -259,23 +249,13 @@ const comparableScope = (
     readonly reason: UnknownReason | null;
   })[],
 ): ComparableScope => {
-  const scopes: readonly ArtifactInventoryCoverage["scope"][] = [
-    ...new Set(parsed.map((entry) => entry.inventory.coverage.scope)),
-  ].sort(compareUnicodeCodePoints);
-  const counts = repeatedValues(
+  const counts = countValues(
     parsed.map((entry) => entry.inventory.coverage.scope),
   );
-  const ranked = [...scopes].sort(
-    (left, right) =>
-      (counts.get(right) ?? 0) - (counts.get(left) ?? 0) ||
-      compareUnicodeCodePoints(left, right),
-  );
+  const scopes = [...counts.keys()].sort(compareUnicodeCodePoints);
   const majorityScope =
-    scopes.length <= 1
-      ? (scopes[0] ?? null)
-      : (counts.get(ranked[0]!) ?? 0) > parsed.length / 2
-        ? ranked[0]!
-        : null;
+    scopes.find((scope) => (counts.get(scope) ?? 0) > parsed.length / 2) ??
+    null;
   return {
     scopes,
     majorityScope,
@@ -338,7 +318,7 @@ const clusteringLimitations = (input: {
   readonly nodesWithoutByteIdentity: number;
   readonly uniquenessComplete: boolean;
 }): string[] =>
-  orderedUnique([
+  uniqueSorted([
     ...fixedLimitations,
     ...(input.uniquenessComplete
       ? []

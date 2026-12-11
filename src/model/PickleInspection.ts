@@ -375,11 +375,8 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
     case "set":
       return node.items.map((item) => [item, null]);
     case "call": {
-      // state_dict() pickles as OrderedDict() + SETITEMS, then BUILD of its _metadata attribute.
-      const keyed =
-        calleeName(node.callable) === ORDERED_DICT &&
-        (tupleItems(node.args)?.length ?? 1) === 0 &&
-        node.items.length === 0;
+      // The walker owns constructor entries and later SETITEMS replacements.
+      const keyed = node.mapping && node.items.length === 0;
       return [
         ...(keyed ? [] : [[node.args, null] as [PickleNode, null]]),
         ...node.items.map((item): [PickleNode, null] => [item, null]),

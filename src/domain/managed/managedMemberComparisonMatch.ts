@@ -138,6 +138,7 @@ const matchMembers = <Item extends Declared>(
   exactBasis: "exact-il-signature" | "field-signature",
   allowRemap: boolean,
 ) => {
+  const structuralKey = ({ structuralKey }: Keyed<Item>) => structuralKey;
   const structural = exactBasis === "exact-il-signature";
   const rounds: MatchRound<Item>[] = [
     { basis: exactBasis, key: declaredAs(({ exactKey }) => exactKey) },
@@ -151,10 +152,8 @@ const matchMembers = <Item extends Declared>(
     rounds.push({
       basis: "structural-method-shape",
       // An unresolved owner has no declared shape match to prove.
-      key: declaredAs((keyed) =>
-        keyed.identityUnavailable ? null : keyed.structuralKey,
-      ),
-      competitionKey: ({ structuralKey }) => structuralKey,
+      key: declaredAs(structuralKey),
+      competitionKey: structuralKey,
     });
   rounds.push({
     basis: exactBasis,
@@ -164,8 +163,8 @@ const matchMembers = <Item extends Declared>(
   if (structural)
     rounds.push({
       basis: "structural-method-shape",
-      key: ({ structuralKey }) => (allowRemap ? structuralKey : null),
-      competitionKey: ({ structuralKey }) => structuralKey,
+      key: allowRemap ? structuralKey : () => null,
+      competitionKey: structuralKey,
       remap: true,
     });
   return matchByKeys<Item>({ left, right, rounds });

@@ -219,12 +219,11 @@ export const projectElfDependenciesView = (
     label: string,
     nameOf: (row: Row) => string | null,
   ) => {
-    const fields = fieldsOf === undefined ? allowed : [...new Set(fieldsOf)];
-    if (fields.some((field) => !allowed.includes(field)))
+    if (fieldsOf?.some((field) => !allowed.includes(field)))
       return invalidAnalysisView(
         `Selected ${label} fields do not belong to those rows; available fields: ${allowed.join(", ")}.`,
       );
-    const columns = new Set<string>(fields);
+    const columns = new Set<string>(fieldsOf ?? allowed);
     const projectRow = (row: Row, sourceIndex: number) =>
       indexedRow(pickFields(row, columns), sourceIndex);
     const matchesName =

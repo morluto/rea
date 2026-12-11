@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import type { DesktopTaskCheck } from "./appTask.js";
-import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
-import { statePath, xml } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  passing as passingChecks,
+  statePath,
+  xml,
+} from "./appTaskDraft.fixture.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
@@ -45,12 +48,7 @@ const text = (...lines: string[]) => ({
 });
 
 const draft = (files: Record<string, DesktopStatePath>) =>
-  draftTaskFiles(
-    new Map(Object.entries(files)),
-    (home) => home !== "elsewhere",
-    { seed: 0, end: 1 },
-    leftOutFiles(new Map(Object.entries(files)), [], []),
-  );
+  draftOf(files, [], [], (home) => home !== "elsewhere");
 
 it("omits checks for a lock left out of a selected folder but retains an explicitly selected lock", () => {
   const files = new Map(
@@ -593,14 +591,7 @@ const passing = (
   suggested: TaskDraftFile["suggested"] | undefined,
   view: JsonValue,
   format: Format = "xml",
-) =>
-  evaluateTaskChecks(
-    (suggested ?? []).map((check, index) => ({
-      ...check,
-      id: `c${String(index)}`,
-    })) as DesktopTaskCheck[],
-    new Map([[file, { format, view }]]),
-  ).map(({ passed }) => passed);
+) => passingChecks(file, view, suggested ?? [], format);
 
 describe("draftTaskFiles for runs added or removed whole", () => {
   it("suggests the paragraph's text where an edit adds or removes a run holding text, which other text in the run fails", () => {

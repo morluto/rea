@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -294,8 +294,8 @@ export class JavaScriptSemanticEvidenceContextRegistry {
 
   /** Validate and intern provenance decoded in this realm from an analysis worker. */
   adopt(input: unknown): void {
-    const context = validatedSemanticEvidenceContexts.has(input as object)
-      ? (input as JavaScriptSemanticEvidenceContext)
+    const context = hasValidatedMember(validatedSemanticEvidenceContexts, input)
+      ? input
       : freezeOwnedJsonTreeSnapshot(
           javaScriptSemanticEvidenceContextSchema.parse(input),
         );
@@ -328,42 +328,20 @@ export class JavaScriptSemanticEvidenceContextRegistry {
   }
 }
 
-const validatedSemanticEvidenceContexts = new WeakSet<object>();
-const validatedSemanticNodes = new WeakSet<object>();
-const validatedSemanticRelations = new WeakSet<object>();
-const validatedSemanticUnknowns = new WeakSet<object>();
-const validatedSemanticFingerprints = new WeakSet<object>();
+const validatedSemanticEvidenceContexts =
+  new WeakSet<JavaScriptSemanticEvidenceContext>();
+const validatedSemanticNodes = new WeakSet<JavaScriptSemanticGraphNode>();
+const validatedSemanticRelations =
+  new WeakSet<JavaScriptSemanticGraphRelation>();
+const validatedSemanticUnknowns = new WeakSet<JavaScriptSemanticGraphUnknown>();
+const validatedSemanticFingerprints =
+  new WeakSet<JavaScriptSemanticFingerprint>();
 
-const isValidatedSemanticNode = (
+const hasValidatedMember = <Fact extends object>(
+  members: WeakSet<Fact>,
   value: unknown,
-): value is JavaScriptSemanticGraphNode =>
-  typeof value === "object" &&
-  value !== null &&
-  validatedSemanticNodes.has(value);
-const isValidatedSemanticRelation = (
-  value: unknown,
-): value is JavaScriptSemanticGraphRelation =>
-  typeof value === "object" &&
-  value !== null &&
-  validatedSemanticRelations.has(value);
-const isValidatedSemanticUnknown = (
-  value: unknown,
-): value is JavaScriptSemanticGraphUnknown =>
-  typeof value === "object" &&
-  value !== null &&
-  validatedSemanticUnknowns.has(value);
-const isValidatedSemanticFingerprint = (
-  value: unknown,
-): value is JavaScriptSemanticFingerprint =>
-  typeof value === "object" &&
-  value !== null &&
-  validatedSemanticFingerprints.has(value);
-const isValidatedSemanticEvidenceContext = (
-  value: unknown,
-): value is JavaScriptSemanticEvidenceContext =>
-  typeof value === "object" &&
-  value !== null &&
-  validatedSemanticEvidenceContexts.has(value);
+): value is Fact =>
+  typeof value === "object" && value !== null && members.has(value as Fact);
 
 const sealSemanticEvidenceContext = (
   context: JavaScriptSemanticEvidenceContext,
@@ -768,13 +746,7 @@ function* checkCoverageSteps(
       message: "Omitted unknown occurrences require truncated partial coverage",
     });
   const families = graph.coverage.families.map(({ family }) => family);
-  if (
-    canonicalJson(families, "JavaScript semantic graph") !==
-    canonicalJson(
-      JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
-      "JavaScript semantic graph",
-    )
-  )
+  if (!sameOrderedStrings(families, JAVASCRIPT_SEMANTIC_RELATION_FAMILIES))
     context.addIssue({
       code: "custom",
       path: ["coverage", "families"],
@@ -1367,35 +1339,40 @@ function* parseSemanticGraphInputSteps(
       container.evidence_contexts,
       ["evidence_contexts"],
       issues,
-      isValidatedSemanticEvidenceContext,
+      (value): value is JavaScriptSemanticEvidenceContext =>
+        hasValidatedMember(validatedSemanticEvidenceContexts, value),
     ),
     nodes: yield* parseElementSteps(
       semanticGraphShape.nodes.element,
       container.nodes,
       ["nodes"],
       issues,
-      isValidatedSemanticNode,
+      (value): value is JavaScriptSemanticGraphNode =>
+        hasValidatedMember(validatedSemanticNodes, value),
     ),
     relations: yield* parseElementSteps(
       semanticGraphShape.relations.element,
       container.relations,
       ["relations"],
       issues,
-      isValidatedSemanticRelation,
+      (value): value is JavaScriptSemanticGraphRelation =>
+        hasValidatedMember(validatedSemanticRelations, value),
     ),
     fingerprints: yield* parseElementSteps(
       semanticGraphShape.fingerprints.element,
       container.fingerprints,
       ["fingerprints"],
       issues,
-      isValidatedSemanticFingerprint,
+      (value): value is JavaScriptSemanticFingerprint =>
+        hasValidatedMember(validatedSemanticFingerprints, value),
     ),
     unknowns: yield* parseElementSteps(
       semanticGraphShape.unknowns.element,
       container.unknowns,
       ["unknowns"],
       issues,
-      isValidatedSemanticUnknown,
+      (value): value is JavaScriptSemanticGraphUnknown =>
+        hasValidatedMember(validatedSemanticUnknowns, value),
     ),
   };
   if (issues.length > 0) throw new z.ZodError(issues);

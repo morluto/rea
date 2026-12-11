@@ -46,7 +46,7 @@ import {
   type TraversingSeedPath,
 } from "./seedDocument.js";
 import { posix } from "node:path";
-import { roleFacts, stateDirectoryOf } from "./stateRoles.js";
+import { relativeHomePath, roleFacts, stateDirectoryOf } from "./stateRoles.js";
 import { shellQuote } from "./shellQuote.js";
 
 /** agentenv-framework release targeted by the exported class. */
@@ -219,11 +219,7 @@ const portableRelative = (path: string): string | null => {
 export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   const { home } = capture.host;
   const relative = (path: string) =>
-    path === home
-      ? ""
-      : path.startsWith(`${home}/`)
-        ? path.slice(home.length + 1)
-        : null;
+    path === home ? "" : relativeHomePath(path, home);
   const portable = (path: string) => {
     const name = relative(path);
     return name === null ? null : portableRelative(name);

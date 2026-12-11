@@ -39,9 +39,10 @@ interface PointerPath {
 
 const found = (): Found => ({ listed: [], count: 0 });
 
-const countListed = (into: Found, value: string): void => {
-  into.count += 1;
-  if (into.listed.length < MAX_LISTED) into.listed.push(value);
+const countListed = (into: Found, value: string, count = 1): void => {
+  into.count += count;
+  for (let i = 0; i < count && into.listed.length < MAX_LISTED; i += 1)
+    into.listed.push(value);
 };
 
 const pointerOf = (path: PointerPath): string =>
@@ -237,10 +238,8 @@ const lineDifference = (
   for (const line of textViewLines(after))
     counts.set(line, (counts.get(line) ?? 0) + 1);
   const [added, removed] = [found(), found()];
-  for (const [line, count] of counts) {
-    for (let index = 0; index < count; index += 1) countListed(added, line);
-    for (let index = 0; index > count; index -= 1) countListed(removed, line);
-  }
+  for (const [line, count] of counts)
+    countListed(count < 0 ? removed : added, line, Math.abs(count));
   return listedDifference("lines", added, removed, found());
 };
 
@@ -329,11 +328,10 @@ const rowEntries = (
 const truncatedView = (view: JsonValue): boolean => {
   if (!isRecord(view)) return false;
   if (view.truncated === true || view.tables_truncated === true) return true;
-  return (
-    unreadTables(view).length > 0 ||
-    Object.values(tablesOf(view)).some(
-      (table) => isRecord(table) && table.truncated === true,
-    )
+  return Object.values(tablesOf(view)).some(
+    (table) =>
+      isRecord(table) &&
+      (typeof table.error === "string" || table.truncated === true),
   );
 };
 

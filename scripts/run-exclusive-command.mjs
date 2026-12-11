@@ -87,6 +87,7 @@ async function runCommand() {
       arguments: command.slice(1),
       cwd: process.cwd(),
       environment: process.env,
+      stdin: "pipe",
     });
     windowsOwnership = superviseWindowsOwnedProcess(child, {
       onCleanupDiagnostic: reportCleanupDiagnostic,

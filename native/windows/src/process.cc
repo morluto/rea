@@ -88,11 +88,27 @@ static void pipe(Handle& read, Handle& write, bool parentReads = true) {
   require(SetHandleInformation(parentReads ? read.get() : write.get(), HANDLE_FLAG_INHERIT, 0), "Protect parent process pipe handle inheritance failed");
 }
 
+// Keep CreateProcessW's explicit application path in ordinary drive or UNC
+// namespaces. A UNC executable needs a server, share and file component.
+static bool ordinaryAbsoluteExecutablePath(const std::wstring& path) {
+  if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\') return true;
+  if (path.size() < 5 || path[0] != L'\\' || path[1] != L'\\') return false;
+  const auto serverEnd = path.find(L'\\', 2);
+  if (serverEnd == std::wstring::npos || serverEnd == 2) return false;
+  const auto server = path.substr(2, serverEnd - 2);
+  if (server == L"." || server == L".." || server == L"?") return false;
+  const auto shareEnd = path.find(L'\\', serverEnd + 1);
+  if (shareEnd == std::wstring::npos || shareEnd == serverEnd + 1 ||
+      shareEnd + 1 == path.size() || path.back() == L'\\') return false;
+  const auto share = path.substr(serverEnd + 1, shareEnd - serverEnd - 1);
+  return share != L"." && share != L"..";
+}
+
 std::unique_ptr<Process> spawnProcess(const std::wstring& command, const std::wstring& commandLine,
                                     const std::wstring& cwd, const std::vector<std::wstring>& environment,
                                     bool protocolStdin, ULONGLONG memoryLimit) {
   const auto executable = ordinaryDriveSeparators(command);
-  require(executable.size() >= 3 && executable[1] == L':' && executable[2] == L'\\',
+  require(ordinaryAbsoluteExecutablePath(executable),
           "Owned Windows process requires an absolute executable path", command, ERROR_INVALID_PARAMETER);
   auto result = std::make_unique<Process>();
   result->job = createJob(memoryLimit);

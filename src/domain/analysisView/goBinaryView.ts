@@ -262,8 +262,6 @@ export const projectGoBinaryView = (
           }),
     });
   }
-  const indices = filterSet(view.indices);
-  const fields = filterSet<string>(view.fields);
   const projectPage = <
     Request extends z.output<typeof goBinaryViewRequestSchema>,
     Source extends Record<string, unknown>,
@@ -273,17 +271,20 @@ export const projectGoBinaryView = (
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
+    const fields = filterSet<string>(rows === null ? undefined : view.fields);
     const selectedFields =
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
     const collection: Request["collection"] = request.collection;
-    const envelope = {
+    type PageRow = Partial<Source> & { index: number };
+    const envelope = (rows: PageRow[]) => ({
       kind: "go" as const,
       view: request,
       ...shared,
-    };
-    const pageEnvelope = { ...envelope, page: { collection, rows: [] } };
+      page: { collection, rows },
+    });
+    const pageEnvelope = envelope([]);
     const { items, coverage } =
       rows === null
         ? { items: [], coverage: unavailableViewCoverage() }
@@ -296,7 +297,7 @@ export const projectGoBinaryView = (
                 index,
                 ...pickFields(row, selectedFields),
               }),
-              candidateIndices: indices,
+              candidateIndices: filterSet(request.indices),
             },
             pageEnvelope,
             `Go ${collection}`,
@@ -312,14 +313,7 @@ export const projectGoBinaryView = (
         "The Go view exceeds the page byte allowance before adding any rows.",
         { collection },
       );
-    return ok({
-      ...envelope,
-      page: {
-        collection,
-        rows: items as unknown as (Partial<Source> & { index: number })[],
-      },
-      coverage,
-    });
+    return ok({ ...envelope(items as unknown as PageRow[]), coverage });
   };
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)
