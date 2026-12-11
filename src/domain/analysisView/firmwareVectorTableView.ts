@@ -1,4 +1,8 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
   firmwareVectorTableSchema,
@@ -13,7 +17,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
   kind: z.literal("firmware-vector-table"),
@@ -156,19 +160,38 @@ export const projectFirmwareVectorTableView = (
     return completeSummaryView(shared, view, context, primarySlotCount(r));
 
   const { collection } = view;
+  const details = { vector_table: context };
+  const owner = itemsPageOwner(
+    parent.evidenceId,
+    `firmware vector table ${collection}`,
+    {
+      ...shared,
+      kind: view.kind,
+      view,
+      ...details,
+    },
+  );
   // Each page reads one collection, so its rows share that collection's shape.
   const selected =
     collection === "anomalies"
-      ? selectViewRows(r.anomalies, view, undefined, anomalyRow)
-      : (selectViewRows(
+      ? selectByteBoundedViewRowsWithSingleRowFallback(
+          r.anomalies,
+          view,
+          { matches: undefined, project: anomalyRow },
+          owner,
+        )
+      : (selectByteBoundedViewRowsWithSingleRowFallback(
           r[collection],
           view,
-          undefined,
-          indexedRow<(typeof r)[typeof collection][number]>,
+          {
+            matches: undefined,
+            project: indexedRow<(typeof r)[typeof collection][number]>,
+          },
+          owner,
         ) as {
           rows: z.output<typeof firmwareVectorTableViewItemsSchema>;
           total: number;
         });
 
-  return selectedReportView(shared, view, { vector_table: context }, selected);
+  return selectedReportView(shared, view, details, selected);
 };
