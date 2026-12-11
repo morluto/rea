@@ -2066,6 +2066,7 @@
 * share unknown toolchain verdict construction ([#17757](https://github.com/morluto/rea/issues/17757)) ([f196a5e](https://github.com/morluto/rea/commit/f196a5e46de55d2692b5167adb049513de3c9565))
 * share unpaired export shape projection ([#17981](https://github.com/morluto/rea/issues/17981)) ([f61e631](https://github.com/morluto/rea/commit/f61e631e7ac12640052ee923fd4863f80c4df1e8))
 * share unresolved file candidate results ([#18067](https://github.com/morluto/rea/issues/18067)) ([1fe0af5](https://github.com/morluto/rea/commit/1fe0af59e250d6681f78cf9facec83ecc104fa70))
+* share UTF-16 ordering for call paths and reports ([#18997](https://github.com/morluto/rea/issues/18997)) ([21e9e3f](https://github.com/morluto/rea/commit/21e9e3f8b6016363c497eeb7c3fdd9ecd213f0d3))
 * share UTF-16 ordering for guidance and Wasm reports ([#18982](https://github.com/morluto/rea/issues/18982)) ([35716ba](https://github.com/morluto/rea/commit/35716ba3cde14ee14549b9b0a2a227267e777b7d))
 * share UTF-16 surrogate boundary checks ([#18369](https://github.com/morluto/rea/issues/18369)) ([a2cfaad](https://github.com/morluto/rea/commit/a2cfaad79992d5875754ba31eba70c1a5bea50d7))
 * share VSIX identity disagreement projection ([#17820](https://github.com/morluto/rea/issues/17820)) ([5370b35](https://github.com/morluto/rea/commit/5370b3506cdddcce7e35270d7b86b108b8f0c53b))
