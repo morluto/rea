@@ -7,10 +7,8 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   closeArtifactResources,
-  projectStableArtifactFailure,
   readAdmittedRange,
   withStableArtifactHandle,
   type StableArtifactFileSystem,
@@ -31,8 +29,7 @@ import {
 } from "../../domain/firmware/firmwareVectorTableParser.js";
 import { FIRMWARE_VECTOR_TABLE_PROVIDER } from "../../domain/investigationProviders.js";
 import { err, ok } from "../../domain/result.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_firmware_vector_table";
 const FORMAT = "firmware-vector-table";
@@ -298,10 +295,9 @@ const vectorTableFailure = (
   observed?: { readonly sha256: string; readonly bytes: number },
   completed?: FirmwareVectorTable,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: FIRMWARE_VECTOR_TABLE_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -335,15 +331,8 @@ const vectorTableFailure = (
           failure,
           firmwareVectorBudgetLimit("max_file_bytes", input.max_file_bytes),
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    FIRMWARE_VECTOR_TABLE_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

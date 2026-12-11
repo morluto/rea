@@ -1,17 +1,14 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
-  projectStableArtifactFailure,
   closeArtifactResources,
   yieldArtifactRead,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ElfNotesPort } from "../../ports/binaryDiagnostics/ElfNotesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
@@ -62,10 +59,9 @@ const elfNotesFailure = (
   observed?: { readonly sha256: string; readonly bytes: number },
   completed?: ElfNotes,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_NOTES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -99,15 +95,8 @@ const elfNotesFailure = (
             ),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_NOTES_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };
