@@ -936,14 +936,14 @@ it.each([
     "report-bytes",
     { maximum_report_bytes: MODEL_REPORT_BYTES },
     `report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-    "report",
+    "bytes",
     "bytes",
   ],
   [
     "representation-bytes",
     { maximum_representation_bytes: MODEL_REPORT_BYTES },
     `representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-    "report",
+    "bytes",
     "bytes",
   ],
   [
@@ -987,13 +987,28 @@ it.each([
     expect(error.fixedAllowance?.unit).toBe(unit);
     expect(error.remediationAction).toBeUndefined();
     expect(error.reportedLimits).toEqual(reportedLimits);
-    expect(projectAnalysisError(error).details?.refusal).toEqual({
+    // Report and representation refusals can retain partial Evidence, so
+    // their recovery must distinguish it from a complete report instead of
+    // denying that any Evidence record was left to retrieve.
+    const narrowing =
+      kind === "bytes"
+        ? "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed."
+        : undefined;
+    expect(error.fixedAllowance?.narrowing).toBe(narrowing);
+    const projected = projectAnalysisError(error);
+    expect(projected.remediation.action).not.toContain(
+      "does not leave a completed report or Evidence record",
+    );
+    if (narrowing !== undefined)
+      expect(projected.remediation.action).toContain(narrowing);
+    expect(projected.details?.refusal).toEqual({
       kind: "fixed_ceiling",
       operation: "inspect_model_artifact",
       allowance: expect.stringContaining(remediation),
       allowance_kind: kind,
       limit: Object.values(reportedLimits)[0],
       ...(unit === undefined ? {} : { unit }),
+      ...(narrowing === undefined ? {} : { narrowing }),
     });
   },
 );
@@ -1330,6 +1345,14 @@ it("retains GGUF representation capacity when the declared directory can fit", a
     _tag: "AnalysisResourceConstraintError",
     reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
   });
+  // Declared counts were published before the representation charge, so the
+  // refusal retains partial Evidence and its recovery must not deny it.
+  expect(result.error.partialObservation).toBeDefined();
+  const remediation = projectAnalysisError(result.error).remediation.action;
+  expect(remediation).toContain("partial Evidence");
+  expect(remediation).not.toContain(
+    "does not leave a completed report or Evidence record",
+  );
 });
 
 it("retains GGUF declarations and metadata when storage overlap is refused", async () => {
