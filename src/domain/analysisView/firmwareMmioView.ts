@@ -1,3 +1,7 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
@@ -178,11 +182,33 @@ export const projectFirmwareMmioView = (
     ? (row: FirmwareMmioAccess | FirmwareMmioPeripheralGroup) =>
         matchesFilter(row, view)
     : undefined;
+  const details = { mmio: context };
+  const owner = itemsPageOwner(
+    parent.evidenceId,
+    `firmware MMIO ${view.collection}`,
+    {
+      ...shared,
+      kind: view.kind,
+      view,
+      ...details,
+    },
+  );
+  const page = <Source, Row>(
+    rows: readonly Source[],
+    matches: ((row: Source) => boolean) | undefined,
+    project: (row: Source, index: number) => Row,
+  ) =>
+    selectByteBoundedViewRowsWithSingleRowFallback(
+      rows,
+      view,
+      { matches, project },
+      owner,
+    );
   const selected =
     view.collection === "accesses"
-      ? selectViewRows(r.accesses, view, filter, indexedRow)
+      ? page(r.accesses, filter, indexedRow)
       : view.collection === "peripheral_groups"
-        ? selectViewRows(r.peripheral_groups, view, filter, indexedRow)
-        : selectViewRows(r.anomalies, view, undefined, anomalyRow);
-  return selectedReportView(shared, view, { mmio: context }, selected);
+        ? page(r.peripheral_groups, filter, indexedRow)
+        : page(r.anomalies, undefined, anomalyRow);
+  return selectedReportView(shared, view, details, selected);
 };
