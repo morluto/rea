@@ -1,4 +1,4 @@
-import { analysisCliErrorEnvelopeSchema } from "./contracts/errorSchemas.js";
+import { splitCliErrorEnvelope } from "./contracts/errorSchemas.js";
 import { analysisErrorProjectionSchema } from "./domain/analysisErrorProjectionSchema.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
 import {
@@ -43,25 +43,17 @@ const projectCliOperationFailure = (
   if (!isRecord(value)) return undefined;
   const direct = analysisErrorProjectionSchema.safeParse(value);
   if (direct.success) return value as AnalysisErrorProjection;
-  const envelope = analysisCliErrorEnvelopeSchema.safeParse(value);
-  if (envelope.success) {
-    const {
-      error: _label,
-      input_path: inputPath,
-      input_reason: inputReason,
-      ...projection
-    } = value;
-    const parsed = projection as AnalysisErrorProjection;
-    if (typeof inputPath !== "string" && typeof inputReason !== "string")
-      return parsed;
+  const split = splitCliErrorEnvelope(value);
+  if (split !== undefined) {
+    const { envelope, projection: parsed } = split;
+    const { input_path: inputPath, input_reason: inputReason } = envelope;
+    if (inputPath === undefined && inputReason === undefined) return parsed;
     return {
       ...parsed,
       details: {
         ...parsed.details,
-        ...(typeof inputPath === "string" ? { input_path: inputPath } : {}),
-        ...(typeof inputReason === "string"
-          ? { input_reason: inputReason }
-          : {}),
+        ...(inputPath === undefined ? {} : { input_path: inputPath }),
+        ...(inputReason === undefined ? {} : { input_reason: inputReason }),
       },
     };
   }

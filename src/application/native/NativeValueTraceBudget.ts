@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { jsonParts } from "../../domain/jsonSerialization.js";
+import { jsonByteLength } from "../../domain/jsonSerialization.js";
 import {
   nativeValueTraceTruncationReasonSchema,
   type nativeValueTraceSchema,
@@ -59,15 +59,11 @@ export const createValueTraceBudget = (
         nodesExhausted = true;
         return reject(value.procedure, "max_nodes");
       }
-      let size = 0;
-      // Reuse bounded JSON encoding to count escapes and UTF-8 expansion
-      // before allocating a complete serialized node that might not fit.
-      for (const part of jsonParts(value)) {
-        size += Buffer.byteLength(part);
-        if (size > NODE_PAYLOAD_BYTES - bytes) {
-          nodesExhausted = true;
-          return reject(value.procedure, "node_payload_bytes");
-        }
+      const remaining = NODE_PAYLOAD_BYTES - bytes;
+      const size = jsonByteLength(value, remaining);
+      if (size > remaining) {
+        nodesExhausted = true;
+        return reject(value.procedure, "node_payload_bytes");
       }
       bytes += size;
       nodes.push(value);

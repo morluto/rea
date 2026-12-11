@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createBeamService } from "../composition/erlang.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "../contracts/erlang/beamToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -19,9 +19,7 @@ export const registerErlangCommands = (
     {
       description:
         "Inspect Erlang BEAM atoms, exports, imports and Code header without executing bytecode",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       viewDelivery: { invalidJson: "view must be valid JSON" },
       fields: {
         path: { description: "Local BEAM file" },

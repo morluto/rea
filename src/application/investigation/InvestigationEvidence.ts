@@ -2,12 +2,17 @@ import { resolveEvidenceInput } from "../EvidenceInputResolver.js";
 import type { EvidenceReader } from "./InvestigationRecordPort.js";
 import { uniqueSorted } from "../../domain/canonicalOrdering.js";
 import type { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import type { Evidence } from "../../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
 type Lookup = (id: string) => Evidence | undefined;
 
-/** Traverse without expanding a wide link array into function arguments. */
+interface ClosureFrame {
+  readonly ids: readonly string[];
+  next: number;
+}
+
+/** Keep one cursor per active record, preserving reverse link traversal order. */
 const visitClosure = (
   lookup: Lookup,
   seedIds: readonly string[],
@@ -16,9 +21,14 @@ const visitClosure = (
 ): Result<Set<string>, EvidenceIntegrityError> => {
   const visited = new Set<string>();
   let failure: EvidenceIntegrityError | undefined;
-  const pending = [...seedIds];
+  const pending: ClosureFrame[] = [{ ids: seedIds, next: seedIds.length }];
   while (pending.length > 0) {
-    const evidenceId = pending.pop();
+    const frame = pending[pending.length - 1]!;
+    if (frame.next === 0) {
+      pending.pop();
+      continue;
+    }
+    const evidenceId = frame.ids[--frame.next];
     if (
       evidenceId === undefined ||
       visited.has(evidenceId) ||
@@ -38,8 +48,8 @@ const visitClosure = (
     }
     visited.add(evidenceId);
     collect?.(evidence.value);
-    for (const linkedId of evidence.value.evidence_links)
-      pending.push(linkedId);
+    const ids = evidence.value.evidence_links;
+    if (ids.length > 0) pending.push({ ids, next: ids.length });
   }
   return failure === undefined ? ok(visited) : err(failure);
 };
@@ -70,9 +80,7 @@ export const resolveInvestigationEvidenceClosure = (
 ): Result<string[], EvidenceIntegrityError> => {
   // Supplied authenticated records are part of this investigation too. A
   // portable inline source need not already have been inserted in the ledger.
-  const supplied = new Map(
-    sources.map((source) => [source.evidence_id, source]),
-  );
+  const supplied = indexEvidenceById(sources);
   const visited = visitClosure(
     (id) => supplied.get(id) ?? reader.evidenceForAnalysis(id),
     seedIds,

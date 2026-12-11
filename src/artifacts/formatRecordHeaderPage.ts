@@ -1,12 +1,11 @@
-import type { ArtifactFormatId } from "../domain/artifactGraph.js";
-import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   type ArtifactResourceOwner,
 } from "../resources/index.js";
-import { createArtifactReader } from "./createArtifactReader.js";
+import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
+import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import type { FormatRecordHeader } from "../domain/analysisView/analysisViewParent.js";
 
 /** One page of a root artifact's per-record headers. */
@@ -22,31 +21,7 @@ export interface FormatRecordHeaderPageRequest {
   readonly resources?: ArtifactResourceScope | undefined;
 }
 
-/**
- * The retained header window of each format whose reader can start it at a
- * selected record. This is the reading half of `format_record_headers`; the
- * domain's list of paged formats is the other, and both name the same formats.
- */
-const RECORD_HEADER_WINDOWS: Readonly<
-  Partial<
-    Record<
-      ArtifactFormatId,
-      (metadata: ArtifactFormatMetadata) => readonly FormatRecordHeader[]
-    >
-  >
-> = {
-  "ntfs-mft": (metadata) =>
-    metadata.kind === "ntfs-mft" ? metadata.record_headers : [],
-  "systemd-journal": (metadata) =>
-    metadata.kind === "systemd-journal" ? metadata.object_headers : [],
-};
-
-/**
- * Read one page by re-reading the root file with its window started at the
- * page offset. The reader first binds the file to the inventory's digest, so a
- * changed file fails with the typed container-identity failure instead of
- * returning shifted rows. Memory is one read chunk plus one window.
- */
+/** Read a bounded header window and require the parent inventory's digest. */
 export const readFormatRecordHeaderPage = async (
   request: FormatRecordHeaderPageRequest,
   /**
@@ -57,17 +32,18 @@ export const readFormatRecordHeaderPage = async (
     items: readonly FormatRecordHeader[],
   ) => AnalysisPartialObservation | undefined,
 ): Promise<readonly FormatRecordHeader[]> => {
-  const window =
-    RECORD_HEADER_WINDOWS[request.format as ArtifactFormatId] ?? undefined;
   const reader =
-    window === undefined
-      ? undefined
-      : createArtifactReader(request.path, request.format as ArtifactFormatId, {
-          environment: process.env,
-          unreadableDirectories: "fail",
-          recordHeaderStart: request.start,
-        });
-  if (window === undefined || reader === undefined)
+    request.format === "systemd-journal"
+      ? new SystemdJournalArtifactReader(request.path, undefined, {
+          objectHeaderStart: request.start,
+          pageSha256: request.sha256,
+        })
+      : request.format === "ntfs-mft"
+        ? new NtfsMftArtifactReader(request.path, undefined, {
+            recordHeaderStartOrdinal: request.start,
+          })
+        : undefined;
+  if (reader === undefined)
     throw new ArtifactReaderFailure(
       "unavailable",
       `${request.format} declares no per-record header window to page`,
@@ -89,17 +65,23 @@ export const readFormatRecordHeaderPage = async (
         }
       | { readonly kind: "failed"; readonly cause: unknown };
     try {
-      await reader.prepareContainer?.(request.sha256, request.signal);
+      // Journal preparation verifies the digest in its existing decode pass.
+      // MFT binds the same descriptor before decoding and verifies its identity.
+      if (reader.format === "ntfs-mft")
+        await reader.prepareContainer(request.sha256, request.signal);
       for await (const _entry of reader.entries(request.signal)) {
         // Windowed formats declare no members; traversal builds the window.
       }
       const metadata = reader.formatMetadata?.();
+      const headers =
+        metadata?.kind === "systemd-journal"
+          ? metadata.object_headers
+          : metadata?.kind === "ntfs-mft"
+            ? metadata.record_headers
+            : [];
       outcome = {
         kind: "completed",
-        value:
-          metadata === undefined
-            ? []
-            : window(metadata).slice(0, Math.max(0, request.limit)),
+        value: headers.slice(0, Math.max(0, request.limit)),
       };
     } catch (cause: unknown) {
       outcome = { kind: "failed", cause };

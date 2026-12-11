@@ -2,8 +2,10 @@
 
 REA imports one target into an ephemeral Ghidra database. Linux/macOS support
 read-only analysis and atomic function-name/entry-comment edits; Windows P0 is
-read-only. GUI controls and writes to caller-selected source databases are unavailable.
-Executable bytes remain unchanged.
+read-only. The [Windows database-edit boundary and WSL2 fallback](windows-ghidra-p0.md#database-edit-boundary)
+explain unavailable annotation, name and type-definition calls. GUI controls and
+writes to caller-selected source databases are unavailable. Executable bytes
+remain unchanged.
 
 An opt-in [owned Program checkpoint](../getting-started/installation.md#automatically-checkpoint-an-owned-ghidra-program)
 retains analysis across Linux/macOS processes. It saves initial completed analysis
@@ -20,7 +22,9 @@ configuration, startup deadlines, resource controls, and cleanup recovery.
 require a procps-compatible system `ps` for process ownership checks.
 [Windows P0](windows-ghidra-p0.md) has its own admission and lifecycle boundary;
 [NativeAOT observations](ghidra-nativeaot.md) include a built-in read-only PE
-snapshot parser and a separate optional annotation extension. Check the
+snapshot parser and a separate optional annotation extension. The
+[MIPS](ghidra-mips.md), [PSP/Allegrex](ghidra-psp.md) and
+[32-bit ARM](ghidra-arm.md) lanes pin their own import languages. Check the
 [release boundary](../getting-started/installation.md#released-package-and-main) when using npm.
 
 See [import language and analysis seeds](../getting-started/installation.md#ghidra-import-language-and-analysis-seeds)
@@ -35,8 +39,19 @@ at the selected installation metadata.
 
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
-Processor extensions and calling-convention compatibility remain specific to
-the selected Ghidra language; family recognition alone does not establish them.
+Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares
+PC-relative literals (`USE_ABSOLUTE_LITERALS=0`) and the windowed (`ABI=0`) or
+call0 (`ABI=1`) ABI. GNU as writes this section and GNU ld keeps it in the
+linked file. REA refuses a file that declares absolute literals, because
+Ghidra's Xtensa language computes every L32R address from the instruction's
+address and never reads `LITBASE`. It also refuses a file whose section is
+missing or unreadable or declares other values. No setting changes this check.
+A call0 file opens with a limitation: Ghidra's default calling convention
+assumes that a8-a11, not a12-a15, keep their values across a call. A `0`
+declaration states the toolchain's literal mode; it does not prove that
+hand-written code never sets `LITBASE`. Processor extensions and
+calling-convention compatibility remain specific to the selected Ghidra
+language; family recognition alone does not establish them.
 
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the
@@ -166,9 +181,14 @@ intermediate types or splitting definitions across calls does not reduce it;
 only fewer nested levels do. Ghidra 12.2 stores, names and
 compares types recursively: 1024 levels resolved and 2048 exhausted the stack
 inside `addDataType` while its database lock was held, leaving the Program
-unable to save. No caller value raises that stack, so the bound is fixed. If
-Ghidra exhausts its stack anyway, the bridge reports it and ends the session
-rather than serve a Program whose lock may be held.
+unable to save. No caller value raises that stack, so the bound is fixed.
+The parser walks a pointer declarator recursively and can exhaust HotSpot's
+1 MiB default thread stack before that measurement runs, so caller C is parsed
+on a 16 MiB stack: twice the 8 MiB main-thread stack that completed an
+8192-unit pointer chain. The refusal is that walk's measured depth. A parse
+that still overflows the 16 MiB stack is the same fixed ceiling, without a
+measured depth or type name. An overflow while the database lock is held still
+ends the session.
 
 The bridge also refuses, with the construct's line and column (CR, LF and
 CRLF each end a line, as in Ghidra's parser),
@@ -398,7 +418,10 @@ An unsuccessful numeric procedure lookup reports the current Ghidra image base
 and gives the CLI commands above alongside the corresponding MCP operations.
 Repeat any target-format, architecture, and entry-point options used to open the
 target. Other procedure operations keep their analysis-address semantics;
-file-offset fallback applies only to decompilation.
+file-offset fallback applies only to decompilation. A bare selector outside
+every mapped analysis address that also has no file-offset mapping fails with
+`procedure_not_found`. An explicit `file-offset:` selector, or a mapped address
+without code, fails with `file_offset_unmapped`.
 
 Overview workflow revision 3 binds this output to snapshot identity. Older
 serialized overview Evidence remains readable; it is not replayed as a current
@@ -488,7 +511,31 @@ external implementations are not inspected. The repair re-disassembles affected
 terminal calls and refits their owning functions, preserving independent function
 entries. If a recovered caller reveals a decoded return, its propagated no-return
 flag and affected callers are repaired in the same pass. Unknown imports and
-genuine no-return imports keep their flags. Analysis profiles version this repair
+genuine no-return imports keep their flags.
+
+Ghidra's disassembler applies a callee's no-return flag only to a call whose
+target it decodes. A computed call that analysis resolves later, such as a
+RISC-V `auipc`+`jalr` pair, keeps its fallthrough, although the decompiler stops
+at it. After the clearing passes, the repair therefore ends each computed call
+that has no decoded target and whose only resolved target is a non-external,
+non-thunk function that keeps its flag, when the instruction stream proves that
+target. A resolved reference alone is a candidate, not proof that no other value
+reaches the call. The proof follows the call's target back through the call's
+p-code and at most three preceding instructions that only fall through and that
+no other code enters. That window must be straight-line: a branch in a preceding
+instruction's p-code or in the call's p-code before the call, such as the
+conditional branch of x86 `cmov` or ARM `adreq`, fails the proof. It accepts
+only constants combined by copy, addition, subtraction, masking, bitwise
+negation, left shifts and extension, and the result must equal the callee's
+address. A target read from memory or from a register that this window does not
+set fails the proof, so a call through a writable function pointer keeps its
+fallthrough. The repair sets Ghidra's `CALL_RETURN` flow override, as Ghidra's
+`FixupNoReturnFunctionsScript` does, and refits the owning functions. The call
+keeps its reference to the callee. Instruction flow, basic-block successors and
+terminal-call limitations then agree with the pseudocode. The repair does not
+change conditional calls, calls without that proof, calls with another resolved
+target or an existing flow override, calls with delay slots, or calls whose
+target is a thunk or an external function. Analysis profiles version this repair
 so snapshots produced before it are not reused. Windows P0 does not run it.
 
 Ghidra applies most loader relocations, but it cannot apply some, such as an
@@ -590,6 +637,46 @@ not sum it as unique memory.
 page. These blocks are never searched. Cancellation returns a typed error,
 discards the active Ghidra database, and does not return a successful partial page.
 Hopper byte search remains unavailable until its implementation is verified.
+
+## Instruction search
+
+`search_instructions`
+(`rea search-instructions PATH --scalar 0x5a827999 --provider ghidra`) finds
+analyzed instructions in Ghidra's Listing by mnemonic, operand text and decoded
+immediate value, without the decompiler. Supply at least one of `mnemonic`,
+`operand` and `scalar`; every supplied criterion must match one instruction.
+In `literal` mode (the default) `mnemonic` compares the whole mnemonic and
+`operand` finds text inside one operand's representation; `regex` mode uses
+Java Pattern and searches both. Matching ignores case unless `case_sensitive`
+is true.
+
+`scalar` accepts decimal or `0x` hexadecimal, optionally negated, within 64
+bits. It is compared with both the signed and unsigned reading of each decoded
+`Scalar` operand object, after the optional `scalar_mask`, so `-1` matches an
+all-ones immediate of any width and `0xffffffff` matches a 32-bit one. Only
+immediate (`Scalar`) operands match, including memory displacements such as
+the `-8` in `[rbp-8]`. Branch and call targets and RIP- or PC-relative
+addresses are address operands, not scalars, and never match. Each
+match reports the operand index and the immediate that matched. Constants built
+across instructions (`movz`/`movk`, `lui`/`addi`) or loaded from data are not
+reconstructed; use `search_bytes` for a known encoding.
+
+`procedure` limits the search to one function body; inclusive `start` and `end`
+select one address space, including an overlay. Without either, loaded,
+initialized, non-overlay memory is searched and other blocks are listed in
+`searched.skipped`. Bytes that auto-analysis did not disassemble are never
+searched, so an empty result does not establish absence.
+
+A page stops at `limit` matches (default 100, 1 to 1000) or after examining
+`ghidra.instruction_search_max_instructions` instructions (default 1000000,
+launch seed `REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS`). A page that
+reaches the budget returns its matches with `truncated: true`; `budget` names
+the setting and the value applied. Continue with `next_cursor`, or raise the
+setting with `update_analysis_settings` for the next page. The cursor is bound
+to the target, analysis profile, query, scope and document; a mismatch returns
+`invalid_request` on `cursor` without schema-repair recovery. Pages are not
+replayed from snapshots, because the budget changes their coverage. Other
+providers report the operation unavailable.
 
 MIPS16 shared-image admission requires examined dynamic REL declarations.
 RELR dynamic tags or nonempty `SHT_RELR` sections leave relocation coverage

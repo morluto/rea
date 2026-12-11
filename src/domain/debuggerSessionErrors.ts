@@ -128,6 +128,24 @@ export const DEBUGGER_CLEANUP_INCOMPLETE_CODES = [
 export type DebuggerCleanupIncompleteCode =
   (typeof DEBUGGER_CLEANUP_INCOMPLETE_CODES)[number];
 
+/**
+ * What a completed debugger stop established about the inferior, as close
+ * tools report it.
+ * - `none_observed`: the debugger reported no inferior.
+ * - `detached`: the debugger confirmed detaching its one inferior, which may
+ *   keep running.
+ * - `exited`: every identified inferior process ended after detach or debugger exit.
+ * - `unknown`: the debugger was terminated without a verified detach, so the
+ *   inferior may still be running.
+ */
+export const INFERIOR_DISPOSITIONS = [
+  "none_observed",
+  "detached",
+  "exited",
+  "unknown",
+] as const;
+export type InferiorDispositionState = (typeof INFERIOR_DISPOSITIONS)[number];
+
 /** A debugger stop REA could not confirm: its code and explanation. */
 export interface DebuggerCleanupIncomplete {
   readonly code: DebuggerCleanupIncompleteCode;

@@ -73,3 +73,34 @@ export const readArtifactFileBytes = async (
   }
   return buffer;
 };
+
+/** Bind preparation reads to the carrier's measured extent. */
+export const createExactArtifactRead =
+  (
+    format: string,
+    handle: Pick<FileHandle, "read">,
+    end: number,
+    signal?: AbortSignal,
+  ) =>
+  (offset: number, length: number): Promise<Buffer> =>
+    readArtifactFileBytes(format, handle, offset, length, end, signal);
+
+/** Clip layout reads to the admitted extent, retaining exact-read integrity checks within it. */
+export const createBoundedArtifactRead =
+  (
+    format: string,
+    handle: Pick<FileHandle, "read">,
+    end: number,
+    signal?: AbortSignal,
+  ) =>
+  (offset: number, length: number): Promise<Buffer> =>
+    offset >= end
+      ? Promise.resolve(Buffer.alloc(0))
+      : readArtifactFileBytes(
+          format,
+          handle,
+          offset,
+          Math.min(length, end - offset),
+          end,
+          signal,
+        );

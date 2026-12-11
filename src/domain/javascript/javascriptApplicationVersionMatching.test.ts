@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  artifactEvidence,
   completeCoverage,
-  fixtureNode,
+  canonicalModuleNode,
 } from "./javascriptApplicationGraph.fixture.js";
 import {
   createJavaScriptApplicationGraph,
@@ -20,15 +19,9 @@ const moduleNode = (
   structure?: string,
   algorithm = "fixture",
 ) =>
-  fixtureNode(
-    "javascript-module",
-    {
-      strategy: "canonical-path",
-      stability: "artifact-version",
-      artifact_sha256: ARTIFACT_SHA,
-      path: `${name}.js`,
-    },
-    name,
+  canonicalModuleNode(
+    ARTIFACT_SHA,
+    `${name}.js`,
     {
       source_sha256: source.repeat(64),
       ...(structure === undefined
@@ -38,7 +31,7 @@ const moduleNode = (
             structural_fingerprint_algorithm: algorithm,
           }),
     },
-    artifactEvidence(ARTIFACT_SHA, `${name}.js`),
+    name,
   );
 
 const graph = (nodes: ApplicationNode[]): JavaScriptApplicationGraph =>

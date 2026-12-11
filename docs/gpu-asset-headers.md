@@ -22,17 +22,25 @@ Detection reads the bytes, so the file name does not matter:
   FourCC, RGB bit count and caps. When the FourCC is `DX10`, the root also
   reports the DXGI format number and name, the resource dimension, misc flags
   and the array size. The payload after the header is one region,
-  `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2)
-  and common uncompressed formats, `expected_payload_bytes` is derived from
-  the dimensions, mips, cube faces, array layers and volume depth. Otherwise
-  it is null.
+  `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
+  DXGI formats with a fixed number of bytes per texel, legacy uncompressed
+  formats, `R1_UNORM`, and packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
+  their legacy FourCCs `RGBG` and `GRGB`), `expected_payload_bytes` is derived
+  from the dimensions, mips, cube faces, array layers and volume depth. Each
+  packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
+  four-byte pair for the RGB formats. The size stays null for formats without
+  a derived layout, including planar video, and for rows with a declared
+  padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
+  4×4 block, respectively.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or
   `accessors`) and `extensionsUsed`. Regions are the JSON chunk, the BIN
   chunk and each image stored in the BIN chunk through a `bufferView`, named
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
-  own content hash. `external_images` counts images stored outside the GLB,
+  own content hash. The image must fit within both `buffers[0].byteLength`
+  and the BIN chunk. Alignment padding remains in the raw chunk region.
+  `external_images` counts images stored outside the GLB,
   either named by a URI or held in a buffer that has a URI. These are not
   regions of the file and do not make coverage unknown. An image whose
   `bufferView` resolves to neither is not listed, and coverage is `unknown`.
@@ -40,7 +48,12 @@ Detection reads the bytes, so the file name does not matter:
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the
   bytes after that level's `imageSize` field, which is six padded faces for
-  a non-array cube map.
+  a non-array cube map. The ten `GL_PALETTE*` formats from
+  `OES_compressed_paletted_texture` store their entire mip chain in one
+  `imageSize` block, as specified by [KTX 1.0](https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html).
+  For these formats, `mip_levels` preserves the declared count,
+  `levels_read` counts the single stored block, and `levels/0.bin` holds
+  the palette and every mip's indices together.
 - **KTX2**: `vkFormat`, type size, dimensions, layer, face and level counts,
   and the supercompression scheme (`none`, `BasisLZ`, `Zstandard`, `ZLIB`).
   The root also reports the DFD, KVD and SGD extents and the level index
@@ -53,7 +66,8 @@ Detection reads the bytes, so the file name does not matter:
 disagreement is reported as a fact, not a refusal:
 
 - A truncated DDS keeps its partial `payload.bin` and reports
-  `payload_bytes` next to `expected_payload_bytes`.
+  `payload_bytes` next to `expected_payload_bytes`. A DDS that ends at its
+  payload offset is `truncated` even when its size is not derived.
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.

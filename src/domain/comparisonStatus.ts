@@ -10,3 +10,15 @@ export const comparisonStatusSchema = z.enum([
   "changed",
   "unknown",
 ]);
+
+type ComparisonStatus = z.output<typeof comparisonStatusSchema>;
+
+/** Observed changes take precedence. Unselected rows are neutral. */
+export const comparisonStatusForRows = (
+  rows: readonly { readonly status: ComparisonStatus | "not_compared" }[],
+): ComparisonStatus => {
+  if (rows.some(({ status }) => status === "changed")) return "changed";
+  return rows.some(({ status }) => status === "unknown")
+    ? "unknown"
+    : "unchanged";
+};

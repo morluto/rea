@@ -32,6 +32,8 @@ The inline Evidence result contains the artifact path, SHA-256, and byte length.
 
 `vsix_identity` reports `id`, `version`, `publisher`, `target_platform`,
 `display_name`, and `description` as present in `extension.vsixmanifest`.
+The display name and description are reported even when the manifest omits
+its `Identity` element.
 `package_identity` reports `name`, `publisher`, and `version` as present in
 `extension/package.json`. Missing fields are `null`. When a unique
 vsixmanifest or package.json cannot be selected, that identity is `null`.
@@ -48,7 +50,11 @@ exists.
 `activation_events` lists each package.json event with `eager` true for `*`
 and `onStartupFinished`. `contributes` lists contribute key names and counts,
 and a capped command list (`commands_total` and `commands_omitted` keep the
-remainder). `extension_dependencies` and `extension_pack` keep both
+remainder). The command row preserves the declared title. For a title written
+as `%key%`, `default_title` records the matching default string from
+`extension/package.nls.json` when available within the manifest budget.
+
+`extension_dependencies` and `extension_pack` keep both
 manifests' declared ids and a `disagreement` flag. A side is `null` when its
 manifest was missing or could not be read, and `disagreement` is only true
 when both sides were read. `extension_kind`,

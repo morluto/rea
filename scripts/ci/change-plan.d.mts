@@ -39,6 +39,7 @@ export type ChangePlan = Readonly<Record<string, unknown>> & {
   readonly files: readonly string[];
   readonly reasons: readonly string[];
   readonly testSelection: TestSelectionPlan;
+  readonly confirmAppleTests: boolean;
   readonly testShards: readonly string[];
   /** null requests full typed lint when the file list exceeds the output bound. */
   readonly typedLintFiles: readonly string[] | null;

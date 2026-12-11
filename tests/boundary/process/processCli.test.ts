@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 import { captureProcessScenarioFile } from "../../../src/application/process/ProcessCli.js";
@@ -156,9 +157,7 @@ describe("process CLI cleanup errors", () => {
         });
         const targetPid = Number(await readFile(marker, "utf8"));
         expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
-        expect(process.kill(targetPid, 0), "the target remains alive").toBe(
-          true,
-        );
+        await expectProcessRunning(targetPid);
         expect(result.exitCode, result.stdout || result.stderr).toBe(1);
         const retained = (await readdir(root)).filter((name) =>
           /^rea-process-(?!token-)/u.test(name),

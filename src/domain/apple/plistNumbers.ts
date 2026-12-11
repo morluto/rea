@@ -14,6 +14,10 @@ export interface PlistNumberLiterals {
 export const incompletePlistNumberLimitation =
   "Property-list number metadata could not be completely observed; decoded numbers may lose integer precision and exact integer/real association is unavailable.";
 
+export const isSafePlistInteger = (value: bigint): boolean =>
+  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+  value <= BigInt(Number.MAX_SAFE_INTEGER);
+
 /** Collect facts at the decoder boundary before integer values are rounded. */
 export const createPlistNumberCollector = () => {
   const integers = new Map<number, Set<string>>();
@@ -21,11 +25,7 @@ export const createPlistNumberCollector = () => {
   let unsafeIntegerLiterals = 0;
   return {
     integer: (exact: bigint) => {
-      if (
-        exact >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        exact <= BigInt(Number.MAX_SAFE_INTEGER)
-      )
-        return;
+      if (isSafePlistInteger(exact)) return;
       unsafeIntegerLiterals++;
       const rounded = Number(exact);
       integers.set(
@@ -43,6 +43,26 @@ export const createPlistNumberCollector = () => {
       incomplete,
     }),
   };
+};
+
+/**
+ * Drop integer literals already decoded exactly from their source objects, so their
+ * rounded values no longer collide with integral reals during value-based association.
+ */
+export const withoutDecodedPlistIntegers = (
+  literals: PlistNumberLiterals,
+  decimals: Iterable<string>,
+): PlistNumberLiterals => {
+  const integers = new Map(
+    [...literals.integers].map(([rounded, set]) => [rounded, new Set(set)]),
+  );
+  for (const decimal of decimals) {
+    const rounded = Number(BigInt(decimal));
+    const candidates = integers.get(rounded);
+    candidates?.delete(decimal);
+    if (candidates?.size === 0) integers.delete(rounded);
+  }
+  return { ...literals, integers };
 };
 
 /** One association established from source literals, before adapter projection. */
@@ -117,17 +137,18 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
   };
   return {
     project: map,
-    limitations: () => [
+    /** `decodedExactIntegers` counts integers already decoded exactly from their source objects. */
+    limitations: (decodedExactIntegers = 0) => [
       ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
       ...(literals.unsafeIntegerLiterals === 0
         ? []
         : [
             `${String(literals.unsafeIntegerLiterals)} observed integer literal(s) in the original archive exceed the exact range of a JSON number. Decoded numbers may lose integer precision unless represented as { "$plist_type": "integer", "decimal": "<exact digits>" }; the original archive bytes retain those literals.`,
           ]),
-      ...(exactIntegerCount === 0
+      ...(exactIntegerCount + decodedExactIntegers === 0
         ? []
         : [
-            `${String(exactIntegerCount)} unambiguous integer value(s) are reported with exact decimal text as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
+            `${String(exactIntegerCount + decodedExactIntegers)} unambiguous integer value(s) are reported with exact decimal text as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
           ]),
       ...(ambiguousNumberCount === 0
         ? []

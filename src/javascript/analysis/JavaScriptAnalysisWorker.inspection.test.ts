@@ -1,8 +1,7 @@
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
-import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -15,17 +14,7 @@ import {
 import * as ownership from "../../process/ProcessOwnershipObservation.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
-const text = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(text).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 
 it.each(["prepare", "launch"] as const)(
   "uses owned cancellation facts at %s while preserving physical rejection",

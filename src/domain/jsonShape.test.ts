@@ -12,6 +12,13 @@ const completeShape = (source: string | Uint8Array) => {
 const property = (name: string) => ({ kind: "property" as const, name });
 const element = { kind: "array-element" as const };
 
+type ObservedProperty = ReturnType<typeof completeShape>["properties"][number];
+const observedProperty = (
+  path: ObservedProperty["path"],
+  types: ObservedProperty["types"],
+  observations: number,
+) => ({ path, types, observations });
+
 describe("inferJsonShape", () => {
   it("retains paths and types without retaining JSON values", () => {
     const shape = completeShape(
@@ -28,21 +35,17 @@ describe("inferJsonShape", () => {
     expect(shape).toMatchObject({
       root_type: "object",
       properties: expect.arrayContaining([
-        {
-          path: [property("token")],
-          types: ["string"],
-          observations: 1,
-        },
-        {
-          path: [property("users"), element, property("id")],
-          types: ["number", "string"],
-          observations: 2,
-        },
-        {
-          path: [property("users"), element, property("active")],
-          types: ["boolean"],
-          observations: 2,
-        },
+        observedProperty([property("token")], ["string"], 1),
+        observedProperty(
+          [property("users"), element, property("id")],
+          ["number", "string"],
+          2,
+        ),
+        observedProperty(
+          [property("users"), element, property("active")],
+          ["boolean"],
+          2,
+        ),
       ]),
     });
     expect(JSON.stringify(shape)).not.toContain("super-secret");
@@ -53,21 +56,21 @@ describe("inferJsonShape", () => {
     const shape = completeShape('{"items":[{"*":1},[true,"x",null],2]}');
     expect(shape.properties).toEqual(
       expect.arrayContaining([
-        {
-          path: [property("items"), element],
-          types: ["array", "number", "object"],
-          observations: 3,
-        },
-        {
-          path: [property("items"), element, property("*")],
-          types: ["number"],
-          observations: 1,
-        },
-        {
-          path: [property("items"), element, element],
-          types: ["boolean", "null", "string"],
-          observations: 3,
-        },
+        observedProperty(
+          [property("items"), element],
+          ["array", "number", "object"],
+          3,
+        ),
+        observedProperty(
+          [property("items"), element, property("*")],
+          ["number"],
+          1,
+        ),
+        observedProperty(
+          [property("items"), element, element],
+          ["boolean", "null", "string"],
+          3,
+        ),
       ]),
     );
   });
@@ -100,11 +103,13 @@ describe("inferJsonShape", () => {
     expect(shape.node_count).toBe(depth + 1);
     expect(shape.max_depth_observed).toBe(depth);
     expect(shape.properties).toHaveLength(depth);
-    expect(shape.properties.at(-1)).toEqual({
-      path: Array.from({ length: depth }, () => element),
-      types: ["number"],
-      observations: 1,
-    });
+    expect(shape.properties.at(-1)).toEqual(
+      observedProperty(
+        Array.from({ length: depth }, () => element),
+        ["number"],
+        1,
+      ),
+    );
     expect(jsonShapeSchema.parse(shape)).toEqual(shape);
     expect(shape.properties[0]?.path[0]).not.toBe(shape.properties[1]?.path[0]);
   });
@@ -112,6 +117,8 @@ describe("inferJsonShape", () => {
 
 describe("JSON shape completeness and ordering", () => {
   it("preserves raw property names and code-point ordering independently of key insertion order", () => {
+    const nestedProperty = (name: string, types: ObservedProperty["types"]) =>
+      observedProperty([property("nested"), element, property(name)], types, 2);
     for (const reverse of [false, true]) {
       const object = (number: number, value: unknown) => {
         const entries = [
@@ -136,66 +143,22 @@ describe("JSON shape completeness and ordering", () => {
         node_count: 23,
         max_depth_observed: 4,
         properties: [
-          {
-            path: [property("nested")],
-            types: ["array"],
-            observations: 1,
-          },
-          {
-            path: [property("nested"), element],
-            types: ["object"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("A")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("_")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("a")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("e\u0301/~")],
-            types: ["array", "null"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("e\u0301/~"), element],
-            types: ["null"],
-            observations: 1,
-          },
-          {
-            path: [property("nested"), element, property("e\u0341/~")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("z")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("é/~")],
-            types: ["number"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("\uE000")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("\u{10000}")],
-            types: ["boolean"],
-            observations: 2,
-          },
+          observedProperty([property("nested")], ["array"], 1),
+          observedProperty([property("nested"), element], ["object"], 2),
+          nestedProperty("A", ["boolean"]),
+          nestedProperty("_", ["boolean"]),
+          nestedProperty("a", ["boolean"]),
+          nestedProperty("e\u0301/~", ["array", "null"]),
+          observedProperty(
+            [property("nested"), element, property("e\u0301/~"), element],
+            ["null"],
+            1,
+          ),
+          nestedProperty("e\u0341/~", ["boolean"]),
+          nestedProperty("z", ["boolean"]),
+          nestedProperty("é/~", ["number"]),
+          nestedProperty("\uE000", ["boolean"]),
+          nestedProperty("\u{10000}", ["boolean"]),
         ],
       });
     }
@@ -220,11 +183,9 @@ describe("JSON shape completeness and ordering", () => {
     if (!exact.ok) throw exact.error;
     expect(exact.value.shape.properties).toHaveLength(5_001);
     expect(exact.value.shape.node_count).toBe(5_002);
-    expect(exact.value.shape.properties).toContainEqual({
-      path: [property("field_5000")],
-      types: ["number"],
-      observations: 1,
-    });
+    expect(exact.value.shape.properties).toContainEqual(
+      observedProperty([property("field_5000")], ["number"], 1),
+    );
 
     const refused = inferJsonShape(source, serializedBytes - 1);
     if (refused.ok || refused.error.kind !== "capacity")

@@ -14,7 +14,7 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { mcpTest, successfulTool } from "../../support/mcp/mcpFixture.js";
 
 mcpTest(
   "MCP inspects an XML keyed archive with a non-plist suffix",
@@ -43,19 +43,8 @@ mcpTest(
     const client = await mcp.connect(
       createServer({ kind: "session", session }),
     );
-    const opened = await client.callTool({
-      name: "open_binary",
-      arguments: { path },
-    });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const inventoryReply = await client.callTool({
-      name: "inspect_artifact",
-      arguments: {},
-    });
-    expect(
-      inventoryReply.isError,
-      JSON.stringify(inventoryReply.content),
-    ).not.toBe(true);
+    await successfulTool(client, "open_binary", { path });
+    const inventoryReply = await successfulTool(client, "inspect_artifact");
     const inspectionEvidence = parseEvidence(inventoryReply.structuredContent);
     const inspection = artifactInspectionResultSchema.parse(
       inspectionEvidence.normalized_result,
@@ -66,11 +55,7 @@ mcpTest(
     expect(inventory.manifest.root_format).toBe("plist");
     expect(inventory.occurrences[0]?.artifact_format).toBe("plist");
 
-    const result = await client.callTool({
-      name: "inspect_keyed_archive",
-      arguments: {},
-    });
-    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    const result = await successfulTool(client, "inspect_keyed_archive");
     expect(
       z
         .object({ normalized_result: keyedArchiveResultSchema })

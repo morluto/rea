@@ -61,6 +61,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
     ],
   },
+  nativeToolchain: {
+    cases: [
+      "tests/acceptance/nativeToolchainCli.test.ts",
+      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
+    ],
+  },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
   },
@@ -84,6 +90,18 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
+  firmwareArchitectureCandidates: {
+    cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],
+  },
+  firmwareMmio: {
+    cases: [
+      "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
+      "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
+    ],
+  },
+  firmwareVectorTable: {
+    cases: ["tests/boundary/mcp/firmwareVectorTableMcpCli.test.ts"],
+  },
   uefiAnalysis: { cases: ["tests/acceptance/uefiFirmware.test.ts"] },
   flutter: { cases: ["tests/boundary/cli/flutterCli.test.ts"] },
   fridaInstrumentation: { cases: ["tests/boundary/cli/fridaCli.test.ts"] },
@@ -119,6 +137,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   kernelModule: { cases: ["tests/acceptance/kernelModuleCli.test.ts"] },
   kuna: { cases: ["tests/boundary/mcp/kunaCloseRetryMcp.test.ts"] },
+  labviewArtifact: { cases: ["tests/boundary/cli/labviewRsrcCli.test.ts"] },
   managedStatic: { cases: ["tests/acceptance/managedCliOutput.test.ts"] },
   managedWorkflow: {
     cases: ["tests/boundary/mcp/managedWorkflowUnknownIdentityMcp.test.ts"],
@@ -138,6 +157,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   nativeMacOS: {
     cases: ["tests/acceptance/nativeMachoParenthesizedCli.test.ts"],
   },
+  nativeUi: {
+    cases: ["tests/boundary/mcp/nativeUiFactsMcp.test.ts"],
+  },
+  nativeWindows: {
+    cases: ["tests/boundary/mcp/windowsProcessSamplingMcp.test.ts"],
+  },
   packetCapture: { cases: ["tests/boundary/mcp/packetCaptureMcp.test.ts"] },
   pcap: { cases: ["tests/acceptance/pcapCredentialErrorsCliMcp.test.ts"] },
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
@@ -153,6 +178,14 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
+  protobufDescriptors: {
+    cases: ["tests/acceptance/protobufDescriptorsCli.test.ts"],
+  },
+  managedFeatureInventory: {
+    cases: ["tests/acceptance/managedFeatureInventoryCli.test.ts"],
+  },
+  uniffiLibrary: { cases: ["tests/acceptance/uniffiLibraryCli.test.ts"] },
   recordedCrash: { cases: ["tests/boundary/mcp/recordedCrashMcp.test.ts"] },
   releaseExposure: { cases: ["tests/acceptance/releaseExposureCli.test.ts"] },
   reverseEngineering: {

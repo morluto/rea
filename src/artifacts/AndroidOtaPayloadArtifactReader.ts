@@ -13,7 +13,7 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
@@ -253,9 +253,10 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         : withAndroidOtaPayloadSignature(payload.value, payloadSignature);
     if (parsed.ok) {
       this.#payload = parsed.value;
-      this.#coverageStatus = parsed.value.blobTruncated
-        ? "unknown"
-        : "complete";
+      this.#coverageStatus =
+        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+          ? "unknown"
+          : "complete";
       this.#limitations = [...parsed.value.limitations];
     } else {
       if (parsed.error.kind === "limit") throw parseFailure(parsed.error);
@@ -306,11 +307,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
 
 const FORMAT = "android-ota-payload";
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact(FORMAT, `${LABEL} is malformed: ${detail}`, options);
+const formatFailure = malformedArtifactFor(FORMAT, LABEL);
 
 const parseFailure = (
   failure: AndroidOtaPayloadParseError,
@@ -333,9 +330,8 @@ const parseFailure = (
 };
 
 /**
- * The inventory already recorded why it will not rebuild this partition, so
- * every refusal stays per-member content that is unavailable. Inventory keeps
- * the partition table and the reason instead of failing the whole scan.
+ * Inventory and reconstruction can both establish why a partition's content
+ * is unavailable. Keep the refusal on the member so the partition table stays available.
  */
 const refusedContent = (
   refusal: NonNullable<AndroidOtaPartition["extractRefusal"]>,
@@ -354,17 +350,13 @@ const reconstructFailure = (
   if (
     failure._tag === "AndroidOtaPayloadUnsupportedOperation" ||
     failure._tag === "AndroidOtaPayloadBlobTruncated"
-  ) {
-    const limitation = androidOtaExtractRefusalLimitation(
+  )
+    return refusedContent(
       failure._tag === "AndroidOtaPayloadBlobTruncated"
         ? "blob_truncated"
         : "unsupported_operations",
+      failure,
     );
-    return new ArtifactEntryContentUnavailable(failure.message, limitation, {
-      traversal: { status: "unknown", limitations: [limitation] },
-      cause: failure,
-    });
-  }
   if (failure._tag === "AndroidOtaPayloadIntegrityFailure")
     return new ArtifactReaderFailure("integrity", failure.message, {
       cause: failure,
@@ -382,6 +374,22 @@ const reconstructFailure = (
 const partitionInfo = (info: AndroidOtaPartition["newPartitionInfo"]) => ({
   size: info.size,
   hash_hex: info.hashHex,
+});
+
+const partitionMetadata = (partition: AndroidOtaPartition) => ({
+  new_partition_info: partitionInfo(partition.newPartitionInfo),
+  old_partition_info:
+    partition.oldPartitionInfo === null
+      ? null
+      : partitionInfo(partition.oldPartitionInfo),
+  version: partition.version,
+  run_postinstall: partition.runPostinstall,
+  postinstall_path: partition.postinstallPath,
+  filesystem_type: partition.filesystemType,
+  operation_counts: [...partition.operationCounts],
+  total_data_length: partition.totalDataLength,
+  merge_operation_count: partition.mergeOperationCount,
+  estimate_cow_size: partition.estimateCowSize,
 });
 
 const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
@@ -410,19 +418,7 @@ const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
       index: partition.index,
       name: partition.name,
       extractable: partition.extractable,
-      new_partition_info: partitionInfo(partition.newPartitionInfo),
-      old_partition_info:
-        partition.oldPartitionInfo === null
-          ? null
-          : partitionInfo(partition.oldPartitionInfo),
-      version: partition.version,
-      run_postinstall: partition.runPostinstall,
-      postinstall_path: partition.postinstallPath,
-      filesystem_type: partition.filesystemType,
-      operation_counts: [...partition.operationCounts],
-      total_data_length: partition.totalDataLength,
-      merge_operation_count: partition.mergeOperationCount,
-      estimate_cow_size: partition.estimateCowSize,
+      ...partitionMetadata(partition),
     },
     sourcePath: partition.path,
     partition,
@@ -458,19 +454,7 @@ const toMetadata = (payload: AndroidOtaPayload): AndroidOtaPayloadMetadata => ({
     index: partition.index,
     name: partition.name,
     path: partition.path,
-    new_partition_info: partitionInfo(partition.newPartitionInfo),
-    old_partition_info:
-      partition.oldPartitionInfo === null
-        ? null
-        : partitionInfo(partition.oldPartitionInfo),
-    version: partition.version,
-    run_postinstall: partition.runPostinstall,
-    postinstall_path: partition.postinstallPath,
-    filesystem_type: partition.filesystemType,
-    operation_counts: [...partition.operationCounts],
-    total_data_length: partition.totalDataLength,
-    merge_operation_count: partition.mergeOperationCount,
-    estimate_cow_size: partition.estimateCowSize,
+    ...partitionMetadata(partition),
     extractable: partition.extractable,
   })),
   dynamic_partition_groups: payload.dynamicPartitionGroups.map((group) => ({

@@ -58,53 +58,39 @@ export const declareBorrowedEvidenceInput = <Schema extends z.ZodType>(
   return schema;
 };
 
-/** The application replaces only declared Evidence inputs, retaining ordinary fields. */
-export type ResolvedEvidenceRequestInput<
-  Input,
-  Seen = never,
-> = Input extends EvidenceInput
-  ? Evidence
+type ProjectEvidenceInput<Input, Carrier, Seen> = Input extends EvidenceInput
+  ? Carrier
   : Input extends Seen
     ? Input
     : Input extends readonly unknown[]
       ? {
-          [Index in keyof Input]: ResolvedEvidenceRequestInput<
+          [Index in keyof Input]: ProjectEvidenceInput<
             Input[Index],
+            Carrier,
             Seen | Input
           >;
         }
       : Input extends object
         ? {
-            [Key in keyof Input]: ResolvedEvidenceRequestInput<
+            [Key in keyof Input]: ProjectEvidenceInput<
               Input[Key],
+              Carrier,
               Seen | Input
             >;
           }
         : Input;
 
+/** The application replaces only declared Evidence inputs, retaining ordinary fields. */
+export type ResolvedEvidenceRequestInput<
+  Input,
+  Seen = never,
+> = ProjectEvidenceInput<Input, Evidence, Seen>;
+
 /** Envelope facts are typed; each unadmitted Evidence carrier remains unknown. */
 export type EvidenceRequestFrameInput<
   Input,
   Seen = never,
-> = Input extends EvidenceInput
-  ? unknown
-  : Input extends Seen
-    ? Input
-    : Input extends readonly unknown[]
-      ? {
-          [Index in keyof Input]: EvidenceRequestFrameInput<
-            Input[Index],
-            Seen | Input
-          >;
-        }
-      : Input extends object
-        ? {
-            [Key in keyof Input]: EvidenceRequestFrameInput<
-              Input[Key],
-              Seen | Input
-            >;
-          }
-        : Input;
+> = ProjectEvidenceInput<Input, unknown, Seen>;
 
 export type EvidenceInputPath = readonly (string | number)[];
 type Visitor<Failure> = (

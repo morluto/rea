@@ -235,55 +235,47 @@ const flattenValue = (
   coverage: ProjectedPropertyCoverage[],
   presence: "present" | "absent" | "unknown-coverage" = "present",
 ): void => {
-  if (presence !== "present") {
-    fields.push({
-      path,
-      presence,
-      state: "unknown",
-      value: null,
-      reason:
-        "reason" in value ? value.reason : "Property presence is uncertain.",
-    });
-    return;
+  if (presence === "present") {
+    if (value.status === "literal") {
+      fields.push({
+        path,
+        presence,
+        state: "literal",
+        value: value.value,
+        reason: null,
+      });
+      return;
+    }
+    if (value.status === "union") {
+      fields.push({
+        path,
+        presence,
+        state: "union",
+        value: [...value.values],
+        reason: null,
+      });
+      return;
+    }
+    if (!("reason" in value)) {
+      const container = semanticContainer(value);
+      coverage.push({ path, ...container.coverage });
+      for (const slot of container.slots)
+        flattenValue(
+          slot.value,
+          `${path}${semanticPropertyPointer([slot.name])}`,
+          fields,
+          coverage,
+          slot.presence,
+        );
+      return;
+    }
   }
-  if (value.status === "literal") {
-    fields.push({
-      path,
-      presence,
-      state: "literal",
-      value: value.value,
-      reason: null,
-    });
-    return;
-  }
-  if (value.status === "union") {
-    fields.push({
-      path,
-      presence,
-      state: "union",
-      value: [...value.values],
-      reason: null,
-    });
-    return;
-  }
-  if ("reason" in value) {
-    fields.push({
-      path,
-      presence,
-      state: "unknown",
-      value: null,
-      reason: value.reason,
-    });
-    return;
-  }
-  const container = semanticContainer(value);
-  coverage.push({ path, ...container.coverage });
-  for (const slot of container.slots)
-    flattenValue(
-      slot.value,
-      `${path}${semanticPropertyPointer([slot.name])}`,
-      fields,
-      coverage,
-      slot.presence,
-    );
+  fields.push({
+    path,
+    presence,
+    state: "unknown",
+    value: null,
+    reason:
+      "reason" in value ? value.reason : "Property presence is uncertain.",
+  });
 };

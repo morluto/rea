@@ -894,10 +894,9 @@ describe("Swift partial conformance reference retention", () => {
     ]);
   });
 
-  it("retains protocol and type targets when the protocol name is unmapped", () => {
-    const bytes = swiftConformanceTypeReferenceImage(2);
-    bytes.writeInt32LE(0x5000 - 0xd08, 0xd08);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  const expectUnnamedProtocolConformance = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+  ): void => {
     expect(result.swift_conformances).toMatchObject([
       {
         type_name: "NSObject",
@@ -907,6 +906,13 @@ describe("Swift partial conformance reference retention", () => {
         decode: { status: "partial" },
       },
     ]);
+  };
+
+  it("retains protocol and type targets when the protocol name is unmapped", () => {
+    const bytes = swiftConformanceTypeReferenceImage(2);
+    bytes.writeInt32LE(0x5000 - 0xd08, 0xd08);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expectUnnamedProtocolConformance(result);
     expect(result.swift_dispatch_slots).toEqual([]);
   });
 
@@ -915,15 +921,7 @@ describe("Swift partial conformance reference retention", () => {
     bytes.writeUInt32LE(4, 0xd00);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
-    expect(result.swift_conformances).toMatchObject([
-      {
-        type_name: "NSObject",
-        protocol_name: null,
-        protocol_target: { address: "0x100000d00", file_offset: 3328 },
-        witness_table: { address: "0x100000e00", file_offset: 3584 },
-        decode: { status: "partial" },
-      },
-    ]);
+    expectUnnamedProtocolConformance(result);
   });
 
   it("retains other facts when a protocol name is invalid UTF-8", () => {
@@ -931,15 +929,7 @@ describe("Swift partial conformance reference retention", () => {
     bytes.writeUInt8(0xff, 0xe50);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
-    expect(result.swift_conformances).toMatchObject([
-      {
-        type_name: "NSObject",
-        protocol_name: null,
-        protocol_target: { address: "0x100000d00", file_offset: 3328 },
-        witness_table: { address: "0x100000e00", file_offset: 3584 },
-        decode: { status: "partial" },
-      },
-    ]);
+    expectUnnamedProtocolConformance(result);
   });
 
   it("retains mixed readable witness slots when a later slot is unmapped", () => {
@@ -1400,6 +1390,115 @@ describe("Objective-C ivar alignment metadata", () => {
         decode: { status: "decoded" },
       },
     ]);
+  });
+});
+
+/**
+ * Fixture's class with three ivars as Swift emits them: `state` at a fixed
+ * offset, `tail` with a zero placeholder offset, and `registrar` whose type
+ * has no fixed layout (offset, size and alignment 1 stored as placeholders).
+ */
+const swiftLayoutFixture = (initializer: boolean) => {
+  const bytes = fixture();
+  // Root class and metaclass, so superclass bindings add no coverage reasons.
+  // 0x40 is objc4 RO_HAS_SWIFT_INITIALIZER on Fixture's class_ro_t.
+  bytes.writeUInt32LE(initializer ? 0x42 : 2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeUInt32LE(3, 0x504);
+  bytes.writeUInt32LE(3, 0x520);
+  bytes.writeUInt32LE(8, 0x524);
+  bytes.writeBigUInt64LE(base + 0x6a0n, 0x528);
+  bytes.writeBigUInt64LE(base + 0x6c0n, 0x530);
+  bytes.writeBigUInt64LE(base + 0x6e0n, 0x538);
+  bytes.writeUInt32LE(3, 0x540);
+  bytes.writeUInt32LE(8, 0x544);
+  bytes.write("tail\0", 0x6c0);
+  bytes.write("q\0", 0x6e0);
+  bytes.writeBigUInt64LE(base + 0x6a8n, 0x548);
+  bytes.writeBigUInt64LE(base + 0x6d0n, 0x550);
+  bytes.writeBigUInt64LE(base + 0x6e8n, 0x558);
+  bytes.write("registrar\0", 0x6d0);
+  bytes.write("\0", 0x6e8);
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C ivar layout assigned by a Swift metadata initializer", () => {
+  it("reports placeholder offsets and layouts as unknown when the class has a Swift initializer", () => {
+    const result = swiftLayoutFixture(true);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, alignment, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          alignment,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: "i",
+        offset: 8,
+        size: 8,
+        alignment: 8,
+        decode: { status: "decoded", reason: null },
+      },
+      {
+        name: "tail",
+        type_encoding: "q",
+        offset: null,
+        size: 8,
+        alignment: 8,
+        decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
+      },
+      {
+        name: "registrar",
+        type_encoding: null,
+        offset: null,
+        size: null,
+        alignment: null,
+        decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "ivar Fixture.tail: ivar_layout_assigned_at_load; ivar Fixture.registrar: ivar_layout_assigned_at_load",
+    });
+  });
+
+  it("keeps stored zero offsets and sizes of a class without a Swift initializer", () => {
+    const result = swiftLayoutFixture(false);
+    expect(
+      result.objc_ivars.map(({ name, offset, size, alignment, decode }) => ({
+        name,
+        offset,
+        size,
+        alignment,
+        status: decode.status,
+      })),
+    ).toEqual([
+      { name: "state", offset: 8, size: 8, alignment: 8, status: "decoded" },
+      { name: "tail", offset: 0, size: 8, alignment: 8, status: "decoded" },
+      {
+        name: "registrar",
+        offset: 0,
+        size: 0,
+        alignment: 1,
+        status: "decoded",
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
   });
 });
 
@@ -3205,6 +3304,46 @@ const protocolClassPropertiesImage = (
   return bytes;
 };
 
+type ObjcDispatchFixture = Parameters<typeof decodeObjcDispatchFacets>[0];
+
+const emptyObjcDispatchResult = (): ObjcDispatchFixture["result"] => ({
+  objc_classes: [],
+  objc_protocols: [],
+  objc_categories: [],
+  swift_decls: [],
+  objc_ivars: [],
+  objc_protocol_records: [],
+  objc_dispatch_implementations: [],
+  swift_conformances: [],
+  swift_dispatch_slots: [],
+  swift_symbols: [],
+  relative_pointers: [],
+  coverage: [],
+  db_save_result: null,
+});
+
+const objcDispatchLocation = (addr: bigint) => ({
+  address: `0x${addr.toString(16)}`,
+  file_offset: 0,
+});
+
+const objcDispatchSourceReaders: Pick<
+  ObjcDispatchFixture["readers"],
+  "location" | "evidence" | "offset"
+> = {
+  location: objcDispatchLocation,
+  evidence: (addr, description) => [
+    {
+      kind: "binary_metadata",
+      description,
+      location: objcDispatchLocation(addr),
+      artifact_path: "/fixture",
+      artifact_sha256: "0".repeat(64),
+    },
+  ],
+  offset: () => 0,
+};
+
 describe("Objective-C protocol class properties", () => {
   /** Append LC_DYLD_INFO_ONLY at 184; rebase stream is at 192, bind stream is at 200. */
   const withLegacyFixups = (bytes: Buffer): Buffer => {
@@ -3426,22 +3565,8 @@ describe("Objective-C protocol class properties", () => {
   });
 
   it("propagates unexpected errors thrown while resolving _classProperties", () => {
-    const result: Parameters<typeof decodeObjcDispatchFacets>[0]["result"] = {
-      objc_classes: [],
-      objc_protocols: [],
-      objc_categories: [],
-      swift_decls: [],
-      objc_ivars: [],
-      objc_protocol_records: [],
-      objc_dispatch_implementations: [],
-      swift_conformances: [],
-      swift_dispatch_slots: [],
-      swift_symbols: [],
-      relative_pointers: [],
-      coverage: [],
-      db_save_result: null,
-    };
-    const readers: Parameters<typeof decodeObjcDispatchFacets>[0]["readers"] = {
+    const result = emptyObjcDispatchResult();
+    const readers: ObjcDispatchFixture["readers"] = {
       pointer: (addr) => {
         if (addr === 0x1000n) return 0x2000n;
         if (addr === 0x2008n) return 0x3000n;
@@ -3455,20 +3580,7 @@ describe("Objective-C protocol class properties", () => {
       },
       bound: () => undefined,
       string: () => "FixtureProtocol",
-      location: (addr) => ({
-        address: `0x${addr.toString(16)}`,
-        file_offset: 0,
-      }),
-      evidence: (addr, description) => [
-        {
-          kind: "binary_metadata",
-          description,
-          location: { address: `0x${addr.toString(16)}`, file_offset: 0 },
-          artifact_path: "/fixture",
-          artifact_sha256: "0".repeat(64),
-        },
-      ],
-      offset: () => 0,
+      ...objcDispatchSourceReaders,
     };
     expect(() =>
       decodeObjcDispatchFacets({
@@ -3490,21 +3602,7 @@ describe("Objective-C protocol class properties", () => {
 
 describe("Objective-C class method owner index parity", () => {
   it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
-    const result: Parameters<typeof decodeObjcDispatchFacets>[0]["result"] = {
-      objc_classes: [],
-      objc_protocols: [],
-      objc_categories: [],
-      swift_decls: [],
-      objc_ivars: [],
-      objc_protocol_records: [],
-      objc_dispatch_implementations: [],
-      swift_conformances: [],
-      swift_dispatch_slots: [],
-      swift_symbols: [],
-      relative_pointers: [],
-      coverage: [],
-      db_save_result: null,
-    };
+    const result = emptyObjcDispatchResult();
     const classNames = ["Alpha", "Beta", "Alpha"]; // includes duplicate class name edge case
     const segments = [
       {
@@ -3521,7 +3619,7 @@ describe("Objective-C class method owner index parity", () => {
         size: classNames.length * 8,
       },
     ];
-    const readers: Parameters<typeof decodeObjcDispatchFacets>[0]["readers"] = {
+    const readers: ObjcDispatchFixture["readers"] = {
       pointer: (addr) => {
         if (addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8))
           return 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256);
@@ -3573,20 +3671,7 @@ describe("Objective-C class method owner index parity", () => {
         const idx = Math.floor(Number(addr - 0x700000n) / 256);
         return `${classNames[idx]!}_${meta ? "cls" : "inst"}_${idx}`;
       },
-      location: (addr) => ({
-        address: `0x${addr.toString(16)}`,
-        file_offset: 0,
-      }),
-      evidence: (addr, description) => [
-        {
-          kind: "binary_metadata",
-          description,
-          location: { address: `0x${addr.toString(16)}`, file_offset: 0 },
-          artifact_path: "/fixture",
-          artifact_sha256: "0".repeat(64),
-        },
-      ],
-      offset: () => 0,
+      ...objcDispatchSourceReaders,
     };
     let budget = 1000;
     decodeObjcDispatchFacets({

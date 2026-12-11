@@ -55,7 +55,10 @@ Then use its `normalized_result.parent_evidence_id` with
 ```
 
 Other row facets are `protocols`, `http-uris` and `unattributed-addresses`.
-Defaults are offset 0 and limit 64. DNS question pages give address counts;
+Defaults are offset 0 and limit 64. A row page can return fewer rows than
+`limit` to fit the 1 MiB analysis-view page budget; continue from
+`coverage.next_offset`. If one row cannot fit, that page is refused and the
+complete parent Evidence remains available. DNS question pages give address counts;
 select one exact retained question to page its addresses. Diagnostic windows
 count UTF-16 code units; other windows count rows. Missing/ambiguous selectors
 fail. Unknown legacy diagnostics remain unknown, not an observed empty stream.

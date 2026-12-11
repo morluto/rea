@@ -7,6 +7,16 @@ import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedRe
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 
+function expectReturnedRequire(source: string, expected: boolean): void {
+  const analysis = analyzeJavaScriptStaticSource(source);
+  expect(analysis.parse_error_count).toBe(0);
+  expect(analysis.references).toEqual(
+    expected
+      ? [expect.objectContaining({ kind: "require", specifier: null })]
+      : [],
+  );
+}
+
 it.each([
   [
     'const box={make(){return {};}};box.make=()=>module;box.make().require("./shared.cjs");',
@@ -79,13 +89,7 @@ it.each([
 ] as const)(
   "selects returned references at the member read: %s",
   (source, expected) => {
-    const analysis = analyzeJavaScriptStaticSource(source);
-    expect(analysis.parse_error_count).toBe(0);
-    expect(analysis.references).toEqual(
-      expected
-        ? [expect.objectContaining({ kind: "require", specifier: null })]
-        : [],
-    );
+    expectReturnedRequire(source, expected);
   },
 );
 
@@ -156,15 +160,7 @@ it.each([
 ] as const)(
   "retains captured values independently of later member reads: %s",
   (expression, expected) => {
-    const analysis = analyzeJavaScriptStaticSource(
-      `${expression}.require('./shared.cjs');`,
-    );
-    expect(analysis.parse_error_count).toBe(0);
-    expect(analysis.references).toEqual(
-      expected
-        ? [expect.objectContaining({ kind: "require", specifier: null })]
-        : [],
-    );
+    expectReturnedRequire(`${expression}.require('./shared.cjs');`, expected);
   },
 );
 
@@ -216,15 +212,7 @@ it.each([
 ] as const)(
   "uses property-read ownership before invoking a returned callable: %s",
   (expression, expected) => {
-    const analysis = analyzeJavaScriptStaticSource(
-      `${expression}.require('./shared.cjs');`,
-    );
-    expect(analysis.parse_error_count).toBe(0);
-    expect(analysis.references).toEqual(
-      expected
-        ? [expect.objectContaining({ kind: "require", specifier: null })]
-        : [],
-    );
+    expectReturnedRequire(`${expression}.require('./shared.cjs');`, expected);
   },
 );
 
@@ -247,15 +235,7 @@ it.each([
 ] as const)(
   "preserves the class property receiver before invoking its value: %s",
   (expression, expected) => {
-    const analysis = analyzeJavaScriptStaticSource(
-      `${expression}.require('./shared.cjs');`,
-    );
-    expect(analysis.parse_error_count).toBe(0);
-    expect(analysis.references).toEqual(
-      expected
-        ? [expect.objectContaining({ kind: "require", specifier: null })]
-        : [],
-    );
+    expectReturnedRequire(`${expression}.require('./shared.cjs');`, expected);
   },
 );
 
@@ -265,18 +245,15 @@ it.each([
 ] as const)(
   "keeps static and instance selector alternatives correlated: %s",
   (selection, expected) => {
-    const analysis = analyzeJavaScriptStaticSource(`
+    expectReturnedRequire(
+      `
     class C {
       static first(){return {}} first(){return module}
       static second(){return module} second(){return {}}
     }
     const selected=flag?${selection};selected().require('./shared.cjs');
-  `);
-    expect(analysis.parse_error_count).toBe(0);
-    expect(analysis.references).toEqual(
-      expected
-        ? [expect.objectContaining({ kind: "require", specifier: null })]
-        : [],
+  `,
+      expected,
     );
   },
 );

@@ -335,9 +335,11 @@ type RecordedPath = {
 };
 
 type TargetPathUncertainty = {
+  linkInfo: boolean;
   local: boolean;
   network: boolean;
   suffix: boolean;
+  relativePath: boolean;
   environment: boolean;
 };
 
@@ -511,9 +513,11 @@ const observationsOf = (
         : "";
   const targets = targetPaths(report, uncertainty);
   const targetPathUnknown =
+    uncertainty.linkInfo ||
     uncertainty.local ||
     uncertainty.network ||
     uncertainty.suffix ||
+    uncertainty.relativePath ||
     uncertainty.environment;
   const iconDifference = iconDiffersFromTarget(
     report.string_data.icon_location,
@@ -654,102 +658,99 @@ const fits = (bytes: Buffer, offset: number, size: number): boolean =>
   offset <= bytes.length &&
   size <= bytes.length - offset;
 
-const readAnsiAt = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "ANSI string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = slice.indexOf(0);
-  if (end === -1) {
-    note(
-      walk,
-      "malformed_structure",
-      base + offset,
-      "ANSI string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("latin1");
+const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
+  const unicode = encoding === "utf16le";
+  const label = unicode ? "Unicode" : "ANSI";
+  return (
+    view: Buffer,
+    base: number,
+    offset: number,
+    field: number,
+    walk: Walk,
+    minimum = 0,
+  ): string | null => {
+    if (offset === 0) return null;
+    if (offset < minimum || offset >= view.length) {
+      note(
+        walk,
+        "malformed_structure",
+        base + field,
+        `${label} string offset is outside the data area`,
+      );
+      return null;
+    }
+    const slice = view.subarray(offset);
+    const end = unicode ? utf16TerminatorOf(slice) : slice.indexOf(0);
+    if (end === -1) {
+      note(
+        walk,
+        unicode && slice.length % 2 === 1
+          ? "odd_unicode_length"
+          : "malformed_structure",
+        base + offset,
+        `${label} string has no NUL terminator inside its structure`,
+      );
+      return null;
+    }
+    charge(walk, end);
+    return slice.subarray(0, end).toString(encoding);
+  };
 };
 
-const readUtf16At = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "Unicode string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = utf16TerminatorOf(slice);
-  if (end === -1) {
-    note(
-      walk,
-      slice.length % 2 === 1 ? "odd_unicode_length" : "malformed_structure",
-      base + offset,
-      "Unicode string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("utf16le");
-};
+const readAnsiAt = linkInfoStringReader("latin1");
+const readUtf16At = linkInfoStringReader("utf16le");
 
-const parseVolume = (
+const LINK_INFO_BLOCKS = {
+  VolumeID: { field: 12, minimum: 16 },
+  CommonNetworkRelativeLink: { field: 20, minimum: 20 },
+} as const;
+
+const linkInfoBlock = (
   linkInfo: BinaryReader,
-  base: number,
-  offset: number,
-  field: number,
   walk: Walk,
-): NonNullable<WindowsShortcut["link_info"]>["volume"] => {
+  offset: number,
+  label: keyof typeof LINK_INFO_BLOCKS,
+): BinaryReader | null => {
   if (offset === 0) return null;
-  const view = linkInfo.bytes;
-  if (!fits(view, offset, 16)) {
+  const { field, minimum } = LINK_INFO_BLOCKS[label];
+  const { bytes, little, format } = linkInfo;
+  const base = walk.offset;
+  if (!fits(bytes, offset, minimum)) {
     note(
       walk,
       "truncated",
-      offset < view.length ? base + offset : base + field,
-      "VolumeID is truncated",
+      base + (offset < bytes.length ? offset : field),
+      `${label} is truncated`,
     );
     return null;
   }
   const size = linkInfo.u32(offset);
-  if (size < 16 || !fits(view, offset, size)) {
+  if (size < minimum || !fits(bytes, offset, size)) {
     note(
       walk,
       "block_size_overrun",
       base + offset,
-      "VolumeID size overruns LinkInfo",
+      `${label} size overruns LinkInfo`,
     );
     return null;
   }
-  const volume = view.subarray(offset, offset + size);
-  const reader = new BinaryReader(volume, linkInfo.little, linkInfo.format);
+  return new BinaryReader(
+    bytes.subarray(offset, offset + size),
+    little,
+    format,
+  );
+};
+
+const parseVolume = (
+  linkInfo: BinaryReader,
+  offset: number,
+  walk: Walk,
+): NonNullable<WindowsShortcut["link_info"]>["volume"] => {
+  const reader = linkInfoBlock(linkInfo, walk, offset, "VolumeID");
+  if (reader === null) return null;
+  const { bytes: volume } = reader;
+  const size = volume.length;
+  const base = walk.offset + offset;
   const labelOffset = reader.u32(12);
   // MS-SHLLINK 2.3.1: exactly 0x14 selects VolumeLabelOffsetUnicode, and that
   // field exists for no other value. The two label encodings never coexist.
@@ -758,7 +759,7 @@ const parseVolume = (
     note(
       walk,
       "truncated",
-      base + offset + 16,
+      base + 16,
       "VolumeID ends before VolumeLabelOffsetUnicode",
     );
   return {
@@ -766,46 +767,31 @@ const parseVolume = (
     serial: reader.u32(8).toString(16).toUpperCase().padStart(8, "0"),
     label: hasUnicodeLabel
       ? null
-      : readAnsiAt(volume, base + offset, labelOffset, 12, walk, 16),
+      : readAnsiAt(volume, base, labelOffset, 12, walk, 16),
     label_unicode:
       hasUnicodeLabel && size >= 20
-        ? readUtf16At(volume, base + offset, reader.u32(16), 16, walk, 20)
+        ? readUtf16At(volume, base, reader.u32(16), 16, walk, 20)
         : null,
   };
 };
 
 const parseNetwork = (
   linkInfo: BinaryReader,
-  base: number,
   offset: number,
-  field: number,
   walk: Walk,
 ): NonNullable<
   WindowsShortcut["link_info"]
 >["common_network_relative_link"] => {
-  if (offset === 0) return null;
-  const view = linkInfo.bytes;
-  if (!fits(view, offset, 20)) {
-    note(
-      walk,
-      "truncated",
-      offset < view.length ? base + offset : base + field,
-      "CommonNetworkRelativeLink is truncated",
-    );
-    return null;
-  }
-  const size = linkInfo.u32(offset);
-  if (size < 20 || !fits(view, offset, size)) {
-    note(
-      walk,
-      "block_size_overrun",
-      base + offset,
-      "CommonNetworkRelativeLink size overruns LinkInfo",
-    );
-    return null;
-  }
-  const block = view.subarray(offset, offset + size);
-  const reader = new BinaryReader(block, linkInfo.little, linkInfo.format);
+  const reader = linkInfoBlock(
+    linkInfo,
+    walk,
+    offset,
+    "CommonNetworkRelativeLink",
+  );
+  if (reader === null) return null;
+  const { bytes: block } = reader;
+  const size = block.length;
+  const base = walk.offset + offset;
   // MS-SHLLINK 2.3.2: DeviceNameOffset (and its Unicode twin) are only
   // meaningful when ValidDevice is set; otherwise the fields are ignored.
   const flags = reader.u32(4);
@@ -818,7 +804,7 @@ const parseNetwork = (
     note(
       walk,
       "truncated",
-      base + offset + 20,
+      base + 20,
       "CommonNetworkRelativeLink ends before its declared Unicode offsets",
     );
   const unicode = declaresUnicode && size >= 0x1c;
@@ -828,17 +814,10 @@ const parseNetwork = (
   // fixed header while the existing truncation issue marks coverage partial.
   const dataOffset = unicode ? 0x1c : 0x14;
   const result = {
-    net_name: readAnsiAt(
-      block,
-      base + offset,
-      netNameOffset,
-      8,
-      walk,
-      dataOffset,
-    ),
+    net_name: readAnsiAt(block, base, netNameOffset, 8, walk, dataOffset),
     net_name_unicode: readUtf16At(
       block,
-      base + offset,
+      base,
       netNameOffsetUnicode,
       20,
       walk,
@@ -846,7 +825,7 @@ const parseNetwork = (
     ),
     device_name: readAnsiAt(
       block,
-      base + offset,
+      base,
       deviceNameOffset,
       12,
       walk,
@@ -854,7 +833,7 @@ const parseNetwork = (
     ),
     device_name_unicode: readUtf16At(
       block,
-      base + offset,
+      base,
       deviceNameOffsetUnicode,
       24,
       walk,
@@ -929,9 +908,7 @@ const parseLinkInfo = (
       common_network_relative_link_and_path_suffix: (flags & 0x2) !== 0,
     },
     volume:
-      (flags & 0x1) !== 0
-        ? parseVolume(reader, walk.offset, volumeOffset, 12, walk)
-        : null,
+      (flags & 0x1) !== 0 ? parseVolume(reader, volumeOffset, walk) : null,
     local_base_path:
       (flags & 0x1) !== 0
         ? readAnsiAt(view, walk.offset, localOffset, 16, walk, stringOffset)
@@ -948,9 +925,7 @@ const parseLinkInfo = (
           )
         : null,
     common_network_relative_link:
-      (flags & 0x2) !== 0
-        ? parseNetwork(reader, walk.offset, networkOffset, 20, walk)
-        : null,
+      (flags & 0x2) !== 0 ? parseNetwork(reader, networkOffset, walk) : null,
     common_path_suffix: readAnsiAt(
       view,
       walk.offset,
@@ -968,20 +943,24 @@ const parseLinkInfo = (
       stringOffset,
     ),
   };
+  const missingUnicodeOffsets = declaresUnicodeOffsets && !hasUnicodeOffsets;
   walk.pathUncertainty.local ||=
     (flags & 0x1) !== 0 &&
+    (missingUnicodeOffsets ||
+      selectedPathUnreadable(
+        localOffset,
+        info.local_base_path,
+        localUnicodeOffset,
+        info.local_base_path_unicode,
+      ));
+  walk.pathUncertainty.suffix ||=
+    missingUnicodeOffsets ||
     selectedPathUnreadable(
-      localOffset,
-      info.local_base_path,
-      localUnicodeOffset,
-      info.local_base_path_unicode,
+      suffixOffset,
+      info.common_path_suffix,
+      suffixUnicodeOffset,
+      info.common_path_suffix_unicode,
     );
-  walk.pathUncertainty.suffix ||= selectedPathUnreadable(
-    suffixOffset,
-    info.common_path_suffix,
-    suffixUnicodeOffset,
-    info.common_path_suffix_unicode,
-  );
   walk.pathUncertainty.network ||=
     (flags & 0x2) !== 0 &&
     networkOffset !== 0 &&
@@ -1382,9 +1361,11 @@ export const parseWindowsShortcut = async (
     stringBytes: 0,
     maxStringBytes: input.max_string_bytes,
     pathUncertainty: {
+      linkInfo: false,
       local: false,
       network: false,
       suffix: false,
+      relativePath: false,
       environment: false,
     },
   };
@@ -1396,6 +1377,9 @@ export const parseWindowsShortcut = async (
     (flags & 0x00000002) !== 0 && !walk.stopped
       ? parseLinkInfo(reader, walk)
       : null;
+  if ((flags & 0x00000002) !== 0 && linkInfo === null) {
+    walk.pathUncertainty.linkInfo = true;
+  }
   const stringData: WindowsShortcut["string_data"] = {
     name: null,
     relative_path: null,
@@ -1419,6 +1403,9 @@ export const parseWindowsShortcut = async (
       stringData[key] = field;
       if (field === null) break;
     }
+  }
+  if ((flags & 0x00000008) !== 0 && stringData.relative_path === null) {
+    walk.pathUncertainty.relativePath = true;
   }
   const extraData = !walk.stopped
     ? await parseExtraData(reader, walk, input.max_extra_data_blocks, signal)

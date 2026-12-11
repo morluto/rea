@@ -1,10 +1,23 @@
+import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
 import { expect, it, vi } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
+
+const singleAddressQuery = (
+  query: string,
+  labelsHex: string[] | null,
+  address: string,
+) => ({
+  query,
+  query_labels_hex: labelsHex,
+  response_addresses: [address],
+  response_address_count: 1,
+});
 
 const capture = (
   tsharkStderr: string,
@@ -14,6 +27,7 @@ const capture = (
     response_addresses: string[];
     response_address_count: number;
   }[] = [],
+  httpUris: string[] = [],
 ): AnalysisViewParent => {
   const target = {
     path: "/recordings/input.pcap",
@@ -36,28 +50,11 @@ const capture = (
       capinfos_identity_status: "unresolved",
     },
     target,
-    file_type: "pcap",
-    encapsulation: "Ethernet",
-    packet_count: 0,
-    capture_start: null,
-    capture_end: null,
-    capture_duration_seconds: null,
-    snapshot_length: null,
-    endpoints: [],
-    endpoint_count: 0,
+    ...emptyPcapCaptureFields(),
     dns_queries: dnsQueries,
     dns_query_count: dnsQueries.length,
-    tls_sni_values: [],
-    tls_sni_count: 0,
-    protocol_distribution: [],
-    protocol_count: 0,
-    http_request_uris: [],
-    http_request_uri_count: 0,
-    http_uri_redaction_count: 0,
-    unattributed_dns_addresses: [],
-    unattributed_dns_address_count: 0,
-    unattributed_dns_packet_count: 0,
-    coverage: "complete",
+    http_request_uris: httpUris,
+    http_request_uri_count: httpUris.length,
     diagnostics: { capinfos_stderr: "", tshark_stderr: tsharkStderr },
   };
   const evidence = createEvidence(
@@ -116,30 +113,10 @@ it("pages diagnostics without splitting a surrogate pair", () => {
 
 it("selects colliding DNS displays by label identity and retains unknown occurrences", () => {
   const parent = capture("", [
-    {
-      query: "a.b",
-      query_labels_hex: ["612e62"],
-      response_addresses: ["192.0.2.1"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: ["61", "62"],
-      response_addresses: ["192.0.2.2"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.3"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.4"],
-      response_address_count: 1,
-    },
+    singleAddressQuery("a.b", ["612e62"], "192.0.2.1"),
+    singleAddressQuery("a.b", ["61", "62"], "192.0.2.2"),
+    singleAddressQuery("a.b", null, "192.0.2.3"),
+    singleAddressQuery("a.b", null, "192.0.2.4"),
   ]);
   const view = {
     kind: "pcap",
@@ -164,12 +141,7 @@ it.each([
   "refuses capture Evidence that omits %s instead of defaulting it",
   (_label, path) => {
     const parent = capture("", [
-      {
-        query: "a.example",
-        query_labels_hex: ["61", "6578616d706c65"],
-        response_addresses: ["192.0.2.9"],
-        response_address_count: 1,
-      },
+      singleAddressQuery("a.example", ["61", "6578616d706c65"], "192.0.2.9"),
     ]);
     const report = structuredClone(parent.normalizedResult) as Record<
       string,
@@ -196,24 +168,9 @@ it.each([
 
 it("caches sealed pcap parents and matches query_index and query_labels_hex parity", () => {
   const queries = [
-    {
-      query: "a.b",
-      query_labels_hex: ["612e62"],
-      response_addresses: ["192.0.2.1"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b",
-      query_labels_hex: ["61", "62"],
-      response_addresses: ["192.0.2.2"],
-      response_address_count: 1,
-    },
-    {
-      query: "unique.example",
-      query_labels_hex: null,
-      response_addresses: ["192.0.2.3"],
-      response_address_count: 1,
-    },
+    singleAddressQuery("a.b", ["612e62"], "192.0.2.1"),
+    singleAddressQuery("a.b", ["61", "62"], "192.0.2.2"),
+    singleAddressQuery("unique.example", null, "192.0.2.3"),
   ];
   const unsealed = capture("", queries);
   const sealed: AnalysisViewParent = {
@@ -289,4 +246,41 @@ it("caches sealed pcap parents and matches query_index and query_labels_hex pari
   } finally {
     parseSpy.mockRestore();
   }
+});
+
+it("continues byte-limited URI pages without dropping or truncating rows", () => {
+  const uris = Array.from(
+    { length: 48 },
+    (_, index) => `/item/${String(index)}?${"x".repeat(30_000)}`,
+  );
+  const parent = capture("", [], uris);
+  const request = (offset: number) =>
+    projectAnalysisView(parent, {
+      kind: "pcap",
+      facet: "http-uris",
+      limit: uris.length,
+      offset,
+    });
+  const first = request(0);
+  if (!first.ok) throw first.error;
+  if (first.value.kind !== "pcap" || first.value.page.facet !== "http-uris")
+    throw new Error("Expected a PCAP HTTP URI page");
+  const next = first.value.coverage.next_offset;
+  expect(next).toBe(first.value.page.items.length);
+  expect(next).toBeGreaterThan(0);
+  expect(next).toBeLessThan(uris.length);
+  expect(first.value.coverage.total).toBe(uris.length);
+  expect(Buffer.byteLength(JSON.stringify(first.value))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  if (next === null) throw new Error("Expected continuation");
+  const second = request(next);
+  if (!second.ok) throw second.error;
+  if (second.value.kind !== "pcap" || second.value.page.facet !== "http-uris")
+    throw new Error("Expected a PCAP HTTP URI page");
+  expect([...first.value.page.items, ...second.value.page.items]).toEqual(uris);
+  expect(second.value.coverage.next_offset).toBeNull();
+  expect(Buffer.byteLength(JSON.stringify(second.value))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
 });

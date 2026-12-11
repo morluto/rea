@@ -1,10 +1,10 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
 import { z } from "zod";
-import type { AnalysisError } from "../analysisErrorBase.js";
 import {
-  analysisViewInputError,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -19,19 +19,15 @@ import {
   nativeInvestigationNodeSchema,
   nativeInvestigationProviderSchema,
 } from "../native/nativeInvestigationGraph.js";
-import { err, ok, type Result } from "../result.js";
+import { ok } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
 const page = analysisViewPageFields("interface-builder");
@@ -96,51 +92,9 @@ const tally = (values: readonly string[]): Record<string, number> =>
   Object.fromEntries(sortedCountEntries(countValues(values)));
 
 type InterfaceBuilderReport = z.output<typeof interfaceBuilderAnalysisSchema>;
-type InterfaceBuilderPage = z.output<typeof interfaceBuilderViewRequestSchema>;
-
-const pageRows = <Row>(rows: readonly Row[], view: InterfaceBuilderPage) => ({
-  rows: rows.slice(view.offset, view.offset + view.limit),
-  total: rows.length,
-});
-
-const selectDocumentRows = <
-  Row extends { readonly evidence: readonly { artifact_path: unknown }[] },
->(
-  rows: readonly Row[],
-  view: InterfaceBuilderPage,
-  document: string | undefined,
-) =>
-  document === undefined
-    ? pageRows(rows, view)
-    : selectViewRows(
-        rows,
-        view,
-        (row) =>
-          row.evidence.some((evidence) => evidence.artifact_path === document),
-        (row) => row,
-      );
-
 const readReport = createAnalysisViewResultReader(
   interfaceBuilderAnalysisSchema,
 );
-
-/** Admit a well-formed report bound to its recorded target, if one exists. */
-const parseInterfaceBuilderReport = (
-  parent: AnalysisViewParent,
-): Result<InterfaceBuilderReport, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    report.graph.target_sha256 !== report.target_sha256 ||
-    (subject !== undefined && subject.sha256 !== report.target_sha256)
-  )
-    return invalidAnalysisViewSubject(
-      "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
-    );
-  return parsed;
-};
 
 /** Every decoded document with graph tallies; rows stay in the retained parent. */
 const summarizeInterfaceBuilder = (
@@ -148,28 +102,26 @@ const summarizeInterfaceBuilder = (
   limitationCount: number,
 ) => {
   const { graph } = report;
+  const counts = {
+    nodes: graph.nodes.length,
+    edges: graph.edges.length,
+    coverage: graph.coverage.length,
+  };
   const total =
-    report.documents.length +
-    graph.nodes.length +
-    graph.edges.length +
-    graph.coverage.length;
+    report.documents.length + counts.nodes + counts.edges + counts.coverage;
   return {
     summary: interfaceBuilderSummarySchema.parse({
       target_sha256: report.target_sha256,
       provider: graph.provider,
       documents: report.documents,
-      available_counts: {
-        nodes: graph.nodes.length,
-        edges: graph.edges.length,
-        coverage: graph.coverage.length,
-      },
+      available_counts: counts,
       node_kinds: tally(graph.nodes.map((node) => node.kind)),
       edge_relations: tally(graph.edges.map((edge) => edge.relation)),
       coverage_statuses: tally(graph.coverage.map((row) => row.status)),
       truncated: graph.truncated,
       limitation_count: limitationCount,
     }),
-    coverage: completeWithinViewCoverage(total),
+    total,
   };
 };
 
@@ -185,18 +137,20 @@ export const projectInterfaceBuilderView = (
     return invalidAnalysisView(
       "Interface Builder decoding supports summary and interface-builder views.",
     );
-  const parsed = parseInterfaceBuilderReport(parent);
+  const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const { graph } = report;
-  const limitations = uniqueSorted([
-    ...parent.limitations,
-    ...report.limitations,
-  ]);
+  const subject = evidenceFileTarget(parent);
+  if (
+    graph.target_sha256 !== report.target_sha256 ||
+    (subject !== undefined && subject.sha256 !== report.target_sha256)
+  )
+    return invalidAnalysisViewSubject(
+      "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
+    );
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "decode_interface_builder" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "decode_interface_builder"),
     artifact: {
       path:
         evidenceSubjectDisplay(parent)?.local_path ??
@@ -207,7 +161,7 @@ export const projectInterfaceBuilderView = (
     ...(report.resource_root === undefined
       ? {}
       : { resource_root: report.resource_root }),
-    limitations,
+    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [
       "Rows describe recognized archive objects and connections only; unrecognized classes, fields and runtime-created UI remain unknown.",
       ...(graph.truncated
@@ -217,13 +171,13 @@ export const projectInterfaceBuilderView = (
         : []),
     ],
   };
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      ...summarizeInterfaceBuilder(report, limitations.length),
-    });
+  if (view.kind === "summary") {
+    const { summary, total } = summarizeInterfaceBuilder(
+      report,
+      shared.limitations.length,
+    );
+    return completeSummaryView(shared, view, summary, total);
+  }
   const document =
     view.collection === "nodes" || view.collection === "edges"
       ? view.document
@@ -232,34 +186,36 @@ export const projectInterfaceBuilderView = (
     document !== undefined &&
     !report.documents.some((row) => row.relative_path === document)
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "document"],
-          reason: "invalid_value",
-          message:
-            "Select an exact documents[].relative_path from this decoded report.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Select an exact documents[].relative_path from this decoded report.",
+      "document",
+    );
+  const matches =
+    document === undefined
+      ? undefined
+      : (row: InterfaceBuilderReport["graph"]["nodes" | "edges"][number]) =>
+          row.evidence.some((evidence) => evidence.artifact_path === document);
+  const context = {
+    ...shared,
+    kind: view.kind,
+    view,
+    source_truncated: graph.truncated,
+  };
+  const select = <Row>(rows: readonly Row[], matches?: (row: Row) => boolean) =>
+    selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      { matches, project: (row) => row },
+      context,
+      `Interface Builder ${view.collection}`,
     );
   const selected =
-    view.collection === "documents"
-      ? pageRows(report.documents, view)
-      : view.collection === "coverage"
-        ? pageRows(graph.coverage, view)
-        : view.collection === "nodes"
-          ? selectDocumentRows(graph.nodes, view, document)
-          : selectDocumentRows(graph.edges, view, document);
-  return ok({
-    kind: "interface-builder" as const,
-    view,
-    items: selected.rows,
-    ...shared,
-    source_truncated: graph.truncated,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+    view.collection === "nodes"
+      ? select(graph.nodes, matches)
+      : view.collection === "edges"
+        ? select(graph.edges, matches)
+        : view.collection === "documents"
+          ? select(report.documents)
+          : select(graph.coverage);
+  return ok({ ...context, ...selected });
 };

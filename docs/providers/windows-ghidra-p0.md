@@ -62,6 +62,34 @@ fixtures have no entry routine or imports and expose two exported functions.
 The same native snapshot, path-admission and cleanup requirements apply to EXEs
 and DLLs.
 
+## Database edit boundary
+
+Windows P0 is read-only. These database-edit operations are unavailable:
+
+| Operation                  | Windows P0  |
+| -------------------------- | ----------- |
+| `annotate_native_function` | Unavailable |
+| `set_address_name`         | Unavailable |
+| `set_addresses_names`      | Unavailable |
+| `define_native_data_types` | Unavailable |
+
+They return `capability_unavailable` before an edit starts. No configuration
+flag enables them, and changing the Windows MCP registration does not change
+the bridge's mutation boundary.
+
+For annotations from a Windows machine, run a separate Linux REA session inside
+WSL2. Install REA, Linux Ghidra and a supported Linux JDK in that environment
+using the [Ghidra setup instructions](../getting-started/installation.md#ghidra),
+and meet the [Linux process requirements](../getting-started/installation.md#linux-owned-process-prerequisite).
+Use Linux paths and reopen the target as a fresh import. Run the MCP server
+inside WSL2 too; connecting a client to the existing Windows server leaves the
+Windows boundary in place. A supported Linux or macOS host is another option.
+
+The new session has its own analysis state. In the default ephemeral mode,
+closing it discards annotations; original executable bytes remain unchanged.
+See [Ghidra provider semantics](ghidra-provider.md) for the separate optional
+checkpoint behavior.
+
 ## Configuration
 
 ```powershell
@@ -160,19 +188,25 @@ x64 host. The packaged verifier accepts the same flags. These fixtures are not
 compiler-produced programs. ARM64EC (machine 0xA641) and ARM64X are not admitted;
 this target support does not establish Windows-on-Arm host support.
 
-Recorded on Ghidra 12.1.4 with JDK 21 (no longer accepted); not yet re-run on
-12.2. That Windows x64 run completed the ARM64 application and ARMNT/Thumb DLL
+On Windows x64, Ghidra 12.2 with JDK 25 has completed the x86-64 application,
+x86-64 DLL and ARM64 application fixtures with default analyzers. These runs
+verified all 27 read-only operations, constant-return decompilation, byte searches,
+CLI/MCP file-offset parity, unchanged source bytes and owned cleanup. The x86-64
+application also completed the compact-reference controls.
+
+The earlier Ghidra 12.1.4 with JDK 21 run (no longer accepted) completed the
+ARM64 application and ARMNT/Thumb DLL
 fixtures' 26 read-only operations, constant-return decompilation, byte searches,
 CLI/MCP file-offset parity, source identity, and owned cleanup. The DLL fixture
 also verified the exported caller/callee relationship. The x86/x64 compact-reference value-flow battery does not cover
 ARM or ARM64 instructions. ARM64 EXE file-offset verification includes ambiguous
 mappings; the single-section ARM32 DLL cannot exercise that case.
 
-The runs used two logical CPUs, 512 MiB Node/JVM heaps, a 900-second startup
+Those earlier Ghidra 12.1.4 runs used two logical CPUs, 512 MiB Node/JVM heaps, a 900-second startup
 budget, and an explicit `REA_GHIDRA_DISABLED_ANALYZERS=WindowsResourceReference`
 test configuration. Default-analyzer runs exceeded the selected startup budget;
-resource-reference analysis and default-configuration completion are not
-established by these results. A Microsoft-signed Coreinfo ARM64 application also
+resource-reference analysis and default-configuration completion were not
+established by those earlier results. A Microsoft-signed Coreinfo ARM64 application also
 completed focused MCP decompilation, repeated readback, source-mapped memory
 reads, unchanged-input and cleanup checks. On this constrained host the first
 function query, including cold analysis, took about 434 seconds; its identical
@@ -220,8 +254,10 @@ object's private DACL. The random 256-bit bearer token stays in the private,
 immutable session descriptor and is redacted from diagnostic output.
 
 The batch launcher uses an absolute `cmd.exe`, fixed switches, delayed
-expansion disabled, and quoted tokens. Command-interpreter metacharacters in
-launch paths are unsupported. JVM home and temporary properties use quoted
+expansion disabled, and quoted tokens. Quotes, line breaks, and percent
+expansions in launch paths are unsupported. A percent span that appears only
+after the quoted tokens are joined is refused the same way. Quoted `&`, `^`,
+and `!` are passed through. JVM home and temporary properties use quoted
 `JDK_JAVA_OPTIONS`, preserving spaces. `APPDATA` and `LOCALAPPDATA` point into
 the private runtime, isolating Ghidra preferences, logs, and caches.
 

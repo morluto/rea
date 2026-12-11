@@ -1,3 +1,5 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { z } from "zod";
@@ -10,10 +12,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const aotSchema = flutterResultSchemas.inspect_dart_aot;
 
@@ -73,9 +72,7 @@ export const projectDartAotView = (
     },
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_dart_aot" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_dart_aot"),
     artifact: { path: report.target.path, sha256: report.target.sha256 },
     limitations: [...parent.limitations],
     unknowns: [
@@ -89,13 +86,7 @@ export const projectDartAotView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: { ...report, string_pool },
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, { ...report, string_pool });
   const collection = report.string_pool[view.collection];
   const items = collection.slice(view.offset, view.offset + view.limit);
   return ok({

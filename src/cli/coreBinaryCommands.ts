@@ -16,11 +16,12 @@ import type { CliInstance } from "./types.js";
 import {
   javaScriptApplicationCliProjection,
   runJavaScriptApplicationCommand,
+  type CliJavaScriptAnalysisHost,
 } from "./javascriptApplicationAnalysis.js";
 import { registerDecompileDirectoryCommand } from "./decompileDirectoryCommand.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../contracts/enhancedToolContracts.js";
-import { ELECTRON_TOOL_CONTRACTS } from "../contracts/javascript/electronToolContracts.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { runDirectOnTarget } from "./contractCommandRunners.js";
 import {
@@ -45,9 +46,16 @@ export const registerCoreBinaryCommands = (
   logger: Logger,
   runDirectAnalysis: DirectAnalysis["runDirectAnalysis"],
   environment: Readonly<Record<string, string | undefined>>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
 ): void => {
   const run = runDirectOnTarget(runDirectAnalysis, logger);
-  registerOverviewCommands(cli, logger, runDirectAnalysis, environment);
+  registerOverviewCommands(
+    cli,
+    logger,
+    runDirectAnalysis,
+    environment,
+    javascriptAnalysis,
+  );
   registerDecompileCommand(cli, logger, run);
   registerDecompileDirectoryCommand(cli, logger, run);
   registerSearchCommand(cli, logger, run);
@@ -187,12 +195,13 @@ const registerOverviewCommands = (
   logger: Logger,
   runDirectAnalysis: DirectAnalysis["runDirectAnalysis"],
   environment: Readonly<Record<string, string | undefined>>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
 ): void => {
   const description = "Get an overview of an app";
   const target = "App, program, or analysis database path";
   registerRoutedCommand(cli, logger, { description }, [
     commandRoute(
-      contractNamed(ELECTRON_TOOL_CONTRACTS, "analyze_javascript_application"),
+      JAVASCRIPT_APPLICATION_CONTRACT,
       {
         command: CLI_COMMANDS.analyze,
         description,
@@ -201,7 +210,7 @@ const registerOverviewCommands = (
         viewDelivery: { invalidJson: "view must be valid JSON" },
       },
       // Route JavaScript targets exactly like analyze-javascript-application.
-      runJavaScriptApplicationCommand(environment),
+      runJavaScriptApplicationCommand(environment, javascriptAnalysis),
       {
         takes: async ({ path }) =>
           typeof path === "string" && isJavaScriptApplicationPath(path),

@@ -78,6 +78,12 @@ export const discoverObjcProtocols = (
   };
 };
 
+type SwiftTypeItem = {
+  address: string;
+  name: string;
+  mangled_names: string[];
+};
+
 /** Categorize procedure names using Swift manglings at their exact addresses. */
 export const categorizeSwiftTypes = (
   procedures: readonly AddressedName[],
@@ -87,14 +93,7 @@ export const categorizeSwiftTypes = (
   } = {},
   symbols: readonly AddressedName[] = [],
 ) => {
-  const groups: Record<
-    string,
-    Array<{
-      address: string;
-      name: string;
-      mangled_names: string[];
-    }>
-  > = Object.fromEntries(
+  const groups: Record<string, SwiftTypeItem[]> = Object.fromEntries(
     ["classes", "structs", "enums", "protocols", "extensions", "other"].map(
       (category) => [category, []],
     ),
@@ -103,12 +102,11 @@ export const categorizeSwiftTypes = (
   const pattern = filter.pattern;
   const seen = new Set<string>();
   const unclassifiedNames = new Set<string>();
-  const unclassified: Array<{
-    address: string;
-    name: string;
-    mangled_names: string[];
-    reason: "category_not_decoded" | "conflicting_categories";
-  }> = [];
+  const unclassified: Array<
+    SwiftTypeItem & {
+      reason: "category_not_decoded" | "conflicting_categories";
+    }
+  > = [];
 
   for (const entry of procedures) {
     if (seen.has(entry.name)) continue;

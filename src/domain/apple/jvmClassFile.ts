@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 
 /** Maximum complete class-file buffer retained for FAT/JVM disambiguation. */
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
@@ -12,9 +12,7 @@ class ClassFileCursor {
   private readonly reader: BinaryReader;
 
   constructor(bytes: Uint8Array) {
-    const view = Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const view = bufferView(bytes);
     this.reader = new BinaryReader(view, false, "JVM class");
   }
 
@@ -127,15 +125,10 @@ const readConstant = (
     case 10:
     case 11:
     case 12:
+    case 15:
     case 17:
     case 18:
-      pool.first[index] = cursor.u2();
-      pool.second[index] = cursor.u2();
-      if (pool.first[index] === null || pool.second[index] === null)
-        return false;
-      break;
-    case 15:
-      pool.first[index] = cursor.u1();
+      pool.first[index] = tag === 15 ? cursor.u1() : cursor.u2();
       pool.second[index] = cursor.u2();
       if (pool.first[index] === null || pool.second[index] === null)
         return false;
@@ -149,10 +142,13 @@ const readConstant = (
 
 const poolHasTag = (
   pool: ConstantPool,
-  index: number,
+  index: number | null,
   ...tags: number[]
 ): boolean =>
-  Number.isInteger(index) && index > 0 && tags.includes(pool.tags[index] ?? -1);
+  index !== null &&
+  Number.isInteger(index) &&
+  index > 0 &&
+  tags.includes(pool.tags[index] ?? -1);
 
 const hasValidPoolReferences = (pool: ConstantPool, major: number): boolean => {
   for (let index = 1; index < pool.tags.length; index += 1) {
@@ -160,36 +156,22 @@ const hasValidPoolReferences = (pool: ConstantPool, major: number): boolean => {
     const first = pool.first[index] ?? null;
     const second = pool.second[index] ?? null;
     if ([7, 8, 16, 19, 20].includes(tag ?? -1)) {
-      if (first === null || !poolHasTag(pool, first, 1)) return false;
+      if (!poolHasTag(pool, first, 1)) return false;
       if (
         (tag === 16 && major < 51) ||
         ((tag === 19 || tag === 20) && major < 53)
       )
         return false;
     } else if ([9, 10, 11].includes(tag ?? -1)) {
-      if (
-        first === null ||
-        second === null ||
-        !poolHasTag(pool, first, 7) ||
-        !poolHasTag(pool, second, 12)
-      )
+      if (!poolHasTag(pool, first, 7) || !poolHasTag(pool, second, 12))
         return false;
     } else if (tag === 12) {
-      if (
-        first === null ||
-        second === null ||
-        !poolHasTag(pool, first, 1) ||
-        !poolHasTag(pool, second, 1)
-      )
+      if (!poolHasTag(pool, first, 1) || !poolHasTag(pool, second, 1))
         return false;
     } else if (tag === 15 && !validMethodHandle(pool, first, second, major)) {
       return false;
     } else if (tag === 17 || tag === 18) {
-      if (
-        second === null ||
-        !poolHasTag(pool, second, 12) ||
-        major < (tag === 17 ? 55 : 51)
-      )
+      if (!poolHasTag(pool, second, 12) || major < (tag === 17 ? 55 : 51))
         return false;
     }
   }
@@ -202,8 +184,7 @@ const validMethodHandle = (
   reference: number | null,
   major: number,
 ): boolean => {
-  if (kind === null || reference === null || kind < 1 || kind > 9 || major < 51)
-    return false;
+  if (kind === null || kind < 1 || kind > 9 || major < 51) return false;
   if (kind <= 4) return poolHasTag(pool, reference, 9);
   if (kind === 5 || kind === 8) return poolHasTag(pool, reference, 10);
   if (kind === 6 || kind === 7)
@@ -219,12 +200,7 @@ const readAttributes = (
   for (let index = 0; index < count; index += 1) {
     const name = cursor.u2();
     const length = cursor.u4();
-    if (
-      name === null ||
-      !poolHasTag(pool, name, 1) ||
-      length === null ||
-      !cursor.skip(length)
-    )
+    if (!poolHasTag(pool, name, 1) || length === null || !cursor.skip(length))
       return false;
   }
   return true;
@@ -239,8 +215,6 @@ const readMembers = (cursor: ClassFileCursor, pool: ConstantPool): boolean => {
     const descriptor = cursor.u2();
     const attributes = cursor.u2();
     if (
-      name === null ||
-      descriptor === null ||
       !poolHasTag(pool, name, 1) ||
       !poolHasTag(pool, descriptor, 1) ||
       attributes === null ||
@@ -264,7 +238,6 @@ export const isJvmClassFile = (bytes: Uint8Array): boolean => {
   const thisClass = cursor.u2();
   const superClass = cursor.u2();
   if (
-    thisClass === null ||
     !poolHasTag(pool, thisClass, 7) ||
     superClass === null ||
     (superClass !== 0 && !poolHasTag(pool, superClass, 7))
@@ -277,7 +250,7 @@ export const isJvmClassFile = (bytes: Uint8Array): boolean => {
   // to establish JVM identity when the same magic also identifies FAT.
   for (let index = 0; index < interfaces; index += 1) {
     const reference = cursor.u2();
-    if (reference === null || !poolHasTag(pool, reference, 7)) return false;
+    if (!poolHasTag(pool, reference, 7)) return false;
   }
   if (!readMembers(cursor, pool) || !readMembers(cursor, pool)) return false;
   const attributes = cursor.u2();

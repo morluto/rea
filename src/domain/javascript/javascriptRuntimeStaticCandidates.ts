@@ -75,7 +75,7 @@ export const mappedRuntimePaths = (
   const paths: MappedRuntimePath[] = [];
   const fileStyle =
     entity.location.kind === "file"
-      ? absoluteFilePathStyle(entity.location.value)
+      ? absolutePathStyle(entity.location.value)
       : null;
   if (entity.location.kind === "file" && layer.result.format === "directory") {
     const path = pathBelowRoot(layer.result.input_path, entity.location.value);
@@ -371,9 +371,8 @@ const candidateDigests = (
 };
 
 const pathBelowRoot = (root: string, value: string): string | null => {
-  const rootStyle = absoluteFilePathStyle(root);
-  if (rootStyle === null || rootStyle !== absoluteFilePathStyle(value))
-    return null;
+  const rootStyle = absolutePathStyle(root);
+  if (rootStyle === null || rootStyle !== absolutePathStyle(value)) return null;
   const remainder =
     rootStyle === "windows"
       ? win32.relative(root, value)
@@ -390,7 +389,7 @@ const pathBelowRoot = (root: string, value: string): string | null => {
   return relativeLogicalPath(portableRemainder);
 };
 
-const absoluteFilePathStyle = (path: string): "posix" | "windows" | null => {
+export const absolutePathStyle = (path: string): "posix" | "windows" | null => {
   if (
     /^[a-z]:[\\/]/iu.test(path) ||
     /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/u.test(path)

@@ -6,17 +6,18 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
-import { frameNavigated, trackBrowser } from "./cdpBrowserProvider.support.js";
+import {
+  clockReply,
+  frameNavigated,
+  trackBrowser,
+} from "./cdpBrowserProvider.support.js";
 
 const observeDuringPreparation = async (
   commandEvents: NonNullable<FakeOptions["commandEvents"]>,
 ) => {
   return observeWithFake({
     eventsBeforeReply: ["Network.enable", "Performance.getMetrics"],
-    commandResult: (command) =>
-      command.method === "Performance.getMetrics"
-        ? { metrics: [{ name: "Timestamp", value: 20 }] }
-        : undefined,
+    commandResult: clockReply,
     commandEvents,
   });
 };
@@ -254,10 +255,7 @@ it.each([
   async (_method, endReason, eventType, terminalEvent) => {
     const { observation } = await observeWithFake({
       eventsBeforeReply: ["Performance.getMetrics"],
-      commandResult: (command) =>
-        command.method === "Performance.getMetrics"
-          ? { metrics: [{ name: "Timestamp", value: 20 }] }
-          : undefined,
+      commandResult: clockReply,
       commandEvents: (command, origin) => {
         if (command.method !== "Performance.getMetrics") return undefined;
         return [

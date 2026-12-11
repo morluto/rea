@@ -29,6 +29,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
         context.logger,
         context.analysis.runDirectAnalysis,
         context.environment,
+        context.javascriptAnalysis,
       ),
   ),
   reverseEngineering: cliRegistrarWithEnvironment(
@@ -86,6 +87,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     "registerReleaseExposureCommands",
   ),
   go: cliRegistrar(() => import("./goCommands.js"), "registerGoCommands"),
+  labview: cliRegistrar(
+    () => import("./labviewCommands.js"),
+    "registerLabviewCommands",
+  ),
   il2cpp: cliRegistrar(
     () => import("./il2cppCommands.js"),
     "registerIl2cppCommands",
@@ -99,6 +104,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
   pythonPyc: cliRegistrar(
     () => import("./pythonPycCommands.js"),
     "registerPythonPycCommands",
+  ),
+  baml: cliRegistrar(() => import("./bamlCommands.js"), "registerBamlCommands"),
+  protobufDescriptors: cliRegistrar(
+    () => import("./protobufDescriptorCommands.js"),
+    "registerProtobufDescriptorCommands",
+  ),
+  managedFeatureInventory: cliRegistrar(
+    () => import("./managedFeatureInventoryCommands.js"),
+    "registerManagedFeatureInventoryCommands",
   ),
   debPackage: cliRegistrar(
     () => import("./debPackageCommands.js"),
@@ -168,7 +182,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./pcapCommands.js"),
     "registerPcapCommands",
   ),
-  flutter: cliRegistrar(
+  flutter: cliRegistrarWithEnvironment(
     () => import("./flutterCommands.js"),
     "registerFlutterCommands",
   ),
@@ -216,6 +230,20 @@ export const CLI_COMMAND_REGISTRATIONS = {
   electron: cliRegistrarWithEnvironment(
     () => import("./electronCommands.js"),
     "registerElectronCommands",
+  ),
+  javaScriptApplication: plain(
+    () => import("./javascriptApplicationAnalysis.js"),
+    (module, context) =>
+      module.registerJavaScriptApplicationCommand(
+        context.cli,
+        context.logger,
+        context.environment,
+        context.javascriptAnalysis,
+      ),
+  ),
+  javaScriptRuntimeReconciliation: cliRegistrar(
+    () => import("./electronCommands.js"),
+    "registerJavaScriptRuntimeReconciliationCommand",
   ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
@@ -273,7 +301,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./webSourceLocationCommands.js"),
     "registerWebSourceLocationCommands",
   ),
-  application: cliRegistrar(
+  application: cliRegistrarWithEnvironment(
     () => import("./applicationCommands.js"),
     "registerApplicationCommands",
   ),
@@ -316,10 +344,14 @@ const CLI_FAMILY_REGISTRATIONS: {
     "releaseExposure",
     "go",
     "il2cpp",
+    "labview",
     "model",
     "gpu",
     "rust",
     "pythonPyc",
+    "baml",
+    "protobufDescriptors",
+    "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
     "vsixPackage",
@@ -348,7 +380,11 @@ const CLI_FAMILY_REGISTRATIONS: {
     "advancedBrowser",
     "browserScenario",
   ],
-  electron: ["electron"],
+  electron: [
+    "electron",
+    "javaScriptApplication",
+    "javaScriptRuntimeReconciliation",
+  ],
   "javascript-runtime": ["javaScriptRuntimeObservation"],
   application: [
     "guidance",
