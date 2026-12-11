@@ -752,6 +752,7 @@
 * centralize Electron finding source lookups ([#17975](https://github.com/morluto/rea/issues/17975)) ([ea3789e](https://github.com/morluto/rea/commit/ea3789e544bcec4295f071c91944e5a0831b51b8))
 * centralize firmware vector report defaults ([#18244](https://github.com/morluto/rea/issues/18244)) ([805450c](https://github.com/morluto/rea/commit/805450c813efd934aa2ba40d058a5eb51263903f))
 * centralize Mach-O FAT slice identity validation ([#18250](https://github.com/morluto/rea/issues/18250)) ([0a01912](https://github.com/morluto/rea/commit/0a0191246975e1ce1cdd22d615d181588a04235d))
+* centralize queued provider admission ([#19186](https://github.com/morluto/rea/issues/19186)) ([ffcf8a9](https://github.com/morluto/rea/commit/ffcf8a9356db638dd252fd004b9202baf006f4b3))
 * check desktop file checkpoints once ([#18987](https://github.com/morluto/rea/issues/18987)) ([1b8322a](https://github.com/morluto/rea/commit/1b8322ad2cfd73708a0b26b9d16b406d46f011b0))
 * **ci:** collect fixed-ceiling facts in one AST walk ([#16141](https://github.com/morluto/rea/issues/16141)) ([e6e7420](https://github.com/morluto/rea/commit/e6e7420ed0253808871285cf1ee4e4f337687f88))
 * **ci:** collect verifier import edges in one parse ([#16124](https://github.com/morluto/rea/issues/16124)) ([595867a](https://github.com/morluto/rea/commit/595867a90c3203226cb2b2cb6dcb9f5c31f18966))
