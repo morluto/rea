@@ -2066,6 +2066,7 @@
 * **snapshot:** share provider and workflow entry key assembly ([#16193](https://github.com/morluto/rea/issues/16193)) ([6131c04](https://github.com/morluto/rea/commit/6131c040f0771e3c3b9f6d4c566e2d819a08b203))
 * **source-map:** reuse parser failure constructors ([#16989](https://github.com/morluto/rea/issues/16989)) ([d0bab91](https://github.com/morluto/rea/commit/d0bab9178a0ff40372e6043979710006f861aa7e))
 * **source-map:** share budget descriptor construction ([#17244](https://github.com/morluto/rea/issues/17244)) ([dc721ed](https://github.com/morluto/rea/commit/dc721ed0da665fb12859401545c939184988f7c2))
+* **source-map:** share embedded content checks ([#18937](https://github.com/morluto/rea/issues/18937)) ([a0438ee](https://github.com/morluto/rea/commit/a0438eeb934f4eb9198f9cee3ae61380ce7f2ccc))
 * **source-map:** share segment lower bound ([#15925](https://github.com/morluto/rea/issues/15925)) ([fb084e2](https://github.com/morluto/rea/commit/fb084e21b2e93aead2b5315950287f1ec2af4cea))
 * **sourcemap:** share malformed input diagnostics ([#17078](https://github.com/morluto/rea/issues/17078)) ([1b519a0](https://github.com/morluto/rea/commit/1b519a0a648a85336ad516cdd94d386aa136c845))
 * **sqlite:** reuse text decoding for ASCII identifiers ([#16848](https://github.com/morluto/rea/issues/16848)) ([d2342c9](https://github.com/morluto/rea/commit/d2342c949de149372eb7e70d5aed17f516ef03cb))
