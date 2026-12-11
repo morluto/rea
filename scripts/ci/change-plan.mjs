@@ -11,6 +11,7 @@ import {
   WINDOWS_EXECUTABLE_SELECTION_INPUTS,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
+import { isGitAncestor } from "./git-ancestry.mjs";
 
 // Actionlint validates workflow syntax only. The semantic suite asserts these
 // workflows' release, publication and self-hosted runner safeguards.
@@ -567,17 +568,7 @@ export const gitRepository = (cwd = process.cwd()) => {
     execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
   return {
     mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => {
-      try {
-        execFileSync("git", ["merge-base", "--is-ancestor", ancestor, head], {
-          cwd,
-          stdio: "ignore",
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
     // Disable rename detection so both the removed and added paths participate.
     changedFiles: (base, head) =>
       git("diff", "--name-only", "--no-renames", "-z", base, head)
