@@ -4,7 +4,7 @@ import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { GO_BINARY_PROVIDER_IDENTITY } from "./GoBinaryProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   assertArtifactReadActive,
   yieldArtifactRead,
@@ -248,8 +248,8 @@ export class GoBinaryProvider implements GoBinaryPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       GO_BINARY_PROVIDER_IDENTITY,
       OPERATION,
     );

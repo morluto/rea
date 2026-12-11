@@ -6,7 +6,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactResourceScope,
   assertArtifactReadActive,
 } from "../../resources/index.js";
@@ -32,8 +32,8 @@ export class ElfDependenciesProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEPENDENCIES_PROVIDER,
       OPERATION,
     );

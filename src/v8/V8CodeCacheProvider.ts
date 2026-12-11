@@ -6,7 +6,7 @@ import {
   ArtifactResourceScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  closeArtifactResources,
+  closeArtifactScope,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../ports/v8CodeCache/V8CodeCachePort.js";
@@ -34,8 +34,8 @@ export class V8CodeCacheProvider implements V8CodeCachePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       V8_CODE_CACHE_PROVIDER_IDENTITY,
       OPERATION,
     );

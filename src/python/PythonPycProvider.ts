@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "./PythonPycProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../resources/index.js";
@@ -110,8 +110,8 @@ export class PythonPycProvider implements PythonPycPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PYTHON_PYC_PROVIDER_IDENTITY,
       OPERATION,
     );

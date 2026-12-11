@@ -1,5 +1,5 @@
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -57,11 +57,7 @@ export class DwarfUnitsProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      DWARF_UNITS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, DWARF_UNITS_PROVIDER, OPERATION);
   }
 
   async inspect(

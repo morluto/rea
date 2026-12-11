@@ -5,7 +5,7 @@ import {
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
   ArtifactResourceScope,
@@ -37,8 +37,8 @@ export class PeCertificatesProvider implements PeCertificatesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_CERTIFICATES_PROVIDER,
       OPERATION,
     );

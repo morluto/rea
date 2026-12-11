@@ -4,7 +4,7 @@ import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -44,8 +44,8 @@ export class MachoFunctionStartsProvider implements MachoFunctionStartsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       MACHO_FUNCTION_STARTS_PROVIDER,
       OPERATION,
     );

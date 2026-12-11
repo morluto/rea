@@ -1,6 +1,6 @@
 import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
@@ -38,8 +38,8 @@ export class NativeInitializersProvider implements NativeInitializersPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_INITIALIZERS_PROVIDER,
       OPERATION,
     );

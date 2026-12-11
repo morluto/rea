@@ -1,6 +1,6 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -89,8 +89,8 @@ export class UniffiLibraryProvider implements UniffiLibraryPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       UNIFFI_LIBRARY_PROVIDER,
       OPERATION,
     );

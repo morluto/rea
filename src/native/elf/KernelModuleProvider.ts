@@ -1,6 +1,6 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -27,8 +27,8 @@ export class KernelModuleProvider implements KernelModulePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       KERNEL_MODULE_PROVIDER,
       OPERATION,
     );

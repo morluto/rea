@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "./ProtobufDescriptorsProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -80,8 +80,8 @@ export class ProtobufDescriptorsProvider implements ProtobufDescriptorsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY,
       OPERATION,
     );

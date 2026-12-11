@@ -1,6 +1,6 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -28,8 +28,8 @@ export class KernelBuildConfigProvider implements KernelBuildConfigPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       KERNEL_BUILD_CONFIG_PROVIDER,
       OPERATION,
     );

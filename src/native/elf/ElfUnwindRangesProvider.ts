@@ -4,7 +4,7 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
@@ -34,8 +34,8 @@ export class ElfUnwindRangesProvider implements ElfUnwindRangesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_UNWIND_RANGES_PROVIDER,
       OPERATION,
     );

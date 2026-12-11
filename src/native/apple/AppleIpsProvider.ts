@@ -2,7 +2,7 @@ import {
   completedStableArtifactObservation,
   type StableArtifactSnapshot,
   projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   readStableArtifact,
   withStableArtifactHandle,
   artifactFileCompletion,
@@ -48,11 +48,7 @@ export class AppleIpsProvider implements AppleIpsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      APPLE_IPS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, APPLE_IPS_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectAppleIpsInput, options?: ExecutionOptions) {

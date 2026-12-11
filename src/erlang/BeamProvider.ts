@@ -1,6 +1,6 @@
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "./ErlangBeamProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
   ArtifactResourceScope,
@@ -29,8 +29,8 @@ export class BeamProvider implements BeamPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ERLANG_BEAM_PROVIDER_IDENTITY,
       OPERATION,
     );
