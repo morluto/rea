@@ -134,6 +134,7 @@ export const COREBOOT_CBFS_ENTRY_UNREADABLE_FIELDS = [
   "declared_hash_hex",
   "payload_entry_point",
   "payload_segment_count",
+  "payload_segments_compressed",
 ] as const;
 
 export type CorebootCbfsEntryUnreadableField =
@@ -168,6 +169,7 @@ export const corebootCbfsEntryMetadataSchema = z.strictObject({
     .regex(/^0x[0-9a-f]+$/u)
     .nullable(),
   payload_segment_count: z.number().int().nonnegative().nullable(),
+  payload_segments_compressed: z.boolean().nullable(),
   unreadable_fields: z.array(z.enum(COREBOOT_CBFS_ENTRY_UNREADABLE_FIELDS)),
 });
 

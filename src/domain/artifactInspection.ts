@@ -508,7 +508,8 @@ const formatProbes = (
         (row.format_metadata.cbfs_type === "stage" ||
           row.format_metadata.cbfs_type === "legacy-stage" ||
           row.format_metadata.cbfs_type === "bootblock" ||
-          row.format_metadata.cbfs_type === "self"),
+          (row.format_metadata.cbfs_type === "self" &&
+            row.format_metadata.payload_segments_compressed === false)),
     );
     const probes: ArtifactInspectionResult["next_probes"] = [
       {

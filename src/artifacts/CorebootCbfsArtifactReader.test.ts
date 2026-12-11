@@ -547,7 +547,12 @@ describe("CorebootCbfsArtifactReader", () => {
         kind: "coreboot-cbfs-entry",
         payload_entry_point: null,
         payload_segment_count: null,
-        unreadable_fields: ["payload_entry_point", "payload_segment_count"],
+        payload_segments_compressed: null,
+        unreadable_fields: [
+          "payload_entry_point",
+          "payload_segment_count",
+          "payload_segments_compressed",
+        ],
       });
     }
 
@@ -638,5 +643,103 @@ describe("CorebootCbfsArtifactReader", () => {
     );
     expect(absentVsValidEntry?.classification).toBe("changed");
     expect(absentVsValidEntry?.dimensions).toEqual(["metadata"]);
+
+    // 8. Truncated FMAP ROM whose declared COREBOOT area extends past EOF must
+    // report unknown coverage with an explicit limitation even if surviving
+    // prefix LARCHIVE entries end in erased flash.
+    const fullFmapRom = buildCorebootCbfsRom({
+      romSize: 0x4000,
+      entries: [{ name: "config", type: 0x50, data: Buffer.from("TRUNC=1\n") }],
+    });
+    const truncatedFmapPath = await writeRom(
+      "truncated_fmap.rom",
+      fullFmapRom.subarray(0, 0x1000),
+    );
+    const truncSnap = await scanCanonicalArtifactInventory(truncatedFmapPath);
+    expect(truncSnap.manifest.root_format).toBe("coreboot-cbfs");
+    expect(truncSnap.coverage.status).toBe("unknown");
+    expect(
+      truncSnap.limitations.some(
+        (l) =>
+          l.includes('Coreboot FMAP area "COREBOOT"') &&
+          l.includes("extends past carrier file size"),
+      ),
+    ).toBe(true);
+
+    // 9. SELF payload with outer compression "none" but LZMA-compressed CODE
+    // segment must NOT trigger the uncompressed code-analysis recommendation.
+    const compressedSelf = buildSyntheticSelfPayload(0x0010_0000n);
+    compressedSelf.writeUInt32BE(1, 4); // CODE segment compression = LZMA
+    const compressedSelfRom = buildCorebootCbfsRom({
+      entries: [
+        {
+          name: "fallback/payload",
+          type: 0x20,
+          data: compressedSelf,
+          compression: "none",
+        },
+      ],
+    });
+    const compressedSelfPath = await writeRom(
+      "compressed_self.rom",
+      compressedSelfRom,
+    );
+    const compressedSelfSnap =
+      await scanCanonicalArtifactInventory(compressedSelfPath);
+    const compressedSelfOcc = compressedSelfSnap.occurrences.find(
+      (o) => o.logical_path === "cbfs/fallback/payload",
+    );
+    expect(compressedSelfOcc?.format_metadata).toMatchObject({
+      kind: "coreboot-cbfs-entry",
+      compression: "none",
+      payload_segments_compressed: true,
+      unreadable_fields: [],
+    });
+    const compressedSelfEv = createEvidence(
+      {
+        kind: "archive",
+        path: compressedSelfPath,
+        sha256: compressedSelfSnap.manifest.root_sha256,
+        format: "coreboot-cbfs",
+      },
+      { id: "native", name: "Native", version: "1" },
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: compressedSelfSnap,
+      },
+    );
+    const compressedSelfInsp = createArtifactInspection(compressedSelfEv);
+    expect(
+      compressedSelfInsp.next_probes.some(
+        (p) => p.operation === "inspect_firmware_architecture_candidates",
+      ),
+    ).toBe(false);
+
+    // 10. Repeated malformed attributes across many members stay bounded in
+    // both per-entry warnings and root coverage limitations.
+    const floodAttrs = Buffer.alloc(100 * 8);
+    for (let i = 0; i < 100; i++) {
+      floodAttrs.write("StgH", i * 8, "ascii");
+      floodAttrs.writeUInt32BE(8, i * 8 + 4);
+    }
+    const floodRom = buildCorebootCbfsRom({
+      romSize: 0x2_0000,
+      entries: Array.from({ length: 80 }, (_, idx) => ({
+        name: `s_${String(idx)}`,
+        type: 0x11,
+        data: Buffer.alloc(0),
+        rawAttributes: floodAttrs,
+      })),
+    });
+    const floodPath = await writeRom("warning_flood.rom", floodRom);
+    const floodSnap = await scanCanonicalArtifactInventory(floodPath);
+    expect(floodSnap.coverage.status).toBe("unknown");
+    expect(floodSnap.limitations.length).toBeLessThanOrEqual(36);
+    expect(
+      floodSnap.limitations.some((l) =>
+        l.includes("additional CBFS per-entry metadata limitation(s) omitted"),
+      ),
+    ).toBe(true);
   });
 });

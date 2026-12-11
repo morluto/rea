@@ -32,6 +32,7 @@ import {
   resolveCorebootCbfsEofHeaderOffset,
 } from "../domain/firmware/corebootCbfs.js";
 import type {
+  CorebootCbfsCompression,
   CorebootCbfsEntryMetadata,
   CorebootCbfsEntryUnreadableField,
   CorebootCbfsMasterHeader,
@@ -56,6 +57,25 @@ const FMAP_MAX_BYTES =
   COREBOOT_FMAP_HEADER_BYTES +
   COREBOOT_FMAP_MAX_AREAS * COREBOOT_FMAP_AREA_BYTES;
 const TAIL_CHECK_CHUNK_BYTES = 64 * 1024;
+/** Cap per-entry detailed decode warnings and root summary copies so crafted headers cannot exhaust heap. */
+const MAX_DETAILED_LIMITATION_ENTRIES = 64;
+const MAX_ROOT_ENTRY_LIMITATIONS = 32;
+const SHARED_DECODE_LIMITATION =
+  "CBFS entry metadata contains decode limitations (detailed per-entry messages capped at 64 members).";
+const SHARED_NORMALIZED_NAME_LIMITATION =
+  "CBFS member name was normalized to a safe logical path.";
+const SHARED_UNKNOWN_COMPRESSION_LIMITATION =
+  "Stored payload compression is unknown because CBFS metadata could not be completely decoded; bytes are exposed as-is without decompression.";
+const SHARED_COMPRESSED_SELF_LIMITATION =
+  "SELF payload contains compressed segments and is exposed as stored SELF bytes without decompression.";
+const SHARED_COMPRESSED_LIMITATIONS: Record<
+  Exclude<CorebootCbfsCompression, "none" | "unknown">,
+  string
+> = {
+  lzma: "Stored payload uses CBFS lzma compression and is exposed as compressed bytes without decompression.",
+  lz4: "Stored payload uses CBFS lz4 compression and is exposed as compressed bytes without decompression.",
+  zstd: "Stored payload uses CBFS zstd compression and is exposed as compressed bytes without decompression.",
+};
 
 const hasLarchiveMagic = (buf: Uint8Array): boolean => {
   if (buf.length < 8) return false;
@@ -227,6 +247,12 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
     let regionStart: number | null = null;
     let regionEnd: number | null = null;
     if (fmap !== null) {
+      if (fmap.declared_size > initial.size) {
+        coverageUnknown = true;
+        limitations.push(
+          `Coreboot FMAP declares ROM size 0x${fmap.declared_size.toString(16)} exceeding carrier file size 0x${initial.size.toString(16)}; trailing flash regions are truncated or absent.`,
+        );
+      }
       const areasByName = keyedBy(fmap.areas, (area) => area.name);
       for (const candidateName of ["COREBOOT", "FW_MAIN_A", "FW_MAIN_B"]) {
         const lookup = uniqueKeyed(areasByName, candidateName);
@@ -237,17 +263,42 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           );
           break;
         }
-        if (lookup.value !== undefined && lookup.value.present_in_file) {
-          regionStart = lookup.value.offset;
-          regionEnd = lookup.value.offset + lookup.value.size;
-          break;
+        if (lookup.value !== undefined) {
+          if (lookup.value.present_in_file) {
+            regionStart = lookup.value.offset;
+            regionEnd = lookup.value.offset + lookup.value.size;
+            break;
+          }
+          // Preserve truncated declared extent as unknown coverage rather than
+          // silently skipping to a shorter fallback region and calling it complete.
+          const declaredEnd = lookup.value.offset + lookup.value.size;
+          coverageUnknown = true;
+          limitations.push(
+            `Coreboot FMAP area "${candidateName}" (0x${lookup.value.offset.toString(16)}..0x${declaredEnd.toString(16)}) extends past carrier file size 0x${initial.size.toString(16)}; declared members beyond EOF may be missing.`,
+          );
+          if (lookup.value.offset < initial.size && lookup.value.size > 0) {
+            regionStart = lookup.value.offset;
+            regionEnd = initial.size;
+            break;
+          }
         }
       }
+    }
+    if (masterHeader !== null && masterHeader.rom_size > initial.size) {
+      coverageUnknown = true;
+      limitations.push(
+        `CBFS master header declares ROM size 0x${masterHeader.rom_size.toString(16)} exceeding carrier file size 0x${initial.size.toString(16)}; coverage is incomplete.`,
+      );
     }
     if (regionStart === null && masterHeader !== null) {
       if (masterHeader.cbfs_offset < initial.size) {
         regionStart = masterHeader.cbfs_offset;
         regionEnd = initial.size;
+      } else {
+        coverageUnknown = true;
+        limitations.push(
+          `CBFS master header cbfs_offset 0x${masterHeader.cbfs_offset.toString(16)} lies past carrier file size 0x${initial.size.toString(16)}; CBFS region is absent.`,
+        );
       }
     }
     if (regionStart === null) {
@@ -277,6 +328,10 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
     let stageCount = 0;
     let payloadCount = 0;
     let totalDeclaredBytes = 0n;
+    let detailedLimitationEntries = 0;
+    let detailedSanitizedEntries = 0;
+    let rootEntryLimitationCount = 0;
+    let omittedRootLimitationCount = 0;
     const expansionBudget =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
 
@@ -317,9 +372,12 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           );
         }
 
+        const omitDetailedWarnings =
+          detailedLimitationEntries >= MAX_DETAILED_LIMITATION_ENTRIES;
         let parsedEntry = parseCorebootCbfsFileHeader(hdrSlice, pos, {
           availableRegionBytes: regionEnd - pos,
           allowPartialSlice: true,
+          omitDetailedAttributeLimitations: omitDetailedWarnings,
         });
         if (parsedEntry.ok && parsedEntry.value.metadataTruncatedBySlice) {
           const extendedLen = Math.min(
@@ -341,6 +399,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           this.assertOpen(signal);
           parsedEntry = parseCorebootCbfsFileHeader(finalSlice, pos, {
             availableRegionBytes: regionEnd - pos,
+            omitDetailedAttributeLimitations: omitDetailedWarnings,
           });
         }
         if (!parsedEntry.ok) {
@@ -383,6 +442,12 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           if (discovered !== null) {
             masterHeader = discovered;
             alignment = discovered.alignment;
+            if (discovered.rom_size > initial.size) {
+              coverageUnknown = true;
+              limitations.push(
+                `CBFS master header declares ROM size 0x${discovered.rom_size.toString(16)} exceeding carrier file size 0x${initial.size.toString(16)}; coverage is incomplete.`,
+              );
+            }
           }
         }
 
@@ -485,15 +550,20 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
 
           let payloadEntryPoint: string | null = null;
           let payloadSegmentCount: number | null = null;
+          let payloadSegmentsCompressed: boolean | null = null;
           if (entry.fileType === "self") {
             if (effectiveCompression !== "none") {
               unreadableFields.add("payload_entry_point");
               unreadableFields.add("payload_segment_count");
+              unreadableFields.add("payload_segments_compressed");
             } else if (entry.dataLength < COREBOOT_CBFS_SELF_SEGMENT_BYTES) {
               unreadableFields.add("payload_entry_point");
               unreadableFields.add("payload_segment_count");
+              unreadableFields.add("payload_segments_compressed");
               entryLimitations.push(
-                `SELF payload at 0x${entry.headerOffset.toString(16)} is shorter than one ${String(COREBOOT_CBFS_SELF_SEGMENT_BYTES)}-byte segment header (${String(entry.dataLength)} bytes); entry point and segment count are unknown.`,
+                omitDetailedWarnings
+                  ? SHARED_DECODE_LIMITATION
+                  : `SELF payload at 0x${entry.headerOffset.toString(16)} is shorter than one ${String(COREBOOT_CBFS_SELF_SEGMENT_BYTES)}-byte segment header (${String(entry.dataLength)} bytes); entry point and segment count are unknown.`,
               );
             } else {
               const probeLen = Math.min(
@@ -516,10 +586,22 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
               if (selfInfo.termination === "entry") {
                 payloadEntryPoint = selfInfo.entryPoint;
                 payloadSegmentCount = selfInfo.segmentCount;
+                payloadSegmentsCompressed = selfInfo.segmentsCompressed;
+                if (payloadSegmentsCompressed === null) {
+                  unreadableFields.add("payload_segments_compressed");
+                  entryLimitations.push(
+                    omitDetailedWarnings
+                      ? SHARED_DECODE_LIMITATION
+                      : `SELF payload segment table at 0x${entry.headerOffset.toString(16)} declared an unknown segment compression code; segment compression state is unknown.`,
+                  );
+                }
               } else {
                 unreadableFields.add("payload_entry_point");
                 unreadableFields.add("payload_segment_count");
-                if (selfInfo.termination === "truncated-by-probe") {
+                unreadableFields.add("payload_segments_compressed");
+                if (omitDetailedWarnings) {
+                  entryLimitations.push(SHARED_DECODE_LIMITATION);
+                } else if (selfInfo.termination === "truncated-by-probe") {
                   entryLimitations.push(
                     `SELF payload segment table at 0x${entry.headerOffset.toString(16)} reached the ${String(COREBOOT_CBFS_SELF_MAX_SEGMENTS)}-segment header probe without an ENTR terminator; entry point and remaining segments are unknown (full raw payload remains exposed).`,
                   );
@@ -554,23 +636,45 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             );
           }
           const { path: logicalPath, sanitized } = allocatedPath;
+          let finalEntryLimitations: string[];
           if (entryLimitations.length > 0) {
             coverageUnknown = true;
-            for (const msg of entryLimitations) limitations.push(msg);
+            if (detailedLimitationEntries < MAX_DETAILED_LIMITATION_ENTRIES) {
+              detailedLimitationEntries += 1;
+              finalEntryLimitations = entryLimitations;
+              for (const msg of entryLimitations) {
+                if (rootEntryLimitationCount < MAX_ROOT_ENTRY_LIMITATIONS) {
+                  limitations.push(msg);
+                  rootEntryLimitationCount += 1;
+                } else {
+                  omittedRootLimitationCount += 1;
+                }
+              }
+            } else {
+              finalEntryLimitations = [SHARED_DECODE_LIMITATION];
+              omittedRootLimitationCount += 1;
+            }
+          } else {
+            finalEntryLimitations = [];
           }
           if (sanitized) {
-            entryLimitations.push(
-              `CBFS member name at 0x${entry.headerOffset.toString(16)} was normalized to ${logicalPath}.`,
-            );
+            if (detailedSanitizedEntries < MAX_DETAILED_LIMITATION_ENTRIES) {
+              detailedSanitizedEntries += 1;
+              finalEntryLimitations.push(
+                `CBFS member name at 0x${entry.headerOffset.toString(16)} was normalized to ${logicalPath}.`,
+              );
+            } else {
+              finalEntryLimitations.push(SHARED_NORMALIZED_NAME_LIMITATION);
+            }
           }
           if (effectiveCompression === "unknown") {
-            entryLimitations.push(
-              "Stored payload compression is unknown because CBFS metadata could not be completely decoded; bytes are exposed as-is without decompression.",
-            );
+            finalEntryLimitations.push(SHARED_UNKNOWN_COMPRESSION_LIMITATION);
           } else if (effectiveCompression !== "none") {
-            entryLimitations.push(
-              `Stored payload uses CBFS ${effectiveCompression} compression and is exposed as compressed bytes without decompression.`,
+            finalEntryLimitations.push(
+              SHARED_COMPRESSED_LIMITATIONS[effectiveCompression],
             );
+          } else if (payloadSegmentsCompressed === true) {
+            finalEntryLimitations.push(SHARED_COMPRESSED_SELF_LIMITATION);
           }
 
           const entryMetadata: CorebootCbfsEntryMetadata = {
@@ -588,6 +692,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             declared_hash_hex: entry.declaredHashHex,
             payload_entry_point: payloadEntryPoint,
             payload_segment_count: payloadSegmentCount,
+            payload_segments_compressed: payloadSegmentsCompressed,
             unreadable_fields: [...unreadableFields].sort(),
           };
 
@@ -607,7 +712,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             byteOffset: entry.dataOffset,
             declaredIntegrity: null,
             unpacked: false,
-            limitations: entryLimitations,
+            limitations: finalEntryLimitations,
             adapterKey: `coreboot-cbfs:0x${entry.headerOffset.toString(16)}:${logicalPath}`,
             formatMetadata: entryMetadata,
           });
@@ -622,6 +727,12 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           break;
         }
         pos = nextPos;
+      }
+
+      if (omittedRootLimitationCount > 0) {
+        limitations.push(
+          `${String(omittedRootLimitationCount)} additional CBFS per-entry metadata limitation(s) omitted from the root summary; inspect individual member limitations.`,
+        );
       }
 
       // Verify any remaining bytes in [pos, regionEnd) so completeness comes

@@ -548,6 +548,7 @@ const declarationsByKind: {
       "declared_hash_hex",
       "payload_entry_point",
       "payload_segment_count",
+      "payload_segments_compressed",
     ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },

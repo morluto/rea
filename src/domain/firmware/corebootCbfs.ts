@@ -268,22 +268,31 @@ export const hasCorebootCbfsEofMasterHeader = async (
 };
 
 /**
- * Recognize a Coreboot CBFS / FMAP ROM prefix using the exact same FMAP
- * discovery rule as the reader:
- * - FMAP (`__FMAP__`) via `findFmapOffset` (64-byte aligned, then 4-byte fallback)
- * - Direct CBFS `LARCHIVE` header at offset 0 (including padded alignment offsets)
+ * Recognize a Coreboot CBFS / FMAP ROM anchored directly at byte offset 0
+ * (`__FMAP__` at 0 or direct `LARCHIVE` at 0). Safe to evaluate ahead of other
+ * root-anchored formats because an embedded ROM inside DfuSe/FIT/etc. does not
+ * start at byte 0.
+ */
+export const hasCorebootCbfsRootSignature = (
+  prefix: Uint8Array,
+  fileSize?: number,
+): boolean =>
+  isPlausibleFmapAt(prefix, 0) || isPlausibleLarchiveAt(prefix, 0, fileSize);
+
+/**
+ * Recognize interior Coreboot CBFS / FMAP signatures past offset 0:
+ * - Interior FMAP (`__FMAP__`) via `findFmapOffset` (64-byte aligned, then 4-byte fallback)
  * - 64-byte-aligned `cbfs master header` (`0x02`) `LARCHIVE` with `ORBC` within 4 KiB
  * - Legacy x86 EOF-4 relative pointer to a valid `ORBC` master header when the
  *   full image is present in `prefix` (larger files use `hasCorebootCbfsEofMasterHeader`)
  */
-export const hasCorebootCbfsSignature = (
+export const hasCorebootCbfsInteriorSignature = (
   prefix: Uint8Array,
   fileSize?: number,
 ): boolean => {
   if (findFmapOffset(prefix, COREBOOT_CBFS_PREFIX_SCAN_BYTES) !== undefined) {
     return true;
   }
-  if (isPlausibleLarchiveAt(prefix, 0, fileSize)) return true;
 
   const limit = Math.min(prefix.length, COREBOOT_CBFS_PREFIX_SCAN_BYTES);
   for (
@@ -324,6 +333,14 @@ export const hasCorebootCbfsSignature = (
   }
   return false;
 };
+
+/** Recognize either a root-anchored or interior Coreboot CBFS / FMAP signature. */
+export const hasCorebootCbfsSignature = (
+  prefix: Uint8Array,
+  fileSize?: number,
+): boolean =>
+  hasCorebootCbfsRootSignature(prefix, fileSize) ||
+  hasCorebootCbfsInteriorSignature(prefix, fileSize);
 
 export type CorebootCbfsParseFailure =
   | ParseFailureError<"unrecognized">
@@ -559,6 +576,8 @@ export const parseCorebootCbfsFileHeader = (
     readonly availableRegionBytes?: number;
     /** Defer UTF-8 name validation when an initial small slice cuts the filename before NUL. */
     readonly allowPartialSlice?: boolean;
+    /** Skip allocating per-entry detail strings once the reader's detailed-warning budget is reached. */
+    readonly omitDetailedAttributeLimitations?: boolean;
   } = {},
 ): Result<ParsedCorebootCbfsFileHeader, CorebootCbfsParseFailure> => {
   if (headerSlice.length < COREBOOT_CBFS_FILE_HEADER_BYTES) {
@@ -665,12 +684,17 @@ export const parseCorebootCbfsFileHeader = (
   let nameDecoded = "";
   const attributeLimitations: string[] = [];
   const unreadableFields = new Set<CorebootCbfsEntryUnreadableField>();
+  const omitDetails = options.omitDetailedAttributeLimitations === true;
+  let hasAttributeWarning = false;
   if (nameTruncatedBySlice) {
     unreadableFields.add("compression");
     unreadableFields.add("decompressed_size");
-    attributeLimitations.push(
-      `CBFS filename at 0x${fileOffset.toString(16)} exceeds the ${String(headerSlice.length)}-byte metadata read window without NUL termination; entry name and remaining metadata are unknown.`,
-    );
+    hasAttributeWarning = true;
+    if (!omitDetails) {
+      attributeLimitations.push(
+        `CBFS filename at 0x${fileOffset.toString(16)} exceeds the ${String(headerSlice.length)}-byte metadata read window without NUL termination; entry name and remaining metadata are unknown.`,
+      );
+    }
   } else {
     const decoded = decodeUtf8PreservingBomOrNull(
       headerSlice.subarray(
@@ -704,6 +728,25 @@ export const parseCorebootCbfsFileHeader = (
   let declaredHashAlgorithm: "sha1" | "sha256" | "sha512" | null = null;
   let declaredHashHex: string | null = null;
 
+  // Aggregate repeated malformed attributes with scalar counters inside the walk
+  // so a crafted header full of short attributes never allocates unbounded strings.
+  let shortBczlCount = 0;
+  let firstShortBczlOffset = 0;
+  let firstShortBczlLen = 0;
+  let unknownBczlCount = 0;
+  let firstUnknownBczlOffset = 0;
+  let firstUnknownBczlAlgo = 0;
+  let shortStghCount = 0;
+  let firstShortStghOffset = 0;
+  let firstShortStghLen = 0;
+  let shortHashCount = 0;
+  let firstShortHashOffset = 0;
+  let firstShortHashLen = 0;
+  let badDigestCount = 0;
+  let firstBadDigestOffset = 0;
+  let firstBadDigestAlgo = 0;
+  let firstBadDigestLen = 0;
+
   if (attrOff > 0 && attrOff < dataOff) {
     let pos = attrOff;
     while (pos < dataOff) {
@@ -713,9 +756,12 @@ export const parseCorebootCbfsFileHeader = (
           attributeChainIncomplete = true;
         } else if (!isUniformPadding(headerSlice, pos, dataOff)) {
           attributeChainIncomplete = true;
-          attributeLimitations.push(
-            `CBFS attribute chain at 0x${fileOffset.toString(16)} ends with ${String(dataOff - pos)} non-erased trailing byte(s); subsequent attributes are unknown.`,
-          );
+          hasAttributeWarning = true;
+          if (!omitDetails) {
+            attributeLimitations.push(
+              `CBFS attribute chain at 0x${fileOffset.toString(16)} ends with ${String(dataOff - pos)} non-erased trailing byte(s); subsequent attributes are unknown.`,
+            );
+          }
           if (!sawValidCompression) compression = "unknown";
         }
         break;
@@ -730,9 +776,12 @@ export const parseCorebootCbfsFileHeader = (
       if (tag === ATTR_TAG_UNUSED || tag === ATTR_TAG_UNUSED2) break;
       if (attrLen < 8 || attrLen % 4 !== 0 || pos + attrLen > dataOff) {
         attributeChainIncomplete = true;
-        attributeLimitations.push(
-          `CBFS attribute 0x${tag.toString(16)} at 0x${(fileOffset + pos).toString(16)} declares invalid length ${String(attrLen)} within header offset ${String(dataOff)}; remaining attributes (including compression) are unknown.`,
-        );
+        hasAttributeWarning = true;
+        if (!omitDetails) {
+          attributeLimitations.push(
+            `CBFS attribute 0x${tag.toString(16)} at 0x${(fileOffset + pos).toString(16)} declares invalid length ${String(attrLen)} within header offset ${String(dataOff)}; remaining attributes (including compression) are unknown.`,
+          );
+        }
         if (!sawValidCompression) compression = "unknown";
         break;
       }
@@ -754,9 +803,11 @@ export const parseCorebootCbfsFileHeader = (
           sawValidCompression = false;
           unreadableFields.add("compression");
           unreadableFields.add("decompressed_size");
-          attributeLimitations.push(
-            `CBFS BCZL compression attribute at 0x${(fileOffset + pos).toString(16)} is undersized (${String(attrLen)} < 16 bytes); compression is unknown.`,
-          );
+          if (shortBczlCount === 0) {
+            firstShortBczlOffset = fileOffset + pos;
+            firstShortBczlLen = attrLen;
+          }
+          shortBczlCount += 1;
         } else {
           const compRaw = readBe32(headerSlice, pos + 8);
           const compName = COMPRESSION_NAMES[compRaw];
@@ -765,9 +816,11 @@ export const parseCorebootCbfsFileHeader = (
           if (compName === undefined) {
             sawValidCompression = false;
             unreadableFields.add("compression");
-            attributeLimitations.push(
-              `CBFS BCZL compression attribute at 0x${(fileOffset + pos).toString(16)} declares unknown algorithm ${String(compRaw)}.`,
-            );
+            if (unknownBczlCount === 0) {
+              firstUnknownBczlOffset = fileOffset + pos;
+              firstUnknownBczlAlgo = compRaw;
+            }
+            unknownBczlCount += 1;
           } else {
             sawValidCompression = true;
           }
@@ -781,9 +834,11 @@ export const parseCorebootCbfsFileHeader = (
           unreadableFields.add("load_address");
           unreadableFields.add("entry_offset");
           unreadableFields.add("memory_length");
-          attributeLimitations.push(
-            `CBFS StgH stage-header attribute at 0x${(fileOffset + pos).toString(16)} is undersized (${String(attrLen)} < 24 bytes); stage load metadata was not decoded.`,
-          );
+          if (shortStghCount === 0) {
+            firstShortStghOffset = fileOffset + pos;
+            firstShortStghLen = attrLen;
+          }
+          shortStghCount += 1;
         } else {
           loadAddress = readHex64(headerSlice, pos + 8, false);
           entryOffset = readBe32(headerSlice, pos + 16);
@@ -797,9 +852,11 @@ export const parseCorebootCbfsFileHeader = (
           sawValidHash = false;
           unreadableFields.add("declared_hash_algorithm");
           unreadableFields.add("declared_hash_hex");
-          attributeLimitations.push(
-            `CBFS hsaH hash attribute at 0x${(fileOffset + pos).toString(16)} is undersized (${String(attrLen)} < 12 bytes); declared hash was not decoded.`,
-          );
+          if (shortHashCount === 0) {
+            firstShortHashOffset = fileOffset + pos;
+            firstShortHashLen = attrLen;
+          }
+          shortHashCount += 1;
         } else {
           const algoRaw = readBe32(headerSlice, pos + 8);
           const info = HASH_ALGO_INFO[algoRaw];
@@ -809,9 +866,12 @@ export const parseCorebootCbfsFileHeader = (
             sawValidHash = false;
             unreadableFields.add("declared_hash_algorithm");
             unreadableFields.add("declared_hash_hex");
-            attributeLimitations.push(
-              `CBFS hsaH hash attribute at 0x${(fileOffset + pos).toString(16)} declares unsupported or undersized digest (algorithm ${String(algoRaw)}, length ${String(attrLen)} bytes); declared hash was not decoded.`,
-            );
+            if (badDigestCount === 0) {
+              firstBadDigestOffset = fileOffset + pos;
+              firstBadDigestAlgo = algoRaw;
+              firstBadDigestLen = attrLen;
+            }
+            badDigestCount += 1;
           } else {
             declaredHashAlgorithm = info.name;
             declaredHashHex = bytesToHex(
@@ -823,6 +883,49 @@ export const parseCorebootCbfsFileHeader = (
       }
       pos += attrLen;
     }
+  }
+
+  if (
+    shortBczlCount > 0 ||
+    unknownBczlCount > 0 ||
+    shortStghCount > 0 ||
+    shortHashCount > 0 ||
+    badDigestCount > 0
+  ) {
+    hasAttributeWarning = true;
+  }
+  if (!omitDetails) {
+    const more = (count: number) =>
+      count > 1 ? ` (and ${String(count - 1)} more in this header)` : "";
+    if (shortBczlCount > 0) {
+      attributeLimitations.push(
+        `CBFS BCZL compression attribute at 0x${firstShortBczlOffset.toString(16)}${more(shortBczlCount)} is undersized (${String(firstShortBczlLen)} < 16 bytes); compression is unknown.`,
+      );
+    }
+    if (unknownBczlCount > 0) {
+      attributeLimitations.push(
+        `CBFS BCZL compression attribute at 0x${firstUnknownBczlOffset.toString(16)}${more(unknownBczlCount)} declares unknown algorithm ${String(firstUnknownBczlAlgo)}.`,
+      );
+    }
+    if (shortStghCount > 0) {
+      attributeLimitations.push(
+        `CBFS StgH stage-header attribute at 0x${firstShortStghOffset.toString(16)}${more(shortStghCount)} is undersized (${String(firstShortStghLen)} < 24 bytes); stage load metadata was not decoded.`,
+      );
+    }
+    if (shortHashCount > 0) {
+      attributeLimitations.push(
+        `CBFS hsaH hash attribute at 0x${firstShortHashOffset.toString(16)}${more(shortHashCount)} is undersized (${String(firstShortHashLen)} < 12 bytes); declared hash was not decoded.`,
+      );
+    }
+    if (badDigestCount > 0) {
+      attributeLimitations.push(
+        `CBFS hsaH hash attribute at 0x${firstBadDigestOffset.toString(16)}${more(badDigestCount)} declares unsupported or undersized digest (algorithm ${String(firstBadDigestAlgo)}, length ${String(firstBadDigestLen)} bytes); declared hash was not decoded.`,
+      );
+    }
+  } else if (hasAttributeWarning) {
+    attributeLimitations.push(
+      "CBFS entry metadata contains decode limitations (detailed per-entry messages capped).",
+    );
   }
 
   if (attributeChainIncomplete || metadataTruncatedBySlice) {
@@ -871,6 +974,13 @@ export type CorebootSelfTableTermination =
 export interface ParsedCorebootSelfPayloadHeader {
   readonly entryPoint: string | null;
   readonly segmentCount: number;
+  /**
+   * Whether any CODE/DATA segment declares SELF-level compression.
+   * `false` only when terminated by `ENTR` and every CODE/DATA segment uses
+   * `compression === 0`; `null` when incomplete or an unknown compression code
+   * was encountered.
+   */
+  readonly segmentsCompressed: boolean | null;
   /** How the SELF segment table walk terminated; only `"entry"` is complete. */
   readonly termination: CorebootSelfTableTermination;
   readonly unexpectedSegmentOffset: number | null;
@@ -888,6 +998,8 @@ export const parseCorebootSelfPayloadHeader = (
   totalPayloadLength = bytes.length,
 ): ParsedCorebootSelfPayloadHeader => {
   let segmentCount = 0;
+  let hasCompressedSegment = false;
+  let hasUnknownSegmentCompression = false;
   for (
     let off = 0;
     off + COREBOOT_CBFS_SELF_SEGMENT_BYTES <= bytes.length;
@@ -898,6 +1010,9 @@ export const parseCorebootSelfPayloadHeader = (
       return {
         entryPoint: readHex64(bytes, off + 12, false),
         segmentCount,
+        segmentsCompressed: hasUnknownSegmentCompression
+          ? null
+          : hasCompressedSegment,
         termination: "entry",
         unexpectedSegmentOffset: null,
         unexpectedSegmentType: null,
@@ -910,10 +1025,20 @@ export const parseCorebootSelfPayloadHeader = (
       segType === PAYLOAD_SEG_DEPRECATED_PARAMS
     ) {
       segmentCount += 1;
+      if (segType === PAYLOAD_SEG_CODE || segType === PAYLOAD_SEG_DATA) {
+        const compRaw = readBe32(bytes, off + 4);
+        const compName = COMPRESSION_NAMES[compRaw];
+        if (compName === undefined) {
+          hasUnknownSegmentCompression = true;
+        } else if (compName !== "none") {
+          hasCompressedSegment = true;
+        }
+      }
     } else {
       return {
         entryPoint: null,
         segmentCount,
+        segmentsCompressed: null,
         termination: "unknown-segment-type",
         unexpectedSegmentOffset: off,
         unexpectedSegmentType: segType,
@@ -923,6 +1048,7 @@ export const parseCorebootSelfPayloadHeader = (
   return {
     entryPoint: null,
     segmentCount,
+    segmentsCompressed: null,
     termination:
       totalPayloadLength > bytes.length
         ? "truncated-by-probe"

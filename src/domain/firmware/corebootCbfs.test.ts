@@ -8,6 +8,8 @@ import {
   createCorebootCbfsPathRegistry,
   findFmapOffset,
   hasCorebootCbfsEofMasterHeader,
+  hasCorebootCbfsInteriorSignature,
+  hasCorebootCbfsRootSignature,
   hasCorebootCbfsSignature,
   normalizeCorebootCbfsEntryPath,
   parseCorebootCbfsFileHeader,
@@ -99,6 +101,19 @@ describe("Coreboot CBFS & FMAP parser", () => {
     expect(parseCorebootSelfPayloadHeader(selfBuf)).toEqual({
       entryPoint: "0x200000",
       segmentCount: 2,
+      segmentsCompressed: false,
+      termination: "entry",
+      unexpectedSegmentOffset: null,
+      unexpectedSegmentType: null,
+    });
+
+    // Compressed SELF CODE segment reports segmentsCompressed: true.
+    const lzmaSelf = Buffer.from(selfBuf);
+    lzmaSelf.writeUInt32BE(1, 4); // CODE segment compression = LZMA
+    expect(parseCorebootSelfPayloadHeader(lzmaSelf)).toEqual({
+      entryPoint: "0x200000",
+      segmentCount: 2,
+      segmentsCompressed: true,
       termination: "entry",
       unexpectedSegmentOffset: null,
       unexpectedSegmentType: null,
@@ -122,6 +137,7 @@ describe("Coreboot CBFS & FMAP parser", () => {
     ).toEqual({
       entryPoint: null,
       segmentCount: COREBOOT_CBFS_SELF_MAX_SEGMENTS,
+      segmentsCompressed: null,
       termination: "truncated-by-probe",
       unexpectedSegmentOffset: null,
       unexpectedSegmentType: null,
@@ -134,6 +150,7 @@ describe("Coreboot CBFS & FMAP parser", () => {
       {
         entryPoint: null,
         segmentCount: 1,
+        segmentsCompressed: null,
         termination: "missing-entry",
         unexpectedSegmentOffset: null,
         unexpectedSegmentType: null,
@@ -149,6 +166,7 @@ describe("Coreboot CBFS & FMAP parser", () => {
     ).toEqual({
       entryPoint: null,
       segmentCount: 1,
+      segmentsCompressed: null,
       termination: "unknown-segment-type",
       unexpectedSegmentOffset: COREBOOT_CBFS_SELF_SEGMENT_BYTES,
       unexpectedSegmentType: 0x424f_4753,
@@ -178,6 +196,12 @@ describe("Coreboot CBFS & FMAP parser", () => {
       romSize: 0x4000,
     });
     expect(findFmapOffset(rom4, 4096)).toBe(4);
+    expect(
+      hasCorebootCbfsRootSignature(rom4.subarray(0, 4096), rom4.length),
+    ).toBe(false);
+    expect(
+      hasCorebootCbfsInteriorSignature(rom4.subarray(0, 4096), rom4.length),
+    ).toBe(true);
     expect(hasCorebootCbfsSignature(rom4.subarray(0, 4096), rom4.length)).toBe(
       true,
     );
@@ -272,6 +296,37 @@ describe("Coreboot CBFS & FMAP parser", () => {
       "load_address",
       "memory_length",
     ]);
+
+    // 200 repeated 8-byte undersized StgH attributes aggregate into 1 warning (no memory blowup).
+    const repeatedStgh = Buffer.alloc(200 * 8);
+    for (let i = 0; i < 200; i++) {
+      repeatedStgh.write("StgH", i * 8, "ascii");
+      repeatedStgh.writeUInt32BE(8, i * 8 + 4);
+    }
+    const romRepeatedStgh = buildCorebootCbfsRom({
+      includeFmap: false,
+      includeMasterHeader: false,
+      romSize: 0x4000,
+      entries: [
+        {
+          name: "fallback/flood_stgh",
+          type: 0x11,
+          data: Buffer.from("STAGE"),
+          rawAttributes: repeatedStgh,
+        },
+      ],
+    });
+    const parsedFlood = parseCorebootCbfsFileHeader(
+      romRepeatedStgh.subarray(0, 4096),
+      0,
+      { availableRegionBytes: romRepeatedStgh.length },
+    );
+    expect(parsedFlood.ok).toBe(true);
+    if (!parsedFlood.ok) return;
+    expect(parsedFlood.value.attributeLimitations).toHaveLength(1);
+    expect(parsedFlood.value.attributeLimitations[0]).toContain(
+      "and 199 more in this header",
+    );
 
     // Invalid attribute length (4 < 8) truncates attribute chain before compression is known.
     const badAttr = Buffer.alloc(12);

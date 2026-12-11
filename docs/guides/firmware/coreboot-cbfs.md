@@ -30,9 +30,9 @@ volumes) through the existing `inspect_artifact`, `extract_artifact`, and
   - `hsaH` declared hashes (`sha1`, `sha256`, `sha512`).
 - **SELF Payload Headers (`0x20`):** parses uncompressed 28-byte
   `cbfs_payload_segment` tables (`CODE`, `DATA`, `BSS `, `ENTR`, up to 64
-  segments) to report `payload_entry_point` and `payload_segment_count` (marking
-  unterminated tables with an explicit limitation while keeping the full raw
-  payload extractable).
+  segments) to report `payload_entry_point`, `payload_segment_count`, and
+  `payload_segments_compressed` (marking unterminated tables with an explicit
+  limitation while keeping the full raw payload extractable).
 
 ## CLI workflow
 
@@ -52,7 +52,8 @@ components.
 `compare_artifacts` compares `coreboot-cbfs-entry` metadata (`cbfs_type`,
 `cbfs_type_raw`, `compression`, `decompressed_size`, `load_address`,
 `entry_offset`, `memory_length`, `declared_hash_algorithm`,
-`declared_hash_hex`, `payload_entry_point`, `payload_segment_count`) alongside
+`declared_hash_hex`, `payload_entry_point`, `payload_segment_count`,
+`payload_segments_compressed`) alongside
 each member's SHA-256 content digest. Fields whose attribute or subheader could
 not be decoded are recorded in `unreadable_fields` so comparison preserves
 uncertainty (`unknown`) rather than equating or contrasting unreadable nulls

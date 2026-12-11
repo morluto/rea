@@ -635,6 +635,23 @@ it("recognizes FMAP-backed, standalone LARCHIVE, and legacy EOF-4 ORBC Coreboot 
   expect(recognize(legacyEofRom)).toMatchObject(
     recognizedFormat("coreboot-cbfs"),
   );
+  // A valid DfuSe container embedding a Coreboot FMAP ROM past byte 0 must
+  // keep its enclosing DfuSe recognition rather than being hijacked by FMAP.
+  const dfuseWithEmbeddedFmap = dfuseFile({
+    targets: [
+      {
+        alternateSetting: 0,
+        elements: [
+          { address: 0x0800_0000, data: [...fmapRom.subarray(0, 512)] },
+        ],
+      },
+    ],
+  });
+  expect(
+    recognize(dfuseWithEmbeddedFmap, {
+      suffix: dfuseWithEmbeddedFmap.subarray(-DFUSE_SUFFIX_BYTES),
+    }),
+  ).toMatchObject(recognizedFormat("dfuse"));
 });
 
 it("recognizes a Debian package ar archive whose first member is debian-binary", () => {
