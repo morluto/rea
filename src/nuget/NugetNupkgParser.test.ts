@@ -169,6 +169,22 @@ it("keeps the stored ZIP member name beside its logical path", async () => {
   ).toMatchObject({ name: "lib/net8.0/Demo.dll" });
 });
 
+it("lists a nested .nuspec under its folder role beside the root manifest", async () => {
+  const bytes = await nugetNupkgFixture({
+    extraMembers: { "content/templates/Template.nuspec": "<package />" },
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
+  expect(
+    report.contents
+      .filter((entry) => entry.path.endsWith(".nuspec"))
+      .map((entry) => [entry.path, entry.role]),
+  ).toEqual([
+    ["Demo.Package.nuspec", "nuspec"],
+    ["content/templates/Template.nuspec", "content"],
+  ]);
+});
+
 it("records ungrouped dependencies as a group with a null target framework", async () => {
   const bytes = await nugetNupkgFixture({
     nuspec: ungroupedNuspec,
