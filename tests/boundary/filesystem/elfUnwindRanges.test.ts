@@ -110,7 +110,7 @@ describe("ELF unwind range budgets", () => {
     }
   });
 
-  it("tells a caller over the symbol-name text allowance to request a smaller page", async () => {
+  it("names max_text_bytes when one page's symbol-name text exceeds it", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-names-");
     const path = join(root, "program");
     await writeFile(
@@ -128,10 +128,13 @@ describe("ELF unwind range budgets", () => {
           limit: 300,
           maximum_bytes: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
         },
-        fixedAllowance: {
-          name: "The ELF unwind symbol-name text allowance",
-          limit: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
-          narrowing: expect.stringContaining("smaller limit than 300"),
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          maximum: 256 * 1024 * 1024,
+          applies_at: "next_call",
         },
         cause: {
           failure: {
@@ -145,10 +148,15 @@ describe("ELF unwind range budgets", () => {
         },
       });
       const remediation = projectAnalysisError(result.error).remediation.action;
-      expect(remediation).toContain("smaller limit than 300");
-      expect(remediation).not.toContain("max_ranges budget");
+      expect(remediation).toContain("max_text_bytes");
       const smaller = await service.inspect({ path, limit: 200 });
       expect(smaller.ok).toBe(true);
+      const raised = await service.inspect({
+        path,
+        limit: 300,
+        max_text_bytes: 32 * 1024 * 1024,
+      });
+      expect(raised.ok).toBe(true);
     } finally {
       await service.close();
     }

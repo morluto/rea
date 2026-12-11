@@ -1344,7 +1344,7 @@ it("reports coverage incomplete when a duplicate PT_GNU_EH_FRAME is ignored", as
   );
 });
 
-it("bounds the symbol-name text decoded for one page by its own allowance", async () => {
+it("bounds the symbol-name text decoded for one page by max_text_bytes", async () => {
   const bytes = elfUnwindFixture({ header: "absent", suffixNames: 300 });
   const page = await parse(bytes, { limit: 200 });
   expect(page.ranges).toHaveLength(200);
@@ -1360,6 +1360,11 @@ it("bounds the symbol-name text decoded for one page by its own allowance", asyn
       }),
     }),
   );
+  const raised = await parse(bytes, {
+    limit: 300,
+    max_text_bytes: 32 * 1024 * 1024,
+  });
+  expect(raised.ranges).toHaveLength(300);
 });
 
 it("reads only the selected symbol name when adjacent ranges share string bytes", async () => {

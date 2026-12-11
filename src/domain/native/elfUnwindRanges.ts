@@ -25,7 +25,7 @@ export const MAX_INSPECT_ELF_UNWIND_RANGES = 65536;
 export const MAX_INSPECT_ELF_UNWIND_PAGE = 4096;
 /** Hard ceiling on symbol-table entries scanned, across all tables, for exact-start names. */
 export const MAX_ELF_UNWIND_SYMBOLS = 65536;
-/** Fixed allowance on symbol-name text decoded for one returned page. */
+/** Default per-call budget for symbol-name text decoded for one returned page. */
 export const MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES = 16 * 1024 * 1024;
 
 export const ELF_UNWIND_LIMITATION_CODES = [
@@ -144,6 +144,13 @@ export const ELF_UNWIND_BUDGETS = {
     default_value: 64,
     unit: "count",
   },
+  /** Symbol-name text decoded for one returned page. */
+  max_text_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+    unit: "bytes",
+  },
 } as const satisfies Record<string, ParameterBudget>;
 
 /** The per-call control that stopped an unwind inspection. */
@@ -178,6 +185,11 @@ export const inspectElfUnwindRangesInputSchema = z.strictObject({
     .describe("Zero-based index of the first FDE range to return"),
   limit: parameterBudgetSchema(ELF_UNWIND_BUDGETS.limit).describe(
     "Maximum FDE ranges to return in this page",
+  ),
+  max_text_bytes: parameterBudgetSchema(
+    ELF_UNWIND_BUDGETS.max_text_bytes,
+  ).describe(
+    "Maximum decoded symbol-name text for one returned page (default 16 MiB)",
   ),
 });
 
