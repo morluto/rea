@@ -2207,6 +2207,7 @@
 * **tests:** reuse the renderer fixture file writer ([#18352](https://github.com/morluto/rea/issues/18352)) ([95899e2](https://github.com/morluto/rea/commit/95899e29a0caeff72a35d5ac355568b8d924adda))
 * **tests:** reuse token-count output capture ([#18321](https://github.com/morluto/rea/issues/18321)) ([4639033](https://github.com/morluto/rea/commit/46390335e1ed124e809fd07333298fa26eacd345))
 * **tests:** share application module graph fixtures ([#18329](https://github.com/morluto/rea/issues/18329)) ([6293fde](https://github.com/morluto/rea/commit/6293fdec5f7a13bd3a407823a4c0be3b0fe1127b))
+* **tests:** share desktop package-owner query setup ([#19106](https://github.com/morluto/rea/issues/19106)) ([0b1760d](https://github.com/morluto/rea/commit/0b1760d30b9f272c4e674f518f029c8022db4551))
 * **tests:** share managed fat method body fixtures ([#18326](https://github.com/morluto/rea/issues/18326)) ([a556538](https://github.com/morluto/rea/commit/a5565387f565c06937ab0843ab3754d84f186798))
 * **tests:** share managed user-string heap fixtures ([#18334](https://github.com/morluto/rea/issues/18334)) ([9d8f04c](https://github.com/morluto/rea/commit/9d8f04ca327f699e3c84ede627a03ba427388c36))
 * **tests:** share minimal ustar fixture headers ([#18339](https://github.com/morluto/rea/issues/18339)) ([6e98fcf](https://github.com/morluto/rea/commit/6e98fcfb3ee28a862a9e0bbb878b4ef4fe82b875))
