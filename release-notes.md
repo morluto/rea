@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **sqlite:** inspect_sqlite_database with detail omitted now returns its retained summary when complete Evidence exceeds the agent result budget in a session that can page it. Pass detail "complete" (CLI --detail complete) for complete inline delivery.
 * **rizin:** restrict asm_bits to 4, 8, 16, 32 or 64 ([#10005](https://github.com/morluto/rea/issues/10005))
 * **ghidra:** Ghidra now refuses Xtensa ELF files whose .xtensa.info section declares absolute literals (USE_ABSOLUTE_LITERALS=1), declares a literal or ABI value other than 0 or 1, cannot be read, or is missing. Main opened them and decoded every L32R as PC-relative. No setting restores the old behavior.
 * **firmware:** inspect_firmware_literal_pools and inspect_firmware_mmio_synthesis (CLI inspect-firmware-literal-pools and inspect-firmware-mmio-synthesis) and the retained view kinds firmware-literal-pools and firmware-mmio-synthesis are replaced by inspect_firmware_mmio (inspect-firmware-mmio) and view kind firmware-mmio. isa becomes architecture, max_svd_nodes becomes max_svd_xml_nodes, and max_references and max_syntheses are removed. Neither old tool has been released.
@@ -77,6 +78,7 @@
 * **native:** search instructions by mnemonic, operand and immediate ([#17094](https://github.com/morluto/rea/issues/17094)) ([47bc1d7](https://github.com/morluto/rea/commit/47bc1d7a85b1ffb47f27a26490d6d32feebda32b))
 * **packaging:** prepare a Windows portable runtime ([#2136](https://github.com/morluto/rea/issues/2136)) ([8bc6dfb](https://github.com/morluto/rea/commit/8bc6dfbe2a88b905e41d0519a937d609a0ff1e81))
 * **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
+* **sqlite:** project a retained summary of SQLite inspection Evidence ([9a2b179](https://github.com/morluto/rea/commit/9a2b1794c6d36281f03a6999a6d764edb778102d))
 * **website:** add a beginner's guide, case-study pictures and FAQ answers ([#16987](https://github.com/morluto/rea/issues/16987)) ([1da3afc](https://github.com/morluto/rea/commit/1da3afc139b862599003ca63869a79e48d8f446d))
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
 * **website:** add a night canal scene behind the homepage hero ([#17275](https://github.com/morluto/rea/issues/17275)) ([5685fb0](https://github.com/morluto/rea/commit/5685fb0538645de695cb43f3155d802d901930bd))
@@ -396,6 +398,7 @@
 * **setup:** recognize path-qualified cmd.exe and npm rea.cmd shims ([#15045](https://github.com/morluto/rea/issues/15045)) ([130243a](https://github.com/morluto/rea/commit/130243a7c1cba11789c0b975f129432c9f4d4127))
 * **setup:** repair npx registrations after the npx cache is pruned ([#15249](https://github.com/morluto/rea/issues/15249)) ([3ab956b](https://github.com/morluto/rea/commit/3ab956b3273b2dfadd40cc99a10e082c24fe768a))
 * **setup:** show a plain review of setup changes ([#17241](https://github.com/morluto/rea/issues/17241)) ([48eaa07](https://github.com/morluto/rea/commit/48eaa07b8286457794c7fe09a989848db650057c))
+* **sqlite:** deliver inspect_sqlite_database within the agent result budget ([3db2630](https://github.com/morluto/rea/commit/3db2630aac2943cc37acb65a87aad4b94cf96048))
 * **sqlite:** preserve canonical index owner names ([#4021](https://github.com/morluto/rea/issues/4021)) ([02dd8ed](https://github.com/morluto/rea/commit/02dd8edc22edd22ff2078a15b15ac6635f4810f4))
 * **tar:** account for retained pax owner names ([#15195](https://github.com/morluto/rea/issues/15195)) ([2f01f65](https://github.com/morluto/rea/commit/2f01f653cee86e3544f0e8fb892453c024d7e32d))
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
@@ -2056,6 +2059,7 @@
 * share native observation result wrapping ([#18052](https://github.com/morluto/rea/issues/18052)) ([034b59f](https://github.com/morluto/rea/commit/034b59f85c2d875654285eaafd9b8ccf48a4ce96))
 * share native operation serialization ([#18001](https://github.com/morluto/rea/issues/18001)) ([d2a3329](https://github.com/morluto/rea/commit/d2a3329a2f14cc76f2de6fa2112b55bfa912e54d))
 * share native runtime cleanup retries ([#18013](https://github.com/morluto/rea/issues/18013)) ([a1c626f](https://github.com/morluto/rea/commit/a1c626f0ebd4fb69a823c68de644ef014e52dc2c))
+* share native UI output budget errors ([#19125](https://github.com/morluto/rea/issues/19125)) ([1a56f8e](https://github.com/morluto/rea/commit/1a56f8e96c3a1a6a38b3fce2b4058e8e04218aa3))
 * share NativeAOT hydration budget classification ([#17952](https://github.com/morluto/rea/issues/17952)) ([739308a](https://github.com/morluto/rea/commit/739308a96be330a0d01833ade8624aabc7b09050))
 * share nonpartial change graph coverage ([#17717](https://github.com/morluto/rea/issues/17717)) ([74e3395](https://github.com/morluto/rea/commit/74e3395e0ea63a3e493722e363c95454f1fa2a02))
 * share numeric offset lower-bound search ([#18147](https://github.com/morluto/rea/issues/18147)) ([80f25d9](https://github.com/morluto/rea/commit/80f25d9e93a1d5c5d4d617b64b000482d56be2e8))
