@@ -212,7 +212,8 @@ it.each(["endpoints", "inferences"] as const)(
   "visits only selected indices while continuing %s pages",
   async (collection) => {
     const reads: number[][] = [];
-    const select = byteBoundedRows.selectByteBoundedViewRows;
+    const select =
+      byteBoundedRows.selectByteBoundedViewRowsWithSingleRowFallback;
     const observeSelection: typeof select = (rows, view, selection, owner) => {
       const visited: number[] = [];
       reads.push(visited);
@@ -229,7 +230,7 @@ it.each(["endpoints", "inferences"] as const)(
       return select(observed, view, selection, owner);
     };
     const spy = vi
-      .spyOn(byteBoundedRows, "selectByteBoundedViewRows")
+      .spyOn(byteBoundedRows, "selectByteBoundedViewRowsWithSingleRowFallback")
       .mockImplementation(observeSelection);
     onTestFinished(() => spy.mockRestore());
     const values = Array.from({ length: 100 }, (_, index) =>

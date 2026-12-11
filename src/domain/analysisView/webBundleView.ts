@@ -9,7 +9,7 @@ import {
   type WebBundleAnalysis,
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
-import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import { selectByteBoundedViewRowsWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -253,7 +253,7 @@ export const projectWebBundleView = (
       coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    const selectedRows = selectByteBoundedViewRows(
+    const selectedRows = selectByteBoundedViewRowsWithSingleRowFallback(
       indices?.size === 0 || filters.some((filter) => filter?.size === 0)
         ? []
         : rows,
@@ -274,12 +274,11 @@ export const projectWebBundleView = (
         facet: view.collection,
       },
     );
-    if (!selectedRows.ok) return tooLarge(view.collection);
 
     return ok(
       byteBoundedItemsPage(baseEnvelope, {
-        ...selectedRows.value,
-        rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
+        ...selectedRows,
+        rows: webBundleViewItemsSchema.parse(selectedRows.rows),
       }),
     );
   };
