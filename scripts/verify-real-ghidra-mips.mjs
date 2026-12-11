@@ -2,18 +2,13 @@
 import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
+import { snapshotGhidraProjectFiles } from "./lib/real-ghidra-project-identity.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import {
   inspectMipsReadelf,
@@ -29,6 +24,7 @@ import {
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { buildMipsFixture } from "../tests/conformance/ghidra/mips-fixture.mjs";
 import {
@@ -127,32 +123,21 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
         fixture.path,
         "-noanalysis",
       ],
-      env,
+      env: {
+        ...env,
+        ...(await ghidraFixtureHome(join(workspace, "ghidra-home"))),
+      },
       runId: run.run_id,
       expectedCommand: null,
     },
     { timeoutMs: 180000, diagnosticBytes: 1024 * 1024 },
   );
   const projectPath = join(projectDir, "ExistingMips.gpr");
-  const digestTree = async () => {
-    const paths = [projectPath];
-    const walk = async (dir) => {
-      for (const entry of await readdir(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) await walk(path);
-        else if (entry.isFile()) paths.push(path);
-      }
-    };
-    await walk(join(projectDir, "ExistingMips.rep"));
-    return Promise.all(
-      paths
-        .sort()
-        .map(async (path) => [
-          relative(projectDir, path),
-          await sha256File(path),
-        ]),
-    );
-  };
+  const digestTree = async () =>
+    (await snapshotGhidraProjectFiles([projectPath])).map(([path, digest]) => [
+      relative(projectDir, path),
+      digest,
+    ]);
   const before = await digestTree();
   const transport = new StdioClientTransport({
     command: process.execPath,

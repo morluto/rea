@@ -1,5 +1,6 @@
 import { dirname, join, posix, win32 } from "node:path";
 import {
+  joinClientPath,
   vscodeUserDirectory,
   type ClientRootContext,
 } from "./ClientConfigRoots.js";
@@ -165,7 +166,12 @@ export interface KiloGlobalLocation {
 
 /** Evidence that Kilo's VS Code extension is installed. */
 const kiloExtensionStorage = (root: ClientRootContext): string =>
-  join(vscodeUserDirectory(root), "globalStorage", "kilocode.kilo-code");
+  joinClientPath(
+    vscodeUserDirectory(root),
+    root.platform,
+    "globalStorage",
+    "kilocode.kilo-code",
+  );
 
 /**
  * The location before any probe: `kilo.json` in Kilo's config root, with

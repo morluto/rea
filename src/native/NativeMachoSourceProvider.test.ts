@@ -26,6 +26,13 @@ const commandBudgetFailure = () =>
     maximum: 23,
   });
 
+const changedSourceRead = (path: string) => async () => {
+  // A different size: a same-size rewrite within one file-system timestamp
+  // tick keeps the stat identity, so detection would depend on timing.
+  await writeFile(path, "changed selected source bytes");
+  throw commandBudgetFailure();
+};
+
 const control = vi.hoisted(() => ({
   read: undefined as undefined | (() => Promise<never>),
 }));
@@ -275,12 +282,7 @@ it("reports target mutation after a throwing binary reader and retains the produ
     }),
     "darwin",
   ).createClient(await nativeMachoTargetForFile(path));
-  control.read = async () => {
-    // A different size: a same-size rewrite within one file-system timestamp
-    // tick keeps the stat identity, so detection would depend on timing.
-    await writeFile(path, "changed selected source bytes");
-    throw commandBudgetFailure();
-  };
+  control.read = changedSourceRead(path);
   try {
     const result = await client.execute("inspect_macho", {});
     if (result.ok) throw new Error("Expected target mutation refusal");
@@ -371,12 +373,7 @@ it("retains mutation and reader failure while descriptor cleanup is retried", as
       };
       return Reflect.apply(original, this, args);
     });
-  control.read = async () => {
-    // A different size: a same-size rewrite within one file-system timestamp
-    // tick keeps the stat identity, so detection would depend on timing.
-    await writeFile(path, "changed selected source bytes");
-    throw commandBudgetFailure();
-  };
+  control.read = changedSourceRead(path);
   onTestFinished(async () => {
     control.read = undefined;
     stat.mockRestore();

@@ -111,6 +111,14 @@ const zlibHeader = (
     ? { presetDictionary: (flg & ZLIB_FDICT) !== 0 }
     : undefined;
 
+/**
+ * Blocks LabVIEW stores uncompressed whose leading bytes can still pass the
+ * zlib header rule: LIBN's name count and first Pascal name (`18 57` for a
+ * 24-character name starting with "W"), RTSG's GUID, and PICC, which is
+ * stored uncompressed in LabVIEW 2026's vi.lib.
+ */
+const PLAIN_BLOCKS: ReadonlySet<string> = new Set(["LIBN", "RTSG", "PICC"]);
+
 /** Why a recognized zlib section was not decoded. */
 export type LabviewDecodeOmission =
   | "preset_dictionary"
@@ -157,7 +165,7 @@ const decodeSection = (
     // reader inventories it without materializing its payload.
     if (blockIdentifier === "LVzp")
       return { coding: "xor", decodedBytes: null, decoded: undefined };
-    if (stored.length < 6)
+    if (stored.length < 6 || PLAIN_BLOCKS.has(blockIdentifier))
       return { coding: "none", decodedBytes: null, decoded: undefined };
     const head = new BinaryReader(stored, false, FORMAT);
     const declared = head.u32(0);

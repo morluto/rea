@@ -41,6 +41,15 @@ WEBSITE = load_script("website")
 AUDIT = load_script("audit-website-links")
 
 
+@contextlib.contextmanager
+def website_project(*directories):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in directories:
+            shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        yield root
+
+
 class WebsiteLinkAuditChecks(unittest.TestCase):
     """Check GitHub transport and URL classification without live network access."""
 
@@ -409,10 +418,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(displayed, (public / "examples/notes-electron/renderer.js").read_text(encoding="utf-8"))
 
     def test_contributors_render_from_snapshot_and_reject_drift_without_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/contributors/index.html"
             snapshot = root / "website/public/contributors/people.json"
             data = json.loads(snapshot.read_text())
@@ -501,10 +507,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     WEBSITE.checked_contributors(data)
 
     def test_shared_edits_preserve_body_and_catch_drift_before_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/blog/touhou-reconstruction/index.html"
             original = page.read_text()
             body = original.split('<main id="main"', 1)[1].split("</main>", 1)[0]
@@ -523,10 +526,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 WEBSITE.sync_pages(root)
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             site = root / "website/public"
             WEBSITE.sync_pages(root)
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
@@ -869,10 +869,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     @contextlib.contextmanager
     def translated_project(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates", "locales"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates", "locales") as root:
             inventory = [item for item in languages(ROOT) if item["code"] in {"en", "zh-CN", "ar"}]
             (root / "website/locales/languages.json").write_text(json.dumps(inventory))
             for item in inventory:

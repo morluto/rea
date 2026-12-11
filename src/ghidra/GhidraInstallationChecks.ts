@@ -1,4 +1,5 @@
 import { posix, win32 } from "node:path";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { Result } from "../domain/result.js";
@@ -29,6 +30,7 @@ import {
   ghidraReleaseCompatibility,
   ghidraReleaseLine,
   ghidraVersionDetail,
+  SUPPORTED_GHIDRA_JAVA_MAJOR,
   SUPPORTED_GHIDRA_VERSION,
 } from "./GhidraReleasePolicy.js";
 
@@ -163,7 +165,10 @@ const configurationCheck = (
       passed: installDir !== null,
       code: "not_configured",
       detail: installDir ?? "GHIDRA_INSTALL_DIR is not set",
-      remediation: `Set GHIDRA_INSTALL_DIR to an extracted Ghidra ${ghidraReleaseLine()} release directory.`,
+      remediation: toolSetupRemediation(
+        "ghidra",
+        `Install a 64-bit JDK ${String(SUPPORTED_GHIDRA_JAVA_MAJOR)} or newer and extract a Ghidra ${ghidraReleaseLine()} release, then set GHIDRA_INSTALL_DIR to that release directory.`,
+      ),
     });
   const settings = relative.join(" and ");
   return installationCheck({

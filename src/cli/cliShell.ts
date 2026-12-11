@@ -120,10 +120,13 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
           serveMcpRegistration(global, environment, serveOptions ?? {}) ??
           Promise.resolve(),
       );
+    const stdoutIsTerminal =
+      options.resultOutput?.isTerminal ?? process.stdout.isTTY === true;
     const result = reportUnknownMcpSubcommand(
       cli.name,
       global,
       serveOptions ?? {},
+      stdoutIsTerminal,
     )
       ? Promise.resolve()
       : (serveDiscovery(
@@ -131,6 +134,7 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
           global.arguments,
           serveOptions ?? {},
           updateEnvironment,
+          stdoutIsTerminal,
           global,
         ) ??
         runCliCommand(

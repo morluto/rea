@@ -7,6 +7,7 @@ import {
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 /** Architectures whose MMIO pointers come from PC-relative literal-pool loads. */
 export const FIRMWARE_LITERAL_POOL_ARCHITECTURES = [
@@ -68,10 +69,6 @@ export const DEFAULT_MMIO_REPRESENTATION_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MMIO_WINDOW_INSTRUCTIONS = 16;
 const MAX_MMIO_WINDOW_INSTRUCTIONS = 64;
 const MAX_SVD_XML_CHARS = 16 * 1024 * 1024;
-export const DEFAULT_SVD_XML_NODES = 200_000;
-export const MAX_SVD_XML_NODES = 1_000_000;
-export const DEFAULT_SVD_EXPANDED_CHARS = 1 * 1024 * 1024;
-const MAX_SVD_EXPANDED_CHARS = 8 * 1024 * 1024;
 
 /** Per-call resource budgets for `inspect_firmware_mmio`. */
 export const FIRMWARE_MMIO_BUDGETS = {
@@ -99,18 +96,7 @@ export const FIRMWARE_MMIO_BUDGETS = {
     default_value: DEFAULT_MMIO_FILE_BYTES,
     unit: "bytes",
   },
-  max_svd_xml_nodes: {
-    minimum: 1,
-    maximum: MAX_SVD_XML_NODES,
-    default_value: DEFAULT_SVD_XML_NODES,
-    unit: "count",
-  },
-  max_svd_expanded_chars: {
-    minimum: 64,
-    maximum: MAX_SVD_EXPANDED_CHARS,
-    default_value: DEFAULT_SVD_EXPANDED_CHARS,
-    unit: "count",
-  },
+  ...SVD_PARAMETER_BUDGETS,
 } as const satisfies Record<string, ParameterBudget>;
 
 export type FirmwareMmioBudgetParameter = keyof typeof FIRMWARE_MMIO_BUDGETS;

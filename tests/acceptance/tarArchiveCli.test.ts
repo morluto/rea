@@ -15,7 +15,7 @@ import {
   RELEASE_TAR_MEMBERS,
   tarFixture,
   tarMembers,
-} from "../../src/artifacts/tar/tar.fixture.js";
+} from "../fixtures/tar.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 
 cliTest(

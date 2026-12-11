@@ -1,4 +1,5 @@
 import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
+import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import {
@@ -106,12 +107,7 @@ it("reads distant PE headers and certificates without reading the intervening im
   const streamed = await parsePeCertificatesFromHandle(
     {
       sha256: buffered.artifact.sha256,
-      size: bytes.length,
-      prefix: bytes.subarray(0, 4096),
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
+      ...recordedByteSource(bytes, bytes.subarray(0, 4096), reads),
     },
     buffered.artifact,
     defaults,

@@ -1,7 +1,6 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -10,11 +9,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
@@ -98,21 +93,18 @@ export const projectEspNvsView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_esp_nvs"),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_esp_nvs", r),
     unknowns: [
       "Encrypted NVS entries (XTS-AES with nvs_keys) cannot be decrypted without key material; their pages decode with every item header unreadable.",
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: { ...context, namespaces: r.namespaces },
-      coverage: completeWithinViewCoverage(r.entries.length),
-    });
+      { ...context, namespaces: r.namespaces },
+      r.entries.length,
+    );
 
   if (view.namespace !== undefined && view.collection !== "entries")
     return invalidAnalysisView(
@@ -135,11 +127,5 @@ export const projectEspNvsView = (
           ? selectViewRows(r.namespaces, view, undefined, indexedRow)
           : selectViewRows(r.anomalies, view, undefined, anomalyRow);
 
-  return ok({
-    ...shared,
-    kind: "esp-nvs" as const,
-    view,
-    nvs: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { nvs: context }, selected);
 };

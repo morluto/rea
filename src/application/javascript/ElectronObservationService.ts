@@ -84,35 +84,28 @@ export const inspectElectronPage = async (
       );
       if (report.success) {
         const mismatch = pageSelectionFailure(input, report.data);
-        if (mismatch !== undefined) {
-          result.error.retainSecondaryFailure(mismatch);
-          return err(
-            keepIncompleteObservation(
-              result.error,
-              "inspect_electron_page",
-              "Electron provider retained a non-JSON incomplete observation.",
-            ),
+        if (mismatch === undefined) {
+          const inspection = {
+            ...report.data,
+            limitations: [
+              ...report.data.limitations,
+              partial.data.cleanup === "transport-closed"
+                ? "REA closed its CDP transport; this does not imply target shutdown."
+                : "CDP transport cleanup remains incomplete.",
+            ],
+          } satisfies ElectronPageInspection;
+          result.error.partialObservation = createElectronEvidence(
+            "inspect_electron_page",
+            input,
+            {
+              source: jsonValueSchema.parse(partial.data.inspection),
+              facts: inspection,
+            },
+            ready.value.identity(),
           );
+          return result;
         }
-        const inspection = {
-          ...report.data,
-          limitations: [
-            ...report.data.limitations,
-            partial.data.cleanup === "transport-closed"
-              ? "REA closed its CDP transport; this does not imply target shutdown."
-              : "CDP transport cleanup remains incomplete.",
-          ],
-        } satisfies ElectronPageInspection;
-        result.error.partialObservation = createElectronEvidence(
-          "inspect_electron_page",
-          input,
-          {
-            source: jsonValueSchema.parse(partial.data.inspection),
-            facts: inspection,
-          },
-          ready.value.identity(),
-        );
-        return result;
+        result.error.retainSecondaryFailure(mismatch);
       }
     }
     return err(

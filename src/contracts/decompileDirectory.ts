@@ -381,6 +381,10 @@ export const decompileDirectoryIndexSchema = z.strictObject({
   functions: z.array(decompileDirectoryFunctionSchema),
 });
 
+export type DecompileDirectoryIndex = z.infer<
+  typeof decompileDirectoryIndexSchema
+>;
+
 /**
  * A function file path owned by this export: `functions/<safe>.c` with one
  * path segment and no traversal.

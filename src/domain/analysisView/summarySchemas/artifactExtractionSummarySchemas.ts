@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { integrityContradictionSchema } from "../../artifactGraph.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -11,14 +11,12 @@ import {
   extractedArtifactRowSchema,
 } from "../artifactExtractionView.js";
 
-const parent_operation = z.literal("extract_artifact");
-
 /** Identity, verification and counts of one retained extraction. */
-export const artifactExtractionSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation,
-  summary: artifactExtractionSummarySchema,
-});
+export const artifactExtractionSummaryViewResultSchema = producerSummarySchema(
+  "extract_artifact",
+  artifactExtractionSummarySchema,
+);
+const { parent_operation } = artifactExtractionSummaryViewResultSchema.shape;
 
 /** One page of written files, integrity contradictions or residual paths. */
 export const artifactExtractionPageViewResultSchema = z.strictObject({

@@ -138,6 +138,7 @@ import {
   readSessionStatus,
   type SessionStatusToolOptions,
 } from "./sessionStatusTool.js";
+import { jsonValueResult } from "./jsonValueResult.js";
 
 /** The runtime settings owner and the delivery whose limits it reports. */
 export interface AnalysisSettingsToolOptions {
@@ -188,6 +189,10 @@ export interface AnalysisViewToolOptions {
   readonly agentBudgetSeed?: string | undefined;
 }
 
+const transientViewPageSchema = z.looseObject({
+  retain_page: z.literal(false),
+});
+
 const viewInputSourceSchema = z.looseObject({
   source: analysisViewSourceSchema,
 });
@@ -202,12 +207,6 @@ const analysisViewOverflowSource = (input: unknown): JsonValue | undefined => {
     ? ownedJsonValueSchema.parse(parsed.data.source)
     : undefined;
 };
-
-/** Deliver a workflow's typed output as the JSON value its contract declares. */
-const jsonValueResult = <Error>(
-  result: Result<unknown, Error>,
-): Result<JsonValue, Error> =>
-  result.ok ? ok(ownedJsonValueSchema.parse(result.value)) : result;
 
 type Bind<Service> = (
   service: Service,
@@ -509,6 +508,8 @@ const SERVICE_TOOL_BINDINGS = {
     inspect_analysis_view: {
       admission: "application",
       viewSource: analysisViewOverflowSource,
+      retainResult: (input) =>
+        !transientViewPageSchema.safeParse(input).success,
       run: (input, { signal }) =>
         inspectAnalysisView(input, retention.evidenceById, {
           ...(signal === undefined ? {} : { signal }),

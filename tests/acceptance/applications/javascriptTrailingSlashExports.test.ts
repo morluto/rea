@@ -9,7 +9,7 @@ import {
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves trailing-slash exports uncertainty through %s",
+  "matches Node trailing-slash exports through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-trailing-slash-exports-");
     const requests = ["dep/a", "dep/a/", "dep/exact", "dep/blocked/a/"];
@@ -66,12 +66,9 @@ console.log(JSON.stringify({
         "node_modules/dep/lib/a/.js",
       ],
     });
-    for (const [specifier, status] of [
-      ["dep/a", "unavailable"],
-      ["dep/a/", "unavailable"],
-      ["dep/exact", "resolved"],
-      ["dep/blocked/a/", "external"],
-    ] as const) {
+    for (const [index, specifier] of requests.entries()) {
+      const target = targets[index]!;
+      const resolved = target !== "ERR_PACKAGE_PATH_NOT_EXPORTED";
       const edges = graph.edges.filter(
         ({ relation, properties }) =>
           relation === "imports" && properties.specifier === specifier,
@@ -88,9 +85,8 @@ console.log(JSON.stringify({
         ).toBe(true);
       for (const edge of edges)
         expect(edge.properties).toMatchObject({
-          resolution_status: status,
-          resolved_path:
-            status === "resolved" ? "node_modules/dep/lib/a.js" : null,
+          resolution_status: resolved ? "resolved" : "external",
+          resolved_path: resolved ? target : null,
         });
     }
   },
