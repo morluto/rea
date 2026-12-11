@@ -2060,6 +2060,7 @@
 * share JSON character byte sizing ([#18221](https://github.com/morluto/rea/issues/18221)) ([6119600](https://github.com/morluto/rea/commit/61196001f24e0cbc01ab108a35694ca2b331f59a))
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
+* share JSON record property writes ([#19176](https://github.com/morluto/rea/issues/19176)) ([15abe06](https://github.com/morluto/rea/commit/15abe069dc9ca79136add4a08a4280df3b16e325))
 * share Kilo client path fallback ([#18249](https://github.com/morluto/rea/issues/18249)) ([f623164](https://github.com/morluto/rea/commit/f62316495a9c037f401dbf84b354ba2212390e9b))
 * share Kuna session scan caching ([#19167](https://github.com/morluto/rea/issues/19167)) ([8f21402](https://github.com/morluto/rea/commit/8f214026613cb0e389902bc3ed2b22c83bc64bdb))
 * share lazy pcap command verification diagnostics ([#19052](https://github.com/morluto/rea/issues/19052)) ([9f225e9](https://github.com/morluto/rea/commit/9f225e90d522b94e0d829664407a9870e04dd09c))
