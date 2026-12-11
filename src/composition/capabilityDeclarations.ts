@@ -57,6 +57,7 @@ import {
   PE_UNWIND_RANGES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
+  PE_RICH_HEADER_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
@@ -504,6 +505,10 @@ export const CAPABILITY_DECLARATIONS = {
     "inspect_binary_hardening",
   ),
   peResources: singleOperation(PE_RESOURCES_PROVIDER, "inspect_pe_resources"),
+  peRichHeader: singleOperation(
+    PE_RICH_HEADER_PROVIDER,
+    "inspect_pe_rich_header",
+  ),
   uniffiLibrary: singleOperation(
     UNIFFI_LIBRARY_PROVIDER,
     "inspect_uniffi_library",
