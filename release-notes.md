@@ -213,6 +213,7 @@
 * **contracts:** refuse empty enhanced selector strings ([#15589](https://github.com/morluto/rea/issues/15589)) ([81adf5f](https://github.com/morluto/rea/commit/81adf5ff742ffa19380658d45d1f82b38f6f0a8a))
 * **contracts:** require at least one address in batch_decompile ([#16348](https://github.com/morluto/rea/issues/16348)) ([165a362](https://github.com/morluto/rea/commit/165a362759bcb11fec4e23e24a2ccdc8a75c57ba)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **cutter:** bound the pre-auth hello frame ([#16259](https://github.com/morluto/rea/issues/16259)) ([863651b](https://github.com/morluto/rea/commit/863651b26e867dee900008973466499d44d75bcc))
+* **cutter:** evict unauthenticated bridge peers when worker slots are full ([#16240](https://github.com/morluto/rea/issues/16240)) ([fb2f81e](https://github.com/morluto/rea/commit/fb2f81eac58bc54e7965e4ddc8452dbad7573312))
 * **cutter:** name list_cutter_sessions for cutter_command recovery ([#15796](https://github.com/morluto/rea/issues/15796)) ([b922dc0](https://github.com/morluto/rea/commit/b922dc037deac818f2cb92c00bf13387ad6ab117))
 * **deb:** deliver inspect_deb_package within the agent result budget ([#15432](https://github.com/morluto/rea/issues/15432)) ([8ca74c4](https://github.com/morluto/rea/commit/8ca74c46c7a2db441a2a44304bd42a8acb0306dd))
 * **deb:** honor local PAX text deletions in package inventories ([#17816](https://github.com/morluto/rea/issues/17816)) ([dd9dcd1](https://github.com/morluto/rea/commit/dd9dcd1084df6832bcf619c1c1e8b96bc539577e))
