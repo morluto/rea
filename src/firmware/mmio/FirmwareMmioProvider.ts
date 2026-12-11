@@ -15,13 +15,10 @@ import { err, ok } from "../../domain/result.js";
 import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmioPort.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
   closeArtifactResources,
-  projectStableArtifactFailure,
   type StableArtifactFileSystem,
 } from "../../resources/index.js";
 import { inspectLiteralPools } from "./literalPoolInspection.js";
@@ -93,10 +90,9 @@ const mmioFailure = (
   input: InspectFirmwareMmioInput,
   progress: MmioInspectionProgress,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: FIRMWARE_MMIO_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -146,17 +142,8 @@ const mmioFailure = (
           firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
           FIRMWARE_MMIO_BUDGETS.max_file_bytes.maximum,
         ),
-    }),
-  );
-  if (progress.completed !== undefined) {
-    primary.retainPartialObservation(progress.completed);
-  }
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    FIRMWARE_MMIO_PROVIDER.id,
-    OPERATION,
+    },
     progress.observed,
+    progress.completed,
   );
 };

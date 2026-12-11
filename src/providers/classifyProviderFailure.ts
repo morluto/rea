@@ -18,6 +18,7 @@ import {
   AnalysisError,
   type AnalysisCapturedOutput,
   type AnalysisErrorOptions,
+  type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
@@ -322,14 +323,18 @@ export const projectOfflineArtifactFailure = (
   cause: unknown,
   options: OfflineArtifactDialectOptions,
   snapshot?: CompletedStableArtifact,
+  observation?: AnalysisPartialObservation,
 ): AnalysisError => {
   const facts = artifactFilePrimaryFacts(cause);
+  const primary = classifyProviderFailure(
+    facts.cause,
+    offlineArtifactFailureDialect(facts, options),
+  );
+  // A decoded report takes precedence over retained file identity alone.
+  if (observation !== undefined) primary.retainPartialObservation(observation);
   return projectStableArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, options),
-    ),
+    primary,
     options.path,
     options.providerId,
     options.operation,
