@@ -127,6 +127,7 @@ const matchedItem = (
   const endpointTargetUncertain =
     unresolvedEndpointTarget(left) || unresolvedEndpointTarget(right);
   const handlerSourceUncertain = unresolvedHandlerSource(pair);
+  const receiverUncertain = unresolvedIpcReceiver(pair);
   const observedChange =
     !ownEvidenceUncertain &&
     (dimensions.includes("content") || dimensions.includes("properties"));
@@ -147,6 +148,7 @@ const matchedItem = (
             !relationships.coverageLimited &&
             !endpointTargetUncertain &&
             !handlerSourceUncertain &&
+            !receiverUncertain &&
             !sourceAnalysisUncertain
           ? "unchanged"
           : "unknown";
@@ -183,6 +185,7 @@ const matchedItem = (
     );
   if (handlerSourceUncertain)
     semantic.limitations.push(HANDLER_SOURCE_LIMITATION);
+  if (receiverUncertain) semantic.limitations.push(IPC_RECEIVER_LIMITATION);
   if (status === "unknown" && !complete)
     semantic.limitations.push(
       "Incomplete graph coverage prevents a complete node-level conclusion.",
@@ -322,6 +325,21 @@ const unresolvedHandlerSource = ({
   basis !== "exact-node-identity" &&
   (contentIdentity(left) === null || contentIdentity(right) === null);
 
+const IPC_RECEIVER_LIMITATION =
+  "The window that owns this IPC registration is identified only by a source position, so whether both versions use the same window remains unknown.";
+
+/** Only an unedited file keeps a window receiver's source position meaningful. */
+const unresolvedIpcReceiver = ({
+  left,
+  right,
+  basis,
+}: ApplicationVersionNodePair): boolean =>
+  (left.kind === "ipc-handler" || left.kind === "ipc-channel") &&
+  basis !== "exact-node-identity" &&
+  [left, right].some(({ observations }) =>
+    observations.some(({ properties }) => ipcReceiver(properties) !== null),
+  );
+
 const unresolvedEndpointTarget = (node: ApplicationNode): boolean =>
   node.kind === "endpoint" &&
   applicationEndpointCorrespondence(node).targetResolution !== "exact";
@@ -460,7 +478,9 @@ const UNCERTAIN_SOURCE_OMITTED_KEYS = new Set([
 
 /**
  * Source coordinates inside IPC facts are not property changes, and
- * `contentIdentity` compares the handler source, which older graphs lack.
+ * `contentIdentity` compares the handler source, which older graphs lack. A
+ * window receiver's position is its only identity; `unresolvedIpcReceiver`
+ * keeps those pairs unknown.
  */
 const ipcPropertyValues = (
   values: ApplicationNode["observations"][number]["properties"],

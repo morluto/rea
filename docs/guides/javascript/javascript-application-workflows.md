@@ -484,7 +484,9 @@ channel, so an edit elsewhere in its file does not report it as removed and adde
 The comparison covers the source of a function written inline in the registration,
 not the functions it calls or the values it captures. When that source was not
 recorded, as for `ipcMain.handle("save", save)`, a pair in an edited file is never
-`unchanged`. Handlers with dynamic channels do not pair by this key.
+`unchanged`. The same holds for registrations on a window's `webContents.ipc`,
+because the window is known only by its position in the source. Handlers with
+dynamic channels do not pair by this key.
 
 One-sided absence is `added` or `removed` only when the opposite input graph has
 complete coverage. With partial, unavailable, or truncated input, the same

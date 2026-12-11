@@ -584,11 +584,13 @@ cliTest(
       `const { BrowserWindow, ipcMain, ipcRenderer } = require("electron");
 const window = new BrowserWindow();
 const other = new BrowserWindow();
+const third = new BrowserWindow();
 function save() { return 1; }
 ipcMain.handle("kept", () => 1);
 ipcMain.handle("", () => 1);
 ipcMain.handle("validated", (event) => event.senderFrame.url === "app://a/");
 window.webContents.ipc.handle("scoped", () => 1);
+other.webContents.ipc.handle("moved", () => 1);
 ipcMain.handle("edited", () => 1);
 ipcMain.handle("referenced", save);
 ipcMain.on("repeated", () => 1);
@@ -602,11 +604,13 @@ ipcMain.handle("dropped", () => 1);
 const { BrowserWindow, ipcMain, ipcRenderer } = require("electron");
 const window = new BrowserWindow();
 const other = new BrowserWindow();
+const third = new BrowserWindow();
 function save() { return 2; }
 ipcMain.handle("kept", () => 1);
 ipcMain.handle("", () => 1);
 ipcMain.handle("validated", (event) => event.senderFrame.url === "app://a/");
 window.webContents.ipc.handle("scoped", () => 1);
+third.webContents.ipc.handle("moved", () => 1);
 ipcMain.handle("edited", () => 2);
 ipcMain.handle("referenced", save);
 ipcMain.on("repeated", () => 1);
@@ -618,7 +622,7 @@ ipcMain.handle("new", () => 1);
 `,
     );
     expect(literal.coverage).toBe("complete-within-inputs");
-    for (const channel of ["kept", "", "validated", "scoped"])
+    for (const channel of ["kept", "", "validated"])
       expect(literal.items(channel), channel).toEqual([
         expect.objectContaining({
           status: "unchanged",
@@ -626,9 +630,12 @@ ipcMain.handle("new", () => 1);
           match: expect.objectContaining({ basis: "semantic-key" }),
         }),
       ]);
-    expect(literal.statuses("scoped", "ipc-channel")).toEqual([
-      "unchanged matched",
-    ]);
+    // A window receiver has no identity across versions.
+    for (const channel of ["moved", "scoped"])
+      for (const kind of ["ipc-handler", "ipc-channel"])
+        expect(literal.statuses(channel, kind), `${kind} ${channel}`).toEqual([
+          "unknown matched",
+        ]);
     expect(literal.statuses("edited")).toEqual(["changed matched"]);
     // The registration is the same, but the function it names was not compared.
     expect(literal.statuses("referenced")).toEqual(["unknown matched"]);
