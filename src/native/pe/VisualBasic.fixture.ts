@@ -36,6 +36,8 @@ export interface VbFixtureOptions {
   readonly machine?: number;
   /** Where the import descriptor's FirstThunk and the entry thunk's `jmp [IAT]` point instead of the real slot. */
   readonly iatSlotRva?: number;
+  /** The optional header's ImageBase; every VA the fixture writes is based on it. */
+  readonly imageBase?: number;
 }
 
 export const VB_FIXTURE_IMAGE_BASE = 0x400000;
@@ -93,7 +95,8 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
     return SECTION_RVA + at;
   };
   const at = (rva: number) => rva - SECTION_RVA;
-  const va = (rva: number) => VB_FIXTURE_IMAGE_BASE + rva;
+  const imageBase = options.imageBase ?? VB_FIXTURE_IMAGE_BASE;
+  const va = (rva: number) => imageBase + rva;
   const u32 = (rva: number, value: number) =>
     section.writeUInt32LE(value >>> 0, at(rva));
   const u16 = (rva: number, value: number) =>
@@ -292,7 +295,7 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
   bytes.writeUInt16LE(0x102, PE_OFFSET + 22);
   bytes.writeUInt16LE(0x10b, OPTIONAL);
   bytes.writeUInt32LE(entry, OPTIONAL + 16);
-  bytes.writeUInt32LE(VB_FIXTURE_IMAGE_BASE, OPTIONAL + 28);
+  bytes.writeUInt32LE(imageBase, OPTIONAL + 28);
   bytes.writeUInt32LE(0x1000, OPTIONAL + 32);
   bytes.writeUInt32LE(0x200, OPTIONAL + 36);
   bytes.writeUInt32LE(
@@ -315,6 +318,7 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
   return {
     bytes,
     entry,
+    descriptors,
     thunk,
     iat,
     header,

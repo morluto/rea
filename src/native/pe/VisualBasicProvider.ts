@@ -551,6 +551,18 @@ const resolveRuntime = async (
           iat_rva: iatRva,
         };
   }
+  // The shared reader returns some failures instead of throwing them: a DLL
+  // name or thunk it could not read drops out of the loop above. Those may be
+  // why the call is unresolved, so they stay with the slot it jumps through.
+  if (imports.issues.length > 0 || imports.coverage.status !== "complete")
+    state.issue("imports", null, slot, {
+      reason: "imports_unreadable",
+      message: `The import table was read only in part (${
+        imports.issues.length > 0
+          ? imports.issues.map((issue) => issue.message).join("; ")
+          : (imports.coverage.reason ?? imports.coverage.status)
+      }), so the call through this slot may import the runtime entry`,
+    });
   return null;
 };
 
@@ -801,9 +813,24 @@ const readPcodeMethod = async (
   }
   const descriptor = decodeProcDscInfo(descriptorRead.bytes);
   if (descriptor.objectInfo !== infoVa) return classified("not-p-code");
+  // The stream ends at the descriptor. In a damaged image whose ImageBase is
+  // zero it can claim to start below address zero, which no VA can name, so
+  // the issue is anchored at the descriptor it was read from.
   const pcodeVa = descriptorVa - descriptor.pcodeBytes;
-  const pcodePlace = vb.place(pcodeVa, descriptor.pcodeBytes);
-  if (isMiss(pcodePlace)) state.issue("p_code", index, pcodeVa, pcodePlace);
+  const pcodePlace: Place | Miss =
+    pcodeVa < 0
+      ? {
+          reason: "unmapped",
+          message: `The ${String(descriptor.pcodeBytes)} P-code bytes before descriptor ${hex(descriptorVa)} would start below address zero`,
+        }
+      : vb.place(pcodeVa, descriptor.pcodeBytes);
+  if (isMiss(pcodePlace))
+    state.issue(
+      "p_code",
+      index,
+      pcodeVa < 0 ? descriptorVa : pcodeVa,
+      pcodePlace,
+    );
   return {
     index: slot,
     entry_va: hex(entry),

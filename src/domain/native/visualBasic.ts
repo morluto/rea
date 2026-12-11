@@ -157,7 +157,7 @@ export const VB_ISSUE_REASONS = [
   "size_mismatch",
   /** A nonzero count whose table pointer is null: the records are not read. */
   "null_table",
-  /** The import table could not be read, so the runtime call stays unresolved. */
+  /** The import table could not be read, or was read only in part, so the runtime call stays unresolved. */
   "imports_unreadable",
 ] as const;
 
