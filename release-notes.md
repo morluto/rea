@@ -2114,6 +2114,7 @@
 * share relationship comparison bucket handling ([#17703](https://github.com/morluto/rea/issues/17703)) ([6f9b4b5](https://github.com/morluto/rea/commit/6f9b4b5f97df5289f1849a4727bd92d9f6be710f))
 * share release exposure metadata collection ([#17999](https://github.com/morluto/rea/issues/17999)) ([e339ce2](https://github.com/morluto/rea/commit/e339ce2e0150a3f04a1f96a1d3599dae4dfa039d))
 * share reported artifact identity schemas ([#18234](https://github.com/morluto/rea/issues/18234)) ([c2b5346](https://github.com/morluto/rea/commit/c2b5346a2f94021f6291318e6cb87688ab07c89d))
+* share required artifact provider cleanup ([#19171](https://github.com/morluto/rea/issues/19171)) ([5b06291](https://github.com/morluto/rea/commit/5b06291cfb55161ad37b5280681dfc6f4fc92253))
 * share required open obligation predicate ([#17697](https://github.com/morluto/rea/issues/17697)) ([f03e945](https://github.com/morluto/rea/commit/f03e945a087a95e70b6fb28b2f589e1f994e43f3))
 * share retained analysis view readers ([#18439](https://github.com/morluto/rea/issues/18439)) ([a6d448f](https://github.com/morluto/rea/commit/a6d448fdbf4a2beef5f0f4712b37c551e8b398f7))
 * share retained artifact report context ([#17883](https://github.com/morluto/rea/issues/17883)) ([d20e2b6](https://github.com/morluto/rea/commit/d20e2b652c46b486d125d19559445e3638583c60))
