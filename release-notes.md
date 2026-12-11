@@ -1041,6 +1041,7 @@
 * **evidence:** share PE summary DLL row projection ([#16551](https://github.com/morluto/rea/issues/16551)) ([8c780e6](https://github.com/morluto/rea/commit/8c780e60d5c60156fb096e7bc40f24d57257a3c6))
 * **evidence:** share record paging options ([#17140](https://github.com/morluto/rea/issues/17140)) ([cc2aab0](https://github.com/morluto/rea/commit/cc2aab01fd30cd3e9f4101e334648965cfae84f7))
 * **evidence:** share request input type projection ([#16451](https://github.com/morluto/rea/issues/16451)) ([524c763](https://github.com/morluto/rea/commit/524c76396a1acc51b80538d1834ab8dea49d11c4))
+* **evidence:** share residual unknown reference validation ([#18932](https://github.com/morluto/rea/issues/18932)) ([a41d46e](https://github.com/morluto/rea/commit/a41d46e39e51cda72ed5fd2f0e4401ca860e2589))
 * **evidence:** share resolved dimension result status ([#18876](https://github.com/morluto/rea/issues/18876)) ([78e1cc1](https://github.com/morluto/rea/commit/78e1cc1a125f9620f3501ae9ed34695165c4bfbc))
 * **evidence:** share retained-page schema dispatch ([#17232](https://github.com/morluto/rea/issues/17232)) ([8d23aef](https://github.com/morluto/rea/commit/8d23aefb89e610047b636a7161be52ebb8e9d3e9))
 * **evidence:** share revision field issue construction ([#17261](https://github.com/morluto/rea/issues/17261)) ([b8aa14f](https://github.com/morluto/rea/commit/b8aa14f2bbd968a5f132550e6cecd671d7d93aca))
