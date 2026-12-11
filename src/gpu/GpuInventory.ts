@@ -1084,7 +1084,7 @@ export class GpuInventory {
               );
               return zstandardFrameKind(peek, 0) !== undefined;
             };
-            if (
+            while (
               completed.inputExhausted &&
               (await hasFollowingZstandardFrame(completed.consumedBytes))
             ) {
@@ -1098,21 +1098,11 @@ export class GpuInventory {
                 completed = undefined;
                 refilled = true;
                 completed = await decodeRefilledWindow();
-                if (
-                  completed.inputExhausted &&
-                  (await hasFollowingZstandardFrame(completed.consumedBytes))
-                ) {
-                  if (completed.frameAllowanceReached !== undefined)
-                    throw new ZstandardFrameAllowanceError(
-                      completed.frameAllowanceReached,
-                      completed.consumedBytes,
-                    );
-                  if (total - width > this.#budgets.maxObjectBytes)
-                    throw ccobWindowLimit();
-                }
-              } else if (total - width > this.#budgets.maxObjectBytes) {
-                throw ccobWindowLimit();
+                continue;
               }
+              if (total - width > this.#budgets.maxObjectBytes)
+                throw ccobWindowLimit();
+              break;
             }
             total = width + completed.consumedBytes;
             extentKnown = true;
