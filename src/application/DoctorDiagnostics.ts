@@ -1,5 +1,6 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
+  reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_PROSE,
   supportsJavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
@@ -252,24 +253,16 @@ export const nodeCheck = ({
     remediation: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
     classification: "missing_dependency",
   } as const;
-  const isNode = runtime.id === "node";
-  return {
-    ...check(
-      "node",
-      supportsJavaScriptRuntime(runtime),
-      isNode
-        ? runtime.version
-        : `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
-      failure,
-    ),
-    details: isNode
-      ? { runtime: "node", version: runtime.version }
-      : {
-          runtime: "bun",
-          version: runtime.version,
-          node_compatibility_version: runtime.nodeCompatibilityVersion,
-        },
-  };
+  const result = check(
+    "node",
+    supportsJavaScriptRuntime(runtime),
+    runtime.id === "node"
+      ? runtime.version
+      : `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
+    failure,
+  );
+  const { id, ...details } = reportedRuntimeVersion(runtime);
+  return { ...result, details: { runtime: id, ...details } };
 };
 
 const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {

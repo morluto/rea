@@ -24,7 +24,7 @@ import { numberedInOrder } from "./positionalKeys.js";
 import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf, spellCondition, type Condition } from "./viewSelector.js";
 import { childConditions } from "./selectorCandidates.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { attributesOf } from "./compactValue.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
@@ -203,9 +203,6 @@ const siblingsOf = (
     all,
   };
 };
-
-const attributesOf = ({ attributes }: Record<string, JsonValue>) =>
-  isRecord(attributes) ? attributes : {};
 
 /** The conditions a sibling's segment selects it by, `@` attributes and `>` children's text. */
 const conditionsOf = (member: string) =>

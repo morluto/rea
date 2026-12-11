@@ -4,6 +4,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { expect, it, vi } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 
 import {
   freezeJsonSnapshot,
@@ -1329,20 +1330,14 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
   ).toBe(false);
 });
 
-const complete = <Value>(steps: Generator<void, Value>): Value => {
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 it("reuses authenticated graphs while rejecting malformed metadata and imported companions", () => {
   const analysis = analysisViewJavaScriptAnalysis();
   const { graph_id: _applicationId, ...application } = analysis.graph;
-  const graph = complete(
+  const graph = completeSteps(
     createImmutableJavaScriptApplicationGraphSteps(application),
   );
   const { graph_id: _semanticId, ...semantic } = analysis.semantic_graph;
-  const semanticGraph = complete(
+  const semanticGraph = completeSteps(
     sealTransferredJavaScriptSemanticGraphSteps({
       ...semantic,
       application_graph_id: graph.graph_id,

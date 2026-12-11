@@ -1,4 +1,5 @@
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import type {
   DimensionName,
   FunctionComparisonResult,
@@ -31,19 +32,10 @@ export const dimensionResult = (
     evidence_links: [...input.links],
     limitations: [...input.limitations],
   };
-  if (input.status === "unchanged")
-    return {
-      ...context,
-      status: "unchanged",
-      conclusion_kind: "derived_relationship",
-    };
-  return {
-    ...context,
-    status: "changed",
-    conclusion_kind: input.providersDiffer
-      ? "contradiction"
-      : "derived_relationship",
-  };
+  const status = input.status === "unchanged" ? "unchanged" : "changed";
+  return status === "changed" && input.providersDiffer
+    ? { ...context, status, conclusion_kind: "contradiction" }
+    : { ...context, status, conclusion_kind: "derived_relationship" };
 };
 
 export const unresolvedDimension = (input: {
@@ -71,9 +63,7 @@ export const overallStatus = (
 ): FunctionComparisonResult["status"] => {
   if (match === "mismatched") return "changed";
   if (match === "ambiguous") return "unknown";
-  if (dimensions.some(({ status }) => status === "changed")) return "changed";
-  if (dimensions.some(({ status }) => status === "unknown")) return "unknown";
-  return "unchanged";
+  return comparisonStatusForRows(dimensions);
 };
 
 export const summarize = (dimensions: readonly FunctionDimension[]) => ({

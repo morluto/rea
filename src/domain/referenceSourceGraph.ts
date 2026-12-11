@@ -3,7 +3,7 @@ import { posix } from "node:path";
 
 import { z } from "zod";
 
-import { canonicalJson } from "./comparisonSemantics.js";
+import { sameOrderedStrings } from "./canonicalOrdering.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   createReferenceSourcePathLookup,
@@ -464,10 +464,7 @@ function checkGraphInvariants(
     ["languages", "languages must be derived from file entries"],
     ["manifests", "manifests must be derived from classified file entries"],
   ] as const)
-    if (
-      canonicalJson(graph[field], "Reference source graph") !==
-      canonicalJson(indexes[field], "Reference source graph")
-    )
+    if (!sameOrderedStrings(graph[field], indexes[field]))
       context.addIssue({ code: "custom", message, path: [field] });
 
   const paths = new Set(graph.entries.map(({ path }) => path));

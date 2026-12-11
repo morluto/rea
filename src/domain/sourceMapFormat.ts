@@ -488,23 +488,25 @@ const walkSourceMapStructure = (
   }
 };
 
-const observeSourceDeclarations = (
+const appendSourceDeclarations = (
   path: readonly number[],
   map: z.output<typeof leafSchema>,
-  observe: (declaration: SourceMapSourceDeclaration) => void,
+  declarations: SourceMapSourceDeclaration[] | LocalSourceMapDeclaration[],
 ): void => {
   const ignoredSources = new Set(
     map.ignoreList ?? map.x_google_ignoreList ?? [],
   );
-  for (const [sourceIndex, source] of map.sources.entries())
-    observe({
+  for (const [sourceIndex, source] of map.sources.entries()) {
+    const declaration: SourceMapSourceDeclaration = {
       sectionPath: path,
       sourceIndex,
       source,
       root: map.sourceRoot ?? null,
       content: map.sourcesContent?.[sourceIndex] ?? null,
       ignored: ignoredSources.has(sourceIndex),
-    });
+    };
+    declarations.push(declaration);
+  }
 };
 
 /** Validate structure before allocation, retaining raw declarations and section boundaries. */
@@ -543,9 +545,7 @@ export const inspectSourceMapValue = (
       stop: node.stop,
     });
     if (options.profile !== "browser-collection")
-      observeSourceDeclarations(node.path, leaf, (declaration) =>
-        declarations.push(declaration),
-      );
+      appendSourceDeclarations(node.path, leaf, declarations);
   });
   return {
     format: root.sections === undefined ? "regular" : "indexed",
@@ -661,10 +661,7 @@ export const inspectLocalSourceMapDeclarations = (
   walkSourceMapStructure(
     value,
     options,
-    (node, map) =>
-      observeSourceDeclarations(node.path, map, (declaration) =>
-        declarations.push(declaration),
-      ),
+    (node, map) => appendSourceDeclarations(node.path, map, declarations),
     {
       invalid: (path, failure) =>
         invalid.push({
@@ -726,26 +723,21 @@ export const inspectSourceMapSourceContent = (
   }
   const hasObservedContent =
     options.hasObservedContent ?? ((content: string) => content.length > 0);
-  const hasContent = (
-    inspection: ReturnType<typeof inspectSourceMapValue>,
-  ): boolean =>
-    inspection.declarations.some(
-      (declaration) =>
-        declaration.content !== null && hasObservedContent(declaration.content),
-    );
+  const hasContent = (content: string | null | undefined): boolean =>
+    content != null && hasObservedContent(content);
   try {
+    const { declarations } = inspectSourceMapValue(value, options);
     return {
-      embedded: hasContent(inspectSourceMapValue(value, options)),
+      embedded: declarations.some(({ content }) => hasContent(content)),
       complete: true,
     };
   } catch (failure) {
     if (!isSourceMapFailure(failure)) throw failure;
     let embedded = false;
     const observe = (leaf: z.output<typeof leafSchema>): void => {
-      embedded ||= leaf.sources.some((_source, index) => {
-        const content = leaf.sourcesContent?.[index];
-        return content != null && hasObservedContent(content);
-      });
+      embedded ||= leaf.sources.some((_source, index) =>
+        hasContent(leaf.sourcesContent?.[index]),
+      );
     };
     if (isVersion3Map(value))
       walkSourceMapStructure(value, options, (_node, leaf) => observe(leaf), {

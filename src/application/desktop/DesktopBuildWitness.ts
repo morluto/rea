@@ -20,9 +20,7 @@ import { isScreenTask } from "../../domain/desktop/appTaskScreen.js";
 import {
   admitWitnessStage,
   stageExpectation,
-  stageVerdict,
-  unrestoredChecks,
-  unreadResetChecks,
+  assessWitnessStage,
   WITNESS_STAGES,
   type WitnessStage,
   type WitnessStageRecord,
@@ -337,14 +335,12 @@ export class DesktopBuildWitness {
   ): Promise<Result<WitnessSummary, AnalysisError>> {
     const witness = this.#witness;
     if (witness === undefined) throw new TypeError("the stage was admitted");
-    const verdict = stageVerdict(stage, results, witness.stages);
+    const { verdict, unreadSeed, unrestored } = assessWitnessStage(
+      stage,
+      results,
+      witness.stages,
+    );
     if (verdict === "undecided") {
-      const unreadSeed =
-        stage === "after_reset"
-          ? unreadResetChecks(witness.stages, results).map(
-              (result) => result.id,
-            )
-          : [];
       return err(
         refused(
           `The checks cannot decide ${stage}: each failure that would settle it may come from a view that could not be read or is cut short (${[
@@ -360,10 +356,6 @@ export class DesktopBuildWitness {
       );
     }
     const held = verdict === "held";
-    const unrestored =
-      stage === "after_reset" && !held
-        ? unrestoredChecks(witness.stages, results).map((result) => result.id)
-        : [];
     const filed: WitnessStageRecord = {
       stage,
       actions_before: actionsBefore,
