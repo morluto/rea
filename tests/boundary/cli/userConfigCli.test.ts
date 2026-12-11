@@ -7,6 +7,63 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 cliTest(
+  "persists the Kuna command with environment precedence",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-kuna-config-");
+    const xdg = join(home, ".config");
+    const setting = "REA_KUNA_COMMAND";
+    const saved = join(home, "Kuna tools", "kuna");
+    const override = join(home, "override", "kuna");
+    const run = (args: readonly string[], command?: string) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          REA_KUNA_COMMAND: command,
+        },
+        freshProcess: true,
+      });
+
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+    const config = join(xdg, "rea", "rea.json");
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      [setting]: saved,
+    });
+    for (const [command, value, source] of [
+      [undefined, saved, "config"],
+      [override, override, "env"],
+    ] as const) {
+      expect(
+        (await run(["config", "--get", setting], command)).json,
+      ).toMatchObject({
+        setting,
+        value,
+        source,
+      });
+    }
+    const invalid = await run(["config", "--set", `${setting}=relative/kuna`]);
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.json).toMatchObject({
+      code: "configuration_invalid",
+      details: {
+        settings: [
+          { setting, constraint: expect.stringContaining("absolute") },
+        ],
+      },
+    });
+    expect(JSON.parse(await readFile(config, "utf8"))[setting]).toBe(saved);
+    expect((await run(["config", "--unset", setting])).exitCode).toBe(0);
+    expect(JSON.parse(await readFile(config, "utf8"))).not.toHaveProperty(
+      setting,
+    );
+  },
+);
+
+cliTest(
   "persists the WABT directory and reports configuration origins",
   async ({ cli }) => {
     const home = await createTestTempDirectory("rea-wabt-config-");

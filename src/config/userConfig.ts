@@ -22,6 +22,7 @@ export const PERSISTED_SETTINGS = [
   "REA_JADX_MCP_JAR",
   "REA_GHIDRA_NATIVEAOT_JAR",
   "REA_ILSPY_CMD_PATH",
+  "REA_KUNA_COMMAND",
   "HOPPER_LAUNCHER_PATH",
   "REA_WABT_BIN_DIRECTORY",
 ] as const;
@@ -34,6 +35,7 @@ export type PersistedSetting = (typeof PERSISTED_SETTINGS)[number];
  * still refused before it is written.
  */
 const PROVIDER_OWNED_ABSOLUTE_SETTINGS = [
+  "REA_KUNA_COMMAND",
   "REA_JADX_MCP_JAR",
   "REA_WABT_BIN_DIRECTORY",
 ] as const satisfies readonly PersistedSetting[];

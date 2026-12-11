@@ -36,6 +36,11 @@ export REA_KUNA_COMMAND=/absolute/path/to/kuna
 rea doctor --provider kuna
 ```
 
+To save the command across shells, use
+`rea config --set REA_KUNA_COMMAND=/absolute/path/to/kuna`.
+The saved path must be absolute. An explicit `REA_KUNA_COMMAND` environment
+value takes precedence over the saved setting.
+
 Doctor and runtime share one readiness decision: valid Kuna settings and a
 `REA_KUNA_COMMAND` that is an executable regular file. Doctor reports it as the
 `installation` check, and the provider is available when it passes. Doctor also
