@@ -864,6 +864,43 @@ it("refuses a _rebuild_tensor_v3 tensor that extends past its byte storage", asy
   });
 });
 
+it("leaves a _rebuild_tensor_v3 tensor of an unknown dtype unchecked against its consistent storage", async () => {
+  const report = await inspected(
+    storedZip([
+      [
+        "archive/data.pkl",
+        stateDictPickle([
+          {
+            name: "w",
+            storage: "0",
+            dtype: "float6_e3m2fn",
+            elements: 64,
+            shape: [4],
+            stride: [1],
+          },
+        ]),
+      ],
+      ["archive/data/0", Buffer.alloc(64)],
+      ["archive/version", Buffer.from("3\n")],
+    ]),
+  );
+  expect(report.tensors).toMatchObject([
+    {
+      name: "w",
+      type: "torch.float6_e3m2fn",
+      byte_length: null,
+      storage_validation: "unknown",
+    },
+  ]);
+  expect(report.pytorch?.storages).toMatchObject([
+    { key: "0", validation: "consistent" },
+  ]);
+  expect(report.coverage).toMatchObject({
+    storage_sizes: "partial",
+    tensor_ranges: "partial",
+  });
+});
+
 it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
   const binfloat = (value: number) => {
     const bytes = Buffer.alloc(9);
