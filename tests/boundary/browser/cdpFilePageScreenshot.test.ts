@@ -1,0 +1,294 @@
+import { createHash } from "node:crypto";
+import { appendFile, open, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
+import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
+import {
+  fileScopeKey,
+  fileUrlScopeKey,
+} from "../../../src/browser/CdpFileScope.js";
+import { listBrowserTargetsInputSchema } from "../../../src/domain/browserObservation.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { captureWebScreenshotInputSchema } from "../../../src/domain/webScreenshot.js";
+import {
+  startFakeCdpBrowser,
+  type FakeOptions,
+} from "../../fixtures/fakeCdpBrowser.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const pageFile = async (contents = "<h1>local</h1>") => {
+  const directory = await createTestTempDirectory("rea-file-page-");
+  const path = join(directory, "page.html");
+  await writeFile(path, contents);
+  return { path, url: pathToFileURL(path).href, directory };
+};
+
+const fakeWithFilePage = async (url: string, options: FakeOptions = {}) => {
+  const browser = await startFakeCdpBrowser({
+    electronFileUrl: url,
+    ...options,
+  });
+  onTestFinished(() => browser.close());
+  return browser;
+};
+
+const capture = async (
+  endpoint: string,
+  allowedFilePaths: readonly string[],
+  options: Parameters<CdpBrowserProvider["captureScreenshot"]>[1] = {},
+  provider = new CdpBrowserProvider(),
+) =>
+  await provider.captureScreenshot(
+    captureWebScreenshotInputSchema.parse({
+      cdp_endpoint: endpoint,
+      target_id: "electron-page",
+      allowed_file_paths: allowedFilePaths,
+    }),
+    options,
+  );
+
+describe("file: page scope keys", () => {
+  it("names a host-less file URL by its path, ignoring query and fragment", () => {
+    // The platform's own absolute path: a drive letter on Windows.
+    const path = resolve("/tmp/a b.html");
+    expect(fileUrlScopeKey(`${pathToFileURL(path).href}?x=1#top`)).toBe(
+      fileScopeKey(path),
+    );
+    expect(fileUrlScopeKey("file://server/share/page.html")).toBeUndefined();
+    expect(fileUrlScopeKey("file:///tmp/a%2Fb.html")).toBeUndefined();
+    expect(fileUrlScopeKey("https://example.test/tmp/a.html")).toBeUndefined();
+  });
+
+  it("accepts only absolute, normalized paths", () => {
+    for (const path of [
+      "page.html",
+      "/tmp/../tmp/page.html",
+      "/tmp//page.html",
+    ])
+      expect(
+        captureWebScreenshotInputSchema.safeParse({
+          cdp_endpoint: "http://127.0.0.1:9222",
+          target_id: "page",
+          allowed_file_paths: [path],
+        }).success,
+        path,
+      ).toBe(false);
+  });
+});
+
+describe("file: page listing", () => {
+  it("lists a file: page only when its exact path is allowed", async () => {
+    const page = await pageFile();
+    const browser = await fakeWithFilePage(page.url);
+    const list = async (allowed: readonly string[]) => {
+      const result = await new CdpBrowserProvider().listTargets(
+        listBrowserTargetsInputSchema.parse({
+          cdp_endpoint: browser.endpoint,
+          allowed_file_paths: allowed,
+        }),
+      );
+      if (!result.ok) throw result.error;
+      return result.value;
+    };
+    const without = await list([]);
+    expect(
+      without.targets.some(({ target_id }) => target_id === "electron-page"),
+    ).toBe(false);
+    const other = await list([join(page.directory, "other.html")]);
+    expect(other.excluded.unsupported_url).toBe(
+      without.excluded.unsupported_url,
+    );
+    const allowed = await list([page.path]);
+    expect(allowed.targets).toContainEqual(
+      expect.objectContaining({
+        target_id: "electron-page",
+        url: page.url,
+        origin: "file://",
+      }),
+    );
+    expect(allowed.excluded.unsupported_url).toBe(
+      without.excluded.unsupported_url - 1,
+    );
+    // HTTP(S) pages are still listed beside the allowed file.
+    expect(allowed.targets).toContainEqual(
+      expect.objectContaining({ target_id: "allowed-page" }),
+    );
+  });
+});
+
+describe("file: page screenshots", () => {
+  it("refuses a file: page unless its path is allowed", async () => {
+    const page = await pageFile();
+    const browser = await fakeWithFilePage(page.url);
+    for (const allowed of [[], [join(page.directory, "other.html")]]) {
+      const result = await capture(browser.endpoint, allowed);
+      expect(result.ok, JSON.stringify(allowed)).toBe(false);
+      if (!result.ok)
+        expect(projectAnalysisError(result.error).details).toMatchObject({
+          reason: "target_not_allowed",
+        });
+    }
+  });
+
+  it("captures an allowed file: page and records its file digest", async () => {
+    const contents = "<h1>local page</h1>";
+    const page = await pageFile(contents);
+    const browser = await fakeWithFilePage(page.url);
+    const result = await capture(browser.endpoint, [page.path]);
+    if (!result.ok) throw result.error;
+    expect(result.value.target).toMatchObject({
+      target_id: "electron-page",
+      url: page.url,
+      origin: "file://",
+    });
+    expect(result.value.document_file).toEqual({
+      path: page.path,
+      sha256: createHash("sha256").update(contents).digest("hex"),
+      bytes: Buffer.byteLength(contents),
+    });
+    expect(result.value.limitations).toContain(
+      "The page's file is hashed after capture; a change to the file between page load and hashing is not detected.",
+    );
+  });
+
+  it("keeps the capture when the file cannot be read afterwards", async () => {
+    const page = await pageFile();
+    await rm(page.path);
+    const browser = await fakeWithFilePage(page.url);
+    const result = await capture(browser.endpoint, [page.path]);
+    if (!result.ok) throw result.error;
+    expect(result.value.document_file).toEqual({
+      path: page.path,
+      sha256: null,
+      bytes: null,
+    });
+    expect(result.value.limitations).toContain(
+      `REA could not read ${page.path} after capture, so the page's file has no digest.`,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not wait on a named pipe at the allowed path",
+    async () => {
+      const page = await pageFile();
+      await rm(page.path);
+      execFileSync("mkfifo", [page.path]);
+      const browser = await fakeWithFilePage(page.url);
+      const result = await capture(browser.endpoint, [page.path]);
+      if (!result.ok) throw result.error;
+      expect(result.value.document_file).toEqual({
+        path: page.path,
+        sha256: null,
+        bytes: null,
+      });
+      expect(result.value.limitations).toContain(
+        `${page.path} is not a regular file, so REA did not read it and the page's file has no digest.`,
+      );
+    },
+    10_000,
+  );
+
+  it("keeps the finished capture when cancelled while hashing", async () => {
+    const page = await pageFile();
+    const browser = await fakeWithFilePage(page.url);
+    const controller = new AbortController();
+    const result = await capture(browser.endpoint, [page.path], {
+      signal: controller.signal,
+      progress: {
+        report: async ({ terminal }) => {
+          // The capture has finished; only hashing remains.
+          if (terminal === true) controller.abort();
+        },
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    // The finished screenshot is kept with the cancellation.
+    expect(result.error.partialObservation).toMatchObject({
+      target: { target_id: "electron-page", url: page.url },
+      artifact: { media_type: "image/png" },
+      document_file: { path: page.path, sha256: null, bytes: null },
+      limitations: expect.arrayContaining([
+        "Hashing the page's file stopped at cancellation after the capture finished, so the page's file has no digest.",
+      ]),
+    });
+  });
+
+  it("leaves the digest out when the file grows while it is hashed", async () => {
+    const page = await pageFile("<h1>before</h1>");
+    const browser = await fakeWithFilePage(page.url);
+    const probe = await open(page.path);
+    const FileHandle = Object.getPrototypeOf(probe) as {
+      read: (...args: unknown[]) => Promise<unknown>;
+    };
+    await probe.close();
+    const read = FileHandle.read;
+    const readSpy = vi
+      .spyOn(FileHandle, "read")
+      .mockImplementationOnce(async function (this: unknown, ...args) {
+        await appendFile(page.path, "<p>after</p>");
+        return await read.apply(this, args);
+      });
+    onTestFinished(() => readSpy.mockRestore());
+    const result = await capture(browser.endpoint, [page.path]);
+    if (!result.ok) throw result.error;
+    expect(result.value.document_file).toEqual({
+      path: page.path,
+      sha256: null,
+      bytes: null,
+    });
+    expect(result.value.limitations).toContain(
+      `${page.path} changed or was replaced while REA hashed it, so the page's file has no digest.`,
+    );
+  });
+
+  it("keeps the digest and closes the file again at shutdown when its close fails", async () => {
+    const contents = "<h1>local page</h1>";
+    const page = await pageFile(contents);
+    const browser = await fakeWithFilePage(page.url);
+    const close = OwnedFileHandle.prototype.close;
+    let calls = 0;
+    const closeSpy = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        calls += 1;
+        if (calls === 1) throw new Error("close failed");
+        await close.call(this);
+      });
+    onTestFinished(() => closeSpy.mockRestore());
+    const provider = new CdpBrowserProvider();
+    const result = await capture(browser.endpoint, [page.path], {}, provider);
+    if (!result.ok) throw result.error;
+    expect(result.value.document_file).toEqual({
+      path: page.path,
+      sha256: createHash("sha256").update(contents).digest("hex"),
+      bytes: Buffer.byteLength(contents),
+    });
+    expect(result.value.limitations).toContain(
+      `Closing ${page.path} failed after hashing; the browser provider keeps it and closes it again at shutdown.`,
+    );
+    expect(calls).toBe(1);
+    await provider.close();
+    expect(calls).toBe(2);
+  });
+
+  it("rejects navigation to a file that was not allowed", async () => {
+    const page = await pageFile();
+    const browser = await fakeWithFilePage(page.url, {
+      navigateDuringScreenshotUrl: pathToFileURL(
+        join(page.directory, "other.html"),
+      ).href,
+    });
+    const result = await capture(browser.endpoint, [page.path]);
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      // Leaving the allowed file is a scope refusal, as for an origin.
+      expect(projectAnalysisError(result.error).details).toMatchObject({
+        reason: "target_not_allowed",
+      });
+  });
+});

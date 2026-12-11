@@ -740,6 +740,7 @@ import type {
   RecordedCrashPartialObservation,
 } from "./native/recordedCrash.js";
 import type { WebPageInspection } from "./browserObservationSchemas.js";
+import type { WebScreenshot } from "./webScreenshot.js";
 import type {
   WebBundleAcquisitionPartialObservation,
   WebBundleAnalysis,
@@ -809,6 +810,7 @@ export type AnalysisPartialObservation =
   | ElectronActiveObservationResult
   | BrowserScenarioPartialObservation
   | WebPageInspection
+  | WebScreenshot
   | WebBundleAnalysis
   | WebBundleAcquisitionPartialObservation
   | WebSourceMapFetchPartialObservation

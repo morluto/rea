@@ -1,4 +1,8 @@
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  sanitizeBrowserUrl,
+  FILE_PAGE_ORIGIN,
+} from "../domain/browserObservation.js";
+import { fileUrlScopeKey } from "./CdpFileScope.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { CdpFrameTree, CdpResourceTree } from "./protocol/CdpFrameTree.js";
 import type { CdpCommandResult } from "./protocol/CdpCommands.js";
@@ -129,15 +133,22 @@ export const classifyCdpFrameUrl = (
   if (observation.kind === "missing")
     return { scope: "unknown", origin: null, url: undefined };
   const base = sanitizeBrowserUrl(observation.scopeUrl);
+  // A file: page is in scope only when its exact path was allowed; any other
+  // file: page stays unsupported, as before file paths could be allowed.
+  const fileKey =
+    base.origin === null ? fileUrlScopeKey(observation.scopeUrl) : undefined;
+  const allowedFile = fileKey !== undefined && allowedOrigins.has(fileKey);
   const scope =
     base.origin === null
-      ? "unsupported"
+      ? allowedFile
+        ? "approved"
+        : "unsupported"
       : allowedOrigins.has(base.origin)
         ? "approved"
         : "outside_policy";
   return {
     scope,
-    origin: base.origin,
+    origin: allowedFile ? FILE_PAGE_ORIGIN : base.origin,
     url:
       observation.kind === "observed" && scope === "approved"
         ? sanitizeBrowserUrl(observation.url).url
