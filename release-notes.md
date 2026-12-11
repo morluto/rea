@@ -2193,6 +2193,7 @@
 * **unityfs:** share compression codec selection ([#15957](https://github.com/morluto/rea/issues/15957)) ([13feb8c](https://github.com/morluto/rea/commit/13feb8c1be1d2f23718dd8fe808a4ebc2d8f01c2))
 * use bounded-list counts for managed inventory notices ([#17638](https://github.com/morluto/rea/issues/17638)) ([e346461](https://github.com/morluto/rea/commit/e3464610bd94d8b8d0852d5961a63d628d5e937e))
 * use parsed artifact input directly ([#18017](https://github.com/morluto/rea/issues/18017)) ([48c9997](https://github.com/morluto/rea/commit/48c999781cba92524f2b78b4ebf41ed88f85ce29))
+* use selector counts directly in desktop member pairing ([#19026](https://github.com/morluto/rea/issues/19026)) ([4d80325](https://github.com/morluto/rea/commit/4d80325fca0d9cd384a3f065176cd68970446e90))
 * use the same resource omission counts for warnings and coverage ([#17874](https://github.com/morluto/rea/issues/17874)) ([0329961](https://github.com/morluto/rea/commit/0329961163fa305f9ae9a492275033399e049b52))
 * use the shared firmware run merger directly ([#18361](https://github.com/morluto/rea/issues/18361)) ([3b55995](https://github.com/morluto/rea/commit/3b55995bf9262cd588b0d8e6913aa8681520a05c))
 * **utmp:** reuse the parsed record layout ([#16941](https://github.com/morluto/rea/issues/16941)) ([4daa06d](https://github.com/morluto/rea/commit/4daa06d30e432d5bfda844c4872cceb340aede89))
