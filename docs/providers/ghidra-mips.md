@@ -123,9 +123,11 @@ soft-float (3), or FPXX (5) declaration.
 Without the ABI flags record, the exact ISA revision remains unverified. The
 real Ghidra fixtures cover Release 2. Only `NOREORDER`, `PIC` and `CPIC` may
 accompany the ISA and ABI fields.
-The byte-order-matched MIPS32 language and standard compiler specification are
-verified at import, and the existing o32 soft-float storage policy applies when
-selected. For FPXX the analysis uses the 32-bit compatible register mode.
+REA verifies the byte-order-matched MIPS32 language and the `default` compiler
+specification at import. A matching `REA_GHIDRA_LANGUAGE_ID` setting with no
+compiler override uses the same verified compiler. The existing o32 soft-float
+storage policy applies when selected. For FPXX the analysis uses the 32-bit
+compatible register mode.
 The profile records `mips_abi_basis: declared-o32-header` and
 `mips_fp_abi_basis: gnu-attribute`, and preserves the missing record as null.
 Fields specific to the missing record remain unrecorded. The other legacy

@@ -84,8 +84,8 @@ const hasScalarO32Mips32r2Header = (metadata: MipsElfMetadata): boolean =>
     metadata.type === MIPS_ET_REL);
 
 /**
- * The ELF header supplies the ISA and o32 ABI. A GNU attribute supplies FP
- * storage when inspection confirms the ABI flags record is absent.
+ * The ELF header supplies the architecture encoding and o32 ABI. A GNU
+ * attribute supplies FP storage when the ABI flags record is absent.
  */
 const recordlessO32FloatAbi = (
   metadata: MipsElfMetadata,
@@ -108,16 +108,21 @@ const recordlessO32FloatAbi = (
     : undefined;
 };
 
+export const isGhidraMipsGnuFloatTarget = (target: BinaryTarget): boolean =>
+  target.kind === "executable" &&
+  target.architecture === "mips" &&
+  recordlessO32FloatAbi(target.mips) !== undefined;
+
 /** Derive the verified MIPS32 import pin from this target's observed byte order. */
 export const ghidraMipsLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
   (isGhidraMips16SharedTarget(target) ||
     hasLegacyMipsHeaderShape(target) ||
+    isGhidraMipsGnuFloatTarget(target) ||
     (target.architecture === "mips" &&
       target.mips !== undefined &&
-      (isDeclaredMips32Exec(target.mips) ||
-        recordlessO32FloatAbi(target.mips) !== undefined))) &&
+      isDeclaredMips32Exec(target.mips))) &&
   ghidraMipsUnsupportedReason(target) === null &&
   target.architecture === "mips"
     ? {
@@ -446,7 +451,7 @@ export const ghidraMipsGnuFloatLimitations = (
   const fpAbi = recordlessO32FloatAbi(target.mips);
   if (fpAbi === undefined) return [];
   return [
-    "The ELF header declares o32 and the GNU attribute supplies the floating-point ABI. No MIPS ABI flags record was present; register sizes and ISA extensions that only that record would declare remain unrecorded.",
+    "The ELF header declares o32 and the GNU attribute supplies the floating-point ABI. Without a MIPS ABI flags record, the exact ISA revision is unknown, and register sizes and ISA extensions specific to that record remain unrecorded.",
     ...(fpAbi === MIPS_FP_ABI_FPXX
       ? [
           "The GNU FPXX attribute permits either floating-point register mode. Ghidra models FPXX with the standard 32-bit register mode for this analysis; the runtime mode is unspecified.",

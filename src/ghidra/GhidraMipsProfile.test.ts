@@ -2,7 +2,9 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok } from "../domain/result.js";
+import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { parseConfig } from "../config/parseConfig.js";
+import { fakeGhidraSessionInfo } from "../../tests/fixtures/fakeGhidraReplies.mjs";
 import type {
   BinaryTarget,
   MipsElfMetadata,
@@ -21,7 +23,11 @@ import {
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
 } from "./GhidraInstallation.fixture.js";
-import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
+import type { GhidraClientOptions } from "./GhidraClientTypes.js";
+import {
+  GHIDRA_SESSION_CAPABILITIES,
+  parseGhidraSessionInfo,
+} from "./GhidraSessionValues.js";
 import type { GhidraMipsSoftFloatReport } from "./GhidraMipsProfile.js";
 import {
   existingGhidraAnalysisProfile,
@@ -47,14 +53,14 @@ const MIPS_LANGUAGE_DEFINITIONS = `<?xml version="1.0" encoding="UTF-8"?>
 </language_definitions>
 `;
 
-const installedMipsConfig = async () => {
+const installedMipsConfig = async (languageId = "MIPS:LE:32:16e") => {
   const installDir = await simulatedInstallDirectory("rea-ghidra-mips-");
   const languages = join(installDir, "Ghidra/Processors/MIPS/data/languages");
   await mkdir(languages, { recursive: true });
   await writeFile(join(languages, "mips.ldefs"), MIPS_LANGUAGE_DEFINITIONS);
   const installed = parseConfig({
     GHIDRA_INSTALL_DIR: installDir,
-    REA_GHIDRA_LANGUAGE_ID: "MIPS:LE:32:16e",
+    REA_GHIDRA_LANGUAGE_ID: languageId,
   });
   if (!installed.ok) throw installed.error;
   return installed.value;
@@ -571,6 +577,7 @@ const session = async (
   reported: GhidraMipsSoftFloatReport | undefined,
   profileFor: BinaryTarget = value,
   sessionConfig: typeof config = config,
+  onStart?: (options: GhidraClientOptions) => void,
 ) => {
   const counts = { starts: 0, calls: 0, closes: 0 };
   const ghidra = new GhidraProvider(
@@ -578,9 +585,10 @@ const session = async (
     silentLogger,
     {},
     host,
-    () => ({
+    (options) => ({
       start: () => {
         counts.starts++;
+        onStart?.(options);
         return Promise.resolve(
           ok({
             name: "REA Ghidra bridge" as const,
@@ -1187,6 +1195,9 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
           "GNU attribute supplies the floating-point ABI",
         ),
       );
+      expect(health.value.limitations).toContainEqual(
+        expect.stringContaining("the exact ISA revision is unknown"),
+      );
       expect(
         health.value.limitations.some((line) =>
           line.includes("FPXX attribute permits either"),
@@ -1201,6 +1212,96 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       ).toContain("different target");
     },
   );
+
+  it("requires the default compiler in the handshake with a matching language-only override", async () => {
+    const languageId = "MIPS:LE:32:default";
+    const binary = target({
+      abiFlags: null,
+      gnuAttributes: { fpAbi: 5, msa: null },
+    });
+    const launchOptions: GhidraClientOptions[] = [];
+    const { profile, client } = await session(
+      binary,
+      undefined,
+      binary,
+      await installedMipsConfig(languageId),
+      (options) => launchOptions.push(options),
+    );
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    const [options] = launchOptions;
+    if (options === undefined) throw new Error("expected session startup");
+    const identity = {
+      runId: "11111111-1111-4111-8111-111111111111",
+      profileDigest: options.profileDigest,
+      targetSha256: options.targetSha256,
+      providerVersion: options.providerVersion,
+    };
+    const observed = jsonObjectSchema.parse(
+      fakeGhidraSessionInfo({
+        ...identity,
+        transport: "unix-socket",
+        timedOut: false,
+      }),
+    );
+    const commitment = { ...options, ...identity };
+    const reply = {
+      ...observed,
+      target: {
+        ...jsonObjectSchema.parse(observed.target),
+        language_id: languageId,
+      },
+    };
+    expect(
+      parseGhidraSessionInfo(
+        { ...reply, target: { ...reply.target, compiler_spec_id: "other" } },
+        commitment,
+      ),
+    ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
+    expect(
+      parseGhidraSessionInfo(
+        { ...reply, target: { ...reply.target, compiler_spec_id: "default" } },
+        commitment,
+      ).ok,
+    ).toBe(true);
+    expect(profile.parameters).toMatchObject({
+      language_id: languageId,
+      language_selection: "configured",
+      compiler_spec_id: "default",
+    });
+  });
+
+  it("combines GNU float admission with the shared-library interpreter and SONAME rule", async () => {
+    const binary = library({
+      hasInterpreter: true,
+      abiFlags: null,
+      gnuAttributes: { fpAbi: 1, msa: null },
+      sharedLoad: {
+        status: "complete",
+        declaresSoname: true,
+        relocationCount: 0,
+        relocationTypes: [],
+        symbolRelativeCount: 0,
+        loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
+        prelinkBase: null,
+      },
+    });
+    const { profile, client } = await session(binary, undefined);
+    expect(profile.parameters).toMatchObject({
+      mips_support_lane: "elf32-dyn-o32-arch32r2-standard",
+      mips_fp_abi_basis: "gnu-attribute",
+      mips_elf: {
+        abi_flags: null,
+        has_interpreter: true,
+        shared_load: { declares_soname: true },
+      },
+    });
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(health.value.limitations).toContainEqual(
+      expect.stringContaining("both PT_INTERP and DT_SONAME"),
+    );
+  });
 
   it.each([
     [
