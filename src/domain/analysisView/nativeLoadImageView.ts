@@ -1,14 +1,9 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { nativeViewParentContext } from "./nativeViewContext.js";
-import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
   PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
+  selectViewPageWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
@@ -38,7 +33,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 
@@ -179,10 +173,11 @@ type PageRequest = z.output<typeof nativeLoadImageViewRequestSchema>;
 const selectRows = (
   source: readonly (Row | string)[],
   view: PageRequest,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
 ) => {
-  const selectedFields = view.fields ?? defaultFields[view.collection];
-  const fields = filterSet<string>(selectedFields);
+  const fields = filterSet<string>(
+    view.fields ?? defaultFields[view.collection],
+  );
   const project = (value: Row | string, source_index: number) => {
     const record = typeof value === "string" ? { address: value } : value;
     return {
@@ -191,22 +186,20 @@ const selectRows = (
         fields === undefined ? record : pickSourceOrderedFields(record, fields),
     };
   };
-  const candidateIndices = filterSet(view.indices);
-  const page = selectByteBoundedViewRows(
+  return selectViewPageWithSingleRowFallback(
     source,
     view,
-    { matches: undefined, project, candidateIndices },
-    owner,
+    { matches: undefined, project, candidateIndices: filterSet(view.indices) },
+    context,
+    `native load image ${view.collection}`,
+    {
+      envelope: {
+        ...context,
+        items: { collection: view.collection, rows: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+    },
   );
-  return page.ok
-    ? page.value
-    : selectViewRows(
-        source,
-        { ...view, limit: 1 },
-        undefined,
-        project,
-        candidateIndices,
-      );
 };
 
 /** Query the owner's parsed observations without reopening the target. */
@@ -277,27 +270,16 @@ export const projectNativeLoadImageView = (
     verification_status: report.status,
     view,
   };
-  const page =
+  const { items: pageRows, coverage } =
     selected === undefined
-      ? undefined
-      : selectRows(selected, view, {
-          parentEvidenceId: shared.parent_evidence_id,
-          facet: `native load image ${view.collection}`,
-          envelope: {
-            ...context,
-            items: { collection: view.collection, rows: [] },
-            coverage: PLACEHOLDER_COVERAGE,
-          } as JsonValue,
-        });
+      ? { items: null, coverage: unavailableViewCoverage() }
+      : selectRows(selected, view, context);
   return ok({
     ...context,
     items: nativeLoadImageViewItemsSchema.parse({
       collection: view.collection,
-      rows: page?.rows ?? null,
+      rows: pageRows,
     }),
-    coverage:
-      page === undefined
-        ? unavailableViewCoverage()
-        : pageViewCoverage(view.offset, page.rows.length, page.total),
+    coverage,
   });
 };

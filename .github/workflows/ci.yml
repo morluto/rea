@@ -1102,7 +1102,9 @@ jobs:
       matrix:
         suite: [capabilities, package]
     runs-on: windows-latest
-    timeout-minutes: 25
+    # Portable preparation and shell/path checks have 35 minutes of bounded
+    # step budgets, in addition to install, native/package and Inspector checks.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1190,6 +1192,7 @@ jobs:
           tests/boundary/filesystem/typescriptCompiler.test.ts
           tests/boundary/filesystem/releaseProposal.test.ts
           tests/acceptance/byteEntropyWindowsIdentity.test.ts
+          tests/acceptance/windowsProcessModulePathsCli.test.ts
           tests/boundary/filesystem/binaryTarget.test.ts
           src/contracts/sessionPathInputs.test.ts
           tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts
@@ -1246,10 +1249,17 @@ jobs:
           tests/process-global/updateMaintenance.test.ts
           tests/process-global/runnerCancellation.test.ts
           tests/process-global/windowsOwnedCommand.test.ts
+          tests/process-global/portableCommand.test.ts
+          tests/process-global/portableInventory.test.ts
           tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+      - name: Verify portable MCP full-duplex stdio
+        if: matrix.suite == 'package'
+        run: >-
+          node scripts/run-exact-tests.mjs run --project process-global
+          tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
       # Use the runtime prepared above. npm pack still runs prepack.
       - name: Verify real Node Inspector discovery and observation
         timeout-minutes: 10
@@ -1260,6 +1270,58 @@ jobs:
       - name: Verify installed Windows package
         if: matrix.suite == 'package'
         run: node scripts/verify-windows-package.mjs
+      - name: Prepare portable runtime
+        if: matrix.suite == 'package'
+        timeout-minutes: 5
+        run: |
+          $runtime = Split-Path -Parent (Get-Command node).Source
+          $prepared = Join-Path $env:RUNNER_TEMP 'rea-portable-prepared'
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          npm run package:portable:windows -- --node-directory "$runtime" --output-directory "$prepared"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $prepared -Destination $portable
+          if (Test-Path -LiteralPath $prepared) { throw 'Prepared bundle still exists at its old path' }
+      - name: Verify portable runtime with Windows PowerShell 5.1
+        # Hosted 5.1 verification reached MCP after almost five minutes; leave
+        # room for handshake, parity and uninstall while child calls stay bounded.
+        if: matrix.suite == 'package'
+        timeout-minutes: 10
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          node scripts/verify-portable-windows.mjs --directory "$portable"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify portable runtime with PowerShell 7
+        if: matrix.suite == 'package'
+        timeout-minutes: 10
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
+      - name: Verify portable runtime from a UNC share
+        if: matrix.suite == 'package'
+        # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
+        # Individual verifier command deadlines still bound each child operation.
+        timeout-minutes: 15
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          $shareName = 'Rea-' + [Guid]::NewGuid().ToString('N')
+          $uncHost = $env:COMPUTERNAME.ToUpperInvariant()
+          $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          New-SmbShare -Name $shareName -Path $portable -FullAccess $identity -ErrorAction Stop | Out-Null
+          $verificationError = $null
+          try {
+            node scripts/verify-portable-windows.mjs --directory "\\$uncHost\$shareName" --localhost-directory "\\localhost\$shareName"
+            if ($LASTEXITCODE -ne 0) { throw "UNC portable verification failed with exit code $LASTEXITCODE" }
+          } catch {
+            $verificationError = $_
+          }
+          try {
+            Remove-SmbShare -Name $shareName -Force -Confirm:$false -ErrorAction Stop
+          } catch {
+            if ($null -ne $verificationError) { Write-Error $verificationError -ErrorAction Continue }
+            Write-Error "Test SMB share remains: $shareName" -ErrorAction Continue
+            throw
+          }
+          if ($null -ne $verificationError) { throw $verificationError }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.suite == 'package'
         with:

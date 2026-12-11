@@ -1,16 +1,12 @@
 import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { ok, type Result } from "../result.js";
+import { analysisViewPageTooLarge } from "./analysisViewErrors.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
-  analysisViewPageTooLarge,
-} from "./analysisViewErrors.js";
-import {
-  viewPageBytesWithDigest,
+  createRowByteBudget,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
-import { pageViewCoverage, selectedViewPage } from "./analysisViewCoverage.js";
+import { selectedViewPage } from "./analysisViewCoverage.js";
 import { orderedViewRowIndices, selectViewRows } from "./selectViewRows.js";
 
 /** These row pages reserve only the page status and full-width counters. */
@@ -75,7 +71,7 @@ type ByteBoundedRowSelection<Source, Row> = {
  * rows the page returns.
  */
 export const selectByteBoundedViewRows = <Source, Row>(
-  rows: readonly Source[],
+  rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,
@@ -86,21 +82,17 @@ export const selectByteBoundedViewRows = <Source, Row>(
       `One ${owner.facet} row exceeds the analysis-view page bytes on its own. Complete parent Evidence remains retained; select complete detail or export the Evidence bundle to read it.`,
       { facet: owner.facet },
     );
-  let bytes = viewPageBytesWithDigest(owner.envelope);
-  if (bytes > PAGE_BYTES) return tooLarge();
+  const budget = createRowByteBudget(owner.envelope, "reject");
+  if (!budget.envelopeFits) return tooLarge();
   const selected: Row[] = [];
   let byteLimited = false;
   /** Admit one projected row, or end the page; false refuses the page. */
   const admit = (row: Row): boolean => {
-    const size =
-      jsonValueByteLength(row as unknown as JsonValue, PAGE_BYTES - bytes) +
-      Number(selected.length > 0);
-    if (bytes + size > PAGE_BYTES) {
+    if (!budget.admit(row as unknown as JsonValue)) {
       if (selected.length === 0) return false;
       byteLimited = true;
       return true;
     }
-    bytes += size;
     selected.push(row);
     return true;
   };
@@ -210,10 +202,6 @@ export const createByteBoundedFacetSelector =
       },
     );
     if (!selected.ok) return selected;
-    const { rows: items, total } = selected.value;
-    return ok({
-      ...envelope,
-      page: { facet, items },
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    });
+    const { items, coverage } = selectedViewPage(view.offset, selected.value);
+    return ok({ ...envelope, page: { facet, items }, coverage });
   };

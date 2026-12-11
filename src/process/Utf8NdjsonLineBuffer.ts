@@ -73,7 +73,7 @@ export class Utf8NdjsonLineBuffer {
   /** Deliver exact decoded lines, including blanks and leading U+FEFF. */
   *pushRaw(chunk: Buffer): Generator<Utf8NdjsonLine> {
     const maximumBytes = this.#maxLineBytes();
-    this.#fragments.push(chunk);
+    if (chunk.length > 0) this.#fragments.push(chunk);
     this.#fragmentBytes += chunk.length;
     if (!chunk.includes(10) && this.#nextNewline < 0) {
       const refused = this.#refuseTail(maximumBytes);

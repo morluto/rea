@@ -49,7 +49,7 @@ import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 it("projects nested workflow-publication recovery for the actual caller lifetime", () => {
   const child = new UnknownRegistryError(
-    "limit",
+    "invalid-transition",
   ).retainWorkflowUnknownPublication({
     evidence_id: `ev_${"a".repeat(64)}`,
     evidence_retention: "retained",
@@ -160,6 +160,26 @@ describe("agent recovery metadata", () => {
       details: { reason: "revision-conflict", current_revision: 3 },
     });
     expect(analysisErrorProjectionSchema.parse(conflict)).toEqual(conflict);
+  });
+
+  it("describes a derived unknown and a history conflict as what they are", () => {
+    expect(
+      projectAnalysisError(new UnknownRegistryError("invalid-transition")),
+    ).toMatchObject({
+      code: "execution_failure",
+      message:
+        "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.",
+      details: { reason: "invalid-transition" },
+    });
+    expect(
+      projectAnalysisError(new UnknownRegistryError("integrity")),
+    ).toMatchObject({
+      code: "evidence_integrity_mismatch",
+      retryable: false,
+      message:
+        "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.",
+      details: { reason: "integrity" },
+    });
   });
 
   it.each(["history_gap", "revision_chain"] as const)(
