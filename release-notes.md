@@ -1998,6 +1998,7 @@
 * share export shape field observations ([#18039](https://github.com/morluto/rea/issues/18039)) ([4942132](https://github.com/morluto/rea/commit/49421320facc4c746df109da44ac110585e74870))
 * share feature seed array search frames ([#17978](https://github.com/morluto/rea/issues/17978)) ([683d255](https://github.com/morluto/rea/commit/683d255e8e600a75e3da5b1595f4bf41f71f2e95))
 * share filesystem hash omission construction ([#19119](https://github.com/morluto/rea/issues/19119)) ([5c45e31](https://github.com/morluto/rea/commit/5c45e3153b3df5a38fb7d98ff55a114c61d84a53))
+* share firmware input file-size refusals ([#19163](https://github.com/morluto/rea/issues/19163)) ([86c7d96](https://github.com/morluto/rea/commit/86c7d961ce4c13b71fd3dcb79bacbd4142f67466))
 * share firmware SVD evidence projection ([#18443](https://github.com/morluto/rea/issues/18443)) ([0a64ca3](https://github.com/morluto/rea/commit/0a64ca30a51427f6f1e966d79d9fcdef504ed931))
 * share firmware SVD input diagnostics ([#18200](https://github.com/morluto/rea/issues/18200)) ([fe13017](https://github.com/morluto/rea/commit/fe1301702196054cf21ccb0cb78c68ab4f7a7d58))
 * share firmware SVD interrupt tally output ([#18454](https://github.com/morluto/rea/issues/18454)) ([166ae58](https://github.com/morluto/rea/commit/166ae58b32a6c31a01b61a4263e31bda61f0e0c3))
