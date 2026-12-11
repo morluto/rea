@@ -107,14 +107,7 @@ const methodDimensions = (
     left.body.status === "present" && left.body.truncated_instructions === 0;
   const rightBodyComplete =
     right.body.status === "present" && right.body.truncated_instructions === 0;
-  const bothAbsent =
-    left.body.status === "absent" && right.body.status === "absent";
-  if (
-    (left.body.status === "absent" && rightBodyComplete) ||
-    (right.body.status === "absent" && leftBodyComplete)
-  )
-    dimensions.push("availability");
-  if (bothAbsent)
+  if (left.body.status === "absent" && right.body.status === "absent")
     return {
       dimensions,
       bodyUnknown: false,
@@ -122,6 +115,11 @@ const methodDimensions = (
       fieldTargetUnknown: false,
       exceptionTargetUnknown: false,
     };
+  if (
+    (left.body.status === "absent" && rightBodyComplete) ||
+    (right.body.status === "absent" && leftBodyComplete)
+  )
+    dimensions.push("availability");
   const callTargets = compareReferenceTargets(
     left,
     right,
