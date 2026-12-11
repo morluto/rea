@@ -2,6 +2,7 @@ import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
+import { isMachOFormat } from "../binaryTargetTypes.js";
 
 import {
   anatomyNameIs,
@@ -9,7 +10,6 @@ import {
   appleBundleSchema,
   findWithinRoot,
   projectAppleBundleAnatomy,
-  isMachOFormat,
   isSidecar,
   isWithinAnyRoot,
   platformsOf,
