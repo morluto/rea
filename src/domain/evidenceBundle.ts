@@ -514,24 +514,8 @@ const validateUnknownGraph = (
       throw new TypeError("Residual unknown revision history is empty");
     unknownById.set(id, head);
   }
-  for (const unknown of unknowns) {
-    for (const evidenceId of referencedEvidenceIds(unknown))
-      if (!evidenceById.has(evidenceId))
-        throw new InvalidResidualUnknownGraphError({
-          kind: "missing_evidence",
-          unknown_id: unknown.unknown_id,
-          evidence_id: evidenceId,
-        });
-    for (const relationship of unknown.relationships)
-      if (!unknownById.has(relationship.unknown_id))
-        throw new InvalidResidualUnknownGraphError({
-          kind: "missing_unknown",
-          unknown_id: unknown.unknown_id,
-          related_unknown_id: relationship.unknown_id,
-        });
-    if (unknown.resolution?.disposition === "verified")
-      validateVerifiedResolution(unknown, evidenceById);
-  }
+  for (const unknown of unknowns)
+    validateUnknownReferences(unknown, evidenceById, unknownById);
   rejectDependencyCycles(unknownById);
 };
 
@@ -560,6 +544,32 @@ const validateVerifiedResolution = (
     });
 };
 
+const validateUnknownReferences = (
+  unknown: ResidualUnknown,
+  evidenceById: Pick<ReadonlyMap<string, Evidence>, "get" | "has">,
+  knownUnknowns: ReadonlyMap<string, ResidualUnknown>,
+): void => {
+  for (const evidenceId of referencedEvidenceIds(unknown))
+    if (!evidenceById.has(evidenceId))
+      throw new InvalidResidualUnknownGraphError({
+        kind: "missing_evidence",
+        unknown_id: unknown.unknown_id,
+        evidence_id: evidenceId,
+      });
+  for (const relationship of unknown.relationships)
+    if (
+      relationship.unknown_id !== unknown.unknown_id &&
+      !knownUnknowns.has(relationship.unknown_id)
+    )
+      throw new InvalidResidualUnknownGraphError({
+        kind: "missing_unknown",
+        unknown_id: unknown.unknown_id,
+        related_unknown_id: relationship.unknown_id,
+      });
+  if (unknown.resolution?.disposition === "verified")
+    validateVerifiedResolution(unknown, evidenceById);
+};
+
 /**
  * Validate one new residual-unknown revision against an already valid ledger.
  * This keeps ordinary mutations proportional to the affected revision while
@@ -581,25 +591,7 @@ export const validateResidualUnknownAddition = (
       kind: "revision_chain",
       unknown_id: unknown.unknown_id,
     });
-  for (const evidenceId of referencedEvidenceIds(unknown))
-    if (!evidenceById.has(evidenceId))
-      throw new InvalidResidualUnknownGraphError({
-        kind: "missing_evidence",
-        unknown_id: unknown.unknown_id,
-        evidence_id: evidenceId,
-      });
-  for (const relationship of unknown.relationships)
-    if (
-      relationship.unknown_id !== unknown.unknown_id &&
-      !currentHeads.has(relationship.unknown_id)
-    )
-      throw new InvalidResidualUnknownGraphError({
-        kind: "missing_unknown",
-        unknown_id: unknown.unknown_id,
-        related_unknown_id: relationship.unknown_id,
-      });
-  if (unknown.resolution?.disposition === "verified")
-    validateVerifiedResolution(unknown, evidenceById);
+  validateUnknownReferences(unknown, evidenceById, currentHeads);
   // In a valid graph, no existing node can point to an absent ID. Since the
   // schema rejects self-relations, a new node's outgoing edges cannot close a
   // cycle; keep graph traversal for revisions of existing nodes only.
