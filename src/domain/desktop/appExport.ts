@@ -835,26 +835,20 @@ const scrubNotes = ({
   recovered = [],
 }: SeedScrubReport): string =>
   [
-    ...(scrubbed.length === 0
-      ? []
-      : [`\n  Rewritten: ${markdownPathList(scrubbed)}.`]),
-    ...(recompressed.length === 0
-      ? []
-      : [
-          `\n  ${String(recompressed.length)} gzip file(s) were compressed again only to clear their headers, their content unchanged.`,
-        ]),
-    ...(recovered.length === 0
-      ? []
-      : [
-          `\n- LibreOffice's list of the documents it had open, which would start it into document recovery instead of
+    scrubbed.length === 0
+      ? ""
+      : `\n  Rewritten: ${markdownPathList(scrubbed)}.`,
+    recompressed.length === 0
+      ? ""
+      : `\n  ${String(recompressed.length)} gzip file(s) were compressed again only to clear their headers, their content unchanged.`,
+    recovered.length === 0
+      ? ""
+      : `\n- LibreOffice's list of the documents it had open, which would start it into document recovery instead of
   its window, is left out of ${markdownPathList(recovered)}.`,
-        ]),
-    ...(unscrubbed.length === 0
-      ? []
-      : [
-          `\n- Still holding the capture host's name, user@host or home, in their name or in content REA does not rewrite:
+    unscrubbed.length === 0
+      ? ""
+      : `\n- Still holding the capture host's name, user@host or home, in their name or in content REA does not rewrite:
   ${markdownPathList(unscrubbed)}. Read them before sharing the bundle.`,
-        ]),
   ].join("");
 
 /** The bundle README: what was exported, how to run it, and what to keep in mind; a task's section follows. */
