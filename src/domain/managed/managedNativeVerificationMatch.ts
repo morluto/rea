@@ -535,8 +535,8 @@ export const buildVerificationResult = ({
   // known gaps of skipped native Evidence or non-exhaustive exports.
   const status = joinCoverageStatus([
     managedInspectionCoverage(managed.coverage.state),
-    native.unsupported === 0 ? "complete" : "partial",
-    native.partialExports ? "partial" : "complete",
+    ...(native.unsupported !== 0 ? ["partial" as const] : []),
+    ...(native.partialExports ? ["partial" as const] : []),
   ]);
   const coverage: ManagedNativeVerificationResult["coverage"] = {
     status: status === "complete" ? "complete-within-inputs" : status,
