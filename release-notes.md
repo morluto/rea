@@ -2090,6 +2090,7 @@
 * **test:** derive project groups at declaration ([#16418](https://github.com/morluto/rea/issues/16418)) ([86a3784](https://github.com/morluto/rea/commit/86a378455c9199b223319e075e06fd206f243ace))
 * **test:** reuse sorted discovery inventory ([#16413](https://github.com/morluto/rea/issues/16413)) ([f58f8d8](https://github.com/morluto/rea/commit/f58f8d8afa0f54b3d35cdda5a16405f2e53e1342))
 * **test:** share allocation report discovery filter ([#16427](https://github.com/morluto/rea/issues/16427)) ([bf8a092](https://github.com/morluto/rea/commit/bf8a092ddee52875201921c7c4cda5ed52f02554))
+* **test:** share desktop task draft expectations ([#18933](https://github.com/morluto/rea/issues/18933)) ([6af2a23](https://github.com/morluto/rea/commit/6af2a235222d237b56a9598d18e9ceeb52cc6496))
 * **test:** share required readiness stage summary ([#16434](https://github.com/morluto/rea/issues/16434)) ([94c0ca8](https://github.com/morluto/rea/commit/94c0ca874b8ac9d755c9af971cc0c1a1ae9e727c))
 * **tests:** reuse AR and retained view fixtures ([#18303](https://github.com/morluto/rea/issues/18303)) ([681d628](https://github.com/morluto/rea/commit/681d62841ea4215b34bb0d6d00ab226fdcc6326f))
 * **tests:** reuse artifact traversal collection ([#18316](https://github.com/morluto/rea/issues/18316)) ([6c03d61](https://github.com/morluto/rea/commit/6c03d61f7b4a9ffb11a164e88a60841be088d19d))
