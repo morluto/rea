@@ -1,0 +1,54 @@
+{
+  "schema": "rea-core/evidence/v1",
+  "operation": "analyze_javascript_application",
+  "subject": {
+    "path": "C:\\Users\\Alvintunchi\\Downloads\\rea-core\\rea-core\\samples\\game",
+    "kind": "directory"
+  },
+  "provider": "rea-core/javascript-regex",
+  "authority": "derived",
+  "confidence": "medium",
+  "authorization": {
+    "basis": "education-sample",
+    "attested_by": "caller",
+    "note": "Caller-asserted; REA Core does not verify it."
+  },
+  "normalized_result": {
+    "package": {
+      "name": "rea-sample-web-game",
+      "version": "1.0.0",
+      "main": "game.js",
+      "dependencies": []
+    },
+    "modules": [
+      {
+        "path": "game.js",
+        "size": 378,
+        "sha256": "cc5a86cca32234f43dc089d78d82643677c5d67e9e5494474772359b1dd629ec",
+        "imports": []
+      }
+    ],
+    "electron_boundaries": [],
+    "native_addons": [],
+    "source_maps": [],
+    "summary": {
+      "modules": 1,
+      "external_packages": [],
+      "unresolved_relative_imports": 0,
+      "boundary_counts": {}
+    }
+  },
+  "limitations": [
+    "Regex scan, not an AST: obfuscated or minified code can defeat patterns (replace with @babel/parser in production).",
+    "Static only: no code executed; runtime-computed module names and channels are listed as unknowns."
+  ],
+  "unknowns": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1,
+    "skipped": []
+  },
+  "evidence_id": "ev_f5c24502222c840c",
+  "digest": "f5c24502222c840c89b0d9758b818d9e90252d6dc3e1af247c95275220271df0"
+}
