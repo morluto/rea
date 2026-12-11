@@ -1,3 +1,4 @@
+import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
   artifactInventorySubject,
@@ -274,7 +275,7 @@ const scanCanonical = async (
                   partialObservation: {
                     kind: "artifact-inventory",
                     inventory: retained,
-                  },
+                  } satisfies ArtifactInventoryPartialObservation,
                 }),
           },
           cause.details,
@@ -357,7 +358,7 @@ const cleanupInventoryOwners = async ({
             partialObservation: {
               kind: "artifact-inventory",
               inventory: finalOutcome.snapshot,
-            },
+            } satisfies ArtifactInventoryPartialObservation,
           },
         ),
       };

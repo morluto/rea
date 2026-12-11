@@ -1,3 +1,4 @@
+import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
@@ -94,7 +95,10 @@ export const readJavaScriptArtifactFiles = async (
       "unavailable",
       `Selected source discovery is unavailable under incomplete artifact traversal: ${undiscoveredPath}`,
       {
-        partialObservation: { kind: "artifact-inventory", inventory: snapshot },
+        partialObservation: {
+          kind: "artifact-inventory",
+          inventory: snapshot,
+        } satisfies ArtifactInventoryPartialObservation,
       },
     );
   const issues = (sourcePaths ?? []).flatMap((path, index) =>
@@ -134,7 +138,10 @@ export const readJavaScriptArtifactFiles = async (
       "path",
       `JavaScript artifact path collision: ${JSON.stringify(inventory.ambiguousPath)}. Multiple occurrences share this normalized logical path; inventory retains each occurrence.`,
       {
-        partialObservation: { kind: "artifact-inventory", inventory: snapshot },
+        partialObservation: {
+          kind: "artifact-inventory",
+          inventory: snapshot,
+        } satisfies ArtifactInventoryPartialObservation,
       },
     );
   const unavailablePath = sourcePaths?.find((path) =>
@@ -145,7 +152,10 @@ export const readJavaScriptArtifactFiles = async (
       "unavailable",
       `Selected inventoried source bytes are unavailable: ${unavailablePath}`,
       {
-        partialObservation: { kind: "artifact-inventory", inventory: snapshot },
+        partialObservation: {
+          kind: "artifact-inventory",
+          inventory: snapshot,
+        } satisfies ArtifactInventoryPartialObservation,
       },
     );
   const context: ReadContext = {

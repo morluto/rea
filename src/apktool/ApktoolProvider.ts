@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import {
   deadlineParameterLimit,
   MAX_NODE_TIMER_DELAY_MS,
@@ -824,7 +825,7 @@ export class ApktoolProvider {
         retained.retainPartialObservation({
           kind: "file-snapshot-hash",
           ...resources.snapshot,
-        });
+        } satisfies FileSnapshotPartialObservation);
       result = err(retained);
     }
     const completed = result;

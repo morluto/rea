@@ -36,6 +36,7 @@ import {
   type UefiInspectResult,
   type UefiNvramInspectResult,
   type UefiRequest,
+  type UefiPartialObservation,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import type {
   UefiImageScanSummary,
@@ -438,7 +439,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: value.result,
         provenance: jsonValueSchema.parse(value.subject),
-      });
+      } satisfies UefiPartialObservation);
     const finishObservation = (value: AnalysisExecution): AnalysisExecution => {
       try {
         checkpoint();
@@ -884,7 +885,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: ownedJsonValueSchema.parse(result),
         provenance: { path: input.path, sha256: imageSha256 },
-      });
+      } satisfies UefiPartialObservation);
     }
     const unpublishedCount =
       unpublished.max_output_files + unpublished.max_output_bytes;
