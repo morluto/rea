@@ -356,6 +356,11 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute(
+        "Bare-metal hardware footprint triage",
+        "/firmware-hardware-footprint",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
         "Firmware MMIO access disassembly",
         "/firmware-mmio",
         "guides/firmware/",

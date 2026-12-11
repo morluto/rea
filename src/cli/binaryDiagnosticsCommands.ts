@@ -743,6 +743,47 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_firmware_hardware_footprint"),
+    {
+      description:
+        "Triage bare-metal firmware architecture candidates, MMIO apertures, SoC families, and active subsystems in one pass without executing code",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local bare-metal firmware binary or flash dump" },
+        architecture_hint: {
+          description:
+            "Optional architecture hint: arm-thumb, arm-a32, riscv32, riscv64, xtensa, or m68k",
+        },
+        base_address_hint: {
+          description: "Optional hex load base address hint",
+        },
+        scan_offset: {
+          description: "4-byte aligned byte offset where scanning begins",
+        },
+        max_scan_bytes: {
+          description: "Maximum firmware bytes examined from scan_offset",
+        },
+        max_apertures: {
+          description: "Maximum distinct 4 KiB MMIO aperture pages retained",
+        },
+        max_representation_bytes: {
+          description: "Maximum UTF-8 report representation bytes",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareHardwareFootprint.js")
+        ).createFirmwareHardwareFootprintService(),
+      "rea-firmware-hardware-footprint",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_firmware_mmio"),
     {
       description:

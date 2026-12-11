@@ -123,6 +123,8 @@ const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
           return firstPage(kind, "arm_entries");
       }
     }
+    case "inspect_firmware_hardware_footprint":
+      return firstPage("firmware-hardware-footprint", "mmio_apertures");
     case "inspect_labview_artifact":
       return firstPage("labview-artifact", "blocks");
     default:

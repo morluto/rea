@@ -5,12 +5,13 @@ import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   type CompactCandidateBuffer,
-  PoolByteBitset,
+  type PoolByteBitset,
   collectA32CandidatesSteps,
   collectThumbCandidatesSteps,
   collectXtensaCandidatesSteps,
   decodeAdmittedPoolLoad,
 } from "./firmwareLiteralPoolDecoders.js";
+import { filterPoolSlotOverlapsSteps } from "./firmwareLiteralPoolOverlaps.js";
 import {
   EMPTY_SVD_PERIPHERAL_PROFILE,
   createConstantClassifier,
@@ -133,52 +134,6 @@ export const validateLiteralPoolAddressAlignment = (params: {
 
   return { baseAddress: parsed, issues };
 };
-
-function* filterPoolSlotOverlapsSteps(
-  candidates: CompactCandidateBuffer,
-  fileByteLength: number,
-): Generator<
-  "step",
-  {
-    readonly confirmedPoolBytes: PoolByteBitset;
-    readonly retainedCount: number;
-    readonly suppressedCount: number;
-  },
-  void
-> {
-  const allTargets = new PoolByteBitset(fileByteLength);
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (i > 0 && i % CANDIDATE_COOPERATIVE_STEP === 0) yield "step";
-    allTargets.markWord(candidates.poolOffsetAt(i));
-  }
-  const confirmedPoolBytes = new PoolByteBitset(fileByteLength);
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (i > 0 && i % CANDIDATE_COOPERATIVE_STEP === 0) yield "step";
-    const insnOff = candidates.insnOffsetAt(i);
-    const insnSize = candidates.insnSizeAt(i);
-    if (!allTargets.overlaps(insnOff, insnSize)) {
-      confirmedPoolBytes.markWord(candidates.poolOffsetAt(i));
-    }
-  }
-  // Count surviving entries before materializing any Reference objects or strings.
-  let retainedCount = 0;
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (i > 0 && i % CANDIDATE_COOPERATIVE_STEP === 0) yield "step";
-    if (
-      !confirmedPoolBytes.overlaps(
-        candidates.insnOffsetAt(i),
-        candidates.insnSizeAt(i),
-      )
-    ) {
-      retainedCount += 1;
-    }
-  }
-  return {
-    confirmedPoolBytes,
-    retainedCount,
-    suppressedCount: candidates.length - retainedCount,
-  };
-}
 
 function* runIsaCandidateScanSteps(
   isa: FirmwareLiteralPoolArchitecture,
