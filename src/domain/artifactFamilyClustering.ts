@@ -368,9 +368,8 @@ export const clusterArtifactFamilies = (
   admitArtifactFamilyMembers(members.length, budgets);
   const { parsed, assemblyBytes } = parseMembers(members, budgets);
   const { clustered, scopes, majorityScope } = comparableScope(parsed);
-  const placed = clustered.filter((entry) => entry.reason === null);
   // Only complete comparable inventories can establish family placement.
-  const complete = placed;
+  const complete = clustered.filter((entry) => entry.reason === null);
   // Node visits and byte-identity facts describe observations, including partial
   // inventories; completeness instead controls whether absence can be established.
   const counted = parsed;
@@ -424,10 +423,9 @@ export const clusterArtifactFamilies = (
     (total, family) => total + family.members.length,
     0,
   );
-  const compared = clustered.filter((entry) => entry.reason === null).length;
   const page = families.slice(options.offset, options.offset + options.limit);
   return {
-    status: statusFor({ compared, examined: members.length }),
+    status: statusFor({ compared: complete.length, examined: members.length }),
     summary: {
       members_examined: members.length,
       families: families.length,
@@ -436,7 +434,7 @@ export const clusterArtifactFamilies = (
       partially_shared_member_groups: index.partiallyShared.length,
       unique_members: index.uniquenessComplete ? index.unique.length : null,
       unresolved_member_groups: index.unresolved.length,
-      members_without_family: compared - placedMembers,
+      members_without_family: complete.length - placedMembers,
       members_with_complete_inventory: completeInventories,
       members_with_unknown_inventory: members.length - completeInventories,
       members_outside_member_scope: outsideMemberScope,
