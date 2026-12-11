@@ -1947,6 +1947,7 @@
 * share browser observation admission checks ([#17958](https://github.com/morluto/rea/issues/17958)) ([95c6907](https://github.com/morluto/rea/commit/95c69076ec6482e4ca7cba8d3fefce72fd580e1a))
 * share browser observation completion ([#18245](https://github.com/morluto/rea/issues/18245)) ([dbe9455](https://github.com/morluto/rea/commit/dbe9455af2af14631cb57dd4a61bc1583608e877))
 * share browser scenario completeness fields ([#17854](https://github.com/morluto/rea/issues/17854)) ([211d42e](https://github.com/morluto/rea/commit/211d42ee9c4678385cc32f8bdd68d59898914323))
+* share browser verifier MCP construction ([#19162](https://github.com/morluto/rea/issues/19162)) ([e18a0ab](https://github.com/morluto/rea/commit/e18a0abe2382913f2f8936eec507b351a6a4718f))
 * share buffered artifact inspections ([#18019](https://github.com/morluto/rea/issues/18019)) ([7f02d0f](https://github.com/morluto/rea/commit/7f02d0fb16622be16cb0625217fe8e78bf85ac7a))
 * share byte entropy Evidence envelope assembly ([#18114](https://github.com/morluto/rea/issues/18114)) ([26d1e46](https://github.com/morluto/rea/commit/26d1e46532238379e51a5dbee4bff7c7359d66bd))
 * share caller-visible Evidence integrity errors ([#17933](https://github.com/morluto/rea/issues/17933)) ([72961fc](https://github.com/morluto/rea/commit/72961fcabe19f07d98eb77cb641384ac070decdb))
