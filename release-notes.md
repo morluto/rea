@@ -276,6 +276,8 @@
 * **jadx:** keep engine mismatch facts in the partial observation only ([6a05de4](https://github.com/morluto/rea/commit/6a05de46ffc1c49f3bc6899424d7c374845c1f81))
 * **javascript:** bound package pattern expansion ([#18611](https://github.com/morluto/rea/issues/18611)) ([78e916a](https://github.com/morluto/rea/commit/78e916ade17ac661284fadd55ed87366f9ca7f9b))
 * **javascript:** explain relation omissions at semantic node ceilings ([#15295](https://github.com/morluto/rea/issues/15295)) ([e8419ac](https://github.com/morluto/rea/commit/e8419acaf51eeeda942f7e721f633c14158b0dfb))
+* **javascript:** keep window-scoped IPC pairs unknown across edits ([bb90145](https://github.com/morluto/rea/commit/bb9014560ee7f1ffa18cd1b1bd7b7a0b064d1797))
+* **javascript:** match unchanged IPC handlers across application versions ([9dfebb7](https://github.com/morluto/rea/commit/9dfebb77d35b249d320e02f86f5bc6c4232f4363))
 * **javascript:** name callables assigned to static properties ([#15297](https://github.com/morluto/rea/issues/15297)) ([4489924](https://github.com/morluto/rea/commit/44899242654699f2f0f7a7f85f2fc1a9a37efc4e))
 * **javascript:** recover webpack chunks with array module tables ([#13829](https://github.com/morluto/rea/issues/13829)) ([aeca62b](https://github.com/morluto/rea/commit/aeca62b117abc3b9677ad3f9384749e2339994a3))
 * **javascript:** resolve Electron paths held in definite constants ([#9540](https://github.com/morluto/rea/issues/9540)) ([fafde7b](https://github.com/morluto/rea/commit/fafde7b243fae4ef808d6cbe13780420536721d5))
