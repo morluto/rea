@@ -2091,6 +2091,7 @@
 * share retained UTF-16 text copying ([#17939](https://github.com/morluto/rea/issues/17939)) ([be94147](https://github.com/morluto/rea/commit/be94147d447693ddc3d8d3d65bb397057609efe1))
 * share RISC-V load preparation checks ([#18048](https://github.com/morluto/rea/issues/18048)) ([af8c039](https://github.com/morluto/rea/commit/af8c03905589ad7feff1a6e1f36be6ce0cafaaba))
 * share row-key sorting for JavaScript graph reports ([#19009](https://github.com/morluto/rea/issues/19009)) ([7cb8344](https://github.com/morluto/rea/commit/7cb8344dd36e1d44058c3ff861eaf83a46e95e2b))
+* share runtime Evidence parameter validation ([#19122](https://github.com/morluto/rea/issues/19122)) ([cc55f3f](https://github.com/morluto/rea/commit/cc55f3f303baabed7fe2eb23d411416d59364fbb))
 * share runtime mapping path classification ([#17991](https://github.com/morluto/rea/issues/17991)) ([e34ec50](https://github.com/morluto/rea/commit/e34ec50ec5c86f681cf6f86c1c12494c82a6c8d3))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share Rust dependency section note guard ([#17823](https://github.com/morluto/rea/issues/17823)) ([3fbfb02](https://github.com/morluto/rea/commit/3fbfb02077021264085f0afad0799c59fa92ed65))
