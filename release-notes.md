@@ -1933,6 +1933,7 @@
 * share APK signing-block scheme schemas ([#18262](https://github.com/morluto/rea/issues/18262)) ([dcd2a08](https://github.com/morluto/rea/commit/dcd2a08fef13ddff5b6de74005aa42ace0e4b64b))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share Arm A/R vector slot metadata ([#18064](https://github.com/morluto/rea/issues/18064)) ([7e62169](https://github.com/morluto/rea/commit/7e621694ea325cdc9528378799ab205ce17d02a6))
+* share artifact command cleanup projection ([#19191](https://github.com/morluto/rea/issues/19191)) ([cee8942](https://github.com/morluto/rea/commit/cee8942c7828d6ecd257f91a91b79516ea537f05))
 * share artifact context in Go and Rust views ([#18201](https://github.com/morluto/rea/issues/18201)) ([f8c19aa](https://github.com/morluto/rea/commit/f8c19aa87203e952f2387178530733eb11c8d59e))
 * share artifact directory path syntax ([#18040](https://github.com/morluto/rea/issues/18040)) ([947f418](https://github.com/morluto/rea/commit/947f418e4059bb6d0e89644c7610d4a91dfc1195))
 * share artifact extraction probe construction ([#18453](https://github.com/morluto/rea/issues/18453)) ([d7d8ea7](https://github.com/morluto/rea/commit/d7d8ea7aa285ae8ea1dc8f7323978634e07e5ec2))
