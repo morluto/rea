@@ -8,6 +8,7 @@ import type { EffectAudit } from "./toolEffects.js";
 import {
   toolContractMetadata,
   providerEffects,
+  providerNetworkEvidenceEffects,
   providerRemoteEffects,
   providerUiNetworkEvidenceEffects,
   toolEffects,
@@ -17,7 +18,8 @@ import { enhancedOutputSchemas } from "./toolOutputSchemaGroups.js";
 type FunctionWorkflowName =
   | "analyze_function"
   | "inspect_native_api"
-  | "inspect_procedure_hardware_instructions";
+  | "inspect_procedure_hardware_instructions"
+  | "reconstruct_procedure_hardware_interactions";
 
 /**
  * MCP inputs: the provider input plus analyze_function's delivery detail, which
@@ -31,12 +33,15 @@ export const functionWorkflowInputSchemas = {
   inspect_native_api: enhancedInputSchemas.inspect_native_api,
   inspect_procedure_hardware_instructions:
     enhancedInputSchemas.inspect_procedure_hardware_instructions,
+  reconstruct_procedure_hardware_interactions:
+    enhancedInputSchemas.reconstruct_procedure_hardware_interactions,
 } as const;
 
 /** The contracts below that the CLI exposes as commands. */
 const FUNCTION_WORKFLOW_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "inspect_native_api",
   "inspect_procedure_hardware_instructions",
+  "reconstruct_procedure_hardware_interactions",
 ]);
 
 const functionWorkflow = <Name extends FunctionWorkflowName>(
@@ -87,5 +92,10 @@ export const FUNCTION_WORKFLOW_TOOL_CONTRACTS = [
     "inspect_procedure_hardware_instructions",
     providerUiNetworkEvidenceEffects,
     "Extract and classify non-MMIO architectural hardware instructions from one disassembled procedure using an explicit hardware_architecture (arm, arm64, riscv, xtensa, mips, x86, or x86_64). Reports system/special registers (MRS/MSR, MCR/MRC, RDMSR/WRMSR, CR0..CR8), RISC-V CSRs (csrr*), Xtensa RSR/WSR/XSR, MIPS CP0, x86 port I/O (in/out), interrupt masks (CPSID/CPSIE, CLI/STI), memory barriers, and privilege/sleep transitions. Register-indirect ports or MSRs (such as DX or ECX) keep target: null with target_basis: unresolved_register.",
+  ),
+  functionWorkflow(
+    "reconstruct_procedure_hardware_interactions",
+    providerNetworkEvidenceEffects,
+    "Reconstruct MMIO and peripheral register interactions from outgoing procedure_references for one native firmware procedure. Resolves architectural memory regions, optional SoC/board catalogs (or esp_chip_id / uf2_family_id container hints), and optional caller-supplied CMSIS-SVD XML or parsed Devicetree maps while preserving Evidence provenance, register aliases, ambiguous controller windows, unsettled board facts, and limitations.",
   ),
 ] as const satisfies readonly ToolContract[];
