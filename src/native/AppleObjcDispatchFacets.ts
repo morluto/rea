@@ -375,14 +375,27 @@ export const decodeObjcDispatchFacets = (input: {
   const classMemberships = new ObjcListMemberships<
     ObjcSwiftMetadata["objc_classes"][number]
   >();
-  /** False only when the record budget refused this class object. */
-  const readClass = (address: bigint, meta = false): boolean => {
-    if (address === 0n || visited.has(address)) return true;
-    if (!budget.admit()) return false;
+  const unreadable = new Set<bigint>();
+  const readClass = (
+    address: bigint,
+    meta = false,
+  ): "read" | "refused" | "unreadable" => {
+    if (unreadable.has(address)) return "unreadable";
+    if (address === 0n || visited.has(address)) return "read";
+    if (!budget.admit()) return "refused";
     // Coverage counts admitted class objects, including recursively visited
     // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
     visited.add(address);
+    try {
+      decodeClass(address, meta);
+    } catch (cause) {
+      unreadable.add(address);
+      throw cause;
+    }
+    return "read";
+  };
+  const decodeClass = (address: bigint, meta: boolean): void => {
     const { ro, name } = readLocalClass(read, address);
     const roFlags = read.u32(ro);
     const root = (roFlags & 2) !== 0;
@@ -529,7 +542,6 @@ export const decodeObjcDispatchFacets = (input: {
         failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
       }
     }
-    return true;
   };
   let classListSlots = 0;
   let classListSlotsExamined = 0;
@@ -570,7 +582,9 @@ export const decodeObjcDispatchFacets = (input: {
           pointer.value.address,
           pointer.value.membership,
         );
-        if (!readClass(pointer.value.address)) classListEntriesRefused++;
+        const classRead = readClass(pointer.value.address);
+        if (classRead === "refused") classListEntriesRefused++;
+        else if (classRead === "unreadable") classListEntriesUnread++;
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything

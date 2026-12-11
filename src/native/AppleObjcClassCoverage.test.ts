@@ -229,6 +229,20 @@ describe("Objective-C class-list discovery coverage", () => {
     });
   });
 
+  it("is partial when a listed class object failed earlier as another class's metaclass", () => {
+    const bytes = classWithMetaclass();
+    bytes.writeUInt8(0, 0xb00);
+    bytes.writeBigUInt64LE(16n, 144);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0x188);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+
+    expect(classList(result)).toMatchObject({
+      status: "partial",
+      reason: "class_objects_unreadable: 1",
+      examined: 2,
+    });
+  });
+
   it("is complete when the budget refuses only a listed class's metaclass", () => {
     const result = decodeAppleDispatchMetadata(
       classWithMetaclass(),
