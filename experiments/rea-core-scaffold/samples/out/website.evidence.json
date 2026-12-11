@@ -1,0 +1,71 @@
+{
+  "schema": "rea-core/evidence/v1",
+  "operation": "inspect_web_page",
+  "subject": {
+    "target": "http://127.0.0.1:4179/",
+    "html_sha256": "179165b574c32113295f6b6682de62fa48386de0fc02011cf2a774301e3b8e35",
+    "html_bytes": 220
+  },
+  "provider": "rea-core/web-static",
+  "authority": "observed",
+  "confidence": "medium",
+  "authorization": {
+    "basis": "education-sample",
+    "attested_by": "caller",
+    "note": "Caller-asserted; REA Core does not verify it."
+  },
+  "normalized_result": {
+    "title": "REA Sample Shop",
+    "scripts": [
+      {
+        "src": "app.js",
+        "type": null,
+        "integrity": null,
+        "inline_bytes": 0
+      }
+    ],
+    "forms": [
+      {
+        "action": "/search",
+        "method": "GET",
+        "fields": [
+          {
+            "name": "q",
+            "type": "text"
+          }
+        ]
+      }
+    ],
+    "links": [],
+    "inline_event_handlers": {},
+    "fetched_scripts": [
+      {
+        "url": "http://127.0.0.1:4179/app.js",
+        "bytes": 151,
+        "sha256": "2d7abd54b07c3e24d0b329281032786b2b5137ea387c33f5c91565f17ad89b5c"
+      }
+    ],
+    "endpoints": [
+      {
+        "kind": "fetch",
+        "method": null,
+        "url": "/api/items",
+        "source": "http://127.0.0.1:4179/app.js",
+        "templated": false
+      }
+    ]
+  },
+  "limitations": [
+    "Static HTML + same-origin script fetch only; client-rendered DOM, runtime-built URLs and authenticated flows are not observed (use a Playwright capture provider).",
+    "Regex extraction; endpoints built at runtime appear as templated or are absent."
+  ],
+  "unknowns": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1,
+    "skipped": []
+  },
+  "evidence_id": "ev_10222c2db169e17e",
+  "digest": "10222c2db169e17e1fb88b3c6c001f967e6824103b780b4ef0e4327308e93ab3"
+}
