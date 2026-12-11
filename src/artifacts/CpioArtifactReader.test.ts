@@ -1,0 +1,473 @@
+import { buffer } from "node:stream/consumers";
+import { expect, it } from "vitest";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  DEFAULT_CPIO_READER_LIMITS,
+  type CpioReaderLimits,
+} from "../domain/artifactReaderLimits.js";
+import {
+  cpioArchive,
+  cpioRecord,
+  cpioTrailer,
+  CPIO_MODES,
+  type CpioRecordSpec,
+} from "../domain/cpioFormat.fixture.js";
+import type {
+  ArtifactEntry,
+  ArtifactReaderTraversal,
+  ArtifactTraversalOmission,
+} from "../resources/index.js";
+import { CpioArtifactReader } from "./CpioArtifactReader.js";
+
+const inspect = async (bytes: Buffer, limits?: CpioReaderLimits) => {
+  const path = await createTestTempFile("rea-cpio-", "initramfs.cpio", bytes);
+  const reader = new CpioArtifactReader(path, undefined, limits);
+  const entries: ArtifactEntry[] = [];
+  const coverage: ArtifactReaderTraversal[] = [];
+  const omissions: ArtifactTraversalOmission[] = [];
+  let failure: unknown;
+  try {
+    try {
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (value) => coverage.push(value),
+        onOmission: (value) => omissions.push(value),
+      }))
+        entries.push(entry);
+    } catch (cause: unknown) {
+      failure = cause;
+    }
+    const contents = new Map<string, string>();
+    for (const entry of entries) {
+      if (entry.kind === "file")
+        contents.set(
+          entry.path,
+          (await buffer(await reader.open(entry))).toString(),
+        );
+      else
+        await expect(reader.open(entry)).rejects.toThrow(
+          "no physical byte range",
+        );
+    }
+    return {
+      entries,
+      coverage,
+      omissions,
+      failure,
+      contents,
+      metadata: reader.formatMetadata(),
+    };
+  } finally {
+    await reader.close();
+  }
+};
+
+const tree: CpioRecordSpec[] = [
+  { name: ".", mode: CPIO_MODES.directory, ino: 1 },
+  { name: "bin", mode: CPIO_MODES.directory, ino: 2 },
+  { name: "bin/busybox", mode: CPIO_MODES.executable, ino: 3, data: "ELF!" },
+  { name: "bin/sh", mode: CPIO_MODES.symlink, ino: 4, data: "busybox" },
+  { name: "init", mode: CPIO_MODES.executable, ino: 5, data: "#!/bin/sh\n" },
+  { name: "etc/motd", mode: CPIO_MODES.file, ino: 6, data: "hi" },
+];
+
+it("lists an initramfs tree, serving file ranges and symlink targets", async () => {
+  const result = await inspect(cpioArchive(tree));
+  expect(result.failure).toBeUndefined();
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(
+    result.entries.map(({ path, kind, executable, declaredSize }) => ({
+      path,
+      kind,
+      executable,
+      declaredSize,
+    })),
+  ).toEqual([
+    { path: "bin", kind: "directory", executable: false, declaredSize: null },
+    { path: "bin/busybox", kind: "file", executable: true, declaredSize: 4 },
+    { path: "bin/sh", kind: "symlink", executable: false, declaredSize: null },
+    { path: "init", kind: "file", executable: true, declaredSize: 10 },
+    { path: "etc/motd", kind: "file", executable: false, declaredSize: 2 },
+  ]);
+  expect(result.entries[2]?.linkTarget).toEqual({
+    text: "busybox",
+    hex: Buffer.from("busybox").toString("hex"),
+  });
+  expect(Object.fromEntries(result.contents)).toEqual({
+    "bin/busybox": "ELF!",
+    init: "#!/bin/sh\n",
+    "etc/motd": "hi",
+  });
+  expect(result.entries[1]?.formatMetadata).toMatchObject({
+    kind: "cpio-entry",
+    archive_index: 0,
+    source_path: "bin/busybox",
+    file_type: "file",
+    mode: 0o755,
+    ino: 3,
+    nlink: 1,
+    file_size: 4,
+  });
+  expect(result.metadata).toEqual({
+    kind: "cpio",
+    variants: ["newc"],
+    archive_count: 1,
+    record_count: 7,
+    end_state: "trailer",
+    end_offset: expect.any(Number),
+  });
+});
+
+it("drops leading slashes from logical paths and keeps the stored name", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "/", mode: CPIO_MODES.directory },
+      { name: "/init", mode: CPIO_MODES.executable, data: "x" },
+      { name: "./etc/hostname", mode: CPIO_MODES.file, data: "box" },
+    ]),
+  );
+  expect(
+    result.entries.map(({ path, sourcePath }) => ({ path, sourcePath })),
+  ).toEqual([
+    { path: "init", sourcePath: "/init" },
+    { path: "etc/hostname", sourcePath: "./etc/hostname" },
+  ]);
+  expect(result.coverage[0]?.limitations).toEqual([
+    expect.stringContaining("1 cpio member name(s) are absolute"),
+    "1 cpio member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.",
+  ]);
+  expect(result.coverage[0]?.status).toBe("complete");
+});
+
+it("reports device nodes and FIFOs as omissions", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "dev", mode: CPIO_MODES.directory },
+      {
+        name: "dev/console",
+        mode: CPIO_MODES.characterDevice,
+        rdevMajor: 5,
+        rdevMinor: 1,
+      },
+      { name: "run/initctl", mode: CPIO_MODES.fifo },
+    ]),
+  );
+  expect(result.entries.map((entry) => entry.path)).toEqual(["dev"]);
+  expect(result.omissions).toEqual([
+    { path: "dev/console", kind: "character-device" },
+    { path: "run/initctl", kind: "fifo" },
+  ]);
+  expect(result.coverage[0]?.status).toBe("complete");
+});
+
+it("shares the one stored range among the names of a hard-link group", async () => {
+  // GNU cpio and gen_init_cpio store a hard link's bytes on its last name.
+  const result = await inspect(
+    cpioArchive([
+      { name: "bin/true", mode: CPIO_MODES.executable, ino: 9, nlink: 3 },
+      { name: "bin/false", mode: CPIO_MODES.executable, ino: 9, nlink: 3 },
+      {
+        name: "bin/busybox",
+        mode: CPIO_MODES.executable,
+        ino: 9,
+        nlink: 3,
+        data: "shared",
+      },
+      { name: "bin/other", mode: CPIO_MODES.executable, ino: 10, nlink: 2 },
+    ]),
+  );
+  expect(result.coverage[0]?.status).toBe("complete");
+  expect(Object.fromEntries(result.contents)).toEqual({
+    "bin/true": "shared",
+    "bin/false": "shared",
+    "bin/busybox": "shared",
+    // Its other name is not in the archive, so it stays empty.
+    "bin/other": "",
+  });
+  const stored = result.entries[2]!.byteOffset;
+  expect(result.entries[0]).toMatchObject({
+    byteOffset: stored,
+    declaredSize: 6,
+    formatMetadata: { file_size: 0, link_data_offset: stored },
+  });
+  expect(result.entries[2]?.formatMetadata).not.toHaveProperty(
+    "link_data_offset",
+  );
+});
+
+it("lists names without contents when a hard-link group stores bytes twice", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "a", mode: CPIO_MODES.file, ino: 7, nlink: 3, data: "one" },
+      { name: "b", mode: CPIO_MODES.file, ino: 7, nlink: 3 },
+      { name: "c", mode: CPIO_MODES.file, ino: 7, nlink: 3, data: "two" },
+    ]),
+  );
+  expect(result.entries.map(({ path, kind }) => ({ path, kind }))).toEqual([
+    { path: "a", kind: "file" },
+    { path: "b", kind: "metadata" },
+    { path: "c", kind: "file" },
+  ]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("1 cpio hard-link group(s) store bytes"),
+      ],
+    },
+  ]);
+});
+
+it("keeps hard-link groups apart in concatenated archives", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      cpioArchive([
+        { name: "early/a", mode: CPIO_MODES.file, ino: 1, nlink: 2 },
+      ]),
+      cpioArchive([
+        { name: "late/b", mode: CPIO_MODES.file, ino: 1, nlink: 2, data: "x" },
+      ]),
+    ]),
+  );
+  expect(Object.fromEntries(result.contents)).toEqual({
+    "early/a": "",
+    "late/b": "x",
+  });
+});
+
+it("reads every archive of a buffer whose archives are separated by zero padding", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      cpioArchive([
+        {
+          name: "kernel/x86/microcode/GenuineIntel.bin",
+          mode: 0o100644,
+          data: "ucode",
+        },
+      ]),
+      Buffer.alloc(512),
+      cpioArchive(tree, 4),
+    ]),
+  );
+  expect(result.coverage[0]?.status).toBe("complete");
+  expect(result.contents.get("kernel/x86/microcode/GenuineIntel.bin")).toBe(
+    "ucode",
+  );
+  expect(result.contents.get("init")).toBe("#!/bin/sh\n");
+  expect(result.entries.at(-1)?.formatMetadata).toMatchObject({
+    archive_index: 1,
+  });
+  expect(result.metadata).toMatchObject({
+    archive_count: 2,
+    end_state: "trailer",
+  });
+});
+
+it("stops at data after the trailer that is not another newc archive", async () => {
+  const first = cpioArchive([
+    { name: "kernel/firmware.bin", mode: CPIO_MODES.file, data: "fw" },
+  ]);
+  const gzip = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0]);
+  const result = await inspect(Buffer.concat([first, gzip]));
+  expect(result.contents.get("kernel/firmware.bin")).toBe("fw");
+  expect(result.metadata).toMatchObject({
+    archive_count: 1,
+    end_state: "trailing-data",
+    end_offset: first.length,
+  });
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `Bytes after the cpio trailer at byte ${String(first.length)} are not a newc archive and were not read; a Linux initramfs image may continue with a compressed archive here.`,
+      ],
+    },
+  ]);
+});
+
+it("reports an archive without a trailer as unknown coverage", async () => {
+  const body = cpioRecord({ name: "init", mode: CPIO_MODES.file, data: "x" });
+  const result = await inspect(body);
+  expect(result.contents.get("init")).toBe("x");
+  expect(result.metadata).toMatchObject({
+    end_state: "eof",
+    end_offset: body.length,
+  });
+  expect(result.coverage[0]).toEqual({
+    status: "unknown",
+    limitations: [
+      `The cpio archive ends at byte ${String(body.length)} without a TRAILER!!! record.`,
+    ],
+  });
+});
+
+it.each([
+  {
+    label: "a member whose data runs past the end",
+    tail: cpioRecord({
+      name: "big",
+      mode: CPIO_MODES.file,
+      data: "abcdefgh",
+    }).subarray(0, 120),
+    state: "truncated",
+    detail: "Truncated cpio member",
+  },
+  {
+    label: "a header cut short",
+    tail: cpioRecord({ name: "next", mode: CPIO_MODES.file }).subarray(0, 60),
+    state: "truncated",
+    detail: "Truncated cpio header",
+  },
+  {
+    label: "a header with another magic",
+    tail: Buffer.concat([Buffer.from("070707"), Buffer.alloc(104, 0x30)]),
+    state: "malformed",
+    detail: "Invalid cpio header magic",
+  },
+  {
+    label: "a name without its terminating NUL",
+    tail: cpioRecord({
+      name: "x",
+      mode: CPIO_MODES.file,
+      rawName: Buffer.from("abcd"),
+    }),
+    state: "malformed",
+    detail: "Unterminated cpio member name",
+  },
+])(
+  "keeps earlier members and stops at $label",
+  async ({ tail, state, detail }) => {
+    const first = cpioRecord({
+      name: "first",
+      mode: CPIO_MODES.file,
+      data: "1",
+    });
+    const result = await inspect(Buffer.concat([first, tail]));
+    expect(result.failure).toBeUndefined();
+    expect(result.contents.get("first")).toBe("1");
+    expect(result.metadata).toMatchObject({
+      end_state: state,
+      end_offset: first.length,
+    });
+    expect(result.coverage[0]).toEqual({
+      status: "unknown",
+      limitations: [`${detail} at byte ${String(first.length)}.`],
+    });
+  },
+);
+
+it("counts names that are not safe paths and leaves coverage unknown", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "../escape", mode: CPIO_MODES.file, data: "x" },
+      {
+        name: "",
+        rawName: Buffer.from([0xff, 0xfe, 0x00]),
+        mode: CPIO_MODES.file,
+      },
+      { name: "ok", mode: CPIO_MODES.file, data: "y" },
+    ]),
+  );
+  expect(result.entries.map((entry) => entry.path)).toEqual(["ok"]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "2 cpio member name(s) could not be decoded or represented as safe paths.",
+      ],
+    },
+  ]);
+});
+
+it("reports crc checksums as stored without verifying them", async () => {
+  const result = await inspect(
+    cpioArchive([
+      {
+        name: "a",
+        mode: CPIO_MODES.file,
+        data: "x",
+        magic: "070702",
+        check: 7,
+      },
+    ]),
+  );
+  expect(result.entries[0]?.formatMetadata).toMatchObject({ check: 7 });
+  expect(result.metadata).toMatchObject({ variants: ["crc", "newc"] });
+  expect(result.coverage[0]?.limitations).toEqual([
+    "cpio crc checksums are reported as stored and were not verified.",
+  ]);
+});
+
+it("refuses a file without a newc header", async () => {
+  const result = await inspect(Buffer.from("070707not-newc"));
+  expect(result.failure).toMatchObject({
+    message: expect.stringContaining("Invalid cpio newc signature"),
+  });
+  expect(result.entries).toEqual([]);
+});
+
+it.each([
+  { label: "name", record: { name: "abcdefgh", mode: CPIO_MODES.file } },
+  {
+    label: "symlink target",
+    record: { name: "l", mode: CPIO_MODES.symlink, data: "abcdefgh" },
+  },
+])(
+  "reports and recovers the exact path_bytes admission for a $label",
+  async ({ record }) => {
+    const bytes = cpioArchive([record]);
+    for (const allowance of [8, 9]) {
+      const result = await inspect(bytes, {
+        ...DEFAULT_CPIO_READER_LIMITS,
+        path_bytes: allowance,
+      });
+      expect(result.failure).toBeUndefined();
+      expect(result.coverage[0]?.status).toBe("complete");
+    }
+    const refused = await inspect(bytes, {
+      ...DEFAULT_CPIO_READER_LIMITS,
+      path_bytes: 7,
+    });
+    expect(refused.failure).toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.cpio.path_bytes",
+        effective_value: 7,
+        required_value: 8,
+      },
+    });
+    expect(refused.entries).toHaveLength(0);
+    expect(refused.coverage[0]?.status).toBe("unknown");
+    expect(refused.metadata).toMatchObject({ end_state: "limit" });
+  },
+);
+
+it("stops at the retained metadata allowance after publishing earlier members", async () => {
+  const records = Array.from({ length: 4 }, (_, index) => ({
+    name: `file-${String(index)}`,
+    mode: CPIO_MODES.file,
+    data: "x",
+  }));
+  const refused = await inspect(cpioArchive(records), {
+    ...DEFAULT_CPIO_READER_LIMITS,
+    metadata_bytes: 1100,
+  });
+  expect(refused.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: { parameter: "artifact_limits.cpio.metadata_bytes" },
+  });
+  expect(refused.entries.map((entry) => entry.path)).toEqual([
+    "file-0",
+    "file-1",
+  ]);
+  expect(refused.coverage[0]?.status).toBe("unknown");
+});
+
+it("reads a trailer alone as a complete, empty archive", async () => {
+  const result = await inspect(cpioTrailer());
+  expect(result.entries).toEqual([]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(result.metadata).toMatchObject({
+    record_count: 1,
+    end_state: "trailer",
+  });
+});

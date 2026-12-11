@@ -14,6 +14,7 @@ import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
+import { cpioArchive, CPIO_MODES } from "./cpioFormat.fixture.js";
 import {
   dotnetResourcesFile,
   resourceString,
@@ -707,6 +708,24 @@ it("recognizes ordinary and thin ar without mistaking late Debian markers for pa
     Buffer.from("!<thin>\n"),
   ])
     expect(recognize(bytes)).toMatchObject(recognizedFormat("ar"));
+});
+
+it("recognizes newc and crc cpio archives but not other cpio dialects", () => {
+  for (const magic of ["070701", "070702"] as const)
+    expect(
+      recognize(
+        cpioArchive([
+          { name: "init", mode: CPIO_MODES.file, data: "x", magic },
+        ]),
+      ),
+    ).toMatchObject(recognizedFormat("cpio"));
+  // Portable ASCII (odc) is only read inside macOS packages.
+  expect(
+    recognize(Buffer.from("070707000000000000", "latin1"))?.format,
+  ).not.toBe("cpio");
+  expect(
+    recognize(Buffer.from("070701 not hex digits", "latin1"))?.format,
+  ).not.toBe("cpio");
 });
 
 it("recognizes a .NET resource set by its magic and ResourceManager header", () => {
