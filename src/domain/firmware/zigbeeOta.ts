@@ -16,6 +16,12 @@ import { err, ok, type Result } from "../result.js";
 export const ZIGBEE_OTA_FILE_IDENTIFIER = 0x0beef11e;
 export const ZIGBEE_OTA_HEADER_MIN_BYTES = 56;
 export const ZIGBEE_OTA_SUB_ELEMENT_HEADER_BYTES = 6;
+/**
+ * Sub-elements listed inline in the root metadata row. Every sub-element is
+ * still an entry and the rest are counted in `omitted_sub_elements`, so this
+ * fixed cap bounds one metadata row, not what is read or extracted; it
+ * matches MCUboot's inline TLV list.
+ */
 export const ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT = 128;
 
 export const ZIGBEE_OTA_INVENTORY_SCOPE =
