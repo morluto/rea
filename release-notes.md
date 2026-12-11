@@ -1937,6 +1937,7 @@
 * share artifact file-size constraints ([#18018](https://github.com/morluto/rea/issues/18018)) ([0740b0b](https://github.com/morluto/rea/commit/0740b0b982250dc2aa51866cbfcd6a89bc7871c6))
 * share artifact occurrence indexing ([#18173](https://github.com/morluto/rea/issues/18173)) ([617be95](https://github.com/morluto/rea/commit/617be956e5cdf0bb250dc91f10c6eceeb3fa904d))
 * share artifact producer finalization ([#18024](https://github.com/morluto/rea/issues/18024)) ([0dee199](https://github.com/morluto/rea/commit/0dee1991793b5ea8543f630610b5da687507da30))
+* share artifact reader admission unpacking ([#19179](https://github.com/morluto/rea/issues/19179)) ([8163570](https://github.com/morluto/rea/commit/8163570488a51408d4b59cc10279179743587127))
 * share artifact reader coverage projection ([#18014](https://github.com/morluto/rea/issues/18014)) ([cbe4631](https://github.com/morluto/rea/commit/cbe4631e03e0ab159af3d2bf6ddea27116006ef0))
 * share artifact root occurrence lookup ([#18426](https://github.com/morluto/rea/issues/18426)) ([7045bb5](https://github.com/morluto/rea/commit/7045bb55a2a5df875cb394ab7d92b7b618e5be8d))
 * share audit log file-size diagnostics ([#18208](https://github.com/morluto/rea/issues/18208)) ([3c37ca5](https://github.com/morluto/rea/commit/3c37ca5d3510705afe87fb97825c84b4f5674c99))
