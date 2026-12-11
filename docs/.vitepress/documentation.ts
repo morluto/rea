@@ -127,11 +127,7 @@ export const documentationSections = [
         "/recorded-crashes",
         "guides/native/",
       ),
-      guideAtRoute(
-        "PE Rich header",
-        "/pe-rich-header",
-        "guides/native/",
-      ),
+      guideAtRoute("PE Rich header", "/pe-rich-header", "guides/native/"),
       guideAtRoute(
         "Windows Shell Link shortcuts",
         "/windows-shortcut",
