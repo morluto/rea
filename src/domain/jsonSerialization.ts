@@ -17,15 +17,27 @@ export const jsonStringCodeUnits = (value: string): number => {
   return length;
 };
 
+/** Values omitted from a JSON object's properties. */
+export const isJsonOmittedValue = (value: unknown): boolean =>
+  value === undefined ||
+  typeof value === "function" ||
+  typeof value === "symbol";
+
 /** Encode ordinary JSON as bounded string parts without a document-sized allocation. */
 export function* jsonParts(value: unknown, pretty = false): Generator<string> {
   yield* encodeValue(value, pretty, false);
 }
 
-/** Exact UTF-8 bytes of ordinary JSON without allocating the whole document. */
-export const jsonByteLength = (value: unknown): number => {
+/** Exact UTF-8 JSON bytes up to the budget, or a count that exceeds it. */
+export const jsonByteLength = (
+  value: unknown,
+  maximum = Number.POSITIVE_INFINITY,
+): number => {
   let bytes = 0;
-  for (const part of jsonParts(value)) bytes += Buffer.byteLength(part, "utf8");
+  for (const part of jsonParts(value)) {
+    bytes += Buffer.byteLength(part, "utf8");
+    if (bytes > maximum) break;
+  }
   return bytes;
 };
 
@@ -207,9 +219,7 @@ const scalarText = (value: unknown): string | undefined => {
   if (typeof value === "string")
     return value.length <= 8192 ? JSON.stringify(value) : undefined;
   if (value === null) return "null";
-  if (typeof value === "boolean") return String(value);
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return undefined;
+  return isValidJsonScalar(value) ? String(value) : undefined;
 };
 
 const openContainer = (
@@ -260,11 +270,7 @@ const advanceMember = (frame: ContainerFrame): boolean => {
     ];
     // Incur's filter can select inherited methods. Match native JSON's
     // omission without eagerly reading the rest of a bounded result.
-    if (
-      item !== undefined &&
-      typeof item !== "function" &&
-      typeof item !== "symbol"
-    ) {
+    if (!isJsonOmittedValue(item)) {
       frame.memberKey = key;
       frame.memberItem = item;
       return true;

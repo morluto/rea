@@ -9,10 +9,10 @@ installs nothing, and downloads nothing.
 
 ```bash
 rea inspect-yara-matches /absolute/path/to/sample.bin \
-  --rule_paths /absolute/path/to/packers.yar --json
+  --rule-paths /absolute/path/to/packers.yar --json
 ```
 
-Repeat `--rule_paths` to compile several rule files together, in the order
+Repeat `--rule-paths` to compile several rule files together, in the order
 given. The CLI resolves relative paths against the caller's working directory.
 MCP requires absolute paths and preserves the exact selection. There is no
 artifact-id input: to scan a file pulled out of an archive or bundle, pass the

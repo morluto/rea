@@ -26,7 +26,7 @@ import {
   readImmutableEvidenceBundle,
   readComparisonEvidenceBundles,
   writeEvidenceBundle,
-  evidenceBundleExportReceipt,
+  evidenceBundleExportResult,
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
 import {
@@ -99,7 +99,7 @@ export const exportEvidenceBundleCommand = async (
       diagnostics: (receipt) => ({ evidence_bundle: { ...receipt } }),
     },
   );
-  return projectWrite(loaded.value, written);
+  return evidenceBundleExportResult(loaded.value, written);
 };
 
 /** Selected Evidence delivered after its complete bundle was committed. */
@@ -249,12 +249,6 @@ export const compareEvidenceBundlesCommand = async (input: {
     input.signal,
   );
 };
-
-const projectWrite = (
-  bundle: EvidenceBundle,
-  written: Result<PublishedEvidenceFile, AnalysisError>,
-): Result<JsonValue, AnalysisError> =>
-  written.ok ? ok(evidenceBundleExportReceipt(bundle, written.value)) : written;
 
 /** Standalone bundle discovery shares the same read owner as import and comparison. */
 export const inspectEvidenceBundleCommand = async (

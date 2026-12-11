@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 if os.name == "nt":
     import ctypes
@@ -63,8 +63,16 @@ _AUTHENTICATED_WRITE_BUFFER_BYTES = 64 * 1024
 # string escape, so a piece stays far below the frame ceiling.
 _JSON_CHUNK_CHARS = 64 * 1024
 # Fixed admission cap. It does not follow REA_BRIDGE_MAX_REQUEST_BYTES.
-# A further accept is closed. Starting a worker must not stop the listener.
+# When every slot is taken, a new accept evicts the oldest connection that
+# has not proved the token; with none left to evict it is closed. Starting a
+# worker must not stop the listener.
 MAX_CONNECTION_WORKERS = 8
+# An evicted connection keeps its slot until its worker exits, so worker
+# threads never exceed MAX_CONNECTION_WORKERS. The accept that evicted it
+# waits this long per evicted peer, trying the next-oldest unauthenticated
+# peer after each wait, and is closed if a slot is still held after at most
+# MAX_CONNECTION_WORKERS such waits.
+EVICTED_WORKER_EXIT_SECONDS = 1.0
 
 
 def _close_socket(connection: socket.socket) -> None:
@@ -162,15 +170,27 @@ def _bridge_max_request_bytes_recovery():
     )
 
 
-def _frame_limit_exceeded():
+def _frame_limit_exceeded(limit_bytes: int = MAX_FRAME_BYTES):
     return ValueError(
         "frame-limit-exceeded: Bridge request exceeds the %d-byte payload limit. %s"
-        % (MAX_FRAME_BYTES, _bridge_max_request_bytes_recovery())
+        % (limit_bytes, _bridge_max_request_bytes_recovery())
+    )
+
+
+def _hello_frame_limit_exceeded(limit_bytes: int) -> ValueError:
+    return ValueError(
+        "frame-limit-exceeded: Bridge hello exceeds the fixed %d-byte payload limit. "
+        "Send a smaller hello." % limit_bytes
     )
 
 
 SOCKET_TIMEOUT_SECONDS = 20
 AUTH_FRAME_TIMEOUT_SECONDS = 1
+# The hello carries a 64-character hex nonce and nothing else, so it is read
+# under a fixed ceiling instead of the request budget. Otherwise an
+# unauthenticated peer can make the bridge buffer a maximum-sized command
+# before it has proven it may send one.
+HELLO_FRAME_MAX_BYTES = 4 * 1024
 # The client request deadline. The authenticated frame read may use up to
 # this long; it does not grow past it when the byte ceiling is raised.
 REQUEST_DEADLINE_SECONDS = 25
@@ -656,7 +676,15 @@ class _BridgeServer(threading.Thread):
         # terminated, not "this status ordinal minus one".
         self._command_lock = threading.Lock()
         self._connections_lock = threading.Lock()
+        # Notified whenever a connection releases its slot.
+        self._slot_released = threading.Condition(self._connections_lock)
         self._connections: set[socket.socket] = set()
+        # Connections that have not proved the token, oldest first. Only
+        # these can be evicted; a connection leaves when it authenticates.
+        self._unauthenticated: dict[socket.socket, None] = {}
+        # Evicted connections whose workers have not finished. They keep
+        # their slot until the worker releases it.
+        self._evicted: set[socket.socket] = set()
         self._workers: list[threading.Thread] = []
         self._finished_through = 0
         self._finished_ordinals: set[int] = set()
@@ -732,7 +760,7 @@ class _BridgeServer(threading.Thread):
                 self._workers = [
                     worker for worker in self._workers if worker.is_alive()
                 ]
-                at_capacity = len(self._workers) >= MAX_CONNECTION_WORKERS
+                at_capacity = not self._admit_slot_locked()
             if at_capacity:
                 _close_socket(connection)
                 continue
@@ -746,12 +774,13 @@ class _BridgeServer(threading.Thread):
             )
             with self._connections_lock:
                 self._connections.add(connection)
+                self._unauthenticated[connection] = None
                 self._workers.append(worker)
             try:
                 worker.start()
             except RuntimeError:
                 with self._connections_lock:
-                    self._connections.discard(connection)
+                    self._release_connection_locked(connection)
                     if worker in self._workers:
                         self._workers.remove(worker)
                 self._note_connection_finished(connection_ordinal)
@@ -772,7 +801,10 @@ class _BridgeServer(threading.Thread):
                 connection.settimeout(AUTH_FRAME_TIMEOUT_SECONDS)
                 authenticated = False
                 try:
-                    hello = self._receive_frame(connection)
+                    hello = self._receive_frame(
+                        connection, AUTH_FRAME_TIMEOUT_SECONDS, HELLO_FRAME_MAX_BYTES,
+                        limit_error=_hello_frame_limit_exceeded,
+                    )
                     if not isinstance(hello, dict) or hello.get("kind") != "rea-auth-v2" or not isinstance(hello.get("nonce"), str) or len(hello["nonce"]) != 64:
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
@@ -802,6 +834,12 @@ class _BridgeServer(threading.Thread):
                     if not isinstance(request, dict) or request.get("session_id") != self.session_id:
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
+                    with self._connections_lock:
+                        # An evicted connection has already lost its slot and
+                        # had its socket shut down; it must not run a command.
+                        if connection in self._evicted:
+                            return
+                        self._unauthenticated.pop(connection, None)
                     authenticated = True
                     with self._command_lock:
                         connection.settimeout(SOCKET_TIMEOUT_SECONDS)
@@ -855,7 +893,58 @@ class _BridgeServer(threading.Thread):
         finally:
             self._note_connection_finished(connection_ordinal)
             with self._connections_lock:
-                self._connections.discard(connection)
+                self._release_connection_locked(connection)
+
+    def _admit_slot_locked(self) -> bool:
+        """Free a slot for a new connection; the caller holds the lock.
+
+        An authenticated connection is never evicted. Otherwise the oldest
+        connection still authenticating is evicted, so peers that never
+        prove the token cannot keep the REA client out. The slot stays held
+        until the evicted worker exits; this waits a bounded time for that.
+        """
+        if len(self._connections) < MAX_CONNECTION_WORKERS:
+            return True
+        deadline = (
+            time.monotonic()
+            + EVICTED_WORKER_EXIT_SECONDS * MAX_CONNECTION_WORKERS
+        )
+        while True:
+            victim = next(iter(self._unauthenticated), None)
+            if victim is not None:
+                del self._unauthenticated[victim]
+                self._evicted.add(victim)
+                # Shut down rather than close: the worker still owns the socket
+                # and closes it on exit. Its blocked read returns and it releases
+                # its slot.
+                try:
+                    victim.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            elif not self._evicted:
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            admitted = self._slot_released.wait_for(
+                lambda: len(self._connections) < MAX_CONNECTION_WORKERS
+                or getattr(self, "stopping", False),
+                min(remaining, EVICTED_WORKER_EXIT_SECONDS),
+            )
+            if getattr(self, "stopping", False):
+                return False
+            if admitted:
+                return True
+            # The evicted worker did not exit in time; try the next-oldest
+            # unauthenticated peer before refusing the new connection.
+            if not self._unauthenticated:
+                return False
+
+    def _release_connection_locked(self, connection: socket.socket) -> None:
+        self._connections.discard(connection)
+        self._unauthenticated.pop(connection, None)
+        self._evicted.discard(connection)
+        self._slot_released.notify_all()
 
     def _note_connection_finished(self, ordinal: int) -> None:
         """Record one accepted connection as terminated.
@@ -880,20 +969,23 @@ class _BridgeServer(threading.Thread):
     def _receive_frame(
         connection: socket.socket,
         timeout_seconds: float = AUTH_FRAME_TIMEOUT_SECONDS,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+        *,
+        limit_error: Callable[[int], ValueError] = _frame_limit_exceeded,
     ) -> dict[str, Any]:
         data = bytearray()
         deadline = time.monotonic() + timeout_seconds
         newline = -1
         while newline < 0:
-            if len(data) > MAX_FRAME_BYTES:
-                raise _frame_limit_exceeded()
+            if len(data) > max_frame_bytes:
+                raise limit_error(max_frame_bytes)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise socket.timeout("authentication frame timed out")
             connection.settimeout(remaining)
-            # MAX_FRAME_BYTES limits the JSON payload; the terminating LF is
+            # max_frame_bytes limits the JSON payload; the terminating LF is
             # framing and may be the one byte beyond that payload budget.
-            part = connection.recv(min(65536, MAX_FRAME_BYTES + 1 - len(data)))
+            part = connection.recv(min(65536, max_frame_bytes + 1 - len(data)))
             if not part:
                 raise ValueError("incomplete authentication frame")
             scanned = len(data)
@@ -901,8 +993,8 @@ class _BridgeServer(threading.Thread):
             # The delimiter is one byte, so it cannot straddle a chunk.
             # Search only the bytes just received.
             newline = data.find(b"\n", scanned)
-        if newline > MAX_FRAME_BYTES:
-            raise _frame_limit_exceeded()
+        if newline > max_frame_bytes:
+            raise limit_error(max_frame_bytes)
         if newline != len(data) - 1:
             raise ValueError("invalid framed request")
         value = json.loads(bytes(data[:newline]))
@@ -1112,6 +1204,9 @@ class _BridgeServer(threading.Thread):
         except OSError:
             pass
         with self._connections_lock:
+            # Wake an accept thread waiting for an evicted slot so it
+            # closes its pending connection instead of spawning a worker.
+            self._slot_released.notify_all()
             connections = list(self._connections)
         for connection in connections:
             try:

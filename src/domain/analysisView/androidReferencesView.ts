@@ -1,3 +1,4 @@
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
@@ -135,26 +136,23 @@ interface TopClassGroup {
 }
 
 /** Top classes sorted by name, grouped once per retained trace. */
-const groupedTraces = new WeakMap<Trace, readonly TopClassGroup[]>();
-const topClassGroups = (trace: Trace): readonly TopClassGroup[] => {
-  const known = groupedTraces.get(trace);
-  if (known !== undefined) return known;
+const buildTopClassGroups = (trace: Trace): readonly TopClassGroup[] => {
   const groups = new Map<string, Map<string, number>>();
   for (const row of trace.references) {
     const kinds = groups.get(row.top_class) ?? new Map<string, number>();
     kinds.set(row.kind, (kinds.get(row.kind) ?? 0) + 1);
     groups.set(row.top_class, kinds);
   }
-  const sorted = [...groups]
+  return [...groups]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([top_class, kinds]) => {
       let references = 0;
       for (const n of kinds.values()) references += n;
       return { top_class, package: packageOf(top_class), kinds, references };
     });
-  groupedTraces.set(trace, sorted);
-  return sorted;
 };
+
+const cachedTopClassGroups = cachedImmutableJsonIndex(buildTopClassGroups);
 
 /** Exact filters shared by both facets; undefined fields match everything. */
 const filtersOf = (view: ReferencesView) => ({
@@ -194,7 +192,7 @@ const topClassesPage = (
   const filtered =
     kinds !== undefined || packages !== undefined || tops !== undefined;
   return selectByteBoundedViewRows(
-    topClassGroups(trace),
+    cachedTopClassGroups(trace) ?? buildTopClassGroups(trace),
     view,
     {
       matches: filtered

@@ -139,8 +139,9 @@ the Microsoft Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`;
 `runtime_presence: "unknown"`. A native candidate's main executables get
 `inspect_pe_imports` and `inspect_pe_resources` (resource-tree inventory) probes
 (ELF and Mach-O get `inspect_binary_hardening` and `open_binary`). Headers are
-read for host-marked executables, for `Contents/MacOS/` entries and for
-extensionless files at the root, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
+read for host-marked executables, for `Contents/MacOS/` entries, for
+extensionless files at the root, and for extensionless files in a root `bin/`
+or `usr/bin/` directory, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
 

@@ -1,6 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -578,11 +578,7 @@ export const projectWebNetworkCaptureView = (
       project: (record) =>
         view.detail === "complete" ? record : preview(record, report.format),
     },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: { ...envelope, items: [], coverage: PLACEHOLDER_COVERAGE },
-      facet: "capture record",
-    },
+    itemsPageOwner(parent.evidenceId, "capture record", envelope),
   );
   if (!selected.ok) return selected;
   const { rows, total } = selected.value;

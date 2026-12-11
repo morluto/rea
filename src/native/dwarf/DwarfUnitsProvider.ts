@@ -183,7 +183,14 @@ const buildReport = (
     omissions: located.omissions,
     units: walked.units,
     total_units: walked.total_units,
-    page: { offset: input.offset, limit: input.limit },
+    page: {
+      offset: input.offset,
+      limit: input.limit,
+      next_offset:
+        input.offset + walked.units.length < walked.total_units
+          ? input.offset + walked.units.length
+          : null,
+    },
     coverage,
     limitations: limitationsFor(located, coverage, absence),
   };

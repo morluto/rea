@@ -1,4 +1,4 @@
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import {
   buildSemanticAdjacency,
@@ -212,15 +212,10 @@ const traverse = (
     }
   }
 
-  if (retainedNodes.length > 1)
-    retainedNodes.sort((left, right) =>
-      compareUnicodeCodePoints(left.node_id, right.node_id),
-    );
+  if (retainedNodes.length > 1) sortByStringKey(retainedNodes, "node_id");
   const retainedRelations = [...retainedRelationsMap.values()];
   if (retainedRelations.length > 1)
-    retainedRelations.sort((left, right) =>
-      compareUnicodeCodePoints(left.relation_id, right.relation_id),
-    );
+    sortByStringKey(retainedRelations, "relation_id");
   return {
     nodeIds,
     retainedNodes,
@@ -276,10 +271,7 @@ const relevantUnknownFrontiers = (
       if (unknownMatchesFilter(unknown, direction, allowed))
         retained.push(unknown);
   }
-  if (retained.length > 1)
-    retained.sort((left, right) =>
-      compareUnicodeCodePoints(left.unknown_id, right.unknown_id),
-    );
+  if (retained.length > 1) sortByStringKey(retained, "unknown_id");
   return retained;
 };
 
@@ -321,10 +313,7 @@ const selectEvidenceContexts = (
     const context = contextsById.get(contextId);
     if (context !== undefined) retained.push(context);
   }
-  if (retained.length > 1)
-    retained.sort((left, right) =>
-      compareUnicodeCodePoints(left.context_id, right.context_id),
-    );
+  if (retained.length > 1) sortByStringKey(retained, "context_id");
   return retained;
 };
 

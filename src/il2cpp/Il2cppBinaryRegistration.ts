@@ -36,33 +36,35 @@ const NO_OVERLAY_WRITES: FastRawOverlay = { hasWrite: () => false };
 
 const createFastRawOverlay = (
   image: NativeImage,
-  mapping: {
+  rawBytes: NativeImage["stored"]["bytes"],
+) => {
+  const legacyFixups = hasLegacyMachoFixups(image);
+  return (mapping: {
     readonly address: bigint;
     readonly offset: number;
     readonly size: number;
-  },
-  legacyFixups: boolean,
-  rawBytesLength: number,
-): FastRawOverlay | null => {
-  if (
-    legacyFixups ||
-    !image.stored.little ||
-    mapping.offset < 0 ||
-    mapping.offset + mapping.size > rawBytesLength
-  )
-    return null;
-  const overlay = image.elfPointerOverlay;
-  if (overlay === undefined) return NO_OVERLAY_WRITES;
-  const intervals = overlay.writeIntervalsIn(mapping.address, mapping.size);
-  if (intervals.length === 0) return NO_OVERLAY_WRITES;
-  let cursor = 0;
-  return {
-    hasWrite(relStart: number, width: number): boolean {
-      const relEnd = relStart + width;
-      while (cursor < intervals.length && intervals[cursor]!.end <= relStart)
-        cursor += 1;
-      return cursor < intervals.length && intervals[cursor]!.start < relEnd;
-    },
+  }): FastRawOverlay | null => {
+    const rawBytesLength = rawBytes.length;
+    if (
+      legacyFixups ||
+      !image.stored.little ||
+      mapping.offset < 0 ||
+      mapping.offset + mapping.size > rawBytesLength
+    )
+      return null;
+    const overlay = image.elfPointerOverlay;
+    if (overlay === undefined) return NO_OVERLAY_WRITES;
+    const intervals = overlay.writeIntervalsIn(mapping.address, mapping.size);
+    if (intervals.length === 0) return NO_OVERLAY_WRITES;
+    let cursor = 0;
+    return {
+      hasWrite(relStart: number, width: number): boolean {
+        const relEnd = relStart + width;
+        while (cursor < intervals.length && intervals[cursor]!.end <= relStart)
+          cursor += 1;
+        return cursor < intervals.length && intervals[cursor]!.start < relEnd;
+      },
+    };
   };
 };
 
@@ -297,16 +299,11 @@ export function* findModules(
     (names.get(name) ?? []).map((index) => counts[index]!),
   );
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const nameFilter = createAddressLaneFilter(names.keys());
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     for (let at = start; at + 24 <= mapping.size; at += 8) {
       if ((at & 0xffff) < 8) yield;
       const offset = mapping.offset + at;
@@ -396,7 +393,7 @@ export function* findModules(
             "code-gen-modules-not-found",
             "A matching module record has an unresolved method pointer array",
           );
-        if (pointers === null) continue;
+        if (pointers === null || pointers === "imported") continue;
         if (!hasPointerArrayCoverage(image, pointers, counts[index]!)) continue;
         if (count === "unknown")
           throw new Il2cppBinaryFormatFailure(
@@ -449,16 +446,11 @@ export function* findCodeRegistration(
   const matches: { field: bigint; array: bigint }[] = [];
   const matchedFields = new Set<bigint>();
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const expectedCount = modules.length;
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     for (let at = start; at + 16 <= mapping.size; at += 8) {
       if ((at & 0xffff) < 8) yield;
       if (
@@ -478,7 +470,11 @@ export function* findCodeRegistration(
           "A possible CodeRegistration has an unresolved module array",
         );
       const array = arraySlot;
-      if (array === null || !isMapped(image, array, modules.length * 8))
+      if (
+        array === null ||
+        array === "imported" ||
+        !isMapped(image, array, modules.length * 8)
+      )
         continue;
       const seen = new Set<bigint>();
       let uncertain = count === "unknown";
@@ -490,7 +486,11 @@ export function* findCodeRegistration(
           uncertain = true;
           continue;
         }
-        if (pointer === null || !expected.has(pointer) || seen.has(pointer)) {
+        if (
+          typeof pointer !== "bigint" ||
+          !expected.has(pointer) ||
+          seen.has(pointer)
+        ) {
           viable = false;
           break;
         }
@@ -551,18 +551,13 @@ function* findModuleArrayByCode(
   const arrays = new Set<bigint>();
   const unresolvedModule = unresolvedPointerMatcher(image, expected);
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const expectedFilter = createAddressLaneFilter(expected);
   let expectedXor = 0n;
   for (const candidate of expected) expectedXor ^= candidate;
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     let runStart = start;
     const lastPosition = new Map<bigint, number>();
     const possible = new Map<number, bigint | null>();
@@ -833,15 +828,10 @@ export function* findMetadataRegistration(
   // fields are unusable; code is then not asked to stand in for it.
   let countsMatched = false;
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     // The fields used below end at byte 112. The full 128-byte registration
     // must still have loader coverage, including any declared zero-fill tail.
     for (let at = start; at + 112 <= mapping.size; at += 8) {
@@ -872,6 +862,10 @@ export function* findMetadataRegistration(
         types === null ||
         fieldOffsets === null ||
         typeSizes === null ||
+        // A table bound in another loaded object is not this registration's.
+        types === "imported" ||
+        fieldOffsets === "imported" ||
+        typeSizes === "imported" ||
         (typeof fieldOffsets === "bigint" &&
           !isMapped(image, fieldOffsets, 8)) ||
         (typeof typeSizes === "bigint" && !isMapped(image, typeSizes, 8)) ||
@@ -1030,7 +1024,7 @@ function* findTypeTableByCode(
     );
   };
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const firstStart = spans[0]?.start ?? 0n;
   const lastReach = reach.at(-1) ?? -1n;
   const has12ByteSpan = spans.length > 0 && lastReach >= firstStart + 12n;
@@ -1056,12 +1050,7 @@ function* findTypeTableByCode(
   };
   for (const mapping of container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     let runStart = -1;
     let startUnknown = false;
     let possibleLength = 0;

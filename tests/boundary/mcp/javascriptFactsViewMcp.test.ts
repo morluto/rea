@@ -391,3 +391,210 @@ it("uses exact evidence locations without normalizing display properties or drop
     next_offset: null,
   });
 });
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "bounds javascript-facts and javascript-fact-groups MCP pages across %s rows",
+  async (mode) => {
+    const base = analysisViewJavaScriptAnalysis();
+    const template = base.graph.nodes[0]!;
+    const obs = template.observations[0]!;
+    const orderedDigests =
+      mode === "ordinary"
+        ? undefined
+        : Array.from({ length: 3 }, (_, index) => {
+            const sha256 =
+              String((index % 9) + 1).repeat(63) + String(index % 10);
+            const probe = createJavaScriptApplicationNode({
+              kind: "javascript-asset",
+              identity: {
+                strategy: "content-digest",
+                stability: "global-exact",
+                sha256,
+              },
+              observations: [
+                {
+                  label: "probe",
+                  properties: {},
+                  evidence: obs.evidence,
+                },
+              ],
+            });
+            return { sha256, node_id: probe.node_id };
+          })
+            .sort((left, right) =>
+              left.node_id < right.node_id
+                ? -1
+                : left.node_id > right.node_id
+                  ? 1
+                  : 0,
+            )
+            .map((entry) => entry.sha256);
+    const specs =
+      mode === "ordinary"
+        ? Array.from({ length: 16 }, (_, index) => ({
+            payload: `v${String(index)}:${"x".repeat(90_000)}`,
+            group: `g${String(index)}:${"y".repeat(90_000)}`,
+          }))
+        : [
+            { payload: "head", group: "ga" },
+            {
+              payload: "z".repeat(1_200_000),
+              group: `gb:${"w".repeat(1_200_000)}`,
+            },
+            { payload: "tail", group: "gc" },
+          ];
+    const extraNodes = specs.map((spec, index) => {
+      const sha256 =
+        orderedDigests?.[index] ??
+        String((index % 9) + 1).repeat(63) + String(index % 10);
+      const path = `src/mod-${String(index)}.js`;
+      return createJavaScriptApplicationNode({
+        kind: "javascript-asset",
+        identity: {
+          strategy: "content-digest",
+          stability: "global-exact",
+          sha256,
+        },
+        observations: [
+          {
+            label: path,
+            properties: { path, payload: spec.payload, groupTag: spec.group },
+            evidence: {
+              ...obs.evidence,
+              artifact: {
+                available: true,
+                artifact_id: `art_${sha256}`,
+                sha256,
+              },
+              location: {
+                available: true,
+                value: { kind: "artifact-path", path },
+              },
+            },
+          },
+        ],
+      });
+    });
+    const nodes = [template, ...extraNodes];
+    const graph = createJavaScriptApplicationGraph({
+      schema: "JavaScriptApplicationGraph",
+      root_node_ids: [template.node_id],
+      nodes,
+      edges: [],
+      coverage: base.graph.coverage,
+      limitations: [],
+    });
+    const bigIndex =
+      mode === "oversized-singleton"
+        ? graph.nodes.findIndex((node) =>
+            node.observations.some(
+              (o) =>
+                typeof o.properties.payload === "string" &&
+                o.properties.payload.length > 1_000_000,
+            ),
+          )
+        : -1;
+    if (mode === "oversized-singleton") {
+      expect(bigIndex).toBeGreaterThan(0);
+      expect(bigIndex).toBeLessThan(nodes.length - 1);
+    }
+    const parent = analysisViewJavaScriptEvidence(
+      analysisViewBindJavaScriptGraphs(base, graph),
+    );
+    const harness = await connectRetainedFacts();
+    expect(harness.session.recordEvidence(parent).ok).toBe(true);
+    const source = {
+      kind: "retained-evidence",
+      evidence_id: parent.evidence_id,
+    };
+
+    const collect = async (
+      kind: "javascript-facts" | "javascript-fact-groups",
+    ) => {
+      const collected: unknown[] = [];
+      const offsets: Array<number | null> = [];
+      const pageSizes: number[] = [];
+      const pageBytes: number[] = [];
+      let next: number | null = 0;
+      while (next !== null) {
+        const reply = await harness.client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source,
+            view:
+              kind === "javascript-facts"
+                ? {
+                    kind,
+                    where: {},
+                    property_keys: ["payload"],
+                    offset: next,
+                    limit: 64,
+                  }
+                : {
+                    kind,
+                    where: {},
+                    group_by: ["groupTag"],
+                    offset: next,
+                    limit: 64,
+                  },
+          },
+        });
+        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+        const page = analysisViewResultSchema.parse(
+          parseEvidence(reply.structuredContent).normalized_result,
+        );
+        if (page.kind !== kind) throw new Error(`Expected ${kind}`);
+        const bytes = Buffer.byteLength(JSON.stringify(page));
+        if (mode === "ordinary") expect(bytes).toBeLessThanOrEqual(1_048_576);
+        expect(page.coverage.total).toBe(nodes.length);
+        expect(page.rows.length).toBeGreaterThan(0);
+        collected.push(...page.rows);
+        pageSizes.push(page.rows.length);
+        pageBytes.push(bytes);
+        next = page.coverage.next_offset;
+        offsets.push(next);
+        expect(offsets.length).toBeLessThanOrEqual(nodes.length);
+      }
+      return { collected, offsets, pageSizes, pageBytes };
+    };
+
+    const factsPages = await collect("javascript-facts");
+    const groupPages = await collect("javascript-fact-groups");
+    expect(factsPages.collected).toEqual(
+      graph.nodes.flatMap(({ node_id, observations }) =>
+        observations.map(({ observation_id }) =>
+          expect.objectContaining({ node_id, observation_id }),
+        ),
+      ),
+    );
+    const groupProperties = [
+      ...specs
+        .map(({ group }) => group)
+        .sort()
+        .map((groupTag) => ({ groupTag })),
+      {},
+    ];
+    expect(groupPages.collected).toEqual(
+      groupProperties.map((properties) => ({
+        properties,
+        observation_count: 1,
+        node_count: 1,
+      })),
+    );
+    if (mode === "oversized-singleton") {
+      expect(factsPages.offsets).toEqual([bigIndex, bigIndex + 1, null]);
+      expect(groupPages.offsets).toEqual([1, 2, null]);
+      expect(factsPages.pageSizes[1]).toBe(1);
+      expect(factsPages.pageBytes[1]).toBeGreaterThan(1_048_576);
+      expect(factsPages.pageBytes[0]).toBeLessThanOrEqual(1_048_576);
+      expect(factsPages.pageBytes[2]).toBeLessThanOrEqual(1_048_576);
+      expect(groupPages.pageSizes[1]).toBe(1);
+      expect(groupPages.pageBytes[1]).toBeGreaterThan(1_048_576);
+      expect(groupPages.pageBytes[0]).toBeLessThanOrEqual(1_048_576);
+      expect(groupPages.pageBytes[2]).toBeLessThanOrEqual(1_048_576);
+    } else {
+      expect(factsPages.offsets.length).toBeGreaterThan(1);
+      expect(groupPages.offsets.length).toBeGreaterThan(1);
+    }
+  },
+);

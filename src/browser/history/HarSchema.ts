@@ -57,6 +57,12 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     unavailableFailedRequestTimings: true,
   },
   {
+    name: "Playwright",
+    version: "1.65.1",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
     name: "WebInspector",
     version: "537.36",
     label: "Chromium DevTools (WebInspector 537.36)",

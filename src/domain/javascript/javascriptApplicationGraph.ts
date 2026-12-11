@@ -7,8 +7,11 @@ import {
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import {
+  sortByStringKey,
+  uniqueSorted,
+  uniqueSortedBy,
+} from "../canonicalOrdering.js";
 import {
   freezeJsonSnapshot,
   freezeOwnedJsonSnapshotSteps,
@@ -131,29 +134,22 @@ const sourceMapObservationMatchesIdentity = (
   >,
   observation: ApplicationNode["observations"][number],
 ): boolean => {
-  const { evidence, source_map_reference: reference } = observation;
+  const { evidence, properties, source_map_reference: reference } = observation;
+  const sourceDigest = identity.source_sha256;
+  const hasKnownSourceDigest = sourceDigest !== null;
+  const contentAvailable = properties.content_available;
   const sourceDigests = [
-    observation.properties.content_sha256,
+    properties.content_sha256,
     // Older graph producers used `source_sha256` for the same source-map fact.
-    observation.properties.source_sha256,
+    properties.source_sha256,
   ];
-  const hasKnownSourceDigest = identity.source_sha256 !== null;
-  const sourceDigestMatches =
-    sourceDigests.every(
-      (digest) =>
-        digest === undefined ||
-        digest === null ||
-        digest === identity.source_sha256,
-    ) &&
-    (!hasKnownSourceDigest || sourceDigests.includes(identity.source_sha256));
-  const contentAvailabilityMatches =
-    (observation.properties.content_available !== true ||
-      hasKnownSourceDigest) &&
-    (observation.properties.content_available !== false ||
-      !hasKnownSourceDigest);
   return (
-    sourceDigestMatches &&
-    contentAvailabilityMatches &&
+    sourceDigests.every(
+      (digest) => (digest ?? sourceDigest) === sourceDigest,
+    ) &&
+    (!hasKnownSourceDigest || sourceDigests.includes(sourceDigest)) &&
+    (typeof contentAvailable !== "boolean" ||
+      contentAvailable === hasKnownSourceDigest) &&
     reference !== null &&
     evidence.state === "observed" &&
     evidence.artifact.available &&
@@ -449,23 +445,20 @@ export const createJavaScriptApplicationNode = (
     freezeJsonSnapshot(observation.properties);
   const identity = normalizeIdentity(parsed.identity);
   const identifier = nodeId({ kind: parsed.kind, identity });
-  const observations = parsed.observations
-    .map((observation) => {
-      const semantic = {
-        ...observation,
-        evidence: normalizeEvidence(
-          qualifyEvidence?.(observation.evidence) ?? observation.evidence,
-        ),
-        identifier_strategy: OBSERVATION_IDENTIFIER_STRATEGY,
-      };
-      return applicationNodeObservationSchema.parse({
-        ...semantic,
-        observation_id: observationId(identifier, semantic),
-      });
-    })
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.observation_id, right.observation_id),
-    );
+  const observations = parsed.observations.map((observation) => {
+    const semantic = {
+      ...observation,
+      evidence: normalizeEvidence(
+        qualifyEvidence?.(observation.evidence) ?? observation.evidence,
+      ),
+      identifier_strategy: OBSERVATION_IDENTIFIER_STRATEGY,
+    };
+    return applicationNodeObservationSchema.parse({
+      ...semantic,
+      observation_id: observationId(identifier, semantic),
+    });
+  });
+  sortByStringKey(observations, "observation_id");
   return applicationNodeSchema.parse({
     node_id: identifier,
     kind: parsed.kind,
@@ -552,12 +545,8 @@ const normalizeGraphInput = (
 ): JavaScriptApplicationGraphInput => ({
   ...parsed,
   root_node_ids: uniqueSorted(parsed.root_node_ids),
-  nodes: [...parsed.nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  ),
-  edges: [...parsed.edges].sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  ),
+  nodes: sortByStringKey([...parsed.nodes], "node_id"),
+  edges: sortByStringKey([...parsed.edges], "edge_id"),
   coverage: {
     ...parsed.coverage,
     limits: uniqueSortedBy(parsed.coverage.limits, limitKey),

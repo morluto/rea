@@ -14,6 +14,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
+  indexedValueRowSchema,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -85,12 +86,7 @@ export const procedureReferenceViewItems = {
   }),
   unresolved_calls: z.strictObject({
     collection: z.literal("unresolved_calls"),
-    rows: z.array(
-      z.strictObject({
-        source_index: z.int().nonnegative(),
-        value: unresolvedCallSchema,
-      }),
-    ),
+    rows: z.array(indexedValueRowSchema(unresolvedCallSchema)),
   }),
 } as const;
 export const procedureReferenceSummarySchema = z.strictObject({
@@ -229,12 +225,10 @@ export const projectNativeProcedureReferencesView = (
         Math.max(0, PAGE_BYTES - bytes - extra),
       );
       const size = measured + comma;
+      const exceedsBudget = bytes + extra + size > PAGE_BYTES;
       // `measured` is a UTF-8 lower bound. It can skip canonicalization only
       // when it already exceeds every stored identity's UTF-8 length.
-      if (
-        bytes + extra + size > PAGE_BYTES &&
-        measured > longestIdentityBytes
-      ) {
+      if (exceedsBudget && measured > longestIdentityBytes) {
         overflow = true;
         return undefined;
       }
@@ -249,7 +243,7 @@ export const projectNativeProcedureReferencesView = (
           kind: "shared" as const,
           index: endpoints.length + pendingIndex,
         };
-      if (bytes + extra + size > PAGE_BYTES) {
+      if (exceedsBudget) {
         overflow = true;
         return undefined;
       }

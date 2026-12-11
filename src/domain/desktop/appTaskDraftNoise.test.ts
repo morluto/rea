@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
   passing,
   pointerOf,
@@ -9,20 +10,28 @@ import {
   xml,
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
+import { zipView } from "./zipView.js";
 
 const FILE = "Documents/doc.xml";
 const CELLS =
   "/root/children/[name=Sheet]/children/[name=Cells]/children/[name=Cell]";
 const SELECTIONS = "/root/children/[name=Sheet]/children/[name=Selections]";
 
-const xmlEntry = (name: string, view: string) => ({
+const xmlEntry = (
+  name: string,
+  view: string,
+  { size = view.length, sha256 = view } = {},
+) => ({
   name,
-  size: view.length,
-  sha256: view,
+  size,
+  sha256,
   format: "xml",
   view: xml(view),
   view_error: null,
 });
+
+const completeXmlArchive = (entries: readonly ReturnType<typeof xmlEntry>[]) =>
+  zipView(entries, entries.length);
 
 /** A spreadsheet's save: where the cursor was, its cells, and what the app stamps on the file. */
 const workbook = (save: {
@@ -299,8 +308,8 @@ describe("draftTaskFiles noise in the app's own state", () => {
 });
 
 describe("draftTaskFiles upkeep in an archive", () => {
-  const archive = (content: string, text: string, heading = text) => ({
-    entries: [
+  const archive = (content: string, text: string, heading = text) =>
+    completeXmlArchive([
       xmlEntry(
         "content.xml",
         `<office><body><p name="Title">${content}</p></body></office>`,
@@ -309,17 +318,9 @@ describe("draftTaskFiles upkeep in an archive", () => {
         "styles.xml",
         `<styles xmlns:loext="urn:loext" xmlns:fo="urn:fo"><style name="Text">${text}</style><style name="Heading">${heading}</style></styles>`,
       ),
-    ],
-    entry_count: 2,
-    truncated: false,
-  });
-  const drafted = (before: JsonValue, after: JsonValue) => {
-    const [file] = draftOf({
-      "Documents/flyer.odt": statePath("document", "zip", before, after),
-    });
-    if (file === undefined) throw new Error("the file did not change");
-    return file;
-  };
+    ]);
+  const drafted = (before: JsonValue, after: JsonValue) =>
+    draftFile("Documents/flyer.odt", "zip", before, after);
   const filled =
     "/entries/[name=styles.xml]/view/root/children/[name=style][@name=Text]/children/[name=props]/attributes/loext:tab-stop-distance";
 
@@ -424,14 +425,11 @@ describe("draftTaskFiles for a presentation whose save after a reload rewrote it
       (_, index) =>
         `<style:master-page style:name="M${String(index)}"><draw:frame presentation:class="footer"><draw:text-box><text:p>${wrapped ? '<text:span text:style-name="MT1"><presentation:footer/></text:span>' : "<presentation:footer/>"}</text:p></draw:text-box></draw:frame></style:master-page>`,
     ).join("")}</office:master-styles></office:document-styles>`;
-  const deck = (title: string, wrapped: boolean) => ({
-    entries: [
+  const deck = (title: string, wrapped: boolean) =>
+    completeXmlArchive([
       xmlEntry("content.xml", slides(title)),
       xmlEntry("styles.xml", masters(wrapped, wrapped ? "0.9cm" : "0.6cm")),
-    ],
-    entry_count: 2,
-    truncated: false,
-  });
+    ]);
   const SCHEDULE =
     "/entries/[name=content.xml]/view/root/children/[name=office:body]/children/[name=office:presentation]/children/[name=draw:page][@draw:name=Schedule]/children/[name=draw:frame]";
 
@@ -771,32 +769,23 @@ describe("draftTaskFiles when a sibling lock changed", () => {
 });
 
 it("keeps an added ID-only member when another XML archive entry independently adds the same ID", () => {
-  const archive = (added: boolean) => ({
-    entries: [
-      {
-        name: "records.xml",
-        size: 1,
-        sha256: added ? "end" : "seed",
-        format: "xml",
-        view: xml(
-          added
-            ? '<doc><record id="6"><title>New record</title></record></doc>'
-            : "<doc/>",
-        ),
-        view_error: null,
-      },
-      {
-        name: "other.xml",
-        size: 1,
-        sha256: added ? "end" : "seed",
-        format: "xml",
-        view: xml(added ? '<doc><entry id="6"/></doc>' : "<doc/>"),
-        view_error: null,
-      },
-    ],
-    entry_count: 2,
-    truncated: false,
-  });
+  const archive = (added: boolean) => {
+    const identity = { size: 1, sha256: added ? "end" : "seed" };
+    return completeXmlArchive([
+      xmlEntry(
+        "records.xml",
+        added
+          ? '<doc><record id="6"><title>New record</title></record></doc>'
+          : "<doc/>",
+        identity,
+      ),
+      xmlEntry(
+        "other.xml",
+        added ? '<doc><entry id="6"/></doc>' : "<doc/>",
+        identity,
+      ),
+    ]);
+  };
   const file = "Documents/project.zip";
   const [drafted] = draftOf({
     [file]: statePath("document", "zip", archive(false), archive(true)),
@@ -813,32 +802,21 @@ it("keeps an added ID-only member when another XML archive entry independently a
 });
 
 it("keeps changed display text when its matching label belongs to another XML archive entry", () => {
-  const archive = (text: string) => ({
-    entries: [
-      {
-        name: "source.xml",
-        size: 1,
-        sha256: text,
-        format: "xml",
-        view: xml(
-          `<doc><record><field name="function">Independent function</field><field name="label">${text}</field></record></doc>`,
-        ),
-        view_error: null,
-      },
-      {
-        name: "display.xml",
-        size: 1,
-        sha256: text,
-        format: "xml",
-        view: xml(
-          `<doc><record><display><text>${text}</text><info_name>label</info_name></display></record></doc>`,
-        ),
-        view_error: null,
-      },
-    ],
-    entry_count: 2,
-    truncated: false,
-  });
+  const archive = (text: string) => {
+    const identity = { size: 1, sha256: text };
+    return completeXmlArchive([
+      xmlEntry(
+        "source.xml",
+        `<doc><record><field name="function">Independent function</field><field name="label">${text}</field></record></doc>`,
+        identity,
+      ),
+      xmlEntry(
+        "display.xml",
+        `<doc><record><display><text>${text}</text><info_name>label</info_name></display></record></doc>`,
+        identity,
+      ),
+    ]);
+  };
   const file = "Documents/project.zip";
   const [drafted] = draftOf({
     [file]: statePath("document", "zip", archive("Old"), archive("New")),

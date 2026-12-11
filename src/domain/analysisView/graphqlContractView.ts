@@ -12,7 +12,6 @@ import {
   type GraphqlContract,
 } from "../apiContract/graphqlContract.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
-import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -20,16 +19,9 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 
 export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
@@ -80,30 +72,6 @@ export const graphqlContractViewItemsSchema = z.union([
   ),
 ]);
 type View = z.output<typeof graphqlContractViewRequestSchema>;
-/** Scan retained facts once; allocate projections only for the selected page. */
-const createRowSelector =
-  (view: View, owner: ByteBoundedPageOwner) =>
-  <Row extends object, Key extends keyof Row & string>(
-    rows: readonly Row[],
-    filters: readonly [keyof Row, readonly string[] | undefined][],
-    defaults: readonly string[],
-    required: Readonly<Record<Key, true>>,
-  ) => {
-    const keys = new Set<string>(view.fields ?? defaults);
-    for (const key of Object.keys(required)) keys.add(key);
-    return selectByteBoundedViewRows(
-      rows,
-      view,
-      {
-        matches: matchingViewFields(filters),
-        project: (row) =>
-          pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
-            Pick<Row, Key>,
-      },
-      owner,
-    );
-  };
-
 const referenceDefaults = [
   "field_name",
   "response_key",
@@ -116,9 +84,30 @@ const referenceDefaults = [
 const selectRows = (
   report: GraphqlContract,
   view: View,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
 ) => {
-  const select = createRowSelector(view, owner);
+  // Scan retained facts once and allocate projections only for the selected page.
+  const select = <Row extends object, Key extends keyof Row & string>(
+    rows: readonly Row[],
+    filters: readonly [keyof Row, readonly string[] | undefined][],
+    defaults: readonly string[],
+    required: Readonly<Record<Key, true>>,
+  ) => {
+    const keys = new Set<string>(view.fields ?? defaults);
+    for (const key of Object.keys(required)) keys.add(key);
+    return selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      {
+        matches: matchingViewFields(filters),
+        project: (row) =>
+          pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
+            Pick<Row, Key>,
+      },
+      context,
+      `GraphQL ${view.collection}`,
+    );
+  };
   switch (view.collection) {
     case "types":
       return select(
@@ -228,18 +217,5 @@ export const projectGraphqlContractView = (
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   const envelope = { ...shared, ...context, view };
-  const selected = selectRows(report, view, {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...envelope,
-      items: [],
-      coverage: PLACEHOLDER_COVERAGE,
-    } as JsonValue,
-    facet: `GraphQL ${view.collection}`,
-  });
-  if (!selected.ok) return selected;
-  return ok({
-    ...envelope,
-    ...selectedViewPage(view.offset, selected.value),
-  });
+  return ok({ ...envelope, ...selectRows(report, view, envelope) });
 };
