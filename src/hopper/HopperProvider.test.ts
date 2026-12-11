@@ -29,6 +29,7 @@ import {
 import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
 import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -715,10 +716,11 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       { holdClose: heldClose.promise.then(() => undefined) },
     );
     let closed = false;
-    // A request that never joins must not leave the held close or the client.
+    const launched: Promise<unknown>[] = [];
     onTestFinished(async () => {
       heldClose.resolve(undefined);
       fault.release();
+      await Promise.allSettled(launched);
       vi.restoreAllMocks();
       if (!closed) await client.close();
     });
@@ -744,9 +746,19 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       {},
       { signal: controller.signal },
     );
-    await fault.closeStarted;
+    launched.push(first);
+    await awaitAcknowledgement(
+      fault.closeStarted,
+      first,
+      "held descriptor close of the stopped read",
+    );
     const second = client.execute("list_documents", {});
-    await joined.promise;
+    launched.push(second);
+    await awaitAcknowledgement(
+      joined.promise,
+      second,
+      "second request reaching the encryption observer",
+    );
     expect(fault.state.closeAttempts).toBe(1);
     heldClose.resolve(undefined);
     expect((await first).ok).toBe(false);
