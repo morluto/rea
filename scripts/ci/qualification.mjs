@@ -108,10 +108,11 @@ function admit() {
         throw new Error("Missing qualification artifact inventory");
       const candidates = artifacts.filter((artifact) => {
         const lineage = artifact?.workflow_run;
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
         return (
           artifact?.name === artifactName &&
           artifact?.expired === false &&
-          isRecent(artifact?.created_at, now, MAX_AGE_MS) &&
+          recent &&
           isGitHubId(lineage?.id) &&
           String(lineage.id) !== process.env.GITHUB_RUN_ID &&
           lineage?.repository_id === repositoryId &&
