@@ -1,0 +1,139 @@
+{
+  "schema": "rea-core/evidence/v1",
+  "operation": "analyze_javascript_application",
+  "subject": {
+    "path": "C:\\Users\\Alvintunchi\\Downloads\\rea-core\\rea-core\\samples\\electron",
+    "kind": "directory"
+  },
+  "provider": "rea-core/javascript-regex",
+  "authority": "derived",
+  "confidence": "medium",
+  "authorization": {
+    "basis": "education-sample",
+    "attested_by": "caller",
+    "note": "Caller-asserted; REA Core does not verify it."
+  },
+  "normalized_result": {
+    "package": {
+      "name": "rea-sample-electron",
+      "version": "1.0.0",
+      "main": "main.js",
+      "dependencies": [
+        "electron"
+      ]
+    },
+    "modules": [
+      {
+        "path": "main.js",
+        "size": 326,
+        "sha256": "dfc256e99d9f406bcc807e2f671c10d3a20cd53cd5c377c3022753673d3d024b",
+        "imports": [
+          {
+            "specifier": "electron",
+            "kind": "cjs",
+            "line": 1,
+            "resolved": null
+          }
+        ]
+      },
+      {
+        "path": "preload.js",
+        "size": 169,
+        "sha256": "e987a59ccda07a9ade52a0748d3a0b0d9f3d2c83afc97774ae45cf8b77e00fbc",
+        "imports": [
+          {
+            "specifier": "electron",
+            "kind": "cjs",
+            "line": 1,
+            "resolved": null
+          }
+        ]
+      },
+      {
+        "path": "renderer/index.js",
+        "size": 234,
+        "sha256": "7db46177600ac5a8cbe3fe0431369b331722d637539f08f3e3fb49ef7307e7c0",
+        "imports": []
+      }
+    ],
+    "electron_boundaries": [
+      {
+        "kind": "ipc",
+        "side": "main",
+        "method": "handle",
+        "channel": "notes:search",
+        "file": "main.js",
+        "line": 2
+      },
+      {
+        "kind": "web-preference",
+        "name": "contextIsolation",
+        "value": true,
+        "risky": false,
+        "file": "main.js",
+        "line": 3
+      },
+      {
+        "kind": "web-preference",
+        "name": "nodeIntegration",
+        "value": false,
+        "risky": false,
+        "file": "main.js",
+        "line": 3
+      },
+      {
+        "kind": "preload-declaration",
+        "file": "main.js",
+        "line": 3
+      },
+      {
+        "kind": "browser-window",
+        "file": "main.js",
+        "line": 3
+      },
+      {
+        "kind": "ipc",
+        "side": "renderer",
+        "method": "invoke",
+        "channel": "notes:search",
+        "file": "preload.js",
+        "line": 2
+      },
+      {
+        "kind": "context-bridge",
+        "name": "notes",
+        "file": "preload.js",
+        "line": 2
+      }
+    ],
+    "native_addons": [],
+    "source_maps": [],
+    "summary": {
+      "modules": 3,
+      "external_packages": [
+        "electron"
+      ],
+      "unresolved_relative_imports": 0,
+      "boundary_counts": {
+        "ipc": 2,
+        "web-preference": 2,
+        "preload-declaration": 1,
+        "browser-window": 1,
+        "context-bridge": 1
+      }
+    }
+  },
+  "limitations": [
+    "Regex scan, not an AST: obfuscated or minified code can defeat patterns (replace with @babel/parser in production).",
+    "Static only: no code executed; runtime-computed module names and channels are listed as unknowns."
+  ],
+  "unknowns": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 3,
+    "total": 3,
+    "skipped": []
+  },
+  "evidence_id": "ev_b4064378f191736a",
+  "digest": "b4064378f191736a9585a2a46fdf41b6b2e4fa9ff7cf6fd77803a7dbb908cbf7"
+}
