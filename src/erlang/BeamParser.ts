@@ -70,47 +70,28 @@ const atomLength = (
   if (at >= payload.length) failTruncated("BEAM atom table is truncated.");
   const first = payload[at]!;
   if (!compact) return [first, at + 1];
-  const decoded = compactUnsigned(payload, at);
-  if (decoded.value > BigInt(payload.length - decoded.next))
-    failTruncated("BEAM atom table is truncated.");
-  return [Number(decoded.value), decoded.next];
-};
-
-/** Decode OTP's compact unsigned `u` tag without allocating from its value. */
-const compactUnsigned = (
-  payload: Buffer,
-  at: number,
-): { value: bigint; next: number } => {
-  let cursor = at;
+  if ((first & 0x07) !== 0) fail("BEAM atom length is not a u tag.");
   let value: bigint;
-  for (;;) {
-    if (cursor >= payload.length)
-      failTruncated("BEAM atom table is truncated.");
-    const first = payload[cursor]!;
-    if ((first & 0x07) !== 0) fail("BEAM atom length is not a u tag.");
-    if ((first & 0x08) === 0) {
-      value = BigInt(first >> 4);
-      cursor += 1;
-      break;
-    }
-    if ((first & 0x10) === 0) {
-      if (cursor + 1 >= payload.length)
-        failTruncated("BEAM atom table is truncated.");
-      value = BigInt(((first >> 5) << 8) | payload[cursor + 1]!);
-      cursor += 2;
-      break;
-    }
+  let next = at + 1;
+  if ((first & 0x08) === 0) {
+    value = BigInt(first >> 4);
+  } else if ((first & 0x10) === 0) {
+    if (next >= payload.length) failTruncated("BEAM atom table is truncated.");
+    value = BigInt(((first >> 5) << 8) | payload[next]!);
+    next += 1;
+  } else {
     const byteCountCode = first >> 5;
-    cursor += 1;
     // OTP's size-of-size form always produces at least a 9-byte integer.
     // unpack_varint rejects any value wider than SWord, even with leading
     // zeroes, so no unsigned atom length can be represented by this form.
     if (byteCountCode === 7) fail("BEAM atom length encoding overflows.");
-    value = readCompactUnsignedBytes(payload, cursor, byteCountCode + 2);
-    cursor += byteCountCode + 2;
-    break;
+    const byteCount = byteCountCode + 2;
+    value = readCompactUnsignedBytes(payload, next, byteCount);
+    next += byteCount;
   }
-  return { value, next: cursor };
+  if (value > BigInt(payload.length - next))
+    failTruncated("BEAM atom table is truncated.");
+  return [Number(value), next];
 };
 
 const readCompactUnsignedBytes = (

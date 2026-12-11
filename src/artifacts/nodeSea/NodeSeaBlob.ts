@@ -14,7 +14,7 @@ import {
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import type { NodeSeaMainCodeFormat } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import { hostRangeErrorKind } from "../../domain/parseFailure.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 /** Node `SeaBlob::kMagic` from `src/node_sea.h` (v24). */
 const NODE_SEA_MAGIC = 0x143da20;
@@ -275,7 +275,7 @@ class BlobCursor {
     const raw = this.bytes.subarray(offset, offset + length);
     let text: string;
     try {
-      text = strictUtf8Decoder("preserve").decode(raw);
+      text = decodeStrictUtf8(raw, "preserve");
     } catch (cause: unknown) {
       if (hostRangeErrorKind(cause) === "host-capacity")
         throw new ArtifactReaderFailure(

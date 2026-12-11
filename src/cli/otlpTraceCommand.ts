@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import {
   ArtifactResourceScope,
-  projectArtifactCloseFailure,
+  closeArtifactResources,
 } from "../resources/index.js";
 import { OTLP_TRACE_TOOL_CONTRACTS } from "../contracts/otlpTraceToolContracts.js";
 import {
@@ -60,12 +60,10 @@ const createOtlpTraceService = (): EvidenceInspectionService => {
         : inspected;
     },
     close: () =>
-      resources.close().catch((cause: unknown) => {
-        throw projectArtifactCloseFailure(
-          cause,
-          OTLP_TRACE_PROVIDER.id,
-          operation,
-        );
-      }),
+      closeArtifactResources(
+        () => resources.close(),
+        OTLP_TRACE_PROVIDER,
+        operation,
+      ),
   };
 };

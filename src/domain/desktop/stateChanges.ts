@@ -3,9 +3,9 @@ import type { JsonValue } from "../jsonValue.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
-import { zipEntryAt, zipLeavesOut } from "./zipView.js";
+import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
-import { boundedList } from "../boundedList.js";
 
 const MAX_LISTED = 100;
 
@@ -38,6 +38,12 @@ interface PointerPath {
 }
 
 const found = (): Found => ({ listed: [], count: 0 });
+
+const countListed = (into: Found, value: string, count = 1): void => {
+  into.count += count;
+  for (let i = 0; i < count && into.listed.length < MAX_LISTED; i += 1)
+    into.listed.push(value);
+};
 
 const pointerOf = (path: PointerPath): string =>
   path.segments.map((segment) => `/${segment}`).join("");
@@ -185,32 +191,23 @@ const compareTrees = (
   const start = () => ({ segments: [], length: 0 });
   walk(after, before, start(), { ...options, missing: added, changed });
   walk(before, after, start(), { ...options, missing: removed, older: true });
-  return {
-    kind: "values",
-    added: added.listed,
-    removed: removed.listed,
-    changed: changed.listed,
-    added_count: added.count,
-    removed_count: removed.count,
-    changed_count: changed.count,
-    complete: true,
-  };
+  return listedDifference("values", added, removed, changed);
 };
 
 /** Each list bounded to `MAX_LISTED`, with how many it held in all. */
 const listedDifference = (
   kind: DesktopStateDifference["kind"],
-  added: readonly string[],
-  removed: readonly string[],
-  changed: readonly string[],
+  added: Found,
+  removed: Found,
+  changed: Found,
 ): DesktopStateDifference => ({
   kind,
-  added: boundedList(added, MAX_LISTED).items,
-  removed: boundedList(removed, MAX_LISTED).items,
-  changed: boundedList(changed, MAX_LISTED).items,
-  added_count: added.length,
-  removed_count: removed.length,
-  changed_count: changed.length,
+  added: added.listed,
+  removed: removed.listed,
+  changed: changed.listed,
+  added_count: added.count,
+  removed_count: removed.count,
+  changed_count: changed.count,
   complete: true,
 });
 
@@ -219,15 +216,14 @@ const compareMaps = (
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
 ): DesktopStateDifference => {
-  const added: string[] = [];
-  const removed: string[] = [];
-  const changed: string[] = [];
+  const [added, removed, changed] = [found(), found(), found()];
   for (const [key, value] of after) {
     const previous = before.get(key);
-    if (previous === undefined) added.push(key);
-    else if (previous !== value) changed.push(key);
+    if (previous === undefined) countListed(added, key);
+    else if (previous !== value) countListed(changed, key);
   }
-  for (const key of before.keys()) if (!after.has(key)) removed.push(key);
+  for (const key of before.keys())
+    if (!after.has(key)) countListed(removed, key);
   return listedDifference(kind, added, removed, changed);
 };
 
@@ -236,22 +232,15 @@ const lineDifference = (
   before: JsonValue,
   after: JsonValue,
 ): DesktopStateDifference => {
-  const lines = (view: JsonValue) =>
-    isRecord(view) && Array.isArray(view.lines)
-      ? view.lines.filter((line): line is string => typeof line === "string")
-      : [];
   const counts = new Map<string, number>();
-  for (const line of lines(before))
+  for (const line of textViewLines(before))
     counts.set(line, (counts.get(line) ?? 0) - 1);
-  for (const line of lines(after))
+  for (const line of textViewLines(after))
     counts.set(line, (counts.get(line) ?? 0) + 1);
-  const added: string[] = [];
-  const removed: string[] = [];
-  for (const [line, count] of counts) {
-    for (let index = 0; index < count; index += 1) added.push(line);
-    for (let index = 0; index > count; index -= 1) removed.push(line);
-  }
-  return listedDifference("lines", added, removed, []);
+  const [added, removed] = [found(), found()];
+  for (const [line, count] of counts)
+    countListed(count < 0 ? removed : added, line, Math.abs(count));
+  return listedDifference("lines", added, removed, found());
 };
 
 /**
@@ -288,22 +277,17 @@ const unreadTables = (view: JsonValue): string[] =>
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
-/** A nullable SQLite primary key cannot identify a row on its own. */
-export const sqliteRowIdentity = (
+/** Resolve primary-key columns once. A nullable key cannot identify a row. */
+export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
-  row: readonly JsonValue[],
-): { value: string; keyed: boolean } => {
+) => {
   const indexes = key.map((column) => columns.indexOf(column));
-  const keyed =
-    indexes.length > 0 &&
-    indexes.every(
-      (index) => index >= 0 && row[index] !== null && row[index] !== undefined,
-    );
-  return {
-    value: JSON.stringify(keyed ? indexes.map((index) => row[index]) : row),
-    keyed,
-  };
+  if (indexes.length === 0 || indexes.includes(-1)) return () => undefined;
+  return (row: readonly JsonValue[]): string | undefined =>
+    indexes.every((index) => row[index] !== null && row[index] !== undefined)
+      ? JSON.stringify(indexes.map((index) => row[index]))
+      : undefined;
 };
 
 /**
@@ -322,16 +306,18 @@ const rowEntries = (
     const keyColumns = Array.isArray(table.primary_key)
       ? table.primary_key
       : [];
+    const keyOf = sqliteRowKey(columns, keyColumns);
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
-      const identity = sqliteRowIdentity(columns, keyColumns, row).value;
+      const value = JSON.stringify(row);
       // Rows without a key are compared as a multiset of whole rows.
+      const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
       entries.set(
         `${name}:${identity}${occurrence === 0 ? "" : `#${String(occurrence)}`}`,
-        JSON.stringify(row),
+        value,
       );
     }
   }
@@ -342,11 +328,10 @@ const rowEntries = (
 const truncatedView = (view: JsonValue): boolean => {
   if (!isRecord(view)) return false;
   if (view.truncated === true || view.tables_truncated === true) return true;
-  return (
-    unreadTables(view).length > 0 ||
-    Object.values(tablesOf(view)).some(
-      (table) => isRecord(table) && table.truncated === true,
-    )
+  return Object.values(tablesOf(view)).some(
+    (table) =>
+      isRecord(table) &&
+      (typeof table.error === "string" || table.truncated === true),
   );
 };
 
@@ -439,11 +424,5 @@ export const diffNamedMembers = (
 
 const archiveFormat =
   (after: JsonValue, before: JsonValue) =>
-  (pointer: string, older: boolean): string | undefined => {
-    const entry = zipEntryAt(older ? before : after, pointer);
-    return typeof entry === "object" &&
-      entry !== null &&
-      typeof entry.format === "string"
-      ? entry.format
-      : undefined;
-  };
+  (pointer: string, older: boolean): string | undefined =>
+    zipEntryFormatAt(older ? before : after, pointer);

@@ -713,24 +713,25 @@ it("reads a namespace-free POM that declares another modelVersion with the 4.0.0
   ).toBe(false);
 });
 
+const pomDependencyBlock = (
+  indent: string,
+  artifactId: string,
+  version: string,
+) =>
+  `${indent}<dependencies>
+${indent}  <dependency>
+${indent}    <groupId>com.example</groupId>
+${indent}    <artifactId>${artifactId}</artifactId>
+${indent}    <version>${version}</version>
+${indent}  </dependency>
+${indent}</dependencies>`;
+
 it("refuses a POM with two top-level dependencies blocks", () => {
   expectFailure(
     `<project>
   <artifactId>demo</artifactId>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>first</artifactId>
-      <version>1.0.0</version>
-    </dependency>
-  </dependencies>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>second</artifactId>
-      <version>2.0.0</version>
-    </dependency>
-  </dependencies>
+${pomDependencyBlock("  ", "first", "1.0.0")}
+${pomDependencyBlock("  ", "second", "2.0.0")}
 </project>`,
     "malformed",
   );
@@ -741,20 +742,8 @@ it("refuses a POM with two dependencies blocks inside dependencyManagement", () 
     `<project>
   <artifactId>demo</artifactId>
   <dependencyManagement>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>first</artifactId>
-        <version>1.0.0</version>
-      </dependency>
-    </dependencies>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>second</artifactId>
-        <version>2.0.0</version>
-      </dependency>
-    </dependencies>
+${pomDependencyBlock("    ", "first", "1.0.0")}
+${pomDependencyBlock("    ", "second", "2.0.0")}
   </dependencyManagement>
 </project>`,
     "malformed",

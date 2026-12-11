@@ -118,6 +118,10 @@ import {
   mqlProgramEntryMetadataSchema,
   mqlProgramMetadataSchema,
 } from "./formatMetadata/mqlProgramMetadata.js";
+import {
+  luaBytecodeEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+} from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -207,6 +211,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mediaAssetRegionMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+  luaBytecodeEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
   gameBoyRomMetadataSchema,
@@ -451,6 +457,22 @@ const declarationsByKind: {
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
+  "lua-bytecode":
+    "Its header facts come from the chunk's own bytes, which content comparison covers.",
+  /** What the prototype declares beyond its instruction bytes. The code range is layout. */
+  "lua-bytecode-entry": declaredFields(
+    "source",
+    "linedefined",
+    "lastlinedefined",
+    "parameters",
+    "is_vararg",
+    "max_stack",
+    "instructions",
+    "constants",
+    "upvalues",
+    "children",
+    "line_info",
+  ),
   "n64-rom":
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":
@@ -532,17 +554,17 @@ const declarationsByKind: {
    * placement: the image's name, index and data position are layout.
    */
   "fit-image": {
-    declaration: (metadata) => ({
-      type: metadata.type,
-      arch: metadata.arch,
-      os: metadata.os,
-      compression: metadata.compression,
-      load: metadata.load,
-      entry: metadata.entry,
-      image_data: metadata.image_data,
-      cipher_present: metadata.cipher_present,
-      cipher_algo: metadata.cipher_algo,
-    }),
+    ...declaredFields(
+      "type",
+      "arch",
+      "os",
+      "compression",
+      "load",
+      "entry",
+      "image_data",
+      "cipher_present",
+      "cipher_algo",
+    ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
 };

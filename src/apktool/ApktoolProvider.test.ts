@@ -768,7 +768,10 @@ it("reports a missing launcher as a capability gap with recovery", async () => {
   expect(projected).toMatchObject({ code: "capability_unavailable" });
   expect(projected.details).toMatchObject({
     provider_id: "apktool",
-    reason: expect.stringContaining("REA_APKTOOL_COMMAND") as unknown,
+    reason: "The selected apktool launcher was not found: /nonexistent/apktool",
+  });
+  expect(projected.remediation).toMatchObject({
+    action: expect.stringContaining("REA_APKTOOL_COMMAND") as unknown,
   });
 });
 

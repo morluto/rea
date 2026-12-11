@@ -15,6 +15,14 @@ export const analysisProviderSelectorSchema = z.union([
   analysisProviderIdSchema,
 ]);
 
+/** Providers that analyze native machine code, such as a Windows .exe. */
+export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "hopper",
+  "ghidra",
+  "ida",
+  "kuna",
+]);
+
 /** Stable reasons a deep provider cannot participate in target selection. */
 export const PROVIDER_REJECTION_CODES = [
   "not_configured",

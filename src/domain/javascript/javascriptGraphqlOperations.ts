@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { addToMapSet } from "../addToMapSet.js";
 import {
   unwrapJavaScriptExpression,
   semanticStaticPropertyKey,
@@ -244,22 +245,17 @@ const graphqlSourceObjectValue = (
 
 const graphqlDocumentSource = (
   node: t.ObjectExpression,
+  location: t.Node,
   index: JavaScriptBindingIndex,
 ): Omit<GraphqlSourceCopy, "operations"> | undefined => {
   const dependencies: GraphqlSourceDependency[] = [];
-  const loc = graphqlSourceObjectValue(
-    semanticFinalObjectProperty(node, "loc"),
+  const loc = graphqlSourceObjectValue(location, index, dependencies);
+  if (loc === undefined) return undefined;
+  const source = graphqlSourceObjectValue(
+    semanticFinalObjectProperty(loc, "source"),
     index,
     dependencies,
   );
-  const source =
-    loc === undefined
-      ? undefined
-      : graphqlSourceObjectValue(
-          semanticFinalObjectProperty(loc, "source"),
-          index,
-          dependencies,
-        );
   return source !== undefined &&
     graphqlContainerOwnership(node, index, dependencies)
     ? { source, dependencies }
@@ -339,16 +335,10 @@ function* graphqlSourceReferenceIndexSteps(
       const sites = allowed.get(bindingId) ?? new Set<string>();
       if (location !== undefined) sites.add(JSON.stringify(location));
       allowed.set(bindingId, sites);
-      const names = byName.get(name) ?? new Set<string>();
-      names.add(bindingId);
-      byName.set(name, names);
+      addToMapSet(byName, name, bindingId);
       if (first === undefined || first === bindingId) continue;
-      const left = neighbors.get(first) ?? new Set<string>();
-      const right = neighbors.get(bindingId) ?? new Set<string>();
-      left.add(bindingId);
-      right.add(first);
-      neighbors.set(first, left);
-      neighbors.set(bindingId, right);
+      addToMapSet(neighbors, first, bindingId);
+      addToMapSet(neighbors, bindingId, first);
     }
   }
   return { allowed, neighbors, byName };
@@ -455,12 +445,13 @@ export const createJavaScriptGraphqlScan = (
       if (t.isTemplateLiteral(node)) return graphqlOperationFromTemplate(node);
       if (!t.isObjectExpression(node)) return undefined;
       const operation = graphqlOperationFromDocumentNode(node);
-      if (semanticFinalObjectProperty(node, "loc") !== undefined) {
+      const location = semanticFinalObjectProperty(node, "loc");
+      if (location !== undefined) {
         const operations = graphqlDocumentOperations(node, operation);
         const source =
           operations.length === 0
             ? undefined
-            : graphqlDocumentSource(node, index);
+            : graphqlDocumentSource(node, location, index);
         if (source !== undefined) {
           copies.push({ ...source, operations });
         }

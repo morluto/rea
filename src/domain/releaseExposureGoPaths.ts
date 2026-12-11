@@ -116,6 +116,9 @@ const flagPaths = (flags: string[]): string[] =>
     ),
   );
 
+const attachedOperand = (flag: string, attached: string): string | undefined =>
+  attached.length > 0 || flag.endsWith("=") ? attached : undefined;
+
 /** Consume each normalized linker option and its operand exactly once. */
 const linkerPaths = (
   flags: string[],
@@ -133,12 +136,8 @@ const linkerPaths = (
       remaining.push(flag);
       continue;
     }
-    const next = flags[index + 1];
-    const fromNext =
-      attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-    const argument = fromNext ? next : attached;
-    if (fromNext) index += 1;
-    if (argument.length === 0) continue;
+    const argument = attachedOperand(flag, attached) ?? flags[++index];
+    if (!argument) continue;
     if (LINKER_SEARCH_LIST_FLAG.test(flag)) {
       searchPaths.push(...searchListEntries(argument, format));
       continue;
@@ -208,12 +207,8 @@ const splitForwardedLinkerFlags = (
     if (flag === undefined) continue;
     const attached = GO_COMPILER_PATH_FLAG.exec(flag)?.[1];
     if (attached !== undefined) {
-      const next = flags[index + 1];
-      const fromNext =
-        attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-      const argument = fromNext ? next : attached;
-      if (argument.length > 0) paths.push(argument);
-      if (fromNext) index += 1;
+      const argument = attachedOperand(flag, attached) ?? flags[++index];
+      if (argument) paths.push(argument);
     } else if (flag === "-Xlinker" && flags[index + 1] !== undefined) {
       const forwarded = flags[index + 1];
       if (forwarded !== undefined) linker.push(forwarded);
@@ -287,10 +282,9 @@ const goToolOperandPaths = (
   format: NativeImageFormat,
 ): string[] => {
   if (
-    argument.length === 0 ||
-    (pathFlag === GO_LINKER_PATH_FLAG &&
-      /^-{1,2}libgcc(?:=|$)/u.test(flag) &&
-      argument === "none")
+    pathFlag === GO_LINKER_PATH_FLAG &&
+    /^-{1,2}libgcc(?:=|$)/u.test(flag) &&
+    argument === "none"
   )
     return [];
   if (GO_TRIMPATH_FLAG.test(flag)) return trimpathPaths(argument);
@@ -322,12 +316,9 @@ const goSettingPaths = (
     const flag = index === 0 ? field.replace(GO_PACKAGE_SELECTOR, "") : field;
     const attached = pathFlag?.exec(flag)?.[1];
     if (attached !== undefined) {
-      const next = fields[index + 1];
-      const fromNext =
-        attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-      const argument = fromNext ? next : attached;
-      if (fromNext) index += 1;
-      paths.push(...goToolOperandPaths(flag, argument, pathFlag, format));
+      const argument = attachedOperand(flag, attached) ?? fields[++index];
+      if (argument)
+        paths.push(...goToolOperandPaths(flag, argument, pathFlag, format));
       continue;
     }
     const externalFlags = GO_EXTERNAL_LINKER_FLAGS.exec(flag);

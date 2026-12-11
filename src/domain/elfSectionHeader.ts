@@ -1,4 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { err, ok } from "./result.js";
 
 export type ElfSectionHeader = Extract<
@@ -20,13 +20,7 @@ export const readElfSectionHeader = (
       kind: "malformed" as const,
       message: "ELF section header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "elf",
-  );
+  const reader = new BinaryReader(bufferView(bytes), littleEndian, "elf");
   const flags = reader.word(8, bits);
   return ok({
     nameOffset: reader.u32(0),

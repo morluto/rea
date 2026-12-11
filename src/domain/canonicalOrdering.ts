@@ -1,9 +1,30 @@
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
+/** Compare exact string values in their supplied order. */
+export const sameOrderedStrings = (
+  left: readonly string[],
+  right: readonly string[],
+): boolean => {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1)
+    if (left[index] !== right[index]) return false;
+  return true;
+};
+
 /** Deduplicate and sort strings with canonical code-point ordering. */
 export const uniqueSorted = <Value extends string>(
   values: readonly Value[],
 ): Value[] => [...new Set(values)].sort(compareUnicodeCodePoints);
+
+/** Sort rows in place by a string field in canonical code-point order. */
+export const sortByStringKey = <
+  Key extends string,
+  Row extends Record<Key, string>,
+>(
+  rows: Row[],
+  key: Key,
+): Row[] =>
+  rows.sort((left, right) => compareUnicodeCodePoints(left[key], right[key]));
 
 /** Index of the first string that does not follow its predecessor in code-point order. */
 export const firstNonIncreasingIndex = (

@@ -28,6 +28,7 @@ import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeU
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
+import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
 import type { WindowsShortcutService } from "../application/binaryDiagnostics/WindowsShortcutService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
@@ -41,6 +42,9 @@ import type { ModelArtifactService } from "../application/model/ModelArtifactSer
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
+import type { BamlService } from "../application/managed/BamlService.js";
+import type { ProtobufDescriptorsService } from "../application/managed/ProtobufDescriptorsService.js";
+import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { ReleaseExposureService } from "../application/releaseExposure/ReleaseExposureService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
@@ -84,6 +88,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
+  uniffiLibrary: ((service) => ({
+    inspect_uniffi_library: applicationSummary(service),
+  })) satisfies Bind<UniffiLibraryService>,
   labviewArtifact: ((service) => ({
     inspect_labview_artifact: applicationSummary(service),
   })) satisfies Bind<LabviewArtifactService>,
@@ -258,6 +265,15 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   pythonPyc: ((service) => ({
     inspect_python_pyc: applicationSummary(service),
   })) satisfies Bind<PythonPycService>,
+  baml: ((service) => ({
+    inspect_baml: applicationSummary(service),
+  })) satisfies Bind<BamlService>,
+  protobufDescriptors: ((service) => ({
+    recover_protobuf_descriptors: applicationSummary(service),
+  })) satisfies Bind<ProtobufDescriptorsService>,
+  managedFeatureInventory: ((service) => ({
+    inventory_managed_features: applicationSummary(service),
+  })) satisfies Bind<ManagedFeatureInventoryService>,
   erlangBeam: ((service) => ({
     inspect_erlang_beam: applicationSummary(service),
   })) satisfies Bind<BeamService>,

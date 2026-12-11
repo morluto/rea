@@ -39,12 +39,14 @@ describe("Trae configuration paths", () => {
       traePath("C:\\Users\\a", "win32", {
         APPDATA: "C:\\Users\\a\\AppData\\Roaming",
       })?.configPath,
-    ).toBe(join("C:\\Users\\a\\AppData\\Roaming", "Trae", "User", "mcp.json"));
+    ).toBe(
+      win32.join("C:\\Users\\a\\AppData\\Roaming", "Trae", "User", "mcp.json"),
+    );
     expect(
       traePath("C:\\Users\\a", "win32", {
         APPDATA: "C:\\Users\\a\\AppData\\Roaming",
       })?.markerPath,
-    ).toBe(join("C:\\Users\\a\\AppData\\Roaming", "Trae", "User"));
+    ).toBe(win32.join("C:\\Users\\a\\AppData\\Roaming", "Trae", "User"));
   });
 
   it("resolves the registration format as the plain mcpServers JSON dialect", () => {

@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 import type { MachoReadFailure } from "./machoContainer.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
@@ -7,7 +8,6 @@ import { cancelledBy } from "../analysisErrorCore.js";
 
 import {
   compatibleSlice,
-  directoryOf,
   expandPrefix,
   resolveTreePath,
   type Expansion,
@@ -328,7 +328,7 @@ const candidateTemplates = (
 ): CandidateTemplate[] => {
   const name = dependency.install_name;
   if (!name.startsWith("@rpath/")) {
-    const expansion = expandCandidatePath(name, directoryOf(loader), context);
+    const expansion = expandCandidatePath(name, parentPath(loader), context);
     return [
       {
         expansion,
@@ -342,7 +342,7 @@ const candidateTemplates = (
   const owners = [...chain].reverse();
   return owners.flatMap((owner) =>
     (context.loaded.get(owner)?.slice.rpaths ?? []).map((rpath) => {
-      const base = expandCandidatePath(rpath, directoryOf(owner), context);
+      const base = expandCandidatePath(rpath, parentPath(owner), context);
       const lookupPath = base.scope === "target" ? base.lookupPath : undefined;
       const expansion: Expansion = {
         scope: base.scope,
@@ -441,8 +441,6 @@ const platformLoadability = (
 ): PlatformLoadabilityResult => {
   const { platforms: processPlatforms } = context;
   const { file_type_code: fileType, platforms: imagePlatforms } = image;
-  let effectiveImagePlatforms = imagePlatforms;
-  let basis: Candidate["platform_basis"];
   if (imagePlatforms.length === 0) {
     // macOS dyld supplies an implicit macOS platform to old dylibs on these
     // CPU types. Keep the parsed platform facts untouched; this is only the
@@ -452,28 +450,24 @@ const platformLoadability = (
       processPlatforms.length === 1 &&
       processPlatforms[0] === IMPLICIT_MACOS_PLATFORM &&
       MACOS_DYLD_IMPLICIT_PLATFORM_CPU_TYPES.has(image.cpu_type)
-    ) {
-      effectiveImagePlatforms = [IMPLICIT_MACOS_PLATFORM];
-      basis = "macos-dyld-implicit";
-    } else return { outcome: "unknown" };
+    )
+      return { outcome: "compatible", basis: "macos-dyld-implicit" };
+    return { outcome: "unknown" };
   }
   if (processPlatforms.length === 0) return { outcome: "unknown" };
   const outcomes = processPlatforms.map((processPlatform) =>
     imageLoadabilityForPlatform(
       processPlatform,
-      effectiveImagePlatforms,
+      imagePlatforms,
       fileType,
       image.architecture,
     ),
   );
   if (outcomes.every((outcome) => outcome === "compatible"))
-    return { outcome: "compatible", ...(basis === undefined ? {} : { basis }) };
+    return { outcome: "compatible" };
   if (outcomes.every((outcome) => outcome === "incompatible"))
-    return {
-      outcome: "incompatible",
-      ...(basis === undefined ? {} : { basis }),
-    };
-  return { outcome: "unknown", ...(basis === undefined ? {} : { basis }) };
+    return { outcome: "incompatible" };
+  return { outcome: "unknown" };
 };
 
 const imageLoadabilityForPlatform = (

@@ -2,6 +2,7 @@ import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "../artifactReaderLimits.js";
 import { isHostLimitFailure } from "../parseFailure.js";
+import { detachText } from "../../kernel/detachText.js";
 
 /**
  * Containers kept for the summary are at most three deep (the record, `user`,
@@ -65,9 +66,6 @@ export type KubernetesAuditLineParse =
     }
   | { readonly kind: "syntax" }
   | { readonly kind: "nesting" };
-
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 export const isTokenizerDepth = (cause: unknown): boolean =>
   cause instanceof Error &&
@@ -185,10 +183,10 @@ export const parseKubernetesAuditLine = (
         return;
       }
       frame.bytes += cost;
-      frame.values.push(detachedText(entry));
+      frame.values.push(detachText(entry));
       return;
     }
-    const kept = detachedText(entry);
+    const kept = detachText(entry);
     if (frame?.kind === "root" && pendingKey !== undefined)
       value[pendingKey] = kept;
     else if (frame?.kind === "user" && pendingKey === "username") {
