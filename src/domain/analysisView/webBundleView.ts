@@ -133,11 +133,10 @@ const viewSourceUnknowns = (
   unknowns: WebBundleAnalysis["unknowns"],
 ): z.output<typeof webBundleViewSourceUnknownsSchema> =>
   unknowns.map((unknown) => {
-    if (unknown.call_sites === undefined) return unknown;
-    const { items, omitted } = boundedList(unknown.call_sites, VIEW_CALL_SITES);
-    return omitted === 0
-      ? unknown
-      : { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
+    const sites = unknown.call_sites;
+    if (sites === undefined || sites.length <= VIEW_CALL_SITES) return unknown;
+    const { items, omitted } = boundedList(sites, VIEW_CALL_SITES);
+    return { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
   });
 
 /** Historical projection of completed analyze_web_bundle Evidence. */
@@ -184,12 +183,11 @@ export const projectWebBundleView = (
       { collection },
     );
 
-  const finishPage = <Page>(collection: string, result: Page) =>
-    viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge(collection)
-      : ok(result);
-
   if (selected.kind === "summary" || selected.collection === "summary") {
+    const finishSummary = <Page>(result: Page) =>
+      viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+        ? tooLarge("summary")
+        : ok(result);
     const summary: z.output<typeof webBundleSummarySchema> = {
       target_url: report.capture.target_url,
       target_origin: report.capture.target_origin,
@@ -213,14 +211,14 @@ export const projectWebBundleView = (
 
     const coverage = completeWithinViewCoverage(1);
     if (selected.kind === "summary")
-      return finishPage("summary", {
+      return finishSummary({
         kind: "summary" as const,
         view: selected,
         ...shared,
         summary,
         coverage,
       });
-    return finishPage("summary", {
+    return finishSummary({
       kind: "web-bundle" as const,
       view: selected,
       ...shared,
@@ -278,8 +276,7 @@ export const projectWebBundleView = (
     );
     if (!selectedRows.ok) return tooLarge(view.collection);
 
-    return finishPage(
-      view.collection,
+    return ok(
       byteBoundedItemsPage(baseEnvelope, {
         ...selectedRows.value,
         rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),

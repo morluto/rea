@@ -495,18 +495,6 @@ export const verifyPinvoke = ({
   return { ...context, ...selection };
 };
 
-const countStatuses = (
-  items: readonly PinvokeVerification[],
-): Pick<
-  ManagedNativeVerificationResult["summary"],
-  "verified" | "inferred" | "unresolved" | "contradicted"
-> => ({
-  verified: items.filter(({ status }) => status === "verified").length,
-  inferred: items.filter(({ status }) => status === "inferred").length,
-  unresolved: items.filter(({ status }) => status === "unresolved").length,
-  contradicted: items.filter(({ status }) => status === "contradicted").length,
-});
-
 interface VerificationResultInput {
   readonly managedEvidence: Evidence;
   readonly managed: ManagedNativeBoundaryInspection;
@@ -533,7 +521,11 @@ export const buildVerificationResult = ({
   ManagedNativeVerificationResult,
   "verification_id"
 > => {
-  const counts = countStatuses(pinvokeImports);
+  const counts = { verified: 0, inferred: 0, unresolved: 0, contradicted: 0 };
+  pinvokeImports.forEach(({ status }) => {
+    if (typeof status === "string" && Object.hasOwn(counts, status))
+      counts[status] += 1;
+  });
   const nativeBodyUnresolved = managed.native_implementations.filter(
     ({ boundary_kind: kind }) =>
       kind !== "pinvoke" && kind !== "runtime-provided",

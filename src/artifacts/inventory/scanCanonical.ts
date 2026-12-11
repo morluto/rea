@@ -5,7 +5,7 @@ import {
 } from "../../domain/artifactInventoryEvidence.js";
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
-import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
@@ -502,12 +502,17 @@ const buildInventorySnapshot = async (
     reader?.provenance()[0],
   );
   const { edges } = edgeResult;
-  const orderedNodes = sortNodes([...input.nodes.values()]);
-  const orderedOccurrences = sortOccurrences(input.occurrences);
-  const orderedEdges = sortEdges(edges).map((edge, ordinal) => ({
-    ...edge,
-    ordinal,
-  }));
+  const orderedNodes = sortByStringKey(
+    [...input.nodes.values()],
+    "artifact_id",
+  );
+  const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
+  const orderedEdges = sortByStringKey(edges, "edge_id").map(
+    (edge, ordinal) => ({
+      ...edge,
+      ordinal,
+    }),
+  );
 
   try {
     await verifyRootDigest(
@@ -653,23 +658,6 @@ const verifyRootDigest = async (
       { integrityCheck: "container-identity" },
     );
 };
-
-const sortNodes = (nodes: ArtifactNode[]): ArtifactNode[] =>
-  nodes.sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
-
-const sortOccurrences = (
-  occurrences: ArtifactOccurrence[],
-): ArtifactOccurrence[] =>
-  occurrences.sort((left, right) =>
-    compareUnicodeCodePoints(left.logical_path, right.logical_path),
-  );
-
-const sortEdges = <T extends { edge_id: string }>(edges: T[]): T[] =>
-  edges.sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
 
 const buildManifest = ({
   rootNode,

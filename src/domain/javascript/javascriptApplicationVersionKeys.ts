@@ -1,3 +1,4 @@
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
 import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
 import { canonicalJson } from "../comparisonSemantics.js";
@@ -8,6 +9,7 @@ import {
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
+import { isRecord } from "../../kernel/isRecord.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 
 /** One deterministic one-to-one match between two graph versions. */
@@ -254,6 +256,7 @@ const semanticValue = (
     )
       ? null
       : (exactString(properties[literalKey]) ?? firstLabel(node));
+  if (node.kind === "ipc-handler") return ipcHandlerKey(node);
   if (node.kind === "context-bridge-api")
     return (
       firstLabel(node) ??
@@ -273,6 +276,36 @@ const semanticValue = (
   if (node.kind === "package") return nonEmptyString(properties.name);
   return canonicalPath(node) ?? nonEmptyString(properties.path);
 };
+
+/**
+ * A handler's id includes its file digest and source range, so any edit to the
+ * file changes it. Its literal registration identifies it across versions.
+ */
+const ipcHandlerKey = (node: ApplicationNode): string | null => {
+  // Sender validations add observations without a channel to the same node.
+  const registrations = node.observations
+    .map(({ properties }) => properties)
+    .filter((properties) => "channel" in properties);
+  const [registration] = registrations;
+  // A wrapper's dynamic and literal registrations can share one node.
+  if (
+    registration === undefined ||
+    registrations.some(({ channel }) => typeof channel !== "string")
+  )
+    return null;
+  return compositeKey([
+    registration.side,
+    registration.operation,
+    ipcReceiver(registration)?.kind ?? null,
+    registration.channel,
+  ]);
+};
+
+/** The window-scoped receiver of an IPC observation; null for global IPC. */
+export const ipcReceiver = ({
+  receiver,
+}: Readonly<Record<string, JsonValue>>) =>
+  isRecord(receiver) ? receiver : null;
 
 const canonicalPath = (node: ApplicationNode): string | null =>
   node.identity.strategy === "canonical-path" ? node.identity.path : null;
@@ -310,6 +343,4 @@ const exactString = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
 
 const sortedNodes = (nodes: Iterable<ApplicationNode>): ApplicationNode[] =>
-  [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
+  sortByStringKey([...nodes], "node_id");

@@ -7,7 +7,10 @@ import {
 } from "../artifactIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonExample.js";
-import { artifactInventoryResultSchema } from "../artifactGraph.js";
+import {
+  artifactInventoryResultSchema,
+  type ArtifactInventoryResult,
+} from "../artifactGraph.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import {
   artifactInventoryViewRequestSchema,
@@ -19,6 +22,23 @@ import { sealAnalysisView } from "./analysisView.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 
 const carrier = ARTIFACT_COMPARISON_EXAMPLE.left;
+const fixtureManifest = (inventory: ArtifactInventoryResult) => {
+  const graph = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences: inventory.occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  return {
+    ...inventory.manifest,
+    node_count: inventory.nodes.length,
+    occurrence_count: inventory.occurrences.length,
+    edge_count: inventory.edges.length,
+    graph_sha256: graph,
+    manifest_id: artifactManifestId(inventory.manifest.root_artifact_id, graph),
+  };
+};
+
 const freshInventory = (version: "current" | "historical" = "current") => {
   const inventory = artifactInventoryResultSchema.parse(
     carrier.normalized_result,
@@ -70,21 +90,7 @@ const freshInventory = (version: "current" | "historical" = "current") => {
     producer: null,
   };
   inventory.edges.push({ ...edge, edge_id: artifactEdgeId(edge, child) });
-  const graph = artifactGraphDigest({
-    nodes: inventory.nodes,
-    occurrences: inventory.occurrences,
-    edges: inventory.edges,
-    contradictions: inventory.integrity_contradictions,
-  });
-  inventory.manifest = {
-    ...inventory.manifest,
-    root_format: "zip",
-    node_count: 2,
-    occurrence_count: 2,
-    edge_count: 1,
-    graph_sha256: graph,
-    manifest_id: artifactManifestId(rootNode.artifact_id, graph),
-  };
+  inventory.manifest = { ...fixtureManifest(inventory), root_format: "zip" };
   return inventory;
 };
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
@@ -141,19 +147,7 @@ it("fits sorted archive members to the page budget and resumes without losing ro
     .sort((left, right) =>
       left.edge_id < right.edge_id ? -1 : left.edge_id > right.edge_id ? 1 : 0,
     );
-  const graph = artifactGraphDigest({
-    nodes: inventory.nodes,
-    occurrences: inventory.occurrences,
-    edges: inventory.edges,
-    contradictions: inventory.integrity_contradictions,
-  });
-  inventory.manifest = {
-    ...inventory.manifest,
-    occurrence_count: inventory.occurrences.length,
-    edge_count: inventory.edges.length,
-    graph_sha256: graph,
-    manifest_id: artifactManifestId(rootArtifactId, graph),
-  };
+  inventory.manifest = fixtureManifest(inventory);
   const source = parent(freezeJsonSnapshot(inventory));
   const request = {
     kind: "inventory",
