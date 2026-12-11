@@ -866,8 +866,8 @@ editable setting or active worker telemetry.
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
 `node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
 `android_sparse_image`, `android_super_image`, `android_vbmeta`,
-`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
-`artifact_limits`. Their controls apply when
+`media_asset`, `android_dtbo`, `kubernetes_audit_log`, `zigbee_ota` and
+`matter_ota` groups in `artifact_limits`. Their controls apply when
 recognition or inventory encounters that format. Supplying a policy does not
 assert the format is present. Unsupported keys are rejected. Each group follows
 one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
@@ -878,8 +878,14 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
-[Android DTBO partition images](../android-dtbo.md) and
-[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
+[Android DTBO partition images](../android-dtbo.md),
+[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) and
+[Zigbee and Matter OTA images](../guides/firmware/zigbee-matter-ota.md) for format semantics.
+
+`artifact_limits.zigbee_ota.sub_element_count` bounds the Zigbee OTA
+sub-elements walked and listed (default 100,000), because the format declares
+no count. `artifact_limits.matter_ota.header_bytes` bounds the Matter OTA TLV
+header size read before parsing (default 1 MiB).
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot

@@ -5,14 +5,17 @@ import {
   hasZigbeeOtaIdentifier,
   parseZigbeeOtaHeader,
   parseZigbeeOtaSubElements,
+  ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT,
   zigbeeOtaSubElementName,
 } from "./zigbeeOta.js";
 
-const subElementsOf = (bytes: Buffer) => {
+const subElementsOf = (bytes: Buffer, maximumCount = 1024) => {
   const header = parseZigbeeOtaHeader(bytes);
   if (!header.ok) throw header.error;
-  return parseZigbeeOtaSubElements(header.value, async (offset) =>
-    bytes.subarray(offset, offset + 6),
+  return parseZigbeeOtaSubElements(
+    header.value,
+    async (offset) => bytes.subarray(offset, offset + 6),
+    maximumCount,
   );
 };
 
@@ -185,6 +188,49 @@ describe("Zigbee OTA domain parser", () => {
     await expect(subElementsOf(file)).resolves.toMatchObject({
       ok: false,
       error: { failure: { kind: "malformed" } },
+    });
+  });
+
+  it("stops the walk at its sub-element allowance before retaining more records", async () => {
+    // Zero-length sub-elements cost six file bytes each, so the file size
+    // alone does not bound how many records the walk would retain.
+    const file = buildZigbeeOtaFile({
+      subElements: Array.from({ length: 5 }, () => ({
+        tag: 0xf000,
+        value: Buffer.alloc(0),
+      })),
+    });
+    await expect(subElementsOf(file, 5)).resolves.toMatchObject({
+      ok: true,
+      value: { length: 5 },
+    });
+    await expect(subElementsOf(file, 4)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          field: "sub_element",
+          limit: {
+            name: ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT,
+            maximum: 4,
+          },
+        },
+      },
+    });
+  });
+
+  it("reads sub-element headers through the shared bounds-checked reader", async () => {
+    const file = buildZigbeeOtaFile();
+    const header = parseZigbeeOtaHeader(file);
+    if (!header.ok) throw header.error;
+    await expect(
+      parseZigbeeOtaSubElements(
+        header.value,
+        async (offset) => file.subarray(offset, offset + 3),
+        1024,
+      ),
+    ).rejects.toMatchObject({
+      failure: { kind: "truncated", format: "zigbee-ota" },
     });
   });
 });

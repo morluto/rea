@@ -867,13 +867,22 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: ZIGBEE_OTA_INVENTORY_SCOPE,
     createReader: (path, options) =>
-      new ZigbeeOtaArtifactReader(path, sourceOf(options)),
+      new ZigbeeOtaArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.zigbee_ota,
+      ),
   }),
   "matter-ota": container("matter-ota", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: MATTER_OTA_INVENTORY_SCOPE,
     createReader: (path, options) =>
-      new MatterOtaArtifactReader(path, sourceOf(options), options.integrity),
+      new MatterOtaArtifactReader(
+        path,
+        sourceOf(options),
+        options.integrity,
+        options.readerLimits?.matter_ota,
+      ),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     ...EXTRACTABLE_ROLE_CONTAINER,
