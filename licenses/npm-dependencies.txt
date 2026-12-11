@@ -2730,11 +2730,11 @@ formatly@0.11.4 | development | MIT
   Package: https://www.npmjs.com/package/formatly/v/0.11.4
   Archive: https://registry.npmjs.org/formatly/-/formatly-0.11.4.tgz
   Integrity: sha512-TeCC10lP8KCgoX+Fe5lryILIT0/Dy+nP0OSVnsuB5CwXoLuOdqxCYlPFF1inR8S/zTy1ec7TjhS2TeRKWzzImA==
-frida@17.23.2 | runtime, optional | LGPL-2.0 WITH WxWindows-exception-3.1
+frida@17.31.1 | runtime, optional | LGPL-2.0 WITH WxWindows-exception-3.1
   Lockfile path: node_modules/frida
-  Package: https://www.npmjs.com/package/frida/v/17.23.2
-  Archive: https://registry.npmjs.org/frida/-/frida-17.23.2.tgz
-  Integrity: sha512-gRCmmTUFdEILyHRN1b66erRoXafwsfWTqXyoBBqkSCFX0Ue7Jhvs/KhA3JO0XrgITNlPd91QAGsFvWzh0mhVgg==
+  Package: https://www.npmjs.com/package/frida/v/17.31.1
+  Archive: https://registry.npmjs.org/frida/-/frida-17.31.1.tgz
+  Integrity: sha512-qEo7Jj3U/AW17hlbOR8H3ek9n4rhFgFebu0X/ETD9KBruwF1IrTY33ALOa+bKE+2dqNSj2jdkTq9wrOrefonHQ==
 fs-constants@1.0.0 | runtime, optional | MIT
   Lockfile path: node_modules/fs-constants
   Package: https://www.npmjs.com/package/fs-constants/v/1.0.0
