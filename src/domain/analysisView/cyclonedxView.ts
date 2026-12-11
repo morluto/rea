@@ -621,15 +621,6 @@ const cratesIoPackageUrl = (pkg: RustPackage): string | undefined =>
     ? cargoPackageUrl(pkg.name, pkg.version)
     : undefined;
 
-const rustIdentityUnknowns = (packages: readonly RustPackage[]): string[] =>
-  packages.flatMap((pkg) =>
-    pkg.source === CRATES_IO_SOURCE
-      ? []
-      : [
-          `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
-        ],
-  );
-
 const projectRustCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
@@ -653,29 +644,34 @@ const projectRustCycloneDx = (
   );
   if (expandedBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(expandedBytes, "lower_bound");
-  const components = packages.map((pkg, index) =>
-    libraryComponent(
-      refs[index]!,
-      pkg.name,
-      pkg.version,
-      purls[index],
-      [
-        { name: "rea:cargo:source", value: pkg.source },
-        {
-          name: "rea:cargo:kind",
-          value: pkg.kind ?? "omitted",
-        },
-      ],
-      rustScope(pkg.kind),
-    ),
-  );
-  const dependencies =
-    packages.length === 0
-      ? undefined
-      : packages.map((pkg, index) => ({
-          ref: refs[index]!,
-          dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
-        }));
+  const components: CycloneDxDocument["components"] = [];
+  const dependencies: NonNullable<CycloneDxDocument["dependencies"]> = [];
+  const identityUnknowns: string[] = [];
+  for (const [index, pkg] of packages.entries()) {
+    const ref = refs[index]!;
+    const purl = purls[index];
+    if (purl === undefined)
+      identityUnknowns.push(
+        `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
+      );
+    components.push(
+      libraryComponent(
+        ref,
+        pkg.name,
+        pkg.version,
+        purl,
+        [
+          { name: "rea:cargo:source", value: pkg.source },
+          { name: "rea:cargo:kind", value: pkg.kind ?? "omitted" },
+        ],
+        rustScope(pkg.kind),
+      ),
+    );
+    dependencies.push({
+      ref,
+      dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
+    });
+  }
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;
   const rootRef = rootIndex === null ? undefined : refs[rootIndex];
@@ -688,11 +684,11 @@ const projectRustCycloneDx = (
     metadata === null
       ? { aggregate: "unknown", records: "absent" }
       : { aggregate: "unknown", records: "present" },
-    [...reportedUnknowns.values, ...rustIdentityUnknowns(packages)],
+    [...reportedUnknowns.values, ...identityUnknowns],
     reportedUnknowns.required,
     [COMPOSITION_LIMITATION, RUST_KIND_LIMITATION],
     components,
-    dependencies,
+    dependencies.length === 0 ? undefined : dependencies,
     rootRef === undefined ? [] : [{ name: "rea:cargo:root", value: rootRef }],
     rootRef,
   );
