@@ -1,9 +1,7 @@
 import type { FileHandle } from "node:fs/promises";
-import { pipeline } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
-import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
@@ -149,6 +147,9 @@ export class GzipTarStream implements TarByteStream {
   readonly #handle: Pick<FileHandle, "read">;
   readonly #size: number;
   #inflater: InflateRaw | undefined;
+  /** The carrier bytes read last, kept so member framing never rereads them. */
+  #window: Buffer = Buffer.alloc(0);
+  #windowStart = 0;
   readonly #queue: Buffer[] = [];
   #queuedBytes = 0;
   #consumedCarrierBytes = 0;
@@ -183,7 +184,7 @@ export class GzipTarStream implements TarByteStream {
     let offset = 0;
     do {
       const body = await this.#memberBody(offset);
-      if (this.#closed) return undefined;
+      if (body === undefined || this.#closed) return undefined;
       const member = await this.#inflateMember(body);
       if (member === undefined) return undefined;
       offset = body + member.consumed;
@@ -203,19 +204,39 @@ export class GzipTarStream implements TarByteStream {
     return offset;
   }
 
-  /** Carrier bytes from `offset`, fewer only at the carrier's end. */
-  #carrierBytes(offset: number, length: number): Promise<Buffer> {
-    return readArtifactFileBytes(
+  /**
+   * Carrier bytes from `offset`, fewer only at the carrier's end. With
+   * `partial`, the bytes already read from `offset` are enough. Reads move
+   * forward through the carrier, so each is at least a scan chunk and its
+   * unused tail serves the next member's framing and data.
+   */
+  async #carrierBytes(
+    offset: number,
+    length: number,
+    partial = false,
+  ): Promise<Buffer> {
+    const wanted = Math.max(0, Math.min(length, this.#size - offset));
+    const at = offset - this.#windowStart;
+    if (at >= 0 && at <= this.#window.length) {
+      const held = this.#window.subarray(at, at + wanted);
+      if (held.length === wanted || (partial && held.length > 0)) return held;
+    }
+    this.#window = await readArtifactFileBytes(
       "tar",
       this.#handle,
       offset,
-      Math.max(0, Math.min(length, this.#size - offset)),
+      Math.max(wanted, Math.min(SCAN_CHUNK_BYTES, this.#size - offset)),
       this.#size,
     );
+    this.#windowStart = offset;
+    return this.#window.subarray(0, wanted);
   }
 
-  /** Where the member at `offset` starts its deflate data, past its RFC 1952 header. */
-  async #memberBody(offset: number): Promise<number> {
+  /**
+   * Where the member at `offset` starts its deflate data, past its RFC 1952
+   * header; `undefined` when the stream was closed during the header.
+   */
+  async #memberBody(offset: number): Promise<number | undefined> {
     let position = offset;
     let headerCrc = 0;
     const take = async (length: number): Promise<Buffer> => {
@@ -240,7 +261,12 @@ export class GzipTarStream implements TarByteStream {
       if ((flags & flag) === 0) continue;
       // Names and comments end at a zero byte and are not otherwise bounded.
       for (;;) {
-        const chunk = await this.#carrierBytes(position, SCAN_CHUNK_BYTES);
+        if (this.#closed) return undefined;
+        const chunk = await this.#carrierBytes(
+          position,
+          SCAN_CHUNK_BYTES,
+          true,
+        );
         if (chunk.length === 0)
           throw zlibFailure("Z_BUF_ERROR", "unexpected end of file");
         const zero = chunk.indexOf(0);
@@ -264,18 +290,9 @@ export class GzipTarStream implements TarByteStream {
       );
     const inflater = createInflateRaw();
     this.#inflater = inflater;
-    const input = readFileHandleChunks(this.#handle, {
-      start,
-      end: this.#size - 1,
-    });
     let crc = 0;
     let bytes = 0;
-    pipeline(
-      input,
-      inflater,
-      // The error event below records the failure for the reader.
-      () => undefined,
-    );
+    let ended = false;
     return new Promise((resolve, reject) => {
       inflater.on("data", (chunk: Buffer) => {
         if (this.#state !== "open") return;
@@ -297,12 +314,40 @@ export class GzipTarStream implements TarByteStream {
         this.#notify();
       });
       inflater.once("end", () => {
+        ended = true;
         resolve({ consumed: inflater.bytesWritten, crc, bytes });
-        // The deflate data ended; stop reading the carrier past it.
-        input.destroy();
+        // Input written past the deflate data's end stays unused.
+        inflater.destroy();
       });
-      inflater.once("error", reject);
+      inflater.once("error", (failure) => {
+        if (!ended) reject(failure);
+      });
       inflater.once("close", () => resolve(undefined));
+      // Feed one carrier chunk at a time, so the chunk holding the member's
+      // end is still the held window when the next member is framed.
+      const feed = async (): Promise<void> => {
+        for (let position = start; !ended && !inflater.destroyed;) {
+          if (position >= this.#size) {
+            inflater.end();
+            return;
+          }
+          const chunk = await this.#carrierBytes(
+            position,
+            SCAN_CHUNK_BYTES,
+            true,
+          );
+          if (ended || inflater.destroyed) return;
+          position += chunk.length;
+          await new Promise<void>((written) => {
+            // A write failure is reported by the inflater's error event.
+            inflater.write(chunk, () => written());
+          });
+        }
+      };
+      feed().catch((failure: unknown) => {
+        if (!ended) reject(failure);
+        inflater.destroy();
+      });
     });
   }
 
