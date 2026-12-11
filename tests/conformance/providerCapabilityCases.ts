@@ -102,6 +102,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   firmwareVectorTable: {
     cases: ["tests/boundary/mcp/firmwareVectorTableMcpCli.test.ts"],
   },
+  firmwareRegisterBitfields: {
+    cases: ["tests/boundary/mcp/firmwareRegisterBitfieldsMcpCli.test.ts"],
+  },
   uefiAnalysis: { cases: ["tests/acceptance/uefiFirmware.test.ts"] },
   flutter: { cases: ["tests/boundary/cli/flutterCli.test.ts"] },
   fridaInstrumentation: { cases: ["tests/boundary/cli/fridaCli.test.ts"] },

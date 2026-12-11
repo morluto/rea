@@ -361,6 +361,11 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute(
+        "Firmware register bitfields and RMW",
+        "/firmware-register-bitfields",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
         "Non-MMIO hardware instruction channels",
         "/hardware-instruction-channels",
         "guides/firmware/",
