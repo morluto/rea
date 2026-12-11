@@ -40,7 +40,7 @@ export const schemaSubschemas = (
     return [];
   });
 
-/** Assign an own data property without triggering `__proto__` prototype mutation. */
+/** Map child schemas, copying the map only when a child changes. */
 const mapSchemaMap = (
   mapValue: Record<string, unknown>,
   keyword: string,
