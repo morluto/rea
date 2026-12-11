@@ -484,6 +484,50 @@ it("carries the inspected release identity into the production launcher", async 
   await client.close();
 });
 
+it("launches the installation that resolved the profile without probing Java again", async () => {
+  const base = installationHost();
+  let probes = 0;
+  const launchers: GhidraHeadlessLauncher[] = [];
+  const ghidra = provider(
+    {
+      ...base,
+      probeJava: (command, environment, options) => {
+        probes++;
+        return base.probeJava(command, environment, options);
+      },
+    },
+    (options) => {
+      launchers.push(options.launcher as GhidraHeadlessLauncher);
+      return {
+        start: () => Promise.resolve(ok(sessionInfo())),
+        callTool: () => Promise.resolve(ok(null)),
+        close: () => Promise.resolve(ok(null)),
+      };
+    },
+  );
+  const target = executableTarget("elf", "x86_64");
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok || resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const { profile, createClient } = resolved.value;
+  if (createClient === undefined)
+    throw new Error("Expected an installation-bound client factory");
+  expect(probes).toBe(1);
+
+  const bound = createClient(target, profile);
+  expect((await bound.execute("health", {})).ok).toBe(true);
+  await bound.close();
+  expect(probes).toBe(1);
+  expect(launchers).toHaveLength(1);
+
+  // Another target is not the resolved selection, so it inspects again.
+  const other = createClient(executableTarget("pe", "x86_64"), profile);
+  expect((await other.execute("health", {})).ok).toBe(true);
+  await other.close();
+  expect(probes).toBe(2);
+  await ghidra.closeOwnedResources();
+});
+
 describe("Ghidra provider", () => {
   it("commits DOS loader and real-mode language while retaining the CPU family", async () => {
     const ghidra = provider();
