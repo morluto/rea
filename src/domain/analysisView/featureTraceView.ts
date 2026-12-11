@@ -12,8 +12,13 @@ import {
   applicationFeatureTraceResultSchema,
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
-import { boundedViewMessages } from "./analysisViewCoverage.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import {
+  boundedViewLimitations,
+  boundedViewMessages,
+} from "./analysisViewCoverage.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -28,7 +33,7 @@ import {
   javascriptFactBasis,
   javascriptFactBasisSchema,
 } from "./javascriptModuleReferences.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "trace_application_feature" as const;
 const trace = applicationFeatureTraceResultSchema.shape;
@@ -199,7 +204,7 @@ const nodeRow = (
 });
 
 /** One page per collection, built in its own branch so view and rows stay correlated. */
-const tracePage = <Shared extends object>(
+const tracePage = <Shared extends { readonly parent_evidence_id: string }>(
   result: ApplicationFeatureTraceResult,
   view: FeatureTraceViewRequest,
   shared: Shared,
@@ -209,13 +214,17 @@ const tracePage = <Shared extends object>(
     rows: readonly Source[],
     matches: ((row: Source) => boolean) | undefined,
     project: (row: Source) => Row,
-  ) =>
-    selectedReportView(
-      shared,
+  ) => {
+    const base = { ...shared, kind: selection.kind, view: selection };
+    const page = selectViewPageWithSingleRowFallback(
+      rows,
       selection,
-      {},
-      selectViewRows(rows, selection, matches, project),
+      { matches, project },
+      base,
+      `feature trace ${selection.collection}`,
     );
+    return ok({ ...base, ...page });
+  };
   if (view.collection === "seed_matches")
     return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
@@ -278,18 +287,13 @@ export const projectFeatureTraceView = (
   if (!parsed.ok) return parsed;
   const result = parsed.value;
   const limitations = [
-    ...parent.limitations,
     ...result.limitations,
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -304,7 +308,7 @@ export const projectFeatureTraceView = (
       ...(result.semantic_discovery === undefined
         ? {}
         : { semantic_discovery: result.semantic_discovery }),
-      limitation_count: new Set(limitations).size,
+      limitation_count: new Set([...parent.limitations, ...limitations]).size,
     });
   return tracePage(result, view, { ...shared, ...context });
 };

@@ -59,6 +59,18 @@ import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
 const inflateBounded = promisify(inflate);
 
+const createUefiExecution = (
+  result: UefiInspectResult | UefiNvramInspectResult | UefiExtractResult,
+  path: string,
+  sha256: string,
+  limitations: readonly string[],
+): AnalysisExecution =>
+  createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
+    subject: { path, sha256, format: "file" },
+    locations: [{ kind: "artifact-path", path }],
+    limitations,
+  });
+
 const projectVariableData = (
   image: Buffer,
   {
@@ -598,18 +610,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         coverage: scan.coverage,
         limitations: [...scan.limitations],
       });
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: {
-        path: request.input.path,
-        sha256: imageSha256,
-        format: "file",
-      },
-      locations: [{ kind: "artifact-path", path: request.input.path }],
-      limitations: [
-        ...scan.limitations,
-        "Static cartography only; no executable code is loaded or emulated.",
-      ],
-    });
+    return createUefiExecution(result, request.input.path, imageSha256, [
+      ...scan.limitations,
+      "Static cartography only; no executable code is loaded or emulated.",
+    ]);
   }
 
   /** AMI NVAR and EDK2 variable stores are parsed from the raw image. */
@@ -648,18 +652,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
             : "complete",
         limitations,
       });
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: {
-        path: request.input.path,
-        sha256: imageSha256,
-        format: "file",
-      },
-      locations: [{ kind: "artifact-path", path: request.input.path }],
-      limitations: [
-        ...limitations,
-        "Static AMI NVAR and EDK2 variable-store parsing only; variable bytes are reported, never interpreted or executed.",
-      ],
-    });
+    return createUefiExecution(result, request.input.path, imageSha256, [
+      ...limitations,
+      "Static AMI NVAR and EDK2 variable-store parsing only; variable bytes are reported, never interpreted or executed.",
+    ]);
   }
 
   async #extract(
@@ -909,22 +905,18 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
                 "; ",
               )}. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
           ];
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: { path: input.path, sha256: imageSha256, format: "file" },
-      locations: [{ kind: "artifact-path", path: input.path }],
-      limitations: [
-        ...budgetLimitation,
-        ...(input.target.kind === "whole-image"
-          ? scan.limitations
-          : gaps
-              // The budget limitation above stands for its per-payload gaps.
-              .filter(
-                (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
-              )
-              .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
-              .map(({ detail }) => detail)),
-      ],
-    });
+    return createUefiExecution(result, input.path, imageSha256, [
+      ...budgetLimitation,
+      ...(input.target.kind === "whole-image"
+        ? scan.limitations
+        : gaps
+            // The budget limitation above stands for its per-payload gaps.
+            .filter(
+              (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
+            )
+            .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
+            .map(({ detail }) => detail)),
+    ]);
   }
 
   async #decodeStream(

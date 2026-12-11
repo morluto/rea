@@ -204,15 +204,11 @@ export const attributeChecks = (
       ) &&
       !isViewStateName(key),
   );
+  const at = (key: string) =>
+    `${pointer}/attributes/${escapeJsonPointerToken(key)}`;
   return (
     rankAttributes(
-      eligible.filter(({ key, value }) =>
-        checkFits(
-          context,
-          `${pointer}/attributes/${escapeJsonPointerToken(key)}`,
-          value,
-        ),
-      ),
+      eligible.filter(({ key, value }) => checkFits(context, at(key), value)),
     )
       .toSorted(
         (left, right) =>
@@ -220,13 +216,7 @@ export const attributeChecks = (
       )
       // generation-cap: suggested attribute checks
       .slice(0, MAX_ATTRIBUTE_CHECKS)
-      .map(({ key, value }) =>
-        valueEqualsCheck(
-          file,
-          `${pointer}/attributes/${escapeJsonPointerToken(key)}`,
-          value,
-        ),
-      )
+      .map(({ key, value }) => valueEqualsCheck(file, at(key), value))
   );
 };
 

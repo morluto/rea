@@ -1,3 +1,4 @@
+import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -304,6 +305,7 @@ import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nati
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
 import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
+import { sqliteDatabaseSummaryViewResultSchema } from "./summarySchemas/sqliteDatabaseSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
@@ -418,6 +420,7 @@ export {
   nativeExportsSummaryViewResultSchema,
   nativeFeatureTraceSummaryViewResultSchema,
   nativeFunctionMatchingSummaryViewResultSchema,
+  artifactFamilyClusteringSummaryViewResultSchema,
   nativeFunctionSummaryViewResultSchema,
   nativeInventorySummaryViewResultSchema,
   nativeLoadImageSummaryViewResultSchema,
@@ -439,6 +442,7 @@ export {
   rustBinarySummaryViewResultSchema,
   sourceToBundlePageViewResultSchema,
   sourceToBundleSummaryViewResultSchema,
+  sqliteDatabaseSummaryViewResultSchema,
   uefiExtractionPageViewResultSchema,
   uefiExtractionSummaryViewResultSchema,
   uefiFirmwarePageViewResultSchema,
@@ -471,6 +475,7 @@ const viewResultBase = {
     "trace_web_source_location",
     "inspect_python_pyc",
     "inspect_deb_package",
+    "inspect_sqlite_database",
     "inspect_nuget_nupkg",
     "inspect_vsix_package",
     "inspect_baml",
@@ -856,6 +861,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     uefiExtractionSummaryViewResultSchema,
     pythonPycSummaryViewResultSchema,
     debPackageSummaryViewResultSchema,
+    sqliteDatabaseSummaryViewResultSchema,
     nativeExportsSummaryViewResultSchema,
     peImportsSummaryViewResultSchema,
     peResourcesSummaryViewResultSchema,
@@ -893,6 +899,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeProcedureReferencesSummaryViewResultSchema,
     nativeLoadImageSummaryViewResultSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
+    artifactFamilyClusteringSummaryViewResultSchema,
     nativeFunctionSummaryViewResultSchema,
     sourceToBundleSummaryViewResultSchema,
     endpointComparisonSummaryViewResultSchema,
@@ -1150,6 +1157,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     inventory_evidence_ids: z.array(prefixedDigestSchema("ev")).min(1),
     source_complete: z.boolean(),
     items: artifactInventoryItemsSchema,
+    byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
 ]);

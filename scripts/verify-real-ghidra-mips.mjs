@@ -24,6 +24,7 @@ import {
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { buildMipsFixture } from "../tests/conformance/ghidra/mips-fixture.mjs";
 import {
@@ -122,7 +123,10 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
         fixture.path,
         "-noanalysis",
       ],
-      env,
+      env: {
+        ...env,
+        ...(await ghidraFixtureHome(join(workspace, "ghidra-home"))),
+      },
       runId: run.run_id,
       expectedCommand: null,
     },

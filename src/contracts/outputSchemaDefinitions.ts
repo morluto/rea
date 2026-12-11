@@ -87,11 +87,6 @@ const jsonStringLength = (text: string): number => {
   return len;
 };
 
-const isOmittedJsonValue = (value: unknown): boolean =>
-  value === undefined ||
-  typeof value === "function" ||
-  typeof value === "symbol";
-
 const exceedsJsonArrayLength = (
   items: readonly unknown[],
   limit: number,
@@ -105,7 +100,11 @@ const exceedsJsonArrayLength = (
       if (used.total > limit) return true;
     }
     const item = items[i];
-    if (isOmittedJsonValue(item)) {
+    if (
+      item === undefined ||
+      typeof item === "function" ||
+      typeof item === "symbol"
+    ) {
       used.total += 4;
       if (used.total > limit) return true;
       continue;
@@ -131,7 +130,12 @@ const exceedsJsonObjectLength = (
   for (const key in object) {
     if (!Object.hasOwn(object, key)) continue;
     const child = object[key];
-    if (isOmittedJsonValue(child)) continue;
+    if (
+      child === undefined ||
+      typeof child === "function" ||
+      typeof child === "symbol"
+    )
+      continue;
     if (!first) {
       used.total += 1;
       if (used.total > limit) return true;

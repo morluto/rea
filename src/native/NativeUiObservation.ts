@@ -298,6 +298,16 @@ const observeWithHelper = async (
     launchTime ??= candidate.window.launch_time;
     return candidate;
   };
+  const captureOutputBudgetError = (): AnalysisCapabilityUnavailableError =>
+    new AnalysisCapabilityUnavailableError(
+      NATIVE_UI_PROVIDER_IDENTITY.id,
+      operation,
+      `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
+      {
+        userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
+        remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
+      },
+    );
   const take = async (
     action?: unknown,
   ): Promise<Result<Snapshot, TakeFailure>> => {
@@ -327,19 +337,7 @@ const observeWithHelper = async (
         if (response.code === "timeout")
           return err(withPartial(interruption.deadlineFailure(operation)));
         if (response.code === "output-budget-exceeded")
-          return err(
-            withPartial(
-              new AnalysisCapabilityUnavailableError(
-                NATIVE_UI_PROVIDER_IDENTITY.id,
-                operation,
-                `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
-                {
-                  userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
-                  remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
-                },
-              ),
-            ),
-          );
+          return err(withPartial(captureOutputBudgetError()));
         const field = initialSelectionFields.get(response.code);
         if (launchTime === undefined && field !== undefined)
           return err(
@@ -388,15 +386,7 @@ const observeWithHelper = async (
         Buffer.byteLength(JSON.stringify(response.result));
       if (outputBytes > NATIVE_UI_OUTPUT_BUDGET_BYTES)
         return err({
-          error: new AnalysisCapabilityUnavailableError(
-            NATIVE_UI_PROVIDER_IDENTITY.id,
-            operation,
-            `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
-            {
-              userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
-              remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
-            },
-          ),
+          error: captureOutputBudgetError(),
         });
       return ok(response.result);
     } catch (cause: unknown) {

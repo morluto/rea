@@ -1,3 +1,4 @@
+import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
@@ -29,6 +30,7 @@ import { byteEntropySchema } from "../native/byteEntropy.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
+import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
@@ -122,7 +124,6 @@ import { projectDartAotView } from "./dartAotView.js";
 import { projectIl2cppMetadataView } from "./il2cppMetadataView.js";
 
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { GroupingViewKind } from "./analysisViewShape.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
 import {
   analysisViewResultSchema,
@@ -228,6 +229,8 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
     functionDossierSchema,
     projectNativeFunctionView,
   ),
+  retain("inspect_web_network_capture", projectWebNetworkCaptureView),
+  retain("inspect_pcap_capture", projectPcapCaptureView),
   retain("inspect_evtx_archive", projectEvtxArchiveView),
   retain("procedure_pseudo_code", projectProcedurePseudocodeView),
   retain("inspect_native_instruction", projectNativeInstructionReferencesView),
@@ -252,6 +255,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_native_load_image", projectNativeLoadImageView),
   retain("inspect_python_pyc", projectPythonPycView),
   retain("inspect_deb_package", projectDebPackageView),
+  retain("inspect_sqlite_database", projectSqliteDatabaseView),
   retain("inspect_nuget_nupkg", projectNugetNupkgView),
   retain("inspect_vsix_package", projectVsixPackageView),
   retain("inspect_baml", projectBamlDocumentView),
@@ -285,6 +289,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_model_artifact", projectModelArtifactView),
   retain("inspect_gpu_code_objects", projectGpuCodeObjectsView),
   retain("match_native_functions", projectNativeFunctionMatchingView),
+  retain("cluster_artifacts", projectArtifactFamilyClusteringView),
   retain("compare_source_to_bundle", projectSourceToBundleView),
   retain("inspect_api_contract", projectApiContractView),
   retain("inspect_playwright_trace", projectPlaywrightTraceView),
@@ -350,38 +355,6 @@ export const prepareAnalysisViewProjection = (
     project: (parent, evidenceJsonPageBytes) =>
       projectAnalysisView(parent, view, accumulators, evidenceJsonPageBytes),
   };
-};
-
-type GroupingViewRequest = Extract<
-  AnalysisViewRequest,
-  { kind: GroupingViewKind }
->;
-
-const isGroupingView = (
-  view: AnalysisViewRequest,
-): view is GroupingViewRequest =>
-  view.kind === "api-surface" ||
-  view.kind === "environment-manifest" ||
-  view.kind === "environment-state" ||
-  view.kind === "environment-coverage";
-
-/** Views that group a capture's records, each under the budget its caller created. */
-const projectGroupingView = (
-  parent: AnalysisViewParent,
-  view: GroupingViewRequest,
-  accumulators: AnalysisViewAccumulators,
-) => {
-  if (view.kind === "api-surface")
-    return projectWebNetworkApiSurfaceView(
-      parent,
-      view,
-      accumulators.apiSurface,
-    );
-  if (view.kind === "environment-manifest")
-    return projectEnvironmentManifestView(parent, view, accumulators.manifest);
-  if (view.kind === "environment-coverage")
-    return projectEnvironmentCoverageView(parent, view, accumulators.state);
-  return projectEnvironmentStateView(parent, view, accumulators.state);
 };
 
 /** Project one selected view from authenticated parent analysis Evidence. */
@@ -456,12 +429,18 @@ const projectSelectedAnalysisView = (
   if (view.kind === "javascript-routes")
     return projectJavaScriptRoutesView(parent, view);
   if (view.kind === "web-bundle") return projectWebBundleView(parent, view);
-  if (isGroupingView(view))
-    return projectGroupingView(parent, view, accumulators);
-  if (parent.operation === "inspect_web_network_capture")
-    return projectWebNetworkCaptureView(parent, view);
-  if (parent.operation === "inspect_pcap_capture")
-    return projectPcapCaptureView(parent, view);
+  if (view.kind === "api-surface")
+    return projectWebNetworkApiSurfaceView(
+      parent,
+      view,
+      accumulators.apiSurface,
+    );
+  if (view.kind === "environment-manifest")
+    return projectEnvironmentManifestView(parent, view, accumulators.manifest);
+  if (view.kind === "environment-coverage")
+    return projectEnvironmentCoverageView(parent, view, accumulators.state);
+  if (view.kind === "environment-state")
+    return projectEnvironmentStateView(parent, view, accumulators.state);
   const project = retainedViewProjectors.get(parent.operation);
   if (project !== undefined) return project(parent, view);
   return err(unsupportedParent(parent, view));

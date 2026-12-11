@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   dotnetResourcesFile,
+  resourceDateTime,
   resourceInt32,
   resourceSerialized,
   resourceStream,
@@ -96,6 +97,49 @@ it("inventories each resource with its value facts", async () => {
     kind: "dotnet-resources",
     resource_count: 4,
     type_names: ["Contoso.Layout, Contoso"],
+  });
+});
+
+it("retains Local DateTime boundary instants in public inspection Evidence", async () => {
+  const directory = await createTestTempDirectory("rea-dotnet-dates-");
+  const path = join(directory, "Dates.resources");
+  await writeFile(
+    path,
+    dotnetResourcesFile({
+      // ResourceWriter on UTC-05:00 stores Local DateTime.MaxValue with these ticks.
+      LocalMax: resourceDateTime(3_155_379_155_999_999_999n, 2),
+      LocalBeforeEpoch: resourceDateTime((1n << 62n) - 1n, 2),
+      UtcMax: resourceDateTime(3_155_378_975_999_999_999n, 1),
+    }),
+  );
+  const evidence = parseEvidence(
+    projectCliAnalysisResult(
+      await runProviderAnalysis(path, "inspect_artifact", {}),
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  const inventory = artifactInventoryResultSchema.parse(
+    inspection.substeps.find((step) => step.operation === "inventory_artifact")
+      ?.evidence.normalized_result,
+  );
+  const metadata = (name: string) =>
+    inventory.occurrences.find((row) => row.logical_path === name)
+      ?.format_metadata;
+  expect(inventory.coverage.status).toBe("complete");
+  expect(metadata("LocalMax")).toMatchObject({
+    type_code_name: "DateTime",
+    value: "+010000-01-01T04:59:59.9999999Z",
+    date_time_kind: "local",
+  });
+  expect(metadata("LocalBeforeEpoch")).toMatchObject({
+    value: "0000-12-31T23:59:59.9999999Z",
+    date_time_kind: "local",
+  });
+  expect(metadata("UtcMax")).toMatchObject({
+    value: "9999-12-31T23:59:59.9999999Z",
+    date_time_kind: "utc",
   });
 });
 

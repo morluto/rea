@@ -346,6 +346,13 @@ const escapeInlineSyntax = (
     ? match
     : match.replace(/./g, "\\$&");
 
+const markdownTableEntities: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  ":": "&#58;",
+};
+
 const escapeTableCell = (value: string): string =>
   value
     .replace(
@@ -356,20 +363,10 @@ const escapeTableCell = (value: string): string =>
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
     // Encode renderer-extension introducers at the same boundary as HTML
     // characters. Generated entities must not themselves be re-escaped.
-    .replace(/[&<>:]|;(?=-?[)(])/g, (character) => {
-      switch (character) {
-        case "&":
-          return "&amp;";
-        case "<":
-          return "&lt;";
-        case ">":
-          return "&gt;";
-        case ":":
-          return "&#58;";
-        default:
-          return "&#59;";
-      }
-    })
+    .replace(
+      /[&<>:]|;(?=-?[)(])/g,
+      (character) => markdownTableEntities[character] ?? "&#59;",
+    )
     .replace(/([xXB8]-)\)/g, "$1&#41;")
     .replace(/\r\n|\r|\n/g, "<br>");
 

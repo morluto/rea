@@ -1,7 +1,4 @@
-import {
-  isHighSurrogate,
-  isLowSurrogate,
-} from "../kernel/hasUnpairedSurrogate.js";
+import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 /** JSON escapes a control code unit using two or six ASCII characters. */
 export const jsonControlEscapeLength = (unit: number): number =>
@@ -26,9 +23,9 @@ export const jsonStringCharacterByteLength = (
   if (unit < 0x20) return jsonControlEscapeLength(unit);
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
-  if (isHighSurrogate(unit))
-    return isLowSurrogate(value.charCodeAt(index + 1)) ? 4 : 6;
-  return isLowSurrogate(unit) ? 6 : 3;
+  if (unit >= 0xd800 && unit <= 0xdfff)
+    return splitsSurrogatePair(value, index + 1) ? 4 : 6;
+  return 3;
 };
 
 /** UTF-8 JSON string bytes without serialization; above budget only establishes overflow. */
@@ -43,13 +40,12 @@ export const jsonStringByteLength = (
   if (value.length >= 1024 && value.length + 2 <= budget) {
     const prefixEnd =
       /["\\\u0000-\u001f\ud800-\udfff]/.exec(value)?.index ?? value.length;
-    const prefixBytes = Buffer.byteLength(
-      prefixEnd === value.length ? value : value.slice(0, prefixEnd),
-      "utf8",
-    );
-    if (prefixBytes + 2 <= budget) {
+    const prefix =
+      prefixEnd === value.length ? value : value.slice(0, prefixEnd);
+    const prefixBytes = Buffer.byteLength(prefix, "utf8") + 2;
+    if (prefixBytes <= budget) {
       index = prefixEnd;
-      bytes = prefixBytes + 2;
+      bytes = prefixBytes;
     }
   }
   for (; index < value.length && bytes <= budget; index++) {

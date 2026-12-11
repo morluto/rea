@@ -1,4 +1,3 @@
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { ADB_PROVIDER_IDENTITY } from "./AdbProviderIdentity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -57,7 +56,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { stableFileHashCause } from "../filesystem/StableFileHash.js";
 import { RegularFileCancelled } from "../filesystem/OwnedRegularFile.js";
-import { createEvidence } from "../domain/evidence.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   PrivateRuntimeRoot,
@@ -1683,21 +1681,7 @@ export class AdbProvider {
           });
           if (verificationFailed)
             deviceDigest.error.retainPartialObservation(
-              createEvidence(
-                completed.subject ?? unknownTarget("not-observed"),
-                completed.provider,
-                {
-                  operation,
-                  parameters: input,
-                  result: completed.result,
-                  rawResult: completed.rawResult,
-                  limitations: completed.limitations,
-                  locations: completed.locations,
-                  confidence: "observed",
-                  authority:
-                    completed.authority ?? ADB_DEVICE_OBSERVATION_AUTHORITY,
-                },
-              ),
+              createObservationEvidence(operation, input, completed),
             );
           return verificationFailed ? err(deviceDigest.error) : ok(completed);
         }
@@ -1729,20 +1713,10 @@ export class AdbProvider {
               devicePath,
               `The device-reported digest does not match the staged local file: ${localPath}`,
               {
-                partialObservation: createEvidence(
-                  completed.subject ?? unknownTarget("not-observed"),
-                  completed.provider,
-                  {
-                    operation,
-                    parameters: input,
-                    result: completed.result,
-                    rawResult: completed.rawResult,
-                    limitations: completed.limitations,
-                    locations: completed.locations,
-                    confidence: "observed",
-                    authority:
-                      completed.authority ?? ADB_DEVICE_OBSERVATION_AUTHORITY,
-                  },
+                partialObservation: createObservationEvidence(
+                  operation,
+                  input,
+                  completed,
                 ),
               },
             ),

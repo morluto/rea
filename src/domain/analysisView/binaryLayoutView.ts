@@ -1,5 +1,6 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -152,6 +153,14 @@ const layoutSummary = (layout: BinaryLayout) => ({
   limitation_count: layout.limitations.length,
 });
 
+const OTHER_VIEW_REQUIREMENTS: ReadonlyMap<AdmittedView["kind"], string> =
+  new Map([
+    ["native", "Native views require analyze_function Evidence."],
+    ["inventory", "Inventory views require artifact Evidence."],
+    ["wasm", "WASM views require inspect_wasm_artifact Evidence."],
+    ["evm", "EVM views require inspect_evm_interface Evidence."],
+  ]);
+
 /** Project one layout view without re-running the decoder. */
 export const projectBinaryLayoutView = (
   parent: AnalysisViewParent,
@@ -159,20 +168,8 @@ export const projectBinaryLayoutView = (
   view: AdmittedView,
 ) => {
   const shared = parentFields(parent, layout);
-  if (view.kind === "native")
-    return invalidAnalysisView(
-      "Native views require analyze_function Evidence.",
-    );
-  if (view.kind === "inventory")
-    return invalidAnalysisView("Inventory views require artifact Evidence.");
-  if (view.kind === "wasm")
-    return invalidAnalysisView(
-      "WASM views require inspect_wasm_artifact Evidence.",
-    );
-  if (view.kind === "evm")
-    return invalidAnalysisView(
-      "EVM views require inspect_evm_interface Evidence.",
-    );
+  const requirement = OTHER_VIEW_REQUIREMENTS.get(view.kind);
+  if (requirement !== undefined) return invalidAnalysisView(requirement);
   if (view.kind === "summary") {
     assertOwnedView<SummaryAnalysisView>(view, "summary");
     const examined =
@@ -217,11 +214,16 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  const page = {
-    rows: rows.slice(view.offset, view.offset + view.limit),
-    total: rows.length,
-  };
-  return selectedReportView(shared, view, {}, page);
+  const base = { kind: "page" as const, view, ...shared };
+  type Row = (typeof rows)[number];
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
+    view,
+    { matches: undefined, project: (row) => row },
+    base,
+    `binary layout ${view.collection}`,
+  );
+  return ok({ ...base, ...page });
 };
 
 const selectLayoutItem = (
