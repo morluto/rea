@@ -738,6 +738,7 @@
 * **cli:** reuse native contract command names ([#18594](https://github.com/morluto/rea/issues/18594)) ([35a2ff8](https://github.com/morluto/rea/commit/35a2ff878ab13e7da391cdc26e3382241a643b85))
 * **cli:** reuse owned result writes ([#16573](https://github.com/morluto/rea/issues/16573)) ([24ca2cb](https://github.com/morluto/rea/commit/24ca2cbbe5e5ce8a0832c9447d2626078b88eeb7))
 * **cli:** reuse parsed completion flags ([#16248](https://github.com/morluto/rea/issues/16248)) ([a6533ca](https://github.com/morluto/rea/commit/a6533ca1602cd085473aa43d317e484f4e0c9b9b))
+* **cli:** reuse record checks in result control projection ([#18938](https://github.com/morluto/rea/issues/18938)) ([ee01b8c](https://github.com/morluto/rea/commit/ee01b8ce3e79c04a9d96650c021191b1248e9536))
 * **cli:** reuse shared projection fields ([#17043](https://github.com/morluto/rea/issues/17043)) ([eb2597e](https://github.com/morluto/rea/commit/eb2597e48712ee7d8b7aed539bd20f52c9a5f460))
 * **cli:** reuse the nested error details check ([#18916](https://github.com/morluto/rea/issues/18916)) ([924fc30](https://github.com/morluto/rea/commit/924fc30d05851a6e3f23d8b265d0938691e293ad))
 * **cli:** reuse universal slice option metadata ([#17879](https://github.com/morluto/rea/issues/17879)) ([8c9722e](https://github.com/morluto/rea/commit/8c9722e420335b9e99bcc93eb54d115a4e979086))
