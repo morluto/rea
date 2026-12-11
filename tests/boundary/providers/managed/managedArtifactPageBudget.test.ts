@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
-import { projectAnalysisView } from "./analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../../src/domain/analysisView/analysisViewErrors.js";
+import { projectAnalysisView } from "../../../../src/domain/analysisView/analysisView.js";
 import {
   buildManagedPeFixture,
   managedPeFixtureTarget,
-} from "../../dotnet/ManagedPe.fixture.js";
-import { inspectManagedArtifactBytes } from "../../dotnet/ManagedArtifactInspector.js";
+} from "../../../../src/dotnet/ManagedPe.fixture.js";
+import { inspectManagedArtifactBytes } from "../../../../src/dotnet/ManagedArtifactInspector.js";
 
 it("continues retained managed assembly references with long names", () => {
   const expected = Array.from(
