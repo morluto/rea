@@ -269,9 +269,12 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             regionEnd = lookup.value.offset + lookup.value.size;
             break;
           }
+          const declaredEnd = lookup.value.offset + lookup.value.size;
+          if (lookup.value.size === 0 && declaredEnd <= initial.size) {
+            continue;
+          }
           // Preserve truncated declared extent as unknown coverage rather than
           // silently skipping to a shorter fallback region and calling it complete.
-          const declaredEnd = lookup.value.offset + lookup.value.size;
           coverageUnknown = true;
           limitations.push(
             `Coreboot FMAP area "${candidateName}" (0x${lookup.value.offset.toString(16)}..0x${declaredEnd.toString(16)}) extends past carrier file size 0x${initial.size.toString(16)}; declared members beyond EOF may be missing.`,

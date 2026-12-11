@@ -741,5 +741,42 @@ describe("CorebootCbfsArtifactReader", () => {
         l.includes("additional CBFS per-entry metadata limitation(s) omitted"),
       ),
     ).toBe(true);
+
+    // 11. A zero-length in-bounds COREBOOT area before a populated FW_MAIN_A
+    // area is skipped cleanly without a false truncation warning, while a
+    // zero-length area placed past EOF still marks coverage unknown.
+    const emptyCorebootRom = buildCorebootCbfsRom({
+      fmapOffset: 0,
+      cbfsStart: 0x400,
+      romSize: 0x4000,
+      entries: [{ name: "config", type: 0x50, data: Buffer.from("FW_A=1\n") }],
+    });
+    emptyCorebootRom.writeUInt16LE(4, 54);
+    // Area 2 ("COREBOOT"): keep offset 0x400 in bounds, set size = 0.
+    emptyCorebootRom.writeUInt32LE(0, 56 + 2 * 42 + 4);
+    // Area 3 ("FW_MAIN_A"): holds the actual CBFS region 0x400..0x4000.
+    const area3Off = 56 + 3 * 42;
+    emptyCorebootRom.fill(0, area3Off, area3Off + 42);
+    emptyCorebootRom.writeUInt32LE(0x400, area3Off);
+    emptyCorebootRom.writeUInt32LE(0x3c00, area3Off + 4);
+    emptyCorebootRom.write("FW_MAIN_A", area3Off + 8, "ascii");
+    emptyCorebootRom.writeUInt16LE(0x01, area3Off + 40);
+    const emptyCorebootPath = await writeRom(
+      "empty_coreboot_then_fw_main_a.rom",
+      emptyCorebootRom,
+    );
+    const emptyCorebootSnap =
+      await scanCanonicalArtifactInventory(emptyCorebootPath);
+    expect(emptyCorebootSnap.coverage.status).toBe("complete");
+    expect(
+      emptyCorebootSnap.occurrences.some(
+        (o) => o.logical_path === "cbfs/config",
+      ),
+    ).toBe(true);
+    expect(
+      emptyCorebootSnap.limitations.some((l) =>
+        l.includes("extends past carrier file size"),
+      ),
+    ).toBe(false);
   });
 });
