@@ -1,3 +1,7 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -18,12 +22,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import {
-  indexedRow,
-  filterSet,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
@@ -158,13 +157,30 @@ export const projectNativeExportsView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, exports.length);
-  const deliverPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    selectedReportView(shared, view, { exports: summary }, selected);
-  const indices = filterSet(view.indices);
-  if (view.collection === "issues")
-    return deliverPage(
-      selectViewRows(issues, view, undefined, indexedRow, indices),
+  const details = { exports: summary };
+  const candidateIndices = filterSet(view.indices);
+  const owner = itemsPageOwner(
+    parent.evidenceId,
+    `native export ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
+  );
+  const deliverPage = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, sourceIndex: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) =>
+    selectedReportView(
+      shared,
+      view,
+      details,
+      selectByteBoundedViewRowsWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project, candidateIndices },
+        owner,
+      ),
     );
+  if (view.collection === "issues") return deliverPage(issues, indexedRow);
   const allowed: readonly string[] = fieldsByFormat[report.format].options;
   if (view.fields?.some((field) => !allowed.includes(field)))
     return invalidAnalysisView(
@@ -179,7 +195,5 @@ export const projectNativeExportsView = (
   const projectRow = (row: ExportRow, sourceIndex: number) =>
     indexedRow(pickFields(row, columns), sourceIndex);
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
-  return deliverPage(
-    selectViewRows(exports, view, matchesName, projectRow, indices),
-  );
+  return deliverPage(exports, projectRow, matchesName);
 };

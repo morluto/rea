@@ -1,9 +1,9 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
-import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -64,6 +64,13 @@ export const machoViewRows = {
   encryption: z.array(machoSliceEncryptionViewSchema),
   provenance: exactRows(shape.provenance),
 };
+
+type MachoPageSelection = {
+  [Facet in keyof typeof machoViewRows]: {
+    view: z.output<typeof machoViewRequestSchema> & { facet: Facet };
+    item: z.output<(typeof machoViewRows)[Facet]>;
+  };
+}[keyof typeof machoViewRows];
 
 /** The producer's own coverage of the paged collection, not of this page. */
 export const machoViewContextSchema = z.strictObject({
@@ -215,52 +222,30 @@ export const projectMachoView = (
     source_total: source.total,
     source_exhaustive: source.exhaustive,
   };
-  const page = <Facet extends MachoCollection | "provenance", Row>(
-    facet: Facet,
-    rows: Row[],
-  ) => {
-    const envelope = { ...common, view: { ...view, facet } };
-    const { rows: item, total } =
-      selectByteBoundedViewRowsWithSingleRowFallback(
-        rows,
+  type RetainedRow = (typeof source.items)[number];
+  const { rows: item, total } = selectByteBoundedViewRowsWithSingleRowFallback<
+    RetainedRow,
+    RetainedRow
+  >(
+    source.items,
+    view,
+    { matches: undefined, project: (row) => row },
+    {
+      parentEvidenceId: parent.evidenceId,
+      facet: `Mach-O ${view.facet}`,
+      envelope: {
+        ...common,
         view,
-        { matches: undefined, project: (row) => row },
-        {
-          parentEvidenceId: parent.evidenceId,
-          facet: `Mach-O ${facet}`,
-          envelope: {
-            ...envelope,
-            item: [],
-            coverage: PLACEHOLDER_COVERAGE,
-          } as JsonValue,
-        },
-      );
-    return {
-      ...envelope,
-      item,
-      coverage: pageViewCoverage(view.offset, item.length, total),
-    };
-  };
-  switch (view.facet) {
-    case "entrypoints":
-      return ok(page("entrypoints", report.entrypoints.items));
-    case "architectures":
-      return ok(page("architectures", report.architectures.items));
-    case "build_metadata":
-      return ok(page("build_metadata", report.build_metadata.items));
-    case "load_commands":
-      return ok(page("load_commands", report.load_commands.items));
-    case "dependencies":
-      return ok(page("dependencies", report.dependencies.items));
-    case "imports":
-      return ok(page("imports", report.imports.items));
-    case "exports":
-      return ok(page("exports", report.exports.items));
-    case "segments":
-      return ok(page("segments", report.segments.items));
-    case "encryption":
-      return ok(page("encryption", report.encryption.items));
-    case "provenance":
-      return ok(page("provenance", report.provenance));
-  }
+        item: [],
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+    },
+  );
+  // The selected facet and its rows come from the same retained collection.
+  const selection = { view: { ...view }, item } as MachoPageSelection;
+  return ok({
+    ...common,
+    ...selection,
+    coverage: pageViewCoverage(view.offset, item.length, total),
+  });
 };
