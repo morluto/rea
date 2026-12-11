@@ -1027,6 +1027,15 @@ export class AdbProvider {
     const packageDirectory = appendCallerPath(directory.value, packageName);
     let packageDirectoryCreated = false;
     let packageDirectoryIdentity: OutputDirectoryIdentity | undefined;
+    const packageCleanupOwner = (
+      primary: AnalysisError,
+    ): Omit<PendingOutputDirectoryCleanup, "lease"> => ({
+      operation,
+      path: packageDirectory,
+      primary,
+      remove: () =>
+        removeOwnedOutputDirectory(packageDirectory, packageDirectoryIdentity),
+    });
     // The caller's output_directory already holds this package: refuse the
     // selection before creating anything, as for an existing output file.
     if (
@@ -1071,16 +1080,7 @@ export class AdbProvider {
         cause,
       });
       if (!packageDirectoryCreated) return err(primary);
-      const owner = {
-        operation,
-        path: packageDirectory,
-        primary,
-        remove: () =>
-          removeOwnedOutputDirectory(
-            packageDirectory,
-            packageDirectoryIdentity,
-          ),
-      };
+      const owner = packageCleanupOwner(primary);
       const cleanup = new ProviderCleanupError(
         ADB_PROVIDER_IDENTITY.id,
         [packageDirectory],
@@ -1094,16 +1094,7 @@ export class AdbProvider {
     const failOwnedPackage = async (
       primary: AnalysisError,
     ): Promise<Result<AnalysisExecution, AnalysisError>> => {
-      const owner = {
-        operation,
-        path: packageDirectory,
-        primary,
-        remove: () =>
-          removeOwnedOutputDirectory(
-            packageDirectory,
-            packageDirectoryIdentity,
-          ),
-      };
+      const owner = packageCleanupOwner(primary);
       try {
         await owner.remove();
       } catch (cause: unknown) {

@@ -1,3 +1,4 @@
+import { addToMapSet } from "../addToMapSet.js";
 import * as t from "@babel/types";
 
 import {
@@ -511,9 +512,7 @@ export function* indexCommonJsExportReceiversSteps(
           )
             ? exportsIdentity
             : publicIdentity;
-          const names = describedFields.get(receiver) ?? new Set<string>();
-          names.add(descriptor.exportedName);
-          describedFields.set(receiver, names);
+          addToMapSet(describedFields, receiver, descriptor.exportedName);
         }
         const defined = descriptor ?? commonJsAssignedExports(node, state);
         if (defined !== undefined && t.isCallExpression(node))

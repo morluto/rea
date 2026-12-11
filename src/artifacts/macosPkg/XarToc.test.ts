@@ -20,6 +20,74 @@ it("parses a TOC file record", () => {
   ]);
 });
 
+it("reads a native XAR base64 filename as the decoded path component", () => {
+  const parsed = parseXarTocXml(
+    toc(
+      '<file id="1"><name enctype="base64">5rGJ5a2X8J+Nji50eHQ=</name><type>file</type></file>',
+    ),
+  );
+  expect(parsed.ok && parsed.value.files.map((file) => file.path)).toEqual([
+    "汉字🍎.txt",
+  ]);
+});
+
+it("unfolds a wrapped base64 name without trimming decoded filename data", () => {
+  const name = "\uFEFF" + "汉".repeat(31) + " .txt";
+  const encoded = Buffer.from(name).toString("base64");
+  const parsed = parseXarTocXml(
+    toc(
+      '<file id="1"><name>parent</name><type>directory</type>' +
+        `<file id="2"><name enctype="base64">${encoded.slice(0, 72)}\n${encoded.slice(72)}</name></file></file>`,
+    ),
+  );
+  expect(parsed.ok && parsed.value.files.map((file) => file.path)).toEqual([
+    "parent",
+    `parent/${name}`,
+  ]);
+});
+
+it.each(["bad%base64", "gA==", "Zm9sZGVyL2ZpbGU="])(
+  "keeps a malformed encoded name as a refusal alongside valid siblings (%s)",
+  (encoded) => {
+    const parsed = parseXarTocXml(
+      toc(
+        `<file id="1"><name enctype="base64">${encoded}</name></file>` +
+          '<file id="2"><name>PackageInfo</name></file>',
+      ),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.files.map((file) => file.path)).toEqual([
+      "PackageInfo",
+    ]);
+    expect(parsed.value.refusals).toEqual([
+      expect.objectContaining({
+        path: null,
+        error: expect.objectContaining({ kind: "malformed" }),
+      }),
+    ]);
+  },
+);
+
+it("keeps file-name refusal precedence with mixed declarations", () => {
+  const parsed = parseXarTocXml(
+    toc(
+      '<file/><file><name>..</name><name enctype="base64">!</name></file>' +
+        "<file><name>..</name><name>valid</name></file>" +
+        "<file><name>..</name></file><file><name>ok</name><name>ok</name></file>",
+    ),
+  );
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.value.files.map(({ path }) => path)).toEqual(["ok"]);
+  expect(parsed.value.refusals.map(({ error }) => error.message)).toEqual([
+    "XAR TOC <file> omits <name>",
+    "XAR TOC <name> is not valid base64-encoded UTF-8",
+    "XAR TOC <file> has conflicting <name> declarations",
+    "XAR TOC file name is not a single relative path component: ..",
+  ]);
+});
+
 it("refuses TOC XML past the node allowance before building a DOM", () => {
   const parsed = parseXarTocXml(
     toc("<x/>".repeat(MACOS_PKG_MAX_TOC_XML_NODES)),
@@ -112,7 +180,10 @@ it("refuses TOC nested paths past the expanded path-byte allowance before joinin
 it("keeps valid TOC files and signatures alongside named refusals for damaged records", () => {
   const parsed = parseXarTocXml(
     toc(
-      '<signature style="RSA"/>' +
+      '<x-signature style="CMS"><offset>10</offset><size>4</size></x-signature>' +
+        '<signature style="RSA"/>' +
+        '<signature style="ignored"><offset>20</offset><size>5</size></signature>' +
+        "<checksum><offset>0</offset><size>4</size></checksum>" +
         '<file id="1"><name>PackageInfo</name><type>file</type></file>' +
         '<file id="2"><name>broken.bin</name><type>file</type><data><offset>0</offset><length>4</length></data></file>' +
         '<file id="3"><name>../escape</name><type>file</type></file>' +
@@ -125,7 +196,14 @@ it("keeps valid TOC files and signatures alongside named refusals for damaged re
     "PackageInfo",
     "Bom",
   ]);
-  expect(parsed.value.signatures).toHaveLength(1);
+  expect(parsed.value.signatures).toEqual([
+    { kind: "signature", algorithm: "RSA", certificates: [] },
+    { kind: "x-signature", algorithm: "CMS", certificates: [] },
+  ]);
+  expect(parsed.value.metadataRanges).toEqual([
+    { offset: 0, size: 4 },
+    { offset: 10, size: 4 },
+  ]);
   expect(parsed.value.refusals).toEqual([
     expect.objectContaining({
       path: "broken.bin",

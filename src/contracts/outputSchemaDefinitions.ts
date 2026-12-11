@@ -87,6 +87,11 @@ const jsonStringLength = (text: string): number => {
   return len;
 };
 
+const isOmittedJsonValue = (value: unknown): boolean =>
+  value === undefined ||
+  typeof value === "function" ||
+  typeof value === "symbol";
+
 const exceedsJsonArrayLength = (
   items: readonly unknown[],
   limit: number,
@@ -100,11 +105,7 @@ const exceedsJsonArrayLength = (
       if (used.total > limit) return true;
     }
     const item = items[i];
-    if (
-      item === undefined ||
-      typeof item === "function" ||
-      typeof item === "symbol"
-    ) {
+    if (isOmittedJsonValue(item)) {
       used.total += 4;
       if (used.total > limit) return true;
       continue;
@@ -130,12 +131,7 @@ const exceedsJsonObjectLength = (
   for (const key in object) {
     if (!Object.hasOwn(object, key)) continue;
     const child = object[key];
-    if (
-      child === undefined ||
-      typeof child === "function" ||
-      typeof child === "symbol"
-    )
-      continue;
+    if (isOmittedJsonValue(child)) continue;
     if (!first) {
       used.total += 1;
       if (used.total > limit) return true;
@@ -170,57 +166,28 @@ const exceedsJsonLengthStep = (
 const exceedsJsonLength = (value: unknown, limit: number): boolean =>
   exceedsJsonLengthStep(value, limit, { total: 0 });
 
-const mapResolvesWithinDefinitions = (
-  value: Record<string, unknown>,
-  prefix: string,
-  names: ReadonlySet<string>,
+const everySchemaChild = (
+  node: Schema,
+  visit: (child: unknown) => boolean,
 ): boolean => {
-  for (const name in value) {
-    if (
-      Object.hasOwn(value, name) &&
-      !resolvesWithinDefinitions(value[name], prefix, names)
-    )
-      return false;
-  }
-  return true;
-};
-
-const arrayResolvesWithinDefinitions = (
-  items: readonly unknown[],
-  prefix: string,
-  names: ReadonlySet<string>,
-): boolean => {
-  for (let i = 0; i < items.length; i++) {
-    if (!resolvesWithinDefinitions(items[i], prefix, names)) return false;
-  }
-  return true;
-};
-
-const childrenResolveWithinDefinitions = (
-  schema: Record<string, unknown>,
-  prefix: string,
-  names: ReadonlySet<string>,
-): boolean => {
-  for (const key in schema) {
-    if (!Object.hasOwn(schema, key)) continue;
-    const value = schema[key];
+  for (const key in node) {
+    if (!Object.hasOwn(node, key)) continue;
+    const value = node[key];
     if (schemaMaps.has(key)) {
-      if (
-        isRecord(value) &&
-        !mapResolvesWithinDefinitions(value, prefix, names)
-      )
+      if (!isRecord(value)) continue;
+      for (const name in value) {
+        if (Object.hasOwn(value, name) && !visit(value[name])) return false;
+      }
+    } else {
+      const singleton = schemaChildren.has(key);
+      if (!singleton && !schemaArrays.has(key)) continue;
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+          if (!visit(value[i])) return false;
+        }
+      } else if (singleton && !visit(value)) {
         return false;
-    } else if (schemaArrays.has(key)) {
-      if (
-        Array.isArray(value) &&
-        !arrayResolvesWithinDefinitions(value, prefix, names)
-      )
-        return false;
-    } else if (schemaChildren.has(key)) {
-      const ok = Array.isArray(value)
-        ? arrayResolvesWithinDefinitions(value, prefix, names)
-        : resolvesWithinDefinitions(value, prefix, names);
-      if (!ok) return false;
+      }
     }
   }
   return true;
@@ -231,19 +198,22 @@ const resolvesWithinDefinitions = (
   prefix: string,
   names: ReadonlySet<string>,
 ): boolean => {
-  if (!isRecord(schema)) return true;
-  for (const keyword in schema) {
-    if (!Object.hasOwn(schema, keyword)) continue;
-    if (RESOLUTION_KEYWORDS.has(keyword)) return false;
-  }
-  if (Object.hasOwn(schema, "$ref")) {
-    const reference = schema.$ref;
-    if (typeof reference !== "string" || !reference.startsWith(prefix))
-      return false;
-    const name = reference.slice(prefix.length);
-    if (!PLAIN_DEFINITION_NAME.test(name) || !names.has(name)) return false;
-  }
-  return childrenResolveWithinDefinitions(schema, prefix, names);
+  const visit = (schema: unknown): boolean => {
+    if (!isRecord(schema)) return true;
+    for (const keyword in schema) {
+      if (!Object.hasOwn(schema, keyword)) continue;
+      if (RESOLUTION_KEYWORDS.has(keyword)) return false;
+    }
+    if (Object.hasOwn(schema, "$ref")) {
+      const reference = schema.$ref;
+      if (typeof reference !== "string" || !reference.startsWith(prefix))
+        return false;
+      const name = reference.slice(prefix.length);
+      if (!PLAIN_DEFINITION_NAME.test(name) || !names.has(name)) return false;
+    }
+    return everySchemaChild(schema, visit);
+  };
+  return visit(schema);
 };
 
 const hoistLargeAlternatives = (
@@ -325,57 +295,30 @@ const collectDefinitionReferrers = (
   prefix: string,
   referrers: Map<string, Set<string>>,
 ): void => {
-  if (!isRecord(node)) return;
-  if (Object.hasOwn(node, "$ref")) {
-    const reference = node.$ref;
-    if (typeof reference === "string" && reference.startsWith(prefix))
-      addReferrer(referrers, reference.slice(prefix.length), caller);
-  }
-  for (const key in node) {
-    if (!Object.hasOwn(node, key)) continue;
-    const value = node[key];
-    if (schemaMaps.has(key)) {
-      if (!isRecord(value)) continue;
-      for (const name in value) {
-        if (Object.hasOwn(value, name))
-          collectDefinitionReferrers(caller, value[name], prefix, referrers);
-      }
-    } else if (schemaArrays.has(key)) {
-      if (!Array.isArray(value)) continue;
-      for (let i = 0; i < value.length; i++)
-        collectDefinitionReferrers(caller, value[i], prefix, referrers);
-    } else if (schemaChildren.has(key)) {
-      if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++)
-          collectDefinitionReferrers(caller, value[i], prefix, referrers);
-      } else {
-        collectDefinitionReferrers(caller, value, prefix, referrers);
-      }
+  const visit = (node: unknown): boolean => {
+    if (!isRecord(node)) return true;
+    if (Object.hasOwn(node, "$ref")) {
+      const reference = node.$ref;
+      if (typeof reference === "string" && reference.startsWith(prefix))
+        addReferrer(referrers, reference.slice(prefix.length), caller);
     }
-  }
+    return everySchemaChild(node, visit);
+  };
+  visit(node);
 };
 
 const redirectWithAliases = (
   node: unknown,
   aliases: ReadonlyMap<string, string>,
   prefix: string,
-  options?: {
-    readonly ownKeyword?: DefinitionKeyword;
-    readonly onTarget?: (target: string) => void;
-  },
+  onTarget?: (target: string) => void,
+  ownKeyword?: DefinitionKeyword,
 ): unknown => {
   if (!isRecord(node)) return node;
-  const onTarget = options?.onTarget;
   const rebuilt = mapSchemaChildren(
     node,
-    (child) =>
-      redirectWithAliases(
-        child,
-        aliases,
-        prefix,
-        onTarget === undefined ? undefined : { onTarget },
-      ),
-    options?.ownKeyword,
+    (child) => redirectWithAliases(child, aliases, prefix, onTarget),
+    ownKeyword,
   );
   if (!Object.hasOwn(rebuilt, "$ref")) return rebuilt;
   const reference = rebuilt.$ref;
@@ -451,7 +394,7 @@ const runMergeRound = (
       state.live.get(name),
       roundMerged,
       prefix,
-      { onTarget: (target) => addReferrer(state.referrers, target, name) },
+      (target) => addReferrer(state.referrers, target, name),
     );
     state.live.set(name, nextBody);
   }
@@ -461,19 +404,19 @@ const runMergeRound = (
     if (existing === undefined) {
       state.firstByBody.set(text, name);
       state.bodyText.set(name, text);
-    } else if (state.order.get(name)! < state.order.get(existing)!) {
-      state.firstByBody.set(text, name);
-      state.bodyText.set(name, text);
-      state.bodyText.delete(existing);
-      state.live.delete(existing);
-      nextMerged.set(existing, name);
-      state.finalAlias.set(existing, name);
-    } else {
-      state.bodyText.delete(name);
-      state.live.delete(name);
-      nextMerged.set(name, existing);
-      state.finalAlias.set(name, existing);
+      continue;
     }
+    const nameWins = state.order.get(name)! < state.order.get(existing)!;
+    const winner = nameWins ? name : existing;
+    const loser = nameWins ? existing : name;
+    if (nameWins) {
+      state.firstByBody.set(text, winner);
+      state.bodyText.set(winner, text);
+    }
+    state.bodyText.delete(loser);
+    state.live.delete(loser);
+    nextMerged.set(loser, winner);
+    state.finalAlias.set(loser, winner);
   }
   return nextMerged;
 };
@@ -490,21 +433,25 @@ const mergeIdenticalDefinitions = (
 ): Schema => {
   const definitions = root[keyword] as Schema;
   const state = seedMergeState(definitions, prefix);
-  let roundMerged: Map<string, string> = new Map(state.finalAlias);
+  // Each round finishes reading its incoming aliases before recording new ones.
+  let roundMerged = state.finalAlias;
   while (roundMerged.size > 0)
     roundMerged = runMergeRound(state, roundMerged, prefix);
   if (state.finalAlias.size === 0) return root;
-  const resolvedAlias = new Map<string, string>();
   for (const [loser, initial] of state.finalAlias) {
     let target = initial;
     while (state.finalAlias.has(target)) target = state.finalAlias.get(target)!;
-    resolvedAlias.set(loser, target);
+    state.finalAlias.set(loser, target);
   }
   const mergedDefinitions: Schema = {};
   for (const [name, body] of state.live)
     setOwnSchemaProperty(mergedDefinitions, name, body);
-  const redirectedRoot = redirectWithAliases(root, resolvedAlias, prefix, {
-    ownKeyword: keyword,
-  }) as Schema;
+  const redirectedRoot = redirectWithAliases(
+    root,
+    state.finalAlias,
+    prefix,
+    undefined,
+    keyword,
+  ) as Schema;
   return { ...redirectedRoot, [keyword]: mergedDefinitions };
 };

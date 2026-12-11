@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { createOwnedArtifactClient } from "../../../support/artifactClientScope.js";
 import { join } from "node:path";
 
@@ -6,10 +7,8 @@ import { describe, expect, it } from "vitest";
 import { writeOrderedZip } from "../../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
 import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
-import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 
 describe("artifact extraction identity", () => {
   it("uses code-point order for path-independent extraction identities", async () => {
@@ -17,7 +16,7 @@ describe("artifact extraction identity", () => {
     const source = join(root, "source.zip");
     await writeOrderedZip(source, ["ä.js", "a.js", "Z.js"]);
     const result = await createOwnedArtifactClient(
-      await archiveTarget(source),
+      await admittedTarget(source),
     ).execute(
       "extract_artifact",
       artifactExtractionExecutionSchema.parse({
@@ -34,9 +33,3 @@ describe("artifact extraction identity", () => {
     );
   });
 });
-
-const archiveTarget = async (path: string): Promise<BinaryTarget> => {
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};

@@ -250,8 +250,22 @@ export class IdaOperationRunner {
         userMessage: message,
         conformsToInputContract: true,
         related: { operations: ["list_procedures", "search_procedures"] },
-        remediationAction:
-          "Choose an observed name or address from the current IDA inventory; search_procedures or list_procedures reports them. An inventory miss leaves the function's presence in the artifact unknown.",
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Choose an observed name or address from the current IDA inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text: "An inventory miss leaves the function's presence in the artifact unknown.",
+          },
+        ],
       },
       [
         {

@@ -1,6 +1,7 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
+import { schemaBytes } from "./advertisedSchemaValidator.fixture.js";
 import { schemaDepth } from "./compactJsonSchema.js";
 import {
   compactAdvertisedOutputSchema,
@@ -9,9 +10,6 @@ import {
 import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "./mcpSchemaPresentation.js";
 import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
 import { toolContract } from "./toolContracts.js";
-
-const serializedBytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
 
 const annotatedSchema = {
   type: "object",
@@ -79,7 +77,7 @@ describe("compact advertised output schema", () => {
     const validate = new Ajv2020({ strict: false }).compile(schema);
     expect(validate({ count: 5, deep: {} })).toBe(true);
     expect(validate({ count: null, deep: {} })).toBe(true);
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(100_000);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(100_000);
   });
 
   it("keeps untyped deep schemas accepting every value after pruning", () => {
@@ -171,7 +169,7 @@ describe("compact advertised output schema", () => {
       128,
     );
     expect(presentation).toBe("reduced");
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(128);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(128);
     const validate = new Ajv2020({ strict: false }).compile(schema);
     expect(validate(["anything"])).toBe(true);
     expect(validate({ also: "anything" })).toBe(true);
@@ -245,7 +243,7 @@ describe("compact object-union output schemas", () => {
     expect(validate(unavailable)).toBe(true);
     expect(validate(stale)).toBe(true);
     expect(validate([])).toBe(false);
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(
       COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
     );
   });
@@ -284,7 +282,7 @@ describe("compact object-union output schemas", () => {
       }),
     ).toBe(true);
     expect(validate([])).toBe(false);
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(
       COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
     );
   });

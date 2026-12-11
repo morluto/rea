@@ -33,6 +33,14 @@ export const hasWindowsReservedFilenameCharacter = (name: string): boolean =>
 export const hasWindowsTrailingDotOrSpace = (name: string): boolean =>
   /[. ]$/u.test(name);
 
+/**
+ * Whether a name is exactly `NUL`. Win32 path normalization maps a final
+ * `NUL` segment to the null device, so a file Node creates literally is
+ * opened as the device (or as missing) by other Win32 programs.
+ */
+export const isWindowsNullDeviceName = (name: string): boolean =>
+  /^nul$/iu.test(name);
+
 /** Windows device-name stems shared by path and bundle-name validation. */
 export const WINDOWS_DEVICE_NAME_STEMS =
   "con|conin\\$|conout\\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";

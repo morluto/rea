@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -218,12 +219,7 @@ const discoverLanguageDefinitionFiles = async (
         entries = await readdir(directory);
       } catch (cause: unknown) {
         // A module may contain no language directory; inability to read one is not absence.
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-        )
-          return;
+        if (isMissingPathError(cause)) return;
         throw cause;
       }
       const ldefs: string[] = [];

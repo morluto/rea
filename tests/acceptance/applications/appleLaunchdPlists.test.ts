@@ -7,6 +7,7 @@ import { expect } from "vitest";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
 import { compareUnicodeCodePoints } from "../../../src/domain/unicodeCodePointOrder.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { appleLaunchdPlistCases } from "../../fixtures/appleLaunchdPlists.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -16,24 +17,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apple-launchd-cli-");
     const environment = { HOME: root, USERPROFILE: root };
-    const expected = [
-      [
-        "LaunchDaemons/Sample.app/Contents/Library/LaunchAgents/agent.plist",
-        "agent",
-      ],
-      [
-        "LaunchDaemons/Sample.app/Contents/Resources/LaunchDaemons/Nested.app/Contents/Library/LaunchAgents/nested.plist",
-        "agent",
-      ],
-      [
-        "LaunchAgents/Other.app/Contents/Library/LaunchDaemons/daemon.plist",
-        "daemon",
-      ],
-      [
-        "launchdaemons/Case.app/contents/library/launchagents/mixed.plist",
-        "agent",
-      ],
-    ] as const;
+    const expected = appleLaunchdPlistCases();
     const writer = new ZipWriter(new Uint8ArrayWriter());
     for (const [path] of expected)
       await writer.add(path, new TextReader("<plist/>"));

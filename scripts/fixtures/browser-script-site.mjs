@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 /** Independently authored modules and competing query variants for export verification. */
 export async function startBrowserScriptSite() {
@@ -39,11 +40,6 @@ export async function startBrowserScriptSite() {
     origin: `http://127.0.0.1:${address.port}`,
     assets,
     counts,
-    close: () =>
-      new Promise((resolve, reject) =>
-        server.close((cause) =>
-          cause === undefined ? resolve() : reject(cause),
-        ),
-      ),
+    close: () => promisify(server.close).call(server),
   };
 }

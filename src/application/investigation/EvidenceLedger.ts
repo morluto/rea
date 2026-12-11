@@ -25,6 +25,7 @@ import {
   adoptEvidenceDisplayMetadata,
   evidenceDisplayMetadataAgree,
   evidenceFileTarget,
+  indexEvidenceById,
   type Evidence,
 } from "../../domain/evidence.js";
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
@@ -694,9 +695,7 @@ export class EvidenceLedger {
   }
 
   #commit(bundle: EvidenceBundle): void {
-    const records = new Map(
-      bundle.records.map((evidence) => [evidence.evidence_id, evidence]),
-    );
+    const records = indexEvidenceById(bundle.records);
     const unknownRevisions = new Map(
       bundle.unknowns.map((unknown) => [unknownRevisionKey(unknown), unknown]),
     );

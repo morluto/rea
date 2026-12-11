@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ESP32C3_APP_SEGMENTS,
@@ -13,11 +14,7 @@ import {
   espImage,
 } from "../fixtures/espImage.js";
 import { ESP8266_REFUSAL } from "../../src/domain/firmware/espImage.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import {
-  artifactExtractionResultSchema,
-  type ArtifactInventoryResult,
-} from "../../src/domain/artifactGraph.js";
+import type { ArtifactInventoryResult } from "../../src/domain/artifactGraph.js";
 import { ESP_IMAGE_LIMITATIONS } from "../../src/domain/firmware/espImageFacts.js";
 
 const assertAppFacts = (graph: ArtifactInventoryResult, bytes: Buffer) => {
@@ -151,13 +148,7 @@ cliTest.for(cases)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     const first = graph.occurrences.find(
       (row) => row.logical_path === segments[0],
@@ -211,13 +202,7 @@ cliTest(
       ],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(
       Buffer.compare(
         await readFile(join(result.output_root, "segment-01.bin")),

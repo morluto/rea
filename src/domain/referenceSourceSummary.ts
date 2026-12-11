@@ -28,12 +28,12 @@ export const createHistoricalSourceSummary = (
 ) => {
   const manifest = createHistoricalSourceManifest(graph);
   const counts = {
-    entries: graph.entries.length,
+    entries: manifest.entry_count,
     files: 0,
     directories: 0,
     symlinks: 0,
     unknown: 0,
-    relationships: graph.relationships.length,
+    relationships: manifest.relationship_count,
     parse_failures: graph.parse_failures.length,
     exclusions: graph.exclusions.length,
   };
@@ -92,7 +92,7 @@ export const createHistoricalSourceSummary = (
     outline: {
       depth: outlineDepth,
       entries: outline,
-      omitted_entry_count: graph.entries.length - outline.length,
+      omitted_entry_count: counts.entries - outline.length,
     },
   };
 };

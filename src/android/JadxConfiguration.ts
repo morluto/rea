@@ -1,4 +1,5 @@
 import type { HostPlatform } from "../platform/HostPlatform.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   DEFAULT_JADX_OPERATION_TIMEOUT_MS,
@@ -123,7 +124,7 @@ const jadxFailureRemediation = (kind: JadxFailureKind): string => {
     case "operation_timeout":
       return JADX_OPERATION_TIMEOUT_REMEDIATION;
     case "jar":
-      return JADX_JAR_CONFIGURATION_REMEDIATION;
+      return toolSetupRemediation("jadx", JADX_JAR_CONFIGURATION_REMEDIATION);
     case "java_probe":
       return JADX_JAVA_PROBE_REMEDIATION;
     case "unsupported_host":

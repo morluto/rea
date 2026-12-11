@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { Evidence } from "../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
 import {
   readEvidenceBundle,
   type EvidenceBundle,
@@ -49,9 +49,7 @@ export const resolveReconstructionObligationLedgerRequest = (
     path: ["evidence_bundle"],
   });
   if (!bundle.ok) return bundle;
-  const records = new Map(
-    bundle.value.records.map((record) => [record.evidence_id, record]),
-  );
+  const records = indexEvidenceById(bundle.value.records);
   for (const [
     index,
     obligation,

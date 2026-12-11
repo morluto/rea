@@ -1,6 +1,5 @@
 import {
   machoSelectionAnswersArchitecture,
-  machoSliceFamily,
   metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -16,7 +15,7 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import { artifactRangeLocation } from "./artifactRange.js";
 
@@ -34,7 +33,7 @@ export class NativeToolchainService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: identifyNativeToolchainInputSchema,
@@ -42,10 +41,7 @@ export class NativeToolchainService {
         provider: this.provider,
         invalidOutputMessage:
           "Native toolchain provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,
@@ -77,12 +73,8 @@ const validReport = (
   if (report.coverage.examined_bytes > input.max_scan_bytes) return false;
   if (reportedToolchainVersionBytes(report.markers) > input.max_version_bytes)
     return false;
-  const requested = input.architecture;
-  if (!machoSelectionAnswersArchitecture(report.selected_slice, requested))
-    return false;
-  // Reports name the CPU family; arm64e and arm64e.x1 select arm64 slices.
-  return (
-    requested === undefined ||
-    report.architecture === machoSliceFamily(requested)
+  return machoSelectionAnswersArchitecture(
+    report.selected_slice,
+    input.architecture,
   );
 };

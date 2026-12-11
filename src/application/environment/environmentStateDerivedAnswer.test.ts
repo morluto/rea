@@ -16,7 +16,10 @@ import {
   RESTAMPED_ROWS,
   STALE_SLUG_ROWS,
 } from "../../../tests/fixtures/environmentStateWriteViews.js";
-import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
+import {
+  objectBody,
+  servedFrom,
+} from "../../../tests/fixtures/environmentStateServing.js";
 import {
   bookClock,
   numberedUuid,
@@ -26,12 +29,6 @@ import type { JsonValue } from "../../domain/jsonValue.js";
 /** The clock the first served write of a capture of `rows` stamps: one second past the served clock's start. */
 const firstServedClock = (rows: readonly unknown[]): string =>
   bookClock(rows.length + 1);
-
-const objectOf = (body: JsonValue | undefined): Record<string, JsonValue> => {
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    throw new Error("Expected an object body");
-  return body;
-};
 
 describe("served path-derived fields", () => {
   it.each([false, true])(
@@ -74,7 +71,7 @@ describe("served path-derived fields", () => {
 describe("served values an application derives from others", () => {
   it("stamps a created tag's clocks with trailing fraction zeros dropped, as the capture spelled them", () => {
     const tags = servedFrom(TAG_ROWS);
-    const created = objectOf(
+    const created = objectBody(
       tags.answer("post_tags", { body: { name: "Spare" } }).body,
     );
     expect(created).toMatchObject({
@@ -87,7 +84,7 @@ describe("served values an application derives from others", () => {
   it("composes a created bookmark's snapshot address from the served clock and the sent URL", () => {
     const bookmarks = servedFrom(BOOKMARK_ROWS);
     const url = "https://pier.example.test/inspection";
-    const created = objectOf(
+    const created = objectBody(
       bookmarks.answer("post_bookmarks", { body: { url, title: "Pier" } }).body,
     );
     const digits = firstServedClock(BOOKMARK_ROWS)
@@ -102,7 +99,7 @@ describe("served values an application derives from others", () => {
   it("gives a created folder a fresh numeric id and an address that follows its uid and title, and renames it", () => {
     const folders = servedFrom(FOLDER_ROWS);
     const uid = numberedUuid(200);
-    const created = objectOf(
+    const created = objectBody(
       folders.answer("post_folders", {
         body: { uid, title: "New Folder Name" },
       }).body,
@@ -116,7 +113,7 @@ describe("served values an application derives from others", () => {
     expect([
       1655476044521472, 1656166527623168, 1656166745726976,
     ]).not.toContain(created["id"]);
-    const renamed = objectOf(
+    const renamed = objectBody(
       folders.answer("put_folders_by_uuid", {
         uuid: uid,
         body: { title: "Moved Folder" },
@@ -141,10 +138,10 @@ describe("served creates learned from every call", () => {
       ),
     );
     expect(
-      objectOf(books.answer("post_books", { body: { name: "Plain" } }).body),
+      objectBody(books.answer("post_books", { body: { name: "Plain" } }).body),
     ).toMatchObject({ name: "Plain", shelf: "general" });
     expect(
-      objectOf(
+      objectBody(
         books.answer("post_books", { body: { name: "Kept", shelf: "attic" } })
           .body,
       ),
@@ -155,7 +152,7 @@ describe("served creates learned from every call", () => {
 describe("served objects that repeat a named entity, and sorted arrays", () => {
   it("embeds the shelf a create names as the environment holds it, lists it with the listed keys, and refuses an unknown shelf", () => {
     const books = servedFrom(FILED_ROWS);
-    const created = objectOf(
+    const created = objectBody(
       books.answer("post_books", { body: { name: "Pilot Guide", shelf_id: 2 } })
         .body,
     );
@@ -196,12 +193,12 @@ describe("served objects that repeat a named entity, and sorted arrays", () => {
     "answers a create with the shelf only when it names one, whichever recorded create was first (shelf first: %s)",
     (shelfFirst) => {
       const books = servedFrom(optionallyFiledRows(shelfFirst));
-      const plain = objectOf(
+      const plain = objectBody(
         books.answer("post_books", { body: { name: "Loose Leaf" } }).body,
       );
       expect(plain).toMatchObject({ name: "Loose Leaf" });
       expect(plain).not.toHaveProperty("shelf");
-      const shelved = objectOf(
+      const shelved = objectBody(
         books.answer("post_books", {
           body: { name: "Pilot Guide", shelf_id: 1 },
         }).body,
@@ -216,7 +213,7 @@ describe("served objects that repeat a named entity, and sorted arrays", () => {
   it("stores the tags a create sends in code-point order", () => {
     const books = servedFrom(TAGGED_ROWS);
     expect(
-      objectOf(
+      objectBody(
         books.answer("post_books", {
           body: { name: "Logbook", tags: ["wind", "ice", "fog"] },
         }).body,
@@ -228,7 +225,7 @@ describe("served objects that repeat a named entity, and sorted arrays", () => {
 describe("served writes whose answers show the entity otherwise than reads do", () => {
   it("answers a create as the application answered it and holds the fields its read-back showed", () => {
     const tags = servedFrom(READ_BACK_TAG_ROWS);
-    const created = objectOf(
+    const created = objectBody(
       tags.answer("post_tags", { body: { name: "Saltmarsh Gate" } }).body,
     );
     expect(Object.keys(created).sort()).toEqual(
@@ -260,7 +257,7 @@ describe("served writes whose answers show the entity otherwise than reads do", 
 
   it("slugs a renamed tag anew whatever slug the call sends back", () => {
     const tags = servedFrom(STALE_SLUG_ROWS);
-    const renamed = objectOf(
+    const renamed = objectBody(
       tags.answer("put_tags_by_id", {
         id: "2",
         body: {
@@ -280,7 +277,7 @@ describe("served writes whose answers show the entity otherwise than reads do", 
 
   it("stamps a post's modification time anew rather than storing the one the call sends back", () => {
     const posts = servedFrom(RESTAMPED_ROWS);
-    const edited = objectOf(
+    const edited = objectBody(
       posts.answer("put_posts_by_id", {
         id: "1",
         body: { id: 1, title: "Winter rota v4", updated_at: bookClock(4) },

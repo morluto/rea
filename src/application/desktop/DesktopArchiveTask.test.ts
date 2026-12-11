@@ -33,6 +33,13 @@ const FREECAD = join(
 );
 const PLATE = "Documents/plate.FCStd";
 const LIST = "Documents/list.odt";
+const listValueEquals = <T>(pointer: string, value: T) => ({
+  kind: "value_equals",
+  file: LIST,
+  pointer,
+  value,
+});
+
 /** The list's paragraphs, by their prefixed element names. */
 const LIST_TEXT =
   "/entries/[name=content.xml]/view/root/children/[name=office:body]/children/[name=office:text]/children";
@@ -168,12 +175,7 @@ it.each([
       compression: "gzip",
     });
     const { result } = await exportTask(folder, [
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: "/entries/[name=state.json]/view/title",
-        value: "done",
-      },
+      listValueEquals("/entries/[name=state.json]/view/title", "done"),
     ]);
     if (accepted) {
       if (result instanceof Error) throw result;
@@ -288,33 +290,21 @@ describe("documents saved as zip archives", () => {
     const content = entries?.find(({ name }) => name === "content.xml");
     expect(entries).toHaveLength(3);
     if (content === undefined) throw new Error("Missing archived content.xml");
-    const milk = {
-      kind: "value_equals",
-      file: LIST,
-      pointer: `${LIST_TEXT}/[name=text:p]/children/0`,
-      value: "Buy milk",
-    };
+    const milk = listValueEquals(
+      `${LIST_TEXT}/[name=text:p]/children/0`,
+      "Buy milk",
+    );
     const { result, directory } = await exportTask(folder, [
       { ...HOLE, value: 5.005 },
       milk,
-      { kind: "value_equals", file: LIST, pointer: "/entries", value: entries },
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: "/entries/[name=content.xml]/size",
-        value: content.size,
-      },
+      listValueEquals("/entries", entries),
+      listValueEquals("/entries/[name=content.xml]/size", content.size),
       {
         kind: "value_absent",
         file: LIST,
         pointer: "/entries/[name=comments.xml]",
       },
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: "/entries/[name=content.xml]",
-        value: content,
-      },
+      listValueEquals("/entries/[name=content.xml]", content),
     ]);
     expect(
       result,
@@ -395,12 +385,7 @@ describe("paragraphs split into runs", () => {
 
     const first = await exportTask(folder, [
       HOLE,
-      {
-        kind: "value_equals",
-        file: LIST,
-        pointer: `${paragraph}/children/0`,
-        value: "Buy oat milk",
-      },
+      listValueEquals(`${paragraph}/children/0`, "Buy oat milk"),
     ]);
     expect(first.result).toBeInstanceOf(Error);
     // The first run holds only the text before the first span.

@@ -1,3 +1,4 @@
+import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -25,7 +26,11 @@ import {
   analysisViewCoverageSchema,
   nullableCollectionViewCoverageSchema,
 } from "./analysisViewCoverage.js";
-import { artifactSchema, viewResultBaseFields } from "./analysisViewBase.js";
+import {
+  artifactSchema,
+  viewResultBaseFields,
+  viewPageVariants,
+} from "./analysisViewBase.js";
 import { recordedArrayViewSchema } from "./analysisViewRequest.js";
 import { evidenceJsonViewRequestSchema } from "./evidenceJsonView.js";
 import {
@@ -325,6 +330,9 @@ import {
 } from "./summarySchemas/sourceToBundleSummarySchemas.js";
 import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
 import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
+import { uniffiLibrarySummaryViewResultSchema } from "./summarySchemas/uniffiLibrarySummarySchema.js";
+import { protobufDescriptorsSummaryViewResultSchema } from "./summarySchemas/protobufDescriptorsSummarySchema.js";
+import { managedFeatureInventorySummaryViewResultSchema } from "./summarySchemas/managedFeatureInventorySummarySchema.js";
 import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
 import {
   webBundlePageViewResultSchema,
@@ -411,6 +419,7 @@ export {
   nativeExportsSummaryViewResultSchema,
   nativeFeatureTraceSummaryViewResultSchema,
   nativeFunctionMatchingSummaryViewResultSchema,
+  artifactFamilyClusteringSummaryViewResultSchema,
   nativeFunctionSummaryViewResultSchema,
   nativeInventorySummaryViewResultSchema,
   nativeLoadImageSummaryViewResultSchema,
@@ -438,6 +447,9 @@ export {
   uefiFirmwareSummaryViewResultSchema,
   vsixPackageSummaryViewResultSchema,
   bamlDocumentSummaryViewResultSchema,
+  uniffiLibrarySummaryViewResultSchema,
+  protobufDescriptorsSummaryViewResultSchema,
+  managedFeatureInventorySummaryViewResultSchema,
   wasmArtifactSummaryViewResultSchema,
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
@@ -464,6 +476,9 @@ const viewResultBase = {
     "inspect_nuget_nupkg",
     "inspect_vsix_package",
     "inspect_baml",
+    "inspect_uniffi_library",
+    "recover_protobuf_descriptors",
+    "inventory_managed_features",
     "inspect_oci_image_layout",
     "inspect_erlang_beam",
     "inspect_devicetree",
@@ -628,16 +643,12 @@ const nativeFeatureTracePage = <
     summary: nativeFeatureTraceSummarySchema,
     items: nativeFeatureTraceViewItems[collection],
   });
-const nativeFeatureTracePageViewResultSchema = z
-  .object({ kind: z.literal("native-feature-trace") })
-  .passthrough()
-  .pipe(
-    z.union([
-      nativeFeatureTracePage("matches"),
-      nativeFeatureTracePage("references"),
-      nativeFeatureTracePage("unknowns"),
-    ]),
-  );
+const nativeFeatureTracePageViewResultSchema = viewPageVariants(
+  z.literal("native-feature-trace"),
+  nativeFeatureTracePage("matches"),
+  nativeFeatureTracePage("references"),
+  nativeFeatureTracePage("unknowns"),
+);
 
 const procedureReferencePage = <
   Collection extends keyof typeof procedureReferenceViewRequests,
@@ -655,15 +666,11 @@ const procedureReferencePage = <
     items: procedureReferenceViewItems[collection],
     byte_limited: z.boolean(),
   });
-const procedureReferencePageViewResultSchema = z
-  .object({ kind: z.literal("native-procedure-references") })
-  .passthrough()
-  .pipe(
-    z.union([
-      procedureReferencePage("references"),
-      procedureReferencePage("unresolved_calls"),
-    ]),
-  );
+const procedureReferencePageViewResultSchema = viewPageVariants(
+  z.literal("native-procedure-references"),
+  procedureReferencePage("references"),
+  procedureReferencePage("unresolved_calls"),
+);
 
 const batchDecompilePage = {
   ...viewResultBase,
@@ -673,23 +680,19 @@ const batchDecompilePage = {
   parent_operation: z.literal("batch_decompile"),
 };
 // The kind tag keeps dispatch while each collection keeps exactly its own shape.
-export const batchDecompileViewResultSchema = z
-  .object({ kind: z.literal("batch-decompile") })
-  .passthrough()
-  .pipe(
-    z.union([
-      z.strictObject({
-        ...batchDecompilePage,
-        view: batchDecompileViewCollections.items.request,
-        items: batchDecompileViewCollections.items.rows,
-      }),
-      z.strictObject({
-        ...batchDecompilePage,
-        view: batchDecompileViewCollections.pseudocode.request,
-        item: batchDecompileViewCollections.pseudocode.item,
-      }),
-    ]),
-  );
+export const batchDecompileViewResultSchema = viewPageVariants(
+  z.literal("batch-decompile"),
+  z.strictObject({
+    ...batchDecompilePage,
+    view: batchDecompileViewCollections.items.request,
+    items: batchDecompileViewCollections.items.rows,
+  }),
+  z.strictObject({
+    ...batchDecompilePage,
+    view: batchDecompileViewCollections.pseudocode.request,
+    item: batchDecompileViewCollections.pseudocode.item,
+  }),
+);
 
 /** Bind the existing nested facet selection to its producer-owned rows. */
 const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
@@ -704,23 +707,19 @@ const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
 
 // The input tag preserves kind dispatch; the output projection advertises the
 // correlated pages without adding a discriminator to their public wire shape.
-const machoPageViewResultSchema = z
-  .object({ kind: z.literal("macho") })
-  .passthrough()
-  .pipe(
-    z.union([
-      machoPage("entrypoints"),
-      machoPage("architectures"),
-      machoPage("build_metadata"),
-      machoPage("load_commands"),
-      machoPage("dependencies"),
-      machoPage("imports"),
-      machoPage("exports"),
-      machoPage("segments"),
-      machoPage("encryption"),
-      machoPage("provenance"),
-    ]),
-  );
+const machoPageViewResultSchema = viewPageVariants(
+  z.literal("macho"),
+  machoPage("entrypoints"),
+  machoPage("architectures"),
+  machoPage("build_metadata"),
+  machoPage("load_commands"),
+  machoPage("dependencies"),
+  machoPage("imports"),
+  machoPage("exports"),
+  machoPage("segments"),
+  machoPage("encryption"),
+  machoPage("provenance"),
+);
 
 /** Projected facts for one selected view of retained analysis Evidence. */
 export const analysisViewResultSchema = z.discriminatedUnion("kind", [
@@ -896,6 +895,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeProcedureReferencesSummaryViewResultSchema,
     nativeLoadImageSummaryViewResultSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
+    artifactFamilyClusteringSummaryViewResultSchema,
     nativeFunctionSummaryViewResultSchema,
     sourceToBundleSummaryViewResultSchema,
     endpointComparisonSummaryViewResultSchema,
@@ -912,6 +912,9 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nugetNupkgSummaryViewResultSchema,
     vsixPackageSummaryViewResultSchema,
     bamlDocumentSummaryViewResultSchema,
+    uniffiLibrarySummaryViewResultSchema,
+    protobufDescriptorsSummaryViewResultSchema,
+    managedFeatureInventorySummaryViewResultSchema,
     ociImageLayoutSummaryViewResultSchema,
   ]),
   z.strictObject({
@@ -1150,6 +1153,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     inventory_evidence_ids: z.array(prefixedDigestSchema("ev")).min(1),
     source_complete: z.boolean(),
     items: artifactInventoryItemsSchema,
+    byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
 ]);

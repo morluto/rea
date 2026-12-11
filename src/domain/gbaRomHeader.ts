@@ -5,7 +5,11 @@ import type {
   GbaRomEntryMetadata,
   GbaRomMetadata,
 } from "./formatMetadata/handheldRomMetadata.js";
-import { handheldText } from "./gameBoyRomHeader.js";
+import { hex } from "./gameBoyRomHeader.js";
+import {
+  nulTerminatedPrintableAscii,
+  printableAscii,
+} from "./printableAscii.js";
 import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { GbaRomMetadata };
@@ -55,16 +59,9 @@ const LOGO_SHA256 =
 export const GBA_HEADER_ENTRY = "header.bin";
 export const GBA_PROGRAM_ENTRY = "program.bin";
 
-const hex = (value: number, digits: number): string =>
-  `0x${value.toString(16).padStart(digits, "0")}`;
-
 /** A little-endian {@link BinaryReader} over caller-validated header bytes. */
 const headerReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    GBA_FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, GBA_FORMAT);
 
 /** Whether `word` is ARM `B` with condition AL (top byte 0xEA). */
 const isArmBranch = (word: number): boolean => word >>> 24 === 0xea;
@@ -274,19 +271,15 @@ export const parseGbaRom = (
   const [titleStart, titleEnd] = GBA_FIELD.title;
   const [gameStart, gameEnd] = GBA_FIELD.gameCode;
   const [makerStart, makerEnd] = GBA_FIELD.makerCode;
-  const fixedWidth = (bytes: Uint8Array): string =>
-    Array.from(bytes, (value) =>
-      value >= 0x20 && value <= 0x7e ? String.fromCharCode(value) : "?",
-    ).join("");
   const metadata = {
     kind: "gba-rom",
     rom_bytes: fileSize,
     entry,
     nintendo_logo: logo,
     title_raw_hex: hexBytes(header.subarray(titleStart, titleEnd)),
-    title: handheldText(header.subarray(titleStart, titleEnd)),
-    game_code: fixedWidth(header.subarray(gameStart, gameEnd)),
-    maker_code: fixedWidth(header.subarray(makerStart, makerEnd)),
+    title: nulTerminatedPrintableAscii(header.subarray(titleStart, titleEnd)),
+    game_code: printableAscii(header.subarray(gameStart, gameEnd)),
+    maker_code: printableAscii(header.subarray(makerStart, makerEnd)),
     fixed_value: fixedValue,
     unit_code: byte(GBA_FIELD.unitCode),
     device_type: byte(GBA_FIELD.deviceType),
