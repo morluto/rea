@@ -469,19 +469,13 @@ const classifyPresence = (
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
   const covered = input.absenceCovered;
-  if (input.leftOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "added" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  if (input.rightOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "removed" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  return null;
+  const leftMissing = input.leftOccurrence === undefined;
+  if (!leftMissing && input.rightOccurrence !== undefined) return null;
+  return {
+    ...base,
+    classification: covered ? (leftMissing ? "added" : "removed") : "unknown",
+    dimensions: [covered ? "content" : "availability"],
+  };
 };
 
 const classifyIntegrity = (
