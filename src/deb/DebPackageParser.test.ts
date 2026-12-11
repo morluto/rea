@@ -1368,7 +1368,7 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   );
 });
 
-it("resolves inherited global PAX size before member framing while preserving local overrides", async () => {
+it("resolves inherited, overridden and locally cleared PAX sizes before member framing", async () => {
   const globalPayload = Buffer.from("global-body!");
   const globalBlock = Buffer.alloc(512);
   globalBlock.set(globalPayload);
@@ -1390,7 +1390,15 @@ it("resolves inherited global PAX size before member framing while preserving lo
     }),
     tarMember({ name: "./usr/share/local-override" }),
     localBlock,
-    // Clear global PAX size so the third member uses its own ustar header size.
+    // A local deletion uses the ustar size for this member only.
+    tarMember({
+      name: "./PaxHeaders/local-deletion",
+      type: "x",
+      content: paxRecord("size", ""),
+    }),
+    tarMember({ name: "./usr/share/local-deletion", content: "abcde" }),
+    tarMember({ name: "./usr/share/inherited-again" }),
+    globalBlock,
     tarMember(globalPaxHeader(paxRecord("size", ""))),
     tarMember({ name: "./usr/share/header-sized", content: "abc" }),
     Buffer.alloc(1024),
@@ -1400,6 +1408,8 @@ it("resolves inherited global PAX size before member framing while preserving lo
   expect(report.data_entries.map((entry) => [entry.path, entry.size])).toEqual([
     ["usr/share/inherited", globalPayload.length],
     ["usr/share/local-override", localPayload.length],
+    ["usr/share/local-deletion", 5],
+    ["usr/share/inherited-again", globalPayload.length],
     ["usr/share/header-sized", 3],
   ]);
 });
