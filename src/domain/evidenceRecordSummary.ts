@@ -188,6 +188,9 @@ function* matchingEvidenceRecords(
   }
 }
 
+const nextOffset = (end: number, matching: number): number | null =>
+  end < matching ? end : null;
+
 interface EvidenceRecordPage {
   readonly offset?: number | undefined;
   readonly limit?: number | undefined;
@@ -249,10 +252,7 @@ export const summarizeEvidenceBundle = (
           page: {
             offset,
             limit,
-            next_offset:
-              offset + records.length < matchingRecords
-                ? offset + records.length
-                : null,
+            next_offset: nextOffset(offset + records.length, matchingRecords),
           },
         }
       : {}),
@@ -358,7 +358,6 @@ const recordSelection = (
   const missing = records.flatMap(({ evidence_links: links }) =>
     links.filter((link) => !hasEvidence(link)),
   );
-  const end = offset + records.length;
   return {
     kind: "evidence-record-selection",
     filters: selectedFilters(filters),
@@ -366,7 +365,7 @@ const recordSelection = (
     matching_records: matching,
     offset,
     limit,
-    next_offset: end < matching ? end : null,
+    next_offset: nextOffset(offset + records.length, matching),
     records,
     missing_evidence_links: uniqueSorted(missing),
     limitations: [...EVIDENCE_RECORD_SELECTION_LIMITATIONS],
@@ -498,7 +497,6 @@ export const inspectEvidenceLinks = (
       matchingLinks += 1;
     }
   }
-  const end = offset + rows.length;
   return {
     kind: "evidence-link-inspection",
     filters: selectedFilters(filters),
@@ -521,7 +519,7 @@ export const inspectEvidenceLinks = (
     offset,
     limit,
     matching_links: matchingLinks,
-    next_offset: end < matchingLinks ? end : null,
+    next_offset: nextOffset(offset + rows.length, matchingLinks),
     rows,
     limitations: [
       ...EVIDENCE_LINK_INSPECTION_LIMITATIONS,
