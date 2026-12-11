@@ -2077,6 +2077,7 @@
 * share positioned JavaScript initializer origins ([#19076](https://github.com/morluto/rea/issues/19076)) ([14af40f](https://github.com/morluto/rea/commit/14af40f85ebe972feabe8972cdebfa061125d797))
 * share prefixed canonical fact identities ([#18379](https://github.com/morluto/rea/issues/18379)) ([78d8230](https://github.com/morluto/rea/commit/78d82301ff7953916645c02e6bab1fceac2b53d8))
 * share process capture error details ([#18455](https://github.com/morluto/rea/issues/18455)) ([5c3c652](https://github.com/morluto/rea/commit/5c3c6529dc370ee1a134ec6c8e85f053d13a297d))
+* share process native relation projection ([#19131](https://github.com/morluto/rea/issues/19131)) ([1816c3b](https://github.com/morluto/rea/commit/1816c3b3319562433143f0317e7c6a8629dbce3e))
 * share ProGuard member projection accounting ([#17998](https://github.com/morluto/rea/issues/17998)) ([2252913](https://github.com/morluto/rea/commit/2252913c0974065a6c79b3d63e6801d2f019f560))
 * share provider observation diagnostics copying ([#17709](https://github.com/morluto/rea/issues/17709)) ([7c35fab](https://github.com/morluto/rea/commit/7c35fab1de2d50e9a252295a9e20c9ca338fd2e0))
 * share recorded subject context in artifact views ([#18169](https://github.com/morluto/rea/issues/18169)) ([df07c8e](https://github.com/morluto/rea/commit/df07c8e35b7e3660a340896c093b6e9219bece8b))
