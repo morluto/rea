@@ -24,10 +24,8 @@ import {
 import { MAVEN_GRADLE_METADATA_FORMAT } from "./MavenGradleMetadata.errors.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataProviderIdentity.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
-import {
-  artifactFileSizeConstraintFor,
-  projectOfflineArtifactFailure,
-} from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 

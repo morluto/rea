@@ -18,10 +18,8 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import {
-  artifactFileSizeConstraintFor,
-  projectOfflineArtifactFailure,
-} from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_baml";
 

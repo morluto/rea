@@ -23,7 +23,7 @@ import {
   DEVICETREE_FORMAT,
   parseDevicetree,
 } from "../../domain/firmware/devicetreeParser.js";
-import { projectOfflineArtifactFailure } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_devicetree";
 

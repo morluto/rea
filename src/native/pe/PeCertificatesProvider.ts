@@ -26,7 +26,7 @@ import {
   type PeCertificateDecodeAllowance,
 } from "./PeCertificateAsn1.js";
 import { parsePeCertificatesFromHandle } from "./PeCertificateParser.js";
-import { projectOfflineArtifactFailure } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_pe_certificates";
 const PE_HEADER_PREFIX_BYTES = 4096;

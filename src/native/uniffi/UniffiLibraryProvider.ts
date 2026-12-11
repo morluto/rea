@@ -18,10 +18,8 @@ import {
 import { readUniffiLibrary } from "../../domain/native/uniffiLibraryDecoder.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  projectOfflineArtifactFailure,
-} from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_uniffi_library";
 
