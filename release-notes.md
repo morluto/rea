@@ -2013,6 +2013,7 @@
 * share Ghidra launch duration parsing ([#18016](https://github.com/morluto/rea/issues/18016)) ([4288ac2](https://github.com/morluto/rea/commit/4288ac294d53512b0356d823aca775ff428f03e0))
 * share Ghidra MIPS verifier calls ([#18031](https://github.com/morluto/rea/issues/18031)) ([02a975d](https://github.com/morluto/rea/commit/02a975de8c1b65ae334844fc9fe64c0695568f56))
 * share Ghidra tool call option types ([#19137](https://github.com/morluto/rea/issues/19137)) ([9cc7114](https://github.com/morluto/rea/commit/9cc7114d6bb6f27be360d2ecb5d6c83e0e938b8e))
+* share Ghidra verifier MCP session setup ([#19166](https://github.com/morluto/rea/issues/19166)) ([36faac4](https://github.com/morluto/rea/commit/36faac4ed79ff90711efa84ce4aef9a2873922a9))
 * share Ghidra verifier phase reports ([#18023](https://github.com/morluto/rea/issues/18023)) ([1339243](https://github.com/morluto/rea/commit/133924356ffa2f57b978e6981ae4e759eb80bccb))
 * share Ghidra verifier project snapshots ([#18213](https://github.com/morluto/rea/issues/18213)) ([da3d738](https://github.com/morluto/rea/commit/da3d738a94b22990f782f95dac50a205a732ec44))
 * share Go metadata page construction ([#17922](https://github.com/morluto/rea/issues/17922)) ([80c8739](https://github.com/morluto/rea/commit/80c873971fda03b484615b14ff15e52b084293ef))
