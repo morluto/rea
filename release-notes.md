@@ -1289,6 +1289,7 @@
 * **json:** share surrogate-safe string chunk boundaries ([#16884](https://github.com/morluto/rea/issues/16884)) ([0026fbf](https://github.com/morluto/rea/commit/0026fbfe94b6d1777f196236d112227fc5964f4e))
 * **json:** share the omitted-value rule ([#18967](https://github.com/morluto/rea/issues/18967)) ([7cebf0a](https://github.com/morluto/rea/commit/7cebf0adea4ec37e99588223a4f2a3f8bef8765b))
 * **json:** simplify shape type classification ([#18840](https://github.com/morluto/rea/issues/18840)) ([ec608db](https://github.com/morluto/rea/commit/ec608dbb44261898f72a5c425931dca6eb52e7bd))
+* **json:** use one shape byte accumulator ([#18976](https://github.com/morluto/rea/issues/18976)) ([f2d4693](https://github.com/morluto/rea/commit/f2d4693ec89a10d6f9d0f6cb11766a3d65318013))
 * **js:** retain only unique shape discriminants ([#17508](https://github.com/morluto/rea/issues/17508)) ([d01e913](https://github.com/morluto/rea/commit/d01e913b9aae5a8e8e99ad3794d4d9a2bed494c9))
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
 * **js:** share node observation insertion ([#17514](https://github.com/morluto/rea/issues/17514)) ([3e1bdb1](https://github.com/morluto/rea/commit/3e1bdb1ff1a25e7a3f33473b61a6927cf8a0094f))
