@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import { createHash } from "node:crypto";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { Stats } from "node:fs";
@@ -189,7 +190,7 @@ const readManagedFile = <Value extends ManagedSourceObservation>(
           path,
           bytes: value.byteLength,
           sha256: value.sha256,
-        });
+        } satisfies FileSnapshotPartialObservation);
       }
       return value;
     })

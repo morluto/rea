@@ -16,6 +16,7 @@ import {
   appleIpsBudgetLimit,
   type AppleIpsBudget,
   type InspectAppleIpsInput,
+  type AppleIpsPartialObservation,
 } from "../../domain/native/appleIps.js";
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -163,7 +164,10 @@ export class AppleIpsProvider implements AppleIpsPort {
           input.join_path !== undefined &&
             activePath === input.join_path &&
             joinArtifact !== undefined
-            ? { ...completedReport, join_artifact: joinArtifact }
+            ? ({
+                ...completedReport,
+                join_artifact: joinArtifact,
+              } satisfies AppleIpsPartialObservation)
             : completedReport,
         );
       }
