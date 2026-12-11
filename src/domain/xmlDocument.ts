@@ -100,26 +100,26 @@ export const xmlTrimmedAttribute = (
   return trim ? value.trim() || null : value;
 };
 
-/**
- * Join direct text and CDATA in order, excluding descendants, then trim once.
- * With `trim` false the joined source text is returned unchanged and only an
- * absent value (no text child at all) is null.
- */
-export const xmlTrimmedDirectText = (
-  element: Element,
-  { trim = true }: { readonly trim?: boolean } = {},
-): string | null => {
+/** The direct text and CDATA in source order, or null when there is none. */
+const directTextOrNull = (node: Node): string | null => {
   const parts: string[] = [];
-  for (
-    let child = element.firstChild;
-    child !== null;
-    child = child.nextSibling
-  ) {
+  for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  const text = parts.join("");
-  return trim ? text.trim() || null : parts.length === 0 ? null : text;
+  return parts.length === 0 ? null : parts.join("");
+};
+
+export const xmlDirectText = (node: Node): string =>
+  directTextOrNull(node) ?? "";
+
+/** Trim and omit blank text by default; preserve source text when trim is false. */
+export const xmlTrimmedDirectText = (
+  element: Element | undefined,
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const text = element === undefined ? null : directTextOrNull(element);
+  return trim ? text?.trim() || null : text;
 };
 
 const XML_FORMAT = "xml";

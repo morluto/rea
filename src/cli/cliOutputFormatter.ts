@@ -427,13 +427,11 @@ const renderTable = (
     }
   }
 
-  const pad = (value: string, index: number): string =>
-    value.padEnd(widths[index]!);
-  const lines = [
-    `| ${escapedHeaders.map(pad).join(" | ")} |`,
-    `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`,
-  ];
-  for (const row of rows) lines.push(`| ${row.map(pad).join(" | ")} |`);
+  const pad = (value: string, index: number) => value.padEnd(widths[index]!);
+  const renderRow = (row: string[]) => `| ${row.map(pad).join(" | ")} |`;
+  const separator = `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`;
+  const lines = [renderRow(escapedHeaders), separator];
+  for (const row of rows) lines.push(renderRow(row));
   return lines.join("\n");
 };
 

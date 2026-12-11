@@ -428,25 +428,37 @@ it("keeps the segments identity facts in a summary and pages its checks", async 
   });
 });
 
-it("reads only the requested source rows on an unfiltered indexed page", () => {
-  const reads: number[] = [];
-  const rows = [0, 1, 2, 3, 4];
-  for (const index of rows.slice())
-    Object.defineProperty(rows, index, {
-      get: () => {
-        reads.push(index);
-        return index;
-      },
+const withoutFour = (value: number, index: number) =>
+  value === index && index !== 4;
+
+it.each([
+  ["Set", new Set([4, 1, 8, 2, -1]), undefined, [2], [2], 3],
+  ["ordered array", [4, 1, 3], undefined, [1], [1], 3],
+  ["filtered array", [4, 1, 3], withoutFour, [3], [4, 1, 3], 2],
+  ["empty array", [], withoutFour, [], [], 0],
+] as const)(
+  "pages a %s using source indices and preserves the matching total",
+  (_label, indices, matches, selected, expectedReads, total) => {
+    const reads: number[] = [];
+    const rows = [0, 1, 2, 3, 4];
+    for (const index of rows.slice())
+      Object.defineProperty(rows, index, {
+        get: () => {
+          reads.push(index);
+          return index;
+        },
+      });
+    const page = selectViewRows(
+      rows,
+      { offset: 1, limit: 1 },
+      matches,
+      (value, source_index) => ({ value, source_index }),
+      indices,
+    );
+    expect(page).toEqual({
+      rows: selected.map((index) => ({ value: index, source_index: index })),
+      total,
     });
-
-  const page = selectViewRows(
-    rows,
-    { offset: 1, limit: 1 },
-    undefined,
-    (value, source_index) => ({ value, source_index }),
-    new Set([4, 1, 8, 2, -1]),
-  );
-
-  expect(page).toEqual({ rows: [{ value: 2, source_index: 2 }], total: 3 });
-  expect(reads).toEqual([2]);
-});
+    expect(reads).toEqual(expectedReads);
+  },
+);

@@ -1,30 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { elfNote } from "./elfRecords.fixture.js";
 import { parseXtensaInfo } from "./xtensaInfo.js";
-
-/** One ELF note, padded to 4-byte words as GNU as and ld lay it out by default. */
-const elfNote = (
-  owner: string,
-  type: number,
-  descriptor: Buffer,
-  little = true,
-  alignment = 4,
-): Buffer => {
-  const name = Buffer.from(`${owner}\0`, "latin1");
-  const padded = (end: number) => Math.ceil(end / alignment) * alignment;
-  const at = padded(12 + name.length);
-  const bytes = Buffer.alloc(padded(at + descriptor.length));
-  const write = (value: number, offset: number) =>
-    little
-      ? bytes.writeUInt32LE(value, offset)
-      : bytes.writeUInt32BE(value, offset);
-  write(name.length, 0);
-  write(descriptor.length, 4);
-  write(type, 8);
-  name.copy(bytes, 12);
-  descriptor.copy(bytes, at);
-  return bytes;
-};
 
 // `.xtensa.info` as GNU ld 2.43.1 (Espressif esp-14.2.0_20251107) writes it for
 // a windowed ESP32 link; Espressif's ESP32, ESP32-S2 and ESP32-S3 ROM ELFs carry

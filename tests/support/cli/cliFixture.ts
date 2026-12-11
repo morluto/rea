@@ -135,6 +135,17 @@ export const definedCliEnvironment = (
     ),
   );
 
+/** Run commands in a file-scoped session and register cleanup with the caller's suite. */
+export const createSharedCliRunner = (
+  registerCleanup: (cleanup: () => Promise<void>) => void,
+) => {
+  const session = createCliCommandSession();
+  registerCleanup(() => session.close());
+  const environment = definedCliEnvironment(cliProcessEnvironment(undefined));
+  return (arguments_: readonly string[]) =>
+    session.run({ arguments: arguments_, cwd: process.cwd(), environment });
+};
+
 /** Reuse CLI compilation without overriding caller-selected cache or coverage. */
 export const cliCompileCacheEnvironment = (
   environment: NodeJS.ProcessEnv | undefined,

@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -32,13 +33,7 @@ mcpTest(
       ),
     );
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_uniffi_library",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_uniffi_library");
       const path = join(
         await createTestTempDirectory("rea-uniffi-mcp-"),
         "engine.dll",

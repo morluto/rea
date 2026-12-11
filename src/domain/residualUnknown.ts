@@ -1,4 +1,4 @@
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 import { NON_BLANK_MESSAGE, NON_BLANK_PATTERN } from "./stringPatterns.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
@@ -53,7 +53,7 @@ const comparisonConclusionScopeSchema = z
   })
   .strict()
   .superRefine(({ dimensions }, context) => {
-    if (!sameOrderedValues(dimensions, uniqueSorted(dimensions)))
+    if (!sameOrderedStrings(dimensions, uniqueSorted(dimensions)))
       context.addIssue({
         code: "custom",
         message: "Comparison dimensions must be sorted and unique",
@@ -237,10 +237,22 @@ export const recordUnknownInputSchema = residualUnknownObjectSchema
     contradicting_evidence_ids: true,
     resolution: true,
     mutation_evidence_ids: true,
+    required_authority: true,
+    required_confidence: true,
+    required_environment: true,
+    recommended_probes: true,
+    relationships: true,
   })
   .extend({
     supporting_evidence_ids: z.array(evidenceIdSchema).default([]),
     contradicting_evidence_ids: z.array(evidenceIdSchema).default([]),
+    required_authority:
+      residualUnknownObjectSchema.shape.required_authority.default(null),
+    required_confidence:
+      residualUnknownObjectSchema.shape.required_confidence.default("inferred"),
+    required_environment: environmentRequirementSchema.nullable().default(null),
+    recommended_probes: z.array(probeSchema).default([]),
+    relationships: z.array(relationshipSchema).default([]),
   })
   .strict();
 
@@ -368,13 +380,6 @@ const computeRevisionDigest = (
   void _revisionDigest;
   return digestCanonicalValue(semantic, "Unknown identity");
 };
-
-const sameOrderedValues = (
-  left: readonly string[],
-  right: readonly string[],
-): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
 
 const sortedRelationships = (
   values: readonly z.infer<typeof relationshipSchema>[],

@@ -272,6 +272,42 @@ describe("skill plan destinations", () => {
     ]);
   });
 
+  it("asks to quit a client that rewrites its file before approval", async () => {
+    const host = new FakeSetupHost();
+    host.clients = [
+      {
+        name: "claude_desktop",
+        displayName: "Claude Desktop",
+        registrationProfile:
+          supportedClientRegistrationProfile("claude_desktop"),
+        configPath: "/claude_desktop_config.json",
+        quitBeforeSetup: true,
+      },
+      {
+        name: "codex",
+        registrationProfile: supportedClientRegistrationProfile("codex"),
+        configPath: "/codex.toml",
+        format: "toml",
+      },
+    ];
+
+    const result = await runSetup(
+      { ...options(false), clientIds: ["claude_desktop", "codex"] },
+      host,
+    );
+
+    const prerequisites = Object.fromEntries(
+      result.plannedActions
+        .filter(({ kind }) => kind === "configure_client")
+        .map(({ id, prerequisite }) => [id, prerequisite]),
+    );
+    expect(prerequisites).toEqual({
+      "configure_client:claude_desktop":
+        "Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      "configure_client:codex": undefined,
+    });
+  });
+
   it("plans both shared and personal skill roots for mixed clients", async () => {
     const host = new FakeSetupHost();
     host.clients = [

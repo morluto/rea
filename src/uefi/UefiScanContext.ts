@@ -18,6 +18,7 @@ import {
 } from "./FfsSections.js";
 import {
   absoluteOffset,
+  hexOffset,
   isWindowUniform,
   localOffsetOf,
   type ScanRegion,
@@ -100,8 +101,6 @@ export type FileBuilder = {
 export type SectionBuilder = {
   -readonly [K in keyof UefiSectionRecord]: UefiSectionRecord[K];
 };
-
-export const hexOffset = (value: number): string => `0x${value.toString(16)}`;
 
 /** Mutable state, record budgets, gap/integrity accounting, and decode lane for one UEFI scan. */
 export class UefiScanContext {

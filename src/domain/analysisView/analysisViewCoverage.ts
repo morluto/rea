@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { z } from "zod";
@@ -152,3 +153,20 @@ export const boundedViewLimitations = (
     "limitations",
     required,
   );
+
+/** Retain parent Evidence identity, artifact coordinates, and bounded report limitations. */
+export const artifactReportContext = <
+  Operation extends string,
+  Digest extends string | null,
+>(
+  parent: AnalysisViewParent,
+  operation: Operation,
+  report: {
+    readonly artifact: { readonly path: string; readonly sha256: Digest };
+    readonly limitations: readonly string[];
+  },
+) => ({
+  ...viewParentIdentity(parent, operation),
+  artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+  limitations: boundedViewLimitations(parent, report.limitations),
+});

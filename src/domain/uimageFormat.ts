@@ -2,7 +2,7 @@ import { crc32 } from "node:zlib";
 
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
-import { strictUtf8Decoder } from "./strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
 /**
  * U-Boot legacy uImage header (U-Boot `include/image.h`, all fields
@@ -193,8 +193,6 @@ export type UImageParseError =
   | { readonly _tag: "UImageCapacityFailure"; readonly message: string };
 const malformed = (message: string) =>
   err<UImageParseError>({ _tag: "UImageFormatFailure", message });
-const UTF8 = strictUtf8Decoder("preserve");
-
 /** True when the first four bytes are the U-Boot legacy magic. */
 export const hasUImageMagic = (prefix: Buffer): boolean =>
   prefix.length >= 4 &&
@@ -235,14 +233,9 @@ export const parseUImageHeaderFields = (
   const timestamp = reader.u32(8);
   const nameBytes = reader.range(32, UIMAGE_NAME_LENGTH, "uImage image name");
   const nul = nameBytes.indexOf(0);
-  let name: string | null;
-  try {
-    name = UTF8.decode(
-      nameBytes.subarray(0, nul === -1 ? UIMAGE_NAME_LENGTH : nul),
-    );
-  } catch {
-    name = null;
-  }
+  const name = decodeUtf8PreservingBomOrNull(
+    nameBytes.subarray(0, nul === -1 ? UIMAGE_NAME_LENGTH : nul),
+  );
   const os = reader.bytes[28] ?? 0;
   const arch = reader.bytes[29] ?? 0;
   const type = reader.bytes[30] ?? 0;

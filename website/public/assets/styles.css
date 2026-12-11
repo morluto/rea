@@ -1867,6 +1867,84 @@ main:has(.home-art) {
     background-image: url("hero/paper-boat-end.jpg");
   }
 }
+/* A one-line teaser above the headline. The separator dot and the external
+   arrow are drawn here, so translations carry only the words. */
+.home-announcement {
+  margin-block: -2.25rem 2.25rem;
+  font-family: var(--font-mono);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+/* The teaser and its link wrap as two units, so a narrow screen puts
+   "learn more" on its own line instead of splitting a word. */
+.home-announcement a {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 1.4ch;
+  padding: 0.55rem 1.25rem;
+  border: 1px solid rgb(20 25 30 / 50%);
+  border-radius: 6px;
+  color: #36404a;
+  text-decoration: none;
+  transition: border-color 150ms ease;
+}
+.home-announcement a:hover,
+.home-announcement a:focus-visible {
+  border-color: currentColor;
+}
+.home-announcement-teaser::after {
+  content: "";
+  display: inline-block;
+  width: 0.32em;
+  height: 0.32em;
+  margin-inline-start: 1.4ch;
+  vertical-align: 0.2em;
+  background: currentColor;
+}
+.home-announcement-redacted {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.home-announcement-more {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.home-announcement-more::after {
+  content: "";
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-inline-start: 0.9ch;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 9 9 3M4 3h5v5' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.home-announcement-more:dir(rtl)::after {
+  scale: -1 1;
+}
+.home-announcement a:hover .home-announcement-more,
+.home-announcement a:focus-visible .home-announcement-more {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+:root[data-theme="dark"] .home-announcement a {
+  border-color: rgb(255 255 255 / 70%);
+  background: rgb(0 0 0 / 45%);
+  color: rgb(236 240 244 / 88%);
+  text-shadow: 0 1px 12px rgb(0 0 0 / 70%);
+}
+:root[data-theme="dark"] .home-announcement a:hover,
+:root[data-theme="dark"] .home-announcement a:focus-visible {
+  border-color: #fff;
+}
+@media (max-width: 850px) {
+  .home-announcement {
+    margin-block: -1rem 1.75rem;
+    font-size: 0.9rem;
+  }
+}
 /* A question to the reader between the introduction and the buttons. */
 .home-question {
   margin-block: 1.4rem 0;

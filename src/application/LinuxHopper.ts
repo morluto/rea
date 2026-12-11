@@ -161,7 +161,7 @@ export const linuxHopperInstallDisclosure = (
             ),
           ]
         : []),
-    ].map(({ executable, args }) => formatCommandForDisplay(executable, args)),
+    ].map(formatCommandForDisplay),
   };
 };
 
@@ -859,7 +859,7 @@ const runPackageManagerCommand = async (
     : {
         status: "failed",
         failure: {
-          command: formatCommandForDisplay(command.executable, command.args),
+          command: formatCommandForDisplay(command),
           exitCode: output.exitCode,
           // Preserve the separately captured streams and truncation marker.
           stdout: output.stdout,
@@ -870,11 +870,8 @@ const runPackageManagerCommand = async (
 };
 
 /** Preserve argument boundaries in a command shown to the user. */
-const formatCommandForDisplay = (
-  executable: string,
-  args: readonly string[],
-): string =>
-  [executable, ...args]
+const formatCommandForDisplay = (command: PackageCommand): string =>
+  [command.executable, ...command.args]
     .map((part) =>
       /^[A-Za-z0-9_./:@%+=,-]+$/u.test(part) ? part : JSON.stringify(part),
     )
@@ -936,6 +933,4 @@ const packageFamilyFor = (
 const versionAtLeast = (
   version: string | undefined,
   minimum: number,
-): boolean =>
-  version !== undefined &&
-  Number.parseInt(version.split(".")[0] ?? "0", 10) >= minimum;
+): boolean => version !== undefined && Number.parseInt(version, 10) >= minimum;

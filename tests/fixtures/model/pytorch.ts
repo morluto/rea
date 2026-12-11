@@ -165,6 +165,30 @@ export const SAMPLE_TENSORS: readonly TensorSpec[] = [
   },
 ];
 
+/** CPython 2.7 OrderedDict.__reduce__: one list argument containing key/value lists. */
+export const python2StateDictPickle = (
+  tensors: readonly TensorSpec[],
+): Buffer =>
+  pickle(
+    op.proto(2),
+    op.global("collections", "OrderedDict"),
+    op.emptyList,
+    op.mark,
+    ...tensors.map((tensor) =>
+      pickle(
+        op.emptyList,
+        op.mark,
+        op.unicode(tensor.name),
+        tensorRebuild(tensor, { legacy: true }),
+        op.appends,
+      ),
+    ),
+    op.appends,
+    op.tuple1,
+    op.reduce,
+    op.stop,
+  );
+
 /** A stored (uncompressed) ZIP, as PyTorch's writer produces, from PKWARE APPNOTE records. */
 export const storedZip = (
   members: readonly (readonly [string, Buffer])[],
@@ -236,7 +260,9 @@ export const pytorchZipFixture = (
 const LEGACY_MAGIC = 0x1950a86a20f9469cfc6cn;
 
 /** torch.save's legacy format: five pickles, then `[u64 element count][bytes]` per storage key. */
-export const legacyCheckpointFixture = (): {
+export const legacyCheckpointFixture = (
+  options: { readonly dataPickle?: Buffer } = {},
+): {
   readonly bytes: Buffer;
   readonly dataStart: number;
 } => {
@@ -254,7 +280,7 @@ export const legacyCheckpointFixture = (): {
       op.setitems,
       op.stop,
     ),
-    stateDictPickle(SAMPLE_TENSORS, { legacy: true }),
+    options.dataPickle ?? stateDictPickle(SAMPLE_TENSORS, { legacy: true }),
     pickle(
       op.proto(2),
       op.emptyList,

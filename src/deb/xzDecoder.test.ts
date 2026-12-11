@@ -1,3 +1,4 @@
+import { abortXzDecodeOnPull } from "./xzDecoder.fixture.js";
 import { crc32 } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 
@@ -224,20 +225,7 @@ it("wraps a raw mid-stream abort reason as a typed AnalysisCancelledError", asyn
   const controller = new AbortController();
   const reason = new Error("caller cancelled mid-stream xz decode");
   const compressed = compressXz(Buffer.from("hello"));
-  replaceXzBindingForTests({
-    status: "ready",
-    api: {
-      compressSync: (input) =>
-        compressXz(typeof input === "string" ? Buffer.from(input) : input),
-      decompressStream: () =>
-        new ReadableStream<Buffer>({
-          pull() {
-            controller.abort(reason);
-            throw reason;
-          },
-        }),
-    },
-  });
+  abortXzDecodeOnPull(controller, reason);
   const error = await decodeXz(compressed, 4096, controller.signal).catch(
     (caught: unknown) => caught,
   );

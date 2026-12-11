@@ -1,10 +1,9 @@
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionReport.js";
 import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
-import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { vsixPackageSummaryViewResultSchema } from "./analysisViewResult.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
 const report = vsixInspectionReport();
 
@@ -34,12 +33,9 @@ const parent = (override: typeof report = report): AnalysisViewParent => {
 };
 
 it("summarizes VS Code extension Evidence with identity and counts", () => {
-  const result = projectAnalysisView(
-    parent(),
-    analysisViewRequestSchema.parse({ kind: "summary" }),
+  const view = vsixPackageSummaryViewResultSchema.parse(
+    projectView(parent(), { kind: "summary" }),
   );
-  if (!result.ok) throw result.error;
-  const view = vsixPackageSummaryViewResultSchema.parse(result.value);
   expect(view.summary).toMatchObject({
     vsix_identity: { id: "demo.hello", version: "1.2.3" },
     text_truncated: false,
@@ -72,12 +68,9 @@ it("bounds oversized summary text fields without splitting surrogate pairs", () 
       browser: null,
     },
   });
-  const result = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse({ kind: "summary" }),
+  const view = vsixPackageSummaryViewResultSchema.parse(
+    projectView(source, { kind: "summary" }),
   );
-  if (!result.ok) throw result.error;
-  const view = vsixPackageSummaryViewResultSchema.parse(result.value);
   expect(view.summary.text_truncated).toBe(true);
   expect(view.summary.vsix_identity?.description).toBe("a".repeat(399));
   expect(view.summary.vsix_identity?.display_name?.length).toBe(200);

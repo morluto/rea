@@ -1,4 +1,4 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { decode } from "@msgpack/msgpack";
 import {
   BinaryReader,
@@ -29,8 +29,6 @@ const metadataValueLimit = (maxValues: number) =>
     "entries",
   );
 
-/** Validate allocation and nesting costs before the standard decoder allocates containers. */
-const utf8 = strictUtf8Decoder("preserve");
 /**
  * HSA metadata maps use string keys. PAL `.registers` maps are keyed by
  * unsigned 32-bit register offsets, which normalize to their decimal spelling.
@@ -44,6 +42,7 @@ export type AmdMetadataKeys = "string" | "string-or-unsigned";
 export class AmdMetadataValueBudget {
   used = 0;
 }
+/** Validate allocation and nesting costs before the standard decoder allocates containers. */
 const preflight = (
   bytes: Buffer,
   keyKinds: AmdMetadataKeys,
@@ -168,7 +167,10 @@ const preflight = (
     if (string) {
       strings.add(`${bytes.byteOffset + start}:${payload}`);
       try {
-        return utf8.decode(bytes.subarray(start, start + payload));
+        return decodeStrictUtf8(
+          bytes.subarray(start, start + payload),
+          "preserve",
+        );
       } catch {
         return rejectGpu("AMDGPU metadata contains invalid UTF-8");
       }
@@ -238,7 +240,7 @@ export const readAmdMetadata = (
     if (value instanceof Uint8Array)
       return value.buffer === bytes.buffer &&
         strings.has(`${value.byteOffset}:${value.byteLength}`)
-        ? utf8.decode(value)
+        ? decodeStrictUtf8(value, "preserve")
         : value;
     if (Array.isArray(value)) {
       for (let index = 0; index < value.length; index++)
@@ -257,7 +259,10 @@ export const readAmdMetadata = (
         keyDecoder: {
           canBeCached: () => true,
           decode: (source, offset, length) =>
-            utf8.decode(source.subarray(offset, offset + length)),
+            decodeStrictUtf8(
+              source.subarray(offset, offset + length),
+              "preserve",
+            ),
         },
         mapKeyConverter: (key) => {
           if (typeof key === "string") return key;

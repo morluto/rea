@@ -2,7 +2,7 @@ import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -57,10 +57,7 @@ it("extracts and retains complete OTA facts behind a compact MCP summary", async
   const extracted = await call("extract_artifact", {
     output_root: join(root, "out"),
   });
-  expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-  const result = artifactExtractionResultSchema.parse(
-    parseEvidence(extracted.structuredContent).normalized_result,
-  );
+  const result = evidenceResult(extracted, artifactExtractionResultSchema);
   expect(result.containment_verified).toBe(true);
   expect(
     (await readFile(join(result.output_root, "boot.img"))).equals(
