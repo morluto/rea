@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10121a">
+  <title>REA Workbench</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="REA Workbench home"><span class="brand-mark">R</span><span>REA <b>Workbench</b></span></a>
+    <span class="local-badge"><i></i> Local session</span>
+  </header>
+  <main class="layout">
+    <aside class="sidebar panel">
+      <p class="eyebrow">WORKSPACE</p>
+      <button id="newRun" class="nav-item active"><span>＋</span> New analysis</button>
+      <div class="history-heading"><p class="eyebrow">RECENT RUNS</p><button id="refreshHistory" class="icon-button" title="Refresh history">↻</button></div>
+      <div id="history" class="history-list"><p class="muted small">No saved runs yet.</p></div>
+      <div class="sidebar-note"><span class="shield">◆</span><p>Analysis runs on this computer. Each run records its stated lawful basis.</p></div>
+    </aside>
+
+    <section class="content">
+      <div class="hero">
+        <div><p class="eyebrow">EVIDENCE-FIRST ANALYSIS</p><h1>Understand how it works.</h1><p class="muted">Inspect a local application, binary, or authorized web page. Review evidence and limitations before drawing conclusions.</p></div>
+        <div class="hero-orb"><span>◈</span></div>
+      </div>
+
+      <section class="panel form-panel" aria-labelledby="analyzeHeading">
+        <div class="section-heading"><div><p class="eyebrow">NEW INVESTIGATION</p><h2 id="analyzeHeading">Choose a target</h2></div><span id="detectedType" class="type-pill">Type: waiting for target</span></div>
+        <form id="analysisForm">
+          <label for="target">Target folder, file, or URL</label>
+          <div class="target-row"><input id="target" name="target" placeholder="C:\Apps\MyProject or https://example.com" autocomplete="off" required><button class="primary-button" id="runButton" type="submit"><span>▶</span> Run analysis</button></div>
+          <div class="form-bottom"><div class="field-group"><label for="basis">Lawful basis <span class="required">Required</span></label><select id="basis" name="basis" required><option value="">Choose a basis...</option><option value="owned">I own the software</option><option value="licensed">I am licensed to examine it</option><option value="authorized-research">Authorized research</option><option value="interoperability">Interoperability</option><option value="preservation">Software preservation</option><option value="education-sample">Education sample</option></select></div><p class="field-hint">The basis is caller-asserted and saved with the Evidence. REA does not verify authorization.</p></div>
+        </form>
+      </section>
+
+      <section id="progressPanel" class="panel progress-panel hidden" aria-live="polite"><div class="progress-top"><div><p class="eyebrow">ANALYSIS STATUS</p><h2 id="progressTitle">Starting...</h2></div><button id="cancelButton" class="secondary-button">Cancel run</button></div><div class="progress-track"><div class="progress-fill"></div></div><pre id="progressLog" class="progress-log"></pre></section>
+
+      <section id="resultPanel" class="hidden">
+        <div class="result-heading"><div><p class="eyebrow">ANALYSIS REPORT</p><h2 id="resultTitle">Evidence</h2></div><div class="actions"><button id="copyPrompt" class="secondary-button">Copy agent prompt</button><button id="exportEvidence" class="secondary-button">Export Evidence</button></div></div>
+        <div id="summaryCards" class="summary-grid"></div>
+        <div class="panel coverage-panel"><div class="coverage-heading"><div><p class="eyebrow">COVERAGE</p><strong id="coverageLabel">Unknown</strong></div><span id="coverageCount" class="muted"></span></div><div class="progress-track"><div id="coverageBar" class="progress-fill"></div></div><p id="coverageNote" class="muted small"></p></div>
+        <div class="panel table-panel"><div class="table-toolbar"><div class="tabs" id="collectionTabs"></div><input id="searchRows" class="search-input" placeholder="Search this collection..." aria-label="Search rows"></div><div class="table-scroll"><table><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table><div id="emptyRows" class="empty-state hidden">No rows in this collection.</div></div><div class="table-footer"><span id="pageLabel" class="muted small"></span><div><button id="previousPage" class="icon-button" aria-label="Previous page">←</button><button id="nextPage" class="icon-button" aria-label="Next page">→</button></div></div></div>
+        <div class="panel detail-panel"><div class="section-heading"><div><p class="eyebrow">SELECTED EVIDENCE</p><h3>Row details</h3></div></div><pre id="rowDetail" class="detail-json">Select a row to inspect its full recorded values.</pre></div>
+        <div class="panel note-panel"><h3>Read the limits</h3><div class="notes-grid"><div><strong>Limitations</strong><ul id="limitations"></ul></div><div><strong>Unknowns</strong><ul id="unknowns"></ul></div></div><p id="evidenceId" class="evidence-id"></p></div>
+      </section>
+      <footer>REA Core reference workbench <span>·</span> Local UI <span>·</span> Evidence can contain target paths and source-derived data.</footer>
+    </section>
+  </main>
+  <script src="app.js" defer></script>
+</body>
+</html>
