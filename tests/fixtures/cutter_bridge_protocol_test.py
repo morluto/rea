@@ -605,6 +605,28 @@ class ProtocolProducerTest(unittest.TestCase):
             self.assertTrue(hmac.compare_digest(frame["proof"], expected_response))
             return json.loads(response), client_nonce
 
+    def test_oversized_hello_is_rejected_before_any_command_is_read(self):
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=2) as connection:
+            # One byte past the hello ceiling, with no terminating LF: the
+            # bridge must refuse on the bound itself, not wait for a frame end.
+            connection.sendall(
+                b'{"kind":"rea-auth-v2","nonce":"' + b"a" * bridge.HELLO_FRAME_MAX_BYTES
+            )
+            self.assertTrue(
+                _frame(connection)["error"].startswith("frame-limit-exceeded:")
+            )
+        started = time.monotonic()
+        response, _nonce = self.exchange({
+            "kind": "status",
+            "session_id": self.server.session_id,
+        })
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertTrue(response["ok"])
+
+    def test_hello_ceiling_is_far_below_the_command_budget(self):
+        self.assertLessEqual(bridge.HELLO_FRAME_MAX_BYTES, 4 * 1024)
+        self.assertLess(bridge.HELLO_FRAME_MAX_BYTES, bridge.MAX_FRAME_BYTES)
+
     def test_shared_command_output_round_trips_over_authenticated_socket(self):
         shared_dict = {"name": "雪"}
         shared_list = [shared_dict, shared_dict]
@@ -824,6 +846,18 @@ class ProtocolProducerTest(unittest.TestCase):
 
 
 class RequestFrameLimitTest(unittest.TestCase):
+    def test_recovery_for_the_fixed_hello_limit(self):
+        message = str(bridge._hello_frame_limit_exceeded(bridge.HELLO_FRAME_MAX_BYTES))
+        self.assertIn("fixed %d-byte payload limit" % bridge.HELLO_FRAME_MAX_BYTES, message)
+        self.assertIn("Send a smaller hello", message)
+        self.assertNotIn("REA_BRIDGE_MAX_REQUEST_BYTES", message)
+
+    def test_recovery_for_the_configured_request_limit(self):
+        message = str(bridge._frame_limit_exceeded())
+        self.assertIn("%d-byte payload limit" % bridge.MAX_FRAME_BYTES, message)
+        self.assertIn("Set REA_BRIDGE_MAX_REQUEST_BYTES", message)
+        self.assertIn("restart REA", message)
+
     def test_payload_limit_excludes_the_line_terminator(self):
         payload = b"{}" + b" " * (bridge.MAX_FRAME_BYTES - 2)
         self.assertEqual(
