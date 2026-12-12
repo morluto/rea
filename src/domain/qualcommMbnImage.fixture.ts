@@ -14,6 +14,8 @@ export interface MbnHeaderFixture {
   readonly qtiCertificateChain?: Buffer;
   readonly metadata0?: Buffer;
   readonly metadata1?: Buffer;
+  /** Qualcomm-signed v6 headers leave the metadata out of the image size. */
+  readonly imageSizeIncludesMetadata?: boolean;
 }
 
 /** A legacy header followed by its regions; pointers are virtual addresses. */
@@ -29,6 +31,7 @@ export const mbnLegacyImage = ({
   qtiCertificateChain = Buffer.alloc(0),
   metadata0 = Buffer.alloc(0),
   metadata1 = Buffer.alloc(0),
+  imageSizeIncludesMetadata = true,
 }: MbnHeaderFixture): Buffer => {
   const headerBytes = { 3: 40, 5: 40, 6: 48 }[version];
   const header = Buffer.alloc(headerBytes);
@@ -42,6 +45,10 @@ export const mbnLegacyImage = ({
     qtiCertificateChain.length +
     metadata0.length +
     metadata1.length;
+  const declaredImageSize =
+    version === 6 && !imageSizeIncludesMetadata
+      ? payload - metadata0.length - metadata1.length
+      : payload;
   header.writeUInt32LE(imageId, 0);
   header.writeUInt32LE(version, 4);
   header.writeUInt32LE(version === 3 ? imageSource : qtiSignature.length, 8);
@@ -49,7 +56,7 @@ export const mbnLegacyImage = ({
     version === 3 ? destination : qtiCertificateChain.length,
     12,
   );
-  header.writeUInt32LE(payload, 16);
+  header.writeUInt32LE(declaredImageSize, 16);
   header.writeUInt32LE(code.length, 20);
   header.writeUInt32LE(
     version === 3

@@ -242,6 +242,42 @@ describe("MBN v5 and v6 headers", () => {
     },
   );
 
+  it("accepts a v6 image size that leaves the metadata out", () => {
+    const image = mbnLegacyImage({
+      version: 6,
+      imageSizeIncludesMetadata: false,
+      code: Buffer.alloc(64, 1),
+      signature: Buffer.alloc(32, 2),
+      certificateChain: Buffer.alloc(16, 3),
+      metadata0: Buffer.alloc(8, 4),
+      metadata1: Buffer.alloc(12, 5),
+      qtiSignature: Buffer.alloc(7, 6),
+      qtiCertificateChain: Buffer.alloc(13, 7),
+    });
+    expect(inspectQualcommMbnImage(image)).toMatchObject({
+      kind: "legacy",
+      header: {
+        version: 6,
+        imageSize: 132,
+        metadata0Size: 8,
+        metadata1Size: 12,
+      },
+      ranges: {
+        header: { offset: 0, length: 48 },
+        metadata0: { offset: 48, length: 8 },
+        metadata1: { offset: 56, length: 12 },
+        code: { offset: 68, length: 64 },
+        qtiSignature: { offset: 132, length: 7 },
+        qtiCertificateChain: { offset: 139, length: 13 },
+        signature: { offset: 152, length: 32 },
+        certificateChain: { offset: 184, length: 16 },
+      },
+      limitations: [],
+    });
+    image.writeUInt32LE(125, 16);
+    expect(inspectQualcommMbnImage(image).kind).toBe("unrecognized");
+  });
+
   it("reports each missing QTI region once when a v5 image is truncated", () => {
     const bytes = mbnLegacyImage({
       version: 5,

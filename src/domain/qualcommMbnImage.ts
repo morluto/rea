@@ -299,8 +299,21 @@ const decodeMbnHeader = (
     raw.qtiSignatureSize ?? 0,
     raw.qtiCertificateChainSize ?? 0,
   ]);
-  const imageLength = raw.headerBytes + raw.imageSize;
-  if (raw.imageSize !== payload || sumSafe([base, imageLength]) === null)
+  // Qualcomm-signed v6 hash segments declare the image size without the
+  // metadata, while qtestsign includes it. Both forms describe the same image,
+  // so normalize to the full span for the image range and its bound check.
+  const metadata = (raw.metadata0Size ?? 0) + (raw.metadata1Size ?? 0);
+  const imagePayload =
+    payload === null
+      ? null
+      : raw.imageSize === payload
+        ? payload
+        : raw.version === 6 && raw.imageSize === payload - metadata
+          ? payload
+          : null;
+  const imageLength =
+    imagePayload === null ? null : raw.headerBytes + imagePayload;
+  if (imageLength === null || sumSafe([base, imageLength]) === null)
     return { kind: "rejected" };
   const ranges = fileRanges(raw, base);
   // V5 and V6 may leave OEM pointer words unused. Stored offsets follow the sizes.
