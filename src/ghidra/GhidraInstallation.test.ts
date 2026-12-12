@@ -57,6 +57,17 @@ const WINDOWS_PROPERTIES = `${WINDOWS_INSTALL}\\Ghidra\\application.properties`;
 const WINDOWS_HEADLESS = `${WINDOWS_INSTALL}\\support\\analyzeHeadless.bat`;
 const WINDOWS_DECOMPILER = `${WINDOWS_INSTALL}\\Ghidra\\Features\\Decompiler\\os\\win_x86_64\\decompile.exe`;
 
+const installationOptions = (
+  platform: NodeJS.Platform,
+  architecture: NodeJS.Architecture,
+) => ({
+  resourceOwner: inspectionResources.owner,
+  environment: {},
+  installDir: INSTALL,
+  platform,
+  architecture,
+});
+
 const headerProbe = (bytes: Buffer) =>
   javaProbeOk({ bytes, size: bytes.length });
 
@@ -397,13 +408,7 @@ describe("Ghidra installation inspection", () => {
   it("accepts the verified Linux x64 Ghidra release and JDK", async () => {
     expect(
       await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host(),
       ),
     ).toMatchObject({
@@ -423,13 +428,7 @@ describe("Ghidra installation inspection", () => {
     "accepts Ghidra %s with JDK %s on the verified release line",
     async (providerVersion, javaVersion, major) => {
       const result = await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({
           readText: () =>
             `application.version=${providerVersion}\napplication.java.min=21\napplication.java.max=\n`,
@@ -463,13 +462,7 @@ describe("Ghidra installation inspection", () => {
         const decompiler = `${INSTALL}/Ghidra/Features/Decompiler/${location}/${nativeDirectory}/decompile`;
         expect(
           await inspectGhidraInstallation(
-            {
-              resourceOwner: inspectionResources.owner,
-              environment: {},
-              installDir: INSTALL,
-              platform,
-              architecture,
-            },
+            installationOptions(platform, architecture),
             host({
               executable: (path) => path === HEADLESS || path === decompiler,
               probeJava: () =>
@@ -895,13 +888,7 @@ describe("Ghidra configuration directory identity", () => {
     "preserves the inspected identity independently of the installation basename",
     async (content, expected) => {
       const inspection = await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({ readText: () => content }),
       );
       expect(inspection).toMatchObject({
@@ -1046,13 +1033,7 @@ describe("Ghidra release line and JDK bounds", () => {
 describe("Ghidra malformed property admission", () => {
   it("fails installation and doctor admission closed on malformed Unicode escapes", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "linux",
-        architecture: "x64",
-      },
+      installationOptions("linux", "x64"),
       host({
         readText: () =>
           "application.version=12.1.4\nbroken=\\u12G4\napplication.java.min=17\n",
@@ -1146,13 +1127,7 @@ describe("Ghidra installation version admission", () => {
     "distinguishes $name",
     async ({ readText, probeJava, failed, code, detail }) => {
       const result = await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({ readText, probeJava }),
       );
       expect(result.status).toBe("unavailable");
@@ -1204,13 +1179,7 @@ describe("Ghidra JDK version admission", () => {
   it("accepts a lower Java minimum declared by the installation", async () => {
     expect(
       await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({
           readText: () =>
             `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
@@ -1229,13 +1198,7 @@ describe("Ghidra JDK version admission", () => {
     "keeps verified Ghidra 12.2 admission separate from its declared Java minimum (JDK %s)",
     async (major) => {
       const result = await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({
           readText: () => "application.version=12.2\napplication.java.min=25\n",
           probeJava: () =>
@@ -1264,13 +1227,7 @@ describe("Ghidra JDK version admission", () => {
 
   it("rejects Ghidra 12.1 because the bridge no longer compiles there", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "linux",
-        architecture: "x64",
-      },
+      installationOptions("linux", "x64"),
       host({
         readText: () => "application.version=12.1.4\napplication.java.min=21\n",
       }),
@@ -1491,13 +1448,7 @@ describe("Ghidra FAT native decompiler admission", () => {
     },
   ])("distinguishes $name", async ({ bytes, status, detail }) => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () => probeDarwinArm64Java(),
         executableHeader: () => headerProbe(bytes),
@@ -1513,13 +1464,7 @@ describe("Ghidra FAT native decompiler admission", () => {
     const bytes = fat([0x01000007, 0x0100000c]);
     bytes.writeUInt32BE(bytes.length + 1, 8 + 20 + 12);
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () => probeDarwinArm64Java(),
         executableHeader: () => headerProbe(bytes),
@@ -1594,13 +1539,7 @@ describe("Ghidra native decompiler admission", () => {
 
   it("explains an accepted decompiler by its header, not only its path", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "linux",
-        architecture: "x64",
-      },
+      installationOptions("linux", "x64"),
       host({
         executableHeader: (path: string) =>
           path === LINUX_DECOMPILER
@@ -1622,13 +1561,7 @@ describe("Ghidra native decompiler admission", () => {
 describe("Ghidra native decompiler compatibility", () => {
   it("keeps an unreadable header unknown instead of failing the install", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "linux",
-        architecture: "x64",
-      },
+      installationOptions("linux", "x64"),
       host({ executableHeader: () => javaProbeOk(undefined) }),
     );
     expect(result.status).toBe("available");
@@ -1644,13 +1577,7 @@ describe("Ghidra native decompiler compatibility", () => {
   it("accepts a one-slice universal-format Darwin native decompiler", async () => {
     const bytes = fat([0x0100000c]);
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () => probeDarwinArm64Java(),
         executableHeader: (path: string) =>
@@ -1669,13 +1596,7 @@ describe("Ghidra native decompiler compatibility", () => {
 
   it("names the observed and the required executable in the failure", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () => probeDarwinArm64Java(),
         executableHeader: (path: string) =>
@@ -1701,13 +1622,7 @@ describe("Ghidra native decompiler compatibility", () => {
 describe("Ghidra JVM native directory admission", () => {
   it("rejects a JDK whose os.arch selects a different native decompiler directory", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () =>
           javaProbeOk<GhidraJavaObservation>({
@@ -1734,13 +1649,7 @@ describe("Ghidra JVM native directory admission", () => {
   it("rejects a successful Java probe that omits os.arch", async () => {
     const { osArch: _observedArchitecture, ...withoutArchitecture } = JAVA;
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () =>
           javaProbeOk<GhidraJavaObservation>(withoutArchitecture),
@@ -1760,13 +1669,7 @@ describe("Ghidra JVM native directory admission", () => {
     "refuses an unrecognized JVM os.arch (%s) instead of assuming alignment",
     async (osArch) => {
       const result = await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "darwin",
-          architecture: "arm64",
-        },
+        installationOptions("darwin", "arm64"),
         host({
           probeJava: () =>
             javaProbeOk<GhidraJavaObservation>({ ...JAVA, osArch }),
@@ -1785,13 +1688,7 @@ describe("Ghidra JVM native directory admission", () => {
 
   it("rejects a JDK whose os.name selects a different host OS", async () => {
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "darwin",
-        architecture: "arm64",
-      },
+      installationOptions("darwin", "arm64"),
       host({
         probeJava: () =>
           javaProbeOk<GhidraJavaObservation>({
@@ -1818,13 +1715,7 @@ describe("Ghidra JVM OS admission", () => {
   it("rejects a successful Java probe that omits os.name", async () => {
     const { osName: _observedOsName, ...withoutOsName } = JAVA;
     const result = await inspectGhidraInstallation(
-      {
-        resourceOwner: inspectionResources.owner,
-        environment: {},
-        installDir: INSTALL,
-        platform: "linux",
-        architecture: "x64",
-      },
+      installationOptions("linux", "x64"),
       host({
         probeJava: () => javaProbeOk<GhidraJavaObservation>(withoutOsName),
       }),
@@ -1843,13 +1734,7 @@ describe("Ghidra JVM OS admission", () => {
     "refuses an unrecognized JVM os.name (%s) instead of assuming alignment",
     async (osName) => {
       const result = await inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({
           probeJava: () =>
             javaProbeOk<GhidraJavaObservation>({ ...JAVA, osName }),
@@ -2126,13 +2011,7 @@ it.each([
 it("explains the macOS keg-only JDK case without probing an unselected installation", async () => {
   const probed: string[] = [];
   const inspection = await inspectGhidraInstallation(
-    {
-      resourceOwner: inspectionResources.owner,
-      environment: {},
-      installDir: INSTALL,
-      platform: "darwin",
-      architecture: "arm64",
-    },
+    installationOptions("darwin", "arm64"),
     host({
       probeJava: (command) => {
         probed.push(command);
@@ -2333,13 +2212,7 @@ it("retains a failed header observation as unknown in installation and doctor di
     },
   });
   const result = await inspectGhidraInstallation(
-    {
-      resourceOwner: inspectionResources.owner,
-      environment: {},
-      installDir: INSTALL,
-      platform: "linux",
-      architecture: "x64",
-    },
+    installationOptions("linux", "x64"),
     host({ executableHeader: () => err(failure) }),
   );
   expect(result.status).toBe("available");
@@ -2380,13 +2253,7 @@ it.each(["cancelled", "cleanup"] as const)(
           });
     await expect(
       inspectGhidraInstallation(
-        {
-          resourceOwner: inspectionResources.owner,
-          environment: {},
-          installDir: INSTALL,
-          platform: "linux",
-          architecture: "x64",
-        },
+        installationOptions("linux", "x64"),
         host({ executableHeader: () => err(failure) }),
       ),
     ).rejects.toBe(failure);
