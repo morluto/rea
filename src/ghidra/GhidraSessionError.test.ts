@@ -1,14 +1,56 @@
 import { expect, it } from "vitest";
 
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
+  GhidraAdmissionSessionError,
+  GhidraAnalysisTimeoutError,
+  GhidraCancelledError,
+  GhidraCheckpointError,
+  GhidraProcessError,
+  GhidraProtocolError,
+  GhidraRemoteSessionError,
   GhidraSessionError,
+  GhidraStartError,
+  GhidraTimeoutError,
   bindGhidraSessionFailure,
 } from "./GhidraSessionError.js";
 import { GhidraLaunchError } from "./GhidraLauncher.js";
 import { createGhidraDiagnostics } from "./GhidraDiagnostics.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
+
+it("keeps session failures inside the shared analysis-error algebra", () => {
+  const failure = new GhidraSessionError(
+    "process",
+    "Ghidra bridge socket closed",
+    { stage: "transport" },
+  );
+
+  expect(failure).toBeInstanceOf(AnalysisError);
+  expect(failure._tag).toBe("GhidraSessionError");
+  expect(failure.ownPresentation()).toMatchObject({
+    code: "provider_unavailable",
+    category: "unavailable",
+    details: { stage: "transport" },
+  });
+});
+
+it.each([
+  ["timeout", GhidraTimeoutError],
+  ["cancelled", GhidraCancelledError],
+  ["process", GhidraProcessError],
+  ["start", GhidraStartError],
+  ["protocol", GhidraProtocolError],
+  ["remote", GhidraRemoteSessionError],
+  ["checkpoint", GhidraCheckpointError],
+  ["admission", GhidraAdmissionSessionError],
+  ["analysis_timeout", GhidraAnalysisTimeoutError],
+] as const)("creates a typed provider failure for %s", (kind, Type) => {
+  const failure = bindGhidraSessionFailure(() => ({}))(kind, "failure");
+  expect(failure).toBeInstanceOf(Type);
+  expect(failure).toBeInstanceOf(AnalysisError);
+});
 
 it.each(["decompile_failed", "future_remote_failure"])(
   "retains complete session diagnostics for non-input remote code %s",
@@ -206,7 +248,9 @@ it.each([null, undefined, new Error("original cause")])(
       },
     });
     expect(refreshed.cleanupFailure).toBe(cleanup);
+    expect(refreshed.cleanupIncomplete).toBe(true);
     releaseOwnedCleanup(cleanup);
+    expect(refreshed.cleanupIncomplete).toBe(false);
     expect(refreshed.cleanupFailure?.cleanupIncomplete).toBe(false);
     expect(
       Object.hasOwn(
