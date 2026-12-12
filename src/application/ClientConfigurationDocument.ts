@@ -44,15 +44,16 @@ import { z } from "zod";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import type { SetupClient } from "./SupportedClients.js";
+import {
+  clientConfigurationDialect,
+  type ClientConfigurationFormat,
+  type ClientRegistrationDialect,
+} from "./ClientConfigurationDialect.js";
 import {
   clientConfigurationRecordSchema,
   isEmptyClientConfigurationText,
 } from "./ClientConfigurationValues.js";
 
-export type ClientConfigurationFormat =
-  | NonNullable<SetupClient["format"]>
-  | "copilot_cli_project";
 type ClientServersKey =
   | "mcp_servers"
   | "mcpServers"
@@ -61,32 +62,6 @@ type ClientServersKey =
   | "amp.mcpServers"
   | "context_servers"
   | "extensions";
-
-/**
- * Registration entry dialect. OpenCode V2 reads V1 `mcp.<name>` entries, but a
- * document already using the native `mcp.servers` table takes native entries.
- */
-export type ClientRegistrationDialect =
-  | ClientConfigurationFormat
-  | "opencode_v2";
-
-/** The native server entry's environment member for this configuration dialect. */
-export const clientConfigurationEnvironmentKey = (
-  dialect: ClientRegistrationDialect,
-): ClientConfigurationDocument["environmentKey"] =>
-  dialect === "opencode" ||
-  dialect === "opencode_v2" ||
-  dialect === "fx" ||
-  dialect === "kilo"
-    ? "environment"
-    : dialect === "goose"
-      ? "envs"
-      : "env";
-
-/** In this dialect, a higher server row supplies all of its own fields. */
-export const clientServerRowsReplace = (
-  dialect: ClientRegistrationDialect | undefined,
-) => dialect === "opencode_v2" || dialect === "mastracode";
 
 /** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
@@ -409,7 +384,7 @@ const readClientDocument = (
         legacyServers: {},
       };
   }
-  const environmentKey = clientConfigurationEnvironmentKey(format);
+  const environmentKey = clientConfigurationDialect(format).environmentKey;
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
@@ -1274,30 +1249,23 @@ export const clientRegistrationLauncherEntry = (
   command: readonly string[],
 ): Record<string, unknown> => {
   const [executable = "rea", ...args] = command;
-  switch (format) {
-    case "opencode":
-    case "opencode_v2":
-    case "fx":
-    case "kilo":
+  switch (clientConfigurationDialect(format).launcher) {
+    case "local-array":
       return { type: "local", command: [...command] };
-    case "goose":
+    case "stdio-cmd":
       return { type: "stdio", cmd: executable, args };
-    case "vscode":
-    case "omp":
-    case "pi":
-    case "copilot_cli":
-    case "copilot_cli_project":
+    case "stdio-command":
       return { type: "stdio", command: executable, args };
-    case "commandcode":
+    case "transport-command":
       return { transport: "stdio", command: executable, args };
-    case "vibe":
+    case "named-transport-command":
       return {
         name: PRODUCT_IDENTITY.mcpServerKey,
         transport: "stdio",
         command: executable,
         args,
       };
-    default:
+    case "command":
       return { command: executable, args };
   }
 };
@@ -1309,28 +1277,13 @@ export const clientRegistrationEntry = (
   environment: Readonly<Record<string, string>>,
 ): Record<string, unknown> => {
   if (format === "dsh") return dshClientRegistrationEntry(command, environment);
-  const defaults =
-    format === "opencode_v2"
-      ? { disabled: false }
-      : format === "copilot_cli"
-        ? { tools: ["*"] }
-        : format === "goose"
-          ? {
-              name: PRODUCT_IDENTITY.mcpServerKey,
-              description: "",
-              envs: {},
-              enabled: true,
-            }
-          : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
-            ? { enabled: true }
-            : {};
-  const environmentKey = clientConfigurationEnvironmentKey(format);
+  const dialect = clientConfigurationDialect(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),
-    ...defaults,
+    ...dialect.setupDefaults(),
     ...(Object.keys(environment).length === 0
       ? {}
-      : { [environmentKey]: { ...environment } }),
+      : { [dialect.environmentKey]: { ...environment } }),
   };
 };
 

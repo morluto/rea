@@ -16,11 +16,14 @@ import {
   clientRegistrationEntry,
   clientRegistrationLauncherEntry,
   clientConfigurationSyntaxName,
-  clientServerRowsReplace,
   openCodeDisabled,
   type ClientConfigurationDocument,
-  type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
+import {
+  clientConfigurationDialect,
+  clientServerRowsReplace,
+  type ClientRegistrationDialect,
+} from "./ClientConfigurationDialect.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 import { clientDeadlines, type SetupClient } from "./SupportedClients.js";
 import { planClientDeadlines } from "./ClientDeadlines.js";
@@ -181,15 +184,13 @@ export const parseClientRegistrationLauncher = (
   if (profile.connection.kind === "unavailable")
     return err(new ConfigurationError(profile.connection.reason));
   value = clientRegistrationSource(value, profile).connection ?? value;
+  const launcher = clientConfigurationDialect(dialect).launcher;
   const parsed =
-    dialect === "opencode" ||
-    dialect === "opencode_v2" ||
-    dialect === "fx" ||
-    dialect === "kilo"
+    launcher === "local-array"
       ? arrayLauncherSchema
           .transform(normalizeOpencodeLauncher)
           .safeParse(value)
-      : dialect === "goose"
+      : launcher === "stdio-cmd"
         ? z
             .object({
               cmd: z.string().min(1),

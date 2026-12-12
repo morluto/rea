@@ -6,10 +6,8 @@ import {
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type {
-  ClientConfigurationFormat,
-  ClientInlineConfiguration,
-} from "./ClientConfigurationDocument.js";
+import type { ClientInlineConfiguration } from "./ClientConfigurationDocument.js";
+import type { ClientConfigurationFormat } from "./ClientConfigurationDialect.js";
 import {
   appDataRedirection,
   clientEvidencePaths,

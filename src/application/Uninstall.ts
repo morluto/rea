@@ -33,8 +33,8 @@ import {
   clientServerPath,
   effectiveClientServer,
   type ClientConfigurationDocument,
-  type ClientConfigurationFormat,
 } from "./ClientConfigurationDocument.js";
+import type { ClientConfigurationFormat } from "./ClientConfigurationDialect.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {

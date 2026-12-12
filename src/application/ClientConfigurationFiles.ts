@@ -6,14 +6,16 @@ import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import {
-  clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
   type ClientConfigurationDocument,
-  type ClientConfigurationFormat,
   type ClientInlineConfiguration,
-  type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
+import {
+  clientServerRowsReplace,
+  type ClientConfigurationFormat,
+  type ClientRegistrationDialect,
+} from "./ClientConfigurationDialect.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {

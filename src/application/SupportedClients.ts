@@ -7,10 +7,8 @@ import type {
   ClientRegistrationConnectionProfile,
   ClientRegistrationProfile,
 } from "./ClientRegistrationProfile.js";
-import type {
-  ClientConfigurationFormat,
-  ClientInlineConfiguration,
-} from "./ClientConfigurationDocument.js";
+import type { ClientInlineConfiguration } from "./ClientConfigurationDocument.js";
+import type { ClientConfigurationFormat } from "./ClientConfigurationDialect.js";
 import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
