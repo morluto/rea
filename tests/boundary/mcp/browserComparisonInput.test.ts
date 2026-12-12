@@ -270,6 +270,42 @@ it("asks for one comparison pair when neither is supplied", async () => {
   ]);
 });
 
+it("asks for one comparison pair when both are supplied", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const reference = (digit: string) => ({
+    kind: "retained-evidence",
+    evidence_id: `ev_${digit.repeat(64)}`,
+  });
+  const passive = {
+    before: { inspection: reference("1") },
+    after: { inspection: reference("2") },
+  };
+  const scenario = {
+    before_scenario: reference("3"),
+    after_scenario: reference("4"),
+  };
+  const issues = [
+    {
+      path: [],
+      reason: "invalid_value",
+      expected: [
+        ["before", "after"],
+        ["before_scenario", "after_scenario"],
+      ],
+      message:
+        "Provide only one of these argument sets: before and after, or before_scenario and after_scenario.",
+    },
+  ];
+  // Either argument order names both pairs rather than refusing one of them.
+  for (const input of [
+    { ...passive, ...scenario },
+    { ...scenario, ...passive },
+  ]) {
+    const response = await call("compare_web_captures", input);
+    expect(parseMcpToolError(response).error.details?.issues).toEqual(issues);
+  }
+});
+
 it.each(["compare_web_captures", "compare_web_screenshots"] as const)(
   "runs %s and reports invalid input without a browser observation provider",
   async (name) => {
