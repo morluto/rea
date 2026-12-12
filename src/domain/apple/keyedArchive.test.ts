@@ -48,6 +48,30 @@ describe("projectKeyedArchive input bound", () => {
       }),
     ).toThrow(/128 nesting levels/iu);
   });
+
+  it("refuses a container wider than the per-object budget as its children are queued", () => {
+    // Two root references come first. Visiting the array's children before
+    // charging them would record a reference for each and exhaust the
+    // reference budget; charging them as they are queued refuses the array
+    // before any child is visited or given a path.
+    const members = Array.from({ length: 200_000 }, () => ({ CF$UID: 0 }));
+    expect(() =>
+      projectKeyedArchive(
+        {
+          $archiver: "NSKeyedArchiver",
+          $objects: ["$null", members],
+          $top: { first: { CF$UID: 1 }, second: { CF$UID: 1 } },
+        },
+        { offset: 0, limit: 1 },
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          limit: { name: "keyed-archive-values-per-object", maximum: 200_000 },
+        }),
+      }),
+    );
+  });
 });
 
 describe("projectKeyedArchive root reference projection", () => {
