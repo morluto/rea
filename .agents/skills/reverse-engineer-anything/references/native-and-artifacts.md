@@ -799,6 +799,7 @@ Use `address_to_file_offset` to anchor one observed address to original file
 bytes. A mapping for the first address does not establish a contiguous mapping
 for an entire table, and loader fixups can make analysis bytes differ from source
 bytes. Keep source ranges and analysis-memory observations separate.
+For files not loaded as an analyzed program (such as game data archives, containers, or raw binary assets), use `inspect_raw_bytes` to read file slices (up to 4096 bytes with an xxd dump) and `search_raw_bytes` to find masked byte patterns by file offset without an open analysis target.
 
 To find code that uses a known constant or instruction idiom, call Ghidra
 `search_instructions` with `scalar`, `mnemonic` and/or `operand` instead of
