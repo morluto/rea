@@ -332,6 +332,10 @@ it.each([
       ...(title === undefined ? {} : { default_title: title }),
     },
   ]);
+  if (title === undefined)
+    expect(result.limitations).toContain(
+      "Could not parse default command titles from extension/package.nls.json: invalid JSONC.",
+    );
 });
 
 it("enforces the catalog value budget when a comment contains a quote", async () => {

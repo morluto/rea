@@ -1,10 +1,5 @@
 import { posix } from "node:path";
-import {
-  getNodeValue,
-  parseTree,
-  stripComments,
-  type ParseError,
-} from "jsonc-parser";
+import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -179,6 +174,9 @@ const readMemberBytes = async (
 };
 
 const DEFAULT_COMMAND_TITLES_PATH = "extension/package.nls.json";
+const CATALOG_JSONC_OPTIONS = { allowTrailingComma: true };
+
+class InvalidCommandTitleCatalog extends SyntaxError {}
 const commandTitleKey = (title: string | null): string | undefined =>
   title !== null &&
   title.length > 2 &&
@@ -204,12 +202,26 @@ const addDefaultCommandTitles = (
       messages = JSON.parse(text) as unknown;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
-      const errors: ParseError[] = [];
       try {
-        const root = parseTree(text, errors, { allowTrailingComma: true });
-        if (root?.type === "object" && errors.length === 0)
-          messages = getNodeValue(root);
+        // Validate before allocating a tree or collecting recovery diagnostics.
+        visit(
+          text,
+          {
+            onError: () => {
+              throw new InvalidCommandTitleCatalog();
+            },
+          },
+          CATALOG_JSONC_OPTIONS,
+        );
+        const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+        if (root?.type === "object") messages = getNodeValue(root);
       } catch (cause) {
+        if (cause instanceof InvalidCommandTitleCatalog) {
+          limitations.push(
+            `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
+          );
+          return contributes;
+        }
         if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
         limitations.push(
           `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
