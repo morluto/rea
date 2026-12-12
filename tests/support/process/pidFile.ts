@@ -12,9 +12,11 @@ export const waitForTestPidFile = async (
     try {
       text = await readFile(path, "utf8");
     } catch (cause) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     }
     const pid = Number(text);

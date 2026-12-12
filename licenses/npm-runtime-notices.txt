@@ -1,12 +1,12 @@
 REA third-party npm runtime copyright, license and NOTICE texts
 Collected from integrity-verified locked npm archives. Release-specific supplements and upstream notice gaps are identified in their entries.
 External engines are separately obtained; see THIRD_PARTY_NOTICES.md.
-Runtime dependency fingerprint (SHA-256): 9ec5ff189e2edd67506af09bed28d4b59e9d1b61d7500038c18fb5c98af7af15
+Runtime dependency fingerprint (SHA-256): 84b686428b996e890fa07701d5841c977fe35d0d8ac2cd456de23ccf111564fa
 
-===== @babel/helper-string-parser@8.1.3 =====
+===== @babel/helper-string-parser@8.1.5 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/@babel/helper-string-parser/-/helper-string-parser-8.1.3.tgz
-Integrity: sha512-5HTuREtgj0xIc345zU4gtD2+3vIPkZpJw7wUYytt/mzBTQN2mWpGr1nxYiocYa2E8sWggRkrSg/k7BK51pAxIg==
+Archive: https://registry.npmjs.org/@babel/helper-string-parser/-/helper-string-parser-8.1.5.tgz
+Integrity: sha512-Bum324sUteUXxK0d5sAEyeuXxevfBamn+SmZL6PCD9dn7qq7kjItMBIPl4Eh2lrg/Geuzncz/VSb4gAh5EmDVA==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---
@@ -34,10 +34,10 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-===== @babel/helper-validator-identifier@8.0.6 =====
+===== @babel/helper-validator-identifier@8.1.5 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-8.0.6.tgz
-Integrity: sha512-HYx0YmuchRxRSpnjvcNffnPS8DCauKNmnumIuHG3jnQAVewRA7kfJGwF13ayEpSZs7s4R/oBH4eppuXcAQd5JQ==
+Archive: https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-8.1.5.tgz
+Integrity: sha512-NRlPW1cWEuh3BRjDsro0vFFjKyqRKP4Xkan1CDcYu5igr4mXgnQ3xjWRTBl7gXyEX3UUvZl1MBbPPdqsTvPflg==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---
@@ -65,10 +65,10 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-===== @babel/parser@8.1.3 =====
+===== @babel/parser@8.1.5 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/@babel/parser/-/parser-8.1.3.tgz
-Integrity: sha512-v3ck2WN7jn8gEJlEfIDEwTM8dCBjOac1CZjolvB6/r0O1ome6E7xS2cDQEOQqESRQZWWrLrhnjxD0qjmZ8QBgg==
+Archive: https://registry.npmjs.org/@babel/parser/-/parser-8.1.5.tgz
+Integrity: sha512-pP3FUZPDnwLHcOIRwVV18efLXxgU/b8NeRTqV/MEzKVNS4L+YmYZCFZfhTK+bG5L0WXRzbPabt12PnmVo18GgQ==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---
@@ -93,10 +93,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-===== @babel/types@8.1.3 =====
+===== @babel/types@8.1.5 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/@babel/types/-/types-8.1.3.tgz
-Integrity: sha512-eBREGwDHRPHtdsg44t071GE2KRDEuJrf0J2uT5/qvJPB2+pfPZOKlx93dMZOFkE7QW5G0JWoczySD7a01Jf0iw==
+Archive: https://registry.npmjs.org/@babel/types/-/types-8.1.5.tgz
+Integrity: sha512-mhkINmhKZEvtLntIA9t/ZT1x+1ESsywcPqoJz8gYfJLyn7R4MPiJrXTWb0u6dC0l3ztVmZTUirvs6GpIRq1StQ==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---
@@ -1879,10 +1879,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-===== @zip.js/zip.js@2.25.0 =====
+===== @zip.js/zip.js@2.25.1 =====
 Declared license: BSD-3-Clause
-Archive: https://registry.npmjs.org/@zip.js/zip.js/-/zip.js-2.25.0.tgz
-Integrity: sha512-oNRqUuU1XFu6G5d7Z0jufJ9dS9WteO0xiU/PNxsUrb4itZCsSbn191jpJzU00Gmc6S680X3DPZeF5EV4zAEMAg==
+Archive: https://registry.npmjs.org/@zip.js/zip.js/-/zip.js-2.25.1.tgz
+Integrity: sha512-/ZRBU5LNmnmj/4SGnvSmYe5UMavqeOg4MvfoMhAr0CRQGpRITwOJ8QD+9ppCIEkuzXJVDz0pIc8ZHCXoKCio1Q==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---
@@ -4283,10 +4283,10 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
-===== isomorphic-git@1.44.19 =====
+===== isomorphic-git@1.45.0 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/isomorphic-git/-/isomorphic-git-1.44.19.tgz
-Integrity: sha512-s4g8B1KBBYMop1dU/QqratyTjdhNTPMTP9dOBurGto8lBg6fRD4J5osy9fEY+vOj8W4/QpYMs6bzwhtM5K+6Vg==
+Archive: https://registry.npmjs.org/isomorphic-git/-/isomorphic-git-1.45.0.tgz
+Integrity: sha512-26V0SjdY7GdVKQDY0xQQZLn3NAq+5oVbrFPS5Ds3dTBPTjO5XuzikYf4gGhRnjc0kocS+Ru6vg6uK7m3TdyUFg==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE.md ---
@@ -5236,10 +5236,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-===== playwright-core@1.65.1 =====
+===== playwright-core@1.65.2 =====
 Declared license: Apache-2.0
-Archive: https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz
-Integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==
+Archive: https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.2.tgz
+Integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---
@@ -5565,7 +5565,7 @@ The following npm packages are inlined into this bundle.
 - colors@1.4.0 (https://github.com/Marak/colors.js)
 - commander@15.0.0 (https://github.com/tj/commander.js)
 - content-type@1.0.5 (https://github.com/jshttp/content-type)
-- cross-spawn@7.0.6 (https://github.com/moxystudio/node-cross-spawn)
+- cross-spawn@7.1.0 (https://github.com/moxystudio/node-cross-spawn)
 - debug@4.4.3 (https://github.com/debug-js/debug)
 - default-browser-id@5.0.1 (https://github.com/sindresorhus/default-browser-id)
 - default-browser@5.5.0 (https://github.com/sindresorhus/default-browser)
@@ -6083,7 +6083,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 =========================================
 END OF content-type@1.0.5 NOTICES AND INFORMATION
 
-%% cross-spawn@7.0.6 NOTICES AND INFORMATION BEGIN HERE
+%% cross-spawn@7.1.0 NOTICES AND INFORMATION BEGIN HERE
 =========================================
 The MIT License (MIT)
 
@@ -6107,7 +6107,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 =========================================
-END OF cross-spawn@7.0.6 NOTICES AND INFORMATION
+END OF cross-spawn@7.1.0 NOTICES AND INFORMATION
 
 %% debug@4.4.3 NOTICES AND INFORMATION BEGIN HERE
 =========================================
@@ -7822,10 +7822,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-===== rolldown@1.3.4 =====
+===== rolldown@1.4.0 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/rolldown/-/rolldown-1.3.4.tgz
-Integrity: sha512-p2rq4bfBmF0M6yaR8+A89fbkBQynZI2fxUW4G07eq9kpctAkpo7q5BZ4X4Mo4XZ7HHROu33cX9PeopUFN6u+2Q==
+Archive: https://registry.npmjs.org/rolldown/-/rolldown-1.4.0.tgz
+Integrity: sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==
 Scope: generated runtime helpers; the build compiler is not bundled.
 
 --- package/LICENSE ---
@@ -9206,10 +9206,10 @@ Permission to use, copy, modify, and/or distribute this software for any purpose
 
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-===== ws@8.23.0 =====
+===== ws@8.23.1 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/ws/-/ws-8.23.0.tgz
-Integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==
+Archive: https://registry.npmjs.org/ws/-/ws-8.23.1.tgz
+Integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---

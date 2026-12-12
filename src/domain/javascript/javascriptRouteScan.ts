@@ -1417,22 +1417,20 @@ export class JavaScriptRouteScan {
     ): void => {
       if (raw == null) return;
       const node = unwrapJavaScriptExpression(raw).node;
-      if (
-        !(
-          t.isObjectExpression(node) ||
-          t.isArrayExpression(node) ||
-          t.isIdentifier(node) ||
-          t.isMemberExpression(node) ||
-          t.isOptionalMemberExpression(node) ||
-          t.isConditionalExpression(node) ||
-          t.isLogicalExpression(node) ||
-          t.isSequenceExpression(node) ||
-          t.isAssignmentExpression(node) ||
-          t.isSpreadElement(node) ||
-          t.isCallExpression(node) ||
-          t.isOptionalCallExpression(node)
-        )
-      )
+      if (!(
+        t.isObjectExpression(node) ||
+        t.isArrayExpression(node) ||
+        t.isIdentifier(node) ||
+        t.isMemberExpression(node) ||
+        t.isOptionalMemberExpression(node) ||
+        t.isConditionalExpression(node) ||
+        t.isLogicalExpression(node) ||
+        t.isSequenceExpression(node) ||
+        t.isAssignmentExpression(node) ||
+        t.isSpreadElement(node) ||
+        t.isCallExpression(node) ||
+        t.isOptionalCallExpression(node)
+      ))
         return;
       // Invalid selected data must not reappear through an independent syntax
       // interpretation. Reuse the classifier that discovered those roots.

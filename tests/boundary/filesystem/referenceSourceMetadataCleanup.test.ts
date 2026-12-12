@@ -276,9 +276,9 @@ it.each([
       });
       expect(readAttempted).toBe(true);
       const failure = result.error.cause;
-      if (
-        !(failure instanceof Error && failure.cause instanceof AggregateError)
-      )
+      if (!(
+        failure instanceof Error && failure.cause instanceof AggregateError
+      ))
         throw new Error("Expected the Git metadata failure aggregate");
       expect(failure.cause.cause).toBe(readFailure);
       expect(result.error.message).toContain(readFailure.message);

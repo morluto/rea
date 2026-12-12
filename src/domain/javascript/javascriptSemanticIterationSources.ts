@@ -331,18 +331,16 @@ const semanticSourceFacts = (
   node: t.Node,
   parent: t.Node | null,
 ): SemanticSourceFacts => {
-  if (
-    !(
-      t.isVariableDeclarator(node) ||
-      t.isAssignmentExpression(node) ||
-      t.isForOfStatement(node) ||
-      t.isSpreadElement(node) ||
-      t.isAwaitExpression(node) ||
-      t.isYieldExpression(node) ||
-      t.isCatchClause(node) ||
-      t.isFunction(node)
-    )
-  )
+  if (!(
+    t.isVariableDeclarator(node) ||
+    t.isAssignmentExpression(node) ||
+    t.isForOfStatement(node) ||
+    t.isSpreadElement(node) ||
+    t.isAwaitExpression(node) ||
+    t.isYieldExpression(node) ||
+    t.isCatchClause(node) ||
+    t.isFunction(node)
+  ))
     return emptySourceFacts;
   const cached = sourceFacts.get(node);
   if (cached?.parent === parent) return cached.facts;
