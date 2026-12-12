@@ -283,6 +283,10 @@ const recordedGradleDeclarations = {
   coordinates: { group_id: " g", artifact_id: "m ", version: " 1 " },
   gradle: {
     format_version: " 1.1 ",
+    component_metadata: {
+      url: "HTTPS://Example.invalid/owner/../root.module",
+      url_credentials_redacted: true,
+    },
     created_by_gradle: "8.0 ",
     variants: [
       { name: "api", category: " platform ", usage: " api " },
@@ -336,7 +340,12 @@ cliTest(
         "demo.module",
         JSON.stringify({
           formatVersion: " 1.1 ",
-          component: { group: " g", module: "m ", version: " 1 " },
+          component: {
+            group: " g",
+            module: "m ",
+            version: " 1 ",
+            url: "HTTPS://user:password@Example.invalid/owner/../root.module",
+          },
           createdBy: { gradle: { version: "8.0 " } },
           variants: [
             {
