@@ -65,8 +65,22 @@ export const registerAdvancedBrowserCommands = (
     screenshot,
     {
       description:
-        "Capture one visible page viewport within the supplied origin scope",
+        "Capture one page viewport or the whole page within the supplied origin scope",
       ...browserTargetProjection,
+      flatten: {
+        viewport: {
+          width: { name: "viewportWidth" },
+          height: { name: "viewportHeight" },
+          device_scale_factor: { name: "deviceScaleFactor" },
+        },
+      },
+      fields: {
+        ...browserTargetProjection.fields,
+        full_page: {
+          description:
+            "Capture the whole page layout, up to 16,384 device pixels per side",
+        },
+      },
     },
     observeThroughBrowser(screenshot, captureWebScreenshot),
   );
