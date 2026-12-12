@@ -660,3 +660,17 @@ it("rejects artifact redirects that could send the bearer token to a non-HTTPS h
     "https://api.github.com/repos/owner/rea/actions/artifacts/12/zip",
   ]);
 });
+
+it("keeps verified static failure attribution across repository casing", () => {
+  const input = comparison();
+  const owner = { full_name: "Owner/REA" };
+  const result = classifyFailure({
+    ...input,
+    run: run({
+      repository: owner,
+      pull_requests: [{ base: { sha: sha("b"), repo: owner } }],
+    }),
+    mainRun: { ...input.mainRun, repository: owner },
+  });
+  expect(result.classification).toBe("matching-main-diagnostics");
+});
