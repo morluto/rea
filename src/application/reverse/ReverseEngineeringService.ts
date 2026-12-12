@@ -109,6 +109,7 @@ import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { RetryableClose } from "../../kernel/RetryableClose.js";
 
 export type ReverseEngineeringOperation =
   | "inspect_with_objdump"
@@ -283,7 +284,7 @@ export class ReverseEngineeringService {
   /** Output capture admitted across active operations. */
   readonly #reservedOutput = new Budget(MAX_ACTIVE_CAPTURE_BYTES);
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #dispatched = 0;
   readonly #outcomes = new Map<
     ReverseEngineeringOperation,
@@ -448,13 +449,9 @@ export class ReverseEngineeringService {
 
   close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#closeActiveOperationsAndCleanup().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
+    return this.#closeAttempt.run(() =>
+      this.#closeActiveOperationsAndCleanup(),
     );
-    return this.#closePromise;
   }
 
   async #closeActiveOperationsAndCleanup(): Promise<void> {
