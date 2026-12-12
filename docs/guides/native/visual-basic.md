@@ -59,9 +59,9 @@ not backed by file bytes, maps ambiguously, reaches a string without a NUL,
 or reaches a structure whose back-pointer does not match its owner is listed
 in `issues` with the stored address and a reason. So is a nonzero count whose
 table pointer is null (`null_table`), and an import table the shared import
-reader could not read, or read only in part while the runtime call stayed
-unresolved (`imports_unreadable`, with the reader's own failures in the
-message). When several imports claim the called slot and do not all name the
+reader could not read in full (`imports_unreadable`, with the reader's own
+failures in the message): an unread import may claim the called slot, so the
+runtime call is left unresolved. When several imports claim the called slot and do not all name the
 same runtime entry, the call is left unresolved (`conflicting_imports`). The structure that was not read stays unknown and coverage is
 `partial`.
 

@@ -239,6 +239,29 @@ describe("native VB6 executables", () => {
     },
   );
 
+  it("leaves the call unresolved when an import that shares its slot cannot be read", async () => {
+    // The second descriptor's lookup table points past the image, so the
+    // shared import reader returns it without its competing function.
+    const fixture = visualBasicFixture({
+      sharedSlotImport: { dll: "KERNEL32.DLL", function: "ExitProcess" },
+    });
+    fixture.bytes.writeUInt32LE(
+      0x00f00000,
+      vbFixtureOffset(fixture.descriptors) + 20,
+    );
+    const value = await report(fixture.bytes);
+    expect(value.runtime).toBe(null);
+    expect(value.verdict.unknown_reason).toBe("runtime_call_unresolved");
+    expect(value.issues).toContainEqual(
+      expect.objectContaining({
+        structure: "imports",
+        va: `0x${va(fixture.iat).toString(16)}`,
+        reason: "imports_unreadable",
+      }),
+    );
+    expect(value.coverage.status).toBe("partial");
+  });
+
   it("accepts a slot that two descriptors name as the same runtime entry", async () => {
     const value = await report(
       visualBasicFixture({
