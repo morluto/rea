@@ -152,6 +152,16 @@ export const discoverSetupState = async (input: {
   };
 };
 
+const blockedSetupPlan = (
+  selectedClients: readonly SetupClient[],
+  blocker: string,
+) => ({
+  plannedActions: [],
+  selectedClients,
+  clientsToConfigure: [],
+  blocker,
+});
+
 /** Preflight exactly the selected clients and produce their concrete actions. */
 export const planSetupActions = async (input: {
   readonly discovery: SetupDiscovery;
@@ -176,12 +186,7 @@ export const planSetupActions = async (input: {
   );
   const unknownClient = input.clientIds.find((id) => !byId.has(id));
   if (unknownClient !== undefined) {
-    return {
-      plannedActions: [],
-      selectedClients: [],
-      clientsToConfigure: [],
-      blocker: `Unsupported setup client: ${unknownClient}.`,
-    };
+    return blockedSetupPlan([], `Unsupported setup client: ${unknownClient}.`);
   }
   const selectedClients = input.clientIds.flatMap((id) => {
     const client = byId.get(id);
@@ -189,22 +194,15 @@ export const planSetupActions = async (input: {
   });
   const hopperCache = input.host.linuxHopperReleaseCache;
   if (input.discovery.installHopper && hopperCache?.ok === false)
-    return {
-      plannedActions: [],
-      selectedClients,
-      clientsToConfigure: [],
-      blocker: hopperCache.error.message,
-    };
+    return blockedSetupPlan(selectedClients, hopperCache.error.message);
   if (
     selectedClients.length > 0 &&
     input.host.registrationCommandBlocker !== undefined
   )
-    return {
-      plannedActions: [],
+    return blockedSetupPlan(
       selectedClients,
-      clientsToConfigure: [],
-      blocker: input.host.registrationCommandBlocker,
-    };
+      input.host.registrationCommandBlocker,
+    );
   // Selecting both Windsurf and Devin grants one write to the Cortex row.
   const registrationOwners = new Set<string>();
   const writeClients = selectedClients.filter((client) => {
@@ -215,24 +213,14 @@ export const planSetupActions = async (input: {
   });
   const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
-    return {
-      plannedActions: [],
-      selectedClients,
-      clientsToConfigure: [],
-      blocker: inspections.blocker,
-    };
+    return blockedSetupPlan(selectedClients, inspections.blocker);
   let skillDestinations: readonly SkillDestination[] = [];
   try {
     if (input.installSkill)
       skillDestinations = input.host.skillDestinations(input.skillClientIds);
   } catch (cause: unknown) {
     if (!(cause instanceof SetupSkillInstallError)) throw cause;
-    return {
-      plannedActions: [],
-      selectedClients,
-      clientsToConfigure: [],
-      blocker: cause.remediation,
-    };
+    return blockedSetupPlan(selectedClients, cause.remediation);
   }
   const clientPlans = plannedClientWrites(
     inspections,
