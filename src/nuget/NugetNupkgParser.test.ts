@@ -90,7 +90,9 @@ it("preserves a non-Error ZIP failure without classifying the package as malform
 });
 
 it("reads identity, license, repository, dependency groups and folder roles", async () => {
-  const bytes = await nugetNupkgFixture();
+  const bytes = await nugetNupkgFixture({
+    extraMembers: { tools: "root file", "./BUILD": "another root file" },
+  });
   const report = await parseFixtureReport(bytes);
   expect(report.identity).toEqual({
     id: "Demo.Package",
@@ -140,6 +142,8 @@ it("reads identity, license, repository, dependency groups and folder roles", as
       ["[Content_Types].xml", "opc"],
       ["_rels/.rels", "opc"],
       ["Demo.Package.nuspec", "nuspec"],
+      ["tools", "unknown"],
+      ["./BUILD", "unknown"],
       ["lib/net8.0/Demo.dll", "lib"],
       ["runtimes/win-x64/native/demo.dll", "runtimes"],
     ]),
