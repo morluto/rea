@@ -22,7 +22,10 @@ import {
   kubernetesAuditStageOf,
   type KubernetesAuditStage,
 } from "./kubernetesAuditEventProbe.js";
-import { parseKubernetesAuditLine } from "./kubernetesAuditRecord.js";
+import {
+  type KubernetesAuditLineParse,
+  parseKubernetesAuditLine,
+} from "./kubernetesAuditRecord.js";
 import type {
   RegionDecodeFailure,
   RegionDecoder,
@@ -179,20 +182,26 @@ type SampledRequest = {
   fieldsRecorded: boolean;
 };
 
-/** Keep the first observation of each stage. Repeats use the remaining slots. */
-const retainStage = (
+/** Make room for a first observation before charging its timestamp text. */
+const stagesBeforeAppend = (
   stages: readonly KubernetesAuditStageRecord[],
-  record: KubernetesAuditStageRecord,
   alreadySeen: boolean,
-): readonly KubernetesAuditStageRecord[] => {
-  if (stages.length < KUBERNETES_AUDIT_INLINE_STAGE_LIMIT)
-    return [...stages, record];
-  if (alreadySeen) return stages;
+  fieldBudget: Budget,
+): readonly KubernetesAuditStageRecord[] | undefined => {
+  if (stages.length < KUBERNETES_AUDIT_INLINE_STAGE_LIMIT) return stages;
+  if (alreadySeen) return undefined;
   const lastRepeat = stages.findLastIndex(
     (stage, index) =>
       stages.findIndex((earlier) => earlier.stage === stage.stage) < index,
   );
-  return [...stages.filter((_stage, index) => index !== lastRepeat), record];
+  const displaced = stages[lastRepeat];
+  for (const raw of [
+    displaced?.request_received_timestamp_raw,
+    displaced?.stage_timestamp_raw,
+  ]) {
+    if (typeof raw === "string") fieldBudget.refund(retainedTextBytes(raw));
+  }
+  return stages.filter((_stage, index) => index !== lastRepeat);
 };
 
 /**
@@ -308,6 +317,14 @@ class KubernetesAuditScanner extends AuditLogLines {
       limitations.push(
         "some sampled request fields exceed the retained field-text budget and are left unknown; their stage and numeric response facts remain available",
       );
+    if (
+      events.some((event) =>
+        event.stages.some((stage) => stage.timestamp_text_omitted),
+      )
+    )
+      limitations.push(
+        "some sampled timestamp strings exceeded the text budget. Use the stage source ranges to read the original lines",
+      );
     limitations.push(
       "events are inventoried by the declared request, user, object reference and response code: request and response object bodies, annotations, impersonation metadata and audit policy are not interpreted, and the log is not treated as complete or authentic",
     );
@@ -322,7 +339,7 @@ class KubernetesAuditScanner extends AuditLogLines {
     );
   }
 
-  protected override acceptLine(lineBytes: Buffer): void {
+  protected override acceptLine(lineBytes: Buffer, offset: number): void {
     const decoded = decodeUtf8PreservingBomOrNull(lineBytes);
     if (decoded === null) {
       this.#diagnose(
@@ -356,14 +373,10 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#diagnose("audit event names an unknown stage", line);
       return;
     }
-    this.#record(
-      value,
-      value.auditID,
-      stage,
-      parsed.depthLimited,
-      parsed.budgetOmitted,
-      parsed.verbOmitted,
-    );
+    this.#record(parsed, value.auditID, stage, {
+      offset,
+      length: lineBytes.length,
+    });
   }
 
   #countVerb(verb: string): void {
@@ -383,13 +396,12 @@ class KubernetesAuditScanner extends AuditLogLines {
   }
 
   #record(
-    event: Record<string, unknown>,
+    parsed: Extract<KubernetesAuditLineParse, { kind: "event" }>,
     auditId: string,
     stage: KubernetesAuditStage,
-    depthLimited: boolean,
-    budgetOmitted: boolean,
-    verbOmitted: boolean,
+    sourceRange: NonNullable<KubernetesAuditStageRecord["source_range"]>,
   ): void {
+    const { value: event, depthLimited, verbOmitted, budgetOmitted } = parsed;
     this.#recordCount += 1;
     const versionUnexamined =
       depthLimited && !Object.hasOwn(event, "apiVersion");
@@ -412,9 +424,29 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#unsampledEventLines += 1;
       return;
     }
+    const alreadySeen = sampled?.seenStages.has(stage) ?? false;
+    const prefix = stagesBeforeAppend(
+      sampled?.summary.stages ?? [],
+      alreadySeen,
+      this.#sampleFields,
+    );
+    const keepTimestamps = !suppressFields && prefix !== undefined;
+    let timestampOmitted = keepTimestamps && parsed.timestampOmitted;
+    const timestampText = (value: unknown): string | null => {
+      if (!keepTimestamps || typeof value !== "string") return null;
+      if (this.#sampleFields.tryCharge(retainedTextBytes(value))) return value;
+      timestampOmitted = true;
+      return null;
+    };
+    const requestText = timestampText(event.requestReceivedTimestamp);
+    const stageText = timestampText(event.stageTimestamp);
     const stageRecord: KubernetesAuditStageRecord = {
       stage,
       line: this.lineNumber,
+      source_range: sourceRange,
+      request_received_timestamp_raw: requestText,
+      stage_timestamp_raw: stageText,
+      ...(timestampOmitted ? { timestamp_text_omitted: true } : {}),
       request_received_timestamp: suppressFields
         ? null
         : parseTimestamp(event.requestReceivedTimestamp),
@@ -443,7 +475,6 @@ class KubernetesAuditScanner extends AuditLogLines {
       return;
     }
 
-    const alreadySeen = sampled.seenStages.has(stage);
     if (alreadySeen) this.#sampleDuplicateStageLines += 1;
     else sampled.seenStages.add(stage);
     if (!suppressFields && !sampled.fieldsRecorded) {
@@ -470,7 +501,8 @@ class KubernetesAuditScanner extends AuditLogLines {
       };
     }
     const previous = sampled.summary;
-    const stages = retainStage(previous.stages, stageRecord, alreadySeen);
+    const stages =
+      prefix === undefined ? previous.stages : [...prefix, stageRecord];
     sampled.summary = {
       ...previous,
       response_code: previous.response_code ?? stageRecord.response_code,

@@ -26,6 +26,7 @@ const ROOT_STRINGS = new Set([
   "verb",
   "userAgent",
   "requestReceivedTimestamp",
+  "stageTimestamp",
 ]);
 const OBJECT_REF_STRINGS = new Set(["resource", "namespace", "name"]);
 
@@ -59,8 +60,10 @@ export type KubernetesAuditLineParse =
       readonly value: Record<string, unknown>;
       /** True when the tokenizer stopped before the record's closing brace. */
       readonly depthLimited: boolean;
-      /** A kept string or list was dropped because it exceeded the text budget. */
+      /** A request string or list exceeded the tokenizer's text budget. */
       readonly budgetOmitted: boolean;
+      /** A timestamp string on this stage exceeded the tokenizer's text budget. */
+      readonly timestampOmitted: boolean;
       /** The verb text was dropped by that budget. */
       readonly verbOmitted: boolean;
     }
@@ -121,8 +124,15 @@ export const parseKubernetesAuditLine = (
     "object:namespace",
     "object:name",
   ]);
-  const budgetOmitted = (): boolean =>
-    [...budgetOmittedFields].some((key) => REQUEST_OMISSION_KEYS.has(key));
+  const omissions = () => ({
+    budgetOmitted: [...budgetOmittedFields].some((key) =>
+      REQUEST_OMISSION_KEYS.has(key),
+    ),
+    timestampOmitted:
+      budgetOmittedFields.has("root:requestReceivedTimestamp") ||
+      budgetOmittedFields.has("root:stageTimestamp"),
+    verbOmitted: budgetOmittedFields.has("root:verb"),
+  });
   const listKeyOf = (
     frame: Frame | undefined,
   ): StringList["key"] | undefined => {
@@ -525,8 +535,7 @@ export const parseKubernetesAuditLine = (
           kind: "event",
           value: publish(),
           depthLimited: true,
-          budgetOmitted: budgetOmitted(),
-          verbOmitted: budgetOmittedFields.has("root:verb"),
+          ...omissions(),
         }
       : { kind: "nesting" };
   try {
@@ -566,7 +575,6 @@ export const parseKubernetesAuditLine = (
     kind: "event",
     value: publish(),
     depthLimited: false,
-    budgetOmitted: budgetOmitted(),
-    verbOmitted: budgetOmittedFields.has("root:verb"),
+    ...omissions(),
   };
 };
