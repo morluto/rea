@@ -7,7 +7,6 @@ import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -16,17 +15,7 @@ import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
-import {
-  analysisRefusalRemediation,
-  type AdjustableBudget,
-} from "../../domain/analysisRefusal.js";
-
-const formattedRecovery = (projected: { readonly details?: unknown }): string =>
-  analysisRefusalRemediation({
-    kind: "adjustable_budget",
-    operation: "inspect_firmware_mmio",
-    budget: (projected.details as { readonly limit: AdjustableBudget }).limit,
-  });
+import { expectAdjustableBudgetRefusal } from "../../../tests/support/expectAdjustableBudgetRefusal.js";
 
 describe("FirmwareMmioProvider", () => {
   it("covers a whole application image past 256 KiB and 512 accesses with default controls", async () => {
@@ -138,14 +127,10 @@ describe("FirmwareMmioProvider", () => {
         max_file_bytes: 32,
       }),
     );
-    if (
-      tooSmall.ok ||
-      !(tooSmall.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected file-size refusal");
-    const projectedTooSmall = projectAnalysisError(tooSmall.error);
-    expect(projectedTooSmall.remediation.action).toBe(
-      formattedRecovery(projectedTooSmall),
+    expectAdjustableBudgetRefusal(
+      tooSmall,
+      "inspect_firmware_mmio",
+      "file-size",
     );
 
     const tooManyNodes = await provider.inspect(
@@ -158,13 +143,10 @@ describe("FirmwareMmioProvider", () => {
         max_svd_xml_nodes: 3,
       }),
     );
-    if (
-      tooManyNodes.ok ||
-      !(tooManyNodes.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_xml_nodes refusal");
-    expect(projectAnalysisError(tooManyNodes.error).remediation.action).toBe(
-      formattedRecovery(projectAnalysisError(tooManyNodes.error)),
+    expectAdjustableBudgetRefusal(
+      tooManyNodes,
+      "inspect_firmware_mmio",
+      "max_svd_xml_nodes",
     );
 
     const longName = "P".repeat(128);
@@ -177,13 +159,10 @@ describe("FirmwareMmioProvider", () => {
         max_svd_expanded_chars: 64,
       }),
     );
-    if (
-      expandedRefusal.ok ||
-      !(expandedRefusal.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_expanded_chars refusal");
-    expect(projectAnalysisError(expandedRefusal.error).remediation.action).toBe(
-      formattedRecovery(projectAnalysisError(expandedRefusal.error)),
+    expectAdjustableBudgetRefusal(
+      expandedRefusal,
+      "inspect_firmware_mmio",
+      "max_svd_expanded_chars",
     );
 
     const deepSvd = `${"<device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}${"</device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}`;
