@@ -59,7 +59,7 @@ export const GHIDRA_STARTUP_DEADLINE_ELAPSED =
 export const isGhidraRemoteCancellation = (
   failure: GhidraSessionError,
 ): boolean =>
-  failure.kind === "remote" &&
+  (failure instanceof GhidraRemoteSessionError || failure.kind === "remote") &&
   (failure.remoteCode === "decompile_cancelled" ||
     failure.remoteCode === "request_cancelled");
 
@@ -272,6 +272,24 @@ export class GhidraAdmissionSessionError extends GhidraSessionError {
 export class GhidraAnalysisTimeoutError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraAnalysisTimeoutError");
 }
+
+/** Typed lifecycle guards retain compatibility with older hand-built fixtures. */
+export const isGhidraCancelledFailure = (
+  failure: GhidraSessionError,
+): boolean =>
+  failure instanceof GhidraCancelledError || failure.kind === "cancelled";
+
+export const isGhidraTimeoutFailure = (failure: GhidraSessionError): boolean =>
+  failure instanceof GhidraTimeoutError || failure.kind === "timeout";
+
+export const isGhidraProcessFailure = (failure: GhidraSessionError): boolean =>
+  failure instanceof GhidraProcessError || failure.kind === "process";
+
+export const isGhidraAnalysisTimeoutFailure = (
+  failure: GhidraSessionError,
+): boolean =>
+  failure instanceof GhidraAnalysisTimeoutError ||
+  failure.kind === "analysis_timeout";
 
 /** Build a session failure while preserving bounded remote failure metadata. */
 const createGhidraSessionError = (failure: {

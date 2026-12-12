@@ -67,7 +67,11 @@ import {
 import type { GhidraSessionSource } from "./GhidraProviderCapabilities.js";
 import {
   GHIDRA_STARTUP_DEADLINE_ELAPSED,
+  isGhidraAnalysisTimeoutFailure,
+  isGhidraCancelledFailure,
   isGhidraInputFailureCode,
+  isGhidraProcessFailure,
+  isGhidraTimeoutFailure,
   isGhidraTypeEditRefusalCode,
   isGhidraCParserLimitCode,
   isGhidraRemoteCancellation,
@@ -454,7 +458,10 @@ const projectPrimarySessionError = (
       ],
     );
   }
-  if (failure.kind === "cancelled" || isGhidraRemoteCancellation(failure)) {
+  if (
+    isGhidraCancelledFailure(failure) ||
+    isGhidraRemoteCancellation(failure)
+  ) {
     const { cause: _failure, ...cancellationContext } = context;
     return cancelledBy(
       operation,
@@ -517,7 +524,7 @@ const projectPrimarySessionError = (
       },
     );
   }
-  if (failure.kind === "analysis_timeout")
+  if (isGhidraAnalysisTimeoutFailure(failure))
     return new AnalysisTimeoutError(
       operation,
       failure.timeoutMs ?? limits.ghidraStartupTimeoutMs,
@@ -649,9 +656,9 @@ const projectPrimarySessionError = (
     );
   const output =
     failure.kind === "start" ||
-    failure.kind === "process" ||
+    isGhidraProcessFailure(failure) ||
     failure.kind === "protocol" ||
-    failure.kind === "timeout"
+    isGhidraTimeoutFailure(failure)
       ? readGhidraFailureOutput(failure.diagnostics.failure_output)
       : undefined;
   const memoryFailure = projectObservedJvmMemoryFailure(
@@ -717,7 +724,7 @@ const projectPrimarySessionError = (
     uncertainty,
   });
   if (killed !== undefined) return killed;
-  if (failure.kind === "timeout") {
+  if (isGhidraTimeoutFailure(failure)) {
     const timeoutMs = failure.timeoutMs ?? limits.ghidraStartupTimeoutMs;
     const guidance =
       failure.message === GHIDRA_STARTUP_DEADLINE_ELAPSED
