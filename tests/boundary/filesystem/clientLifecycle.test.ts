@@ -16,7 +16,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 
 import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
+import { createOwnedPackageBin } from "../../fixtures/ownedPackageBin.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
@@ -53,40 +53,12 @@ const grokConfigAt = (configPath: string) =>
 
 const ownedSkillManifest = `---\nname: ${PRODUCT_IDENTITY.skillName}\n---\n# REA\n`;
 
-/** Put an owned bare `rea` on PATH so lifecycle fixtures that seed that name classify as owned. */
-const installOwnedBareReaOnPath = async (): Promise<void> => {
-  const root = await createTestTempDirectory("rea-lifecycle-owned-path-");
-  const packageRoot = join(root, "node_modules", PRODUCT_IDENTITY.packageName);
-  const script = join(packageRoot, "scripts", "rea.mjs");
-  await mkdir(dirname(script), { recursive: true });
-  await writeFile(
-    join(packageRoot, "package.json"),
-    JSON.stringify({
-      name: PRODUCT_IDENTITY.packageName,
-      version: "0.0.0",
-    }),
-  );
-  await writeFile(script, "#!/usr/bin/env node\n");
-  const bin = join(root, "bin");
-  await mkdir(bin, { recursive: true });
-  if (process.platform === "win32") {
-    await writeFile(
-      join(bin, `${PRODUCT_IDENTITY.cliBinary}.cmd`),
-      npmCmdShim(
-        `..\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
-      ),
-    );
-    vi.stubEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD");
-  } else {
-    await chmod(script, 0o755);
-    await symlink(script, join(bin, PRODUCT_IDENTITY.cliBinary));
-  }
-  vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
-};
-
 beforeEach(async () => {
   clearClientLocationEnvironment();
-  await installOwnedBareReaOnPath();
+  const { bin } = await createOwnedPackageBin("rea-lifecycle-owned-path-");
+  if (process.platform === "win32")
+    vi.stubEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+  vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
 });
 afterEach(() => vi.unstubAllEnvs());
 
