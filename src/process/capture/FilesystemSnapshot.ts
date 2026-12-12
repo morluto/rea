@@ -280,6 +280,11 @@ export class ProcessCaptureSnapshotFailure extends ProcessCaptureError {
   }
 }
 
+const omittedFileHash = (
+  reason: Extract<FileHashOutcome, { state: "omitted" }>["reason"],
+  systemCode: string | null = null,
+): FileHashOutcome => ({ state: "omitted", reason, system_code: systemCode });
+
 /** Hash a file only when its opened descriptor still matches the captured path state. */
 export const hashFile = async (
   path: string,
@@ -303,11 +308,7 @@ export const hashFile = async (
     const systemCode = fileUnavailableSystemCode(cause);
     if (systemCode === undefined) throw cause;
     assertNotCancelled(signal);
-    return {
-      state: "omitted",
-      reason: "file_unavailable",
-      system_code: systemCode,
-    };
+    return omittedFileHash("file_unavailable", systemCode);
   }
   return await withProcessCaptureFile(
     path,
@@ -323,11 +324,7 @@ export const hashFile = async (
           const named = await lstat(path);
           assertNotCancelled(signal);
           if (!expected.isFile() || !sameRegularFileState(expected, named))
-            return {
-              state: "omitted",
-              reason: "file_changed_or_short_read",
-              system_code: null,
-            };
+            return omittedFileHash("file_changed_or_short_read");
         }
         const stats = await ownedHandle.stat();
         assertNotCancelled(signal);
@@ -336,11 +333,7 @@ export const hashFile = async (
           !sameRegularFileState(expected, stats) ||
           stats.size > maxBytes
         )
-          return {
-            state: "omitted",
-            reason: "file_changed_or_short_read",
-            system_code: null,
-          };
+          return omittedFileHash("file_changed_or_short_read");
         const hash = createHash("sha256");
         const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes));
         let position = 0;
@@ -353,11 +346,7 @@ export const hashFile = async (
             position,
           );
           if (bytesRead === 0)
-            return {
-              state: "omitted",
-              reason: "file_changed_or_short_read",
-              system_code: null,
-            };
+            return omittedFileHash("file_changed_or_short_read");
           hash.update(buffer.subarray(0, bytesRead));
           position += bytesRead;
         }
@@ -369,22 +358,13 @@ export const hashFile = async (
           assertNotCancelled(signal);
           unchanged = sameRegularFileState(after, namedAfter);
         }
-        if (!unchanged)
-          return {
-            state: "omitted",
-            reason: "file_changed_or_short_read",
-            system_code: null,
-          };
+        if (!unchanged) return omittedFileHash("file_changed_or_short_read");
         return { state: "hashed", sha256: hash.digest("hex") };
       } catch (cause: unknown) {
         const systemCode = fileUnavailableSystemCode(cause);
         if (systemCode === undefined) throw cause;
         assertNotCancelled(signal);
-        return {
-          state: "omitted",
-          reason: "file_unavailable",
-          system_code: systemCode,
-        };
+        return omittedFileHash("file_unavailable", systemCode);
       }
     },
   );

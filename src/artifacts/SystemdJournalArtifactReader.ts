@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import type { Readable } from "node:stream";
 
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
@@ -10,9 +11,9 @@ import {
 } from "../domain/linux/systemdJournal.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   type ArtifactEntry,
   type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
   ArtifactResourceScope,
   assertArtifactReadActive,
@@ -25,7 +26,6 @@ import {
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /**
@@ -37,7 +37,10 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   readonly format = "systemd-journal" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #metadata: ArtifactFormatMetadata | undefined;
   #limitations: readonly string[] = [];
   #closing = false;
@@ -67,9 +70,7 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   }
 
   formatMetadata(): ArtifactFormatMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+    return structuredClone(this.#metadata);
   }
 
   async prepareContainer(
@@ -88,17 +89,13 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       this.#assertOpen(signal);
       await this.#source.read(signal);
     });
     // A journal declares no members, so the root occurrence is the whole
     // inventory; the coverage callback reports what its parse did not establish.
-    options?.onCoverage?.(coverageOf(this.#limitations));
+    options?.onCoverage?.(readerCoverageFromLimitations(this.#limitations));
   }
 
   async open(entry: ArtifactEntry, _signal?: AbortSignal): Promise<Readable> {
@@ -168,16 +165,11 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
       // Compare the complete digest before exposing any rows or parse failure.
       await this.#source.bindSha256(this.#pageSha256, signal, write);
     } else if (initial.size > 0) {
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            "systemd journal read cancelled",
-            { cause: reason },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => "systemd journal read cancelled",
+      ) as AsyncIterable<Buffer>) {
         this.#assertOpen(signal);
         write(chunk);
         if (failure !== undefined) throw await parserFailure(failure);
@@ -209,8 +201,3 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
     throw mapped;
   }
 }
-
-const coverageOf = (limitations: readonly string[]): ArtifactReaderTraversal =>
-  limitations.length === 0
-    ? { status: "complete", limitations: [] }
-    : { status: "unknown", limitations };

@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { MachoFunctionStartsPort } from "../../ports/binaryDiagnostics/MachoFunctionStartsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -12,26 +13,21 @@ import {
   type MachoDataInCode,
   type MachoFunctionStarts,
 } from "../../domain/native/machoFunctionStarts.js";
-import { metadataReportSubjectFormat } from "../../domain/apple/machoTargetSelection.js";
+import { metadataReportSubjectFacts } from "../../domain/apple/machoTargetSelection.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_macho_function_starts";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class MachoFunctionStartsService {
-  constructor(readonly provider: MachoFunctionStartsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class MachoFunctionStartsService extends BinaryDiagnosticService<MachoFunctionStartsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectMachoFunctionStartsInputSchema,
@@ -40,10 +36,7 @@ export class MachoFunctionStartsService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Mach-O function-start provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,
@@ -51,17 +44,7 @@ export class MachoFunctionStartsService {
             OPERATION,
             parameters,
             locations(value),
-            {
-              format: metadataReportSubjectFormat({
-                format: value.format,
-                ...(value.selected_slice === undefined
-                  ? {}
-                  : { selected_slice: value.selected_slice }),
-              }),
-              ...(value.architecture === null
-                ? {}
-                : { architecture: value.architecture }),
-            },
+            metadataReportSubjectFacts(value),
           ),
       },
       rawInput,
@@ -90,7 +73,7 @@ const locations = (report: MachoFunctionStarts) => {
     const start = Math.max(command.file_offset, sliceStart);
     const end = Math.min(sliceEnd, command.file_offset + command.datasize);
     if (start >= end) continue;
-    ranges.push({ kind: "file-offset-range" as const, start, end });
+    ranges.push(fileOffsetRangeLocation(start, end));
   }
   return ranges;
 };

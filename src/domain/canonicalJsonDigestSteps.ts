@@ -21,9 +21,14 @@ type DigestFrame =
       written: number;
     };
 
-/** Hash owned, validated JSON in bounded steps without a document-sized string. */
+/**
+ * Hash owned, validated JSON in bounded steps without a document-sized string.
+ * A `counted` total grows by the UTF-8 bytes hashed: the canonical text's exact
+ * length, which equals `jsonValueByteLength` for JSON without undefined members.
+ */
 export function* canonicalJsonDigestSteps(
   value: JsonValue,
+  counted?: { bytes: number },
 ): Generator<void, string> {
   const hash = createHash("sha256");
   const ancestors = new Set<object>();
@@ -33,13 +38,16 @@ export function* canonicalJsonDigestSteps(
   let remainingKeyCodeUnits = 8192;
   let buffered = "";
   let flushed = false;
+  const flush = (): void => {
+    if (counted !== undefined)
+      counted.bytes += Buffer.byteLength(buffered, "utf8");
+    hash.update(buffered);
+    buffered = "";
+    flushed = true;
+  };
   const emit = (part: string): void => {
     buffered += part;
-    if (buffered.length >= 8192) {
-      hash.update(buffered);
-      buffered = "";
-      flushed = true;
-    }
+    if (buffered.length >= 8192) flush();
   };
   try {
     while (stack.length > 0) {
@@ -156,7 +164,7 @@ export function* canonicalJsonDigestSteps(
         }
       }
     }
-    if (buffered !== "") hash.update(buffered);
+    if (buffered !== "") flush();
     return hash.digest("hex");
   } finally {
     stack.length = 0;

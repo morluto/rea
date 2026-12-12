@@ -269,16 +269,16 @@ const runAmStart = async (
       result,
       partialObservation:
         operation === "start_adb_app"
-          ? {
+          ? ({
               provider_id: "adb",
               operation,
               result: adbResultSchemas.start_adb_app.parse(result),
-            }
-          : {
+            } satisfies AdbActivityStartPartialObservation)
+          : ({
               provider_id: "adb",
               operation,
               result: adbResultSchemas.start_adb_activity.parse(result),
-            },
+            } satisfies AdbActivityStartPartialObservation),
     };
   };
   const started = await runAdb(

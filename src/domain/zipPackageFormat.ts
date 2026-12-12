@@ -259,12 +259,10 @@ export const zipPackageFormatForPath = (
  * suffix `.app` applies only to root inputs; a nested ZIP member ending in
  * `.app` keeps its observed format.
  */
-export const zipRootPackageFormat = (path: string): ZipPackageFormat => {
-  const lower = path.toLowerCase();
-  return lower.endsWith(".app")
+export const zipRootPackageFormat = (path: string): ZipPackageFormat =>
+  path.slice(-4).toLowerCase() === ".app"
     ? "app-pack"
-    : (zipPackageFormatForPath(lower) ?? "zip");
-};
+    : (zipPackageFormatForPath(path) ?? "zip");
 
 /** Inventory lists entries, not all bytes surrounding the central directory. */
 export const ZIP_NON_ENTRY_LIMITATION =

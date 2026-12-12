@@ -1,5 +1,5 @@
 import { crc32 } from "node:zlib";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 
 import type {
   UImageEntryMetadata,
@@ -8,7 +8,7 @@ import type {
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
 } from "../resources/index.js";
 import {
@@ -48,10 +48,6 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     this.#integrity = integrity;
   }
 
-  formatMetadata(): UImageMetadata | undefined {
-    return this.snapshotMetadata((header) => ({ ...header }));
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {
@@ -62,13 +58,15 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<UImageMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const headerBytes = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
       "uimage",
       handle,
-      0,
-      Math.min(initial.size, UIMAGE_HEADER_SIZE),
       initial.size,
       signal,
+    );
+    const headerBytes = await readBytes(
+      0,
+      Math.min(initial.size, UIMAGE_HEADER_SIZE),
     );
     const fields = parseUImageHeaderFields(headerBytes);
     if (!fields.ok) throw parseFailure(fields.error);
@@ -89,13 +87,9 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     let subImages: readonly UImageSubImage[] = [];
     let sizeTableLimitation: string | undefined;
     if (hasUImageSizeTable(header.type)) {
-      const tablePrefix = await readArtifactFileBytes(
-        "uimage",
-        handle,
+      const tablePrefix = await readBytes(
         UIMAGE_HEADER_SIZE,
         Math.min(header.payloadSize, UIMAGE_MULTI_TABLE_WINDOW),
-        initial.size,
-        signal,
       );
       const parsed = parseMultiImageTable(tablePrefix, header.payloadSize);
       if (parsed.ok) {
@@ -113,13 +107,9 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     }
     while (read < header.payloadSize) {
       this.assertOpen(signal);
-      const chunk = await readArtifactFileBytes(
-        "uimage",
-        handle,
+      const chunk = await readBytes(
         UIMAGE_HEADER_SIZE + read,
         Math.min(READ_CHUNK_BYTES, header.payloadSize - read),
-        initial.size,
-        signal,
       );
       dataCrc32 = crc32(chunk, dataCrc32);
       read += chunk.length;
@@ -176,11 +166,7 @@ const uImageCoverage = (
   };
 };
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact("uimage", `uImage is malformed: ${detail}`, options);
+const formatFailure = malformedArtifactFor("uimage", "uImage");
 
 const parseFailure = (failure: UImageParseError): ArtifactReaderFailure =>
   failure._tag === "UImageCapacityFailure"

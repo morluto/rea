@@ -1,9 +1,19 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { toolContract } from "../../../dist/contracts/toolContracts.js";
 import { assertJavaScriptApplicationInputPaths } from "../../lib/javascript-application-paths.mjs";
 
 export const CLIENT_JAVASCRIPT_FIXTURE_SOURCE =
   'export function result() { return { clientCompatibility: "REA_CLIENT_FIXTURE", count: 7 }; }\n';
+
+/** Write the ordinary JavaScript fixture at its Unicode test path. */
+export async function createClientJavaScriptFixture(lab) {
+  const target = join(lab, "fixture α测试");
+  await mkdir(target);
+  await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+  return target;
+}
 
 /** Validate the same analyst result across native client transports. */
 export const assertClientJavaScriptFixtureEvidence = async (

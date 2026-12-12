@@ -1,3 +1,8 @@
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -12,11 +17,7 @@ import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -295,31 +296,34 @@ export const projectWebExecutionView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
-  const page = <View extends WebExecutionView, Row>(
-    selection: View,
-    items: Row[],
-    total: number,
-  ) =>
-    ok({
-      ...pageContext,
-      kind: "web-execution" as const,
-      view: selection,
-      items,
-      coverage: pageViewCoverage(selection.offset, items.length, total),
-    });
   switch (view.collection) {
     case "functions": {
-      const rows = selectFunctionRows(report, view);
-      return page(view, rows.rows, rows.total);
+      const { rows, total } = selectFunctionRows(report, view);
+      // Function selection already applies the filtered offset across scripts.
+      // Fit that candidate page, then retain the total for its continuation.
+      const selected = selectByteBoundedViewRows(
+        rows,
+        { offset: 0, limit: view.limit },
+        { matches: undefined, project: (row) => row },
+        byteBoundedItemsPageOwner(parent.evidenceId, "web execution function", {
+          ...pageContext,
+          kind: view.kind,
+          view,
+        }),
+      );
+      // A retained row that exceeds the inline budget still advances the cursor.
+      return selectedReportView(
+        pageContext,
+        view,
+        {},
+        {
+          rows: selected.ok ? selected.value.rows : rows.slice(0, 1),
+          total,
+        },
+      );
     }
     case "requests": {
       const methods = filterSet(view.methods);
@@ -329,7 +333,7 @@ export const projectWebExecutionView = (
         methods === undefined ? undefined : (row) => methods.has(row.method),
         (row) => row,
       );
-      return page(view, rows.rows, rows.total);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "sources": {
       const ids = filterSet(view.script_ids);
@@ -339,7 +343,7 @@ export const projectWebExecutionView = (
         ids === undefined ? undefined : (row) => ids.has(row.script_id),
         sourceRow,
       );
-      return page(view, rows.rows, rows.total);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "source-text": {
       const text = sourceTextPage(report, view);

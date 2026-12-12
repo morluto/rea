@@ -158,12 +158,12 @@ export const extractionGap = z.strictObject({
 });
 
 /** Completed firmware result retained when private-runtime cleanup cannot be confirmed. */
-export interface FirmwarePartialObservation {
+export type FirmwarePartialObservation = {
   readonly kind: "firmware";
   readonly result: JsonValue;
   /** Completed producer data, artifact identity and analysis metadata. */
   readonly provenance?: JsonValue;
-}
+};
 
 /** Portable results retain reported boundaries, unknowns and extraction lineage. */
 export const firmwareResultSchemas = {

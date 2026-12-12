@@ -1,3 +1,4 @@
+import { incrementCount } from "../domain/valueCounts.js";
 import { boundedList } from "../domain/boundedList.js";
 import { escapeJsonPointerToken } from "../domain/jsonPointer.js";
 import type {
@@ -28,53 +29,135 @@ export interface WalkedStream {
   readonly length: number;
 }
 
-interface StorageType {
+interface ElementType {
   readonly dtype: string;
   readonly itemsize: number;
 }
 
-const STORAGE_TYPES: Readonly<Record<string, StorageType>> = {
-  DoubleStorage: { dtype: "float64", itemsize: 8 },
-  FloatStorage: { dtype: "float32", itemsize: 4 },
-  HalfStorage: { dtype: "float16", itemsize: 2 },
-  BFloat16Storage: { dtype: "bfloat16", itemsize: 2 },
-  LongStorage: { dtype: "int64", itemsize: 8 },
-  IntStorage: { dtype: "int32", itemsize: 4 },
-  ShortStorage: { dtype: "int16", itemsize: 2 },
-  CharStorage: { dtype: "int8", itemsize: 1 },
-  ByteStorage: { dtype: "uint8", itemsize: 1 },
-  BoolStorage: { dtype: "bool", itemsize: 1 },
-  ComplexDoubleStorage: { dtype: "complex128", itemsize: 16 },
-  ComplexFloatStorage: { dtype: "complex64", itemsize: 8 },
-  UInt16Storage: { dtype: "uint16", itemsize: 2 },
-  UInt32Storage: { dtype: "uint32", itemsize: 4 },
-  UInt64Storage: { dtype: "uint64", itemsize: 8 },
-  Float8_e5m2Storage: { dtype: "float8_e5m2", itemsize: 1 },
-  Float8_e4m3fnStorage: { dtype: "float8_e4m3fn", itemsize: 1 },
-  Float8_e5m2fnuzStorage: { dtype: "float8_e5m2fnuz", itemsize: 1 },
-  Float8_e4m3fnuzStorage: { dtype: "float8_e4m3fnuz", itemsize: 1 },
-  QInt8Storage: { dtype: "qint8", itemsize: 1 },
-  QUInt8Storage: { dtype: "quint8", itemsize: 1 },
-  QInt32Storage: { dtype: "qint32", itemsize: 4 },
-  UntypedStorage: { dtype: "uint8", itemsize: 1 },
+/**
+ * Element sizes of every dtype torch.save serializes: the keys of torch 2.12
+ * `torch.storage._dtype_to_storage_type_map()` and `_new_dtypes()`, with each
+ * `dtype.itemsize`.
+ */
+const DTYPE_ITEMSIZES: Readonly<Record<string, number>> = {
+  float64: 8,
+  float32: 4,
+  float16: 2,
+  bfloat16: 2,
+  int64: 8,
+  int32: 4,
+  int16: 2,
+  int8: 1,
+  uint8: 1,
+  bool: 1,
+  complex128: 16,
+  complex64: 8,
+  complex32: 4,
+  qint8: 1,
+  quint8: 1,
+  qint32: 4,
+  quint4x2: 1,
+  quint2x4: 1,
+  uint16: 2,
+  uint32: 4,
+  uint64: 8,
+  float8_e5m2: 1,
+  float8_e4m3fn: 1,
+  float8_e5m2fnuz: 1,
+  float8_e4m3fnuz: 1,
+  float8_e8m0fnu: 1,
+  float4_e2m1fn_x2: 1,
+  bits8: 1,
+  bits16: 2,
+  bits1x8: 1,
+  bits2x4: 1,
+  bits4x2: 1,
 };
 
-const storageType = (name: string | null): StorageType | undefined => {
+/**
+ * The dtype each storage class holds: PyTorch's typed storage classes, and
+ * UntypedStorage, whose elements are bytes. torch.save writes dtypes without a
+ * typed class through UntypedStorage and `_rebuild_tensor_v3`.
+ */
+const STORAGE_DTYPES: Readonly<Record<string, string>> = {
+  DoubleStorage: "float64",
+  FloatStorage: "float32",
+  HalfStorage: "float16",
+  BFloat16Storage: "bfloat16",
+  LongStorage: "int64",
+  IntStorage: "int32",
+  ShortStorage: "int16",
+  CharStorage: "int8",
+  ByteStorage: "uint8",
+  BoolStorage: "bool",
+  ComplexDoubleStorage: "complex128",
+  ComplexFloatStorage: "complex64",
+  QInt8Storage: "qint8",
+  QUInt8Storage: "quint8",
+  QInt32Storage: "qint32",
+  QUInt4x2Storage: "quint4x2",
+  QUInt2x4Storage: "quint2x4",
+  UntypedStorage: "uint8",
+};
+
+const elementType = (dtype: string): ElementType | undefined =>
+  Object.hasOwn(DTYPE_ITEMSIZES, dtype)
+    ? { dtype, itemsize: DTYPE_ITEMSIZES[dtype]! }
+    : undefined;
+
+/** The element type a `torch.<dtype>` global names. */
+const dtypeType = (name: string): ElementType | undefined => {
+  const dtype = /^torch\.([a-z0-9_]+)$/u.exec(name)?.[1];
+  return dtype === undefined ? undefined : elementType(dtype);
+};
+
+const storageType = (name: string | null): ElementType | undefined => {
   if (name === null) return undefined;
-  const match = /^torch\.(?:cuda\.)?([A-Za-z0-9_]+)$/u.exec(name);
-  const key = match?.[1];
-  return key !== undefined && Object.hasOwn(STORAGE_TYPES, key)
-    ? STORAGE_TYPES[key]
+  // torch.save names UntypedStorage by its defining module, torch.storage.
+  const key =
+    name === "torch.storage.UntypedStorage"
+      ? "UntypedStorage"
+      : /^torch\.(?:cuda\.)?([A-Za-z0-9_]+)$/u.exec(name)?.[1];
+  return key !== undefined && Object.hasOwn(STORAGE_DTYPES, key)
+    ? elementType(STORAGE_DTYPES[key]!)
     : undefined;
 };
 
+const REBUILD_TENSOR_V3 = "torch._utils._rebuild_tensor_v3";
 const TENSOR_REBUILDERS = new Set([
+  REBUILD_TENSOR_V3,
   "torch._utils._rebuild_tensor_v2",
   "torch._utils._rebuild_tensor",
 ]);
 const PARAMETER_REBUILDERS = new Set([
   "torch._utils._rebuild_parameter",
   "torch._utils._rebuild_parameter_with_state",
+]);
+/**
+ * PyTorch's other tensor rebuild functions (torch 2.12
+ * `_weights_only_unpickler._tensor_rebuild_functions()` and the tensor
+ * attribute wrapper). Their tensors are not read; tensors stored inside them,
+ * such as a sparse tensor's indices and values, still are.
+ */
+const UNREAD_REBUILDERS = new Set([
+  "torch._utils._rebuild_qtensor",
+  "torch._utils._rebuild_sparse_tensor",
+  "torch._utils._rebuild_nested_tensor",
+  "torch._utils._rebuild_meta_tensor_no_storage",
+  "torch._utils._rebuild_wrapper_subclass",
+  "torch._utils._rebuild_device_tensor_from_cpu_tensor",
+  "torch._utils._rebuild_device_tensor_from_numpy",
+  "torch._tensor._rebuild_from_type_v2",
+]);
+/** Globals PyTorch writes as rebuild arguments, besides dtypes and storage classes. */
+const REBUILD_ARGUMENTS = new Set([
+  "torch.Tensor",
+  "torch.serialization._get_layout",
+  "torch.per_tensor_affine",
+  "torch.per_tensor_symmetric",
+  "torch.per_channel_affine",
+  "torch.per_channel_symmetric",
+  "torch.per_channel_affine_float_qparams",
 ]);
 const ORDERED_DICT = "collections.OrderedDict";
 
@@ -88,9 +171,51 @@ export const isAllowListedCallable = (name: string | null): boolean =>
     name === "torch.Size" ||
     TENSOR_REBUILDERS.has(name) ||
     PARAMETER_REBUILDERS.has(name) ||
-    storageType(name) !== undefined);
+    UNREAD_REBUILDERS.has(name) ||
+    REBUILD_ARGUMENTS.has(name) ||
+    storageType(name) !== undefined ||
+    dtypeType(name) !== undefined);
 
 const NAMED_LIMIT = 8;
+
+type CallableGroup = PickleFacts["callables"][number];
+
+/** The first groups with their first site, and how many more pickle.callables lists. */
+const listedGroups = (
+  groups: readonly CallableGroup[],
+  label: (group: CallableGroup) => string,
+): string => {
+  const shown = boundedList(groups, NAMED_LIMIT);
+  const listed = shown.items
+    .map(
+      (group) =>
+        `${label(group)} (stream ${String(group.first_stream)}, offset ${String(group.first_offset)})`,
+    )
+    .join(", ");
+  return shown.omitted > 0
+    ? `${listed}, and ${String(shown.omitted)} more listed in pickle.callables`
+    : listed;
+};
+
+/** What loading would import or call, by how the stream states each callable. */
+const callableLimitations = (groups: readonly CallableGroup[]): string[] => {
+  const limitations: string[] = [];
+  const foreign = groups.filter(
+    (group) => group.name !== null && !group.allow_listed,
+  );
+  if (foreign.length > 0)
+    limitations.push(
+      `Loading this file with an unrestricted unpickler would import or call ${String(foreign.length)} callable(s) outside the tensor-rebuild allow-list: ${listedGroups(foreign, (group) => String(group.name))}. REA recorded these references without importing or calling them.`,
+    );
+  const extensions = groups.filter(
+    (group) => group.extension_code !== undefined,
+  );
+  if (extensions.length > 0)
+    limitations.push(
+      `The pickle states ${String(extensions.length)} callable(s) by copyreg extension code instead of by name: ${listedGroups(extensions, (group) => `code ${String(group.extension_code)}`)}. An unpickler looks each code up in its own process's copyreg extension registry, then imports and calls the callable registered there, or refuses the file when the code is unregistered; the file does not say which callable that is.`,
+    );
+  return limitations;
+};
 
 /** Aggregate walked streams into reported pickle facts. */
 export const pickleFacts = (
@@ -99,26 +224,43 @@ export const pickleFacts = (
 ): { facts: PickleFacts; limitations: string[] } => {
   const opcodes = new Map<number, number>();
   const references: PickleFacts["references"] = [];
-  const callables = new Map<string | null, PickleFacts["callables"][number]>();
+  // Group by how the stream states the callable: a name, an extension code, or neither.
+  const callables = new Map<string, PickleFacts["callables"][number]>();
   streams.forEach(({ walker }, stream) => {
     for (const [code, count] of walker.opcodes)
       opcodes.set(code, (opcodes.get(code) ?? 0) + count);
     for (const reference of walker.references) {
-      budget.charge(96 + 2 * (reference.name?.length ?? 0));
+      const charge =
+        96 +
+        2 * (reference.name?.length ?? 0) +
+        (reference.extensionCode === null ? 0 : 32);
+      budget.charge(charge);
       const allow_listed = isAllowListedCallable(reference.name);
+      const extension =
+        reference.extensionCode === null
+          ? {}
+          : { extension_code: reference.extensionCode };
       references.push({
         index: references.length,
         stream,
         offset: reference.offset,
         opcode: reference.opcode,
         name: reference.name,
+        ...extension,
         allow_listed,
       });
-      const group = callables.get(reference.name);
+      const key =
+        reference.name !== null
+          ? `name:${reference.name}`
+          : reference.extensionCode !== null
+            ? `extension:${String(reference.extensionCode)}`
+            : "unstated";
+      const group = callables.get(key);
       if (group === undefined) {
-        budget.charge(96 + 2 * (reference.name?.length ?? 0));
-        callables.set(reference.name, {
+        budget.charge(charge);
+        callables.set(key, {
           name: reference.name,
+          ...extension,
           allow_listed,
           references: 1,
           first_stream: stream,
@@ -127,24 +269,10 @@ export const pickleFacts = (
       } else group.references++;
     }
   });
-  const foreign = [...callables.values()].filter(
-    (group) => group.name !== null && !group.allow_listed,
-  );
   const limitations = [
     "Pickle values were modeled statically: no module was imported, no callable was run and no object was constructed. The allow-list marks callables PyTorch writes to rebuild tensors and state dicts; it is not a safety verdict.",
+    ...callableLimitations([...callables.values()]),
   ];
-  if (foreign.length > 0) {
-    const shown = boundedList(foreign, NAMED_LIMIT);
-    const named = shown.items
-      .map(
-        (group) =>
-          `${group.name ?? "an unnamed callable"} (stream ${String(group.first_stream)}, offset ${String(group.first_offset)})`,
-      )
-      .join(", ");
-    limitations.push(
-      `Loading this file with an unrestricted unpickler would import or call ${String(foreign.length)} callable(s) outside the tensor-rebuild allow-list: ${named}${shown.omitted > 0 ? `, and ${String(shown.omitted)} more listed in pickle.callables` : ""}. REA recorded these references without importing or calling them.`,
-    );
-  }
   for (const [index, { walker }] of streams.entries())
     if (walker.trailingValues > 0)
       limitations.push(
@@ -234,6 +362,11 @@ interface TensorCall {
   readonly storageOffset: bigint;
   readonly shape: bigint[];
   readonly stride: bigint[];
+  /**
+   * The `torch.<dtype>` global `_rebuild_tensor_v3` states; null when the
+   * tensor's elements are its storage's. Offset and stride count these elements.
+   */
+  readonly dtype: string | null;
 }
 
 type TensorReading = TensorCall | "uninterpretable" | undefined;
@@ -274,7 +407,7 @@ const readTensor = (
       memo.set(current, undefined);
       break;
     }
-    reading = rebuildCall(current, args);
+    reading = rebuildCall(current, args, name);
     memo.set(current, reading);
     break;
   }
@@ -294,22 +427,31 @@ const readTensor = (
 const rebuildCall = (
   call: PickleCall,
   args: PickleNode[] | undefined,
+  rebuilder: string,
 ): TensorReading => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
   const storageOffset = exactInt(args?.[1]);
   const shape = counts(args?.[2]);
   const stride = counts(args?.[3]);
+  // _rebuild_tensor_v3(storage, offset, size, stride, requires_grad, hooks, dtype, ...)
+  const dtype =
+    rebuilder !== REBUILD_TENSOR_V3
+      ? null
+      : args?.[6] === undefined
+        ? undefined
+        : (calleeName(args[6]) ?? undefined);
   if (
     storage === undefined ||
     storageOffset === undefined ||
     storageOffset < 0n ||
     shape === undefined ||
     stride === undefined ||
-    shape.length !== stride.length
+    shape.length !== stride.length ||
+    dtype === undefined
   )
     return "uninterpretable";
-  return { call, storage, storageOffset, shape, stride };
+  return { call, storage, storageOffset, shape, stride, dtype };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -332,11 +474,8 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
     case "set":
       return node.items.map((item) => [item, null]);
     case "call": {
-      // state_dict() pickles as OrderedDict() + SETITEMS, then BUILD of its _metadata attribute.
-      const keyed =
-        calleeName(node.callable) === ORDERED_DICT &&
-        (tupleItems(node.args)?.length ?? 1) === 0 &&
-        node.items.length === 0;
+      // The walker owns constructor entries and later SETITEMS replacements.
+      const keyed = node.mapping && node.items.length === 0;
       return [
         ...(keyed ? [] : [[node.args, null] as [PickleNode, null]]),
         ...node.items.map((item): [PickleNode, null] => [item, null]),
@@ -372,12 +511,18 @@ interface PathState {
 export const placeTensors = (
   root: PickleNode,
   budget: ModelReportBudget,
-): { tensors: PlacedTensor[]; uninterpretable: number } => {
+): {
+  tensors: PlacedTensor[];
+  uninterpretable: number;
+  /** Calls to each PyTorch rebuild function whose tensors are not read. */
+  unread: ReadonlyMap<string, number>;
+} => {
   const indegree = new Map<PickleNode, number>();
   const parents = new Map<PickleNode, Edge>();
   const readings = new Map<PickleNode, TensorReading>();
   const found: TensorCall[] = [];
   let uninterpretable = 0;
+  const unread = new Map<string, number>();
   const expanded = new Set<PickleNode>([root]);
   const pending: PickleNode[] = [root];
   while (pending.length > 0) {
@@ -391,6 +536,9 @@ export const placeTensors = (
       found.push(reading);
       continue;
     }
+    const callee = node.kind === "call" ? calleeName(node.callable) : null;
+    if (callee !== null && UNREAD_REBUILDERS.has(callee))
+      unread.set(callee, (unread.get(callee) ?? 0) + 1);
     for (const [child, label] of children(node)) {
       indegree.set(child, (indegree.get(child) ?? 0) + 1);
       if (!parents.has(child)) parents.set(child, { parent: node, label });
@@ -449,7 +597,7 @@ export const placeTensors = (
     path.reverse();
     return { tensor, path };
   });
-  return { tensors, uninterpretable };
+  return { tensors, uninterpretable, unread };
 };
 
 /** Storage facts that a container layout supplies for one key. */
@@ -533,11 +681,30 @@ export const tensorRows = (
   storages: ReadonlyMap<string, PytorchStorage>,
   budget: ModelReportBudget,
 ): { rows: ModelTensor[]; unnamed: number } => {
+  let unnamed = 0;
+  const countsByName = new Map<string, number>();
   const rows: ModelTensor[] = tensors.map(({ tensor, path }, index) => {
     const storage = storages.get(tensor.storage.key)!;
-    const known = storageType(storage.storage_type);
+    const stored = storageType(storage.storage_type);
+    const known = tensor.dtype === null ? stored : dtypeType(tensor.dtype);
     const elements =
       storage.element_count === null ? null : BigInt(storage.element_count);
+    // Storage capacity in the tensor's own elements. A _rebuild_tensor_v3
+    // tensor views its storage's bytes as elements of the dtype it states.
+    let capacity: bigint | null = null;
+    let extent = "";
+    if (elements !== null && tensor.dtype === null) {
+      capacity = elements;
+      extent = `${String(elements)}-element storage`;
+    } else if (
+      elements !== null &&
+      stored !== undefined &&
+      known !== undefined
+    ) {
+      const bytes = elements * BigInt(stored.itemsize);
+      capacity = bytes / BigInt(known.itemsize);
+      extent = `${String(bytes)}-byte storage`;
+    }
     // The logical element count is bounded on its own: a view may address
     // fewer elements than it declares (stride 0, or a zero dimension), so
     // only the addressed span is compared with the storage below.
@@ -551,13 +718,13 @@ export const tensorRows = (
     if (numel !== 0n) {
       // span = 1 + sum((size - 1) * stride); accumulate with the same cap.
       span = 1n;
-      const spanCap = elements ?? BigInt(Number.MAX_SAFE_INTEGER);
+      const spanCap = capacity ?? BigInt(Number.MAX_SAFE_INTEGER);
       for (let axis = 0; axis < tensor.shape.length; axis++) {
         const term = (tensor.shape[axis]! - 1n) * tensor.stride[axis]!;
         if (term > spanCap - span) {
-          if (elements !== null)
+          if (capacity !== null)
             rejectModel(
-              `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
+              `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${extent} ${storage.key}`,
               { offset: tensor.call.offset },
             );
           throw modelCapacityFailure(
@@ -569,12 +736,12 @@ export const tensorRows = (
       }
     }
     if (
-      elements !== null &&
+      capacity !== null &&
       numel !== 0n &&
-      tensor.storageOffset + span > elements
+      tensor.storageOffset + span > capacity
     )
       rejectModel(
-        `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
+        `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${extent} ${storage.key}`,
         { offset: tensor.call.offset },
       );
     if (
@@ -596,10 +763,15 @@ export const tensorRows = (
         : safe(tensor.storageOffset * itemsize, "tensor offset");
     const name = path?.join(".") ?? `#${String(index)}`;
     budget.charge(256 + 2 * name.length + 24 * tensor.shape.length);
+    incrementCount(countsByName, name);
+    if (path === undefined) unnamed++;
     return {
       index,
       name,
-      type: storage.dtype ?? storage.storage_type ?? "unknown",
+      type:
+        tensor.dtype === null
+          ? (storage.dtype ?? storage.storage_type ?? "unknown")
+          : (known?.dtype ?? tensor.dtype),
       type_id: null,
       shape: tensor.shape.map(String),
       data_offset: dataOffset,
@@ -611,8 +783,12 @@ export const tensorRows = (
         itemsize === null ? null : safe(span * itemsize, "tensor length"),
       parameter_count: numel.toString(),
       byte_length_state: itemsize === null ? "unknown" : "derived",
+      // A consistent storage checks a tensor's extent only when its element
+      // size is known; a _rebuild_tensor_v3 dtype REA does not know leaves it unchecked.
       storage_validation:
-        storage.validation === "consistent" ? "consistent" : "unknown",
+        known !== undefined && storage.validation === "consistent"
+          ? "consistent"
+          : "unknown",
       source_offset: tensor.call.offset,
       source_length: 1,
       json_pointer:
@@ -621,18 +797,9 @@ export const tensorRows = (
           : `/${path.map(escapeJsonPointerToken).join("/")}`,
     };
   });
-  // Names identify rows; a key path that collides with another row is not
-  // unambiguous. One pass: names used once are kept, colliding rows take
-  // their `#index` fallback unless that name is already kept or assigned.
-  let unnamed = rows.filter((row) => row.json_pointer === null).length;
-  const countsByName = new Map<string, number>();
-  for (const row of rows)
-    countsByName.set(row.name, (countsByName.get(row.name) ?? 0) + 1);
-  const used = new Set(
-    rows
-      .filter((row) => (countsByName.get(row.name) ?? 0) === 1)
-      .map((row) => row.name),
-  );
+  // Keep names used once; colliding paths take a free #index fallback.
+  const used = new Set<string>();
+  for (const [name, count] of countsByName) if (count === 1) used.add(name);
   for (const row of rows) {
     if (row.json_pointer === null || (countsByName.get(row.name) ?? 0) === 1)
       continue;

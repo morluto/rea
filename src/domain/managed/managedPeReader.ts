@@ -1,3 +1,4 @@
+import { rangeFits } from "./managedByteRange.js";
 import { indexPeSectionRvas } from "../pe/peSectionRvaIndex.js";
 import { hasDosMzMagic } from "../dosMz.js";
 import { BinaryReader } from "../binaryContainer.js";
@@ -21,6 +22,7 @@ import {
   managedFailure,
   ManagedReaderFailure,
 } from "./managedReaderFailure.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 interface PeSection {
   readonly virtualAddress: number;
@@ -119,13 +121,7 @@ const requireRange = (
   length: number,
   scope: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > bytes.length - length
-  )
+  if (!rangeFits(bytes, offset, length))
     throw managedFailure(
       "invalid-directory",
       scope,
@@ -166,10 +162,7 @@ const resolveRva = (
 ): { readonly offset: number; readonly available: number } => {
   const { bytes, lookup, rva, size, scope } = mapping;
   if (
-    !Number.isSafeInteger(rva) ||
-    !Number.isSafeInteger(size) ||
-    rva < 0 ||
-    size < 0 ||
+    !isSafeByteRange(rva, size) ||
     rva > 0xffff_ffff ||
     (size > 0 && size > 0x1_0000_0000 - rva)
   )

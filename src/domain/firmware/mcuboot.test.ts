@@ -247,14 +247,14 @@ describe("mcuboot domain parser", () => {
         type: 0x24,
         algorithm: "ed25519",
         length: 64,
-        keyhash_sha256: keyhash1.toString("hex"),
+        keyhash: keyhash1.toString("hex"),
       },
       {
         area: "unprotected",
         type: 0x22,
         algorithm: "ecdsa-sig",
         length: 64,
-        keyhash_sha256: null,
+        keyhash: null,
       },
     ]);
     expect(unprotectedParsed.value.encryptionTlvs).toEqual(["enc-kw"]);

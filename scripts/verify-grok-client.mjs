@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { verifyClientSetup } from "./verify/clients/setup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -30,6 +31,11 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_GROK_COMMAND ?? "grok";
 const mode = process.argv[2] ?? "call";
 assert(
@@ -84,10 +90,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     // Native compatibility discovery is independent of GROK_HOME. Disable those
     // sources and ignore the real shared skill root instead of changing HOME.
     const environment = {
@@ -133,6 +136,7 @@ await withVerifierCleanup(async () => {
       const { evidence, shapes } = await assertClientJavaScriptFixtureEvidence(
         JSON.parse(bytes.toString("utf8")),
         target,
+        toolContract,
       );
       artifactDigest = createHash("sha256").update(bytes).digest("hex");
       artifactBytes = bytes.length;

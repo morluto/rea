@@ -27,6 +27,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 import {
   closeEnhancedToolResources,
   connect as connectFixedAnalysis,
@@ -157,8 +158,7 @@ const connect = async (
   };
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return { evidence: parseEvidence(result.structuredContent), result };
+    return { evidence: structuredEvidence(result), result };
   };
   return { ...harness, calls, reply, call };
 };
@@ -297,6 +297,7 @@ it.each(["compact"] as const)(
     const index = await view(harness, parentId, { collection: "items" });
     expect(JSON.stringify(index.items)).not.toContain("int main");
     expect(index).toMatchObject({
+      unknowns: summary.unknowns,
       batch: { total: 6, succeeded: 4, failed: 2 },
       coverage: { total: 6, exhausted: true },
     });
@@ -841,19 +842,19 @@ it("binds views to their parent and each page to its own collection", async () =
   const summary = viewOf(
     (
       await harness.call("batch_decompile", {
-        addresses: [],
+        addresses: ["main"],
         detail: "summary",
       })
     ).evidence,
   );
   expect(summary.summary).toMatchObject({
-    batch: { total: 0, succeeded: 0, failed: 0 },
-    procedures: { distinct_resolved: 0, unknown_identity: 0 },
-    pseudocode: { code_units: 0, largest: null },
+    batch: { total: 1, succeeded: 1, failed: 0 },
+    procedures: { distinct_resolved: 1, unknown_identity: 0 },
   });
   expect(
     await view(harness, z.string().parse(summary.parent_evidence_id), {
       collection: "items",
+      where: { statuses: ["error"] },
     }),
   ).toMatchObject({
     items: [],
@@ -938,6 +939,39 @@ it("binds views to their parent and each page to its own collection", async () =
     artifact: null,
     decompiling_provider: null,
     source_analysis_profile_digest: null,
+  });
+  const historicalEmpty = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "batch_decompile",
+      parameters: {},
+      result: { items: [], total: 0, succeeded: 0, failed: 0 },
+      predicateType: "rea.analysis",
+      confidence: "derived",
+      authority: "shipped-artifact",
+    },
+  );
+  const emptySummary = await inspect(
+    { kind: "inline", evidence: historicalEmpty },
+    { kind: "summary" },
+  );
+  expect(viewOf(parseEvidence(emptySummary.structuredContent))).toMatchObject({
+    summary: {
+      batch: { total: 0, succeeded: 0, failed: 0 },
+      procedures: { distinct_resolved: 0, unknown_identity: 0 },
+      pseudocode: { code_units: 0, largest: null },
+    },
+  });
+  const emptyItems = await inline("rea.analysis", {
+    items: [],
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+  });
+  expect(viewOf(parseEvidence(emptyItems.structuredContent))).toMatchObject({
+    items: [],
+    coverage: { status: "empty", exhausted: true },
   });
   for (const rejected of [
     await inline("rea.other", valid),

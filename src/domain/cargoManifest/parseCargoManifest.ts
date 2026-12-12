@@ -227,7 +227,7 @@ const declarationProblems = (
     problems.push("default_features is unsupported in edition 2024 or later");
   if (declaration.default_features !== undefined && legacyStatus === "unknown")
     problems.push(
-      "default_features support is unknown because the package edition is inherited",
+      "default_features support is unknown because the package edition is inherited or unreadable",
     );
   if (
     declaration.features !== undefined &&
@@ -262,12 +262,8 @@ class CargoInventory {
   readonly dependencies: CargoDependency[] = [];
   readonly features: CargoManifest["features"] = [];
   readonly diagnostics: CargoManifest["diagnostics"] = [];
-  /**
-   * A `[package]` edition that is present but is neither a string nor a
-   * `workspace = true` inheritance. Edition-dependent interpretation must stay
-   * unknown instead of falling back to the pre-2024 default.
-   */
-  packageEditionUnreadable = false;
+  /** The same edition governs [project] and legacy dependency spellings. */
+  packageLegacyStatus: "supported" | "unsupported" | "unknown" = "supported";
   readonly #retainedFacts = new Budget(CARGO_MANIFEST_FACT_BYTES);
 
   constructor(readonly artifact: CargoManifestArtifact) {}
@@ -368,17 +364,8 @@ class CargoInventory {
     const alias = typeof packageName === "string" ? key : null;
     const name = typeof packageName === "string" ? packageName : key;
     const features = stringArray(declaration.features) ?? [];
-    const edition = this.packages[0]?.edition;
     const legacyStatus =
-      declaredBy === "package" &&
-      (edition === "inherited" || this.packageEditionUnreadable)
-        ? "unknown"
-        : declaredBy === "package" &&
-            typeof edition === "string" &&
-            /^\d{4}$/u.test(edition) &&
-            Number(edition) >= 2024
-          ? "unsupported"
-          : "supported";
+      declaredBy === "package" ? this.packageLegacyStatus : "supported";
     const retained = this.retain(
       pointer,
       name,
@@ -459,17 +446,22 @@ export const parseCargoManifest = (
 
   const inventory = new CargoInventory(artifact);
   const workspace = record(table.workspace);
-  const packageTable = record(table.package);
+  // Cargo prefers the canonical spelling when both tables are present.
+  const packageKey =
+    table.package === undefined && table.project !== undefined
+      ? "project"
+      : "package";
+  const packageTable = record(table[packageKey]);
 
   if (table.workspace !== undefined && workspace === undefined)
     return rootFailure(
       artifact.path,
       "[workspace] is present but is not a table.",
     );
-  if (table.package !== undefined && packageTable === undefined)
+  if (table[packageKey] !== undefined && packageTable === undefined)
     return rootFailure(
       artifact.path,
-      "[package] is present but is not a table.",
+      `[${packageKey}] is present but is not a table.`,
     );
 
   if (packageTable === undefined && workspace === undefined)
@@ -578,7 +570,7 @@ export const parseCargoManifest = (
     if (typeof name !== "string")
       return rootFailure(
         artifact.path,
-        "[package].name is absent or is not a string.",
+        `[${packageKey}].name is absent or is not a string.`,
       );
     // `version.workspace = true` and siblings inherit from a parent manifest that
     // this parser deliberately does not read; carry the intent instead of null.
@@ -595,15 +587,39 @@ export const parseCargoManifest = (
       if (value === undefined || inheritedSetting(value) !== null) continue;
       const recorded = inventory.diagnostic(
         "invalid-package-table",
-        `/package/${field}`,
-        `[package].${field} is neither a string nor a \`workspace = true\` inheritance.`,
+        `/${packageKey}/${field}`,
+        `[${packageKey}].${field} is neither a string nor a \`workspace = true\` inheritance.`,
       );
       if (!recorded.ok) return recorded;
-      if (field === "edition") inventory.packageEditionUnreadable = true;
     }
     const version = inheritedSetting(packageTable.version);
     const edition = inheritedSetting(packageTable.edition);
     const rustVersion = inheritedSetting(packageTable["rust-version"]);
+    if (packageTable.edition !== undefined) {
+      if (
+        edition !== null &&
+        /^\d{4}$/u.test(edition) &&
+        Number(edition) >= 2024
+      )
+        inventory.packageLegacyStatus = "unsupported";
+      else if (edition !== "2015" && edition !== "2018" && edition !== "2021")
+        inventory.packageLegacyStatus = "unknown";
+    }
+    if (packageKey === "project") {
+      if (inventory.packageLegacyStatus === "unsupported")
+        return rootFailure(
+          artifact.path,
+          "[project] is unsupported in edition 2024 or later. Use [package].",
+        );
+      if (inventory.packageLegacyStatus === "unknown") {
+        const recorded = inventory.diagnostic(
+          "invalid-package-table",
+          "/project",
+          "[project] support is unknown because the package edition could not be established.",
+        );
+        if (!recorded.ok) return recorded;
+      }
+    }
     const admitted = inventory.retain(
       name,
       typeof version === "string" ? version : "",
@@ -617,7 +633,7 @@ export const parseCargoManifest = (
       version,
       edition,
       rust_version: rustVersion,
-      source_pointer: "/package",
+      source_pointer: `/${packageKey}`,
       is_workspace_root: workspace !== undefined,
     });
   }

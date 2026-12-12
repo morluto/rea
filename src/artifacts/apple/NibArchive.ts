@@ -353,13 +353,12 @@ const parseNames = (
       const extraCount = readVarint(bytes, cursor, rowEnd);
       if (extraCount > 16)
         throw malformedNib(`class ${index} has too many extension values`);
-      ensureRange(
+      cursor.offset = checkedEnd(
         cursor.offset,
         extraCount * 4,
         rowEnd,
         `class ${index} extensions`,
       );
-      cursor.offset += extraCount * 4;
     }
     const label = `${kind} ${index}`;
     const next = checkedEnd(cursor.offset, length, rowEnd, label);
@@ -393,7 +392,7 @@ const parseValues = (
     const keyIndex = readVarint(bytes, cursor, rowEnd);
     if (keyIndex >= keyCount)
       throw malformedNib(`value ${index} references an invalid key`);
-    ensureRange(cursor.offset, 1, rowEnd, `value ${index} type`);
+    checkedEnd(cursor.offset, 1, rowEnd, `value ${index} type`);
     const type = bytes[cursor.offset++]!;
     const layout = nibValueLayouts[type];
     if (layout === undefined)
@@ -546,7 +545,7 @@ const readVarint = (
   let value = 0;
   let shift = 0;
   for (let index = 0; index < 5; index += 1) {
-    ensureRange(cursor.offset, 1, end, "variable integer");
+    checkedEnd(cursor.offset, 1, end, "variable integer");
     const byte = bytes[cursor.offset++] ?? 0;
     value += (byte & 0x7f) * 2 ** shift;
     if ((byte & 0x80) !== 0) {
@@ -571,15 +570,6 @@ const checkedEnd = (
       `NIBArchive ${label} exceeds its table`,
     );
   return start + length;
-};
-
-const ensureRange = (
-  start: number,
-  length: number,
-  limit: number,
-  label: string,
-): void => {
-  checkedEnd(start, length, limit, label);
 };
 
 const assertOrderedOffsets = (length: number, offsets: readonly number[]) => {

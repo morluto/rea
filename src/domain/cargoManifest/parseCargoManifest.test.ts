@@ -507,6 +507,73 @@ exclude = [${excluded.map((e) => `"${e}"`).join(", ")}]
   });
 });
 
+describe("Cargo's legacy project table", () => {
+  it.each(["", 'edition = "2015"', 'edition = "2018"', 'edition = "2021"'])(
+    "keeps the original package pointer with %s",
+    (setting) => {
+      const value = required(
+        parse(`[project]
+name = "legacy-demo"
+version = "1.0.0"
+${setting}
+`),
+      );
+      expect(value.packages).toMatchObject([
+        { name: "legacy-demo", version: "1.0.0", source_pointer: "/project" },
+      ]);
+      expect(value.diagnostics).toEqual([]);
+    },
+  );
+
+  it("rejects [project] for the 2024 edition", () => {
+    expect(
+      parse(`[project]
+name = "legacy-demo"
+edition = "2024"
+`),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "malformed",
+          detail: expect.stringContaining("[project]"),
+        },
+      },
+    });
+  });
+
+  it("keeps unresolved edition support and field diagnostics at the declared path", () => {
+    const value = required(
+      parse(`[project]
+name = "legacy-demo"
+edition.workspace = true
+version = 1
+`),
+    );
+    expect(value.source_coverage.status).toBe("partial");
+    expect(value.packages[0]).toMatchObject({
+      edition: "inherited",
+      source_pointer: "/project",
+    });
+    expect(
+      value.diagnostics.map(({ source_pointer }) => source_pointer),
+    ).toEqual(["/project/version", "/project"]);
+  });
+
+  it("uses [package] when both spellings are present", () => {
+    const value = required(
+      parse(`[project]
+name = "ignored"
+[package]
+name = "chosen"
+`),
+    );
+    expect(value.packages).toMatchObject([
+      { name: "chosen", source_pointer: "/package" },
+    ]);
+  });
+});
+
 describe("parseCargoManifest source fidelity", () => {
   it("keeps the alternate registry a declaration names beside its path", () => {
     const value = required(

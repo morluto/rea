@@ -1,12 +1,13 @@
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
   requireMcpToolError,
@@ -20,7 +21,6 @@ import {
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-m68k.mjs");
@@ -79,19 +79,11 @@ const env = {
 };
 // Compiler and CLI launches share one command owner, created before either starts.
 const commands = await createVerifierCommands();
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = completeEvidenceClient(
-  new Client({ name: "rea-real-m68k-proof", version: "1" }),
+  "rea-real-m68k-proof",
 );
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
 const call = createGhidraVerifierMcpOperations(client, {
   timeout: 240000,
 }).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
@@ -290,6 +282,7 @@ try {
     runtime_cleanup: "complete",
   };
 } catch (cause) {
+  const stderr = readStderr();
   if (stderr) process.stderr.write(stderr);
   primaryFailure = cause;
 } finally {

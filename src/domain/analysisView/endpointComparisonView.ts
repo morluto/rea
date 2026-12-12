@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -8,27 +9,14 @@ import {
   endpointMatchSchema,
   staticObservedEndpointComparisonSchema,
 } from "../javascript/staticObservedEndpointSchemas.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   pickFields,
   selectViewRows,
   matchingViewFields,
 } from "./selectViewRows.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { ok } from "../result.js";
 
 const page = analysisViewPageFields("endpoint-comparison");
 export const endpointComparisonViewRequestSchema = z.discriminatedUnion(
@@ -79,9 +67,6 @@ export const endpointComparisonViewContextSchema =
     matches: true,
     limitations: true,
   });
-const readReport = createAnalysisViewResultReader(
-  staticObservedEndpointComparisonSchema,
-);
 const selectComparisonRows = (
   report: StaticObservedEndpointComparison,
   view: z.output<typeof endpointComparisonViewRequestSchema>,
@@ -136,51 +121,38 @@ const selectComparisonRows = (
 };
 
 /** Page completed classifications; filters never reclassify a subset or upgrade source coverage. */
-export const projectEndpointComparisonView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof endpointComparisonViewRequestSchema>
-  >(admitted, "summary", "endpoint-comparison");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Endpoint comparisons support summary and endpoint-comparison pages",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const {
-    static_endpoints: _static,
-    observed_groups: _observed,
-    matches: _matches,
-    limitations,
-    ...context
-  } = parsed.value;
-  const shared = {
-    ...viewParentIdentity(parent, "compare_static_and_observed_endpoints"),
-    artifact: null,
-    limitations: boundedViewLimitations(parent, limitations),
-    unknowns:
-      parsed.value.summary.unknown > 0
-        ? [
-            "Some static endpoint observations cannot be classified; page static-endpoints with status unknown for their reasons.",
-          ]
-        : [],
-  };
-  if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
-  const selected = selectComparisonRows(parsed.value, view);
-  return ok({
-    ...shared,
-    ...context,
-    kind: "endpoint-comparison" as const,
-    view,
-    ...selectedViewPage(view.offset, selected),
-  });
-};
+export const projectEndpointComparisonView = createReportProjector(
+  staticObservedEndpointComparisonSchema,
+  ["summary", "endpoint-comparison"],
+  "Endpoint comparisons support summary and endpoint-comparison pages",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof endpointComparisonViewRequestSchema>,
+    retainedReport,
+  ) => {
+    const {
+      static_endpoints: _static,
+      observed_groups: _observed,
+      matches: _matches,
+      limitations,
+      ...context
+    } = retainedReport;
+    const shared = {
+      ...viewParentIdentity(parent, "compare_static_and_observed_endpoints"),
+      artifact: null,
+      limitations: boundedViewLimitations(parent, limitations),
+      unknowns:
+        retainedReport.summary.unknown > 0
+          ? [
+              "Some static endpoint observations cannot be classified; page static-endpoints with status unknown for their reasons.",
+            ]
+          : [],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, context);
+    const selected = selectComparisonRows(retainedReport, view);
+    return selectedReportView({ ...shared, ...context }, view, {}, selected);
+  },
+);

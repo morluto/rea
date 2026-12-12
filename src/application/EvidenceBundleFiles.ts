@@ -56,6 +56,13 @@ export const evidenceBundleExportReceipt = (
   unknowns: bundle.unknowns.length,
 });
 
+/** Preserve the write failure or return the receipt for its published file. */
+export const evidenceBundleExportResult = <Failure>(
+  bundle: EvidenceBundle,
+  written: Result<PublishedEvidenceFile, Failure>,
+): Result<EvidenceBundleExportReceipt, Failure> =>
+  written.ok ? ok(evidenceBundleExportReceipt(bundle, written.value)) : written;
+
 /** Read and validate an evidence bundle at the caller-supplied path. */
 export const readEvidenceBundle = (
   path: string,

@@ -5,6 +5,63 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { trackBrowser } from "./cdpBrowserProvider.support.js";
 
+it.each([
+  { parentId: "allowed-page", limited: true },
+  { parentId: "another-page", limited: false },
+  { parentId: "missing-page", limited: true },
+])(
+  "qualifies WebMCP replay coverage for separate iframe targets (%j)",
+  async ({ parentId, limited }) => {
+    const browser = await startFakeCdpBrowser({
+      webMcpTools: true,
+      commandResult: ({ method }, origin) => {
+        if (method === "Page.getFrameTree")
+          return {
+            frameTree: {
+              frame: {
+                id: "frame-main",
+                loaderId: "main-loader",
+                url: origin + "/app",
+              },
+            },
+          };
+        if (method === "Target.getTargets")
+          return {
+            targetInfos: [
+              { type: "iframe", targetId: "remote-child", parentId },
+              { type: "page", targetId: "another-page" },
+            ],
+          };
+        return undefined;
+      },
+    });
+    trackBrowser(browser);
+    const provider = new CdpBrowserProvider();
+    try {
+      const result = await provider.discoverWebMcpTools(
+        discoverWebMcpToolsInputSchema.parse({
+          cdp_endpoint: browser.endpoint,
+          target_id: "allowed-page",
+          observation_ms: 0,
+        }),
+      );
+      if (!result.ok) throw result.error;
+      expect(
+        result.value.completeness.attach_limited_sections.includes(
+          "webmcp_tools",
+        ),
+      ).toBe(limited);
+      expect(
+        browser.commands.filter(
+          ({ method }) => method === "Target.attachToTarget",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await provider.close();
+    }
+  },
+);
+
 it.each(["initial", "final"] as const)(
   "distinguishes an unreadable URL from known foreign scope at the $0 root read",
   async (stage) => {

@@ -15,9 +15,14 @@ absolute object path, such as `C:\build\Release\decode.obj`, the member is
 listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
 `source_path` keeps the recorded name. Members whose last components match
 share one logical path, so extracting them together is refused as a path
-collision; select one occurrence at a time. Symbol tables, including
-both Microsoft linker members, are counted separately. For GNU thin
-archives, the original path and recorded size appear as declaration metadata.
+collision; select one occurrence at a time. Symbol tables are counted
+separately, including both Microsoft linker members and the optional Arm64EC
+symbol index where LLVM reads it: after the linker members and any long-name
+table. An Arm64EC index anywhere else is read as an ordinary member named
+`/<ECSYMBOLS>/`, as `llvm-ar t` lists one placed after an ordinary member. That
+name has no safe path, so coverage is unknown and later members are still
+listed. For GNU thin archives, the original path and recorded size appear as
+declaration metadata.
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
 archive.

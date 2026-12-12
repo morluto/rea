@@ -141,6 +141,7 @@ import { kunaUnavailable } from "./KunaUnavailable.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { kunaQueryFailureForCaller } from "./KunaQueryErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 
 /** How often a request waiting on the project export reports that it still waits. */
 const WAIT_PROGRESS_INTERVAL_MS = 10_000;
@@ -174,7 +175,7 @@ export class KunaSessionClient implements AnalysisClient {
    * Serializes span admission and finalization. The byte read stays outside
    * this queue so one held read does not block another span's open.
    */
-  #spanAdmission: Promise<void> = Promise.resolve();
+  readonly #spanAdmission = new SerialTaskQueue();
   /** Coalesces single-function decompile runs and caches completed texts until export ready. */
   readonly #singleFunctions: KunaSingleFunctionCache;
   /** Owns background work: aborting it cancels this session's export interest. */
@@ -1934,17 +1935,8 @@ export class KunaSessionClient implements AnalysisClient {
             this.#admitSpan(operation, signal, open),
           // Finalization shares the admission queue so the next read observes
           // either completed cleanup or its retained lease.
-          finishSpan: (finish) => this.#enqueueSpan(finish),
+          finishSpan: (finish) => this.#spanAdmission.run(finish),
         });
-  }
-
-  #enqueueSpan<T>(work: () => Promise<T>): Promise<T> {
-    const admitted = this.#spanAdmission.then(work, work);
-    this.#spanAdmission = admitted.then(
-      () => undefined,
-      () => undefined,
-    );
-    return admitted;
   }
 
   /**
@@ -1959,7 +1951,7 @@ export class KunaSessionClient implements AnalysisClient {
   ): Promise<Result<T, AnalysisError>> {
     const callerAborted = (): AbortSignal | undefined =>
       signal?.aborted === true ? signal : undefined;
-    return this.#enqueueSpan(async () => {
+    return this.#spanAdmission.run(async () => {
       const cancelledBefore = callerAborted();
       if (cancelledBefore !== undefined)
         return err(cancelledBy(operation, cancelledBefore));

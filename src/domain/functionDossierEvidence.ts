@@ -16,7 +16,7 @@ import {
 } from "./evidenceValidation.js";
 import type { JsonValue } from "./jsonValue.js";
 import { err, ok, type Result } from "./result.js";
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import {
   functionDossierSchema,
   type FunctionDossier,
@@ -128,17 +128,16 @@ export const parseFunctionEvidence = (
     { ...side, within: ["normalized_result"] },
   );
   if (!dossier.ok) return dossier;
+  const { value } = dossier;
   const callCoverage = assessFunctionCallCoverage(
     evidence.relationship_coverage,
-    dossier.value,
+    value,
   );
   return ok({
     evidence,
     target,
-    dossier: dossier.value,
-    limitations: [
-      ...new Set([...evidence.limitations, ...dossier.value.limitations]),
-    ].sort((left, right) => compareUnicodeCodePoints(left, right)),
+    dossier: value,
+    limitations: uniqueSorted([...evidence.limitations, ...value.limitations]),
     callCoverageBlockers: callCoverage.blockers,
     unresolvedCallCaveats: callCoverage.unresolvedCallCaveats,
     callCoverageDiagnostics: callCoverage.diagnostics,

@@ -1,8 +1,9 @@
-import { insideArtifact } from "./artifactRange.js";
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectNativeInitializersInputSchema,
   nativeInitializersSchema,
@@ -10,7 +11,8 @@ import {
   type NativeInitializers,
 } from "../../domain/native/nativeInitializers.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
   machoSelectionAnswersArchitecture,
   machoSliceFamily,
@@ -19,18 +21,12 @@ import {
 const OPERATION = "inspect_native_initializers";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NativeInitializersService {
-  constructor(readonly provider: NativeInitializersPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class NativeInitializersService extends BinaryDiagnosticService<NativeInitializersPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectNativeInitializersInputSchema,
@@ -38,40 +34,24 @@ export class NativeInitializersService {
         provider: this.provider,
         invalidOutputMessage:
           "Native initializer provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
+          observedFileEvidence(
+            value,
+            identity,
+            OPERATION,
+            parameters,
+            value.entries.flatMap(
+              ({ slot_file_offset: offset, slot_bytes: bytes }) =>
+                offset === null
+                  ? []
+                  : [artifactRangeLocation({ offset, bytes })],
+            ),
             {
-              path: value.artifact.path,
               format: value.slice === null ? value.format : "mach-o-universal",
-              sha256: value.artifact.sha256,
               ...(value.architecture === null
                 ? {}
                 : { architecture: value.architecture }),
-            },
-            identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path" as const, path: value.artifact.path },
-                ...value.entries.flatMap((entry) =>
-                  entry.slot_file_offset === null
-                    ? []
-                    : [
-                        {
-                          kind: "file-offset-range" as const,
-                          start: entry.slot_file_offset,
-                          end: entry.slot_file_offset + entry.slot_bytes,
-                        },
-                      ],
-                ),
-              ],
             },
           ),
       },

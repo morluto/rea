@@ -11,6 +11,7 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   artifactReaderLimitFailure,
   malformedArtifact,
   truncatedArtifact,
@@ -25,7 +26,6 @@ import {
   assertArtifactReadActive,
   ArtifactFileSource,
 } from "../resources/index.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /** One extractable region: its inventory facts and the decoded bytes behind them. */
@@ -83,7 +83,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
   readonly #decoding: RegionDecoding<Image>;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   /** Whole-file facts only; the region map is the sole owner of region bytes. */
   #described: Omit<DecodedRegions, "regions"> | undefined;
   #closing = false;
@@ -131,11 +134,7 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -292,16 +291,11 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     if (!decoder.ok) throw this.#failure(decoder.error);
     // Reading only the admitted extent keeps decoded bytes within the arena.
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            `${this.#decoding.label} read cancelled`,
-            { cause: reason },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => `${this.#decoding.label} read cancelled`,
+      ) as AsyncIterable<Buffer>) {
         this.#assertOpen(signal);
         const written = decoder.value.write(chunk);
         if (!written.ok) throw this.#failure(written.error);

@@ -24,7 +24,6 @@ import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   artifactParseFailure,
-  normalizeArtifactPath,
   type ArtifactEntry,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
@@ -32,6 +31,7 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+import { logicalResourcePath } from "./dotnet/DotnetResourcePath.js";
 
 const LIMIT_FIELDS = [
   "resource_count",
@@ -45,17 +45,6 @@ const INITIAL_HEADER_READ = 64 * 1024;
 const DATA_WINDOW_BYTES = 64 * 1024;
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
-
-/** A resource name as a logical path, or null when it is not a safe path. */
-const logicalResourcePath = (name: string): string | null => {
-  try {
-    return normalizeArtifactPath(name);
-  } catch (cause: unknown) {
-    if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
-      throw cause;
-    return null;
-  }
-};
 
 /** Serve entry heads from windows of the data section, read in offset order. */
 class DataWindow {
@@ -113,7 +102,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     super(path, ".NET resource set", admitted);
   }
 
-  formatMetadata(): DotnetResourcesMetadata | undefined {
+  override formatMetadata(): DotnetResourcesMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({
       ...metadata,
       type_names: [...metadata.type_names],
@@ -346,22 +335,22 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       limitations.push(
         "The name hash table is not sorted; ResourceReader binary searches can miss names.",
       );
-    if (malformedNames > 0)
-      limitations.push(
-        `${String(malformedNames)} name table record(s) are malformed or point outside the data section.`,
-      );
-    if (undecodableNames > 0)
-      limitations.push(
-        `${String(undecodableNames)} resource name(s) are not well-formed UTF-16.`,
-      );
-    if (malformedValues > 0)
-      limitations.push(
-        `${String(malformedValues)} resource value(s) are malformed or overrun their data.`,
-      );
-    if (unsafeNames > 0)
-      limitations.push(
-        `${String(unsafeNames)} resource name(s) cannot be represented as safe paths.`,
-      );
+    const invalidRows = (
+      [
+        [
+          malformedNames,
+          "name table record(s) are malformed or point outside the data section.",
+        ],
+        [undecodableNames, "resource name(s) are not well-formed UTF-16."],
+        [
+          malformedValues,
+          "resource value(s) are malformed or overrun their data.",
+        ],
+        [unsafeNames, "resource name(s) cannot be represented as safe paths."],
+      ] as const
+    ).filter(([count]) => count > 0);
+    for (const [count, detail] of invalidRows)
+      limitations.push(`${String(count)} ${detail}`);
     if (terminalFailure !== undefined)
       limitations.push(terminalFailure.message);
 
@@ -370,9 +359,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          terminalFailure === undefined &&
-          malformedNames + undecodableNames + malformedValues + unsafeNames ===
-            0
+          terminalFailure === undefined && invalidRows.length === 0
             ? "complete"
             : "unknown",
         limitations,

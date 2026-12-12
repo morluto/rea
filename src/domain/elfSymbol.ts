@@ -93,17 +93,14 @@ export const readElfSymbolAt = (
 ): ElfSymbol | null => {
   const fields = readElfSymbolFieldsAt(bytes, offset, bits, littleEndian);
   if (fields === null) return null;
-  return bits === 64
-    ? {
-        ...fields,
-        value: readUint64At(bytes, offset + 8, littleEndian),
-        size: readUint64At(bytes, offset + 16, littleEndian),
-      }
-    : {
-        ...fields,
-        value: BigInt(readUint32At(bytes, offset + 4, littleEndian)),
-        size: BigInt(readUint32At(bytes, offset + 8, littleEndian)),
-      };
+  return {
+    ...fields,
+    value: readElfSymbolValueAt(bytes, offset, bits, littleEndian),
+    size:
+      bits === 64
+        ? readUint64At(bytes, offset + 16, littleEndian)
+        : BigInt(readUint32At(bytes, offset + 8, littleEndian)),
+  };
 };
 
 /** Fixed ELF32/ELF64 symbol facts; consumers own definition, visibility and processor-flag policies.

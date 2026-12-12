@@ -12,7 +12,10 @@ import {
   UNLOADED_ANSWER_ROWS,
   PARTIAL_OWNER_ROWS,
 } from "../../../tests/fixtures/environmentStateFormWrites.js";
-import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
+import {
+  objectBody,
+  servedFrom,
+} from "../../../tests/fixtures/environmentStateServing.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
@@ -77,9 +80,7 @@ describe("served creates and updates modelled on form recordings", () => {
       const body = labels.answer("post_labels", {
         body: { name: `Spare ${JSON.stringify(sent)}`, tags: sent },
       }).body;
-      if (typeof body !== "object" || body === null || Array.isArray(body))
-        throw new Error("Expected an object body");
-      return body["tags"];
+      return objectBody(body)["tags"];
     };
     expect(tags([])).toEqual([]);
     expect(tags(null)).toBeNull();
@@ -128,9 +129,7 @@ describe("served collection changes and reads", () => {
     const labels = servedFrom(BULK_RENAMED_LABEL_ROWS);
     const created = (name: string) => {
       const body = labels.answer("post_labels", { body: { name } }).body;
-      if (typeof body !== "object" || body === null || Array.isArray(body))
-        throw new Error("Expected an object body");
-      return body["id"]!;
+      return objectBody(body)["id"]!;
     };
     created("Attic");
     const garden = created("Garden");

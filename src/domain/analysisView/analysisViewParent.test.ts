@@ -5,7 +5,10 @@ import {
   isImmutableJsonSnapshot,
 } from "../immutableJson.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import {
+  createAnalysisViewResultReader,
+  createReportProjector,
+} from "./analysisViewParent.js";
 
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   predicateType: "rea.analysis",
@@ -133,5 +136,34 @@ it("caches and returns the frozen normalized snapshot when borrowing is rejected
     first: { tag: "x" },
     second: { tag: "x" },
     added: "normalized",
+  });
+});
+
+it("rejects an unsupported view before reading the retained report", () => {
+  const unread = Object.defineProperty(parent("retained"), "normalizedResult", {
+    get() {
+      throw new Error("Unsupported views must not open the report");
+    },
+  });
+  const project = createReportProjector(
+    z.string(),
+    ["summary"],
+    "Only summary views are supported.",
+    (_parent, _view: { readonly kind: "summary" }, report) =>
+      ({ ok: true, value: report }) as const,
+  );
+
+  const rejected = project(unread, { kind: "page" });
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        { path: ["view"], message: "Only summary views are supported." },
+      ],
+    },
+  });
+  expect(project(parent("retained"), { kind: "summary" })).toEqual({
+    ok: true,
+    value: "retained",
   });
 });

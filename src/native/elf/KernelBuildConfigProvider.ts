@@ -1,23 +1,19 @@
+import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
-  withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   kernelBuildConfigBudgetLimit,
   type InspectKernelBuildConfigInput,
   type KernelBuildConfig,
 } from "../../domain/native/kernelBuildConfig.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
-import { err, ok } from "../../domain/result.js";
 import { KERNEL_BUILD_CONFIG_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   KernelBuildConfigBudgetFailure,
@@ -25,7 +21,6 @@ import {
 } from "./KernelBuildConfig.js";
 
 const OPERATION = "inspect_kernel_build_config";
-const HEADER_PREFIX_BYTES = 4096;
 
 /** Portable parser over one bounded, identity-checked regular file. */
 export class KernelBuildConfigProvider implements KernelBuildConfigPort {
@@ -33,8 +28,8 @@ export class KernelBuildConfigProvider implements KernelBuildConfigPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       KERNEL_BUILD_CONFIG_PROVIDER,
       OPERATION,
     );
@@ -44,43 +39,25 @@ export class KernelBuildConfigProvider implements KernelBuildConfigPort {
     input: InspectKernelBuildConfigInput,
     options?: ExecutionOptions,
   ) {
-    let completed: KernelBuildConfig | undefined;
-    let identity:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        const report = await withStableArtifactHandle<KernelBuildConfig>(
-          input.path,
-          input.max_file_bytes,
-          {
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            onIdentity: (observed) => {
-              identity = observed;
-            },
-            onVerifiedResult: (report) => {
-              completed = report;
-            },
-          },
-          (handle) =>
-            parseKernelBuildConfigFromHandle(
-              handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              },
-              input,
-              options?.signal,
-            ),
-        );
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(kernelBuildConfigFailure(cause, input, identity, completed));
-    }
+    return inspectElfArtifact(
+      this.#resources,
+      input,
+      options,
+      (handle, artifact) =>
+        parseKernelBuildConfigFromHandle(
+          handle,
+          artifact,
+          input,
+          options?.signal,
+        ),
+      (cause, observed) =>
+        kernelBuildConfigFailure(
+          cause,
+          input,
+          observed.identity,
+          observed.completed,
+        ),
+    );
   }
 }
 
@@ -97,10 +74,9 @@ const kernelBuildConfigFailure = (
   identity: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: KernelBuildConfig | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: KERNEL_BUILD_CONFIG_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -160,15 +136,8 @@ const kernelBuildConfigFailure = (
         }
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    KERNEL_BUILD_CONFIG_PROVIDER.id,
-    OPERATION,
+    },
     identity,
+    completed,
   );
 };

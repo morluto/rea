@@ -25,7 +25,6 @@ import {
   artifactFormatFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
-  normalizeArtifactPath,
   unsupportedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -37,12 +36,14 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+import { logicalResourcePath } from "./dotnet/DotnetResourcePath.js";
 import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import {
   locateManagedImage,
   type FileRange,
   type ManagedImageLocationResult,
 } from "./dotnet/ManagedImageLocation.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 /** ManifestResource is metadata table 0x28. */
 const MANIFEST_RESOURCE_TABLE = 40;
@@ -50,17 +51,6 @@ const MANIFEST_RESOURCE_TABLE = 40;
 const LENGTH_WINDOW_BYTES = 64 * 1024;
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
-
-/** A resource name as a logical path, or null when it is not a safe path. */
-const logicalResourcePath = (name: string): string | null => {
-  try {
-    return normalizeArtifactPath(name);
-  } catch (cause: unknown) {
-    if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
-      throw cause;
-    return null;
-  }
-};
 
 /** The managed reader's refusal as this format's failure. */
 const managedFailure = (
@@ -135,16 +125,13 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     admitted?: StableRegularFileDescriptor | DotnetAssemblyAdmission,
     private readonly limits: DotnetAssemblyReaderLimits = DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
   ) {
-    super(
-      path,
-      ".NET assembly",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    if (admitted !== undefined && "kind" in admitted)
-      this.#admitted = { state: "located", location: admitted.location };
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, ".NET assembly", source);
+    if (format !== undefined)
+      this.#admitted = { state: "located", location: format.location };
   }
 
-  formatMetadata(): DotnetAssemblyMetadata | undefined {
+  override formatMetadata(): DotnetAssemblyMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({
       ...metadata,
       linked_resources: metadata.linked_resources.map((row) => ({ ...row })),

@@ -1,5 +1,5 @@
 import { uniqueSorted } from "./canonicalOrdering.js";
-import { CoverageAccumulator } from "./coverageAccumulator.js";
+import { knownCoverage } from "./coverageAccumulator.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { obligationCategories } from "./reconstructionObligationCategories.js";
@@ -11,6 +11,9 @@ import type {
   ReconstructionObligationLedger,
 } from "./reconstructionObligationLedgerSchemas.js";
 
+const isRequiredOpen = ({ required, status }: ReconstructionObligation) =>
+  required && status !== "verified";
+
 /** Derive the ledger summary from the obligation facts. */
 export const summarizeReconstructionObligations = (
   obligations: readonly ReconstructionObligation[],
@@ -18,9 +21,7 @@ export const summarizeReconstructionObligations = (
   total: obligations.length,
   required: obligations.filter(({ required }) => required).length,
   verified: obligations.filter(({ status }) => status === "verified").length,
-  required_open: obligations.filter(
-    ({ required, status }) => required && status !== "verified",
-  ).length,
+  required_open: obligations.filter(isRequiredOpen).length,
   by_status: countBy(
     obligations,
     obligationCategories.statuses,
@@ -50,9 +51,7 @@ export const reconstructionObligationLedgerStatus = (
   limitations: readonly string[],
 ): ReconstructionObligationLedger["status"] => {
   if (obligations.length === 0) return "unknown";
-  const requiredOpen = obligations.filter(
-    ({ required, status }) => required && status !== "verified",
-  );
+  const requiredOpen = obligations.filter(isRequiredOpen);
   if (
     requiredOpen.some(
       ({ status, diagnostics }) =>
@@ -69,11 +68,9 @@ export const reconstructionObligationLedgerStatus = (
 
 export const reconstructionObligationCoverage = (
   limitations: readonly string[],
-): ReconstructionObligationLedger["coverage"] => {
-  const coverage = new CoverageAccumulator().recordComplete();
-  for (const limitation of limitations) coverage.recordOmission(limitation);
-  return { status: coverage.finalizeKnown() };
-};
+): ReconstructionObligationLedger["coverage"] => ({
+  status: knownCoverage(limitations.length === 0),
+});
 
 export const reconstructionObligationReports = (
   obligations: readonly ReconstructionObligation[],
@@ -84,9 +81,9 @@ export const reconstructionObligationReports = (
     "missing-verifier",
   ),
   contradicted_obligation_ids: obligationIdsWith(obligations, "contradiction"),
-  residual_unknown_ids: [
-    ...new Set(obligations.flatMap(({ residual_unknown_ids: ids }) => ids)),
-  ].sort(compareUnicodeCodePoints),
+  residual_unknown_ids: uniqueSorted(
+    obligations.flatMap(({ residual_unknown_ids: ids }) => ids),
+  ),
 });
 
 export const reconstructionObligationOwnershipGraph = (

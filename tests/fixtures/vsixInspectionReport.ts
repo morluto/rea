@@ -1,5 +1,11 @@
 import type { VsixPackage } from "../../src/domain/vsix/vsixPackage.js";
 
+const emptyVsixRelations = () => ({
+  vsixmanifest: [],
+  package_json: [],
+  disagreement: false,
+});
+
 export const vsixInspectionReport = (
   overrides: Partial<VsixPackage> = {},
 ): VsixPackage => ({
@@ -42,16 +48,8 @@ export const vsixInspectionReport = (
     commands_total: 1,
     commands_omitted: 0,
   },
-  extension_dependencies: {
-    vsixmanifest: [],
-    package_json: [],
-    disagreement: false,
-  },
-  extension_pack: {
-    vsixmanifest: [],
-    package_json: [],
-    disagreement: false,
-  },
+  extension_dependencies: emptyVsixRelations(),
+  extension_pack: emptyVsixRelations(),
   extension_kind: [],
   capabilities: {
     untrusted_workspaces: null,

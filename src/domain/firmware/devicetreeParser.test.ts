@@ -24,6 +24,8 @@ const parse = (b: Buffer, limits = {}) =>
     },
     inspectDevicetreeInputSchema.parse({ path: "/board.dtb", ...limits }),
   ).report;
+const parseTreeWithChildren = (children: FixtureNode[]) =>
+  parse(devicetreeFixture({ name: "", children }));
 describe("flattened devicetree", () => {
   it.each([16, 17])(
     "decodes v%s with derived facts and unresolved references",
@@ -189,18 +191,13 @@ it("keeps multi-cell addresses exact and supports zero size cells", () => {
   ]);
 });
 it("does not guess malformed reg tuples or duplicate phandle targets", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        { name: "a", properties: { phandle: cells(1), reg: cells(1) } },
-        {
-          name: "b",
-          properties: { phandle: cells(1), "interrupt-parent": cells(1) },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    { name: "a", properties: { phandle: cells(1), reg: cells(1) } },
+    {
+      name: "b",
+      properties: { phandle: cells(1), "interrupt-parent": cells(1) },
+    },
+  ]);
   expect(r.references[0]?.target).toBeNull();
   expect(
     r.nodes[1]?.properties.find((p) => p.name === "reg")?.derived.reg,
@@ -208,29 +205,24 @@ it("does not guess malformed reg tuples or duplicate phandle targets", () => {
   expect(r.limitations.some((s) => s.includes("reg at /a"))).toBe(true);
 });
 it("leaves conflicting phandle declarations unresolved", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        {
-          name: "same",
-          properties: { phandle: cells(3), "linux,phandle": cells(3) },
-        },
-        {
-          name: "split",
-          properties: { phandle: cells(1), "linux,phandle": cells(2) },
-        },
-        {
-          name: "consumer",
-          properties: {
-            "interrupt-parent": cells(1),
-            "msi-parent": cells(2),
-            "remote-endpoint": cells(3),
-          },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    {
+      name: "same",
+      properties: { phandle: cells(3), "linux,phandle": cells(3) },
+    },
+    {
+      name: "split",
+      properties: { phandle: cells(1), "linux,phandle": cells(2) },
+    },
+    {
+      name: "consumer",
+      properties: {
+        "interrupt-parent": cells(1),
+        "msi-parent": cells(2),
+        "remote-endpoint": cells(3),
+      },
+    },
+  ]);
   expect(r.references.map((ref) => [ref.phandle, ref.target])).toEqual([
     [1, null],
     [2, null],
@@ -248,18 +240,13 @@ it.each([
 ])(
   "does not use a legacy phandle when the canonical value is %s",
   (_name, canonical) => {
-    const r = parse(
-      devicetreeFixture({
-        name: "",
-        children: [
-          {
-            name: "target",
-            properties: { phandle: canonical, "linux,phandle": cells(3) },
-          },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
-        ],
-      }),
-    );
+    const r = parseTreeWithChildren([
+      {
+        name: "target",
+        properties: { phandle: canonical, "linux,phandle": cells(3) },
+      },
+      { name: "consumer", properties: { "interrupt-parent": cells(3) } },
+    ]);
     expect(r.references).toMatchObject([
       { source: "/consumer", phandle: 3, target: null },
     ]);
@@ -283,22 +270,17 @@ it.each([
 ])(
   "reports a malformed linux,phandle (%s) and keeps canonical phandle unresolved",
   (_name, legacy) => {
-    const r = parse(
-      devicetreeFixture({
-        name: "",
-        children: [
-          {
-            name: "target",
-            properties: { phandle: cells(3), "linux,phandle": legacy },
-          },
-          {
-            name: "legacy_only",
-            properties: { "linux,phandle": legacy },
-          },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
-        ],
-      }),
-    );
+    const r = parseTreeWithChildren([
+      {
+        name: "target",
+        properties: { phandle: cells(3), "linux,phandle": legacy },
+      },
+      {
+        name: "legacy_only",
+        properties: { "linux,phandle": legacy },
+      },
+      { name: "consumer", properties: { "interrupt-parent": cells(3) } },
+    ]);
     expect(r.references).toMatchObject([
       { source: "/consumer", phandle: 3, target: null },
     ]);
@@ -321,20 +303,15 @@ it.each([
   },
 );
 it("reports both limitations when phandle and linux,phandle are both malformed", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        {
-          name: "both_bad",
-          properties: {
-            phandle: Buffer.from([0, 1]),
-            "linux,phandle": cells(1, 2),
-          },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    {
+      name: "both_bad",
+      properties: {
+        phandle: Buffer.from([0, 1]),
+        "linux,phandle": cells(1, 2),
+      },
+    },
+  ]);
   expect(r.limitations).toContainEqual(
     expect.stringMatching(
       /^phandle at \/both_bad is not a single cell; this node's reference identity remains unresolved\.$/u,
@@ -347,22 +324,17 @@ it("reports both limitations when phandle and linux,phandle are both malformed",
   );
 });
 it("resolves a legacy phandle only when the canonical property is absent", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        { name: "legacy", properties: { "linux,phandle": cells(3) } },
-        { name: "canonical", properties: { phandle: cells(4) } },
-        {
-          name: "consumer",
-          properties: {
-            "interrupt-parent": cells(3),
-            "remote-endpoint": cells(4),
-          },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    { name: "legacy", properties: { "linux,phandle": cells(3) } },
+    { name: "canonical", properties: { phandle: cells(4) } },
+    {
+      name: "consumer",
+      properties: {
+        "interrupt-parent": cells(3),
+        "remote-endpoint": cells(4),
+      },
+    },
+  ]);
   expect(r.references.map((ref) => [ref.phandle, ref.target])).toEqual([
     [3, "/legacy"],
     [4, "/canonical"],
@@ -482,17 +454,12 @@ it("rejects duplicate property-free sibling paths", () => {
 });
 
 it("retains undecodable alias identities and labels the summary derived", () => {
-  const report = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        {
-          name: "aliases",
-          properties: { serial0: Buffer.from("unterminated") },
-        },
-      ],
-    }),
-  );
+  const report = parseTreeWithChildren([
+    {
+      name: "aliases",
+      properties: { serial0: Buffer.from("unterminated") },
+    },
+  ]);
   expect(report.summary).toMatchObject({
     confidence: "derived",
     aliases: [{ name: "serial0", path: null }],

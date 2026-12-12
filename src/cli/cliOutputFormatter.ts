@@ -346,6 +346,13 @@ const escapeInlineSyntax = (
     ? match
     : match.replace(/./g, "\\$&");
 
+const markdownTableEntities: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  ":": "&#58;",
+};
+
 const escapeTableCell = (value: string): string =>
   value
     .replace(
@@ -356,20 +363,10 @@ const escapeTableCell = (value: string): string =>
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
     // Encode renderer-extension introducers at the same boundary as HTML
     // characters. Generated entities must not themselves be re-escaped.
-    .replace(/[&<>:]|;(?=-?[)(])/g, (character) => {
-      switch (character) {
-        case "&":
-          return "&amp;";
-        case "<":
-          return "&lt;";
-        case ">":
-          return "&gt;";
-        case ":":
-          return "&#58;";
-        default:
-          return "&#59;";
-      }
-    })
+    .replace(
+      /[&<>:]|;(?=-?[)(])/g,
+      (character) => markdownTableEntities[character] ?? "&#59;",
+    )
     .replace(/([xXB8]-)\)/g, "$1&#41;")
     .replace(/\r\n|\r|\n/g, "<br>");
 
@@ -427,13 +424,11 @@ const renderTable = (
     }
   }
 
-  const pad = (value: string, index: number): string =>
-    value.padEnd(widths[index]!);
-  const lines = [
-    `| ${escapedHeaders.map(pad).join(" | ")} |`,
-    `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`,
-  ];
-  for (const row of rows) lines.push(`| ${row.map(pad).join(" | ")} |`);
+  const pad = (value: string, index: number) => value.padEnd(widths[index]!);
+  const renderRow = (row: string[]) => `| ${row.map(pad).join(" | ")} |`;
+  const separator = `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`;
+  const lines = [renderRow(escapedHeaders), separator];
+  for (const row of rows) lines.push(renderRow(row));
   return lines.join("\n");
 };
 

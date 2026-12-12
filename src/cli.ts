@@ -35,6 +35,8 @@ import * as gpuModule from "./cli/gpuCommands.js";
 import * as rustModule from "./cli/rustCommands.js";
 import * as pythonPycModule from "./cli/pythonPycCommands.js";
 import * as bamlModule from "./cli/bamlCommands.js";
+import * as protobufDescriptorsModule from "./cli/protobufDescriptorCommands.js";
+import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCommands.js";
 import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
 import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
@@ -104,6 +106,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   rust: rustModule,
   pythonPyc: pythonPycModule,
   baml: bamlModule,
+  protobufDescriptors: protobufDescriptorsModule,
+  managedFeatureInventory: managedFeatureInventoryModule,
   debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
   vsixPackage: vsixPackageModule,

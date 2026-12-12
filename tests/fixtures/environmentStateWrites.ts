@@ -1,3 +1,4 @@
+import { numberedUuid } from "./numberedUuid.js";
 import { projectAnalysisView } from "../../src/domain/analysisView/analysisView.js";
 import type { AnalysisViewResult } from "../../src/domain/analysisView/analysisViewResult.js";
 import type { TemplateRule } from "../../src/domain/analysisView/environmentManifestRules.js";
@@ -202,9 +203,7 @@ export const ASSET_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/books/4", ASSET_FOURTH],
 ];
 
-/** A UUID-shaped value numbered `n`. */
-export const numberedUuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+export { numberedUuid } from "./numberedUuid.js";
 
 /** A book with a version the application renews on every update and chapter rows it rewrites with new ids. */
 export const versionedBook = (

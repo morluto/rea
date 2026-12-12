@@ -216,50 +216,34 @@ export const twoVolumeUbiImage = (): Buffer => {
     },
   ];
   const lebSize = DEFAULT_GEOMETRY.pebSize - DEFAULT_GEOMETRY.dataOffset;
-  const kernel = (lnum: number) =>
-    UBI_FIXTURE_KERNEL.subarray(lnum * lebSize, (lnum + 1) * lebSize);
+  const kernelLeb = (lnum: number, sqnum: bigint): UbiFixturePeb => ({
+    kind: "leb",
+    volId: 0,
+    lnum,
+    data: UBI_FIXTURE_KERNEL.subarray(lnum * lebSize, (lnum + 1) * lebSize),
+    sqnum,
+    volType: "static",
+    usedEbs: 2,
+  });
+  const rootfsLeb = (
+    lnum: number,
+    data: Buffer,
+    sqnum: bigint,
+  ): UbiFixturePeb => ({
+    kind: "leb",
+    volId: 1,
+    lnum,
+    data,
+    sqnum,
+  });
   return ubiImage([
     ...ubiLayoutPebs(records),
-    {
-      kind: "leb",
-      volId: 1,
-      lnum: 0,
-      data: ubiLebData(0x00, "STALE"),
-      sqnum: 3n,
-    },
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 0,
-      data: kernel(0),
-      sqnum: 4n,
-      volType: "static",
-      usedEbs: 2,
-    },
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 1,
-      data: kernel(1),
-      sqnum: 5n,
-      volType: "static",
-      usedEbs: 2,
-    },
-    {
-      kind: "leb",
-      volId: 1,
-      lnum: 1,
-      data: ubiLebData(0x52, "ROOTFS-1"),
-      sqnum: 6n,
-    },
+    rootfsLeb(0, ubiLebData(0x00, "STALE"), 3n),
+    kernelLeb(0, 4n),
+    kernelLeb(1, 5n),
+    rootfsLeb(1, ubiLebData(0x52, "ROOTFS-1"), 6n),
     { kind: "free", eraseCounter: 9n },
-    {
-      kind: "leb",
-      volId: 1,
-      lnum: 0,
-      data: ubiLebData(0x72, "ROOTFS-0"),
-      sqnum: 7n,
-    },
+    rootfsLeb(0, ubiLebData(0x72, "ROOTFS-0"), 7n),
     { kind: "erased" },
   ]);
 };

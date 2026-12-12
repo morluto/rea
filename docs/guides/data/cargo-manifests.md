@@ -38,7 +38,12 @@ Each dependency keeps the manifest text that produced it:
 | `target`           | the `cfg(...)` or target triple from the containing table                                                                     |
 | `source_pointer`   | JSON Pointer into the parsed manifest                                                                                         |
 
-A `[package]` setting that is present but is neither a string nor a
+For editions through 2021, the legacy `[project]` table also declares a package.
+The source pointer stays `/project`. If both tables appear, `[package]` takes
+precedence. Edition 2024 and later reject the alias. When the edition is
+inherited or unreadable, a diagnostic marks support for the alias as unknown.
+
+A package setting that is present but is neither a string nor a
 `workspace = true` inheritance is reported as an `invalid-package-table`
 diagnostic and kept as absent, so a malformed `edition` never silently becomes a
 pre-2024 default: edition-dependent interpretation such as `default_features`
@@ -61,5 +66,5 @@ refused for its representation rather than silently truncated.
 The manifest must be UTF-8 TOML. Bytes that are not TOML text at all (a NUL
 byte, invalid UTF-8) are typed `invalid_format` input failures. A file that is
 TOML text but is not a Cargo manifest (duplicate tables, malformed syntax, no
-`[package]` or `[workspace]`) is a `malformed` target failure that names the
+package or workspace table) is a `malformed` target failure that names the
 file to repair or replace; neither yields a partial inventory.

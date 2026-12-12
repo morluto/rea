@@ -49,7 +49,7 @@ import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 it("projects nested workflow-publication recovery for the actual caller lifetime", () => {
   const child = new UnknownRegistryError(
-    "limit",
+    "invalid-transition",
   ).retainWorkflowUnknownPublication({
     evidence_id: `ev_${"a".repeat(64)}`,
     evidence_retention: "retained",
@@ -96,19 +96,66 @@ it("projects nested workflow-publication recovery for the actual caller lifetime
   );
 });
 
+it("delivers a partial observation without its undefined members", () => {
+  const projected = projectAnalysisError(
+    new AnalysisOutputError("inspect_artifact", "Output failed", {
+      partialObservation: {
+        kind: "artifact-inventory",
+        inventory: { root_digest: undefined, limitations: [] },
+      },
+    }),
+  );
+  expect(projected.details?.partial_observation).toEqual({
+    kind: "artifact-inventory",
+    inventory: { limitations: [] },
+  });
+});
+
 describe("agent recovery metadata", () => {
+  it("discovers duplicate unknown identity when the error has no stored facts", () => {
+    const duplicate = projectAnalysisError(
+      new UnknownRegistryError("already-exists"),
+    );
+    expect(duplicate.details).not.toHaveProperty("existing_unknown_id");
+    expect(duplicate.remediation.action).toMatch(
+      /^Call list_unknowns.*unknown_id.*expected_revision/u,
+    );
+    expect(duplicate.remediation.action).not.toContain(
+      "details.existing_unknown_id",
+    );
+  });
+
   it("distinguishes deterministic duplicate identities from stale update revisions", () => {
     const unknownId = `unk_${"1".repeat(64)}`;
     const duplicate = projectAnalysisError(
       new UnknownRegistryError("already-exists", {
         existingUnknownId: unknownId,
+        currentRevision: 1,
       }),
     );
     expect(duplicate).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       retryable: false,
-      details: { reason: "already-exists", existing_unknown_id: unknownId },
+      message: expect.stringMatching(
+        new RegExp(
+          `already exists.*${unknownId}.*revision 1.*update_unknown`,
+          "iu",
+        ),
+      ),
+      remediation: {
+        action: expect.stringMatching(
+          new RegExp(
+            `Reuse unknown_id ${unknownId}.*expected_revision 1.*list_unknowns`,
+            "iu",
+          ),
+        ),
+      },
+      details: {
+        reason: "already-exists",
+        existing_unknown_id: unknownId,
+        current_revision: 1,
+      },
     });
     expect(analysisErrorProjectionSchema.parse(duplicate)).toEqual(duplicate);
     // A stale expected_revision cannot succeed unchanged: the caller re-reads
@@ -128,6 +175,26 @@ describe("agent recovery metadata", () => {
       details: { reason: "revision-conflict", current_revision: 3 },
     });
     expect(analysisErrorProjectionSchema.parse(conflict)).toEqual(conflict);
+  });
+
+  it("describes a derived unknown and a history conflict as what they are", () => {
+    expect(
+      projectAnalysisError(new UnknownRegistryError("invalid-transition")),
+    ).toMatchObject({
+      code: "execution_failure",
+      message:
+        "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.",
+      details: { reason: "invalid-transition" },
+    });
+    expect(
+      projectAnalysisError(new UnknownRegistryError("integrity")),
+    ).toMatchObject({
+      code: "evidence_integrity_mismatch",
+      retryable: false,
+      message:
+        "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.",
+      details: { reason: "integrity" },
+    });
   });
 
   it.each(["history_gap", "revision_chain"] as const)(

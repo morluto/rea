@@ -334,10 +334,42 @@ it("decodes binary-serialized values by their known serializer", () => {
     ["#FF112233", "System.Windows.Markup.XamlBrushSerializer"],
     [null, "System.Windows.Markup.XamlPathDataSerializer"],
   ]);
-  expect(document.coverage.status).toBe("complete");
+  expect(document.coverage.status).toBe("partial");
   expect(document.limitations).toEqual([
     "1 binary-serialized value(s), such as path geometry or point collections, are named by serializer and not decoded.",
   ]);
+});
+
+it("reports complete coverage when every binary-serialized value decodes", () => {
+  const color = Buffer.alloc(5);
+  color[0] = 1;
+  color.writeUInt32LE(0xff112233, 1);
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(4, knownType("System.Windows.Setter"), 0, "Property"),
+      baml.elementStart(knownType("System.Windows.Setter")),
+      baml.propertyCustom(
+        4,
+        knownSerializer("System.Windows.Markup.DependencyPropertyConverter"),
+        Buffer.from(
+          Int16Array.of(knownProperty("UIElement.Visibility")).buffer,
+        ),
+      ),
+      baml.propertyCustom(
+        knownProperty("UIElement.Focusable"),
+        knownSerializer("System.ComponentModel.BooleanConverter"),
+        Buffer.of(1),
+      ),
+      baml.propertyCustom(
+        knownProperty("Panel.Background"),
+        knownSerializer("System.Windows.Markup.XamlBrushSerializer"),
+        color,
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.coverage.status).toBe("complete");
+  expect(document.limitations).toEqual([]);
 });
 
 it("keeps an undeclared ID visible and marks coverage partial", () => {
@@ -347,6 +379,31 @@ it("keeps an undeclared ID visible and marks coverage partial", () => {
   expect(document.elements[0]?.type).toBe("#type7");
   expect(document.coverage.status).toBe("partial");
   expect(document.limitations[0]).toMatch(/type 7/u);
+});
+
+it.each([
+  { kind: "single byte", tail: Buffer.of(0xaa) },
+  { kind: "opaque span", tail: Buffer.alloc(16, 0xaa) },
+  { kind: "whitespace", tail: Buffer.from(" \n\t") },
+  { kind: "truncated variable record", tail: Buffer.of(5, 0x80) },
+])("marks coverage partial for unread $kind after DocumentEnd", ({ tail }) => {
+  const cleanBytes = windowDocument();
+  const clean = decode(cleanBytes);
+  expect(clean.coverage.status).toBe("complete");
+  expect(clean.limitations).toEqual([]);
+  expect(clean.bindings).toHaveLength(1);
+
+  const withTrailing = decode(Buffer.concat([cleanBytes, tail]));
+  expect(withTrailing.elements).toEqual(clean.elements);
+  expect(withTrailing.bindings).toEqual(clean.bindings);
+  expect(withTrailing.resource_references).toEqual(clean.resource_references);
+  expect(withTrailing.coverage).toEqual({
+    ...clean.coverage,
+    status: "partial",
+  });
+  expect(withTrailing.limitations).toEqual([
+    `${String(tail.length)} byte(s) follow DocumentEnd and were not read.`,
+  ]);
 });
 
 it("refuses input that is not a complete BAML 0.96 stream", () => {

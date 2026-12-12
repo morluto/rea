@@ -47,6 +47,11 @@ import {
 const inspectMemberFixture = (bytes: Buffer) =>
   inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes));
 
+const partialCoverage = (...issues: unknown[]) => ({
+  state: "partial",
+  issues,
+});
+
 /** Decode real token operands for capacity tests that do not need a PE method body. */
 const decodedTokenInstructions = (
   opcode: number,
@@ -220,12 +225,11 @@ it.each([0x06000001, 0x11000001])(
         expect.objectContaining({ opcode: "ret" }),
       ]),
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({ code: "invalid-row", offset: offset + 8 }),
-      ],
-    });
+      ),
+    );
   },
 );
 
@@ -311,10 +315,9 @@ it.each([
     if (status === "present")
       expect(result.coverage).toMatchObject({ state: "complete", issues: [] });
     else
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [expect.objectContaining({ code: expect.any(String) })],
-      });
+      expect(result.coverage).toMatchObject(
+        partialCoverage(expect.objectContaining({ code: expect.any(String) })),
+      );
   },
 );
 
@@ -389,16 +392,15 @@ it.each([
         expect.objectContaining({ opcode: "ret" }),
       ]),
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code,
           scope: "metadata.StandAloneSig:0x11000001.signature",
           offset: blobOffset + localOffset,
         }),
-      ],
-    });
+      ),
+    );
   },
 );
 
@@ -803,10 +805,7 @@ describe("managed TypeSpec declaring names", () => {
       const result = memberRefOnTypeSpec(Buffer.from(signature));
 
       expect(result.member_refs[0]?.parent_name).toBeNull();
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [{ code, scope }],
-      });
+      expect(result.coverage).toMatchObject(partialCoverage({ code, scope }));
     },
   );
 
@@ -816,18 +815,15 @@ describe("managed TypeSpec declaring names", () => {
     );
 
     expect(result.member_refs[0]?.parent_name).toBeNull();
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.TypeSpec:0x1b000001",
-          detail: expect.stringMatching(
-            /0x25.*invalid.*row 9.*table 1.*1 rows/iu,
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.TypeSpec:0x1b000001",
+        detail: expect.stringMatching(
+          /0x25.*invalid.*row 9.*table 1.*1 rows/iu,
+        ),
+      }),
+    );
   });
 });
 
@@ -842,24 +838,18 @@ describe("managed edge target declaring types", () => {
     });
 
     expect(typeSpec.member_refs[0]?.parent_name).toBeNull();
-    expect(typeSpec.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "unsupported-signature",
-          scope: "metadata.TypeSpec:0x1b000001",
-        },
-      ],
-    });
-    expect(methodSpec.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "unsupported-signature",
-          scope: "metadata.MethodSpec:0x2b000001",
-        },
-      ],
-    });
+    expect(typeSpec.coverage).toMatchObject(
+      partialCoverage({
+        code: "unsupported-signature",
+        scope: "metadata.TypeSpec:0x1b000001",
+      }),
+    );
+    expect(methodSpec.coverage).toMatchObject(
+      partialCoverage({
+        code: "unsupported-signature",
+        scope: "metadata.MethodSpec:0x2b000001",
+      }),
+    );
   });
 
   it("names field MemberRefs as fields and leaves mismatched member kinds unnamed", () => {
@@ -953,16 +943,13 @@ describe("managed TypeRef resolution scopes", () => {
 
       expect(result.member_refs[0]?.parent_name).toBe(attribute);
       expect(result.call_edges[0]?.target_declaring_type).toBe(attribute);
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [
-          {
-            code: "invalid-row",
-            scope: "metadata.TypeRef:0x01000001",
-            detail: expect.stringContaining(detail),
-          },
-        ],
-      });
+      expect(result.coverage).toMatchObject(
+        partialCoverage({
+          code: "invalid-row",
+          scope: "metadata.TypeRef:0x01000001",
+          detail: expect.stringContaining(detail),
+        }),
+      );
     },
   );
 });
@@ -1048,16 +1035,13 @@ describe("managed MethodSpec call targets", () => {
         ilBody: tokenBody([[call, 0x2b00_0001]]),
       });
 
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [
-          {
-            code: "invalid-row",
-            scope: "metadata.MethodSpec:0x2b000001",
-            detail: expect.stringContaining(detail),
-          },
-        ],
-      });
+      expect(result.coverage).toMatchObject(
+        partialCoverage({
+          code: "invalid-row",
+          scope: "metadata.MethodSpec:0x2b000001",
+          detail: expect.stringContaining(detail),
+        }),
+      );
     },
   );
 
@@ -1135,15 +1119,14 @@ it("reads MethodSpec arity from an unnamed MemberRef independently of parent adm
       target_declaring_type: null,
     },
   ]);
-  expect(result.coverage).toMatchObject({
-    state: "partial",
-    issues: [
+  expect(result.coverage).toMatchObject(
+    partialCoverage(
       expect.objectContaining({
         code: "invalid-heap-index",
         scope: "metadata.#Strings",
       }),
-    ],
-  });
+    ),
+  );
   expect(
     result.coverage.issues.some(({ scope }) =>
       scope.startsWith("metadata.MethodSpec:"),
@@ -1229,10 +1212,7 @@ describe("managed MethodDef heap admission", () => {
       expect(result.call_edges).toMatchObject([
         { target_token: "0x2b000001", target_name: "Main" },
       ]);
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [{ code, scope }],
-      });
+      expect(result.coverage).toMatchObject(partialCoverage({ code, scope }));
     },
   );
 });
@@ -1421,18 +1401,15 @@ describe("managed exported types", () => {
     expect(result.exported_types).toMatchObject([
       { token: "0x27000001", name: "Object", implementation_token: null },
     ]);
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.ExportedType:0x27000001",
-          detail: expect.stringContaining(
-            "ExportedType implementation coded index 0x25 is invalid",
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.ExportedType:0x27000001",
+        detail: expect.stringContaining(
+          "ExportedType implementation coded index 0x25 is invalid",
+        ),
+      }),
+    );
   });
 });
 
@@ -1629,10 +1606,12 @@ describe("managed user string issues", () => {
     });
 
     expect(result.user_strings?.literals).toEqual([]);
-    expect(result.user_strings).toMatchObject({
-      state: "partial",
-      issues: [{ code: "invalid-string", scope: "metadata.#US:0x70000000" }],
-    });
+    expect(result.user_strings).toMatchObject(
+      partialCoverage({
+        code: "invalid-string",
+        scope: "metadata.#US:0x70000000",
+      }),
+    );
   });
 
   it.each([
@@ -1651,16 +1630,13 @@ describe("managed user string issues", () => {
       expect(result.user_strings?.literals).toEqual([
         { token, offset: expect.any(Number), value },
       ]);
-      expect(result.user_strings).toMatchObject({
-        state: "partial",
-        issues: [
-          {
-            code: "invalid-string",
-            scope: `metadata.#US:${token}`,
-            detail: expect.stringContaining("prefix wider than ECMA-335"),
-          },
-        ],
-      });
+      expect(result.user_strings).toMatchObject(
+        partialCoverage({
+          code: "invalid-string",
+          scope: `metadata.#US:${token}`,
+          detail: expect.stringContaining("prefix wider than ECMA-335"),
+        }),
+      );
     },
   );
 
@@ -1827,10 +1803,12 @@ describe("managed member decoding budget", () => {
       opcode_counts: { br: 120, ret: 1 },
     });
     const refused = inspectBudget(dense);
-    expect(refused.coverage).toMatchObject({
-      state: "partial",
-      issues: [{ code: "resource-limit", scope: "metadata.representation" }],
-    });
+    expect(refused.coverage).toMatchObject(
+      partialCoverage({
+        code: "resource-limit",
+        scope: "metadata.representation",
+      }),
+    );
     expect(refused.coverage.issues[0]?.offset).toBeGreaterThan(0);
     expect(refused.types.map(({ full_name }) => full_name)).toEqual([
       "Fixture.Program",
@@ -1878,16 +1856,13 @@ describe("managed member decoding budget", () => {
     }
 
     const result = inspectBudget(il, { section });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "resource-limit",
-          scope: "metadata.representation",
-          offset: 0x0a00 + 12 + il.length, // The fixture's fat header and IL precede the section.
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "resource-limit",
+        scope: "metadata.representation",
+        offset: 0x0a00 + 12 + il.length, // The fixture's fat header and IL precede the section.
+      }),
+    );
     expect(result.types.map(({ full_name }) => full_name)).toEqual([
       "Fixture.Program",
     ]);
@@ -2006,9 +1981,8 @@ describe("managed TypeDef list ownership bounds", () => {
       name: "Main",
       declaring_type: null,
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           detail: expect.stringContaining("TypeDef FieldList start 0"),
@@ -2017,8 +1991,8 @@ describe("managed TypeDef list ownership bounds", () => {
           code: "invalid-row",
           detail: expect.stringContaining("TypeDef MethodList start 0"),
         }),
-      ],
-    });
+      ),
+    );
     const selected = inspectManagedMembersBytes(
       bytes,
       managedPeFixtureTarget(bytes),
@@ -2204,17 +2178,16 @@ describe("managed TypeDef list ordering", () => {
       null,
       null,
     ]);
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           detail: expect.stringContaining(
             "MethodList start 1 decreases from preceding start 2",
           ),
         }),
-      ],
-    });
+      ),
+    );
   });
 
   it("accepts the one-based start for an empty ordinary member table", () => {
@@ -2241,18 +2214,15 @@ describe("managed metadata reference bounds", () => {
     expect(result.fields).toHaveLength(1);
     expect(result.methods).toHaveLength(1);
     expect(result.metadata.status).toBe("partial");
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.TypeDef:0x02000001",
-          detail: expect.stringMatching(
-            /TypeDef Extends.*0xc.*invalid.*row 3.*table 2.*1 rows/iu,
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.TypeDef:0x02000001",
+        detail: expect.stringMatching(
+          /TypeDef Extends.*0xc.*invalid.*row 3.*table 2.*1 rows/iu,
+        ),
+      }),
+    );
     expect(result.coverage.issues[0]?.offset).toBe(
       (result.types[0]?.row_offset ?? 0) + 8,
     );
@@ -2267,18 +2237,15 @@ describe("managed metadata reference bounds", () => {
       parent_token: null,
       name: ".ctor",
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.MemberRef:0x0a000001",
-          detail: expect.stringMatching(
-            /MemberRef parent.*0x28.*invalid.*row 5.*table 2.*1 rows/iu,
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.MemberRef:0x0a000001",
+        detail: expect.stringMatching(
+          /MemberRef parent.*0x28.*invalid.*row 5.*table 2.*1 rows/iu,
+        ),
+      }),
+    );
     expect(result.coverage.issues[0]?.offset).toBe(
       result.member_refs[0]?.row_offset,
     );
@@ -2292,17 +2259,16 @@ describe("managed metadata reference bounds", () => {
       token: "0x0a000001",
       parent_token: null,
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           detail: expect.stringMatching(
             /MemberRef parent.*0x0.*null.*Class.*reference a row/i,
           ),
         }),
-      ],
-    });
+      ),
+    );
   });
 
   it("decodes deeply nested supported pointer signatures without recursion", () => {
@@ -2445,15 +2411,14 @@ it.each([
       name: "counter",
       signature: { kind: "field", parse_status: "malformed", field_type: null },
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           scope: "Field:0x04000001.signature",
         }),
-      ],
-    });
+      ),
+    );
   },
 );
 
@@ -3175,8 +3140,10 @@ it("retains the admitted members when only #US decoding exceeds capacity", () =>
   expect(limitedMembers.types).toEqual(complete.types);
   expect(limitedMembers.methods).toEqual([]);
   expect(limitedMembers.user_strings).toBeNull();
-  expect(limitedMembers.coverage).toMatchObject({
-    state: "partial",
-    issues: [{ code: "resource-limit", scope: "metadata.representation" }],
-  });
+  expect(limitedMembers.coverage).toMatchObject(
+    partialCoverage({
+      code: "resource-limit",
+      scope: "metadata.representation",
+    }),
+  );
 });
