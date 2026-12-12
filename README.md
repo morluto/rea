@@ -86,22 +86,19 @@ Find the rule that makes the game speed up, then rebuild it with a speed slider.
 
 <a href="https://rea.tools/showcase/notion/"><img src="docs/assets/readme/notion.jpg" alt="The path of Notion's copy action, from the page through the preload and main process to Electron's clipboard, joined by the notion:clipboard:write channel." width="800" /></a>
 
-Trace how Notion's desktop app copies text and HTML, step by step, with the
-code at each step. [Read the case study](https://rea.tools/showcase/notion/)
+Trace how Notion's desktop app copies text and HTML, step by step, with the code at each step. [Read the case study](https://rea.tools/showcase/notion/)
 
 ### Aegis: rebuild an Android app's login codes
 
 <a href="https://rea.tools/showcase/aegis/"><img src="docs/assets/readme/aegis.jpg" alt="A demo that turns a clock time into a 30-second block and a six-digit code, next to the agent's answer: the app mixes the block number with the account key." width="800" /></a>
 
-Find how the Aegis authenticator makes its six-digit login codes, then rebuild
-the calculation with a clock you can move. [Read the case study](https://rea.tools/showcase/aegis/)
+Find how the Aegis authenticator makes its six-digit login codes, then rebuild the calculation with a clock you can move. [Read the case study](https://rea.tools/showcase/aegis/)
 
 ### DX-Ball: recover a game's sound panning
 
 <a href="https://rea.tools/showcase/dx-ball/"><img src="docs/assets/readme/dx-ball.jpg" alt="The DX-Ball sound-pan calculation, from the function at 0x00406400 to maintained C code checked against 3,205 original cases." width="800" /></a>
 
-Recover how a brick's position sets where you hear the hit, and check the
-rebuilt C against the original in 3,205 cases.
+Recover how a brick's position sets where you hear the hit, and check the rebuilt C against the original in 3,205 cases.
 [Read the case study](https://rea.tools/showcase/dx-ball/) ·
 [Reconstruction repository](https://github.com/N0zoM1z0/dx-ball)
 
@@ -109,8 +106,7 @@ rebuilt C against the original in 3,205 cases.
 
 <a href="https://rea.tools/showcase/ctf/"><img src="docs/assets/readme/ctf.jpg" alt="One of the flag checker's masks selecting a single position, next to the agent's answer: 26 masks give 26 equations, and solving them gives the flag." width="800" /></a>
 
-Find the checks in DownUnderCTF's masked squares challenge, turn them into
-equations, and confirm the flag with the original program.
+Find the checks in DownUnderCTF's masked squares challenge, turn them into equations, and confirm the flag with the original program.
 [Read the case study](https://rea.tools/showcase/ctf/)
 
 ### TH04: recover a DOS game's bullet rings
@@ -121,12 +117,20 @@ Find how the PC-98 game spaces a ring of bullets and aims it at the player.
 [Read the case study](https://rea.tools/showcase/th04/) ·
 [Reconstruction repository](https://github.com/N0zoM1z0/th04)
 
+### ReaCut: inspect CapCut Desktop project drafts
+
+Trace how CapCut Desktop 9.8.0 structures `draft_info.json` and `draft_content.json` to build an open-source video editor with editable English subtitles and SRT export on Apple Silicon.
+[Discord showcase](https://discord.com/channels/1556595354999332884/1577243312958472212) ·
+[Mac demo and practice project](https://reacut.app/#agent) ·
+[ReaCut repo](https://github.com/Xiangyu-CAS/ReaCut)
+
 [See all case studies](https://rea.tools/showcase/)
 
 Used REA on something interesting? Share it in an
 [issue](https://github.com/morluto/rea/issues) or a
 [pull request](https://github.com/morluto/rea/pulls) with the target, your
 question, and what you found.
+
 
 ## How REA works
 
