@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { INFERIOR_DISPOSITIONS } from "../domain/debuggerSessionErrors.js";
+import {
+  debuggerSessionStatusFields,
+  INFERIOR_DISPOSITIONS,
+} from "../domain/debuggerSessionErrors.js";
 
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
-import { debuggerSessionStatusFields } from "./debuggerSessionStatusFields.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
