@@ -650,6 +650,7 @@
 * **artifacts:** reuse canonical clustering limitation order ([#18662](https://github.com/morluto/rea/issues/18662)) ([a9289b8](https://github.com/morluto/rea/commit/a9289b852f3232f3aae4f8caeb6791cd9ce7f12e))
 * **artifacts:** reuse canonical comparison path order ([#18869](https://github.com/morluto/rea/issues/18869)) ([8ea8976](https://github.com/morluto/rea/commit/8ea89761d442762f893d45f2bf3731bf0dcbdde7))
 * **artifacts:** reuse canonical occurrence type ([#16644](https://github.com/morluto/rea/issues/16644)) ([2ac3716](https://github.com/morluto/rea/commit/2ac3716899c5fbab0856ca1864eeda5137206585))
+* **artifacts:** reuse exact carrier read bindings ([#19199](https://github.com/morluto/rea/issues/19199)) ([3ac78ad](https://github.com/morluto/rea/commit/3ac78ad1a9a75cca4e2968403b2e2c7c7e821671))
 * **artifacts:** reuse family scope counts ([#18698](https://github.com/morluto/rea/issues/18698)) ([5b3f708](https://github.com/morluto/rea/commit/5b3f7088c46286661c80843df58acc925eb25398))
 * **artifacts:** reuse inventory completeness in comparisons ([#18711](https://github.com/morluto/rea/issues/18711)) ([06c7847](https://github.com/morluto/rea/commit/06c7847d2229dd0e94072431843b823c715a6da9))
 * **artifacts:** reuse occurrence differences in comparisons ([#16302](https://github.com/morluto/rea/issues/16302)) ([9a4c7b6](https://github.com/morluto/rea/commit/9a4c7b6ddff29b6c58e5b84267961f8f0f2513dc))
