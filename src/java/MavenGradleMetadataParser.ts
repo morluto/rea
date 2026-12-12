@@ -430,6 +430,31 @@ const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
   };
 };
 
+/**
+ * The artifact a Gradle dependency selects from a module that has no Gradle
+ * metadata of its own. `thirdPartyCompatibility.artifactSelector` carries the
+ * same choice Gradle writes to a POM as `<type>` and `<classifier>`.
+ */
+const gradleArtifactSelector = (
+  value: unknown,
+): { readonly type: string | null; readonly classifier: string | null } => {
+  const compatibility = gradleObject(value, "thirdPartyCompatibility");
+  const selector = gradleObject(
+    compatibility?.artifactSelector,
+    "thirdPartyCompatibility.artifactSelector",
+  );
+  if (selector === null) return { type: null, classifier: null };
+  const field = (name: "type" | "classifier"): string | null => {
+    const entry = selector[name];
+    if (entry === undefined || typeof entry === "string")
+      return gradleText(entry);
+    throw malformedMetadata(
+      `Gradle module metadata thirdPartyCompatibility.artifactSelector.${name} is present but is not a string.`,
+    );
+  };
+  return { type: field("type"), classifier: field("classifier") };
+};
+
 const parseGradleDependency = <
   Origin extends "variant-dependencies" | "variant-constraints",
 >(
@@ -455,15 +480,16 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  const selector = gradleArtifactSelector(value.thirdPartyCompatibility);
   return {
     ...coordinates,
     version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
     gradle_version,
     scope: null,
-    type: null,
+    type: selector.type,
     optional: null,
     optional_spelling: null,
-    classifier: null,
+    classifier: selector.classifier,
     exclusions: excludes.map(gradleModule),
     origin,
     variant,
