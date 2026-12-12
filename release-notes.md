@@ -1378,6 +1378,7 @@
 * **libraries:** reuse closure report and path types ([#17012](https://github.com/morluto/rea/issues/17012)) ([aeb4ba4](https://github.com/morluto/rea/commit/aeb4ba4f55eb18197e381719cc3867f3910358a0))
 * **licenses:** split runtime notice headings once ([#16435](https://github.com/morluto/rea/issues/16435)) ([0f3ef08](https://github.com/morluto/rea/commit/0f3ef088a977a2897b320fac5052a95935d74721))
 * **lifecycle:** share retryable close attempts ([#19195](https://github.com/morluto/rea/issues/19195)) ([54ff4f8](https://github.com/morluto/rea/commit/54ff4f896fb33def8f883e18aa231b3b9c5445d6))
+* **lifecycle:** share serialized operation queues ([#19196](https://github.com/morluto/rea/issues/19196)) ([1672d80](https://github.com/morluto/rea/commit/1672d80e48da7dca3c3fa3a0b91fa1d0622a64a8))
 * **lint:** reuse member property parsing in local rules ([#16089](https://github.com/morluto/rea/issues/16089)) ([dfec4a8](https://github.com/morluto/rea/commit/dfec4a83704e073f923eec9a5748dc03841252a3))
 * **lint:** share keyed first-match predicate patterns ([#16163](https://github.com/morluto/rea/issues/16163)) ([dcc17fd](https://github.com/morluto/rea/commit/dcc17fd75a627c29b96ea99e5df0ff73394fdb72))
 * **lint:** share positional contract import resolution ([#16153](https://github.com/morluto/rea/issues/16153)) ([8cacd27](https://github.com/morluto/rea/commit/8cacd2757dfe6da3f92055783b1bbe2024f4ab3a))
