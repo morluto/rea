@@ -97,6 +97,7 @@ it("reads identity, license, repository, dependency groups and folder roles", as
     version: "1.2.3",
     authors: "Alice, Bob",
     description: "A tiny fixture package.",
+    development_dependency: null,
   });
   expect(report.license).toEqual({ type: "expression", value: "MIT" });
   expect(report.repository).toEqual({
@@ -119,7 +120,6 @@ it("reads identity, license, repository, dependency groups and folder roles", as
           version: "13.0.1",
           include: null,
           exclude: null,
-          development_dependency: null,
         },
       ],
     },
@@ -131,7 +131,6 @@ it("reads identity, license, repository, dependency groups and folder roles", as
           version: "[12.0.3,13.0.0)",
           include: null,
           exclude: "Build,Analyzers",
-          development_dependency: null,
         },
       ],
     },
@@ -201,7 +200,6 @@ it("records ungrouped dependencies as a group with a null target framework", asy
           version: "1.0.0",
           include: "Compile",
           exclude: null,
-          development_dependency: true,
         },
       ],
     },
@@ -209,6 +207,41 @@ it("records ungrouped dependencies as a group with a null target framework", asy
   expect(report.limitations).not.toContain(
     NUPKG_LIMITATIONS.ungroupedBesideGroups(1),
   );
+});
+
+it("reads developmentDependency from package metadata, where NuGet reads it", async () => {
+  // NuspecCoreReaderBase.GetDevelopmentDependency reads <metadata><developmentDependency>;
+  // NuspecReader builds each PackageDependency from id, version, include and
+  // exclude only, so an attribute on <dependency> never reaches restore.
+  const bytes = await nugetNupkgFixture({
+    nuspec: ungroupedNuspec
+      .replace(
+        "<dependencies>",
+        "<developmentDependency>true</developmentDependency>\n    <dependencies>",
+      )
+      .replace(
+        'include="Compile" />',
+        'include="Compile" developmentDependency="false" />',
+      ),
+    includeRels: false,
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.identity?.development_dependency).toBe(true);
+  expect(report.dependency_groups[0]?.dependencies[0]).toEqual({
+    id: "Foo",
+    version: "1.0.0",
+    include: "Compile",
+    exclude: null,
+  });
+});
+
+it("leaves developmentDependency unknown when the metadata does not declare it", async () => {
+  const bytes = await nugetNupkgFixture({
+    nuspec: ungroupedNuspec,
+    includeRels: false,
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.identity?.development_dependency).toBeNull();
 });
 
 const NET8_GROUP =
@@ -237,7 +270,6 @@ it.for([
             version: "2.0.0",
             include: null,
             exclude: null,
-            development_dependency: null,
           },
         ],
       },
