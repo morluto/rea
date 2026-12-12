@@ -71,7 +71,9 @@ an `encrypted` flag, and a `path`-derived `role` (`lib`, `ref`, `runtimes`,
 `content`, `contentFiles`, `tools`, `nuspec`, `opc`, or `unknown`). `opc` marks
 OPC packaging parts: `[Content_Types].xml`, `.rels` relationship parts, and
 members under `_rels/` or `package/`, where `nuget pack` writes the core
-properties `.psmdcp`. Directory markers are omitted. Encrypted members are
+properties `.psmdcp`. `nuspec` marks a `.nuspec` at the package root; NuGet
+reads only a root `.nuspec` as the manifest, so one below a folder keeps that
+folder's role. Directory markers are omitted. Encrypted members are
 listed and not extracted.
 Unflagged non-ASCII names use the ZIP CP437 fallback unless a valid Unicode Path
 extra field supplies the name. For fallback names, limitations identify the
