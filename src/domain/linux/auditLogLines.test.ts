@@ -19,6 +19,14 @@ it.each([
       event_count: 2,
       oversized_line_count: 1,
       malformed_line_count: 0,
+      events: [
+        {
+          stages: [
+            { source_range: { offset: 1, length: limit } },
+            { source_range: { offset: 2 * limit + 4 } },
+          ],
+        },
+      ],
     },
   },
 ])(
