@@ -1,3 +1,4 @@
+import { recreateArtifactSummary } from "../../../tests/fixtures/artifactEvidence.js";
 import {
   fileSubjectTarget,
   displayedEvidenceSubject,
@@ -55,27 +56,13 @@ const recreateSummary = (
   summary: Evidence,
   normalizedResult: Evidence["normalized_result"],
   parameters: Evidence["parameters"] = summary.parameters,
-): Evidence => {
-  return createEvidence(fileSubjectTarget(summary.subject), summary.provider, {
-    predicateType: summary.predicate_type,
-    operation: summary.operation,
+): Evidence =>
+  recreateArtifactSummary(
+    fileSubjectTarget(summary.subject),
+    summary,
+    normalizedResult,
     parameters,
-    result: normalizedResult,
-    ...(summary.analysis_profile === null
-      ? {}
-      : { analysisProfile: summary.analysis_profile }),
-    rawResult: summary.raw_result,
-    confidence: summary.confidence,
-    authority: summary.authority,
-    environment: summary.environment,
-    limitations: summary.limitations,
-    ...(summary.relationship_coverage === null
-      ? {}
-      : { relationshipCoverage: summary.relationship_coverage }),
-    locations: summary.locations,
-    evidenceLinks: summary.evidence_links,
-  });
-};
+  );
 
 it("reports a missing retained parent instead of treating summary facts as inventory", async () => {
   const { summary } = await artifactSummary();
