@@ -25,6 +25,7 @@ import {
   electronFindingEvidence,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
 } from "./ElectronBoundaryGraphContext.js";
 
 interface IpcGraphState {
@@ -274,6 +275,9 @@ const addHandlerNode = (input: IpcHandlerInput): ApplicationNode => {
           channel_expression: finding.channel_expression,
           handler_kind: finding.handler_kind,
           handler_location: finding.handler_location,
+          ...(finding.handler_source_sha256 === undefined
+            ? {}
+            : { handler_source_sha256: finding.handler_source_sha256 }),
           ...(finding.loader_authority === "candidate"
             ? { loader_authority: "candidate" }
             : {}),
@@ -371,10 +375,7 @@ const addValidationObservations = (state: IpcGraphState): void => {
     if (record.finding.handler_location === null) continue;
     appendToMapList(handlersByPath, record.file.path, record);
   }
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     const fileHandlers = handlersByPath.get(file.path);
     for (const validation of javascript.electron.sender_validations) {
       const handlerRecord =

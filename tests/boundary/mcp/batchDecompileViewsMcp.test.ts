@@ -842,19 +842,19 @@ it("binds views to their parent and each page to its own collection", async () =
   const summary = viewOf(
     (
       await harness.call("batch_decompile", {
-        addresses: [],
+        addresses: ["main"],
         detail: "summary",
       })
     ).evidence,
   );
   expect(summary.summary).toMatchObject({
-    batch: { total: 0, succeeded: 0, failed: 0 },
-    procedures: { distinct_resolved: 0, unknown_identity: 0 },
-    pseudocode: { code_units: 0, largest: null },
+    batch: { total: 1, succeeded: 1, failed: 0 },
+    procedures: { distinct_resolved: 1, unknown_identity: 0 },
   });
   expect(
     await view(harness, z.string().parse(summary.parent_evidence_id), {
       collection: "items",
+      where: { statuses: ["error"] },
     }),
   ).toMatchObject({
     items: [],
@@ -939,6 +939,39 @@ it("binds views to their parent and each page to its own collection", async () =
     artifact: null,
     decompiling_provider: null,
     source_analysis_profile_digest: null,
+  });
+  const historicalEmpty = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "batch_decompile",
+      parameters: {},
+      result: { items: [], total: 0, succeeded: 0, failed: 0 },
+      predicateType: "rea.analysis",
+      confidence: "derived",
+      authority: "shipped-artifact",
+    },
+  );
+  const emptySummary = await inspect(
+    { kind: "inline", evidence: historicalEmpty },
+    { kind: "summary" },
+  );
+  expect(viewOf(parseEvidence(emptySummary.structuredContent))).toMatchObject({
+    summary: {
+      batch: { total: 0, succeeded: 0, failed: 0 },
+      procedures: { distinct_resolved: 0, unknown_identity: 0 },
+      pseudocode: { code_units: 0, largest: null },
+    },
+  });
+  const emptyItems = await inline("rea.analysis", {
+    items: [],
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+  });
+  expect(viewOf(parseEvidence(emptyItems.structuredContent))).toMatchObject({
+    items: [],
+    coverage: { status: "empty", exhausted: true },
   });
   for (const rejected of [
     await inline("rea.other", valid),

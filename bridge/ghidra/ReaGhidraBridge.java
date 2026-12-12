@@ -4528,14 +4528,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     }
                     found.add(new NameEntry(symbolAddress, symbol.getName(true), symbolFacts(symbol)));
                 }
-                found.sort(NAME_ORDER);
+                found.sort(ReaGhidraBridge::compareInventory);
                 entries = found;
             }
         } else {
             entries = names();
         }
         monitor.checkCancelled();
-        return out -> writeNameEntries(out, entries);
+        return out -> writeInventoryEntries(out, entries, "symbol");
     }
 
     private StreamingResult listProcedures(JsonObject params) throws Exception {
@@ -4656,7 +4656,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             entries = strings();
         }
         monitor.checkCancelled();
-        return out -> writeStringEntries(out, entries);
+        return out -> writeInventoryEntries(out, entries, "string");
     }
 
     private JsonElement procedureAddress(JsonObject params) throws Exception {
@@ -4748,9 +4748,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     matches.add(entry);
                 }
             }
-            matches.sort(STRING_ORDER);
+            matches.sort(ReaGhidraBridge::compareInventory);
         }
-        return out -> writeStringEntries(out, matches);
+        return out -> writeInventoryEntries(out, matches, "string");
     }
 
     /**
@@ -4810,7 +4810,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
             result.add(new NameEntry(address, symbol.getName(true), symbolFacts(symbol)));
         }
-        result.sort(NAME_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         nameInventory = List.copyOf(result);
         return nameInventory;
     }
@@ -4828,7 +4828,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Set<Address> seen = new HashSet<>();
         appendFunctions(result, seen, currentProgram.getFunctionManager().getFunctions(true));
         appendFunctions(result, seen, currentProgram.getFunctionManager().getExternalFunctions());
-        result.sort(PROCEDURE_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         return result;
     }
 
@@ -4900,7 +4900,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 result.add(entry);
             }
         }
-        result.sort(STRING_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         stringInventory = List.copyOf(result);
         return stringInventory;
     }
@@ -8157,10 +8157,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return value.replaceAll("[\\r\\n]+", " ");
     }
 
-    private static void writeNameEntries(JsonWriter out, List<NameEntry> entries) throws IOException {
+    private static void writeInventoryEntries(
+            JsonWriter out, List<? extends InventoryEntry> entries, String factsName) throws IOException {
         out.beginArray();
-        for (NameEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "symbol", entry.facts(), null, List.of());
+        for (InventoryEntry entry : entries) {
+            writeResultItem(out, entry.address(), entry.value(), factsName, entry.facts(), null, List.of());
         }
         out.endArray();
     }
@@ -8192,14 +8193,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 entry.symbol(),
                 match.matchedAliases()
             );
-        }
-        out.endArray();
-    }
-
-    private static void writeStringEntries(JsonWriter out, List<StringEntry> entries) throws IOException {
-        out.beginArray();
-        for (StringEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "string", entry.facts(), null, List.of());
         }
         out.endArray();
     }
@@ -9106,33 +9099,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
         void write(JsonWriter out) throws IOException;
     }
 
+    private interface InventoryEntry {
+        Address address();
+        String value();
+        InventoryFacts facts();
+    }
+
     private interface InventoryFacts {
         JsonObject toJson();
         void writeJson(JsonWriter out) throws IOException;
     }
 
-    private static int compareInventory(
-        Address leftAddress,
-        String leftValue,
-        InventoryFacts leftFacts,
-        Address rightAddress,
-        String rightValue,
-        InventoryFacts rightFacts
-    ) {
-        int cmp = leftAddress.compareTo(rightAddress);
+    private static int compareInventory(InventoryEntry left, InventoryEntry right) {
+        int cmp = left.address().compareTo(right.address());
         if (cmp != 0) return cmp;
-        cmp = leftValue.compareTo(rightValue);
+        cmp = left.value().compareTo(right.value());
         if (cmp != 0) return cmp;
-        if (leftFacts.equals(rightFacts)) return 0;
-        return GSON.toJson(leftFacts.toJson()).compareTo(GSON.toJson(rightFacts.toJson()));
+        if (left.facts().equals(right.facts())) return 0;
+        return GSON.toJson(left.facts().toJson()).compareTo(GSON.toJson(right.facts().toJson()));
     }
 
-    private static final Comparator<NameEntry> NAME_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
-    private static final Comparator<ProcedureEntry> PROCEDURE_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
-    private static final Comparator<StringEntry> STRING_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
     private static final Comparator<Reference> REFERENCE_ORDER =
         Comparator.comparing(Reference::getFromAddress)
             .thenComparing(Reference::getToAddress)
@@ -9233,7 +9219,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private record MatchedProcedure(ProcedureEntry entry, List<String> matchedAliases) {}
-    private record NameEntry(Address address, String value, SymbolFacts facts) {}
+    private record NameEntry(Address address, String value, SymbolFacts facts) implements InventoryEntry {}
     private record ProcedureAlias(String leaf, String qualified, boolean leafIsSuffix) {
         ProcedureAlias(String leaf, String qualified) {
             this(leaf, qualified, qualified.endsWith(leaf));
@@ -9248,7 +9234,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         List<ProcedureAlias> aliases,
         ProcedureFacts facts,
         SymbolFacts symbol
-    ) {
+    ) implements InventoryEntry {
         ProcedureEntry(
             Function function,
             Address address,
@@ -9261,7 +9247,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             this(function, address, value, leafName, value.endsWith(leafName), aliases, facts, symbol);
         }
     }
-    private record StringEntry(Address address, String value, StringFacts facts) {}
+    private record StringEntry(Address address, String value, StringFacts facts) implements InventoryEntry {}
     private record AddressNameRequest(String inputAddress, Address address, String name) {}
     private record AddressNameDestination(long namespace, String leaf) {}
     private record AddressNameTarget(Address address, Namespace namespace, String leaf) {

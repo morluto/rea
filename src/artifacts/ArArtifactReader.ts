@@ -86,6 +86,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let offset = AR_MAGIC.length;
     let headers = 0;
     let symbolTables = 0;
+    let leadingCoffLinkerMembers = 0;
     const retainedNames = new Budget(this.limits.retained_name_bytes);
     let terminalFailure: ArtifactReaderFailure | undefined;
     const limit = (field: keyof ArReaderLimits, required: number) => {
@@ -112,7 +113,14 @@ export class ArArtifactReader extends PositionalArtifactReader<
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      const parsed = readArHeader(bytes, archiveKind);
+      // As in LLVM's Archive.cpp, the optional EC index follows a leading
+      // "/" or "/SYM64/" table, a second "/" linker member and, when
+      // present, the long-name table.
+      const allowCoffEcIndex =
+        archiveKind === "regular" &&
+        leadingCoffLinkerMembers === 2 &&
+        (headers === 2 || (headers === 3 && nameTable !== undefined));
+      const parsed = readArHeader(bytes, archiveKind, allowCoffEcIndex);
       if (!parsed.ok) {
         limitations.push(
           `Invalid or truncated ar header at byte ${String(offset)}.`,
@@ -190,6 +198,12 @@ export class ArArtifactReader extends PositionalArtifactReader<
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
+        if (
+          headers <= 2 &&
+          name.kind === "symbol-table" &&
+          (name.value === "/" || (headers === 1 && name.value === "/SYM64/"))
+        )
+          leadingCoffLinkerMembers += 1;
       } else {
         const path =
           sourcePath === null

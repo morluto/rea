@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import {
   machoSelectionAnswersArchitecture,
   metadataReportSubjectFacts,
@@ -21,13 +22,7 @@ import { artifactRangeLocation } from "./artifactRange.js";
 const OPERATION = "inspect_dwarf_units";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class DwarfUnitsService {
-  constructor(readonly provider: DwarfUnitsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class DwarfUnitsService extends BinaryDiagnosticService<DwarfUnitsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

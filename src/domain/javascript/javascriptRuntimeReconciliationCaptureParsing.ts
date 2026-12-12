@@ -420,41 +420,20 @@ const assertRuntimeParameters = (
       },
   path: readonly (string | number)[],
 ): void => {
-  const common = {
-    target_id: z.string().min(1),
-    include_script_sources: z.boolean(),
-  };
-  if (expected.kind === "browser") {
-    const parameters = parseInputAtPath(
-      z
-        .object({
-          ...common,
-          cdp_endpoint: recordedBrowserObservationEndpointSchema,
-          allowed_origins: browserAllowedOriginsSchema,
-        })
-        .passthrough(),
-      evidence.parameters,
-      [...path, "parameters"],
-    );
-    if (parameters.target_id !== expected.targetId)
-      throw invalidInput(
-        [...path, "parameters", "target_id"],
-        "Runtime Evidence target disagrees with its captured result",
-      );
-    if (!parameters.allowed_origins.includes(expected.targetOrigin))
-      throw invalidInput(
-        [...path, "parameters", "allowed_origins"],
-        "Browser Evidence target is outside its recorded origin scope",
-      );
-    if (expected.sourceIncluded && !parameters.include_script_sources)
-      throw invalidInput(
-        [...path, "parameters", "include_script_sources"],
-        "Runtime Evidence contains source without source-capture selection",
-      );
-    return;
-  }
   const parameters = parseInputAtPath(
-    z.object({ ...common, cdp_endpoint: browserEndpointSchema }).passthrough(),
+    z
+      .object({
+        target_id: z.string().min(1),
+        include_script_sources: z.boolean(),
+        cdp_endpoint:
+          expected.kind === "browser"
+            ? recordedBrowserObservationEndpointSchema
+            : browserEndpointSchema,
+        ...(expected.kind === "browser"
+          ? { allowed_origins: browserAllowedOriginsSchema }
+          : {}),
+      })
+      .passthrough(),
     evidence.parameters,
     [...path, "parameters"],
   );
@@ -462,6 +441,15 @@ const assertRuntimeParameters = (
     throw invalidInput(
       [...path, "parameters", "target_id"],
       "Runtime Evidence target disagrees with its captured result",
+    );
+  if (
+    expected.kind === "browser" &&
+    (!Array.isArray(parameters.allowed_origins) ||
+      !parameters.allowed_origins.includes(expected.targetOrigin))
+  )
+    throw invalidInput(
+      [...path, "parameters", "allowed_origins"],
+      "Browser Evidence target is outside its recorded origin scope",
     );
   if (expected.sourceIncluded && !parameters.include_script_sources)
     throw invalidInput(

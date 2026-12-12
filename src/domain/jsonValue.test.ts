@@ -12,6 +12,7 @@ import {
   jsonValueValidationIssue,
   jsonValueValidationSteps,
   MAX_JSON_DEPTH,
+  serializedJsonValueSchema,
 } from "./jsonValue.js";
 
 const values = [
@@ -211,13 +212,17 @@ describe("jsonValueSchema width", () => {
     const values = Array.from({ length: 5000 }, () => true);
     const items = [values];
     const shared = new WeakSet<object>([items]);
-    const steps = jsonValueValidationSteps([items, items, items], shared);
+    const steps = jsonValueValidationSteps([items, items, items], {
+      sharedContainers: shared,
+    });
     expect(steps.next().done).toBe(false);
     expect(steps.next()).toEqual({ done: true, value: undefined });
 
     let nested: unknown = items;
     for (let level = 0; level < MAX_JSON_DEPTH - 1; level++) nested = [nested];
-    const depthSteps = jsonValueValidationSteps([items, nested], shared);
+    const depthSteps = jsonValueValidationSteps([items, nested], {
+      sharedContainers: shared,
+    });
     let result = depthSteps.next();
     while (!result.done) result = depthSteps.next();
     expect(result.value).toContain("maximum nesting depth");
@@ -335,5 +340,64 @@ describe("countJsonValues", () => {
 
   it("stops one value past the limit", () => {
     expect(countJsonValues(`[${"0,".repeat(10)}0]`, 4)).toBe(5);
+  });
+});
+
+describe("serialized JSON values", () => {
+  it("omits undefined object members as JSON.stringify does", () => {
+    const shared = { unchanged: [1, { kept: true }] };
+    const value = {
+      kept: "a",
+      absent: undefined,
+      nested: { absent: undefined, value: 2 },
+      list: [{ absent: undefined }, shared],
+    };
+    const parsed = serializedJsonValueSchema.parse(value);
+    expect(parsed).toEqual(JSON.parse(JSON.stringify(value)));
+    expect(Object.keys(parsed as object)).toEqual(["kept", "nested", "list"]);
+    expect(value.nested).toHaveProperty("absent");
+  });
+
+  it("judges every other member without running caller code", () => {
+    let calls = 0;
+    const array: unknown[] = [{ absent: undefined }];
+    Object.defineProperty(array, 1, {
+      enumerable: true,
+      get: () => {
+        calls += 1;
+        return 1;
+      },
+    });
+    Object.defineProperty(array, Symbol.iterator, {
+      value: () => {
+        throw new Error("iterated");
+      },
+    });
+    expect(serializedJsonValueSchema.safeParse(array).success).toBe(false);
+    expect(calls).toBe(0);
+    expect(
+      serializedJsonValueSchema.safeParse({
+        absent: undefined,
+        [Symbol("fact")]: 1,
+      }).success,
+    ).toBe(false);
+    const cyclic: Record<string, unknown> = { absent: undefined };
+    cyclic.left = cyclic;
+    cyclic.right = cyclic;
+    expect(serializedJsonValueSchema.safeParse(cyclic).success).toBe(false);
+  });
+
+  it("still rejects values JSON cannot carry", () => {
+    for (const rejected of [
+      [undefined],
+      { count: Number.NaN },
+      { at: new Date(0) },
+      {
+        get computed() {
+          return 1;
+        },
+      },
+    ])
+      expect(serializedJsonValueSchema.safeParse(rejected).success).toBe(false);
   });
 });

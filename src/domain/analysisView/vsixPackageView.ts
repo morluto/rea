@@ -40,6 +40,7 @@ export const projectVsixPackageView = createSummaryReportProjector(
   "VS Code extension package Evidence supports the summary view.",
   (parent, view, report) => {
     const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
+    const { vsix_identity, package_identity } = report;
     const boundEntryPoint = (entry: typeof report.entry_points.main) =>
       entry === null
         ? null
@@ -50,28 +51,22 @@ export const projectVsixPackageView = createSummaryReportProjector(
     }
     const summary = {
       artifact: report.artifact,
-      vsix_identity:
-        report.vsix_identity === null
-          ? null
-          : {
-              id: text.clip(report.vsix_identity.id),
-              version: text.clip(report.vsix_identity.version),
-              publisher: text.clip(report.vsix_identity.publisher),
-              target_platform: text.clip(report.vsix_identity.target_platform),
-              display_name: text.clip(report.vsix_identity.display_name),
-              description: text.clip(
-                report.vsix_identity.description,
-                SUMMARY_DESCRIPTION_UNITS,
-              ),
-            },
-      package_identity:
-        report.package_identity === null
-          ? null
-          : {
-              name: text.clip(report.package_identity.name),
-              publisher: text.clip(report.package_identity.publisher),
-              version: text.clip(report.package_identity.version),
-            },
+      vsix_identity: vsix_identity && {
+        id: text.clip(vsix_identity.id),
+        version: text.clip(vsix_identity.version),
+        publisher: text.clip(vsix_identity.publisher),
+        target_platform: text.clip(vsix_identity.target_platform),
+        display_name: text.clip(vsix_identity.display_name),
+        description: text.clip(
+          vsix_identity.description,
+          SUMMARY_DESCRIPTION_UNITS,
+        ),
+      },
+      package_identity: package_identity && {
+        name: text.clip(package_identity.name),
+        publisher: text.clip(package_identity.publisher),
+        version: text.clip(package_identity.version),
+      },
       identity_disagreements: report.identity_disagreements.map((entry) => ({
         field: text.clip(entry.field),
         vsixmanifest: text.clip(entry.vsixmanifest),

@@ -651,14 +651,11 @@ const readTypeSignature = (
     onElement?.(kind);
     if (kind === 0x41) {
       const signature = stack.at(-1);
-      if (signature?.kind !== "list" || !signature.signatureItems)
-        throw managedFailure(
-          "unsupported-signature",
-          "signature",
-          "unsupported element type 0x41",
-          cursor,
-        );
-      if (!signature.vararg)
+      if (
+        signature?.kind !== "list" ||
+        !signature.signatureItems ||
+        !signature.vararg
+      )
         throw managedFailure(
           "unsupported-signature",
           "signature",

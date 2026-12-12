@@ -1,4 +1,5 @@
 import type { PeImage } from "../../domain/native/peImage.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 /**
  * Prove that a successful native read sees the same bytes as pefile 2024.8.26.
@@ -61,14 +62,10 @@ export const createPefileReadCompatibility = (
   }
   return (rva, size, offset) => {
     if (!layoutAgrees) return false;
-    let low = 0;
-    let high = sections.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if ((sections[middle]?.virtual_address ?? Infinity) <= rva)
-        low = middle + 1;
-      else high = middle;
-    }
+    const low = partitionPoint(
+      sections.length,
+      (middle) => (sections[middle]?.virtual_address ?? Infinity) <= rva,
+    );
     const section = sections[low - 1];
     if (
       section === undefined ||

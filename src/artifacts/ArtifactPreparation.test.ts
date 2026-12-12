@@ -5,7 +5,6 @@ import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 it.each(["physical", "cleanup", "waiter-cancelled"] as const)(
   "does not retry another caller's %s failure",
   async (kind) => {
-    const owner = new ArtifactPreparation();
     const first = new AbortController();
     const waiter = new AbortController();
     const reason = new Error("first caller cancelled");
@@ -13,10 +12,14 @@ it.each(["physical", "cleanup", "waiter-cancelled"] as const)(
     const pending = new Promise<void>((_resolve, rejectPromise) => {
       reject = rejectPromise;
     });
-    const prepare = vi.fn(() => pending);
+    const prepare = vi
+      .fn<(signal: AbortSignal | undefined) => Promise<void>>()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue(undefined);
     const assertOpen = vi.fn();
-    const initial = owner.run(first.signal, prepare, assertOpen);
-    const peer = owner.run(waiter.signal, prepare, assertOpen);
+    const owner = new ArtifactPreparation(prepare, assertOpen);
+    const initial = owner.run(first.signal);
+    const peer = owner.run(waiter.signal);
     first.abort(reason);
     if (kind === "waiter-cancelled") waiter.abort("waiter stopped");
     const failure =
@@ -31,22 +34,16 @@ it.each(["physical", "cleanup", "waiter-cancelled"] as const)(
     reject(failure);
     await expect(initial).rejects.toBe(failure);
     await expect(peer).rejects.toBe(failure);
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls).toEqual([[first.signal]]);
     expect(assertOpen).not.toHaveBeenCalled();
 
     // A later call can try again after the failed shared preparation settles.
-    await expect(
-      owner.run(
-        undefined,
-        async () => {},
-        () => {},
-      ),
-    ).resolves.toBeUndefined();
+    await expect(owner.run(undefined)).resolves.toBeUndefined();
+    expect(prepare.mock.calls).toEqual([[first.signal], [undefined]]);
   },
 );
 
 it("shares one replacement when multiple callers survive a peer cancellation", async () => {
-  const owner = new ArtifactPreparation();
   const first = new AbortController();
   const reason = new Error("first caller cancelled");
   let reject!: (cause: unknown) => void;
@@ -57,25 +54,32 @@ it("shares one replacement when multiple callers survive a peer cancellation", a
   const replacement = new Promise<void>((resolve) => {
     complete = resolve;
   });
-  const retry = vi.fn(() => replacement);
-  const initial = owner.run(
-    first.signal,
-    () => initialWork,
-    () => {},
-  );
-  const left = owner.run(undefined, retry, () => {});
-  const right = owner.run(undefined, retry, () => {});
+  const prepare = vi
+    .fn<(signal: AbortSignal | undefined) => Promise<void>>()
+    .mockReturnValueOnce(initialWork)
+    .mockReturnValue(replacement);
+  const assertOpen = vi.fn();
+  const owner = new ArtifactPreparation(prepare, assertOpen);
+  const leftCaller = new AbortController();
+  const rightCaller = new AbortController();
+  const initial = owner.run(first.signal);
+  const left = owner.run(leftCaller.signal);
+  const right = owner.run(rightCaller.signal);
   first.abort(reason);
   const failure = new ArtifactReaderFailure("cancelled", "cancelled", {
     cause: reason,
   });
   reject(failure);
   await expect(initial).rejects.toBe(failure);
-  expect(retry).toHaveBeenCalledTimes(1);
+  expect(prepare.mock.calls).toEqual([[first.signal], [leftCaller.signal]]);
   complete();
   await expect(Promise.all([left, right])).resolves.toEqual([
     undefined,
     undefined,
   ]);
-  expect(retry).toHaveBeenCalledTimes(1);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(assertOpen.mock.calls).toEqual([
+    [leftCaller.signal],
+    [rightCaller.signal],
+  ]);
 });

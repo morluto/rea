@@ -43,6 +43,7 @@ import {
   type FileRange,
   type ManagedImageLocationResult,
 } from "./dotnet/ManagedImageLocation.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 /** ManifestResource is metadata table 0x28. */
 const MANIFEST_RESOURCE_TABLE = 40;
@@ -124,13 +125,10 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     admitted?: StableRegularFileDescriptor | DotnetAssemblyAdmission,
     private readonly limits: DotnetAssemblyReaderLimits = DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
   ) {
-    super(
-      path,
-      ".NET assembly",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    if (admitted !== undefined && "kind" in admitted)
-      this.#admitted = { state: "located", location: admitted.location };
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, ".NET assembly", source);
+    if (format !== undefined)
+      this.#admitted = { state: "located", location: format.location };
   }
 
   override formatMetadata(): DotnetAssemblyMetadata | undefined {

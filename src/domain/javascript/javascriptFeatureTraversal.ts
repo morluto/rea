@@ -3,7 +3,7 @@ import type {
   ApplicationNode,
 } from "./javascriptApplicationGraphSchemas.js";
 import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import {
   buildFeatureAdjacency,
   getFeatureGraphIndex,
@@ -74,15 +74,9 @@ export const traverseApplicationFeature = (
     const node = nodeById.get(nodeId);
     if (node !== undefined) nodes.push(node);
   }
-  if (nodes.length > 1)
-    nodes.sort((left, right) =>
-      compareUnicodeCodePoints(left.node_id, right.node_id),
-    );
+  if (nodes.length > 1) sortByStringKey(nodes, "node_id");
   const edges = [...retainedEdges.values()];
-  if (edges.length > 1)
-    edges.sort((left, right) =>
-      compareUnicodeCodePoints(left.edge_id, right.edge_id),
-    );
+  if (edges.length > 1) sortByStringKey(edges, "edge_id");
   return {
     nodes,
     edges,

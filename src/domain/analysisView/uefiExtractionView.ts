@@ -12,18 +12,12 @@ import {
   uefiResultSchemas,
   type UefiExtractResult,
 } from "../uefi/uefiFirmwareAnalysis.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   parentArtifactPath,
-  type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   indexedRow,
   matchingViewFields,
@@ -129,8 +123,6 @@ type PageContext = z.output<typeof uefiExtractionPageContextSchema>;
 type Summary = z.output<typeof uefiExtractionSummarySchema>;
 type ExtractedFile = UefiExtractResult["files"][number];
 
-const readReport = createAnalysisViewResultReader(extraction);
-
 /** Counts and the size order derived once per retained report. */
 interface ExtractionIndex {
   readonly context: PageContext;
@@ -223,46 +215,36 @@ const selectedRows = (
 };
 
 /** Page a retained extraction manifest without repeating the extraction. */
-export const projectUefiExtractionView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView | UefiExtractionView>(
-    admitted,
-    "summary",
-    "uefi-extraction",
-  );
-  if (view === undefined)
-    return invalidAnalysisView(
-      "UEFI extraction Evidence supports summary and uefi-extraction views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const index = cachedExtractionIndex(r) ?? buildExtractionIndex(r);
-  const subject = evidenceSubjectTarget(parent.subject);
-  const shared = {
-    ...viewParentIdentity(parent, "extract_uefi_firmware"),
-    artifact: {
-      path: subject?.path ?? parentArtifactPath(parent),
-      sha256: subject?.sha256 ?? null,
-    },
-    limitations: boundedViewLimitations(parent),
-    unknowns: [
-      "Page exhaustion covers published files and recorded gaps only; extraction gaps and parser limits name what was not published.",
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(
+export const projectUefiExtractionView = createReportProjector(
+  extraction,
+  ["summary", "uefi-extraction"],
+  "UEFI extraction Evidence supports summary and uefi-extraction views.",
+  (parent, view: SummaryAnalysisView | UefiExtractionView, r) => {
+    const index = cachedExtractionIndex(r) ?? buildExtractionIndex(r);
+    const subject = evidenceSubjectTarget(parent.subject);
+    const shared = {
+      ...viewParentIdentity(parent, "extract_uefi_firmware"),
+      artifact: {
+        path: subject?.path ?? parentArtifactPath(parent),
+        sha256: subject?.sha256 ?? null,
+      },
+      limitations: boundedViewLimitations(parent),
+      unknowns: [
+        "Page exhaustion covers published files and recorded gaps only; extraction gaps and parser limits name what was not published.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(
+        shared,
+        view,
+        extractionSummary(r, index),
+        r.files.length,
+      );
+    return selectedReportView(
       shared,
       view,
-      extractionSummary(r, index),
-      r.files.length,
+      { uefi_extraction: index.context },
+      selectedRows(view, r, index),
     );
-  return selectedReportView(
-    shared,
-    view,
-    { uefi_extraction: index.context },
-    selectedRows(view, r, index),
-  );
-};
+  },
+);

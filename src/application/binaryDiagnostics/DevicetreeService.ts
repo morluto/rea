@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DevicetreePort } from "../../ports/binaryDiagnostics/DevicetreePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -13,13 +14,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_devicetree";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class DevicetreeService {
-  constructor(readonly provider: DevicetreePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class DevicetreeService extends BinaryDiagnosticService<DevicetreePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

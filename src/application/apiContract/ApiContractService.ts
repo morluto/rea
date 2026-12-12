@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -53,7 +54,9 @@ function* documentSteps(
   format: ApiContract["format"],
   aliasedCollections?: WeakSet<object>,
 ) {
-  const issue = yield* jsonValueValidationSteps(document, aliasedCollections);
+  const issue = yield* jsonValueValidationSteps(document, {
+    sharedContainers: aliasedCollections,
+  });
   if (issue !== undefined) return err(apiContractFormatFailure(issue));
   return yield* parseApiContractSteps(document, artifact, format);
 }
@@ -133,6 +136,6 @@ export const inspectApiContractEvidence = async (
     result.error.retainPartialObservation({
       kind: "file-snapshot-hash",
       ...source.value.artifact,
-    });
+    } satisfies FileSnapshotPartialObservation);
   return result;
 };

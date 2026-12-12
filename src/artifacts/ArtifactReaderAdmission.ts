@@ -24,3 +24,16 @@ export type ArtifactFormatAdmission =
 export type ArtifactReaderAdmission =
   | StableRegularFileDescriptor
   | ArtifactFormatAdmission;
+
+/** Separate the descriptor from optional format facts without reopening the source. */
+export const splitArtifactReaderAdmission = <
+  Format extends ArtifactFormatAdmission,
+>(
+  admitted: StableRegularFileDescriptor | Format | undefined,
+): {
+  readonly source: StableRegularFileDescriptor | undefined;
+  readonly format: Format | undefined;
+} =>
+  admitted !== undefined && "kind" in admitted
+    ? { source: admitted.source, format: admitted }
+    : { source: admitted, format: undefined };

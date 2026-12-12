@@ -90,6 +90,7 @@ import {
   readByteSourceSlice,
   type ByteSource,
 } from "../../domain/byteSource.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const ET_EXEC = 2;
 const ET_DYN = 3;
@@ -1005,13 +1006,10 @@ const changesInside = (
   offset: number,
   end: number,
 ): boolean => {
-  let low = 0;
-  let high = changes.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((changes[middle] ?? 0) <= offset) low = middle + 1;
-    else high = middle;
-  }
+  const low = partitionPoint(
+    changes.length,
+    (middle) => (changes[middle] ?? 0) <= offset,
+  );
   return (changes[low] ?? end) < end;
 };
 

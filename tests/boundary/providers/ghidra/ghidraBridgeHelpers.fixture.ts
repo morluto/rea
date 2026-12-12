@@ -1000,10 +1000,10 @@ const JAVA_PROBE_DRIVER = String.raw`
         List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
-            out -> writeNameEntries(out, names),
+            out -> writeInventoryEntries(out, names, "symbol"),
             out -> writeProcedureEntries(out, List.of(proc1, proc2), Map.of()),
             out -> writeMatchedProcedures(out, matched),
-            out -> writeStringEntries(out, strings),
+            out -> writeInventoryEntries(out, strings, "string"),
         };
         for (int i = 0; i < streams.length; i++) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -1085,7 +1085,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
   );
   const streamingInventoryWriters = extractBridgeSlice(
     bridgeSource,
-    "    private static void writeNameEntries(",
+    "    private static void writeInventoryEntries(",
     "    private static JsonObject memoryRegion(",
   );
   const valueMatcherInterface = extractBridgeSlice(

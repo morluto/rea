@@ -8,7 +8,7 @@ import type {
   ApkSignaturePort,
 } from "../ports/apkSignature/ApkSignaturePort.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   assertArtifactReadActive,
   ArtifactResourceScope,
@@ -358,8 +358,8 @@ export class ApkSignatureProvider implements ApkSignaturePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       APK_SIGNATURE_PROVIDER_IDENTITY,
       OPERATION,
     );

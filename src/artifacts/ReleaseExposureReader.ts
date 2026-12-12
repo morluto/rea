@@ -31,7 +31,7 @@ import {
   readStableArtifact,
   withStableArtifactHandle,
   type StableArtifactHandle,
-  closeArtifactResources,
+  closeArtifactScope,
   readerIntegrityFailure,
   hashStableRootArtifactHandle,
   createAsarHeaderSignatureProbe,
@@ -241,8 +241,8 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
   ) {}
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       RELEASE_EXPOSURE_PROVIDER,
       OPERATION,
     );
