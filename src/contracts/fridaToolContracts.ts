@@ -77,6 +77,17 @@ const scriptOutput = z.strictObject({
 });
 
 /** Caller-facing Frida device, process, and instrumentation-session contracts. */
+// Cross-field rules a refinement enforces. Each is both the refusal and the
+// root description the advertisement states, because no schema keyword
+// carries it.
+const FRIDA_DEVICE_RULE =
+  "Give at most one of device_id and remote; omit both to use the local device.";
+const FRIDA_MODE_RULE =
+  "mode attach requires pid and rejects program and argv; mode spawn requires program and rejects pid.";
+const FRIDA_SOURCE_RULE =
+  "source_kind inline requires source and rejects path; source_kind file requires path and rejects source.";
+const FRIDA_INSTRUMENT_RULES = `${FRIDA_DEVICE_RULE} ${FRIDA_MODE_RULE} ${FRIDA_SOURCE_RULE}`;
+
 export const FRIDA_TOOL_CONTRACTS = [
   {
     name: "list_frida_devices",
@@ -168,8 +179,9 @@ export const FRIDA_TOOL_CONTRACTS = [
               value.program !== undefined &&
               value.pid === undefined)) &&
           !(value.device_id !== undefined && value.remote !== undefined),
-        "Select one device; attach requires pid; spawn requires program and rejects pid",
-      ),
+        `${FRIDA_DEVICE_RULE} ${FRIDA_MODE_RULE}`,
+      )
+      .describe(`${FRIDA_DEVICE_RULE} ${FRIDA_MODE_RULE}`),
     outputSchema: fridaSessionObservationSchema,
     examples: [
       {
@@ -211,8 +223,9 @@ export const FRIDA_TOOL_CONTRACTS = [
           (value.source_kind === "file" &&
             value.path !== undefined &&
             value.source === undefined),
-        "Inline source requires source; file source requires path",
-      ),
+        FRIDA_SOURCE_RULE,
+      )
+      .describe(FRIDA_SOURCE_RULE),
     outputSchema: evidenceResultOf(scriptOutput),
     examples: [
       {
@@ -371,8 +384,9 @@ export const FRIDA_TOOL_CONTRACTS = [
             (value.source_kind === "file" &&
               value.path !== undefined &&
               value.source === undefined)),
-        "Select one device and provide fields matching the mode and source_kind",
-      ),
+        FRIDA_INSTRUMENT_RULES,
+      )
+      .describe(FRIDA_INSTRUMENT_RULES),
     outputSchema: evidenceResultOf(
       fridaSessionStatusSchema.extend({
         source_kind: z.enum(["inline", "file"]),

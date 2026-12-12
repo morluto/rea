@@ -2,6 +2,7 @@ import { types } from "node:util";
 import { z } from "zod";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 /** Maximum JSON nesting accepted before recursive result cloning. */
 export const MAX_JSON_DEPTH = 1000;
@@ -49,11 +50,62 @@ export const equalJsonValues = (
   return true;
 };
 
+/** Whether a UTF-16 code unit can continue a JSON number or literal token. */
+const jsonTokenUnit = (code: number): boolean =>
+  (code >= 0x30 && code <= 0x39) || // 0-9
+  (code >= 0x41 && code <= 0x5a) || // A-Z
+  (code >= 0x61 && code <= 0x7a) || // a-z
+  code === 0x2b || // +
+  code === 0x2d || // -
+  code === 0x2e; // .
+
+/**
+ * How many values `JSON.parse(source)` would allocate (objects, arrays,
+ * strings including member names, numbers, booleans and nulls), counted in
+ * one scan without building them. Counting stops at `limit + 1`, so a caller
+ * can refuse a document whose decoded tree would outgrow its text before
+ * parsing it. Ill-formed text returns an approximate count; `JSON.parse`
+ * still reports the syntax failure.
+ */
+export const countJsonValues = (source: string, limit: number): number => {
+  let values = 0;
+  let inString = false;
+  let inToken = false;
+  for (let index = 0; index < source.length; index++) {
+    const code = source.charCodeAt(index);
+    if (inString) {
+      if (code === 0x5c) index++;
+      else if (code === 0x22) inString = false;
+      continue;
+    }
+    if (jsonTokenUnit(code)) {
+      if (inToken) continue;
+      inToken = true;
+    } else {
+      inToken = false;
+      if (code === 0x22) inString = true;
+      else if (code !== 0x7b && code !== 0x5b) continue;
+    }
+    values++;
+    if (values > limit) return values;
+  }
+  return values;
+};
+
 const immutableValidation = new WeakMap<object, string | undefined>();
 
+/** How validation treats an object member whose value is `undefined`. */
+interface JsonValidationOptions {
+  /** Treat it as absent, as `JSON.stringify` does, instead of rejecting it. */
+  readonly omitUndefinedMembers?: boolean;
+}
+
 /** Validate JSON meaning and nesting without cloning a trusted immutable value. */
-export const jsonValueValidationIssue = (root: unknown): string | undefined => {
-  const steps = jsonValueValidationSteps(root);
+export const jsonValueValidationIssue = (
+  root: unknown,
+  options: JsonValidationOptions = {},
+): string | undefined => {
+  const steps = jsonValueValidationSteps(root, options);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -119,6 +171,7 @@ export const jsonValueExceedsDepth = (
 /** Validate JSON in bounded steps; cache only authenticated immutable roots. */
 export function* jsonValueValidationSteps(
   root: unknown,
+  options: JsonValidationOptions = {},
 ): Generator<void, string | undefined> {
   const immutable =
     typeof root === "object" && root !== null && isImmutableJsonSnapshot(root)
@@ -226,6 +279,8 @@ export function* jsonValueValidationSteps(
     if (descriptor?.enumerable !== true) continue;
     if (!Object.hasOwn(descriptor, "value"))
       return finish("JSON objects cannot contain accessors");
+    if (options.omitUndefinedMembers === true && descriptor.value === undefined)
+      continue;
     value = descriptor.value;
     depth = frame.depth + 1;
     inspect = true;
@@ -235,6 +290,7 @@ export function* jsonValueValidationSteps(
 const copyJsonValue = (
   value: JsonValue,
   borrowImmutable: boolean,
+  omitUndefinedMembers = false,
 ): JsonValue => {
   const immutableCandidate: unknown = value;
   if (borrowImmutable && isImmutableJsonSnapshot(immutableCandidate))
@@ -243,7 +299,11 @@ const copyJsonValue = (
     const length = value.length;
     const copy = new Array<JsonValue>(length);
     for (let index = 0; index < length; index += 1)
-      copy[index] = copyJsonValue(value[index]!, borrowImmutable);
+      copy[index] = copyJsonValue(
+        value[index]!,
+        borrowImmutable,
+        omitUndefinedMembers,
+      );
     return copy;
   }
   if (value !== null && typeof value === "object") {
@@ -251,15 +311,14 @@ const copyJsonValue = (
     const keys = Object.keys(value);
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index]!;
-      const copied = copyJsonValue(value[key]!, borrowImmutable);
-      if (key === "__proto__")
-        Object.defineProperty(copy, key, {
-          value: copied,
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        });
-      else copy[key] = copied;
+      const member: JsonValue | undefined = value[key];
+      if (member === undefined && omitUndefinedMembers) continue;
+      const copied = copyJsonValue(
+        member!,
+        borrowImmutable,
+        omitUndefinedMembers,
+      );
+      setJsonProperty(copy, key, copied);
     }
     return copy;
   }
@@ -290,6 +349,24 @@ export const jsonValueSchema = z
   .pipe(validatedJsonValue)
   .transform(preserveJsonValue);
 jsonValueSchema._zod.toJSONSchema = () => ({});
+
+/**
+ * Parse a value as `JSON.stringify` writes it: object members whose value is
+ * `undefined` are omitted, and everything else must be bounded JSON. Typed
+ * producer records may spell an absent optional member as `undefined`.
+ */
+export const serializedJsonValueSchema = z
+  .unknown()
+  .nonoptional()
+  .superRefine((value, context) => {
+    const issue = jsonValueValidationIssue(value, {
+      omitUndefinedMembers: true,
+    });
+    if (issue !== undefined)
+      context.addIssue({ code: "custom", message: issue, continue: false });
+  })
+  .transform((value) => copyJsonValue(value as JsonValue, true, true));
+serializedJsonValueSchema._zod.toJSONSchema = () => ({});
 
 /** Parse bounded JSON into detached mutable copies, cloning sealed subtrees. */
 export const detachedJsonValueSchema = z

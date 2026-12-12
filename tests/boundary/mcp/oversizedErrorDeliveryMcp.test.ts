@@ -12,6 +12,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import type { EvidenceWriter } from "../../../src/application/investigation/InvestigationRecordPort.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
@@ -23,7 +24,13 @@ import * as toolResultEncoding from "../../../src/server/toolResultEncoding.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
+// An invalid budget seed leaves delivery unbudgeted, so the response frame
+// is the only bound and the transport retains a failure that exceeds it.
+// Under a budget, the delivery summarizes such a failure first
+// (failureBudgetMcp.test.ts).
+const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE, {
+  [AGENT_RESULT_BUDGET_ENVIRONMENT]: "unbudgeted",
+});
 const UNTRUSTED_TARGET_CONTENT = {
   provenance: { untrusted_content: true, source: "analysis_target" },
 };
@@ -241,6 +248,7 @@ const exerciseDeliveryFailure = async (
       type: "text",
       text: "still connected",
     });
+    return reportedLimits;
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
@@ -261,11 +269,16 @@ it("keeps the SDK connection usable when oversized-error retention is unavailabl
 
 it("retains the complete oversized diagnostic before removing its private structured carrier", async () => {
   const retained: Evidence[] = [];
-  await exerciseDeliveryFailure((evidence) => {
+  const reportedLimits = await exerciseDeliveryFailure((evidence) => {
     retained.push(evidence);
     return ok("added");
   }, "retained");
   expect(retained).toHaveLength(1);
+  // The delivered reference names the record that was actually retained.
+  expect(reportedLimits.evidence_reference).toEqual({
+    kind: "retained-evidence",
+    evidence_id: retained[0]?.evidence_id,
+  });
   expect(retained[0]?.normalized_result).toEqual(
     oversizedFailure().structuredContent,
   );
@@ -392,7 +405,7 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
     await client.connect(clientTransport);
     const failure = await client.callTool({
       name: "procedure_pseudo_code",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(failure.isError).toBe(true);
     expect(parseMcpToolError(failure)).toMatchObject({
@@ -406,7 +419,7 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
     // transport still marks them for target-content tools only.
     const invalidTarget = await client.callTool({
       name: "list_strings",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(invalidTarget.isError).toBe(true);
     expect(invalidTarget._meta).toEqual(UNTRUSTED_TARGET_CONTENT);

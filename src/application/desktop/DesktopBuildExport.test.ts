@@ -5,7 +5,52 @@ import { expect, it } from "vitest";
 
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 import { exportBuild } from "./DesktopBuildExport.js";
+
+const runReaderDeadlineExport = async (
+  computer: ControlledComputer,
+  timeouts: readonly number[],
+) =>
+  exportBuild(
+    computer,
+    {
+      folder: ".rea-build/c",
+      attempt: 0,
+      extraPackages: [],
+      secrets: [],
+      keep: async (handle: string) => handle,
+      signIn: false,
+      consents: [],
+    },
+    {
+      directory: join(await createTestTempDirectory("build-export-"), "out"),
+      tasks: [
+        {
+          task: {
+            name: "t",
+            prompt: "Task",
+            checks: [
+              {
+                kind: "lines_present",
+                file: "f0.bin",
+                lines: ["x"],
+                reader: "r0",
+              },
+            ],
+            readers: timeouts.map((timeout_s, index) => ({
+              id: `r${String(index)}`,
+              file: `f${String(index)}.bin`,
+              argv: ["cat", "{file}"],
+              output: "lines" as const,
+              timeout_s,
+            })),
+          },
+        },
+      ],
+    },
+    new AbortController().signal,
+  );
 
 it.each([4, 8])(
   "gives the export time for both passes over %i readers",
@@ -28,45 +73,9 @@ it.each([4, 8])(
       homeFiles: () => Promise.resolve(new Map()),
       redacted: (text: string) => text,
     };
-    const readers = Array.from({ length: count }, (_, index) => ({
-      id: `r${String(index)}`,
-      file: `f${String(index)}.bin`,
-      argv: ["cat", "{file}"],
-      output: "lines" as const,
-      timeout_s: 300,
-    }));
-    await exportBuild(
+    await runReaderDeadlineExport(
       computer,
-      {
-        folder: ".rea-build/c",
-        attempt: 0,
-        extraPackages: [],
-        secrets: [],
-        keep: async (handle: string) => handle,
-        signIn: false,
-        consents: [],
-      },
-      {
-        directory: join(await createTestTempDirectory("build-export-"), "out"),
-        tasks: [
-          {
-            task: {
-              name: "t",
-              prompt: "Task",
-              checks: [
-                {
-                  kind: "lines_present",
-                  file: "f0.bin",
-                  lines: ["x"],
-                  reader: "r0",
-                },
-              ],
-              readers,
-            },
-          },
-        ],
-      },
-      new AbortController().signal,
+      Array.from({ length: count }, () => 300),
     );
     expect(passed?.timeout_s).toBeGreaterThanOrEqual(
       1800 + 2 * count * (300 + 30),
@@ -99,45 +108,7 @@ it.each([
       homeFiles: async () => new Map(),
       redacted: (text: string) => text,
     };
-    await exportBuild(
-      computer,
-      {
-        folder: ".rea-build/c",
-        attempt: 0,
-        extraPackages: [],
-        secrets: [],
-        keep: async (handle: string) => handle,
-        signIn: false,
-        consents: [],
-      },
-      {
-        directory: join(await createTestTempDirectory("build-export-"), "out"),
-        tasks: [
-          {
-            task: {
-              name: "t",
-              prompt: "Task",
-              checks: [
-                {
-                  kind: "lines_present",
-                  file: "f0.bin",
-                  lines: ["x"],
-                  reader: "r0",
-                },
-              ],
-              readers: timeouts.map((timeout_s, index) => ({
-                id: `r${String(index)}`,
-                file: `f${String(index)}.bin`,
-                argv: ["cat", "{file}"],
-                output: "lines" as const,
-                timeout_s,
-              })),
-            },
-          },
-        ],
-      },
-      new AbortController().signal,
-    );
+    await runReaderDeadlineExport(computer, timeouts);
     expect(command).toBe(expected);
     expect(observedTimeout).toBe(routeTimeout);
   },

@@ -33,15 +33,21 @@ requires an absolute filesystem path and preserves that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 
-`identity` reports `id`, `version`, `authors`, and `description` as present in
+`identity` reports `id`, `version`, `authors`, `description`, and
+`development_dependency` as present in
 the `.nuspec` metadata. Authors and description follow NuGet's first eligible
 leaf rule with case-insensitive local names. Empty leaves and ordinary
 whitespace-only leaves are skipped. Whitespace preserved by CDATA or
 `xml:space` can occupy the first slot and yield `null` even when a later leaf
-has text. The package ID and version use their case-sensitive names in the
-metadata namespace. Missing fields are `null`. In the `.nuspec` and OPC
-relationships, XML end-of-line handling maps CRLF and lone CR to LF. When no `.nuspec` can be
-selected, `identity` is `null`.
+has text. For nonblank authors and descriptions, `xml:space="preserve"` keeps
+leading and trailing whitespace. Descendants inherit this setting until
+`xml:space="default"` resets it. The package ID and version use their
+case-sensitive names in the metadata namespace. `development_dependency` is the
+`<developmentDependency>` metadata element read as `true` or `false` without
+regard to case, as NuGet reads it for the whole package; it is `null` when the
+element is absent or holds other text. Missing fields are `null`. In
+the `.nuspec` and OPC relationships, XML end-of-line handling maps CRLF and
+lone CR to LF. When no `.nuspec` can be selected, `identity` is `null`.
 
 `license` reports the `.nuspec` license element. `type` is `expression` or
 `file` after a case-insensitive match, and `null` for missing or unrecognized
@@ -55,7 +61,7 @@ relationship diagnostics apply the same exclusion.
 
 `dependency_groups` lists each `.nuspec` dependency group with its
 `target_framework` and dependencies (`id`, `version` range as spelled,
-`include`, `exclude`, `development_dependency`). Ungrouped dependencies appear
+`include`, `exclude`). Ungrouped dependencies appear
 as a group with `target_framework: null` when the `.nuspec` has no `<group>`.
 Beside `<group>` elements, in any `<dependencies>` element, they are omitted and
 a limitation gives their count: NuGet's restore-time reader ignores them, and
@@ -69,7 +75,9 @@ an `encrypted` flag, and a `path`-derived `role` (`lib`, `ref`, `runtimes`,
 `content`, `contentFiles`, `tools`, `nuspec`, `opc`, or `unknown`). `opc` marks
 OPC packaging parts: `[Content_Types].xml`, `.rels` relationship parts, and
 members under `_rels/` or `package/`, where `nuget pack` writes the core
-properties `.psmdcp`. Directory markers are omitted. Encrypted members are
+properties `.psmdcp`. `nuspec` marks a `.nuspec` at the package root; NuGet
+reads only a root `.nuspec` as the manifest, so one below a folder keeps that
+folder's role. Directory markers are omitted. Encrypted members are
 listed and not extracted.
 Unflagged non-ASCII names use the ZIP CP437 fallback unless a valid Unicode Path
 extra field supplies the name. For fallback names, limitations identify the
@@ -96,7 +104,7 @@ are not decoded.
 
 ## Limits and failures
 
-The selected file is limited to 64 MiB by default (512 MiB maximum). Inspection
+The selected file is limited to 256 MiB by default (512 MiB maximum). Inspection
 streams the file in fixed chunks for SHA-256 verification and reads only the
 ZIP central directory and selected metadata members over the same verified file
 handle without buffering the entire archive in memory. At most

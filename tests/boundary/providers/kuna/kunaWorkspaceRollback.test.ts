@@ -593,8 +593,7 @@ it.each(["source", "destination", "both"] as const)(
       expect(result.error.cleanupIncomplete).toBe(true);
       allow = true;
       expect((await commands.close()).ok).toBe(true);
-      for (const owner of retained)
-        expect(() => fstatSync(owner.handle.fd)).toThrow();
+      for (const owner of retained) expect(owner.handle.fd).toBe(-1);
       expect(rootClose).toHaveBeenCalledOnce();
       expect(existsSync(root.path)).toBe(false);
       expect(result.error.cleanupIncomplete).toBe(false);

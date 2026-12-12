@@ -5,6 +5,7 @@ import {
 import {
   type BinaryHardeningImage,
   type BinaryHardeningRow,
+  observedHardeningRow as row,
   PE_HARDENING_PROPERTIES,
 } from "../../domain/native/binaryHardening.js";
 import {
@@ -14,6 +15,7 @@ import {
 } from "../../domain/native/peLoadConfig.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import { peSubjectArchitecture } from "../../domain/peMachine.js";
@@ -25,7 +27,10 @@ import {
   type PeImage,
 } from "../../domain/native/peImage.js";
 import { parsePeLoadConfigFromReader } from "../pe/PeLoadConfigParser.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA = 0x0020;
 const IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE = 0x0040;
@@ -35,26 +40,6 @@ const IMAGE_DLLCHARACTERISTICS_NO_SEH = 0x0400;
 const IMAGE_DLLCHARACTERISTICS_GUARD_CF = 0x4000;
 const CERTIFICATE_DIRECTORY = 4;
 const DEBUG_DIRECTORY = 6;
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const row = (
-  property: BinaryHardeningRow["property"],
-  state: BinaryHardeningRow["state"],
-  basis: string,
-  location: BinaryHardeningRow["location"] = null,
-  note: string | null = null,
-): BinaryHardeningRow => ({
-  property,
-  state,
-  confidence: "observed",
-  basis,
-  location,
-  note,
-  next_probe: null,
-});
 
 /**
  * Read PE hardening from DllCharacteristics, data directories, and the load
@@ -82,10 +67,7 @@ export const readPeHardeningFromHandle = async (
   signal?: AbortSignal,
 ): Promise<BinaryHardeningImage> => {
   assertArtifactReadActive(signal);
-  const readBytes = (offset: number, length: number): Promise<Buffer> =>
-    source.prefix !== undefined && offset + length <= source.prefix.length
-      ? Promise.resolve(source.prefix.subarray(offset, offset + length))
-      : source.readRange(offset, length);
+  const readBytes = readByteSourceSlice.bind(undefined, source);
   const image = await readPeImageFromReader({
     size: source.size,
     prefix: source.prefix ?? Buffer.alloc(0),

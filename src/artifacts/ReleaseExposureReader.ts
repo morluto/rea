@@ -31,7 +31,7 @@ import {
   readStableArtifact,
   withStableArtifactHandle,
   type StableArtifactHandle,
-  closeArtifactResources,
+  closeArtifactScope,
   readerIntegrityFailure,
   hashStableRootArtifactHandle,
   createAsarHeaderSignatureProbe,
@@ -118,7 +118,7 @@ import { jsonValueSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   PACKAGED_NATIVE_IMAGES,
-  MAX_RELEASE_EXPOSURE_FILE_BYTES,
+  RELEASE_EXPOSURE_FILE_BYTES,
   MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
   MAX_RELEASE_EXPOSURE_INVENTORY_ENTRIES,
   MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES,
@@ -241,8 +241,8 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
   ) {}
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       RELEASE_EXPOSURE_PROVIDER,
       OPERATION,
     );
@@ -255,7 +255,7 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
     visitInterruptedScan?: ReleaseExposureScanVisitor,
   ): Promise<Result<ReleaseExposureScan, AnalysisError>> {
     const maxFileBytes =
-      input.max_file_bytes ?? MAX_RELEASE_EXPOSURE_FILE_BYTES;
+      input.max_file_bytes ?? RELEASE_EXPOSURE_FILE_BYTES.default_value;
     const context: ScanContext = {
       signal: options?.signal,
       resources: this.#resources,
@@ -1753,9 +1753,9 @@ const examineHtmlScripts = (
   source: string,
   complete: boolean,
 ): void => {
-  const { baseHref, scripts, inlineScripts, inlineScriptCount } =
+  const { scripts, inlineScripts, inlineScriptCount } =
     htmlArtifactReferences(source);
-  for (const { scriptPath, scriptType } of scripts)
+  for (const { scriptPath, scriptType, baseHref } of scripts)
     if (scriptType !== null)
       noteScriptReference(state, member, scriptPath, baseHref, complete);
   for (const script of inlineScripts)
@@ -2696,7 +2696,8 @@ const scanUnexpandedContainer = async (
   format: PackageFormat,
   containers: Map<string, OpenContainer>,
   state: ScanState,
-  expectedSha256?: string,
+  /** The occurrence's inventory digest, which every caller resolves through `shaOf`. */
+  expectedSha256: string | undefined,
 ): Promise<void> => {
   let listing: ContainerListing;
   try {
@@ -2705,10 +2706,7 @@ const scanUnexpandedContainer = async (
       occurrence.occurrence_id,
       filePath,
       format,
-      expectedSha256 ??
-        input.inventory?.nodes.find(
-          (node) => node.artifact_id === occurrence.artifact_id,
-        )?.sha256,
+      expectedSha256,
       state,
       input.signal,
     );

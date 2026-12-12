@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import { inspectApkSignatureInputSchema } from "../../domain/apkSignature/apkSignatureQuery.js";
 import {
   requireAnalysisViewRetention,
@@ -21,13 +22,7 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 const OPERATION = "inspect_apk_signature";
 
 /** Shared artifact validation and typed inline Evidence for CLI/MCP. */
-export class ApkSignatureService {
-  constructor(readonly provider: ApkSignaturePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class ApkSignatureService extends ArtifactProviderService<ApkSignaturePort> {
   /** Preserve exact selected artifact identity and the decoded signing facts. */
   async inspect(
     rawInput: unknown,

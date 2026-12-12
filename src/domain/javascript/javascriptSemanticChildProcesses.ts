@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { knownCoverage } from "../coverageAccumulator.js";
 
 import type {
   JavaScriptSemanticCallable,
@@ -40,6 +41,8 @@ import {
   assignedSemanticResultBindings,
   scalarAssignedResultBinding,
   semanticProjectedBindingFacts,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 const CHILD_PROCESS_METHODS = ["spawn", "exec", "execFile", "fork"] as const;
@@ -115,45 +118,31 @@ const collectSpawns = (
   callables: readonly JavaScriptSemanticCallable[],
 ): SpawnCandidate[] => {
   const output: SpawnCandidate[] = [];
-  const admittedCallables = new Set(
-    callables.map(({ callableId }) => callableId),
-  );
-  const callableStack = createSemanticCallableIdStack(admittedCallables);
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
-    enter: (node, parent) => {
-      callableStack.enter(node, parent);
-      if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
-        const identity = childProcessMethod(node.callee, state);
-        if (identity !== null) {
-          const { method, builtinAuthority } = identity;
-          const projectedResultBindings = assignedSemanticResultBindings(
-            node,
-            ancestors,
-            state,
-          );
-          output.push({
-            node,
-            method,
-            ...(builtinAuthority === undefined ? {} : { builtinAuthority }),
-            ownerCallableId: callableStack.callables.at(-1) ?? null,
-            resultBindingId: scalarAssignedResultBinding(
-              projectedResultBindings,
+  const context = createDataEffectTraversalContext(state, callables);
+  traverseDataEffects(program, context, (node) => {
+    if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+      const identity = childProcessMethod(node.callee, state);
+      if (identity !== null) {
+        const { method, builtinAuthority } = identity;
+        const projectedResultBindings = assignedSemanticResultBindings(
+          node,
+          context.ancestors,
+          state,
+        );
+        output.push({
+          node,
+          method,
+          ...(builtinAuthority === undefined ? {} : { builtinAuthority }),
+          ownerCallableId: context.callableStack.at(-1) ?? null,
+          resultBindingId: scalarAssignedResultBinding(projectedResultBindings),
+          projectedResultBindings: semanticProjectedBindingFacts(
+            projectedResultBindings.filter(
+              ({ projectionPath }) => projectionPath.length > 0,
             ),
-            projectedResultBindings: semanticProjectedBindingFacts(
-              projectedResultBindings.filter(
-                ({ projectionPath }) => projectionPath.length > 0,
-              ),
-            ),
-          });
-        }
+          ),
+        });
       }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      callableStack.exit(node);
-    },
+    }
   });
   return output;
 };
@@ -179,7 +168,10 @@ const immutableSpawn = (
     argvCount: args.argvCount,
     environmentSupplied: environmentSupplied(args.readOption, context, state),
     stdioMode: stdioMode(args, candidate.method, context),
-    resolution: command === null ? "partial" : "complete",
+    resolution: knownCoverage(
+      command !== null,
+      "dynamic child-process command",
+    ),
   };
 };
 
@@ -271,11 +263,11 @@ const childInteraction = (
       kind === "signal" ? killSignalName(node.arguments, state) : null,
     listenerLocation:
       kind === "listener" && t.isNode(listener) ? range(listener) : null,
-    resolution:
+    resolution: knownCoverage(
       complete &&
-      linked.every((candidate) => candidate.builtinAuthority !== "candidate")
-        ? "complete"
-        : "partial",
+        linked.every((candidate) => candidate.builtinAuthority !== "candidate"),
+      "incomplete or candidate child-process link",
+    ),
   };
 };
 

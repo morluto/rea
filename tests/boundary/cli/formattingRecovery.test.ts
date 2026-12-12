@@ -1,5 +1,10 @@
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  captureOutput,
+  captureResultOutput,
+  failingDestination,
+} from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
 import { describe, expect, it } from "vitest";
@@ -54,16 +59,7 @@ it("keeps receipts isolated across concurrent invocations", async () => {
 });
 
 it("retains a publication receipt after formatting recovery leaves the invocation context", async () => {
-  const chunks: Buffer[] = [];
-  const output = createCliResultOutput(
-    parseCliOutputArguments([]),
-    new Writable({
-      write(chunk: Buffer, _encoding, callback) {
-        chunks.push(chunk);
-        callback();
-      },
-    }),
-  );
+  const { output, text: readOutput } = captureResultOutput([]);
   if (output === undefined) throw new Error("Missing output owner");
   await withCliEvidencePublication(async () => {
     recordCliEvidencePublication({ path: "/tmp/result.json", bytes: 123 });
@@ -83,7 +79,7 @@ it("retains a publication receipt after formatting recovery leaves the invocatio
       },
     },
   });
-  expect(Buffer.concat(chunks).toString("utf8")).toContain("/tmp/result.json");
+  expect(readOutput()).toContain("/tmp/result.json");
 });
 
 it.each([
@@ -93,21 +89,12 @@ it.each([
 ] as const)(
   "retains the committed receipt when $format cannot encode output (token window: $window)",
   async ({ format, value, window }) => {
-    const chunks: Buffer[] = [];
     const receipt = { path: "/authored/retained.json", bytes: 123 };
-    const output = createCliResultOutput(
-      parseCliOutputArguments([
-        "--format",
-        format,
-        ...(window ? ["--token-limit", "1000"] : []),
-      ]),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
+    const { output, text: readOutput } = captureResultOutput([
+      "--format",
+      format,
+      ...(window ? ["--token-limit", "1000"] : []),
+    ]);
     if (output === undefined) throw new Error("Missing output owner");
     await withCliEvidencePublication(async () => {
       recordCliEvidencePublication(receipt);
@@ -117,7 +104,7 @@ it.each([
       code: "invalid_request",
       details: { diagnostics: { evidence_bundle: receipt } },
     });
-    expect(Buffer.concat(chunks).toString("utf8")).toContain(receipt.path);
+    expect(readOutput()).toContain(receipt.path);
   },
 );
 
@@ -208,16 +195,10 @@ describe("CLI formatting stage admission", () => {
 describe("CLI formatting recovery outcomes", () => {
   it("formats a recovered Markdown result through the CLI Markdown owner", async () => {
     const cause = new RangeError("Invalid string length");
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "md"]),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
+    const { output, text: readOutput } = captureResultOutput([
+      "--format",
+      "md",
+    ]);
     const value = new Proxy(
       {},
       {
@@ -229,7 +210,7 @@ describe("CLI formatting recovery outcomes", () => {
 
     expect(await output?.write(value, { ...metadata })).toBe(true);
     expect(output?.error).toMatchObject({ code: "resource_constraint" });
-    const text = Buffer.concat(chunks).toString("utf8");
+    const text = readOutput();
     expect(text).toContain("resource_constraint");
     expect(text).toContain("original result was not written");
     expect(output?.failed).toBe(false);
@@ -239,11 +220,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments([]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write(formattingFailureValue(cause), metadata),
@@ -257,11 +234,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json"]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write({ result: "completed" }, { ...metadata }),
@@ -272,16 +245,7 @@ describe("CLI formatting recovery outcomes", () => {
   });
 
   it("retains the original failure identity and ignores large details on recovery", async () => {
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments([]),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
+    const { output, text: readOutput } = captureResultOutput([]);
     const previousExitCode = process.exitCode;
     try {
       const value = await logCliCommand(silentLogger, "fixture", async () => ({
@@ -311,7 +275,7 @@ describe("CLI formatting recovery outcomes", () => {
           },
         },
       });
-      const text = Buffer.concat(chunks).toString("utf8");
+      const text = readOutput();
       expect(text).toContain("--format json");
       expect(text).not.toContain("partial_observation");
       expect(
@@ -383,16 +347,8 @@ describe("CLI formatting capacity recovery for each presentation", () => {
   )(
     "$name returns a typed formatting constraint after $outcome",
     async ({ outcome, ...presentation }) => {
-      const chunks: Buffer[] = [];
-      const destination = Object.assign(
-        new Writable({
-          write(chunk: Buffer, _encoding, callback) {
-            chunks.push(chunk);
-            callback();
-          },
-        }),
-        { isTTY: "terminal" in presentation },
-      );
+      const { destination, text: readOutput } = captureOutput();
+      Object.assign(destination, { isTTY: "terminal" in presentation });
       const options = parseCliOutputArguments(presentation.arguments);
       const output = createCliResultOutput(options, destination);
       if (output === undefined) throw new Error("Missing output owner");
@@ -428,7 +384,7 @@ describe("CLI formatting capacity recovery for each presentation", () => {
           },
         },
       });
-      const text = Buffer.concat(chunks).toString("utf8");
+      const text = readOutput();
       expect(text).toContain("resource_constraint");
       expect(text).toContain("--format json");
       expect(text).toContain("formatted_characters");

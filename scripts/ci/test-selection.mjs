@@ -235,6 +235,9 @@ const EXPLICIT_TEST_OWNERS = [
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
 ];
+// A removed test changes the tracked test inventory and nothing a test can
+// import. This test owns that inventory: every tracked test has one project.
+const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
@@ -293,23 +296,31 @@ const isProse = (path) =>
     !DOCS_CODE.test(path) &&
     !path.endsWith("/package.json")) ||
   path.startsWith("licenses/");
-const isNonModuleFixture = (path) =>
+const isTraceableFixture = (path) =>
   path.startsWith("tests/fixtures/") &&
-  !isModule(path) &&
+  !isTest(path) &&
   !isProse(path) &&
   !isCheckerInput(path) &&
   explicitTestOwners(path).length === 0;
+const isNonModuleFixture = (path) =>
+  isTraceableFixture(path) && !isModule(path);
+// The error classification owns the code, category and retry class every
+// CLI/MCP refusal reports. Boundary tests pin those values without importing
+// it, so a change to it cannot be traced to the tests it affects.
+const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 /** Why a changed path cannot be traced to tests, if it cannot. */
 const untracedInput = (path) =>
   !isTest(path) && SHARED_BOUNDARY.test(path)
     ? `Shared boundary: ${path}`
-    : !isModule(path) &&
-        !isProse(path) &&
-        !isCheckerInput(path) &&
-        !isNonModuleFixture(path) &&
-        explicitTestOwners(path).length === 0
-      ? `Input is not traced to tests: ${path}`
-      : undefined;
+    : !isTest(path) && ERROR_CLASSIFICATION.test(path)
+      ? `Error classification: ${path}`
+      : !isModule(path) &&
+          !isProse(path) &&
+          !isCheckerInput(path) &&
+          !isNonModuleFixture(path) &&
+          explicitTestOwners(path).length === 0
+        ? `Input is not traced to tests: ${path}`
+        : undefined;
 
 // Static and literal dynamic imports, mocks, and module URLs such as the
 // `new URL("./x.mts", import.meta.url)` that `importVerifierSource` loads
@@ -338,7 +349,8 @@ const importsOf = (path, source) =>
  *
  * `snapshot` lists the tracked paths of the revision under test and reads
  * them. `selected` maps each affected test to the first reason that selected
- * it: `changed`, `imports`, `built`, `beside`, `owner` or `names`. `untraced` names
+ * it: `changed`, `imports`, `built`, `beside`, `owner`, `inventory` or `names`.
+ * `untraced` names
  * inputs whose consumers cannot be traced to tests; CI runs the complete suite
  * for them, while a bounded local gate runs the traced selection.
  */
@@ -374,22 +386,52 @@ export function traceAffectedTests({ files, snapshot }) {
     }
   }
 
+  // A removed test cannot be run. Run the inventory owner, and the tests
+  // beside it that scan their directory, so a removal-only change needs no
+  // complete suite. A missing owner fails closed.
+  const removedTests = files.filter(
+    (path) => isTest(path) && !trackedSet.has(path),
+  );
+  if (removedTests.length) {
+    if (!trackedSet.has(TEST_INVENTORY_OWNER))
+      untraced.push(
+        `Missing test owner ${TEST_INVENTORY_OWNER} for ${removedTests[0]}`,
+      );
+    else select(TEST_INVENTORY_OWNER, "inventory");
+    const directories = new Set(
+      removedTests.map((path) => posix.dirname(path)),
+    );
+    for (const test of tests)
+      if (
+        directories.has(posix.dirname(test)) &&
+        /\breaddir(?:Sync)?\s*\(/u.test(sources.get(test) ?? "")
+      )
+        select(test, "beside");
+  }
+
   const isNamedTarget = (path) =>
     isTest(path) ||
     path.startsWith("scripts/") ||
     path.startsWith("tests/fixtures/");
+  const mentionsPath = (source, path) => source.includes(path);
+  // A possible mention can select extra tests. Only a complete path literal
+  // or a traced import establishes coverage for an individual input.
+  const quotesPath = (source, path) =>
+    ["'", '"', "`"].some((quote) => source.includes(quote + path + quote));
+  const names = (file, paths, matches = mentionsPath) =>
+    paths.some((path) => matches(sources.get(file) ?? "", path));
+
   // A seed and every helper that imports or names it, directly or through another.
-  const throughHelpers = (seed) => {
+  const throughHelpers = (seed, matches = mentionsPath) => {
     const reached = new Set(seed);
     for (let grew = true; grew;) {
       grew = false;
       const namedReached = [...reached].filter(isNamedTarget);
       for (const helper of helpers) {
         if (reached.has(helper)) continue;
-        const source = sources.get(helper) ?? "";
         if (
           imports.get(helper).some((target) => reached.has(target)) ||
-          namedReached.some((target) => source.includes(target))
+          names(helper, namedReached, matches)
         ) {
           reached.add(helper);
           grew = true;
@@ -413,39 +455,25 @@ export function traceAffectedTests({ files, snapshot }) {
   const named = (reached) => [
     ...new Set([...files, ...[...reached].filter(isNamedTarget)]),
   ];
-  const names = (test, paths) =>
-    paths.some((path) => (sources.get(test) ?? "").includes(path));
 
-  // A changed non-module fixture under tests/fixtures/ that no test reaches
-  // via URL/import or path literal (for example, a directory-scanned asset)
-  // fails closed to the complete suite.
-  for (const fixture of changedNonModuleFixtures) {
-    const reached = throughHelpers([fixture]);
-    const paths = [fixture, ...[...reached].filter(isNamedTarget)];
-    if (
-      !tests.some(
-        (test) =>
-          imports.get(test).some((target) => reached.has(target)) ||
-          names(test, paths),
-      )
-    )
-      untraced.push(`Input is not traced to tests: ${fixture}`);
-  }
-
-  // A changed shared module that no test reaches has no coverage in a
-  // selection, even when other changes select tests.
-  for (const library of changedModules.filter(isScriptLibrary)) {
-    const reached = throughHelpers([library]);
+  const hasTestConsumer = (path) => {
+    const reached = throughHelpers([path], quotesPath);
     const paths = [...reached].filter(isNamedTarget);
-    if (
-      !tests.some(
-        (test) =>
-          imports.get(test).some((target) => reached.has(target)) ||
-          names(test, paths),
-      )
-    )
+    return tests.some(
+      (test) =>
+        imports.get(test).some((target) => reached.has(target)) ||
+        names(test, paths, quotesPath),
+    );
+  };
+
+  // Check each input independently: another change can select tests without
+  // exercising this fixture or library.
+  for (const fixture of files.filter(isTraceableFixture))
+    if (!hasTestConsumer(fixture))
+      untraced.push(`Input is not traced to tests: ${fixture}`);
+  for (const library of changedModules.filter(isScriptLibrary))
+    if (!hasTestConsumer(library))
       untraced.push(`No test reaches shared script module: ${library}`);
-  }
 
   // A shared script module that another script, configuration file, hook or
   // workflow imports or names as a standalone file name can shape every run.

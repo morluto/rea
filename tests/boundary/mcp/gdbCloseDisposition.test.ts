@@ -76,7 +76,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     ).session_id;
     const running = await client.callTool({
       name: "gdb_console",
-      arguments: { detail: "complete", session_id: sessionId, command: "run" },
+      arguments: { session_id: sessionId, command: "run" },
     });
     expect(running.isError).not.toBe(true);
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -89,7 +89,9 @@ createInterface({ input: process.stdin }).on('line', line => {
         error: {
           code: "capability_unavailable",
           category: "unavailable",
-          retryable: true,
+          // The identical replay below fails the same way until the caller
+          // disposes the inferior, so the refusal is not retryable unchanged.
+          retryable: false,
           remediation: { action: expect.stringContaining("gdb_console") },
           details: {
             provider_id: "gnu.gdb",
@@ -103,11 +105,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     }
     const disposed = await client.callTool({
       name: "gdb_console",
-      arguments: {
-        detail: "complete",
-        session_id: sessionId,
-        command: disposition,
-      },
+      arguments: { session_id: sessionId, command: disposition },
     });
     expect(disposed.isError).not.toBe(true);
     const closed = await client.callTool({

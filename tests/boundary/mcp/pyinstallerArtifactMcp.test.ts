@@ -9,12 +9,13 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-import { createArtifactBinarySession } from "../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import {
   PYTHON_39_MAGIC,
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   pyzArchive,
+  storedPyzMember,
 } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
@@ -181,18 +182,13 @@ const writeSurrogateNamespaceExecutable = async (): Promise<string> => {
       layout: "2.1",
       pythonVersion: 39,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: namespace, typeCode: 3, body: Buffer.alloc(0) },
-              { name: "healthy", typeCode: 0, body: Buffer.from("healthy") },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: namespace, typeCode: 3, body: Buffer.alloc(0) },
+            { name: "healthy", typeCode: 0, body: Buffer.from("healthy") },
+          ],
+        }),
       ],
     }),
   );
@@ -218,7 +214,7 @@ mcpTest.for([false, true])(
     expect(opened.isError).not.toBe(true);
     const inspected = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(inspected.isError).not.toBe(true);
     const inspection = artifactInspectionResultSchema.parse(
@@ -343,7 +339,7 @@ mcpTest(
     expect(opened.isError).not.toBe(true);
     const inspected = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(inspected.isError).not.toBe(true);
     const inventory = artifactInspectionResultSchema.parse(
@@ -396,7 +392,7 @@ mcpTest(
     expect(opened.isError).not.toBe(true);
     const inspected = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(inspected.isError).not.toBe(true);
     const inspection = artifactInspectionResultSchema.parse(
@@ -514,7 +510,7 @@ mcpTest.for([
     ).not.toBe(true);
     const reply = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(reply.isError).not.toBe(true);
     const inspection = artifactInspectionResultSchema.parse(
@@ -600,24 +596,19 @@ mcpTest.for([false, true])(
                 },
               ]
             : []),
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            compress: false,
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                ...files,
-                {
-                  name: "ns.branch",
-                  typeCode: 3,
-                  body: Buffer.from("legacy namespace payload"),
-                  legacyNamespacePayload: true,
-                },
-                { name: "empty.branch", typeCode: 3, body: Buffer.alloc(0) },
-              ],
-            }),
-          },
+          storedPyzMember({
+            magic: PYTHON_39_MAGIC,
+            modules: [
+              ...files,
+              {
+                name: "ns.branch",
+                typeCode: 3,
+                body: Buffer.from("legacy namespace payload"),
+                legacyNamespacePayload: true,
+              },
+              { name: "empty.branch", typeCode: 3, body: Buffer.alloc(0) },
+            ],
+          }),
         ],
       }),
     );
@@ -636,7 +627,7 @@ mcpTest.for([false, true])(
       ).not.toBe(true);
       const reply = await client.callTool({
         name: "inspect_artifact",
-        arguments: { detail: "complete" },
+        arguments: {},
       });
       expect(reply.isError).not.toBe(true);
       const inventory = artifactInspectionResultSchema.parse(

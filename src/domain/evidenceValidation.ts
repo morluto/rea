@@ -110,6 +110,15 @@ export const readEvidencePayload = <Output>(
     : err(integrityFailure(parsed.error, location));
 };
 
+/** Validate the normalized result at its fixed location in an admitted record. */
+export const readEvidenceResult = <Output>(
+  schema: z.ZodType<Output>,
+  evidence: Evidence,
+): Result<Output, EvidenceIntegrityError> =>
+  readEvidencePayload(schema, evidence.normalized_result, {
+    within: ["normalized_result"],
+  });
+
 /**
  * Schema issue facts for an integrity failure. The issue path is reported
  * only when its position in the record (`within`) is known.

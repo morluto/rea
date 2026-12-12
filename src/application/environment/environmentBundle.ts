@@ -1,3 +1,4 @@
+import { pythonLiteral } from "../../domain/pythonLiteral.js";
 import {
   parsePortableBundleName,
   PORTABLE_BUNDLE_NAME_PATTERN,
@@ -106,7 +107,7 @@ const reservedNameError = (name: string): AnalysisInputError =>
         path: ["name"],
         reason: "invalid_value",
         message:
-          "con, prn, aux, nul, com1-com9 and lpt1-lpt9 are reserved file names on Windows.",
+          "con, prn, aux, nul, com0-com9 and lpt0-lpt9 are reserved file names on Windows; choose a different bundle name.",
       },
     ],
   );
@@ -186,9 +187,6 @@ const servedCheck = (
   }
   return null;
 };
-
-const pythonLiteral = (value: string | number | null): string =>
-  value === null ? "None" : JSON.stringify(value);
 
 /** The verifier script in the shape of the agentenv echo example's `verify(mcp_url)`. */
 const bundleVerifier = (

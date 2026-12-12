@@ -1,35 +1,25 @@
-import { appendToMapList } from "../appendToMapList.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
+import { sameOrderedStrings } from "../canonicalOrdering.js";
 import {
-  analysisViewInputError,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
-import { err, ok, type Result } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { ok } from "../result.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const captureSchema = pcapResultSchemas.inspect_pcap_capture;
 const fields = captureSchema.shape;
-const pageShape = {
-  kind: z.literal("pcap"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const pageShape = analysisViewPageFields("pcap");
 export const pcapViewRequestSchema = z.discriminatedUnion("facet", [
   z.strictObject({
     ...pageShape,
@@ -66,32 +56,20 @@ export const pcapViewRequestSchema = z.discriminatedUnion("facet", [
   }),
 ]);
 export const pcapViewPageSchema = z.discriminatedUnion("facet", [
-  z.strictObject({ facet: z.literal("endpoints"), items: fields.endpoints }),
-  z.strictObject({
-    facet: z.literal("dns-queries"),
-    items: z.array(
+  facetPage("endpoints", fields.endpoints),
+  facetPage(
+    "dns-queries",
+    z.array(
       fields.dns_queries.element.omit({ response_addresses: true }).extend({
         retained_response_address_count: z.int().nonnegative(),
       }),
     ),
-  }),
-  z.strictObject({ facet: z.literal("tls-sni"), items: fields.tls_sni_values }),
-  z.strictObject({
-    facet: z.literal("protocols"),
-    items: fields.protocol_distribution,
-  }),
-  z.strictObject({
-    facet: z.literal("http-uris"),
-    items: fields.http_request_uris,
-  }),
-  z.strictObject({
-    facet: z.literal("unattributed-addresses"),
-    items: fields.unattributed_dns_addresses,
-  }),
-  z.strictObject({
-    facet: z.literal("dns-addresses"),
-    items: fields.unattributed_dns_addresses,
-  }),
+  ),
+  facetPage("tls-sni", fields.tls_sni_values),
+  facetPage("protocols", fields.protocol_distribution),
+  facetPage("http-uris", fields.http_request_uris),
+  facetPage("unattributed-addresses", fields.unattributed_dns_addresses),
+  facetPage("dns-addresses", fields.unattributed_dns_addresses),
   z.strictObject({
     facet: z.literal("diagnostics"),
     text: z.string(),
@@ -127,22 +105,7 @@ export const pcapSummarySchema = captureSchema
 type Capture = z.output<typeof captureSchema>;
 type DnsQuery = Capture["dns_queries"][number];
 type PcapView = z.output<typeof pcapViewRequestSchema>;
-type Page = z.output<typeof pcapViewPageSchema>;
 
-const readCaptureParent = createAnalysisViewResultReader(captureSchema);
-
-const parseParent = (
-  parent: AnalysisViewParent,
-): Result<Capture, AnalysisError> => {
-  const parsed = readCaptureParent(parent);
-  if (!parsed.ok) return parsed;
-  const subject = evidenceFileTarget(parent);
-  if (subject == null || subject.sha256 !== parsed.value.target.sha256)
-    return invalidAnalysisViewSubject(
-      "Packet parent subject must identify the report's SHA-256.",
-    );
-  return ok(parsed.value);
-};
 const summarize = ({
   endpoints,
   dns_queries,
@@ -176,29 +139,11 @@ const equalLabelsHex = (
   right: readonly string[] | null,
 ): boolean =>
   left === right ||
-  (left !== null &&
-    right !== null &&
-    left.length === right.length &&
-    left.every((label, index) => label === right[index]));
+  (left !== null && right !== null && sameOrderedStrings(left, right));
 
-const dnsQueriesByName = new WeakMap<
-  Capture,
-  ReadonlyMap<string, readonly DnsQuery[]>
->();
-
-const indexedDnsQueries = (
-  capture: Capture,
-): ReadonlyMap<string, readonly DnsQuery[]> => {
-  let byName = dnsQueriesByName.get(capture);
-  if (byName !== undefined) return byName;
-  const grouped = new Map<string, DnsQuery[]>();
-  for (const entry of capture.dns_queries) {
-    appendToMapList(grouped, entry.query, entry);
-  }
-  byName = grouped;
-  dnsQueriesByName.set(capture, byName);
-  return byName;
-};
+const indexedDnsQueries = cachedImmutableJsonIndex((capture: Capture) =>
+  groupByNonNullKey(capture.dns_queries, (entry) => entry.query),
+);
 
 const matchesDnsAddressQuery = (
   candidate: DnsQuery,
@@ -218,9 +163,9 @@ const selectDnsQuery = (
       ? candidate
       : undefined;
   }
-  const candidates = isImmutableJsonSnapshot(capture)
-    ? (indexedDnsQueries(capture).get(view.query) ?? [])
-    : capture.dns_queries;
+  const byName = indexedDnsQueries(capture);
+  const candidates =
+    byName === undefined ? capture.dns_queries : (byName.get(view.query) ?? []);
   let matched: DnsQuery | undefined;
   for (const candidate of candidates) {
     if (!matchesDnsAddressQuery(candidate, view)) continue;
@@ -230,166 +175,109 @@ const selectDnsQuery = (
   return matched;
 };
 
-const selectRows = (
+const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   capture: Capture,
   view: Exclude<PcapView, { facet: "diagnostics" }>,
-): Result<
-  { page: Exclude<Page, { facet: "diagnostics" }>; total: number },
-  AnalysisError
-> => {
-  const slice = <T>(items: readonly T[]) =>
-    items.slice(view.offset, view.offset + view.limit);
+  envelope: Envelope,
+) => {
+  const select = createByteBoundedFacetSelector(view, envelope, "PCAP");
+  const identity = <Row>(row: Row): Row => row;
   switch (view.facet) {
     case "endpoints":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.endpoints) },
-        total: capture.endpoints.length,
-      });
+      return select(view.facet, capture.endpoints, identity);
     case "dns-queries":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.dns_queries).map(
-            ({ response_addresses, ...query }) => ({
-              ...query,
-              retained_response_address_count: response_addresses.length,
-            }),
-          ),
-        },
-        total: capture.dns_queries.length,
-      });
+      return select(
+        view.facet,
+        capture.dns_queries,
+        ({ response_addresses, ...query }) => ({
+          ...query,
+          retained_response_address_count: response_addresses.length,
+        }),
+      );
     case "tls-sni":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.tls_sni_values) },
-        total: capture.tls_sni_values.length,
-      });
+      return select(view.facet, capture.tls_sni_values, identity);
     case "protocols":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.protocol_distribution),
-        },
-        total: capture.protocol_distribution.length,
-      });
+      return select(view.facet, capture.protocol_distribution, identity);
     case "http-uris":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.http_request_uris) },
-        total: capture.http_request_uris.length,
-      });
+      return select(view.facet, capture.http_request_uris, identity);
     case "unattributed-addresses":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.unattributed_dns_addresses),
-        },
-        total: capture.unattributed_dns_addresses.length,
-      });
+      return select(view.facet, capture.unattributed_dns_addresses, identity);
     case "dns-addresses": {
       const matched = selectDnsQuery(capture, view);
       if (matched === undefined)
-        return err(
-          analysisViewInputError([
-            {
-              path: ["view", "query"],
-              reason: "invalid_value",
-              message:
-                "Select one exact retained DNS question using query_labels_hex or query_index when its display is ambiguous.",
-            },
-          ]),
+        return invalidAnalysisView(
+          "Select one exact retained DNS question using query_labels_hex or query_index when its display is ambiguous.",
+          "query",
         );
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(matched.response_addresses),
-        },
-        total: matched.response_addresses.length,
-      });
+      return select(view.facet, matched.response_addresses, identity);
     }
   }
 };
 
 /** Historical packet facts are paged without reopening the source or rerunning Wireshark. */
-export const projectPcapCaptureView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof pcapViewRequestSchema>
-  >(admitted, "summary", "pcap");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Packet summary parents support summary and pcap fact pages.",
-    );
-  const parsed = parseParent(parent);
-  if (!parsed.ok) return parsed;
-  const capture = parsed.value;
-  const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_pcap_capture" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: { path: capture.target.path, sha256: capture.target.sha256 },
-    limitations: [
-      ...parent.limitations,
-      "Page totals count retained rows or UTF-16 diagnostic code units. Exhaustion does not prove whole-network completeness; source coverage and examined counts remain separate.",
-    ],
-    unknowns: [
-      "Saved packet observations do not establish process identity, causality, encrypted payload contents or traffic missing from the recording.",
-    ],
-  };
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: summarize(capture),
-      coverage: completeWithinViewCoverage(1),
-    });
-  if (view.facet === "diagnostics") {
-    const value =
-      view.stream === "tshark"
-        ? capture.diagnostics?.tshark_stderr
-        : capture.diagnostics?.capinfos_stderr;
-    const text = analysisTextPage(
-      value ?? "",
-      view.offset,
-      view.limit,
-      "Diagnostics",
-    );
-    if (!text.ok) return text;
-    return ok({
+export const projectPcapCaptureView = createReportProjector(
+  captureSchema,
+  ["summary", "pcap"],
+  "Packet summary parents support summary and pcap fact pages.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof pcapViewRequestSchema>,
+    capture,
+  ) => {
+    const subject = evidenceFileTarget(parent);
+    if (subject == null || subject.sha256 !== capture.target.sha256)
+      return invalidAnalysisViewSubject(
+        "Packet parent subject must identify the report's SHA-256.",
+      );
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_pcap_capture"),
+      artifact: { path: capture.target.path, sha256: capture.target.sha256 },
+      limitations: [
+        ...parent.limitations,
+        "Page totals count retained rows or UTF-16 diagnostic code units. Exhaustion does not prove whole-network completeness; source coverage and examined counts remain separate.",
+      ],
+      unknowns: [
+        "Saved packet observations do not establish process identity, causality, encrypted payload contents or traffic missing from the recording.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, summarize(capture));
+    const pageEnvelope = <Request extends PcapView>(request: Request) => ({
       kind: "pcap" as const,
-      view,
+      view: request,
       ...shared,
       source_coverage: capture.coverage,
-      page: {
-        facet: "diagnostics" as const,
-        text: text.value.item.text,
-        status:
-          value === undefined ? ("unknown" as const) : ("retained" as const),
-      },
-      coverage: text.value.coverage,
-      unknowns:
-        value === undefined
-          ? [
-              ...shared.unknowns,
-              "The parent did not retain diagnostics; an empty text page does not establish their absence.",
-            ]
-          : shared.unknowns,
     });
-  }
-  const selected = selectRows(capture, view);
-  return selected.ok
-    ? ok({
-        kind: "pcap" as const,
-        view,
-        ...shared,
-        source_coverage: capture.coverage,
-        page: selected.value.page,
-        coverage: pageViewCoverage(
-          view.offset,
-          selected.value.page.items.length,
-          selected.value.total,
-        ),
-      })
-    : selected;
-};
+    if (view.facet === "diagnostics") {
+      const value =
+        view.stream === "tshark"
+          ? capture.diagnostics?.tshark_stderr
+          : capture.diagnostics?.capinfos_stderr;
+      const text = analysisTextPage(
+        value ?? "",
+        view.offset,
+        view.limit,
+        "Diagnostics",
+      );
+      if (!text.ok) return text;
+      return ok({
+        ...pageEnvelope(view),
+        page: {
+          facet: "diagnostics" as const,
+          text: text.value.item.text,
+          status:
+            value === undefined ? ("unknown" as const) : ("retained" as const),
+        },
+        coverage: text.value.coverage,
+        unknowns:
+          value === undefined
+            ? [
+                ...shared.unknowns,
+                "The parent did not retain diagnostics; an empty text page does not establish their absence.",
+              ]
+            : shared.unknowns,
+      });
+    }
+    return selectRows(capture, view, pageEnvelope(view));
+  },
+);

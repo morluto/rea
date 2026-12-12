@@ -821,6 +821,32 @@ describe("Ghidra disabled analyzers", () => {
     expect(options).toBeLessThan(arguments_.indexOf("-postScript"));
   });
 
+  it("passes the analyzer-option file after disabling analyzers and before analysis scripts", () => {
+    const file = posix.join("/tmp/runtime", "analyzer-options.json");
+    const arguments_ = ghidraHeadlessArguments({
+      ...base,
+      disabledAnalyzers: ["Decompiler Switch Analysis"],
+      analyzerOptionsPath: file,
+    });
+    const script = posix.join(
+      "/package/bridge",
+      "ReaGhidraAnalyzerOptions.java",
+    );
+    const at = arguments_.indexOf(script);
+    expect(arguments_.slice(at - 1, at + 2)).toEqual([
+      "-preScript",
+      script,
+      file,
+    ]);
+    expect(at).toBeGreaterThan(
+      arguments_.indexOf(
+        posix.join("/package/bridge", "ReaGhidraAnalysisOptions.java"),
+      ),
+    );
+    expect(at).toBeLessThan(arguments_.indexOf("-postScript"));
+    expect(ghidraHeadlessArguments(base)).not.toContain(script);
+  });
+
   it("passes the Windows script path and one literal analyzer argument", () => {
     const arguments_ = ghidraHeadlessArguments({
       ...base,
@@ -930,6 +956,10 @@ describe("Ghidra existing project", () => {
     ],
     [{ elfImageBase: "0" }, "existing_project_elf_image_base"],
     [{ seedPath: "/tmp/runtime/seeds/seeds.tsv" }, "existing_project_analysis"],
+    [
+      { analyzerOptionsPath: "/tmp/runtime/analyzer-options.json" },
+      "existing_project_analysis",
+    ],
     [
       { disabledAnalyzers: ["Decompiler Parameter ID"] },
       "existing_project_analysis",
@@ -1276,21 +1306,33 @@ describe("Ghidra Windows batch command construction", () => {
     });
   });
 
-  it.each([
-    "C:\\targets\\%TEMP%\\fixture.exe",
-    "C:\\targets\\fixture & calc.exe",
-    'C:\\targets\\fixture".exe',
-  ])("rejects a Windows command-interpreter path: %s", (targetPath) => {
-    expect(() =>
-      ghidraHeadlessCommand({
-        environment: {},
-        platform: "win32",
-        analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
-        arguments: ["-import", targetPath],
-        comSpec: "C:\\Windows\\System32\\cmd.exe",
-      }),
-    ).toThrow(/metacharacters/u);
+  it("quotes an ampersand in a Windows import path", () => {
+    const command = ghidraHeadlessCommand({
+      environment: {},
+      platform: "win32",
+      analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
+      arguments: ["-import", "C:\\targets\\fixture & calc.exe"],
+      comSpec: "C:\\Windows\\System32\\cmd.exe",
+    });
+    expect(command.arguments.at(-1)).toContain(
+      '"C:\\targets\\fixture & calc.exe"',
+    );
   });
+
+  it.each(["C:\\targets\\%TEMP%\\fixture.exe", 'C:\\targets\\fixture".exe'])(
+    "rejects a Windows command-interpreter path: %s",
+    (targetPath) => {
+      expect(() =>
+        ghidraHeadlessCommand({
+          environment: {},
+          platform: "win32",
+          analyzeHeadlessPath: "C:\\Ghidra\\support\\analyzeHeadless.bat",
+          arguments: ["-import", targetPath],
+          comSpec: "C:\\Windows\\System32\\cmd.exe",
+        }),
+      ).toThrow(/metacharacters/u);
+    },
+  );
 });
 
 describe("Ghidra Windows release configuration", () => {
@@ -1663,7 +1705,8 @@ describe("Ghidra checkpoint restore", () => {
         },
         { resourceScope: createTestArtifactResourceScope() },
       );
-      expect(tampered.ok).toBe(false);
+      if (tampered.ok) throw new Error("the tampered restore launched");
+      expect(tampered.error).toMatchObject({ checkpointRestoreFailed: true });
       expect(spawned).toHaveLength(1);
     },
   );

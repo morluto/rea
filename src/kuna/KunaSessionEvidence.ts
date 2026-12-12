@@ -83,8 +83,9 @@ export const kunaSessionDialect = (
 ): ProviderFailureDialect => ({
   providerId: KUNA_PROVIDER_ID,
   operation,
-  unclassified: (cause) =>
+  unclassified: (cause, details) =>
     new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
+      ...details,
       cause,
       userMessage: `Kuna ${operation} failed: ${errorMessage(cause)}`,
     }),
