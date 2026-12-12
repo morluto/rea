@@ -14,6 +14,7 @@ import {
   compareEvidenceBundlesCommand,
   exportEvidenceBundleCommand,
   importEvidenceBundleCommand,
+  writeEvidenceReportCommand,
 } from "../application/EvidenceBundleCommands.js";
 import { clusterArtifactEvidenceCommand } from "../application/artifacts/ArtifactFamilyClusteringCommand.js";
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
@@ -28,6 +29,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { localPathStringSchema } from "../domain/localPath.js";
+import { shellQuote } from "../domain/desktop/shellQuote.js";
 
 /** Register caller-path Evidence commands. */
 export const registerEvidenceCommands = (
@@ -132,6 +134,32 @@ export const registerEvidenceCommands = (
       });
     },
   );
+  registerCliCommand(cli, CLI_COMMANDS.evidenceReport, {
+    description:
+      "Write a Markdown report of an Evidence bundle for people to read: targets, findings by confidence, open questions and record summaries",
+    args: z.object({
+      source: localPathStringSchema.describe(
+        "Existing evidence bundle JSON path",
+      ),
+      output: localPathStringSchema.describe("Markdown report output path"),
+    }),
+    options: z.object({
+      overwrite: z.boolean().default(false).describe("Replace output file"),
+    }),
+    run: ({ args, options }) =>
+      withCommandCancellation((signal) =>
+        logCliCommand(logger, "evidence-report", async () => {
+          const written = await writeEvidenceReportCommand({
+            sourcePath: args.source,
+            outputPath: args.output,
+            overwrite: options.overwrite,
+            presentation: evidenceReportPresentation,
+            signal,
+          });
+          return written.ok ? written.value : cliError(written.error);
+        }),
+      ),
+  });
   registerCliCommand(
     cli,
     CLI_COMMANDS.compare,
@@ -197,6 +225,17 @@ export const registerEvidenceCommands = (
   );
 };
 
+/** The report names CLI commands, so their spellings stay in this adapter. */
+const evidenceReportPresentation = (bundlePath: string) => ({
+  generatedBy: `rea ${CLI_COMMANDS.evidenceReport}`,
+  recordCommand: `rea ${CLI_COMMANDS.inspectEvidenceBundle} ${shellQuote(
+    JSON.stringify({
+      path: bundlePath,
+      detail: "records",
+      filters: { evidence_id: "<evidence ID>" },
+    }),
+  )} --json`,
+});
 const cliError = (error: AnalysisError): JsonValue => ({
   error: "Analysis failed",
   ...projectAnalysisError(error),

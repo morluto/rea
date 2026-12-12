@@ -11,9 +11,10 @@ export const overwriteExceptOpenTarget = (
 ): TextFileOverwrite =>
   overwrite && target !== undefined
     ? {
-        exceptOpenTarget:
+        except:
           target.callerInputPath === undefined
             ? [target.path]
             : [target.path, target.callerInputPath],
+        role: "the open analysis target",
       }
     : overwrite;
