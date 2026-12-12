@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -89,10 +90,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     // Native compatibility discovery is independent of GROK_HOME. Disable those
     // sources and ignore the real shared skill root instead of changing HOME.
     const environment = {

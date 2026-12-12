@@ -198,7 +198,7 @@ const utf16Name = (bytes: Buffer): string | null => {
     throw malformedInput(
       FORMAT,
       "The executable name holds ill-formed UTF-16.",
-      { cause },
+      { cause, field: "executable_name", offset: EXECUTABLE_NAME_OFFSET },
     );
   }
   return text.length === 0 ? null : text;
@@ -231,6 +231,8 @@ const decodePrefetchHeader = (
         FORMAT,
         "The file ends inside the MAM container header.",
         {
+          field: "mam_header",
+          offset: 0,
           extent: {
             availableBytes: bytes.length,
             requiredBytes: headerBytes,
@@ -240,15 +242,24 @@ const decodePrefetchHeader = (
     throw unsupportedInput(
       FORMAT,
       "The file is a MAM-compressed container, and this reader does not decode that container.",
-      { undecodedContent: true },
+      { undecodedContent: true, field: "mam_header", offset: 0 },
     );
   }
   const version = readVersionTag(reader);
-  if (version === null) throw malformedInput(FORMAT, "No Prefetch generation.");
+  if (version === null)
+    throw malformedInput(FORMAT, "No Prefetch generation.", {
+      field: "version",
+      offset: 0,
+    });
   if (!hasScca(bytes))
-    throw malformedInput(FORMAT, 'The Prefetch signature is not "SCCA".');
+    throw malformedInput(FORMAT, 'The Prefetch signature is not "SCCA".', {
+      field: "signature",
+      offset: SIGNATURE_OFFSET,
+    });
   if (bytes.length < COMMON_HEADER_BYTES)
     throw truncatedInput(FORMAT, "The file ends inside the Prefetch header.", {
+      field: "common_header",
+      offset: 0,
       extent: {
         availableBytes: bytes.length,
         requiredBytes: COMMON_HEADER_BYTES,
@@ -258,7 +269,7 @@ const decodePrefetchHeader = (
     throw unsupportedInput(
       FORMAT,
       `Prefetch v${version} is not one of the header generations this reader parses (17, 23).`,
-      { undecodedContent: true },
+      { undecodedContent: true, field: "version", offset: 0 },
     );
   const end = bytes.byteLength;
   const limitations: string[] = [];

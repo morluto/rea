@@ -1,9 +1,7 @@
 import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   ArtifactReaderFailure,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -18,8 +16,7 @@ import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/Nativ
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   nativeInitializersFileLimit,
   type InspectNativeInitializersInput,
@@ -41,8 +38,8 @@ export class NativeInitializersProvider implements NativeInitializersPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_INITIALIZERS_PROVIDER,
       OPERATION,
     );
@@ -160,10 +157,9 @@ const nativeInitializersFailure = (
   input: InspectNativeInitializersInput,
   snapshot?: StableArtifactSnapshot,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NATIVE_INITIALIZERS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -189,14 +185,7 @@ const nativeInitializersFailure = (
           );
         return undefined;
       },
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NATIVE_INITIALIZERS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

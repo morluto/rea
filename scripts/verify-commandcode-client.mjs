@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -89,10 +90,7 @@ await withVerifierCleanup(async () => {
       mkdir(profile, { recursive: true }),
       mkdir(join(lab, "tmp")),
     ]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
     const environment = {
       PATH: process.env.PATH,

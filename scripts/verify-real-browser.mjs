@@ -4,8 +4,6 @@ import {
   compareWebScreenshotEvidence,
 } from "../dist/application/BrowserObservationService.js";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -55,7 +53,10 @@ import { verifyScenarioStorage } from "./lib/browser-scenario-storage-e2e.mjs";
 import { verifyScenarioStorageFingerprints } from "./lib/browser-scenario-storage-fingerprints-e2e.mjs";
 import { verifyScenarioServiceWorkers } from "./lib/browser-scenario-service-workers-e2e.mjs";
 import { verifyBrowserUrlUserInfo } from "./lib/browser-url-userinfo-e2e.mjs";
-import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./lib/browser-verifier-mcp.mjs";
 
 const SCENARIO_SECRET_VALUE = "rea-browser-verifier-secret";
 const SCENARIO_URL_SECRET_VALUE = "rea-browser-url-verifier-secret";
@@ -452,18 +453,11 @@ async function verifyPublicBundle(endpoint, target, origin) {
     "200",
   ]);
   assertBundleAnalysis(evidence.normalized_result);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [fileURLToPath(new URL("./rea.mjs", import.meta.url)), "mcp"],
-    env: {
-      PATH: process.env.PATH ?? "",
-      REA_LOG_LEVEL: "silent",
-    },
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "browser-bundle-e2e", version: "1" }),
+  const transport = browserVerifierMcpTransport(
+    fileURLToPath(new URL("./rea.mjs", import.meta.url)),
+    { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
   );
+  const client = browserVerifierMcpClient("browser-bundle-e2e");
   try {
     await client.connect(transport);
     const result = await artifactMcpResult(client, "analyze_web_bundle", {

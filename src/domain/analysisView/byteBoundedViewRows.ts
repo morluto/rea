@@ -71,7 +71,7 @@ type ByteBoundedRowSelection<Source, Row> = {
  * rows the page returns.
  */
 export const selectByteBoundedViewRows = <Source, Row>(
-  rows: readonly Source[],
+  rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,

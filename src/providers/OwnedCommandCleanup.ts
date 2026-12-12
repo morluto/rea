@@ -16,14 +16,19 @@ import {
 } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
-import type {
-  AnalysisCapturedOutput,
+import {
   AnalysisError,
+  type AnalysisCapturedOutput,
 } from "../domain/analysisErrorBase.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
+import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import {
+  providerOutcomeOf,
+  type ProviderOutcome,
+} from "../process/ProviderOutcome.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Transfer exact helper and command cleanup capabilities to the caller's scope. */
@@ -241,6 +246,43 @@ export const retainProcessInspectionCleanup = (
   for (const failure of failures)
     primary = analysisErrorWithCleanupDependencies(primary, failure, operation);
   return bindProcessInspectionCancellations(cause, primary, operation);
+};
+
+/** Project a command failure and adopt its unresolved cleanup exactly once. */
+export const projectArtifactCommandFailure = (
+  cause: unknown,
+  resources: ArtifactResourceScope,
+  operation: string,
+  classify: (outcome: ProviderOutcome | undefined) => AnalysisError | undefined,
+): unknown => {
+  if (cause instanceof AnalysisError) return cause;
+  const outcome = providerOutcomeOf(cause);
+  // A command that exited 0 failed only because its cleanup is unproven.
+  if (
+    outcome?.kind === "exited" &&
+    outcome.exitCode === 0 &&
+    outcome.signal === null
+  ) {
+    const [cleanup, ...more] = retainArtifactCommandCleanup(
+      cause,
+      resources,
+      operation,
+      outcome.output === undefined
+        ? undefined
+        : { capturedOutput: capturedProviderOutput(outcome.output.snapshot) },
+    );
+    if (cleanup !== undefined)
+      return more.reduce(
+        (primary, failure) =>
+          analysisErrorWithCleanupDependencies(primary, failure, operation),
+        cleanup,
+      );
+  }
+  const primary =
+    processInspectionCancellationError(cause, operation) ?? classify(outcome);
+  return primary === undefined
+    ? cause
+    : retainProcessInspectionCleanup(cause, primary, resources, operation);
 };
 
 /** Project recorded cancellation facts without adopting cleanup a second time. */

@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { BinaryLayoutPort } from "../../ports/binaryDiagnostics/BinaryLayoutPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -22,13 +23,7 @@ const EVIDENCE_ARCHITECTURES = {
 } as const;
 
 /** Shared CLI/MCP validation and Evidence composition for offline layout inspection. */
-export class BinaryLayoutService {
-  constructor(readonly provider: BinaryLayoutPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class BinaryLayoutService extends BinaryDiagnosticService<BinaryLayoutPort> {
   /** Bind complete observations to the caller-selected artifact before creating Evidence. */
   async inspect(
     rawInput: unknown,

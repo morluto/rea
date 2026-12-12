@@ -22,7 +22,10 @@ import {
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   decodedArtifactMemberSource,
   type ArtifactMemberLifecycle,
@@ -66,17 +69,16 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     try {
       const sizeFailure = n64RomSizeFailure(initial.size);
       if (sizeFailure !== undefined) throw sizeFailure;
-      // The member layout depends only on the size and byte order, so the
-      // allowance is charged from the first word before the checksum window
-      // is read and normalized.
-      const magic = await readArtifactFileBytes(
+      const readBytes = createExactArtifactRead(
         this.format,
         handle,
-        0,
-        4,
         initial.size,
         signal,
       );
+      // The member layout depends only on the size and byte order, so the
+      // allowance is charged from the first word before the checksum window
+      // is read and normalized.
+      const magic = await readBytes(0, 4);
       this.assertOpen(signal);
       const order = n64ByteOrder(magic);
       if (order !== undefined) {
@@ -85,14 +87,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
         this.#admitMembers(initial.size, order);
       }
       const covered = Math.min(initial.size, N64_CHECKSUM_END);
-      const bytes = await readArtifactFileBytes(
-        this.format,
-        handle,
-        0,
-        covered,
-        initial.size,
-        signal,
-      );
+      const bytes = await readBytes(0, covered);
       this.assertOpen(signal);
       image = parseN64Rom(bytes, initial.size);
     } catch (cause: unknown) {

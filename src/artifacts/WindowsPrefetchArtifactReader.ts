@@ -26,7 +26,10 @@ export class WindowsPrefetchArtifactReader implements ArtifactReader {
   readonly format = "windows-prefetch" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #metadata: PrefetchMetadataFacts | undefined;
   #closing = false;
 
@@ -57,11 +60,7 @@ export class WindowsPrefetchArtifactReader implements ArtifactReader {
     let limitations: readonly string[] = [];
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
       limitations = this.#limitations;
     });

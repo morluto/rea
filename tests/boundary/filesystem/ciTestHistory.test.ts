@@ -451,3 +451,17 @@ it.each([
   expect(JSON.parse(empty.result.stdout)).toEqual(noHistorySelection);
   expect(empty.output).toBe("run-id=\nartifact-name=\n");
 });
+
+it("reuses a same-repository timing artifact after a case-only name change", async () => {
+  const { result } = await invoke(
+    [artifact(11)],
+    {
+      11: run(11, { head_repository: { full_name: "Example/REA" } }),
+    },
+    { tier: "full" },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_id: "11",
+    artifact_name: "test-timings-full",
+  });
+});

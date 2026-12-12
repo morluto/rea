@@ -14,6 +14,7 @@ import { err, ok, type Result } from "../result.js";
 import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
 import type { ntfsMftMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 /** An NTFS FILE record begins with this signature. */
 const MFT_FILE_RECORD_MAGIC_BYTES = 4;
@@ -247,13 +248,10 @@ export const selectMftMetadata = (
   startRecord: number,
   recordLimit: number,
 ): MftMetadata => {
-  let low = 0;
-  let high = index.records.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (index.records[middle]!.index < startRecord) low = middle + 1;
-    else high = middle;
-  }
+  const low = partitionPoint(
+    index.records.length,
+    (middle) => index.records[middle]!.index < startRecord,
+  );
   const end = Math.min(
     index.records.length,
     low + Math.min(recordLimit, MFT_INLINE_HEADER_LIMIT),

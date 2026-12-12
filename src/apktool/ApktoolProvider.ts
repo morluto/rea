@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import {
   deadlineParameterLimit,
   MAX_NODE_TIMER_DELAY_MS,
@@ -89,6 +90,7 @@ import {
   parseApktoolYml,
   parseManifestPackage,
 } from "./ApktoolDecodeOutput.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const MANIFEST_MAX_BYTES = 512 * 1024;
 const MAX_DECODED_ENTRIES_VISITED = 100_000;
@@ -334,7 +336,7 @@ export class ApktoolProvider {
   readonly #shutdown = new AbortController();
   readonly #active = new Set<Promise<void>>();
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(options: ApktoolProviderOptions = {}) {
     this.platform = options.platform ?? HOST_PLATFORM.platform;
@@ -420,11 +422,7 @@ export class ApktoolProvider {
   async close(): Promise<void> {
     this.#closing = true;
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
-    this.#closePromise ??= this.#drainAndClean().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#drainAndClean());
   }
 
   execute(
@@ -824,7 +822,7 @@ export class ApktoolProvider {
         retained.retainPartialObservation({
           kind: "file-snapshot-hash",
           ...resources.snapshot,
-        });
+        } satisfies FileSnapshotPartialObservation);
       result = err(retained);
     }
     const completed = result;

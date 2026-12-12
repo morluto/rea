@@ -42,8 +42,7 @@ import {
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  completeVerifierCommandCleanup,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
@@ -639,67 +638,39 @@ for (const close of [() => client.close(), () => transport.close()]) {
     );
   }
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw retainWorkspace(
-    `Xtensa command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [failure, cleanupFailure],
-              "Xtensa verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw retainWorkspace(
-    `Cleanup unverified; retained workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [failure, lineageFailure],
-              "Xtensa verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (failure !== undefined)
-  throw retainWorkspace(
-    `Xtensa verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
-    { cause: failure },
-  );
-const survivors = await readdir(runtime);
-if (survivors.length > 0)
-  throw retainWorkspace(
-    `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw retainWorkspace(
-    `Xtensa verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = commandInterruption.finish();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await completeVerifierCommandCleanup(
+  {
+    run,
+    workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure: failure,
+    label: "Xtensa",
+    lineageWorkspace: "workspace",
+  },
+  async (completed) => {
+    if (failure !== undefined)
+      throw retainWorkspace(
+        `Xtensa verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
+        { cause: failure },
+      );
+    const survivors = await readdir(runtime);
+    if (survivors.length > 0)
+      throw retainWorkspace(
+        `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
+      );
+    const interrupted = commandInterruption.reason();
+    if (interrupted !== undefined)
+      throw retainWorkspace(
+        `Xtensa verification interrupted; retained diagnostic workspace: ${workspace}`,
+        { cause: interrupted },
+      );
+    commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
+    await workspaceFixture.release();
+    const releaseInterrupted = commandInterruption.finish();
+    if (releaseInterrupted !== undefined) throw releaseInterrupted;
+    return completed;
+  },
+);
 console.log(
   JSON.stringify(
     {

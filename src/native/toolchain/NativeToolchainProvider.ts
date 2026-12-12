@@ -1,9 +1,7 @@
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   withStableArtifactHandle,
   yieldArtifactRead,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
@@ -12,8 +10,7 @@ import {
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { NATIVE_TOOLCHAIN_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   classifyToolchainMarkers,
@@ -48,8 +45,8 @@ export class NativeToolchainProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_TOOLCHAIN_PROVIDER,
       OPERATION,
     );
@@ -144,10 +141,9 @@ const nativeToolchainFailure = (
   input: IdentifyNativeToolchainInput,
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NATIVE_TOOLCHAIN_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -175,14 +171,7 @@ const nativeToolchainFailure = (
             limit: nativeToolchainFileLimit(input.max_file_bytes),
           },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NATIVE_TOOLCHAIN_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

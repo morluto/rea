@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
+import {
+  sameOrderedStrings,
+  sortByStringKey,
+  uniqueSorted,
+} from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -271,18 +275,14 @@ export class JavaScriptSemanticEvidenceContextRegistry {
 
   /** Return caller-owned copies of this registry's context table. */
   get contexts(): JavaScriptSemanticEvidenceContext[] {
-    return [...this.#contexts.values()]
-      .sort((left, right) =>
-        compareUnicodeCodePoints(left.context_id, right.context_id),
-      )
-      .map((context) => structuredClone(context));
+    return sortByStringKey([...this.#contexts.values()], "context_id").map(
+      (context) => structuredClone(context),
+    );
   }
 
   /** Return sealed contexts for an exclusively owned graph builder. */
   get ownedContexts(): JavaScriptSemanticEvidenceContext[] {
-    return [...this.#contexts.values()].sort((left, right) =>
-      compareUnicodeCodePoints(left.context_id, right.context_id),
-    );
+    return sortByStringKey([...this.#contexts.values()], "context_id");
   }
 
   /** Release interned contexts after the owning graph is finalized. */
@@ -1231,21 +1231,14 @@ const normalizeGraphInput = (
 ): JavaScriptSemanticGraphInput => ({
   ...parsed,
   root_node_ids: uniqueSorted(parsed.root_node_ids),
-  evidence_contexts: [...parsed.evidence_contexts].sort((left, right) =>
-    compareUnicodeCodePoints(left.context_id, right.context_id),
+  evidence_contexts: sortByStringKey(
+    [...parsed.evidence_contexts],
+    "context_id",
   ),
-  nodes: [...parsed.nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  ),
-  relations: [...parsed.relations].sort((left, right) =>
-    compareUnicodeCodePoints(left.relation_id, right.relation_id),
-  ),
-  fingerprints: [...parsed.fingerprints].sort((left, right) =>
-    compareUnicodeCodePoints(left.fingerprint_id, right.fingerprint_id),
-  ),
-  unknowns: [...parsed.unknowns].sort((left, right) =>
-    compareUnicodeCodePoints(left.unknown_id, right.unknown_id),
-  ),
+  nodes: sortByStringKey([...parsed.nodes], "node_id"),
+  relations: sortByStringKey([...parsed.relations], "relation_id"),
+  fingerprints: sortByStringKey([...parsed.fingerprints], "fingerprint_id"),
+  unknowns: sortByStringKey([...parsed.unknowns], "unknown_id"),
   coverage: {
     ...parsed.coverage,
     limits: sortedCoverageLimits(parsed.coverage.limits),

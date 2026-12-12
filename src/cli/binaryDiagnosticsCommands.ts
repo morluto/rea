@@ -12,6 +12,7 @@ import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import {
   contractNamed,
+  evidencePath,
   pathWithEvidence,
   singleCallerPath,
 } from "./contractCliDescription.js";
@@ -383,12 +384,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_imports"),
-    {
-      description:
-        "Inspect PE import and delay-load table identities without executing the image",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    evidencePath(
+      "Inspect PE import and delay-load table identities without executing the image",
+      "Local PE32/PE32+ image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -421,12 +420,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_uniffi_library"),
-    {
-      description:
-        "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE or ELF library" } },
-    },
+    evidencePath(
+      "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
+      "Local PE or ELF library",
+    ),
     deliverWithService(
       async () =>
         (
@@ -439,12 +436,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_resources"),
-    {
-      description:
-        "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    evidencePath(
+      "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
+      "Local PE32/PE32+ image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -486,12 +481,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_native_exports"),
-    {
-      description:
-        "Inspect PE or ELF image's export table without executing it",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE or ELF image" } },
-    },
+    evidencePath(
+      "Inspect PE or ELF image's export table without executing it",
+      "Local PE or ELF image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -504,14 +497,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_dependencies"),
-    {
-      description:
-        "Inspect ELF needed libraries and required symbol versions without executing the image",
-      ...pathWithEvidence,
-      fields: {
-        path: { description: "Local ELF32/ELF64 ET_EXEC or ET_DYN image" },
-      },
-    },
+    evidencePath(
+      "Inspect ELF needed libraries and required symbol versions without executing the image",
+      "Local ELF32/ELF64 ET_EXEC or ET_DYN image",
+    ),
     deliverWithService(
       async () =>
         (

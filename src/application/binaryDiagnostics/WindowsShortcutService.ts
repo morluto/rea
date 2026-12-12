@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { WindowsShortcutPort } from "../../ports/binaryDiagnostics/WindowsShortcutPort.js";
@@ -16,13 +17,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_windows_shortcut";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class WindowsShortcutService {
-  constructor(readonly provider: WindowsShortcutPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class WindowsShortcutService extends BinaryDiagnosticService<WindowsShortcutPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

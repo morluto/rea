@@ -97,11 +97,15 @@ it("names the undecoded fields in its one limitation", async () => {
 });
 
 it.each([
-  ["v26", prefetchFixture({ version: "26" })],
-  ["MAM", prefetchFixture({ version: "23", compressed: true }).subarray(0, 8)],
+  ["v26", prefetchFixture({ version: "26" }), "version"],
+  [
+    "MAM",
+    prefetchFixture({ version: "23", compressed: true }).subarray(0, 8),
+    "mam_header",
+  ],
 ] as const)(
   "preserves the unsupported %s target in the public refusal",
-  async (detail, bytes) => {
+  async (detail, bytes, field) => {
     const path = await writePrefetch("program.pf", bytes);
     const result = scanCanonicalArtifactInventory(path).catch(
       (cause: unknown) => {
@@ -118,6 +122,8 @@ it.each([
       details: {
         path,
         failure_kind: "unsupported",
+        field,
+        offset: 0,
         format: "windows-prefetch",
       },
     });
@@ -175,6 +181,7 @@ it("calls a truncated newer-generation capture truncated, not unsupported", asyn
   try {
     await expect(inventory(reader)).rejects.toMatchObject({
       reason: "truncated",
+      parseFailure: { field: "common_header", offset: 0 },
       message: expect.stringContaining(
         "ends inside the Prefetch header",
       ) as unknown,
@@ -193,6 +200,7 @@ it("rejects an executable name that is not well-formed UTF-16", async () => {
   try {
     await expect(inventory(reader)).rejects.toMatchObject({
       reason: "malformed",
+      parseFailure: { field: "executable_name", offset: 16 },
       message: expect.stringContaining("ill-formed UTF-16") as unknown,
     });
     expect(reader.formatMetadata()).toBeUndefined();
@@ -231,6 +239,7 @@ it("recognizes a checksum-bearing MAM header as the same container", async () =>
   try {
     await expect(inventory(reader)).rejects.toMatchObject({
       reason: "unsupported",
+      parseFailure: { field: "mam_header", offset: 0 },
       message: expect.stringContaining("MAM") as unknown,
     });
   } finally {
@@ -245,6 +254,7 @@ it("calls a file that ends inside the MAM header truncated, not unsupported", as
   try {
     await expect(inventory(reader)).rejects.toMatchObject({
       reason: "truncated",
+      parseFailure: { field: "mam_header", offset: 0 },
       message: expect.stringContaining("MAM container header") as unknown,
     });
     expect(reader.formatMetadata()).toBeUndefined();
@@ -275,6 +285,7 @@ it("calls a checksum-bearing capture ending inside the MAM header truncated", as
   try {
     await expect(inventory(reader)).rejects.toMatchObject({
       reason: "truncated",
+      parseFailure: { field: "mam_header", offset: 0 },
       message: expect.stringContaining("MAM container header") as unknown,
     });
   } finally {
@@ -350,7 +361,22 @@ it("does not claim bytes that lack a Prefetch signature", async () => {
   const reader = await readerFor(bytes);
   try {
     await expect(inventory(reader)).rejects.toMatchObject({
+      parseFailure: { field: "version", offset: 0 },
       message: expect.stringContaining("No Prefetch generation") as unknown,
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("locates a malformed signature after a valid generation", async () => {
+  const bytes = prefetchFixture({ version: "23" });
+  bytes.write("BAD!", 4);
+  const reader = await readerFor(bytes);
+  try {
+    await expect(inventory(reader)).rejects.toMatchObject({
+      reason: "malformed",
+      parseFailure: { field: "signature", offset: 4 },
     });
   } finally {
     await reader.close();

@@ -6,15 +6,10 @@ import {
   elfDependenciesReportSchema,
   elfDependenciesSchema,
 } from "../native/elfDependencies.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
 import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
@@ -115,129 +110,125 @@ export const elfDependenciesSummarySchema = elfDependenciesReportSchema
     version_definitions: definitionTable.omit({ names: true }),
   });
 
-const readReport = createAnalysisViewResultReader(elfDependenciesSchema);
-
 /** Read selected dynamic-dependency facts without reopening the artifact. */
-export const projectElfDependenciesView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof elfDependenciesViewRequestSchema>
-  >(admitted, "summary", "elf-dependencies");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "ELF dependency Evidence supports summary and elf-dependencies views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const summary = {
-    artifact: report.artifact,
-    format: report.format,
-    byte_order: report.byte_order,
-    machine: report.machine,
-    architecture: report.architecture,
-    type: report.type,
-    type_name: report.type_name,
-    interpreter: report.interpreter,
-    dynamic: report.dynamic,
-    version_definitions: {
-      status: report.version_definitions.status,
-      location: report.version_definitions.location,
-    },
-    coverage: report.coverage,
-    needed_count: report.needed.length,
-    version_count: report.version_requirements.files.reduce(
-      (count, file) => count + file.versions.length,
-      0,
-    ),
-    definition_count: report.version_definitions.names.length,
-    derived_maximum_count: report.derived_version_maxima.length,
-    import_count: report.imports.length,
-    issue_count: report.issues.length,
-    limitation_count: report.limitations.length,
-  };
-  const shared = {
-    ...artifactReportContext(parent, "inspect_elf_dependencies", report),
-    unknowns:
-      report.coverage.status === "complete"
-        ? []
-        : [
-            report.coverage.reason ??
-              "Dynamic-dependency coverage is incomplete; no-match pages do not prove absence.",
-          ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(shared, view, summary, report.needed.length);
-  const indices = filterSet(view.indices);
-  const context = {
-    ...shared,
-    kind: "elf-dependencies" as const,
-    view,
-    dependencies: summary,
-  };
-  const boundedPage = <Row, Item>(
-    rows: readonly Row[],
-    project: (row: Row, index: number) => Item,
-    matches?: (row: Row) => boolean,
-  ) =>
-    ok({
-      ...context,
-      ...selectViewPageWithSingleRowFallback(
-        rows,
-        view,
-        { matches, project, candidateIndices: indices },
-        context,
-        "ELF dependency " + view.collection,
-      ),
-    });
-  if (view.collection === "issues")
-    return boundedPage(report.issues, indexedRow);
-  const fieldsOf = view.fields;
-  const allowed: readonly string[] =
-    fieldsByCollection[view.collection].options;
-  const name = nameFilter(view.names, view.name_prefixes);
-  const pageRows = <Row extends Record<string, unknown>>(
-    rows: readonly Row[],
-    label: string,
-    nameOf: (row: Row) => string | null,
+export const projectElfDependenciesView = createReportProjector(
+  elfDependenciesSchema,
+  ["summary", "elf-dependencies"],
+  "ELF dependency Evidence supports summary and elf-dependencies views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof elfDependenciesViewRequestSchema>,
+    report,
   ) => {
-    if (fieldsOf?.some((field) => !allowed.includes(field)))
-      return invalidAnalysisView(
-        `Selected ${label} fields do not belong to those rows; available fields: ${allowed.join(", ")}.`,
-      );
-    const columns = new Set<string>(fieldsOf ?? allowed);
-    const projectRow = (row: Row, sourceIndex: number) =>
-      indexedRow(pickFields(row, columns), sourceIndex);
-    const matchesName =
-      name === undefined ? undefined : (row: Row) => name(nameOf(row));
-    return boundedPage(rows, projectRow, matchesName);
-  };
-  switch (view.collection) {
-    case "needed":
-      return pageRows(report.needed, "needed", (row) => row.name);
-    case "versions":
-      return pageRows(
-        report.version_requirements.files.flatMap(({ file, versions }) =>
-          versions.map((version) => ({ file, ...version })),
+    const summary = {
+      artifact: report.artifact,
+      format: report.format,
+      byte_order: report.byte_order,
+      machine: report.machine,
+      architecture: report.architecture,
+      type: report.type,
+      type_name: report.type_name,
+      interpreter: report.interpreter,
+      dynamic: report.dynamic,
+      version_definitions: {
+        status: report.version_definitions.status,
+        location: report.version_definitions.location,
+      },
+      coverage: report.coverage,
+      needed_count: report.needed.length,
+      version_count: report.version_requirements.files.reduce(
+        (count, file) => count + file.versions.length,
+        0,
+      ),
+      definition_count: report.version_definitions.names.length,
+      derived_maximum_count: report.derived_version_maxima.length,
+      import_count: report.imports.length,
+      issue_count: report.issues.length,
+      limitation_count: report.limitations.length,
+    };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_elf_dependencies", report),
+      unknowns:
+        report.coverage.status === "complete"
+          ? []
+          : [
+              report.coverage.reason ??
+                "Dynamic-dependency coverage is incomplete; no-match pages do not prove absence.",
+            ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, summary, report.needed.length);
+    const indices = filterSet(view.indices);
+    const context = {
+      ...shared,
+      kind: "elf-dependencies" as const,
+      view,
+      dependencies: summary,
+    };
+    const boundedPage = <Row, Item>(
+      rows: readonly Row[],
+      project: (row: Row, index: number) => Item,
+      matches?: (row: Row) => boolean,
+    ) =>
+      ok({
+        ...context,
+        ...selectViewPageWithSingleRowFallback(
+          rows,
+          view,
+          { matches, project, candidateIndices: indices },
+          context,
+          "ELF dependency " + view.collection,
         ),
-        "version",
-        (row) => row.name,
-      );
-    case "definitions":
-      return pageRows(
-        report.version_definitions.names,
-        "version-definition",
-        (row) => row.name,
-      );
-    case "maxima":
-      return pageRows(
-        report.derived_version_maxima,
-        "derived-maximum",
-        (row) => row.namespace,
-      );
-    case "imports":
-      return pageRows(report.imports, "import", (row) => row.name);
-  }
-};
+      });
+    if (view.collection === "issues")
+      return boundedPage(report.issues, indexedRow);
+    const fieldsOf = view.fields;
+    const allowed: readonly string[] =
+      fieldsByCollection[view.collection].options;
+    const name = nameFilter(view.names, view.name_prefixes);
+    const pageRows = <Row extends Record<string, unknown>>(
+      rows: readonly Row[],
+      label: string,
+      nameOf: (row: Row) => string | null,
+    ) => {
+      if (fieldsOf?.some((field) => !allowed.includes(field)))
+        return invalidAnalysisView(
+          `Selected ${label} fields do not belong to those rows; available fields: ${allowed.join(", ")}.`,
+        );
+      const columns = new Set<string>(fieldsOf ?? allowed);
+      const projectRow = (row: Row, sourceIndex: number) =>
+        indexedRow(pickFields(row, columns), sourceIndex);
+      const matchesName =
+        name === undefined ? undefined : (row: Row) => name(nameOf(row));
+      return boundedPage(rows, projectRow, matchesName);
+    };
+    switch (view.collection) {
+      case "needed":
+        return pageRows(report.needed, "needed", (row) => row.name);
+      case "versions":
+        return pageRows(
+          report.version_requirements.files.flatMap(({ file, versions }) =>
+            versions.map((version) => ({ file, ...version })),
+          ),
+          "version",
+          (row) => row.name,
+        );
+      case "definitions":
+        return pageRows(
+          report.version_definitions.names,
+          "version-definition",
+          (row) => row.name,
+        );
+      case "maxima":
+        return pageRows(
+          report.derived_version_maxima,
+          "derived-maximum",
+          (row) => row.namespace,
+        );
+      case "imports":
+        return pageRows(report.imports, "import", (row) => row.name);
+    }
+  },
+);
