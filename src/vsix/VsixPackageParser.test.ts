@@ -1,3 +1,4 @@
+import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
@@ -840,40 +841,12 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
       ]),
     ),
   });
-  // The end-of-central-directory record declares the archive's entry total.
-  const packed = Buffer.from(bytes);
-  const declared = packed.readUInt16LE(
-    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  await expectZipEnumerationEntryLimit(bytes, (maximum) =>
+    parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_entries: maximum,
+    }),
   );
-  expect(declared).toBeGreaterThan(20);
-  const original = ZipReader.prototype.getEntriesGenerator;
-  let yielded = 0;
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-      for await (const entry of original.call(this, options)) {
-        yielded += 1;
-        yield entry;
-      }
-      return true;
-    });
-  try {
-    await expect(
-      parseVsixPackage(bytes, artifactOf(bytes), {
-        ...defaults,
-        max_entries: 2,
-      }),
-    ).rejects.toMatchObject({
-      constructor: ParseFailureError,
-      failure: {
-        kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: declared },
-      },
-    });
-    expect(yielded).toBe(3);
-  } finally {
-    enumeration.mockRestore();
-  }
 });
 
 it("refuses a vsixmanifest larger than the metadata budget before reading it", async () => {
