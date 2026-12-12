@@ -24,7 +24,10 @@ export class BoundedOutputExcerpt {
 
   append(chunk: Buffer): void {
     this.#total += chunk.byteLength;
-    const headCount = Math.min(chunk.byteLength, this.#headLimit - this.#headBytes);
+    const headCount = Math.min(
+      chunk.byteLength,
+      this.#headLimit - this.#headBytes,
+    );
     if (headCount > 0) {
       this.#headChunks.push(Buffer.from(chunk.subarray(0, headCount)));
       this.#headBytes += headCount;
@@ -46,7 +49,10 @@ export class BoundedOutputExcerpt {
       return;
     }
     const writeAt = (this.#tailStart + this.#tailLength) % this.#ringCapacity;
-    const firstWrite = Math.min(retained.byteLength, this.#ringCapacity - writeAt);
+    const firstWrite = Math.min(
+      retained.byteLength,
+      this.#ringCapacity - writeAt,
+    );
     retained.copy(ring, writeAt, 0, firstWrite);
     if (firstWrite < retained.byteLength) retained.copy(ring, 0, firstWrite);
     const total = this.#tailLength + retained.byteLength;
@@ -54,7 +60,8 @@ export class BoundedOutputExcerpt {
       this.#tailLength = total;
       return;
     }
-    this.#tailStart = (this.#tailStart + (total - this.#ringCapacity)) % this.#ringCapacity;
+    this.#tailStart =
+      (this.#tailStart + (total - this.#ringCapacity)) % this.#ringCapacity;
     this.#tailLength = this.#ringCapacity;
   }
 
@@ -66,11 +73,19 @@ export class BoundedOutputExcerpt {
   }
 
   #tailBuffer(): Buffer {
-    if (this.#tailRing === undefined || this.#tailLength === 0) return EMPTY_BUFFER;
-    if (this.#tailStart === 0) return this.#tailRing.subarray(0, this.#tailLength);
-    const firstLen = Math.min(this.#tailLength, this.#ringCapacity - this.#tailStart);
+    if (this.#tailRing === undefined || this.#tailLength === 0)
+      return EMPTY_BUFFER;
+    if (this.#tailStart === 0)
+      return this.#tailRing.subarray(0, this.#tailLength);
+    const firstLen = Math.min(
+      this.#tailLength,
+      this.#ringCapacity - this.#tailStart,
+    );
     if (firstLen === this.#tailLength)
-      return this.#tailRing.subarray(this.#tailStart, this.#tailStart + firstLen);
+      return this.#tailRing.subarray(
+        this.#tailStart,
+        this.#tailStart + firstLen,
+      );
     const joined = Buffer.allocUnsafe(this.#tailLength);
     this.#tailRing.copy(joined, 0, this.#tailStart, this.#tailStart + firstLen);
     this.#tailRing.copy(joined, firstLen, 0, this.#tailLength - firstLen);
@@ -84,7 +99,8 @@ export class BoundedOutputExcerpt {
   get text(): string {
     const headBytes = this.#headBuffer();
     const tailBytes = this.#tailBuffer();
-    if (!this.truncated) return Buffer.concat([headBytes, tailBytes]).toString("utf8");
+    if (!this.truncated)
+      return Buffer.concat([headBytes, tailBytes]).toString("utf8");
 
     const head = decodeTruncatedHead(headBytes);
     const tailLimit = this.limit - this.#headLimit;
@@ -115,7 +131,12 @@ const decodeTruncatedTail = (bytes: Buffer, limit: number): string => {
 /** Omit only a suffix that could still form a valid UTF-8 code point. */
 const decodeTruncatedHead = (bytes: Buffer): string => {
   let start = bytes.length - 1;
-  while (start >= 0 && bytes.length - start < 4 && (bytes[start]! & 0xc0) === 0x80) start -= 1;
+  while (
+    start >= 0 &&
+    bytes.length - start < 4 &&
+    (bytes[start]! & 0xc0) === 0x80
+  )
+    start -= 1;
   const first = bytes[start];
   if (first === undefined) return bytes.toString("utf8");
   const width = utf8Width(first);
@@ -125,7 +146,8 @@ const decodeTruncatedHead = (bytes: Buffer): string => {
   const maximumSecond = first === 0xed ? 0x9f : first === 0xf4 ? 0x8f : 0xbf;
   const incomplete =
     bytes.length - start < width &&
-    (second === undefined || (second >= minimumSecond && second <= maximumSecond));
+    (second === undefined ||
+      (second >= minimumSecond && second <= maximumSecond));
   return bytes.toString("utf8", 0, incomplete ? start : bytes.length);
 };
 
