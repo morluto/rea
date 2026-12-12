@@ -1502,6 +1502,263 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
   });
 });
 
+/** A 4,803-byte C++ struct encoding, longer than one 4 KiB page. */
+const longTypeEncoding = `{Wide=${'"m"i'.repeat(1199)}}`;
+
+/**
+ * Fixture whose `state` ivar type is `longTypeEncoding` at the start of the
+ * mapping's second page. Without the terminator, the string runs to the end
+ * of the only mapping.
+ */
+const longStringFixture = (terminated: boolean) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longTypeEncoding.length + 1);
+  page.copy(bytes);
+  // __DATA vmsize and filesize cover the appended string.
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  // Root class and metaclass, so superclass bindings add no coverage reasons.
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x518);
+  bytes.write(
+    terminated ? `${longTypeEncoding}\0` : `${longTypeEncoding}i`,
+    page.length,
+  );
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C metadata strings longer than a page", () => {
+  it("decodes a type encoding of any length that ends inside its mapping", () => {
+    const result = longStringFixture(true);
+    expect(longTypeEncoding).toHaveLength(4803);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      "Fixture",
+      "Fixture",
+    ]);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: longTypeEncoding,
+        offset: 8,
+        size: 0,
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("reports a string without a terminator before its mapping ends", () => {
+    const result = longStringFixture(false);
+    expect(result.objc_classes).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Unterminated or unmapped metadata string 0x100001000",
+    });
+  });
+});
+
+/** 163,847 characters: two copies fit 100 records × 4,096, three do not. */
+const sharedTypeEncoding = `{Wide=${'"m"i'.repeat(40_960)}}`;
+
+/**
+ * Fixture whose ivars `state`, `tail` and `registrar` take their types from
+ * `sharedTypeEncoding`, each starting `starts[index]` characters into it.
+ */
+const sharedStringFixture = (
+  maxRecords: number,
+  starts: readonly [number, number, number] = [0, 0, 0],
+) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + sharedTypeEncoding.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeUInt32LE(3, 0x504);
+  for (const [index, [entry, offset, name]] of (
+    [
+      [0x508, 0x580, 0x5a0],
+      [0x528, 0x6a0, 0x6c0],
+      [0x548, 0x6a8, 0x6d0],
+    ] as const
+  ).entries()) {
+    bytes.writeBigUInt64LE(base + BigInt(offset), entry);
+    bytes.writeBigUInt64LE(base + BigInt(name), entry + 8);
+    bytes.writeBigUInt64LE(
+      base + BigInt(page.length + (starts[index] ?? 0)),
+      entry + 16,
+    );
+    bytes.writeUInt32LE(3, entry + 24);
+    bytes.writeUInt32LE(8, entry + 28);
+  }
+  bytes.write("tail\0", 0x6c0);
+  bytes.write("registrar\0", 0x6d0);
+  bytes.write(`${sharedTypeEncoding}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+/** 150,000 characters: one class name copied into three rows passes 409,600. */
+const longClassName = "N".repeat(150_000);
+
+/** Fixture whose class and metaclass are named `longClassName`. */
+const longClassNameFixture = (maxRecords: number) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longClassName.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.write(`${longClassName}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+/** A class name and a selector shorter than 4,096 bytes, which the earlier reader accepted. */
+const pageSizedClassName = `Class${"A".repeat(2195)}`;
+const pageSizedSelector = `method${"b".repeat(3394)}`;
+
+/**
+ * Fixture whose class and metaclass are named `pageSizedClassName` and whose
+ * method is `pageSizedSelector`. The class, its ivar and the method's
+ * implementation take three records.
+ */
+const pageSizedNamesFixture = (maxRecords: number) => {
+  const page = fixture();
+  const names = `${pageSizedClassName}\0${pageSizedSelector}\0`;
+  const bytes = Buffer.alloc(page.length + names.length);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.writeBigUInt64LE(
+    base + BigInt(page.length + pageSizedClassName.length + 1),
+    0x488,
+  );
+  bytes.write(names, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+describe("Metadata text that rows repeat", () => {
+  it("keeps a low max_records result whose strings the earlier reader accepted", () => {
+    // Its rows repeat the names past 3 × 4,096 characters, but strings
+    // shorter than 4,096 bytes are not charged.
+    const result = pageSizedNamesFixture(3);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      pageSizedClassName,
+    ]);
+    expect(
+      result.objc_dispatch_implementations.map(({ class_name, selector }) => ({
+        class_name,
+        selector,
+      })),
+    ).toEqual([
+      { class_name: pageSizedClassName, selector: pageSizedSelector },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringMatching(/; max_records_reached$/u),
+    });
+  });
+
+  it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
+    const result = sharedStringFixture(100);
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+
+  it("counts a class name once for each row that copies it", () => {
+    const withheld = longClassNameFixture(100);
+    expect(withheld.objc_classes).toEqual([]);
+    expect(
+      withheld.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      )?.reason,
+    ).toMatch(/rows that copy strings that long would pass 409600/u);
+    expect(
+      longClassNameFixture(1000).objc_classes.map(
+        ({ name }) => name === longClassName,
+      ),
+    ).toEqual([true, true]);
+  });
+
+  it("represents every repeat when max_records allows the text", () => {
+    const result = sharedStringFixture(200);
+    expect(
+      result.objc_ivars.map(({ name, type_encoding }) => ({
+        name,
+        shared: type_encoding === sharedTypeEncoding,
+      })),
+    ).toEqual([
+      { name: "state", shared: true },
+      { name: "tail", shared: true },
+      { name: "registrar", shared: true },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("fails the record whose distinct strings pass the allowance", () => {
+    // Three suffixes of one run are three decoded strings.
+    const result = sharedStringFixture(100, [0, 1, 2]);
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars.map(({ name }) => name)).toEqual([
+      "state",
+      "tail",
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+});
+
 describe("Apple dispatch coverage ownership", () => {
   it("keeps unsupported pointers and record truncation explicit", () => {
     const bytes = fixture();

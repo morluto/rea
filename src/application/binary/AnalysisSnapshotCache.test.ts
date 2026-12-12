@@ -1405,8 +1405,8 @@ it("keeps revision-6 dispatch Evidence as history without replaying it", () => {
     },
   );
   const currentProfile = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE;
-  expect(currentProfile.provider.version).toBe("apple-metadata-reader-7");
-  expect(currentProfile.parameters.revision).toBe(7);
+  expect(currentProfile.provider.version).toBe("apple-metadata-reader-8");
+  expect(currentProfile.parameters.revision).toBe(8);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
