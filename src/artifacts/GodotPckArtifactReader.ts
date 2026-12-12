@@ -1,4 +1,7 @@
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  artifactFileByteSource,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   DEFAULT_GODOT_READER_LIMITS,
@@ -249,7 +252,11 @@ const readGodotPckHeader = async (
   admittedLocation?: GodotPckLocation,
 ): Promise<GodotPckMetadata> => {
   const location =
-    admittedLocation ?? (await locateGodotPck(handle, size, signal));
+    admittedLocation ??
+    (await locateGodotPck(
+      artifactFileByteSource(handle, size, signal),
+      signal,
+    ));
   if (location === undefined)
     throw formatFailure("no standalone header or executable trailer");
   const { start, end, embedded } = location;
