@@ -69,6 +69,37 @@ const cases = [
     },
     observation: { address: "0x100101b0", value: "rea_ppc_entry" },
   },
+  {
+    architecture: "tricore",
+    target: {
+      ...commonTarget,
+      architecture: "tricore",
+      availableArchitectures: ["tricore"],
+      tricore: {
+        elfClass: 32,
+        byteOrder: "little",
+        type: 2,
+        flags: 0x0040_0000,
+      },
+    },
+    profile: {
+      tricore_elf: {
+        elf_class: 32,
+        byte_order: "little",
+        type: 2,
+        flags: 0x0040_0000,
+      },
+    },
+    changed: {
+      tricore_elf: {
+        elf_class: 32,
+        byte_order: "little",
+        type: 2,
+        flags: 0x2000_0000,
+      },
+    },
+    observation: { address: "0x80000100", value: "rea_tricore_entry" },
+  },
 ] as const satisfies readonly {
   architecture: string;
   target: BinaryTarget;

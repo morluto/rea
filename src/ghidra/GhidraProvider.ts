@@ -111,6 +111,7 @@ const GHIDRA_ARCHITECTURES = {
   "6502": true,
   riscv: true,
   powerpc: true,
+  tricore: true,
   m68k: true,
   hexagon: true,
   xtensa: true,
