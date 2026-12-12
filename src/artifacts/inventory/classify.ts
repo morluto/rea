@@ -117,6 +117,8 @@ export const classifyAndHashRootForInventory = async (
     | "espFlashSelection"
     | "selectedRootFormat"
     | "readerLimits"
+    | "maxRootFileBytes"
+    | "retainRootSource"
   >,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
 ): Promise<RootInventoryClassification> => {
@@ -165,6 +167,15 @@ export const classifyAndHashRootForInventory = async (
         "integrity",
         `Root artifact changed before inventory: ${path}`,
         { integrityCheck: "container-identity" },
+      );
+    if (
+      options.maxRootFileBytes !== undefined &&
+      initial.size > options.maxRootFileBytes
+    )
+      throw new ArtifactReaderFailure(
+        "limit",
+        `Selected artifact exceeds byte limit (${String(initial.size)} > ${String(options.maxRootFileBytes)} bytes): ${path}`,
+        { boundary: "file-size", observedBytes: BigInt(initial.size) },
       );
     // Prior probe state can prove replacement without interpreting any bytes.
     const probes = new ArtifactEmbeddedFormatProbes(
@@ -221,7 +232,10 @@ export const classifyAndHashRootForInventory = async (
         ...(recognitionLimitations.length === 0
           ? {}
           : { recognitionLimitations }),
-        rootSource: retainSource ? source : undefined,
+        rootSource:
+          retainSource || options.retainRootSource === true
+            ? source
+            : undefined,
         readerAdmission:
           typeof classified !== "string"
             ? classified

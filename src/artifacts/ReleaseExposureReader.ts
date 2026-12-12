@@ -92,7 +92,8 @@ import {
 } from "../config/asarHeaderAdmission.js";
 import { ArtifactTraversalObservation } from "./ArtifactTraversalObservation.js";
 import { classifyEmbeddedExecutablePackage } from "./inventory/classify.js";
-import { inventoryArtifactInScope } from "./inventory/ArtifactInventory.js";
+import { withArtifactInventoryMembersInScope } from "./inventory/ArtifactInventory.js";
+import type { ArtifactInventoryMemberAccess } from "./inventory/types.js";
 import { createArtifactReader } from "./createArtifactReader.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -280,16 +281,7 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
           ]);
         if (info.isDirectory())
           return ok(await scanDirectory(input.path, context));
-        const snapshot = await readStableArtifact(
-          input.path,
-          maxFileBytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        return ok(
-          await scanFile(input.path, snapshot.bytes, snapshot.sha256, context),
-        );
+        return ok(await scanFile(input.path, context));
       });
     } catch (cause) {
       return err(releaseExposureFailure(cause, input.path, maxFileBytes));
@@ -300,74 +292,130 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
 const scanDirectory = async (
   path: string,
   context: ScanContext,
-): Promise<ReleaseExposureScan> => {
-  const inventory = await inventoryArtifactInScope(path, {
-    acquisitionLimits: {
-      maximumEntries: MAX_RELEASE_EXPOSURE_INVENTORY_ENTRIES,
-      maximumBytes: MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
-    },
-    // Signing an unpacked native module after packaging is routine. Record the
-    // contradiction instead of refusing the whole audit.
-    integrity: "record-and-continue",
-    resourceScope: context.resources,
-    signal: context.signal,
-    selectedPath: path,
-    asarHeaderAdmission: context.asarHeaderAdmission,
-  });
-  return consumeInventory({
-    ...context,
+): Promise<ReleaseExposureScan> =>
+  withArtifactInventoryMembersInScope(
     path,
-    directory: true,
-    sha256: null,
-    subjectSha256: inventory.manifest.root_sha256,
-    snapshot: null,
-    inventory,
-  });
-};
-
-const scanFile = async (
-  path: string,
-  bytes: Buffer,
-  sha256: string,
-  context: ScanContext,
-): Promise<ReleaseExposureScan> => {
-  let inventory: ArtifactInventoryResult | undefined;
-  const limitations: string[] = [];
-  try {
-    inventory = await inventoryArtifactInScope(path, {
+    {
       acquisitionLimits: {
         maximumEntries: MAX_RELEASE_EXPOSURE_INVENTORY_ENTRIES,
         maximumBytes: MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
       },
+      // Signing an unpacked native module after packaging is routine. Record the
+      // contradiction instead of refusing the whole audit.
       integrity: "record-and-continue",
       resourceScope: context.resources,
       signal: context.signal,
       selectedPath: path,
-      expectedRootSha256: sha256,
       asarHeaderAdmission: context.asarHeaderAdmission,
-    });
-  } catch (cause) {
-    // This inventory rereads the selected artifact itself.
-    rethrowReadFailure(cause, "container-identity");
-    // A named admission owns its recovery; keep it typed as the directory scan does.
-    if (cause instanceof ArtifactReaderFailure && cause.admission !== undefined)
-      throw cause;
-    limitations.push(
-      "Artifact inventory did not complete. Member coverage is unknown.",
+    },
+    (inventory, inventoryMembers) =>
+      consumeInventory({
+        ...context,
+        path,
+        directory: true,
+        sha256: null,
+        subjectSha256: inventory.manifest.root_sha256,
+        snapshot: null,
+        inventory,
+        inventoryMembers,
+      }),
+  );
+
+const scanFile = async (
+  path: string,
+  context: ScanContext,
+): Promise<ReleaseExposureScan> => {
+  let inventoryCompleted = false;
+  try {
+    return await withArtifactInventoryMembersInScope(
+      path,
+      {
+        acquisitionLimits: {
+          maximumEntries: MAX_RELEASE_EXPOSURE_INVENTORY_ENTRIES,
+          maximumBytes: MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
+        },
+        integrity: "record-and-continue",
+        resourceScope: context.resources,
+        signal: context.signal,
+        selectedPath: path,
+        asarHeaderAdmission: context.asarHeaderAdmission,
+        maxRootFileBytes: context.maxFileBytes,
+        retainRootSource: true,
+      },
+      async (inventory, inventoryMembers) => {
+        inventoryCompleted = true;
+        const rawReadRoot = inventoryMembers.readRootBytes;
+        const canStreamRoot =
+          rawReadRoot !== undefined &&
+          inventoryMembers.readRootRange !== undefined &&
+          inventoryMembers.rootSize !== undefined;
+        let cachedRootBytes: Promise<Buffer> | undefined;
+        const members: ArtifactInventoryMemberAccess = canStreamRoot
+          ? {
+              ...inventoryMembers,
+              readRootBytes: (maximumBytes, readSignal) =>
+                (cachedRootBytes ??= rawReadRoot(maximumBytes, readSignal)),
+            }
+          : inventoryMembers;
+        const snapshot = canStreamRoot
+          ? null
+          : (
+              await readStableArtifact(
+                path,
+                context.maxFileBytes,
+                context.signal,
+                undefined,
+                context.resources,
+              )
+            ).bytes;
+        const sha256 = inventory.manifest.root_sha256;
+        return consumeInventory({
+          ...context,
+          path,
+          directory: false,
+          sha256,
+          subjectSha256: sha256,
+          snapshot,
+          inventory,
+          inventoryMembers: members,
+        });
+      },
     );
+  } catch (cause) {
+    if (inventoryCompleted) throw cause;
+    // This inventory reads the selected artifact itself.
+    rethrowReadFailure(cause, "container-identity");
+    // Selected-file admission, OS path, I/O, and file-size bounds must surface directly.
+    if (
+      !(cause instanceof ArtifactReaderFailure) ||
+      cause.admission !== undefined ||
+      cause.reason === "path" ||
+      cause.reason === "io" ||
+      (cause.reason === "limit" && cause.boundary === "file-size")
+    )
+      throw cause;
   }
+  const snapshot = await readStableArtifact(
+    path,
+    context.maxFileBytes,
+    context.signal,
+    undefined,
+    context.resources,
+  );
   const scanned = await consumeInventory({
     ...context,
     path,
     directory: false,
-    sha256,
-    subjectSha256: sha256,
-    snapshot: bytes,
-    inventory,
+    sha256: snapshot.sha256,
+    subjectSha256: snapshot.sha256,
+    snapshot: snapshot.bytes,
+    inventory: undefined,
   });
   return {
-    ...prependLimitations(scanned, limitations),
-    coverage: inventory === undefined ? "unknown" : scanned.coverage,
+    ...prependLimitations(scanned, [
+      "Artifact inventory did not complete. Member coverage is unknown.",
+    ]),
+    coverage: "unknown",
   };
 };
 
@@ -391,6 +439,7 @@ interface ConsumeInput extends ScanContext {
   readonly subjectSha256: string;
   readonly snapshot: Buffer | null;
   readonly inventory: ArtifactInventoryResult | undefined;
+  readonly inventoryMembers?: ArtifactInventoryMemberAccess | undefined;
 }
 
 const consumeInventory = async (
@@ -420,6 +469,9 @@ const consumeInventory = async (
         const [first, ...remaining] = [
           ...input.siblingCleanup,
           ...(await releaseContainers(containers, input.resources)),
+          ...(input.inventoryMembers === undefined
+            ? []
+            : await input.inventoryMembers.releaseResources()),
         ];
         if (first !== undefined)
           throw input.resources.cleanupFailure({ kind: "completed" }, [
@@ -539,16 +591,10 @@ const scanOccurrences = async (
   );
   progress.assemble = () => assembleScan(input, state, rootFormat);
   if (EXTRACTABLE.has(rootFormat)) state.formats.add(rootFormat);
-  if (input.snapshot !== null)
-    await examineSelectedFile(state, input, rootFormat, input.snapshot);
+  if (!input.directory) await examineSelectedFile(state, input, rootFormat);
   for (const occurrence of occurrences) {
     if (input.signal?.aborted) throw cancelledBy(OPERATION, input.signal);
-    if (
-      !input.directory &&
-      occurrence.parent_occurrence_id === null &&
-      input.snapshot !== null
-    )
-      continue;
+    if (!input.directory && occurrence.parent_occurrence_id === null) continue;
     const packaged = packageAncestor(occurrence, byId, formatOf);
     const format = formatOf(occurrence);
     const logical = occurrence.logical_path;
@@ -1057,21 +1103,55 @@ const examineSelectedFile = async (
   state: ScanState,
   input: ConsumeInput,
   rootFormat: string,
-  bytes: Buffer,
 ): Promise<void> => {
-  const nativeFormat = asNativeFormat(rootFormat) ?? sniffNativeFormat(bytes);
+  const members = input.inventoryMembers;
+  const rootSize = input.snapshot?.length ?? members?.rootSize ?? 0;
+  const fullBytes =
+    input.snapshot !== null
+      ? input.snapshot
+      : members?.readRootBytes !== undefined &&
+          rootSize <= MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES
+        ? await members.readRootBytes(input.maxFileBytes, input.signal)
+        : null;
+  const prefix =
+    fullBytes ??
+    (members?.readRootRange !== undefined
+      ? await members.readRootRange(
+          0,
+          Math.min(
+            rootSize,
+            Math.max(4096, MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES),
+          ),
+          input.signal,
+        )
+      : Buffer.alloc(0));
+  const nativeFormat = asNativeFormat(rootFormat) ?? sniffNativeFormat(prefix);
   if (nativeFormat !== null) {
     state.native.set(input.path, nativeFormat);
     if (input.sha256 !== null)
       state.nativeDigests.set(input.path, input.sha256);
   }
-  if (nativeFormat === "pe") readPdb(state, bytes, input.path);
-  else if (
-    nativeFormat === null &&
-    peHeaderState(bytes, bytes.length) === "malformed"
-  ) {
-    noteUnresolvedPe(state, input.path, "malformed");
-    return;
+  if (nativeFormat === "pe") {
+    const peBytes =
+      fullBytes ??
+      (await members?.readRootBytes?.(input.maxFileBytes, input.signal)) ??
+      prefix;
+    readPdb(state, peBytes, input.path);
+  } else if (nativeFormat === null) {
+    const headerState = peHeaderState(prefix, rootSize);
+    if (headerState === "unexamined" && members?.readRootBytes !== undefined) {
+      const peBytes = await members.readRootBytes(
+        input.maxFileBytes,
+        input.signal,
+      );
+      if (peHeaderState(peBytes, peBytes.length) === "malformed") {
+        noteUnresolvedPe(state, input.path, "malformed");
+        return;
+      }
+    } else if (headerState === "malformed") {
+      noteUnresolvedPe(state, input.path, "malformed");
+      return;
+    }
   }
   await examineMember(state, input, {
     logical: basename(input.path),
@@ -1081,10 +1161,18 @@ const examineSelectedFile = async (
     kind: "file",
     kindStated: false,
     encrypted: false,
-    declaredSize: bytes.length,
+    declaredSize: rootSize,
     location: input.path,
     packageFormat: null,
-    read: (budget) => Promise.resolve(fitAllowance(bytes, budget)),
+    read: async (budget) => {
+      if (fullBytes !== null) return fitAllowance(fullBytes, budget);
+      if (budget < rootSize) return overAllowance(prefix);
+      if (members?.readRootBytes === undefined) return { kind: "unread" };
+      return fitAllowance(
+        await members.readRootBytes(input.maxFileBytes, input.signal),
+        budget,
+      );
+    },
   });
 };
 
@@ -2437,9 +2525,9 @@ const readOccurrence = async (
   }
   if (located !== null && !compressed && parent !== undefined) {
     if (
-      input.snapshot !== null &&
       parent.parent_occurrence_id === null &&
       located.offset >= 0 &&
+      input.snapshot !== null &&
       located.offset + located.length <= input.snapshot.length
     )
       return fitAllowance(
@@ -2449,6 +2537,30 @@ const readOccurrence = async (
         ),
         budget,
       );
+    if (
+      parent.parent_occurrence_id === null &&
+      located.offset >= 0 &&
+      input.inventoryMembers?.readRootRange !== undefined &&
+      input.inventoryMembers.rootSize !== undefined &&
+      located.offset + located.length <= input.inventoryMembers.rootSize
+    ) {
+      if (located.length > budget) {
+        const prefix = await input.inventoryMembers.readRootRange(
+          located.offset,
+          Math.min(located.length, MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES),
+          input.signal,
+        );
+        return overAllowance(prefix);
+      }
+      return fitAllowance(
+        await input.inventoryMembers.readRootRange(
+          located.offset,
+          located.length,
+          input.signal,
+        ),
+        budget,
+      );
+    }
     const parentPath = diskPath(input, parent, byId, formatOf);
     if (parentPath !== null) {
       const bytes = await readSpan(
@@ -2467,8 +2579,33 @@ const readOccurrence = async (
   }
   const filePath = diskPath(input, occurrence, byId, formatOf);
   if (filePath === null) return { kind: "unread" };
-  if (input.snapshot !== null && filePath === input.path)
-    return fitAllowance(input.snapshot, budget);
+  if (filePath === input.path) {
+    if (input.snapshot !== null) return fitAllowance(input.snapshot, budget);
+    if (
+      input.inventoryMembers?.readRootRange !== undefined &&
+      input.inventoryMembers.readRootBytes !== undefined &&
+      input.inventoryMembers.rootSize !== undefined
+    ) {
+      if (budget < input.inventoryMembers.rootSize) {
+        const prefix = await input.inventoryMembers.readRootRange(
+          0,
+          Math.min(
+            input.inventoryMembers.rootSize,
+            MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES,
+          ),
+          input.signal,
+        );
+        return overAllowance(prefix);
+      }
+      return fitAllowance(
+        await input.inventoryMembers.readRootBytes(
+          input.maxFileBytes,
+          input.signal,
+        ),
+        budget,
+      );
+    }
+  }
   return readDiskMember(
     filePath,
     budget,
@@ -2834,6 +2971,28 @@ const readContainerMember = async (
   const format = asPackageFormat(parentFormat);
   if (format === null) return { kind: "unread" };
   try {
+    const bound = input.inventoryMembers?.entryForOccurrence(
+      occurrence.occurrence_id,
+    );
+    if (bound !== undefined) {
+      if (bound.entry.kind !== "file") return { kind: "unread" };
+      // The container digest binds packed members to the captured snapshot. An
+      // unpacked member is read from its companion on disk, so it is bound to
+      // the digest inventory recorded for that member instead.
+      return await readEntryBytes(
+        bound.reader,
+        bound.entry,
+        budget,
+        state,
+        input.signal,
+        bound.entry.unpacked === true && memberSha256 !== undefined
+          ? {
+              sha256: memberSha256,
+              changed: `ASAR member changed before interpretation: ${occurrence.logical_path}`,
+            }
+          : undefined,
+      );
+    }
     const container = await openContainer(
       containers,
       parent.occurrence_id,

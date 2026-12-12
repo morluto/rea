@@ -69,6 +69,8 @@ import { HTML_INLINE_SCRIPT_LOCATION_LIMIT } from "../domain/javascript/htmlArti
 import { ReleaseExposureReader } from "./ReleaseExposureReader.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { AsarArtifactReader } from "./AsarArtifactReader.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { withArtifactInventoryMembersInScope } from "./inventory/ArtifactInventory.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 
 const python310Archive = (
@@ -114,6 +116,14 @@ const inventoryRead = vi.hoisted(() => ({
       >),
 }));
 
+const inventoryMemberWrap = vi.hoisted(() => ({
+  wrap: undefined as
+    | undefined
+    | ((
+        members: import("./inventory/types.js").ArtifactInventoryMemberAccess,
+      ) => import("./inventory/types.js").ArtifactInventoryMemberAccess),
+}));
+
 vi.mock("./inventory/ArtifactInventory.js", async () => {
   const actual = await vi.importActual<
     typeof import("./inventory/ArtifactInventory.js")
@@ -123,6 +133,29 @@ vi.mock("./inventory/ArtifactInventory.js", async () => {
     inventoryArtifactInScope: (
       ...args: Parameters<typeof actual.inventoryArtifactInScope>
     ) => (inventoryRead.impl ?? actual.inventoryArtifactInScope)(...args),
+    withArtifactInventoryMembersInScope: async <T>(
+      ...args: Parameters<typeof actual.withArtifactInventoryMembersInScope<T>>
+    ): Promise<T> => {
+      const [inputPath, options, consume] = args;
+      if (inventoryRead.impl !== undefined) {
+        const inventory = await inventoryRead.impl(inputPath, options);
+        return consume(inventory, {
+          entryForOccurrence: () => undefined,
+          releaseResources: () => Promise.resolve([]),
+        });
+      }
+      return actual.withArtifactInventoryMembersInScope(
+        inputPath,
+        options,
+        (inventory, members) =>
+          consume(
+            inventory,
+            inventoryMemberWrap.wrap === undefined
+              ? members
+              : inventoryMemberWrap.wrap(members),
+          ),
+      );
+    },
   };
 });
 
@@ -1010,7 +1043,7 @@ describe("ReleaseExposureReader package carrier identity", () => {
       const observed: string[] = [];
       let released = false;
       try {
-        const result = await withPostInventoryArchive(
+        const result = await withPostInventoryFallbackArchive(
           archive,
           (source) => {
             const prepare = source.prepareContainer?.bind(source);
@@ -1998,6 +2031,34 @@ describe("ReleaseExposureReader nested packages in a host", () => {
 });
 
 const withPostInventoryArchive = async <T>(
+  _archive: string,
+  wrap: (reader: ArtifactReader) => ArtifactReader,
+  run: () => Promise<T>,
+): Promise<T> => {
+  const wrappedReaders = new WeakMap<ArtifactReader, ArtifactReader>();
+  const wrapOnce = (reader: ArtifactReader): ArtifactReader => {
+    const cached = wrappedReaders.get(reader);
+    if (cached !== undefined) return cached;
+    const wrapped = wrap(reader);
+    wrappedReaders.set(reader, wrapped);
+    return wrapped;
+  };
+  inventoryMemberWrap.wrap = (members) => ({
+    ...members,
+    entryForOccurrence: (occurrenceId) => {
+      const bound = members.entryForOccurrence(occurrenceId);
+      if (bound === undefined) return undefined;
+      return { reader: wrapOnce(bound.reader), entry: bound.entry };
+    },
+  });
+  try {
+    return await run();
+  } finally {
+    inventoryMemberWrap.wrap = undefined;
+  }
+};
+
+const withPostInventoryFallbackArchive = async <T>(
   archive: string,
   wrap: (reader: ArtifactReader) => ArtifactReader,
   run: () => Promise<T>,
@@ -3809,15 +3870,28 @@ describe("ReleaseExposureReader unexpanded package PE reads", () => {
       join(root, "app.asar"),
       asarArchive([{ name: "native.node", bytes: elf }]),
     );
-    createdReaders.wrap = (reader, path) => {
-      if (path !== join(root, "app.asar")) return reader;
+    const wrappedReaders = new WeakMap<ArtifactReader, ArtifactReader>();
+    const wrapAsarReader = (reader: ArtifactReader): ArtifactReader => {
+      const existing = wrappedReaders.get(reader);
+      if (existing !== undefined) return existing;
       const open = reader.open.bind(reader);
       reader.open = (entry, signal) =>
         entry.path.endsWith("native.node")
           ? Promise.reject(new Error("member read failed"))
           : open(entry, signal);
+      wrappedReaders.set(reader, reader);
       return reader;
     };
+    inventoryMemberWrap.wrap = (members) => ({
+      ...members,
+      entryForOccurrence: (occurrenceId) => {
+        const bound = members.entryForOccurrence(occurrenceId);
+        if (bound === undefined) return undefined;
+        return { reader: wrapAsarReader(bound.reader), entry: bound.entry };
+      },
+    });
+    createdReaders.wrap = (reader, path) =>
+      path === join(root, "app.asar") ? wrapAsarReader(reader) : reader;
     try {
       const scanned = await inspect(root);
       expect(scanned.coverage).toBe("unknown");
@@ -3826,6 +3900,7 @@ describe("ReleaseExposureReader unexpanded package PE reads", () => {
       );
       expect(scanned.extractable.unreadable_members).toBe(1);
     } finally {
+      inventoryMemberWrap.wrap = undefined;
       createdReaders.wrap = undefined;
     }
   });
@@ -4254,7 +4329,7 @@ describe("ReleaseExposureReader same-name members", () => {
         const result =
           listing === "complete"
             ? await inspect()
-            : await withPostInventoryArchive(
+            : await withPostInventoryFallbackArchive(
                 file,
                 (source) => {
                   const entries = source.entries.bind(source);
@@ -6035,6 +6110,90 @@ describe("ReleaseExposureReader embedded package recognition limits", () => {
       );
     } finally {
       bunSpy.mockRestore();
+    }
+  });
+});
+
+describe("ReleaseExposureReader inventory reuse regressions", () => {
+  it("reuses the inventory root descriptor on a selected archive without calling readStableArtifact", async () => {
+    const root = await createTestTempDirectory("rea-release-root-reuse-");
+    const archive = join(root, "app.asar");
+    await writeFile(archive, sourceMapArchive());
+    const real = stableRead.impl;
+    const calls: string[] = [];
+    stableRead.impl = async (...args) => {
+      calls.push(args[0]);
+      return (real as NonNullable<typeof real>)(...args);
+    };
+    try {
+      const scanned = await inspect(archive);
+      expect(calls).toEqual([]);
+      expect(scanned.source_maps.embedded).toBe(1);
+      expect(scanned.text_members.scanned).toBeGreaterThanOrEqual(2);
+    } finally {
+      stableRead.impl = real;
+    }
+  });
+
+  it("reuses the inventory AsarArtifactReader for directory ASAR members without reopening", async () => {
+    const root = await createTestTempDirectory("rea-release-dir-asar-reuse-");
+    const archive = join(root, "app.asar");
+    await writeFile(archive, sourceMapArchive());
+    const readerPaths: string[] = [];
+    createdReaders.wrap = (source, path) => {
+      readerPaths.push(path);
+      return source;
+    };
+    try {
+      const scanned = await inspect(root);
+      expect(readerPaths).not.toContain(archive);
+      expect(scanned.source_maps.embedded).toBe(1);
+    } finally {
+      createdReaders.wrap = undefined;
+    }
+  });
+
+  it("refuses an oversized selected file before hashing with file-size requirement", async () => {
+    const root = await createTestTempDirectory("rea-release-oversized-fast-");
+    const bigFile = join(root, "oversized.bin");
+    await writeFile(bigFile, Buffer.alloc(64, 0x41));
+    const reader = new ReleaseExposureReader();
+    try {
+      const result = await reader.inspect(
+        { path: bigFile, max_file_bytes: 16 },
+        undefined,
+        ignoreText,
+      );
+      if (result.ok) throw new Error("Expected file-size limit failure");
+      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        details: {
+          limit: { parameter: "max_file_bytes", required_value: 64 },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("closes owned readers and root handle if a scoped member consumer throws before releasing", async () => {
+    const root = await createTestTempDirectory("rea-release-throw-cleanup-");
+    const archive = join(root, "app.asar");
+    await writeFile(archive, sourceMapArchive());
+    const closeSpy = vi.spyOn(AsarArtifactReader.prototype, "close");
+    const scope = new ArtifactResourceScope();
+    try {
+      await expect(
+        withArtifactInventoryMembersInScope(
+          archive,
+          { resourceScope: scope, retainRootSource: true },
+          () => Promise.reject(new Error("consumer aborted")),
+        ),
+      ).rejects.toThrow("consumer aborted");
+      expect(closeSpy).toHaveBeenCalled();
+    } finally {
+      closeSpy.mockRestore();
+      await scope.close();
     }
   });
 });
