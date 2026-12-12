@@ -1,7 +1,8 @@
-import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 
-import { ensureGeneratedFile, readNormalizedText } from "./generated-file.mjs";
+import { readNormalizedText } from "./generated-file.mjs";
+import { syncBundledPluginSkill } from "./plugin-skill-sync.mjs";
 
 // Identity fields follow the shared plugin manifest checked for local Cursor
 // publication (name, release version, repository, skill, and icon). The
@@ -17,44 +18,7 @@ const CURSOR_PLUGIN_REPOSITORY = "https://github.com/morluto/rea";
 const GENERATE_COMMAND = "node scripts/generate-cursor-plugin-skill.mjs";
 const INSTALL_LINK_MARKERS = ["install-mcp", "deeplink/mcp", "mcp-install"];
 
-const failure = (code, detail) => {
-  const error = new Error(`${code}: ${detail}`);
-  error.code = code;
-  return error;
-};
-
 const cursorServerArgs = (version) => ["-y", `rea-agents@${version}`, "mcp"];
-
-/** Relative file inventory for one skill directory, in stable order. */
-const cursorPluginSkillPaths = async (directory, prefix = "") => {
-  const paths = [];
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (cause) {
-    if (cause?.code === "ENOENT") return null;
-    throw cause;
-  }
-  for (const entry of entries.sort((left, right) =>
-    left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
-  )) {
-    const relativePath = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    if (entry.isDirectory())
-      paths.push(
-        ...(await cursorPluginSkillPaths(
-          join(directory, entry.name),
-          relativePath,
-        )),
-      );
-    else if (entry.isFile()) paths.push(relativePath);
-    else
-      throw failure(
-        "cursor_plugin_skill_inventory",
-        `Skill bundle requires regular files or directories: ${relativePath}`,
-      );
-  }
-  return paths;
-};
 
 const skillFrontmatter = (content) => {
   if (!content.startsWith("---\n")) return null;
@@ -123,44 +87,19 @@ export const cursorPluginBundleIssues = ({
 };
 
 /** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
-export const syncCursorPluginSkill = async ({ root, check }) => {
-  const sourceRoot = join(root, AUTHORED_SKILL_DIRECTORY);
-  const outputRoot = join(root, CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL);
-  const sourcePaths = await cursorPluginSkillPaths(sourceRoot);
-  if (sourcePaths === null)
-    throw failure(
-      "cursor_plugin_skill_inventory",
-      `Authored skill is missing: ${AUTHORED_SKILL_DIRECTORY}`,
-    );
-  if (!check) await rm(outputRoot, { recursive: true, force: true });
-  for (const relativePath of sourcePaths) {
-    const source = await readNormalizedText(join(sourceRoot, relativePath));
-    if (!check)
-      await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
-    try {
-      await ensureGeneratedFile({
-        path: join(outputRoot, relativePath),
-        source,
-        check,
-        generateCommand: GENERATE_COMMAND,
-      });
-    } catch (cause) {
-      throw failure(
-        "cursor_plugin_skill_stale",
-        cause instanceof Error ? cause.message : String(cause),
-      );
-    }
-  }
-  const outputPaths = await cursorPluginSkillPaths(outputRoot);
-  if (
-    outputPaths === null ||
-    JSON.stringify(outputPaths) !== JSON.stringify(sourcePaths)
-  )
-    throw failure(
-      "cursor_plugin_skill_inventory",
-      "Cursor plugin skill inventory drifted; run node scripts/generate-cursor-plugin-skill.mjs",
-    );
-};
+export const syncCursorPluginSkill = async ({
+  root = process.cwd(),
+  check = false,
+} = {}) =>
+  syncBundledPluginSkill({
+    root,
+    sourceSkillPath: AUTHORED_SKILL_DIRECTORY,
+    outputSkillPath: join(CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL),
+    pluginLabel: "Cursor",
+    codePrefix: "cursor_plugin_skill",
+    generateCommand: GENERATE_COMMAND,
+    check,
+  });
 
 /** Read the committed plugin and report structured contract issues. */
 export const inspectCursorPluginBundle = async (root) => {

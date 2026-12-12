@@ -802,6 +802,7 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
   }
   expect(
     await classifyPaths([
+      ".antigravity-plugin/skills/reverse-engineer-anything/SKILL.md",
       ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md",
     ]),
   ).toMatchObject({

@@ -177,6 +177,7 @@
         "!docs/public/product-catalog.json",
         "!docs/verification/managed-conformance-*.json",
         ".agents/skills/**",
+        ".antigravity-plugin/skills/**",
         ".cursor-plugin/skills/**",
         ".github/pull_request_template.md",
         "README*.md",

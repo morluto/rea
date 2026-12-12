@@ -10,10 +10,12 @@
     "node_modules/**",
     "CHANGELOG.md",
     "package-lock.json",
+    ".antigravity-plugin/plugin.json",
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
     "mcp.json",
+    "mcp_config.json",
     "_reference/**",
     "third_party/**",
     ".codex-plugin/mcp.json"

@@ -51,6 +51,19 @@ const codexServerConfigSchema = z.object({
 });
 const cursorPluginManifest = ".cursor-plugin/plugin.json";
 const cursorPluginServer = "mcp.json";
+const antigravityPluginManifest = ".antigravity-plugin/plugin.json";
+const antigravityPluginServer = "mcp_config.json";
+const antigravityServerConfigSchema = z.object({
+  mcpServers: z.object({
+    rea: z.object({
+      command: z.literal("node"),
+      args: z.tuple([
+        z.literal("${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs"),
+        z.string().min(1),
+      ]),
+    }),
+  }),
+});
 const cursorServerConfigSchema = z.object({
   mcpServers: z.object({
     rea: z.object({
@@ -297,6 +310,19 @@ async function validateCandidate(
   versions.push([cursorPluginManifest, cursorManifest.version]);
   const cursorServer = await read(cursorPluginServer, cursorServerConfigSchema);
   const cursorPin = cursorServer.mcpServers.rea.args[1];
+  const antigravityManifest = await read(
+    antigravityPluginManifest,
+    versionSchema,
+  );
+  versions.push([antigravityPluginManifest, antigravityManifest.version]);
+  const antigravityServer = await read(
+    antigravityPluginServer,
+    antigravityServerConfigSchema,
+  );
+  launches.push([
+    antigravityPluginServer,
+    antigravityServer.mcpServers.rea.args[1],
+  ]);
   // Catalogs are generated and checked from this candidate by the release job;
   // they are not version authority stored in the immutable source tree.
   const generated = await git([
