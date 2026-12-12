@@ -280,6 +280,11 @@ export const documentationSections = [
         "guides/android/",
       ),
       guideAtRoute(
+        "Android UI discovery and actions",
+        "/adb-ui-automation",
+        "guides/android/",
+      ),
+      guideAtRoute(
         "Flutter build identification",
         "/flutter-analysis",
         "guides/android/",
