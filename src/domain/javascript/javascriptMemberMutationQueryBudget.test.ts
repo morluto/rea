@@ -140,7 +140,7 @@ describe("recursive calls in sources with dynamic imports", () => {
   it("closes a mutual return cycle and retains its non-recursive alternative", () => {
     const ir = analyzeJavaScriptSemantics(
       `const lazy = () => import("./page.js");
-       export function result(unknown, n) {
+       export function result(n) {
          const shared = { x: 1 };
          function first(i) { return i ? second(i - 1) : shared; }
          function second(i) { return first(i); }
@@ -151,20 +151,32 @@ describe("recursive calls in sources with dynamic imports", () => {
       { aliasStates: 256, source: "request" },
     );
     expect(ir.coverage.resourceLimits ?? []).not.toContain("alias-selections");
-    expect(onlyCallable(ir, "result").returnSites[0]?.value.status).not.toBe(
-      "literal",
-    );
+    expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject({
+      status: "unknown",
+    });
   });
 
-  it("collapses a growing call projection without exhausting the source", () => {
-    const ir = analyzeJavaScriptSemantics(
-      `const lazy = () => import("./page.js");
-       function child(n) { return n ? child(n - 1).next : {}; }
-       const settings = {};
-       settings.debug = true;`,
-      tightPrecision,
-      { aliasStates: 256, source: "request" },
-    );
-    expect(ir.coverage.resourceLimits).toContain("alias-selections");
-  });
+  it.each([
+    ["shared", { status: "unknown" }],
+    ["{}", { status: "literal", value: 1 }],
+  ] as const)(
+    "collapses a growing call projection with %s at its base",
+    (base, expected) => {
+      const ir = analyzeJavaScriptSemantics(
+        `const lazy = () => import("./page.js");
+         export function result(n) {
+           const shared = { x: 1 };
+           function child(i) { return i ? child(i - 1).next : { next: ${base} }; }
+           child(n).next.x = 2;
+           return shared.x;
+         }`,
+        tightPrecision,
+        { aliasStates: 256, source: "request" },
+      );
+      expect(ir.coverage.resourceLimits).toContain("alias-selections");
+      expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject(
+        expected,
+      );
+    },
+  );
 });
