@@ -33,15 +33,10 @@ import {
 } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
-
-const cursorClientAt = (configPath: string) =>
-  ({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    format: "json",
-    configPath,
-  }) as const;
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
 
 const codexClientAt = (configPath: string) =>
   ({
@@ -97,7 +92,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(existing, original);
     await chmod(existing, 0o640);
 
-    const client = cursorClientAt(existing);
+    const client = cursorJsonClient(existing);
     expect(
       await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "configured" });
@@ -124,7 +119,7 @@ const editedSinceSetup = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
   const configPath = join(root, ".cursor", "mcp.json");
   await mkdir(dirname(configPath), { recursive: true });
-  const client = cursorClientAt(configPath);
+  const client = cursorJsonClient(configPath);
   const beforeSetup = '{"keep":"before setup"}\n';
   await writeFile(configPath, beforeSetup);
   expect(
@@ -306,7 +301,7 @@ it("accepts a literal UTF-8 replacement character without changing its value", a
   ]);
   await writeFile(configPath, original);
   const result = await configureClientConfiguration(
-    cursorClientAt(configPath),
+    cursorJsonClient(configPath),
     {},
     ownedPackageCommand,
   );
@@ -384,7 +379,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     await chmod(root, 0o500);
     try {
       expect(
-        await configureClientConfiguration(cursorClientAt(configPath)),
+        await configureClientConfiguration(cursorJsonClient(configPath)),
       ).toMatchObject({
         status: "failed",
         reason: "write",
@@ -580,9 +575,9 @@ it
     await chmod(configPath, mode);
     const host = systemUninstallHost(root);
     try {
-      expect((await host.removeClient(cursorClientAt(configPath))).status).toBe(
-        "removed",
-      );
+      expect(
+        (await host.removeClient(cursorJsonClient(configPath))).status,
+      ).toBe("removed");
       expect((await lstat(configPath)).mode & 0o777).toBe(mode);
       expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
         mcpServers: {},
