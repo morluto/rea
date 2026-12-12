@@ -1,10 +1,6 @@
 {
   "src/application/decompileDirectory/exportTree.ts": 1,
   "src/application/environment/environmentExport.ts": 1,
-  "src/application/environment/environmentState.ts": 1,
-  "src/application/environment/environmentStateAnswer.ts": 1,
-  "src/application/environment/environmentStateStore.ts": 2,
-  "src/application/environment/environmentTools.ts": 1,
   "src/application/investigation/InvestigationRetention.ts": 1,
   "src/application/reverse/ReverseEngineeringService.ts": 1,
   "src/cli/cliJsonInput.ts": 2,

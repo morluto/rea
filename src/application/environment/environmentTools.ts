@@ -12,6 +12,7 @@ import {
   type JsonObject,
 } from "../../domain/analysisView/environmentStateRules.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   schemaBytes,
   type EnvironmentToolSchema,
@@ -481,11 +482,16 @@ export const environmentToolDefinitions = (
           reserved_bytes: ENVIRONMENT_CATALOG_LIMIT_BYTES - remaining,
           json_bytes_per_utf16_unit: 6,
         },
-        {
-          retryable: false,
-          remediationAction:
-            "Project a smaller capture or manifest before serving it; complete inputs remain in Evidence.",
-        },
+        fixedAllowanceOptions(
+          "The environment discovery reservation",
+          "bytes",
+          {
+            limit: ENVIRONMENT_CATALOG_LIMIT_BYTES,
+            unit: "reserved bytes",
+            narrowing:
+              "Project a smaller capture or manifest before serving it; complete inputs remain in Evidence.",
+          },
+        ),
       ),
     );
   if (

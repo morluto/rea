@@ -297,6 +297,8 @@ export class EnvironmentStateStore {
               collection_history_bytes: historyBytes,
             },
             {
+              // Collections added since the last reset occupy the budget.
+              measuredExhaustion: true,
               retryable: false,
               remediationAction:
                 "Reset the served state or load a smaller state to clear generated collection history, then use fewer distinct collection paths.",
@@ -580,6 +582,8 @@ export class EnvironmentStateStore {
         "The write would take the served state past the size data/add loads",
         { max_state_bytes: STATE_INTAKE_LIMIT_BYTES, state_bytes: bytes },
         {
+          // The held state occupies the intake size; deleting makes room.
+          measuredExhaustion: true,
           retryable: false,
           remediationAction:
             "Delete entities, or restore a smaller state with data/reset or data/add.",

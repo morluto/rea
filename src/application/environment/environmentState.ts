@@ -12,6 +12,7 @@ import {
   AnalysisResourceConstraintError,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { inspectAnalysisViewValidated } from "../analysisView/AnalysisViewService.js";
@@ -272,11 +273,12 @@ export const admitServedState = (
           "capacity",
           "The derived state is larger than data/add loads, so it cannot be served",
           { max_state_bytes: STATE_INTAKE_LIMIT_BYTES, state_bytes: bytes },
-          {
-            retryable: false,
-            remediationAction:
+          fixedAllowanceOptions("The served state intake allowance", "bytes", {
+            limit: STATE_INTAKE_LIMIT_BYTES,
+            unit: "bytes",
+            narrowing:
               "Capture fewer or smaller responses, or serve the environment as replay only.",
-          },
+          }),
         ),
       )
     : ok(state);
