@@ -170,6 +170,80 @@ function* moduleTransferRecords(
   for (const value of module.moduleLinks) yield { kind: "module-link", value };
 }
 
+function* projectionTransferRecords(
+  projection: JavaScriptSemanticFileProjection,
+): Generator<unknown> {
+  yield {
+    kind: "projection-header",
+    value: {
+      roots: projection.roots,
+      nodesTruncated: projection.nodesTruncated,
+      ...(projection.omittedUnknownOccurrences === undefined
+        ? {}
+        : {
+            omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
+          }),
+    },
+  };
+  for (const value of projection.evidenceContexts)
+    yield { kind: "evidence-context", value };
+  for (const value of projection.nodes) yield { kind: "node", value };
+  for (const value of projection.relations) yield { kind: "relation", value };
+  for (const value of projection.unknowns) yield { kind: "unknown", value };
+  for (const value of projection.fingerprints)
+    yield { kind: "fingerprint", value };
+}
+
+const isModuleTransferKind = (kind: string): boolean =>
+  kind === "module-header" ||
+  kind === "scope" ||
+  kind === "binding" ||
+  kind === "callable" ||
+  kind === "module-link";
+
+/** Measure validated module and graph transfer rows using exact NDJSON framing without writing a file. */
+export const measureJavaScriptAnalysisTransfer = (
+  module: JavaScriptModuleSemanticIr | null,
+  projection: JavaScriptSemanticFileProjection | null,
+  transferBytes = TRANSFER_BYTES,
+): {
+  readonly moduleBytes: number;
+  readonly moduleRecords: number;
+  readonly graphBytes: number;
+  readonly graphRecords: number;
+} => {
+  assertTransferByteBudget(transferBytes);
+  let bytes = 0;
+  let moduleBytes = 0;
+  let moduleRecords = 0;
+  let graphBytes = 0;
+  let graphRecords = 0;
+  const countRecord = (input: unknown): void => {
+    const { size, kind } = encodeTransferRecord(input, bytes, transferBytes);
+    bytes += size;
+    if (isModuleTransferKind(kind)) {
+      moduleBytes += size;
+      moduleRecords += 1;
+    } else {
+      graphBytes += size;
+      graphRecords += 1;
+    }
+  };
+  const projectionRecords =
+    projection === null ? undefined : projectionTransferRecords(projection);
+  if (projectionRecords !== undefined) {
+    const first = projectionRecords.next();
+    if (!first.done) countRecord(first.value);
+  }
+  if (module !== null) {
+    for (const record of moduleTransferRecords(module)) countRecord(record);
+  }
+  if (projectionRecords !== undefined) {
+    for (const record of projectionRecords) countRecord(record);
+  }
+  return { moduleBytes, moduleRecords, graphBytes, graphRecords };
+};
+
 /** Measure actual validated module rows before allocating an unadmittable graph. */
 export const measureJavaScriptModuleTransfer = (
   module: JavaScriptModuleSemanticIr,
@@ -225,11 +299,7 @@ export const writeJavaScriptAnalysisTransfer = async (
     );
     bytes += size;
     records += 1;
-    if (
-      ["module-header", "scope", "binding", "callable", "module-link"].includes(
-        kind,
-      )
-    ) {
+    if (isModuleTransferKind(kind)) {
       moduleBytes += size;
       moduleRecords += 1;
     } else {
@@ -241,28 +311,11 @@ export const writeJavaScriptAnalysisTransfer = async (
     if (batchBytes >= BATCH_BYTES) await flush();
   };
   return withOwnedFileHandle(path, owner, {}, async () => {
-    await append({
-      kind: "projection-header",
-      value: {
-        roots: projection.roots,
-        nodesTruncated: projection.nodesTruncated,
-        ...(projection.omittedUnknownOccurrences === undefined
-          ? {}
-          : {
-              omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
-            }),
-      },
-    });
+    const projectionRecords = projectionTransferRecords(projection);
+    const first = projectionRecords.next();
+    if (!first.done) await append(first.value);
     for (const record of moduleTransferRecords(module)) await append(record);
-    for (const value of projection.evidenceContexts)
-      await append({ kind: "evidence-context", value });
-    for (const value of projection.nodes) await append({ kind: "node", value });
-    for (const value of projection.relations)
-      await append({ kind: "relation", value });
-    for (const value of projection.unknowns)
-      await append({ kind: "unknown", value });
-    for (const value of projection.fingerprints)
-      await append({ kind: "fingerprint", value });
+    for (const record of projectionRecords) await append(record);
     await flush();
     return {
       bytes,

@@ -86,7 +86,10 @@ import {
   javaScriptForwardedTransferRemediation,
   javaScriptTransferRetentionBytes,
 } from "./JavaScriptAnalysisTransfer.js";
-import type { JavaScriptSourceCacheEntryMetadata } from "./JavaScriptSourceAnalysisCache.js";
+import type {
+  JavaScriptSourceCacheEntryMetadata,
+  JavaScriptSourceTransferMetrics,
+} from "./JavaScriptSourceAnalysisCache.js";
 import {
   JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES,
   JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
@@ -193,6 +196,7 @@ export class JavaScriptAnalysisWorker {
    */
   #retained = new Budget(0);
   #staticCapacityBytes = 0;
+  #lastTransferMetrics: JavaScriptSourceTransferMetrics | undefined;
   /** Null when the runtime enforces the V8 heap flags instead. */
   readonly #processMemoryLimitBytes: number | null;
   readonly #onStdout = (chunk: Buffer | string): void => {
@@ -345,6 +349,10 @@ export class JavaScriptAnalysisWorker {
     this.#staticCapacityBytes = Math.floor(capacity * STATIC_CAPACITY_SHARE);
   }
 
+  get lastTransferMetrics(): JavaScriptSourceTransferMetrics | undefined {
+    return this.#lastTransferMetrics;
+  }
+
   /** Analyze inert source; hard worker failure does not terminate this process. */
   async analyze(
     file: JavaScriptArtifactFile,
@@ -359,8 +367,10 @@ export class JavaScriptAnalysisWorker {
     let javascript: JavaScriptStaticAnalysis | null = null;
     let module: JavaScriptModuleSemanticIr | null = null;
     let projection: JavaScriptSemanticFileProjection | null = null;
+    let staticBytes = 0;
     const id = randomUUID();
     const sourceIndex = this.#nextSourceIndex++;
+    this.#lastTransferMetrics = undefined;
     this.#applicationProjectionFailure = undefined;
     this.#parentCapacityExhaustion = undefined;
     this.#revokedStaticProjections = [];
@@ -470,6 +480,7 @@ export class JavaScriptAnalysisWorker {
             );
           const previousPhase = this.#phase;
           this.#phase = "checkpoint-read";
+          staticBytes = response.bytes;
           javascript = await this.#readCheckpoint(
             id,
             file.path,
@@ -519,6 +530,13 @@ export class JavaScriptAnalysisWorker {
             "JavaScript worker completed before a static checkpoint",
           );
         if (response.descriptor === null) {
+          this.#lastTransferMetrics = {
+            staticBytes,
+            moduleBytes: 0,
+            moduleRecords: 0,
+            graphBytes: 0,
+            graphRecords: 0,
+          };
           result = ok({ javascript, module: null, projection: null });
           break;
         }
@@ -565,6 +583,24 @@ export class JavaScriptAnalysisWorker {
         this.#retained.chargeOverCommitting(
           moduleEstimate + (retainGraph ? graphEstimate : 0),
         );
+        if (retainGraph) {
+          this.#lastTransferMetrics = {
+            staticBytes,
+            moduleBytes: descriptor.module_bytes,
+            moduleRecords: descriptor.module_records,
+            graphBytes: descriptor.graph_bytes,
+            graphRecords: descriptor.graph_records,
+          };
+        }
+        if (retainGraph) {
+          this.#lastTransferMetrics = {
+            staticBytes,
+            moduleBytes: descriptor.module_bytes,
+            moduleRecords: descriptor.module_records,
+            graphBytes: descriptor.graph_bytes,
+            graphRecords: descriptor.graph_records,
+          };
+        }
         result = retainGraph
           ? ok({ javascript, module, projection: decoded.projection })
           : err({
@@ -684,6 +720,7 @@ export class JavaScriptAnalysisWorker {
     | Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>
     | undefined
   > {
+    this.#lastTransferMetrics = undefined;
     if (isAbortedSignal(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),

@@ -22,19 +22,23 @@ import type {
 import type { JavaScriptPackageType } from "../../domain/javascript/javascriptSourceParser.js";
 import { DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { PRODUCT_IDENTITY } from "../../identity.js";
+import { measureJavaScriptAnalysisTransfer } from "./JavaScriptAnalysisTransfer.js";
 
 const DEFAULT_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 
-export interface JavaScriptSourceCacheEntryMetadata {
-  readonly path: string;
-  readonly sha256: string;
-  readonly bytes: number;
+export interface JavaScriptSourceTransferMetrics {
   readonly staticBytes: number;
   readonly moduleBytes: number;
   readonly moduleRecords: number;
   readonly graphBytes: number;
   readonly graphRecords: number;
+}
+
+export interface JavaScriptSourceCacheEntryMetadata extends JavaScriptSourceTransferMetrics {
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: number;
 }
 
 interface SerializedCacheRecord {
@@ -192,48 +196,39 @@ export class JavaScriptSourceAnalysisCache {
   }
 
   /** Persist an analysis result atomically on disk under bounded capacity; failures are non-fatal. */
-  async set(key: string, result: JavaScriptAnalyzedSource): Promise<void> {
+  async set(
+    key: string,
+    result: JavaScriptAnalyzedSource,
+    metrics?: JavaScriptSourceTransferMetrics,
+  ): Promise<void> {
     let encoded: Buffer;
-    let staticBytes: number;
-    let moduleBytes: number;
-    let moduleRecords: number;
-    let graphBytes: number;
-    let graphRecords: number;
+    let resolvedMetrics: JavaScriptSourceTransferMetrics;
     try {
       const record: SerializedCacheRecord = { version: 1, key, result };
       encoded = Buffer.from(JSON.stringify(record), "utf8");
-      staticBytes = Buffer.byteLength(
-        JSON.stringify(result.javascript),
-        "utf8",
-      );
-      moduleBytes =
-        result.module === null
-          ? 0
-          : Buffer.byteLength(JSON.stringify(result.module), "utf8");
-      moduleRecords =
-        result.module === null
-          ? 0
-          : 1 +
-            result.module.scopes.length +
-            result.module.bindings.length +
-            result.module.callables.length +
-            result.module.moduleLinks.length;
-      graphBytes =
-        result.projection === null
-          ? 0
-          : Buffer.byteLength(JSON.stringify(result.projection), "utf8");
-      graphRecords =
-        result.projection === null
-          ? 0
-          : 1 +
-            result.projection.evidenceContexts.length +
-            result.projection.nodes.length +
-            result.projection.relations.length +
-            result.projection.unknowns.length +
-            result.projection.fingerprints.length;
+      if (metrics !== undefined) {
+        resolvedMetrics = metrics;
+      } else {
+        const staticBytes = Buffer.byteLength(
+          JSON.stringify(result.javascript),
+          "utf8",
+        );
+        const transfer = measureJavaScriptAnalysisTransfer(
+          result.module,
+          result.projection,
+        );
+        resolvedMetrics = { staticBytes, ...transfer };
+      }
     } catch {
       return;
     }
+    const {
+      staticBytes,
+      moduleBytes,
+      moduleRecords,
+      graphBytes,
+      graphRecords,
+    } = resolvedMetrics;
     if (
       encoded.length > this.#maxEntryBytes ||
       encoded.length > this.#maxTotalBytes

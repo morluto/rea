@@ -7,6 +7,10 @@ import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptA
 import type { JavaScriptAnalyzedSource } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
+import {
+  javaScriptTransferRetentionBytes,
+  measureJavaScriptAnalysisTransfer,
+} from "./JavaScriptAnalysisTransfer.js";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
 import { createJavaScriptSourceAnalysis } from "./JavaScriptSourceAnalysis.js";
 import {
@@ -314,6 +318,58 @@ describe("JavaScriptSourceAnalysisCache", () => {
     } finally {
       workerCloseSpy.mockRestore();
       cacheCloseSpy.mockRestore();
+      await scope.close();
+    }
+  });
+
+  it("records exact transfer metrics matching measureJavaScriptAnalysisTransfer on worker completion", async () => {
+    const scope = new ArtifactResourceScope();
+    const file = makeSourceFile(
+      "src/metrics-parity.mjs",
+      "export function add(a, b) { return a + b; }",
+      "5".repeat(64),
+    );
+    const setSpy = vi.spyOn(JavaScriptSourceAnalysisCache.prototype, "set");
+    try {
+      const port = await createJavaScriptSourceAnalysis(
+        { heapMb: 256, timeoutMs: 30_000 },
+        1,
+        { scope },
+      );
+      const analyzed = await port.analyze(file, {
+        nodes: 20_000,
+        unknowns: 20_000,
+      });
+      await port.close();
+      expect(analyzed.ok).toBe(true);
+      expect(setSpy).toHaveBeenCalledTimes(1);
+      const [key, storedResult, metrics] = setSpy.mock.calls[0]!;
+      expect(typeof key).toBe("string");
+      expect(metrics).toBeDefined();
+      const expectedTransfer = measureJavaScriptAnalysisTransfer(
+        storedResult.module,
+        storedResult.projection,
+      );
+      expect(metrics!.staticBytes).toBeGreaterThan(0);
+      expect({
+        moduleBytes: metrics!.moduleBytes,
+        moduleRecords: metrics!.moduleRecords,
+        graphBytes: metrics!.graphBytes,
+        graphRecords: metrics!.graphRecords,
+      }).toEqual(expectedTransfer);
+      expect(
+        javaScriptTransferRetentionBytes(
+          metrics!.moduleBytes,
+          metrics!.moduleRecords,
+        ),
+      ).toBe(
+        javaScriptTransferRetentionBytes(
+          expectedTransfer.moduleBytes,
+          expectedTransfer.moduleRecords,
+        ),
+      );
+    } finally {
+      setSpy.mockRestore();
       await scope.close();
     }
   });

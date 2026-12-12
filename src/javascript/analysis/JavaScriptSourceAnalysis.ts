@@ -287,7 +287,11 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
       result.value.applicationProjectionFailure === undefined &&
       (result.value.revokedStaticProjections?.length ?? 0) === 0
     )
-      await this.cache.set(cacheKey, result.value);
+      await this.cache.set(
+        cacheKey,
+        result.value,
+        this.worker.lastTransferMetrics,
+      );
     return result;
   }
 
