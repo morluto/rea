@@ -516,7 +516,14 @@ it("keeps raw import spelling and incomplete provenance across an oversized Mach
       item: [row],
       source_total: null,
       source_exhaustive: false,
-      coverage: { total: 2, next_offset: offset === 0 ? 1 : null },
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("page exhaustion does not establish absence"),
+      ]),
+      coverage: {
+        total: 2,
+        exhausted: offset === 1,
+        next_offset: offset === 0 ? 1 : null,
+      },
       limitations: expect.arrayContaining([
         "nm output may omit stripped symbols.",
       ]),
