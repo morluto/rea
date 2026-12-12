@@ -1,10 +1,17 @@
 import { posix } from "node:path";
+import {
+  getNodeValue,
+  parseTree,
+  stripComments,
+  type ParseError,
+} from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
   unrecognizedInput,
   ParseFailureError,
@@ -188,13 +195,27 @@ const addDefaultCommandTitles = (
 ): VsixPackage["contributes"] => {
   let messages: unknown;
   if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) <=
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(
+      stripComments(text, " "),
+      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+    ) <= MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
   ) {
     try {
       messages = JSON.parse(text) as unknown;
-    } catch {
-      // Preserve the declared command rows if the optional defaults are malformed.
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      const errors: ParseError[] = [];
+      try {
+        const root = parseTree(text, errors, { allowTrailingComma: true });
+        if (root?.type === "object" && errors.length === 0)
+          messages = getNodeValue(root);
+      } catch (cause) {
+        if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+        limitations.push(
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+        );
+        return contributes;
+      }
     }
   }
   if (!isRecord(messages)) {

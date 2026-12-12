@@ -299,6 +299,63 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "with comments",
+    '{/* translators */ "demo.run.title":"Run // Demo"}',
+    "Run // Demo",
+  ],
+  [
+    "with trailing commas",
+    '{"demo.run.title":{"message":"Run","comment":["Hint",],},}',
+    "Run",
+  ],
+  [
+    "with a syntax error after a title",
+    '{"demo.run.title":"Run",,}',
+    undefined,
+  ],
+])("handles a default catalog %s", async (_label, catalog, title) => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: {
+        commands: [{ command: "demo.run", title: "%demo.run.title%" }],
+      },
+    }),
+    extraMembers: { "extension/package.nls.json": catalog },
+  });
+  const result = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  expect(result.contributes.commands).toEqual([
+    {
+      command: "demo.run",
+      title: "%demo.run.title%",
+      ...(title === undefined ? {} : { default_title: title }),
+    },
+  ]);
+});
+
+it("enforces the catalog value budget when a comment contains a quote", async () => {
+  const values = "0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: {
+        commands: [{ command: "demo.run", title: "%demo.run.title%" }],
+      },
+    }),
+    extraMembers: {
+      "extension/package.nls.json": `{/* " */ "demo.run.title":"Run","padding":[${values}0]}`,
+    },
+  });
+  const result = await parseVsixPackage(bytes, artifactOf(bytes), {
+    ...defaults,
+    max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+  });
+  expect(result.contributes.commands).toEqual([
+    { command: "demo.run", title: "%demo.run.title%" },
+  ]);
+  expect(result.limitations.join(" ")).toContain("manifest JSON allowance");
+});
+
 it.each([null, {}, { message: 42 }, { message: "   " }])(
   "preserves the raw title when a translation has no usable message (%j)",
   async (translation) => {
