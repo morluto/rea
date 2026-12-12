@@ -64,11 +64,17 @@ export const environmentServeSource = (
 };
 
 /** The fixture source and the state its server prepares at startup, as serving and export prepare it. */
-export const environmentServeServed = (
+export const environmentServeServed = async (
   fixture: EnvironmentServeFixture = environmentServeFixture(),
-): { readonly source: EnvironmentSource; readonly served: PreparedState } => {
+): Promise<{
+  readonly source: EnvironmentSource;
+  readonly served: PreparedState;
+}> => {
   const source = environmentServeSource(fixture);
-  return { source, served: prepareServedState(source, fixture.capture) };
+  return {
+    source,
+    served: await prepareServedState(source, fixture.capture),
+  };
 };
 
 /** Paths of the two Evidence files the serve command reads. */
@@ -168,13 +174,13 @@ export const environmentStateServeInputs = (
 };
 
 /** Compare a single probe against authenticated recorded rows. */
-export const compareRows = (
+export const compareRows = async (
   recorded: readonly TimedCaptureRow[],
   probe: readonly TimedCaptureRow[],
 ) => {
   const capture = timedCaptureEvidence(recorded);
   const fixture = environmentStateServeFixture(capture);
-  const report = compareEnvironment({
+  const report = await compareEnvironment({
     source: environmentServeSource(fixture),
     captureValue: capture,
     probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],

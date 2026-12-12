@@ -272,7 +272,14 @@ export const resolveEvidenceSource = async (
         ) ?? ok(selected),
     });
   const selected = resolveEvidenceInput(input, lookup);
-  return selected.ok
-    ? (options.resolveEvidence?.(selected.value, lookup, side) ?? selected)
-    : selected;
+  if (!selected.ok) return selected;
+  const resolved = await (options.resolveEvidence?.(
+    selected.value,
+    lookup,
+    side,
+  ) ?? selected);
+  if (!resolved.ok) return resolved;
+  if (options.signal?.aborted)
+    return err(cancelledBy(options.operation, options.signal));
+  return resolved;
 };

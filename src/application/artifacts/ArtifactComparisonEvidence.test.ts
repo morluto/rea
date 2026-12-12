@@ -22,6 +22,7 @@ import {
   EvidenceReferenceError,
 } from "../../domain/evidenceErrors.js";
 import { resolveArtifactInventoryEvidence } from "./ArtifactInventorySources.js";
+import { resolveArtifactComparisonSources } from "./ArtifactComparisonEvidence.js";
 import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import {
   artifactGraphDigest,
@@ -456,5 +457,39 @@ it("authenticates an alias summary of a selected flash image against its retaine
   expect(await resolveForComparison(summary.value, () => parent)).toEqual({
     ok: true,
     value: parent,
+  });
+});
+
+it("preserves cancellation while the current inventory owner resolves a retained summary", async () => {
+  const { parent, summary } = await artifactSummary();
+  const right = ARTIFACT_COMPARISON_EXAMPLE.right;
+  const records = new Map(
+    [parent, summary, right].map((record) => [record.evidence_id, record]),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancelled during inventory source resolution");
+  let parentReads = 0;
+  const result = await resolveArtifactComparisonSources(
+    {
+      left: { kind: "retained-evidence", evidence_id: summary.evidence_id },
+      right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+    },
+    (id) => {
+      if (id === parent.evidence_id) {
+        parentReads += 1;
+        controller.abort(reason);
+      }
+      return records.get(id);
+    },
+    { signal: controller.signal },
+  );
+  expect(parentReads).toBeGreaterThan(0);
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCancelledError",
+      operation: "compare_artifacts",
+      cause: reason,
+    },
   });
 });
