@@ -523,6 +523,7 @@ export const documentationSections = [
         "/sqlite-databases",
         "guides/data/",
       ),
+      guideAtRoute("Linux perf recordings", "/perf-recordings", "guides/data/"),
       guideAtRoute(
         "Recorded packet capture inspection",
         "/packet-captures",
