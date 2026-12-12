@@ -87,7 +87,7 @@ import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
   MAXIMUM_ARTIFACT_READER_COUNT,
 } from "./artifactReaderLimits.js";
-import { AGENT_BUDGET_OPERATIONS } from "./agentBudgetOperations.js";
+import { AGENT_BUDGET_OPERATIONS } from "./analysisView/retainedViewOperations.js";
 interface SettingDefinition {
   readonly environment?: string;
   readonly defaultValue: number | null;
