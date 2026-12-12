@@ -283,6 +283,42 @@ it("keeps exact literal targets exact", () => {
   ]);
 });
 
+// A page resolves a scheme-relative target against its own base, which
+// supplies only the scheme; special schemes read a backslash as a slash.
+it("removes URL userinfo from absolute and scheme-relative targets alike", () => {
+  expect(
+    endpoints(`
+        fetch("https://user:secret@api.example.test/items");
+        new WebSocket("//user:secret@api.example.test/socket");
+        navigator.sendBeacon("//user@api.example.test/beacon?id=1#part");
+        new EventSource("/\\\\user:secret@api.example.test/events");
+        fetch("/users/@me");
+      `),
+  ).toEqual([
+    expectedNetworkEndpoint(
+      "https://api.example.test/items",
+      "call:fetch",
+      undefined,
+    ),
+    expectedNetworkEndpoint(
+      "//api.example.test/socket",
+      "call:WebSocket",
+      undefined,
+    ),
+    expectedNetworkEndpoint(
+      "//api.example.test/beacon?id=1#part",
+      "call:navigator.sendBeacon",
+      undefined,
+    ),
+    expectedNetworkEndpoint(
+      "//api.example.test/events",
+      "call:EventSource",
+      undefined,
+    ),
+    expectedNetworkEndpoint("/users/@me", "call:fetch", undefined),
+  ]);
+});
+
 it("resolves inline Request constructor targets with literal URLs", () => {
   expect(
     endpoints(`

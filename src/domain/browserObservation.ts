@@ -336,10 +336,15 @@ export const sanitizeBrowserUrl = (value: string): SanitizedBrowserUrl => {
       };
 };
 
-const removeUrlUserInfo = (value: string, parsed: URL): string => {
+const removeUrlUserInfo = (
+  value: string,
+  parsed: URL,
+  // The scheme a placeholder base supplied; a scheme-relative value omits it.
+  omittedScheme = "",
+): string => {
   const { credentials } = parseRecordedTransportUrl(value);
   return credentials === null || credentials === "ambiguous"
-    ? credentialFreeHref(parsed)
+    ? credentialFreeHref(parsed).slice(omittedScheme.length)
     : `${value.slice(0, credentials.start)}${value.slice(credentials.end)}`;
 };
 
@@ -368,7 +373,18 @@ export const browserUrlTargetIdentity = (
     : unknownTarget("not-observed");
 };
 
-/** Normalize endpoint candidates without discarding local query or fragment data. */
+/**
+ * Normalize endpoint candidates without discarding local query or fragment
+ * data. A page resolves a scheme-relative target against its own http(s) base,
+ * which supplies only the scheme, so the target's userinfo is removed as well;
+ * the placeholder base only recognizes it.
+ */
 export const sanitizeEndpointCandidate = (value: string): string => {
-  return sanitizeBrowserUrl(value).url;
+  const observation = observeBrowserUrl(value);
+  if (observation.kind === "parsed") return observation.sanitized.url;
+  const resolved = URL.parse(value, "https://rea.invalid");
+  return resolved === null ||
+    (resolved.username === "" && resolved.password === "")
+    ? value
+    : removeUrlUserInfo(value, resolved, resolved.protocol);
 };
