@@ -11,26 +11,23 @@ import {
   parseDebianVersion,
 } from "./debPackage.js";
 
-it("splits Debian versions into epoch, upstream, and revision without inventing parts", () => {
-  expect(parseDebianVersion("1:2.03-1")).toEqual({
-    raw: "1:2.03-1",
-    epoch: 1,
-    upstream: "2.03",
-    revision: "1",
-  });
-  expect(parseDebianVersion("2.03")).toEqual({
-    raw: "2.03",
-    epoch: null,
-    upstream: "2.03",
-    revision: null,
-  });
-  expect(parseDebianVersion("1.0-1ubuntu2")).toEqual({
-    raw: "1.0-1ubuntu2",
-    epoch: null,
-    upstream: "1.0",
-    revision: "1ubuntu2",
-  });
-});
+it.each([
+  ["1:2.03-1", 1, "2.03", "1"],
+  ["2.03", null, "2.03", null],
+  ["1.0-1ubuntu2", null, "1.0", "1ubuntu2"],
+  ["000:2.0", 0, "2.0", null],
+  ["-0:2.0", 0, "2.0", null],
+  ["+1:2.0", 1, "2.0", null],
+  ["2147483647:2.03:4-1", 2_147_483_647, "2.03:4", "1"],
+] as const)(
+  "splits Debian version %s without inventing missing parts",
+  (raw, epoch, upstream, revision) => {
+    expect(parseDebianVersion(raw)).toEqual({
+      version: { raw, epoch, upstream, revision },
+      issue: null,
+    });
+  },
+);
 
 it("parses relationship alternatives, operators, and architecture qualifiers", () => {
   expect(parseDebianDependency("libc6 (>= 2.34)")).toEqual({

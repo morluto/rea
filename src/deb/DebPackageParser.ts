@@ -894,12 +894,8 @@ const parseControl = (
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
-    if (parsed.upstream.length === 0 || parsed.revision === "")
-      addControlIssue(
-        "Version",
-        "Version has an empty upstream version or Debian revision.",
-      );
-    else version = parsed;
+    version = parsed.version;
+    if (parsed.issue !== null) addControlIssue("Version", parsed.issue);
   }
   const installedText = textField("installed-size");
   let installed_size: number | null = null;
