@@ -81,7 +81,7 @@ def check_repository_links(root):
         parser.feed(path.read_text(encoding="utf-8"))
         sources[path] = parser.references
     for path, references in sources.items():
-        label = path.relative_to(root)
+        label = path.relative_to(root).as_posix()
         for reference, url in checked_references(references, label, errors):
             if url.hostname == "github.com":
                 match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
@@ -342,7 +342,7 @@ def check_site(site):
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
     for path, page in pages.items():
-        label = path.relative_to(site)
+        label = path.relative_to(site).as_posix()
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for identifier in page.copy_targets:
@@ -381,7 +381,7 @@ def check_site(site):
         try:
             ET.parse(path)
         except ET.ParseError as error:
-            errors.append(f"{path.relative_to(site)}: invalid SVG XML: {error}")
+            errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
     indexable, metadata_errors = check_search_metadata(site, pages)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
