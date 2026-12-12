@@ -1,3 +1,7 @@
+import {
+  parseArtifactInspectionEvidence,
+  parseArtifactInventorySubstep,
+} from "../../../support/parseArtifactInspectionEvidence.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -15,12 +19,7 @@ import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResol
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../../../src/domain/artifactGraph.js";
-import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../../../src/domain/evidence.js";
+import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -56,19 +55,13 @@ it("opens a .NET resource set as an archive target", async () => {
 
 it("inventories each resource with its value facts", async () => {
   const { path } = await writeResourceSet();
-  const evidence = parseEvidence(
+  const inspection = parseArtifactInspectionEvidence(
     await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
     ),
   );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
   expect(inspection.subject.root_format).toBe("dotnet-resources");
-  const inventory = artifactInventoryResultSchema.parse(
-    inspection.substeps.find((step) => step.operation === "inventory_artifact")
-      ?.evidence.normalized_result,
-  );
+  const inventory = parseArtifactInventorySubstep(inspection);
   expect(inventory.coverage.status).toBe("complete");
   const row = (path: string) =>
     inventory.occurrences.find(({ logical_path }) => logical_path === path);
@@ -112,18 +105,12 @@ it("retains Local DateTime boundary instants in public inspection Evidence", asy
       UtcMax: resourceDateTime(3_155_378_975_999_999_999n, 1),
     }),
   );
-  const evidence = parseEvidence(
+  const inspection = parseArtifactInspectionEvidence(
     projectCliAnalysisResult(
       await runProviderAnalysis(path, "inspect_artifact", {}),
     ),
   );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  const inventory = artifactInventoryResultSchema.parse(
-    inspection.substeps.find((step) => step.operation === "inventory_artifact")
-      ?.evidence.normalized_result,
-  );
+  const inventory = parseArtifactInventorySubstep(inspection);
   const metadata = (name: string) =>
     inventory.occurrences.find((row) => row.logical_path === name)
       ?.format_metadata;
@@ -181,17 +168,14 @@ it("refuses a set over the resource count and names the limit to raise", async (
       },
     },
   });
-  const raised = parseEvidence(
+  const raised = parseArtifactInspectionEvidence(
     projectCliAnalysisResult(
       await runProviderAnalysis(path, "inspect_artifact", {
         artifact_limits: { dotnet_resources: { resource_count: 4 } },
       }),
     ),
   );
-  expect(
-    artifactInspectionResultSchema.parse(raised.normalized_result).subject
-      .root_format,
-  ).toBe("dotnet-resources");
+  expect(raised.subject.root_format).toBe("dotnet-resources");
 });
 
 it("inventories flat names that collide as paths and extracts one at a time", async () => {
@@ -204,17 +188,12 @@ it("inventories flat names that collide as paths and extracts one at a time", as
       "a/b": resourceString("child"),
     }),
   );
-  const evidence = parseEvidence(
+  const inspection = parseArtifactInspectionEvidence(
     await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
     ),
   );
-  const inventory = artifactInventoryResultSchema.parse(
-    artifactInspectionResultSchema
-      .parse(evidence.normalized_result)
-      .substeps.find((step) => step.operation === "inventory_artifact")
-      ?.evidence.normalized_result,
-  );
+  const inventory = parseArtifactInventorySubstep(inspection);
   const child = inventory.occurrences.find(
     ({ logical_path }) => logical_path === "a/b",
   );
