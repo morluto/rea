@@ -4,12 +4,11 @@ import {
   readFile,
   readdir,
   realpath,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -32,36 +31,11 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
+import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 import { idaConnectionDependencies } from "../../tests/support/idaConnectionDependencies.js";
 
 const roots: string[] = [];
-const windowsRuntimes = new Set<WindowsPrivateRuntime>();
-beforeEach(() => {
-  if (process.platform !== "win32") return;
-  const create = WindowsPrivateRuntime.create;
-  vi.spyOn(WindowsPrivateRuntime, "create").mockImplementation(
-    (parent, prefix) => {
-      const runtime = create(parent, prefix);
-      windowsRuntimes.add(runtime);
-      return runtime;
-    },
-  );
-});
-afterEach(async () => {
-  try {
-    // These pure producer fixtures spawn no IDA worker. After the retention
-    // assertions, release only the actual native owners this test created.
-    for (const runtime of windowsRuntimes) {
-      await runtime.close();
-      windowsRuntimes.delete(runtime);
-    }
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
+registerIdaFixtureCleanup(roots);
 /** A failed close whose diagnostic names exactly these unverified sessions. */
 const reportsSessions = (...sessions: readonly object[]) => ({
   error: {
