@@ -47,8 +47,9 @@ export const eachOf = <const Operation extends string, const Value>(
 
 /**
  * Every parent operation with retained views, declared once. The projector
- * table in `analysisView.ts` must name exactly these operations, and the agent
- * result budget applies to the operations marked `agentBudget`.
+ * table in `analysisView.ts` and the summary schema table in
+ * `retainedSummaryViewResults.ts` must name exactly these operations, and
+ * the agent result budget applies to the operations marked `agentBudget`.
  */
 export const RETAINED_VIEW_OPERATIONS = {
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, ANALYSIS_AGENT_BUDGET),
