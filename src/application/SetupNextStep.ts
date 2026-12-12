@@ -4,6 +4,7 @@ import type {
 } from "./SetupTypes.js";
 import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { SUPPORTED_CLIENT_DEFINITIONS } from "./SupportedClients.js";
+import { humanList } from "../kernel/humanList.js";
 
 /**
  * What the person does after a ready setup, decided once for every adapter.
@@ -41,11 +42,6 @@ const displayNames: ReadonlyMap<string, string> = new Map(
 
 export const clientDisplayName = (id: string): string =>
   displayNames.get(id) ?? id;
-
-export const humanList = (
-  values: readonly string[],
-  type: "conjunction" | "disjunction" = "conjunction",
-): string => new Intl.ListFormat("en", { type }).format(values);
 
 /** Clients setup changed in this run; they must restart to load REA. */
 export const changedSetupClients = (

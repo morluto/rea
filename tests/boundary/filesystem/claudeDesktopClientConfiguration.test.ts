@@ -13,7 +13,10 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CLAUDE_DESKTOP_PACKAGE_FAMILY } from "../../fixtures/claudeDesktop.js";
+import {
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
+  CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+} from "../../fixtures/claudeDesktop.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 
 import {
@@ -43,19 +46,18 @@ const CONFIG = "claude_desktop_config.json";
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
 
-/** A Windows profile with separate roaming and local AppData roots. */
-const windowsProfile = async () => {
+/**
+ * A Windows profile with separate roaming and local AppData roots, and the
+ * storage paths of Claude Desktop package `family`.
+ */
+const windowsProfile = async (family = CLAUDE_DESKTOP_PACKAGE_FAMILY) => {
   const home = await createTestTempDirectory("rea-claude-desktop-");
   const env = {
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
   };
   const appDataConfig = join(env.APPDATA, "Claude", CONFIG);
-  const container = join(
-    env.LOCALAPPDATA,
-    "Packages",
-    CLAUDE_DESKTOP_PACKAGE_FAMILY,
-  );
+  const container = join(env.LOCALAPPDATA, "Packages", family);
   const privateConfig = join(
     container,
     "LocalCache",
@@ -234,9 +236,11 @@ describe("Windows Claude Desktop configuration location", () => {
 
       expect(client.configPath).toBe(foreign);
       expect(client.configPathError).toContain(
-        "unrecognized Claude Desktop package identity or deployment",
+        `REA cannot establish which ${CONFIG} that package reads`,
       );
-      expect(client.configPathError).toContain(CLAUDE_DESKTOP_PACKAGE_FAMILY);
+      expect(client.configPathError).toContain(
+        `does not fall back to ${appDataConfig}`,
+      );
       expect(
         (await detectClients(home, "win32", env)).map(({ name }) => name),
       ).not.toContain("claude_desktop");
@@ -267,6 +271,118 @@ describe("Windows Claude Desktop configuration location", () => {
       expect(await readdir(dirname(deploymentConfig))).toEqual([CONFIG]);
     },
   );
+});
+
+describe("Microsoft Store Claude Desktop that moved its data to Claude-Data", () => {
+  /** The layout the Store package leaves once it has moved its data. */
+  const storeProfile = async () => {
+    const profile = await windowsProfile(CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY);
+    const { env, privateConfig } = profile;
+    // The package records the move in its private roaming folder.
+    await writeJson(
+      join(
+        dirname(privateConfig),
+        `.user-data-left.${CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY.toLowerCase()}`,
+      ),
+      { v: 1 },
+    );
+    const dataConfig = join(
+      env.LOCALAPPDATA,
+      "Claude-Data",
+      CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY.toLowerCase(),
+      CONFIG,
+    );
+    // Its manifest leaves this empty deployment folder behind even for 1P use.
+    await mkdir(join(env.LOCALAPPDATA, "Claude-3p"), { recursive: true });
+    return { ...profile, dataConfig };
+  };
+
+  it("registers, reports and removes REA in the data folder configuration", async () => {
+    const { home, env, appDataConfig, container, privateConfig, dataConfig } =
+      await storeProfile();
+    const dataOriginal = {
+      mcpServers: { other: { command: "other" } },
+      preferences: { sidebarMode: "chat" },
+    };
+    await writeJson(dataConfig, dataOriginal);
+    // Earlier setups wrote files this package no longer reads.
+    await writeJson(appDataConfig, { mcpServers: { rea: reaEntry } });
+    const status = async () =>
+      (
+        await readClientRegistrationStatuses(home, command[1], {
+          platform: "win32",
+          environment: env,
+        })
+      ).find(({ client }) => client === "claude_desktop");
+
+    const client = claudeDesktop(home, env);
+    expect(client.configPath).toBe(dataConfig);
+    expect(client.markerPath).toBe(container);
+    expect(client.configPathError).toBeUndefined();
+    expect(client.msixPackage).toMatchObject({
+      packageFamilyName: CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+      privateConfigPath: privateConfig,
+      appDataConfigPath: appDataConfig,
+      dataConfigPath: dataConfig,
+      processView: "direct",
+    });
+    expect(
+      (await detectClients(home, "win32", env)).map(({ name }) => name),
+    ).toContain("claude_desktop");
+    expect(await status()).toMatchObject({
+      state: "missing",
+      config_path: dataConfig,
+    });
+
+    await expect(
+      configureClientConfiguration(client, {}, command),
+    ).resolves.toEqual({
+      status: "configured",
+      backupPath: `${dataConfig}.rea.backup`,
+    });
+    expect(await readJson(dataConfig)).toEqual({
+      ...dataOriginal,
+      mcpServers: { ...dataOriginal.mcpServers, rea: reaEntry },
+    });
+    expect(await status()).toMatchObject({
+      state: "aligned",
+      config_path: dataConfig,
+    });
+
+    const uninstall = await runUninstall(
+      false,
+      claudeDesktopUninstallHost(home, env),
+    );
+    expect(uninstall.status).toBe("complete");
+    expect(await readJson(dataConfig)).toEqual(dataOriginal);
+    expect(await readJson(appDataConfig)).toEqual({ mcpServers: {} });
+    await expect(access(privateConfig)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("refuses to write from a process the running package started", async () => {
+    const { home, env, privateConfig, dataConfig } = await storeProfile();
+    await writeJson(dataConfig, { preferences: {} });
+    // A process the package started sees its private folder at the AppData path.
+    await mkdir(env.APPDATA, { recursive: true });
+    await symlink(
+      dirname(privateConfig),
+      join(env.APPDATA, "Claude"),
+      "junction",
+    );
+
+    const client = claudeDesktop(home, env);
+
+    expect(client.configPath).toBe(dataConfig);
+    expect(client.msixPackage?.processView).toBe("redirected");
+    const inspection = await inspectClientConfiguration(client, {}, command);
+    expect(inspection.status).toBe("invalid");
+    expect(inspection.status === "invalid" && inspection.remediation).toContain(
+      `would overwrite ${dataConfig} from memory`,
+    );
+    expect(await readJson(dataConfig)).toEqual({ preferences: {} });
+  });
 });
 
 describe("Claude Desktop MSIX process view without its own private folder (#4278)", () => {

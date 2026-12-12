@@ -860,7 +860,7 @@ describe("interactive setup journey", () => {
 
 describe("interactive setup client hints", () => {
   const manual =
-    "Found migrated Claude Desktop storage. Register REA manually in the active file.";
+    "REA cannot establish which file Claude Desktop reads. Register REA by hand.";
   const repairOverride =
     "Invalid PI_CODING_AGENT_DIR: encoded slash. Repair the override before configuring Pi.";
   const repairConfiguration =
