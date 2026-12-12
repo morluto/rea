@@ -45,6 +45,10 @@ import {
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
+import {
+  buildLatticeIce40Bitstream,
+  buildXilinx7Bitstream,
+} from "./firmware/fpgaBitstream.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -735,4 +739,16 @@ it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
   expect(recognize(buildMcubootImage())).toMatchObject(
     recognizedFormat("mcuboot"),
   );
+});
+
+it("recognizes Xilinx 7-Series (.bit/.bin) and Lattice iCE40 (.bin) FPGA bitstreams", () => {
+  expect(recognize(buildXilinx7Bitstream())).toMatchObject(
+    recognizedFormat("fpga-bitstream"),
+  );
+  expect(
+    recognize(buildXilinx7Bitstream({ container: "bin", bitSwapped: true })),
+  ).toMatchObject(recognizedFormat("fpga-bitstream"));
+  expect(
+    recognize(buildLatticeIce40Bitstream({ comments: ["icestorm"] })),
+  ).toMatchObject(recognizedFormat("fpga-bitstream"));
 });

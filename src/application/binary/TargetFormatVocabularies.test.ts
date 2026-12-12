@@ -157,6 +157,7 @@ const TARGETS: TargetFixtures = {
   fit: { ...archive, format: "fit" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
+  "fpga-bitstream": { ...archive, format: "fpga-bitstream" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
   "systemd-journal": { ...archive, format: "systemd-journal" },
   "auditd-log": { ...archive, format: "auditd-log" },

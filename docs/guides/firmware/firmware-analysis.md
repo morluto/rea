@@ -717,3 +717,17 @@ summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
 permitting extraction. See [MCUboot images](mcuboot-images.md).
+
+## Inspect FPGA bitstreams
+
+`inspect-artifact`, `extract-artifact`, and `compare-artifacts` recognize
+Xilinx 7-Series (`.bit` / raw and bit-swapped `.bin`) and Lattice iCE40
+(`.bin`) bitstreams offline. Root facts record device identity, configuration
+packet summaries, read-only security and MultiBoot registers (`CTL0`, `CBC`,
+`WBSTAR`, `IPROG`, iCE40 `warmboot`/`freqrange`/CRC-16), frame counts, and
+duplicate `FAR` overwrites. Plaintext bitstreams expose `config/registers.json`,
+canonical fabric frames (`frames/*`), de-swizzled BRAM soft-core regions
+(`bram/*.bin`) ready for `inspect-firmware-architecture-candidates` and
+`inspect-firmware-mmio`, and any non-padding `trailing/payload.bin`. Encrypted
+bitstreams keep `encrypted/payload.bin` marked `encrypted` and refuse
+extraction. See [FPGA bitstreams](fpga-bitstreams.md).

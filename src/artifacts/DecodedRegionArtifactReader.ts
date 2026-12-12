@@ -33,6 +33,12 @@ export interface DecodedRegion {
   readonly path: string;
   /** The file offset of the bytes when they are one contiguous file range. */
   readonly byteOffset: number | null;
+  /** Explicit declared byte size when different from retained `bytes.length` (e.g. opaque encrypted entries). */
+  readonly declaredSize?: number;
+  /** True when the format declares this entry encrypted; opening it is refused. */
+  readonly encrypted?: boolean;
+  /** Per-entry limitations recorded on the occurrence. */
+  readonly limitations?: readonly string[];
   readonly formatMetadata: ArtifactFormatMetadata;
   readonly bytes: Uint8Array;
 }
@@ -100,7 +106,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       | "dfuse"
       | "bflt"
       | "mega-drive-rom"
-      | "swf",
+      | "swf"
+      | "fpga-bitstream",
     decoding: RegionDecoding<Image>,
     admitted?: StableRegularFileDescriptor,
   ) {
@@ -166,6 +173,11 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       // Decoded bytes are retained, so only the carrier identity is rechecked.
       await this.#source.read(signal);
       this.#assertOpen(signal);
+      if (region.entry.encrypted)
+        throw new ArtifactReaderFailure(
+          "unavailable",
+          `Encrypted ${this.#decoding.label} member is unsupported: ${region.entry.path}`,
+        );
       const output = Readable.from(this.#regionChunks(region.bytes, signal), {
         objectMode: false,
       });
@@ -264,14 +276,14 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       const entry = {
         path: region.path,
         kind: "file" as const,
-        declaredSize: region.bytes.length,
+        declaredSize: region.declaredSize ?? region.bytes.length,
         compressedSize: null,
         executable: false,
-        encrypted: false,
+        encrypted: region.encrypted ?? false,
         byteOffset: region.byteOffset,
         declaredIntegrity: null,
         unpacked: false,
-        limitations: [],
+        limitations: [...(region.limitations ?? [])],
         adapterKey: `${this.#decoding.keyPrefix}:${String(index)}`,
         formatMetadata: region.formatMetadata,
       } satisfies ArtifactEntry;
