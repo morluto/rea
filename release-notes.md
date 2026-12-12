@@ -709,6 +709,7 @@
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
 * **browser:** pass retained trace rows and filters directly ([#16673](https://github.com/morluto/rea/issues/16673)) ([0171965](https://github.com/morluto/rea/commit/01719650d3f698b9c122147e10fcf7e9e418add3))
 * **browser:** reuse aligned step comparison context ([#16666](https://github.com/morluto/rea/issues/16666)) ([4cf68e6](https://github.com/morluto/rea/commit/4cf68e60346daba3a927960a82e61776ce5294e8))
+* **browser:** reuse captured script file identities ([#19194](https://github.com/morluto/rea/issues/19194)) ([6b642f6](https://github.com/morluto/rea/commit/6b642f69ef0e4205e5d302348e4b14544e943354))
 * **browser:** reuse observed worker classification ([#18595](https://github.com/morluto/rea/issues/18595)) ([5cc6e12](https://github.com/morluto/rea/commit/5cc6e12eb63f71b4eb968d6d9142baef87851017))
 * **browser:** reuse visited frame target order ([#18613](https://github.com/morluto/rea/issues/18613)) ([ea9ba44](https://github.com/morluto/rea/commit/ea9ba448122fcd9989532c5e0b8de92b0bc81d3e))
 * **browser:** share accessibility focus summary construction ([#16542](https://github.com/morluto/rea/issues/16542)) ([f3fb125](https://github.com/morluto/rea/commit/f3fb125428181ec77f010c87191592d3085cd05f))
