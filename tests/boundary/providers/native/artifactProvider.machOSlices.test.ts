@@ -315,7 +315,7 @@ describe("artifact Mach-O slice integrity", () => {
     ]);
     expect(coverage).toEqual([
       {
-        status: "complete",
+        status: "unknown",
         limitations: [
           expect.stringMatching(
             /^Integrity limitation: lipo slice metadata disagrees with the Mach-O FAT table \(.*arm64.*offset=8193.*\)\. Slices were enumerated from REA's FAT table parse/u,
@@ -406,7 +406,7 @@ describe("artifact Mach-O slices under record-and-continue", () => {
     );
     expect(coverage).toEqual([
       {
-        status: "complete",
+        status: "unknown",
         limitations: [
           expect.stringMatching(/^Integrity limitation: lipo slice metadata/u),
           "lipo align for arm64 could not be interpreted; source line:  align 2^y",
