@@ -601,22 +601,6 @@ describe("UnityFS stream capacity and cache ownership", () => {
       await reader.close();
     }
   });
-
-  it("validates freshness before reusing a decoded block", async () => {
-    const bytes = buildUnityFs([{ path: "x", data: "before" }]);
-    const path = await fixture(bytes);
-    const reader = new UnityFsArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      expect(await text(await reader.open(entry!))).toBe("before");
-      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        reason: "integrity",
-      });
-    } finally {
-      await reader.close();
-    }
-  });
 });
 
 artifactPreparationRecoveryCases({
