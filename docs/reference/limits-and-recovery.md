@@ -458,17 +458,19 @@ unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
-Every refusal at these delivery boundaries binds the limit it enforced. A
-result above the stdio response budget reports `details.limit` with
+Each of these refusals binds the limit it enforced. A tool result above the
+stdio response budget reports `details.limit` with
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_RESPONSE_BYTES"`
 (its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
 An MCP argument bag above the input element allowance reports
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
-(count, default 1,024). A reply that would exceed REA's reserved
+(count, default 1,024). A tool result that would exceed REA's reserved
 single-string limit reports the fixed allowance "The MCP response
 single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
-`unit: "code_units"`); neither setting raises it, and its `narrowing` names
-the paging or export step that fits the reply.
+`unit: "code_units"`); neither the response budget nor the input element
+allowance raises it, and its `narrowing` names the paging or export step that
+fits the reply. A `resources/read` refusal is a protocol error that names the
+crossed bound in its message and data instead.
 
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the complete result remains intact. Delivery can be withheld when its
