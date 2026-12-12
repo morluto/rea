@@ -65,6 +65,8 @@ export const SQUIRREL_LIMITATIONS = {
     "RELEASES entries that name a URL or a path outside the RELEASES directory are listed and not checked.",
   encryptedMember: (name: string) =>
     `Bundle member ${JSON.stringify(name)} is encrypted and was not read.`,
+  undecodableReleasesMember: (name: string) =>
+    `Bundle member ${JSON.stringify(name)} is not UTF-8 text; its release entries are unknown.`,
   deltaNotApplied:
     "Delta parts are listed with the app file each one patches; they are not applied and the files they produce are unknown.",
 } as const;
@@ -409,15 +411,16 @@ const checkRelease = (
   };
 };
 
-const decodeReleases = (bytes: Uint8Array, label: string): string => {
+/** RELEASES text, or the failure when the bytes are not UTF-8. */
+const decodeReleases = (
+  bytes: Uint8Array,
+):
+  | { readonly text: string }
+  | { readonly text: undefined; readonly cause: unknown } => {
   try {
-    return decodeStrictUtf8(bytes, "strip-signature");
+    return { text: decodeStrictUtf8(bytes, "strip-signature") };
   } catch (cause: unknown) {
-    throw unrecognizedInput(
-      SQUIRREL_PACKAGE_FORMAT,
-      `${label} is not UTF-8 text.`,
-      { cause },
-    );
+    return { text: undefined, cause };
   }
 };
 
@@ -507,11 +510,14 @@ const parseReleasesFile = async (
 ): Promise<SquirrelPackage> => {
   const maximum = context.input.max_releases_bytes;
   if (source.size > maximum) throw releasesTooLarge(maximum, source.size);
-  const text = decodeReleases(
-    await source.readRange(0, source.size),
-    "Selected file",
-  );
-  const parsed = parseSquirrelReleases(text);
+  const decoded = decodeReleases(await source.readRange(0, source.size));
+  if (decoded.text === undefined)
+    throw unrecognizedInput(
+      SQUIRREL_PACKAGE_FORMAT,
+      "Selected file is not UTF-8 text.",
+      { cause: decoded.cause },
+    );
+  const parsed = parseSquirrelReleases(decoded.text);
   if (parsed.entries.length === 0)
     throw unrecognizedInput(
       SQUIRREL_PACKAGE_FORMAT,
@@ -826,18 +832,32 @@ const parseSetup = async (
         `The bundle holds ${String(releasesMembers.length)} RELEASES members; only ${JSON.stringify(releasesMember?.name)} was read.`,
       );
     let releases: SquirrelPackage["releases"] = null;
-    if (releasesMember !== undefined && !releasesMember.entry.encrypted) {
-      const text = decodeReleases(
-        await readMember(
-          releasesMember.entry,
-          context.input.max_releases_bytes,
-          "max_releases_bytes",
-          expansion,
-          context.signal,
-        ),
-        `Bundle member ${JSON.stringify(releasesMember.name)}`,
-      );
-      const parsed = parseSquirrelReleases(text);
+    let releasesText: string | undefined;
+    if (releasesMember !== undefined) {
+      if (releasesMember.entry.encrypted)
+        limitations.push(
+          SQUIRREL_LIMITATIONS.encryptedMember(releasesMember.name),
+        );
+      else {
+        releasesText = decodeReleases(
+          await readMember(
+            releasesMember.entry,
+            context.input.max_releases_bytes,
+            "max_releases_bytes",
+            expansion,
+            context.signal,
+          ),
+        ).text;
+        // The packages beside it are already read and stay in the report.
+        if (releasesText === undefined)
+          limitations.push(
+            SQUIRREL_LIMITATIONS.undecodableReleasesMember(releasesMember.name),
+          );
+      }
+      if (releasesText === undefined) unreadMembers = true;
+    }
+    if (releasesMember !== undefined && releasesText !== undefined) {
+      const parsed = parseSquirrelReleases(releasesText);
       const directory = releasesMember.path.slice(
         0,
         releasesMember.path.lastIndexOf("/") + 1,
@@ -916,11 +936,6 @@ const parseSetup = async (
         limitations.push(
           malformedReleasesLimitation(parsed.malformedLines.length),
         );
-    } else if (releasesMember !== undefined) {
-      limitations.push(
-        SQUIRREL_LIMITATIONS.encryptedMember(releasesMember.name),
-      );
-      unreadMembers = true;
     }
     if (packages.length === 0)
       limitations.push(

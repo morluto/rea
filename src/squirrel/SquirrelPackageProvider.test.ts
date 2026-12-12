@@ -23,7 +23,10 @@ import {
   squirrelSetupImage,
   zipOf,
 } from "./SquirrelPackage.fixture.js";
-import { parseSquirrelPackage } from "./SquirrelPackageParser.js";
+import {
+  parseSquirrelPackage,
+  SQUIRREL_LIMITATIONS,
+} from "./SquirrelPackageParser.js";
 import { SquirrelPackageProvider } from "./SquirrelPackageProvider.js";
 
 const inspectFile = async (
@@ -574,6 +577,35 @@ it.each([
     expect(report.coverage.status).toBe("partial");
   },
 );
+
+it("keeps the packages it read when a bundled RELEASES is not UTF-8", async () => {
+  const pkg = await squirrelFullPackage();
+  const bundle = await zipOf([
+    { name: "Update.exe", data: "MZ synthetic Update.exe" },
+    { name: "RELEASES", data: Buffer.from([0xff, 0xfe, 0x41, 0x00]) },
+    { name: "DemoApp-1.2.3-full.nupkg", data: pkg, stored: true },
+  ]);
+  const report = reportOf(
+    await inspectFile("Setup.exe", squirrelSetupImage(bundle)),
+  );
+  expect(report.packages).toHaveLength(1);
+  expect(report.packages[0]).toMatchObject({ sha1: sha1Hex(pkg) });
+  expect(report.releases).toBe(null);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(
+    SQUIRREL_LIMITATIONS.undecodableReleasesMember("RELEASES"),
+  );
+});
+
+it("refuses a selected RELEASES file that is not UTF-8", async () => {
+  const result = await inspectFile(
+    "RELEASES",
+    Buffer.from([0xff, 0xfe, 0x41, 0x00]),
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(JSON.stringify(result.error)).toContain("not UTF-8 text");
+});
 
 it("refuses a file that is neither a Setup.exe, a package nor RELEASES", async () => {
   const result = await inspectFile("notes.txt", "just some notes\n");
