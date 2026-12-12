@@ -558,33 +558,38 @@ const resolveRuntime = async (
       }));
   });
   const runtime = claims.find(({ entry }) => entry);
-  if (runtime !== undefined) {
-    if (claims.every(({ entry, name }) => entry && name === runtime.name))
-      return {
-        dll: runtime.dll.name!,
-        function: VB_RUNTIME_ENTRY,
-        ordinal: runtime.fn.ordinal,
-        iat_rva: iatRva,
-      };
+  if (
+    runtime !== undefined &&
+    !claims.every(({ entry, name }) => entry && name === runtime.name)
+  ) {
     state.issue("imports", null, slot, {
       reason: "conflicting_imports",
       message: `${claims.length.toString()} imports claim this slot and do not all name the same runtime entry, so the call's target is unknown`,
     });
     return null;
   }
-  // The shared reader returns some failures instead of throwing them: a DLL
-  // name or thunk it could not read drops out of the loop above. Those may be
-  // why the call is unresolved, so they stay with the slot it jumps through.
-  if (imports.issues.length > 0 || imports.coverage.status !== "complete")
+  // The shared reader returns some failures instead of throwing them, and an
+  // import it could not read may also claim this slot. So a partly read table
+  // neither confirms the runtime nor rules it out.
+  if (imports.issues.length > 0 || imports.coverage.status !== "complete") {
     state.issue("imports", null, slot, {
       reason: "imports_unreadable",
       message: `The import table was read only in part (${
         imports.issues.length > 0
           ? imports.issues.map((issue) => issue.message).join("; ")
           : (imports.coverage.reason ?? imports.coverage.status)
-      }), so the call through this slot may import the runtime entry`,
+      }), so what the call through this slot imports is unknown`,
     });
-  return null;
+    return null;
+  }
+  return runtime === undefined
+    ? null
+    : {
+        dll: runtime.dll.name!,
+        function: VB_RUNTIME_ENTRY,
+        ordinal: runtime.fn.ordinal,
+        iat_rva: iatRva,
+      };
 };
 
 /**
