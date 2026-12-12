@@ -216,6 +216,39 @@ describe("native VB6 executables", () => {
     expect(value.coverage.status).toBe("partial");
   });
 
+  it.each([
+    ["another DLL", { dll: "KERNEL32.DLL", function: "ExitProcess" }],
+    ["another runtime", { dll: "MSVBVM50.DLL", function: "ThunRTMain" }],
+    ["another function", { dll: "MSVBVM60.DLL", function: "VarPtr" }],
+  ])(
+    "leaves the call unresolved when %s also claims its slot",
+    async (_name, sharedSlotImport) => {
+      const fixture = visualBasicFixture({ sharedSlotImport });
+      const value = await report(fixture.bytes);
+      expect(value.runtime).toBe(null);
+      expect(value.verdict.status).not.toBe("identified");
+      expect(value.verdict.unknown_reason).toBe("runtime_call_unresolved");
+      expect(value.issues).toContainEqual(
+        expect.objectContaining({
+          structure: "imports",
+          va: `0x${va(fixture.iat).toString(16)}`,
+          reason: "conflicting_imports",
+        }),
+      );
+      expect(value.coverage.status).toBe("partial");
+    },
+  );
+
+  it("accepts a slot that two descriptors name as the same runtime entry", async () => {
+    const value = await report(
+      visualBasicFixture({
+        sharedSlotImport: { dll: "msvbvm60.dll", function: "ThunRTMain" },
+      }).bytes,
+    );
+    expect(value.runtime).toMatchObject({ dll: "MSVBVM60.DLL" });
+    expect(value.issues).toEqual([]);
+  });
+
   it("accepts ThunRTMain by name from MSVBVM50", async () => {
     const value = await report(
       visualBasicFixture({ runtimeDll: "MSVBVM50.DLL" }).bytes,
