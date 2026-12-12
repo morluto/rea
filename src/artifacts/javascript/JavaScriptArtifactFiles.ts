@@ -30,6 +30,7 @@ import type {
 } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 interface ExpectedFile {
   readonly path: string;
@@ -542,16 +543,12 @@ const lowerBound = <T>(
   key: string,
   identity: (row: T) => string,
 ): number => {
-  let low = 0;
-  let high = rows.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
+  return partitionPoint(rows.length, (middle) => {
     const row = rows[middle];
-    if (row !== undefined && compareUnicodeCodePoints(identity(row), key) < 0)
-      low = middle + 1;
-    else high = middle;
-  }
-  return low;
+    return (
+      row !== undefined && compareUnicodeCodePoints(identity(row), key) < 0
+    );
+  });
 };
 
 const createUnanalyzedArtifactLookup = (
