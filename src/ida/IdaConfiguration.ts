@@ -197,15 +197,7 @@ export const readIdaConfiguration = (
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           retainFailedClose: (owner) => {
             closeLease = AnalysisCleanupLease.forCloseOwner(owner, path);
-            options.resourceScope.retain(
-              {
-                close: () => closeLease!.release(),
-                get cleanupResources() {
-                  return closeLease!.cleanupResources;
-                },
-              },
-              path,
-            );
+            options.resourceScope.retain(closeLease.asCloseOwner(), path);
           },
         },
         async ({ handle, initial: metadata }) => {
