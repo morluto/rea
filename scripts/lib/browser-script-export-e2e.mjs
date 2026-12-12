@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -5,8 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { startBrowserScriptSite } from "../fixtures/browser-script-site.mjs";
@@ -18,7 +20,6 @@ import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import {
   completeEvidenceCliArguments,
-  completeEvidenceClient,
   completeEvidenceToolArguments,
 } from "./complete-evidence.mjs";
 
@@ -43,15 +44,8 @@ export async function verifyBrowserScriptExport(
     const cli = exportCli(entrypoint, env);
     const scenario = scriptCaptureScenario(executable, site.origin);
     const save = (name, capture) => saveCapture(root, name, capture);
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = completeEvidenceClient(
-      new Client({ name: "web-script-real-e2e", version: "1" }),
-    );
+    transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("web-script-real-e2e");
     const cliCapture = await cli(
       "capture-browser-scenario",
       JSON.stringify(scenario),

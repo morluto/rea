@@ -99,6 +99,7 @@ it.each([
   ["REA_GHIDRA_LANGUAGE_ID", "x86:LE:64:default"],
   ["REA_GHIDRA_NATIVEAOT_JAR", "/tmp/extension.jar"],
   ["REA_GHIDRA_DISABLED_ANALYZERS", "Stack"],
+  ["REA_GHIDRA_ANALYZER_OPTIONS", '{"Stack":{"Create Local Variables":false}}'],
 ])(
   "refuses %s with checkpoints rather than silently dropping the selected input",
   (setting, value) => {
@@ -175,6 +176,18 @@ describe("runtime configuration", () => {
         constraint: expect.stringContaining("positive decimal safe integer"),
       },
     ]);
+  });
+  it("preserves a selected tools/list page budget for deferred startup", () => {
+    const selected = parseConfig({ REA_MCP_TOOLS_LIST_PAGE_BYTES: "524288" });
+    if (!selected.ok) throw selected.error;
+    expect(selected.value.mcpToolsListPageBudget).toMatchObject({
+      setting: "REA_MCP_TOOLS_LIST_PAGE_BYTES",
+      bytes: 524288,
+      source: "setting",
+    });
+    const empty = parseConfig({});
+    if (!empty.ok) throw empty.error;
+    expect(empty.value.mcpToolsListPageBudget).toBeUndefined();
   });
   it("allows target-free startup and applies runtime defaults", () => {
     const empty = parseConfig({});

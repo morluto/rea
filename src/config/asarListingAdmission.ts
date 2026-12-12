@@ -1,5 +1,5 @@
 import { defaultedNumberSettingParser } from "./optionalSetting.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import {
   DEFAULT_ASAR_MAX_LISTING_BYTES,
   MAXIMUM_ASAR_MAX_LISTING_BYTES,

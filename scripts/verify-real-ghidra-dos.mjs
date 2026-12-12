@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpOperationResult,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -160,20 +161,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       "Each real Ghidra relocation must record its symbol observation",
     );
     const cliImage = await cliEvidence("inspect-native-load-image");
-    // Snapshot filenames are session-specific. Every measured byte/range/check is stable.
-    const stableImage = (value) => ({
-      ...value,
-      observations: {
-        ...value.observations,
-        source_files: value.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(
-      stableImage(cliImage.normalized_result),
-      stableImage(image),
-    );
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     const mapped = await call("address_to_file_offset", {
       address: expected.entry,
     });
@@ -573,10 +561,6 @@ verifierRun = await completeVerifierRun(run);
 process.stdout.write(
   `${JSON.stringify({ verifier_run: verifierRun, ...report, cleanup: "complete" })}\n`,
 );
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 function hexBytes(bytes) {
   assert.equal(typeof bytes, "string");
   return bytes.replace(/\s/gu, "").toLowerCase();

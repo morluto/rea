@@ -4,6 +4,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import {
   runUninstall,
   systemUninstallHost,
@@ -11,6 +12,8 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { effectiveClientConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
+
+const ownedCommand = ["npx", "-y", PRODUCT_IDENTITY.packageName, "mcp"];
 
 it.each([
   { dialect: "native", status: "complete" },
@@ -30,7 +33,7 @@ it.each([
               servers: {
                 rea: {
                   type: "local",
-                  command: ["rea", "mcp"],
+                  command: ownedCommand,
                   disabled: false,
                 },
               },
@@ -38,7 +41,7 @@ it.each([
           }
         : {
             mcp: {
-              rea: { type: "local", command: ["rea", "mcp"], enabled: true },
+              rea: { type: "local", command: ownedCommand, enabled: true },
             },
           },
     );
@@ -118,7 +121,7 @@ it("preflights a foreign legacy registration across OpenCode layers before remov
   const native = JSON.stringify({
     mcp: {
       servers: {
-        rea: { type: "local", command: ["rea", "mcp"], disabled: false },
+        rea: { type: "local", command: ownedCommand, disabled: false },
       },
     },
   });
@@ -182,7 +185,7 @@ it("preflights a foreign legacy registration across OpenCode layers before remov
     JSON.stringify({
       mcp: {
         servers: {},
-        rea: { type: "local", command: ["rea", "mcp"], enabled: true },
+        rea: { type: "local", command: ownedCommand, enabled: true },
       },
     }),
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dosMz, pe } from "./binaryTarget.fixture.js";
+import { dosMz, dosMzWithHeaderPadding, pe } from "./binaryTarget.fixture.js";
 import { parseExecutableHeader } from "./binaryTarget.js";
 import {
   observeMzWindowsHeader,
@@ -161,6 +161,39 @@ describe("DOS MZ load-module validation", () => {
     expect(dosHeader(bytes)).toEqual({ ok: false, error });
   });
 
+  it("places wrapped header segments where the DOS loader does", () => {
+    // A COM program wrapped as an EXE: DOS adds the load segment to FFF0 in
+    // 16-bit arithmetic, so CS:IP FFF0:0100 is the module's first byte.
+    const bytes = dosMz();
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0xfff0, 22);
+    bytes.writeUInt16LE(1, 6);
+    bytes.writeUInt16LE(0x0102, 28);
+    bytes.writeUInt16LE(0xfff0, 30);
+    expect(dosHeader(bytes)).toMatchObject({
+      ok: true,
+      value: {
+        entrySegment: 0xfff0,
+        entryOffset: 0x0100,
+        relocations: [
+          { segment: 0xfff0, offset: 0x0102, moduleOffset: 2, fileOffset: 34 },
+        ],
+      },
+    });
+    // FFF0:00FF is the last PSP byte, before the load module.
+    bytes.writeUInt16LE(0x00ff, 20);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ entry point lies outside its initialized load module",
+    });
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0x00ff, 28);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ relocation 0 points outside its load module",
+    });
+  });
+
   it("rejects a truncated relocation table even when the file size is known", () => {
     const bytes = dosMz();
     bytes.writeUInt16LE(1, 6);
@@ -292,16 +325,7 @@ describe("MZ Windows header observations", () => {
 
 describe("MZ header padding observations", () => {
   it("treats a complete header after the relocation table as DOS padding", () => {
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.writeUInt32LE(0, 28);
-    bytes.writeUInt32LE(0, 32);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
 
     const evidence = parseMzHeaderEvidence(bytes);
     expect(evidence.dos).toMatchObject({

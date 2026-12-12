@@ -24,7 +24,6 @@ import {
   KUNA_VERIFIED_VERSION,
 } from "../dist/kuna/KunaRelease.js";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
-import { AnalysisCleanupLease } from "../dist/resources/AnalysisCleanupLease.js";
 import {
   KUNA_XREF_MISSING_NAME_REMEDIATION,
   missingKunaXrefNameMessage,
@@ -78,15 +77,7 @@ if (values["compare-ghidra"]) {
 }
 const run = createVerifierRun();
 const inspectionResources = new ArtifactResourceScope();
-const resourceScope = {
-  retain: (owner, resource) =>
-    inspectionResources.retain({
-      kind: "lease",
-      resource,
-      lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-    }),
-  run: (operation) => inspectionResources.run(operation),
-};
+const resourceScope = inspectionResources.forCloseOwners();
 // nm, ps, cc and strip share one owner, created before the workspace. If
 // allocation fails, the owner is still closed and no root is left behind.
 const commands = await createVerifierCommands();

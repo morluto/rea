@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   buildNodeSeaBlob,
@@ -37,13 +38,7 @@ cliTest.for(["elf", "mach-o", "pe"] as const)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("node-sea");
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -115,13 +110,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("complete");
     expect(
       graph.occurrences.find(
@@ -274,13 +263,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("node-sea");
     expect(
       graph.occurrences.find((row) => row.logical_path === "main"),
@@ -308,13 +291,7 @@ cliTest(
     const result = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(result.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(result);
     expect(graph.manifest.root_format).toBe("elf");
     expect(graph.limitations).toContainEqual(
       expect.stringMatching(/Node SEA recognition remains unknown/iu),
@@ -344,8 +321,8 @@ cliTest(
     });
     expect(result.exitCode).not.toBe(0);
     expect(result.json).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reason: "limit",
         boundary: "capacity",

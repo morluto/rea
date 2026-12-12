@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
-import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
+import {
+  assertCanonicalOutput,
+  canonicalOutputSchema,
+} from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
+import { captureAddressSpaceVerifier } from "./lib/capture-verifier-address-space.mjs";
 import {
   requireMcpEvidenceBundle,
   requireMcpOutput,
@@ -108,17 +112,9 @@ const source = pcap(1, [
 const bluetoothSource = pcap(187, [Buffer.from("01030c00", "hex")]);
 let cases = 0;
 const discoveryMeasurements = [];
-const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
-  .split("\n")
-  .find((line) => line.startsWith("Max address space "))
-  ?.trim()
-  .match(/^Max address space\s+(\S+)\s+(\S+)\s+bytes$/u);
-assert.ok(inheritedAddressSpace);
-const expectedAddressSpace = Math.min(
-  1073741824,
-  ...inheritedAddressSpace
-    .slice(1)
-    .map((value) => (value === "unlimited" ? Infinity : Number(value))),
+const verifyAddressSpace = await captureAddressSpaceVerifier(
+  process.env.REA_TSHARK_COMMAND,
+  process.env.REA_TSHARK_PRLIMIT_COMMAND,
 );
 
 // The root is removed only after the client and transport confirm.
@@ -140,30 +136,14 @@ await withVerifierFixture(root, async () => {
       name: tool.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(tool.name),
-        response.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, tool, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "inspect_packet_capture"),
     );
     const report = evidence.normalized_result;
     assert.equal(report.artifact.sha256, await sha256File(input.path));
     assert.equal(report.hardware_acquisition, "not-performed");
-    assert.equal(report.limits.address_space_bytes, expectedAddressSpace);
-    assert.equal(report.tool.configured_path, process.env.REA_TSHARK_COMMAND);
-    assert.equal(
-      report.resource_limiter.configured_path,
-      process.env.REA_TSHARK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit",
-    );
-    assert.ok(
-      report.resource_limiter.arguments.includes(
-        `--as=${expectedAddressSpace}:${expectedAddressSpace}`,
-      ),
-    );
+    verifyAddressSpace(report);
     assert.equal(report.configuration, "private-empty-personal-profile");
     const flags = Object.entries(input)
       .filter(([key]) => key !== "path")
@@ -435,13 +415,7 @@ await withVerifierFixture(root, async () => {
       name: discovery.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(discovery.name),
-        response.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, discovery, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "inspect_packet_fields"),
     );
@@ -484,6 +458,8 @@ await withVerifierFixture(root, async () => {
       returned: expectedPage.length,
       has_more:
         Math.max(0, expectedMatches.length - offset) > expectedPage.length,
+      // Verified selections fit one page; the page budget is covered by boundary tests.
+      record_budget_reached: false,
     });
     discoveryMeasurements.push({
       input,

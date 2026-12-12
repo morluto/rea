@@ -20,7 +20,10 @@ it("produces and admits the exact manifest/byte identity", () => {
   });
   expect(parseWindowsNativeManifest(manifest, "2.0.0")).toMatchObject({
     ok: false,
-    error: { message: expect.stringContaining("another REA version") },
+    error: {
+      message:
+        'Windows native artifact belongs to another REA version: its manifest declares packageVersion "1.0.0" and this REA package is "2.0.0"',
+    },
   });
   expect(
     validateWindowsNativeArtifact(parsed.value, Buffer.alloc(128)),

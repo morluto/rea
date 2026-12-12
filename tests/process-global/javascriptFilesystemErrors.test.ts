@@ -1,4 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { realpath } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
@@ -29,6 +30,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       inject("access", args[0]);
       return native.access(...args);
     },
+    opendir: (...args: Parameters<typeof native.opendir>) => {
+      inject("opendir", args[0]);
+      return native.opendir(...args);
+    },
   };
 });
 import { createServer } from "../../src/server/createServer.js";
@@ -39,6 +44,8 @@ it.each([
   { method: "lstat", code: "EACCES" },
   { method: "realpath", code: "EIO" },
   { method: "access", code: "EMFILE" },
+  // The directory reader wraps this as its own I/O failure.
+  { method: "opendir", code: "EMFILE" },
 ])(
   "retains selected input and host facts through MCP after $method/$code refusal and accepts a readable retry",
   async ({ method, code }) => {
@@ -59,7 +66,8 @@ it.each([
       await server.connect(serverTransport);
       await client.connect(clientTransport);
       fault.method = method;
-      fault.path = root;
+      // The reader opens the directory at its canonical path.
+      fault.path = method === "opendir" ? await realpath(root) : root;
       fault.calls = 0;
       fault.error = Object.assign(
         new Error(`${code}: selected ${method} failed at ${root}`),
@@ -67,11 +75,7 @@ it.each([
       );
       const response = await client.callTool({
         name: "analyze_javascript_application",
-        arguments: {
-          detail: "complete",
-          input_path: root,
-          format: "directory",
-        },
+        arguments: { input_path: root, format: "directory" },
       });
       expect(fault.calls).toBe(1);
       expect(response.isError).toBe(true);
@@ -87,6 +91,25 @@ it.each([
             path: root,
             system_code: code,
             boundary: "filesystem-read",
+          },
+        });
+      // Descriptor pressure is occupied host capacity; the readable control
+      // below shows the unchanged call succeeds once it clears.
+      else if (code === "EMFILE")
+        expect(result.error).toMatchObject({
+          code: "resource_constraint",
+          retryable: true,
+          details: {
+            resource: "capacity",
+            reported_limits:
+              method === "opendir"
+                ? { input_path: root, system_code: code }
+                : {
+                    input_path: root,
+                    path: root,
+                    system_code: code,
+                    syscall: method,
+                  },
           },
         });
       else
@@ -106,11 +129,7 @@ it.each([
       fault.method = "";
       const control = await client.callTool({
         name: "analyze_javascript_application",
-        arguments: {
-          detail: "complete",
-          input_path: root,
-          format: "directory",
-        },
+        arguments: { input_path: root, format: "directory" },
       });
       expect(control.isError, JSON.stringify(control)).not.toBe(true);
     } finally {

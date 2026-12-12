@@ -10,23 +10,15 @@ import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSche
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
-import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
+import { processCaptureResult } from "../../support/process/processCaptureResult.js";
 
 const PROGRESS_INTERVAL_MS = 100;
-
-const captureResult = (value: unknown): ProcessCapture => {
-  const normalized = toolContract(
-    "capture_process_scenario",
-  ).outputSchema.parse(value).normalized_result;
-  if ("status" in normalized && normalized.status === "planned")
-    throw new Error("expected process capture output");
-  return normalized as ProcessCapture;
-};
 
 const progressLineSchema = z.object({
   rea_progress: z.object({
@@ -473,7 +465,7 @@ itWithCaptureCapability(
       "capture_process_scenario",
     ).outputSchema.parse(silent.structuredContent);
     expect(
-      captureResult(evidence)
+      processCaptureResult(evidence)
         .frames.map((frame) => frame.data)
         .join(""),
     ).toContain("SILENT_CHILD_OK");
@@ -531,7 +523,7 @@ itWithCaptureCapability(
     const tokenEvidence = toolContract(
       "capture_process_scenario",
     ).outputSchema.parse(captured.structuredContent);
-    const tokenCapture = captureResult(tokenEvidence);
+    const tokenCapture = processCaptureResult(tokenEvidence);
     const output = tokenCapture.frames.map((frame) => frame.data).join("");
     expect(output).toContain("TOKEN_CHILD_STARTED");
     expect(output).toContain("TOKEN_CHILD_DONE");
@@ -574,7 +566,7 @@ itWithCaptureCapability(
     const timedOutEvidence = toolContract(
       "capture_process_scenario",
     ).outputSchema.parse(timedOut.structuredContent);
-    expect(captureResult(timedOutEvidence).exit.reason).toBe("timeout");
+    expect(processCaptureResult(timedOutEvidence).exit.reason).toBe("timeout");
     expect(timeoutProgress.every(({ total }) => total === undefined)).toBe(
       true,
     );
@@ -585,7 +577,7 @@ itWithCaptureCapability(
 
     const cancelling = await connectProgressClient(true);
     // Prepare the SDK's full output-schema cache before timing capture control.
-    await cancelling.client.callTool({ name: "binary_session", arguments: {} });
+    await callOk(cancelling.client, "binary_session");
     const controller = new AbortController();
     const stall = setTimeout(() => controller.abort(), 5_000);
     onTestFinished(() => clearTimeout(stall));

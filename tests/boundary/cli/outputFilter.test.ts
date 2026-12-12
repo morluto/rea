@@ -11,9 +11,17 @@ it.each([
   ],
   ["a[1,2],b", [[{ key: "a" }, { start: 1, end: 2 }], [{ key: "b" }]]],
   ["a[,2]", [[{ key: "a" }, { start: 0, end: 2 }]]],
-  ["a[-1,]", [[{ key: "a" }, { start: -1, end: 0 }]]],
-  ["a[1]", [[{ key: "a" }, { start: 1, end: NaN }]]],
+  ["a[-1,]", [[{ key: "a" }, { start: -1, end: Infinity }]]],
+  ["a[1]", [[{ key: "a" }, { index: 1 }]]],
+  ["a[]", [[{ key: "a" }, { start: 0, end: Infinity }]]],
   ["a[[0,1]", [[{ key: "a" }, { start: NaN, end: 1 }]]],
+  [
+    "a[[0,1],b.c",
+    [
+      [{ key: "a" }, { start: NaN, end: 1 }],
+      [{ key: "b" }, { key: "c" }],
+    ],
+  ],
   ["a..b.", [[{ key: "a" }, { key: "b" }]]],
   ["a,,b,", [[{ key: "a" }], [], [{ key: "b" }]]],
 ])("parses %j", (expression, paths) => {

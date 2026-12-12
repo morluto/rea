@@ -58,6 +58,12 @@ export const writeOutputText = (
     }
   });
 
+/** One record stays one line even when the record itself is an array. */
+export function* jsonLineParts(record: unknown): Generator<string> {
+  yield* jsonParts(record);
+  yield "\n";
+}
+
 /** The exact formatted document, including its final newline. */
 export function* jsonOutputParts(
   value: unknown,
@@ -65,10 +71,7 @@ export function* jsonOutputParts(
   pretty = true,
 ): Generator<string> {
   if (format === "jsonl" && Array.isArray(value)) {
-    for (const item of value) {
-      yield* jsonParts(item);
-      yield "\n";
-    }
+    for (const item of value) yield* jsonLineParts(item);
     return;
   }
   yield* jsonParts(value, pretty && format === "json");

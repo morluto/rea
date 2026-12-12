@@ -23,7 +23,7 @@ import {
 } from "../domain/managed/managedMetadataInventory.js";
 import { managedMetadataTypeNames } from "../domain/managed/managedMetadataInventoryRows.js";
 import { managedPeInspectionEnvelope } from "./ManagedPeInspectionEnvelope.js";
-import { readManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
+import { readManagedCliMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
 import {
   appendManagedParseIssues,
   ManagedReaderFailure,
@@ -121,15 +121,10 @@ const readMemberLayout = (
   cli: ManagedCliHeader,
   maxRepresentationBytes?: number,
 ) => {
-  const rootOffset = pe.rvaToOffset(
-    cli.metadata.rva,
-    cli.metadata.size,
-    "cli.metadata",
-  );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    rootOffset,
-    cli.metadata.size,
+    pe,
+    cli.metadata,
     maxRepresentationBytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);

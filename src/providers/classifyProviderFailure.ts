@@ -11,11 +11,14 @@ import {
   type RequestField,
   readerIntegrityFailure,
   completedStableArtifactObservation,
+  type CompletedStableArtifact,
+  projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
   AnalysisError,
   type AnalysisCapturedOutput,
   type AnalysisErrorOptions,
+  type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
@@ -31,6 +34,11 @@ import {
   providerOutcomeOf,
   type ProviderOutcome,
 } from "../process/ProviderOutcome.js";
+
+import {
+  offlineArtifactFailureDialect,
+  type OfflineArtifactDialectOptions,
+} from "./offlineArtifactFailure.js";
 
 /** The selected file one provider phase reads, and how it names it. */
 export interface ProviderFileDialect {
@@ -59,6 +67,8 @@ export interface ProviderFileDialect {
 export interface ProviderFailureDialect {
   readonly providerId: string;
   readonly operation: string;
+  /** A rejected close is cleanup, even when its cause describes a command launch. */
+  readonly phase?: "close";
   /**
    * Attribution for a typed failure a lower layer already classified, such as
    * the accepted operation and the redacted endpoint it reached. Without it a
@@ -272,6 +282,7 @@ export const classifyProviderFailure = (
 ): AnalysisError => {
   if (cause instanceof AnalysisError)
     return dialect.attribute?.(cause) ?? cause;
+  if (dialect.phase === "close") return dialect.unclassified(cause, {});
   const outcome = providerOutcomeOf(cause);
   if (outcome !== undefined && dialect.command !== undefined)
     return commandFailure(cause, outcome, dialect, dialect.command);
@@ -305,4 +316,28 @@ export const classifyProviderFailure = (
   if (observation !== undefined) failure.retainPartialObservation(observation);
   bindArtifactFileCleanup(cause, failure);
   return failure;
+};
+
+/** Preserve the offline provider's classified cause, completed identity and cleanup lease. */
+export const projectOfflineArtifactFailure = (
+  cause: unknown,
+  options: OfflineArtifactDialectOptions,
+  snapshot?: CompletedStableArtifact,
+  observation?: AnalysisPartialObservation,
+): AnalysisError => {
+  const facts = artifactFilePrimaryFacts(cause);
+  const primary = classifyProviderFailure(
+    facts.cause,
+    offlineArtifactFailureDialect(facts, options),
+  );
+  // A decoded report takes precedence over retained file identity alone.
+  if (observation !== undefined) primary.retainPartialObservation(observation);
+  return projectStableArtifactFailure(
+    cause,
+    primary,
+    options.path,
+    options.providerId,
+    options.operation,
+    snapshot,
+  );
 };

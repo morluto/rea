@@ -15,15 +15,10 @@ import {
 } from "../process/ExecFileOutput.js";
 import { launcherFailureOf } from "../process/launchFailure.js";
 import { ADB_BINARY_ENV, type AdbBinarySelection } from "./AdbConfiguration.js";
-import { isSuccessfulDaemonStartNotice } from "./AdbDeviceOutput.js";
+import { hasSuccessfulDaemonStartNotice } from "./AdbDeviceOutput.js";
 
 const START_SERVER_TIMEOUT_MS = 30_000;
 const START_SERVER_MAX_OUTPUT_BYTES = 64 * 1024;
-
-const hasSuccessfulDaemonStartNotice = (output: string): boolean =>
-  output
-    .split(/\r?\n/u)
-    .some((rawLine) => isSuccessfulDaemonStartNotice(rawLine.trimEnd()));
 
 /**
  * Make sure the adb server is running before device commands, with an

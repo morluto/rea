@@ -60,6 +60,21 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(collapsed.value?.status).not.toBe("literal");
   });
 
+  it("escapes a value stored into the receiver of a collapsed escape", () => {
+    // The escape reaches the store's receiver through more aliases than the
+    // budget admits. The collapsed escape names no site, so every value a
+    // store put into that receiver escapes with it.
+    const body = `const y = { v: 1 };
+       const x = {};
+       x.a = y;
+       ${aliasChain("x", 12)}
+       unknown(x12);
+       return y.v;`;
+    const collapsed = analyze(body, tightPrecision);
+    expect(collapsed.ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(collapsed.value?.status).not.toBe("literal");
+  });
+
   it("covers a dense cluster once for every query that collapses into it", () => {
     // A hundred calls each pass a member of one cyclic cluster. Their
     // collapsed escapes name no site, so the cluster is walked once and
@@ -119,4 +134,49 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(ir.coverage.resourceLimits ?? []).not.toContain("alias-selections");
     expect(value).toMatchObject({ status: "literal", value: 1 });
   });
+});
+
+describe("recursive calls in sources with dynamic imports", () => {
+  it("closes a mutual return cycle and retains its non-recursive alternative", () => {
+    const ir = analyzeJavaScriptSemantics(
+      `const lazy = () => import("./page.js");
+       export function result(n) {
+         const shared = { x: 1 };
+         function first(i) { return i ? second(i - 1) : shared; }
+         function second(i) { return first(i); }
+         second(n).x = 2;
+         return shared.x;
+       }`,
+      undefined,
+      { aliasStates: 256, source: "request" },
+    );
+    expect(ir.coverage.resourceLimits ?? []).not.toContain("alias-selections");
+    expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject({
+      status: "unknown",
+    });
+  });
+
+  it.each([
+    ["shared", { status: "unknown" }],
+    ["{}", { status: "literal", value: 1 }],
+  ] as const)(
+    "collapses a growing call projection with %s at its base",
+    (base, expected) => {
+      const ir = analyzeJavaScriptSemantics(
+        `const lazy = () => import("./page.js");
+         export function result(n) {
+           const shared = { x: 1 };
+           function child(i) { return i ? child(i - 1).next : { next: ${base} }; }
+           child(n).next.x = 2;
+           return shared.x;
+         }`,
+        tightPrecision,
+        { aliasStates: 256, source: "request" },
+      );
+      expect(ir.coverage.resourceLimits).toContain("alias-selections");
+      expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject(
+        expected,
+      );
+    },
+  );
 });

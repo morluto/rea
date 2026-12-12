@@ -1,14 +1,9 @@
 import { expect, it } from "vitest";
 import { readElfRelocationEntryAt } from "./elfRelocation.js";
 
-const formats = [
-  { bits: 32, littleEndian: false },
-  { bits: 32, littleEndian: true },
-  { bits: 64, littleEndian: false },
-  { bits: 64, littleEndian: true },
-] as const;
+import { elfRecordFormats } from "./elfRecords.fixture.js";
 
-it.each(formats)(
+it.each(elfRecordFormats)(
   "preserves ELF$bits REL/RELA fields in a selected byte view (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const wordBytes = bits / 8;
@@ -89,7 +84,7 @@ it.each(formats)(
   },
 );
 
-it.each(formats)(
+it.each(elfRecordFormats)(
   "refuses incomplete ELF$bits REL/RELA rows at the selected offset (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const wordBytes = bits / 8;

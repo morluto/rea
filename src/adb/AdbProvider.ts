@@ -1,4 +1,3 @@
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { ADB_PROVIDER_IDENTITY } from "./AdbProviderIdentity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -57,7 +56,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { stableFileHashCause } from "../filesystem/StableFileHash.js";
 import { RegularFileCancelled } from "../filesystem/OwnedRegularFile.js";
-import { createEvidence } from "../domain/evidence.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   PrivateRuntimeRoot,
@@ -970,6 +968,57 @@ export class AdbProvider {
         );
       destinationNames.add(entry.file_name);
     }
+    // `adb pull` copies a directory tree without a byte limit; pull only
+    // device paths established as non-directories.
+    for (const entry of parsed.paths) {
+      const probe = await probeAdbPathDirectory(
+        operation,
+        serial,
+        entry.device_path,
+        selection,
+        { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
+        signal,
+      );
+      if (!probe.ok) {
+        // Keep the completed pm path answer and the path being checked.
+        probe.error.retainPartialObservation({
+          provider_id: "adb",
+          operation,
+          result: {
+            client,
+            serial,
+            package_name: packageName,
+            output_directory: input.output_directory,
+            artifacts: [],
+            failures: [
+              {
+                device_path: entry.device_path,
+                stage: "resolve_paths",
+                message: `Checking whether this pm path entry is a directory failed: ${probe.error.message}. No APK was pulled.`,
+              },
+            ],
+            device_paths: parsed.paths.map(({ device_path }) => device_path),
+            coverage: "partial",
+          },
+        } satisfies
+          | AdbAcquiredFilePartialObservation
+          | AdbPackagePullPartialObservation);
+        return probe;
+      }
+      if (probe.value.matches)
+        return err(
+          new AnalysisOutputError(operation, "directory_device_path", {
+            capturedOutput,
+            userMessage: `pm path for ${packageName} reported a directory, not an APK file: ${displayDevicePath(entry.device_path)}. No APK was pulled.`,
+            remediationAction:
+              "Review details.captured_output for the pm path response. REA pulls only APK files; inspect the directory with list_adb_directory and pull a selected file with pull_adb_file.",
+            diagnostics: {
+              package_name: packageName,
+              device_path: entry.device_path,
+            },
+          }),
+        );
+    }
     const directory = await prepareOutputDirectory(
       operation,
       input.output_directory,
@@ -978,16 +1027,42 @@ export class AdbProvider {
     const packageDirectory = appendCallerPath(directory.value, packageName);
     let packageDirectoryCreated = false;
     let packageDirectoryIdentity: OutputDirectoryIdentity | undefined;
-    try {
-      if (
-        await lstat(packageDirectory).then(
-          () => true,
-          () => false,
-        )
+    const packageCleanupOwner = (
+      primary: AnalysisError,
+    ): Omit<PendingOutputDirectoryCleanup, "lease"> => ({
+      operation,
+      path: packageDirectory,
+      primary,
+      remove: () =>
+        removeOwnedOutputDirectory(packageDirectory, packageDirectoryIdentity),
+    });
+    // The caller's output_directory already holds this package: refuse the
+    // selection before creating anything, as for an existing output file.
+    if (
+      await lstat(packageDirectory).then(
+        () => true,
+        () => false,
       )
-        throw new Error(
-          `The package output directory already exists: ${packageDirectory}`,
-        );
+    )
+      return err(
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: `The package output directory already exists: ${packageDirectory}`,
+            remediationAction:
+              "Choose an output_directory that does not already contain this package, or remove that directory if it is yours, then retry. REA does not overwrite local files.",
+            conformsToInputContract: true,
+          },
+          [
+            {
+              path: ["output_directory"],
+              reason: "invalid_value",
+              message: `The package output directory already exists: ${packageDirectory}`,
+            },
+          ],
+        ),
+      );
+    try {
       await mkdir(packageDirectory);
       packageDirectoryCreated = true;
       const created = await lstat(packageDirectory);
@@ -1005,16 +1080,7 @@ export class AdbProvider {
         cause,
       });
       if (!packageDirectoryCreated) return err(primary);
-      const owner = {
-        operation,
-        path: packageDirectory,
-        primary,
-        remove: () =>
-          removeOwnedOutputDirectory(
-            packageDirectory,
-            packageDirectoryIdentity,
-          ),
-      };
+      const owner = packageCleanupOwner(primary);
       const cleanup = new ProviderCleanupError(
         ADB_PROVIDER_IDENTITY.id,
         [packageDirectory],
@@ -1028,16 +1094,7 @@ export class AdbProvider {
     const failOwnedPackage = async (
       primary: AnalysisError,
     ): Promise<Result<AnalysisExecution, AnalysisError>> => {
-      const owner = {
-        operation,
-        path: packageDirectory,
-        primary,
-        remove: () =>
-          removeOwnedOutputDirectory(
-            packageDirectory,
-            packageDirectoryIdentity,
-          ),
-      };
+      const owner = packageCleanupOwner(primary);
       try {
         await owner.remove();
       } catch (cause: unknown) {
@@ -1109,7 +1166,9 @@ export class AdbProvider {
           ],
           coverage: "partial",
         },
-      });
+      } satisfies
+        | AdbAcquiredFilePartialObservation
+        | AdbPackagePullPartialObservation);
       return err(error);
     };
     for (const entry of parsed.paths) {
@@ -1147,7 +1206,9 @@ export class AdbProvider {
               ],
               coverage: "partial",
             },
-          });
+          } satisfies
+            | AdbAcquiredFilePartialObservation
+            | AdbPackagePullPartialObservation);
           return err(pulled.error);
         }
         if (pulled.error instanceof AnalysisCancelledError)
@@ -1271,7 +1332,9 @@ export class AdbProvider {
           failures: observedFailures(),
           coverage: "partial",
         },
-      });
+      } satisfies
+        | AdbAcquiredFilePartialObservation
+        | AdbPackagePullPartialObservation);
       return failOwnedPackage(primary);
     }
     return ok(
@@ -1327,6 +1390,39 @@ export class AdbProvider {
     const localPath = appendCallerPath(directory.value, derived.fileName);
     const existing = await refuseExistingTarget(operation, localPath);
     if (existing !== undefined) return err(existing);
+    // `adb pull` copies a directory tree without a byte limit; refuse one.
+    const directoryProbe = await probeAdbPathDirectory(
+      operation,
+      input.serial,
+      input.device_path,
+      selection,
+      { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
+      signal,
+    );
+    if (!directoryProbe.ok) return directoryProbe;
+    if (directoryProbe.value.matches)
+      return err(
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: `The device path is a directory: ${displayDevicePath(input.device_path)}. pull_adb_file copies one file.`,
+            remediationAction:
+              "List the directory with list_adb_directory, then pull a selected file with pull_adb_file.",
+            conformsToInputContract: true,
+            related: {
+              parameters: ["device_path"],
+              operations: ["list_adb_directory"],
+            },
+          },
+          [
+            {
+              path: ["device_path"],
+              reason: "invalid_value",
+              message: `The device path is a directory, not a file: ${displayDevicePath(input.device_path)}`,
+            },
+          ],
+        ),
+      );
     const pulled = await runAdb(
       operation,
       {
@@ -1356,7 +1452,9 @@ export class AdbProvider {
             digest_status: "unknown",
             transfer_status: "unconfirmed",
           },
-        });
+        } satisfies
+          | AdbAcquiredFilePartialObservation
+          | AdbPackagePullPartialObservation);
       return pulled;
     }
     try {
@@ -1476,9 +1574,22 @@ export class AdbProvider {
         const deviceExists = existsProbe.value.matches;
         if (deviceExists && !input.overwrite)
           return err(
-            new AnalysisOutputError(
+            new AnalysisInputError(
               operation,
-              `The device path already exists and overwrite was not requested: ${devicePath}`,
+              {
+                userMessage: `The device path already exists and overwrite was not requested: ${devicePath}`,
+                remediationAction:
+                  "Pass overwrite: true to replace the device file, or choose another device_path.",
+                conformsToInputContract: true,
+                related: { parameters: ["overwrite", "device_path"] },
+              },
+              [
+                {
+                  path: ["device_path"],
+                  reason: "invalid_value",
+                  message: `The device path already exists and overwrite was not requested: ${devicePath}`,
+                },
+              ],
             ),
           );
         const pushed = await runAdb(
@@ -1580,21 +1691,7 @@ export class AdbProvider {
           });
           if (verificationFailed)
             deviceDigest.error.retainPartialObservation(
-              createEvidence(
-                completed.subject ?? unknownTarget("not-observed"),
-                completed.provider,
-                {
-                  operation,
-                  parameters: input,
-                  result: completed.result,
-                  rawResult: completed.rawResult,
-                  limitations: completed.limitations,
-                  locations: completed.locations,
-                  confidence: "observed",
-                  authority:
-                    completed.authority ?? ADB_DEVICE_OBSERVATION_AUTHORITY,
-                },
-              ),
+              createObservationEvidence(operation, input, completed),
             );
           return verificationFailed ? err(deviceDigest.error) : ok(completed);
         }
@@ -1626,20 +1723,10 @@ export class AdbProvider {
               devicePath,
               `The device-reported digest does not match the staged local file: ${localPath}`,
               {
-                partialObservation: createEvidence(
-                  completed.subject ?? unknownTarget("not-observed"),
-                  completed.provider,
-                  {
-                    operation,
-                    parameters: input,
-                    result: completed.result,
-                    rawResult: completed.rawResult,
-                    limitations: completed.limitations,
-                    locations: completed.locations,
-                    confidence: "observed",
-                    authority:
-                      completed.authority ?? ADB_DEVICE_OBSERVATION_AUTHORITY,
-                  },
+                partialObservation: createObservationEvidence(
+                  operation,
+                  input,
+                  completed,
                 ),
               },
             ),

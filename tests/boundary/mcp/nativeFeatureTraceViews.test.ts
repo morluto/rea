@@ -2,10 +2,15 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import {
+  connectRetainedFacts,
+  createApplicationMcpHarness,
+} from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callStructured } from "../../support/mcp/mcpFixture.js";
 
 const traceFixture = () => ({
   query: "goal",
@@ -23,6 +28,70 @@ const traceFixture = () => ({
   })),
   truncated: true,
   residual_unknowns: ["0x1010 owner unknown", "0x1020 owner unknown"],
+});
+
+it("delivers complete oversized native trace rows and follows the retained offsets", async () => {
+  const large = `oversized retained unknown: ${"x".repeat(ANALYSIS_VIEW_PAGE_BYTES)}`;
+  const unknowns = [
+    large,
+    ...Array.from(
+      { length: 40 },
+      (_, index) => `location ${index}: ${"x".repeat(31_000)}`,
+    ),
+  ];
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "rea-workflow", name: "REA workflow", version: "1" },
+    {
+      operation: "trace_feature",
+      parameters: { query: "goal", case_sensitive: false },
+      result: { ...traceFixture(), residual_unknowns: unknowns },
+      confidence: "derived",
+    },
+  );
+  const { client, session } = await connectRetainedFacts();
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = async (offset: number) => {
+    const response = parseEvidence(
+      await callStructured(client, "inspect_analysis_view", {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: {
+          kind: "native-feature-trace",
+          collection: "unknowns",
+          offset,
+          limit: unknowns.length,
+        },
+      }),
+    );
+    const page = analysisViewResultSchema.parse(response.normalized_result);
+    if (
+      page.kind !== "native-feature-trace" ||
+      page.items.collection !== "unknowns"
+    )
+      throw new Error("Expected retained trace unknowns page");
+    expect(page.parent_evidence_id).toBe(parent.evidence_id);
+    expect(page.coverage.total).toBe(unknowns.length);
+    return { ...page, items: page.items };
+  };
+  const first = await read(0);
+  expect(first.items.rows).toEqual([{ source_index: 0, value: large }]);
+  expect(first.coverage.next_offset).toBe(1);
+
+  const middle = await read(first.coverage.next_offset!);
+  const next = middle.coverage.next_offset;
+  if (next === null) throw new Error("Expected another byte-limited page");
+  expect(next).toBe(1 + middle.items.rows.length);
+  const last = await read(next);
+  expect(last.coverage).toMatchObject({ next_offset: null, exhausted: true });
+  for (const page of [middle, last])
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+  expect([
+    ...first.items.rows,
+    ...middle.items.rows,
+    ...last.items.rows,
+  ]).toEqual(unknowns.map((value, source_index) => ({ value, source_index })));
 });
 
 it.each(["compact"] as const)(
@@ -58,15 +127,6 @@ it.each(["compact"] as const)(
       return { ...harness, session };
     };
     const first = await setup();
-    const call = async (
-      client: typeof first.client,
-      name: string,
-      args: Record<string, unknown>,
-    ) => {
-      const reply = await client.callTool({ name, arguments: args });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      return reply.structuredContent;
-    };
     const source = {
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
@@ -78,7 +138,7 @@ it.each(["compact"] as const)(
       limit: number,
     ) => {
       const response = parseEvidence(
-        await call(client, "inspect_analysis_view", {
+        await callStructured(client, "inspect_analysis_view", {
           source,
           view: { kind: "native-feature-trace", collection, offset, limit },
         }),
@@ -93,7 +153,7 @@ it.each(["compact"] as const)(
       expect(first.session.recordEvidence(parent).ok).toBe(true);
       const summary = analysisViewResultSchema.parse(
         parseEvidence(
-          await call(first.client, "inspect_analysis_view", {
+          await callStructured(first.client, "inspect_analysis_view", {
             source,
             view: { kind: "summary" },
           }),
@@ -126,7 +186,7 @@ it.each(["compact"] as const)(
       });
       const filtered = analysisViewResultSchema.parse(
         parseEvidence(
-          await call(first.client, "inspect_analysis_view", {
+          await callStructured(first.client, "inspect_analysis_view", {
             source,
             view: {
               kind: "native-feature-trace",
@@ -150,13 +210,13 @@ it.each(["compact"] as const)(
       expect(await view(first.client, "matches", 9, 1)).toMatchObject({
         coverage: { status: "empty", total: 1, next_offset: null },
       });
-      await call(first.client, "export_evidence_bundle", { path });
+      await callStructured(first.client, "export_evidence_bundle", { path });
     } finally {
       await first.close();
     }
     const second = await setup();
     try {
-      await call(second.client, "import_evidence_bundle", { path });
+      await callStructured(second.client, "import_evidence_bundle", { path });
       expect(await view(second.client, "references", 2, 1)).toMatchObject({
         parent_evidence_id: parent.evidence_id,
         items: { rows: [{ source_index: 2, value: result.references[2] }] },

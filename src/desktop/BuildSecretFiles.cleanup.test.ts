@@ -118,6 +118,9 @@ it("preserves an earlier permission refusal when the secret close fails", async 
   if (read.ok || !(read.error instanceof AnalysisError))
     throw new Error("expected cleanup failure");
   expect(read.error.userMessage).toContain("chmod 600");
+  // The failed close stays retained on the permission refusal until close.
+  expect(read.error.cleanupIncomplete).toBe(true);
+  expect(read.error.cleanupResources).toEqual([join(directory, "master")]);
   expect(JSON.stringify(projectAnalysisError(read.error))).not.toContain(FIRST);
   await secrets.close();
   expect(read.error.cleanupIncomplete).toBe(false);

@@ -126,6 +126,45 @@ type DirectoryReadCallback = (
 ) => void;
 type DirectoryCloseCallback = (error?: NodeJS.ErrnoException | null) => void;
 
+const directoryCloseFailure = () => {
+  const originalClose = Dir.prototype.close;
+  let ownedDirectory: Dir | undefined;
+  let nativeClose: ((callback: DirectoryCloseCallback) => void) | undefined;
+  function closeWithFailure(this: Dir): Promise<void>;
+  function closeWithFailure(this: Dir, callback: DirectoryCloseCallback): void;
+  function closeWithFailure(
+    this: Dir,
+    callback?: DirectoryCloseCallback,
+  ): void | Promise<void> {
+    const boundClose = originalClose.bind(this);
+    if (this !== injected.directory) {
+      if (callback !== undefined) return boundClose(callback);
+      return new Promise<void>((resolve, reject) =>
+        boundClose((error) =>
+          error === undefined || error === null ? resolve() : reject(error),
+        ),
+      );
+    }
+    ownedDirectory = this;
+    nativeClose ??= (done: DirectoryCloseCallback) =>
+      originalClose.call(this, done);
+    if (callback !== undefined) {
+      queueMicrotask(() => callback(injected.directoryCloseFailure));
+      return;
+    }
+    return Promise.reject(injected.directoryCloseFailure);
+  }
+  return {
+    close: closeWithFailure,
+    restore: () => {
+      Dir.prototype.close = originalClose;
+      injected.directory = ownedDirectory;
+      injected.nativeDirectoryClose = nativeClose;
+      return ownedDirectory;
+    },
+  };
+};
+
 const scenarioFor = (root: string) =>
   processScenarioSchema.parse({
     executable: process.execPath,
@@ -514,34 +553,9 @@ it("retains the full directory snapshot and exact directory owner when close fai
   await writeFile(join(child, "payload"), "complete observation");
   injected.directoryPath = child;
   injected.directoryCloseFailure = new Error("injected directory close denial");
-  const originalClose = Dir.prototype.close;
+  const directoryClose = directoryCloseFailure();
   let ownedDirectory: Dir | undefined;
-  let nativeClose: ((callback: DirectoryCloseCallback) => void) | undefined;
-  function closeWithFailure(this: Dir): Promise<void>;
-  function closeWithFailure(this: Dir, callback: DirectoryCloseCallback): void;
-  function closeWithFailure(
-    this: Dir,
-    callback?: DirectoryCloseCallback,
-  ): void | Promise<void> {
-    const boundClose = originalClose.bind(this);
-    if (this !== injected.directory) {
-      if (callback !== undefined) return boundClose(callback);
-      return new Promise<void>((resolve, reject) =>
-        boundClose((error) =>
-          error === undefined || error === null ? resolve() : reject(error),
-        ),
-      );
-    }
-    ownedDirectory = this;
-    nativeClose ??= (done: DirectoryCloseCallback) =>
-      originalClose.call(this, done);
-    if (callback !== undefined) {
-      queueMicrotask(() => callback(injected.directoryCloseFailure));
-      return;
-    }
-    return Promise.reject(injected.directoryCloseFailure);
-  }
-  Dir.prototype.close = closeWithFailure;
+  Dir.prototype.close = directoryClose.close;
   const scope = new ProcessCaptureResourceScope();
   let cause: unknown;
   try {
@@ -553,9 +567,7 @@ it("retains the full directory snapshot and exact directory owner when close fai
   } catch (error: unknown) {
     cause = error;
   } finally {
-    Dir.prototype.close = originalClose;
-    injected.directory = ownedDirectory;
-    injected.nativeDirectoryClose = nativeClose;
+    ownedDirectory = directoryClose.restore();
   }
 
   expect(cause).not.toBe(injected.directoryCloseFailure);
@@ -591,9 +603,7 @@ it("preserves a primary directory read failure when final close also fails", asy
   injected.directoryCloseFailure = new Error("injected directory close denial");
   const primary = new Error("injected directory read failure");
   const originalRead = Dir.prototype.read;
-  const originalClose = Dir.prototype.close;
-  let ownedDirectory: Dir | undefined;
-  let nativeClose: ((callback: DirectoryCloseCallback) => void) | undefined;
+  const directoryClose = directoryCloseFailure();
   function failRead(this: Dir): Promise<Dirent | null>;
   function failRead(this: Dir, callback: DirectoryReadCallback): void;
   function failRead(
@@ -614,32 +624,8 @@ it("preserves a primary directory read failure when final close also fails", asy
     }
     return Promise.reject(primary);
   }
-  function closeWithFailure(this: Dir): Promise<void>;
-  function closeWithFailure(this: Dir, callback: DirectoryCloseCallback): void;
-  function closeWithFailure(
-    this: Dir,
-    callback?: DirectoryCloseCallback,
-  ): void | Promise<void> {
-    const boundClose = originalClose.bind(this);
-    if (this !== injected.directory) {
-      if (callback !== undefined) return boundClose(callback);
-      return new Promise<void>((resolve, reject) =>
-        boundClose((error) =>
-          error === undefined || error === null ? resolve() : reject(error),
-        ),
-      );
-    }
-    ownedDirectory = this;
-    nativeClose ??= (done: DirectoryCloseCallback) =>
-      originalClose.call(this, done);
-    if (callback !== undefined) {
-      queueMicrotask(() => callback(injected.directoryCloseFailure));
-      return;
-    }
-    return Promise.reject(injected.directoryCloseFailure);
-  }
   Dir.prototype.read = failRead;
-  Dir.prototype.close = closeWithFailure;
+  Dir.prototype.close = directoryClose.close;
   let cause: unknown;
   try {
     await snapshotRoots(scenarioFor(selected));
@@ -647,9 +633,7 @@ it("preserves a primary directory read failure when final close also fails", asy
     cause = error;
   } finally {
     Dir.prototype.read = originalRead;
-    Dir.prototype.close = originalClose;
-    injected.directory = ownedDirectory;
-    injected.nativeDirectoryClose = nativeClose;
+    directoryClose.restore();
   }
 
   expect(cause).not.toBe(injected.directoryCloseFailure);

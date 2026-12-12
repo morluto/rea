@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { requestsFor } from "./javascriptSemanticAnalysis.fixture.js";
 
 /**
  * `http`/`https` validate `options.method` with `checkIsHttpToken` before the request exists, so a
@@ -17,17 +17,16 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
  * | `https.request(null, {method: "BAD METHOD"})` | request constructed — default options kept |
  * | `{get x() { this.method = "GET"; }, method: "BAD METHOD"}` | request constructed |
  */
-const requestsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import http from "node:http";\nimport https from "node:https";\nfunction f() { ${body}; }`,
-  ).requestOperations;
-
 it.each([
   [`http.request({ method: "BAD METHOD" })`],
   [`http.request({ method: "BAD METHOD" }, {})`],
   [`http.request("http://h/", { method: "BAD METHOD" })`],
   [`http.request(new URL("http://h/"), { method: "BAD METHOD" })`],
   [`https.request({ method: "BAD METHOD" })`],
+  // A later getter cannot change the method already copied into Node's options.
+  [`http.request({ method: "BAD METHOD", get x() { this.method = "GET"; } })`],
+  // The inert spread does not replace the invalid method.
+  [`http.request({ ...{ host: "h" }, method: "BAD METHOD" })`],
 ] as const)(
   "emits no request for a method literal Node refuses: %s",
   (call) => {
@@ -58,9 +57,6 @@ it.each([
   [`https.request(null, { method: "BAD METHOD" })`],
   // `Object.assign` may not copy the syntactic value, so the answer stays undecided.
   [`http.request({ get x() { this.method = "GET"; }, method: "BAD METHOD" })`],
-  [`http.request({ method: "BAD METHOD", get x() { this.method = "GET"; } })`],
-  // A spread may replace the member.
-  [`http.request({ ...{ host: "h" }, method: "BAD METHOD" })`],
 ] as const)(
   "keeps the request when the copied value is undecided: %s",
   (call) => {

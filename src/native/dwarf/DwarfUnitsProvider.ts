@@ -1,9 +1,7 @@
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   withStableArtifactHandle,
   yieldArtifactRead,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
@@ -12,15 +10,14 @@ import {
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { DWARF_UNITS_PROVIDER } from "../../domain/investigationProviders.js";
 import {
-  DWARF_DECOMPRESSED_SECTION_ALLOWANCE,
+  dwarfDecompressedLimit,
   dwarfUnitsSchema,
-  MAX_INSPECT_DWARF_UNITS_FILE_BYTES,
   type DwarfUnitsReport,
+  dwarfUnitsFileLimit,
   type InspectDwarfUnitsInput,
 } from "../../domain/native/dwarfUnits.js";
 import { err, ok } from "../../domain/result.js";
@@ -28,9 +25,11 @@ import {
   binaryResourceCeiling,
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
+import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
 import { parseDwarfCompileUnits } from "./DwarfUnitParser.js";
 import {
+  DWARF_RETAINED_SECTIONS_LIMIT,
   DwarfSectionAllowanceFailure,
   locateDwarfSectionsFromHandle,
   type DebugInfoAvailability,
@@ -57,11 +56,7 @@ export class DwarfUnitsProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      DWARF_UNITS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, DWARF_UNITS_PROVIDER, OPERATION);
   }
 
   async inspect(
@@ -95,10 +90,11 @@ export class DwarfUnitsProvider {
             );
             const located = await locateDwarfSectionsFromHandle(
               selected.source,
-              undefined,
+              input.max_decompressed_bytes,
               async () => {
                 await yieldArtifactRead(options?.signal);
               },
+              input.max_structure_bytes,
             );
             return dwarfUnitsSchema.parse(
               buildReport(
@@ -179,7 +175,14 @@ const buildReport = (
     omissions: located.omissions,
     units: walked.units,
     total_units: walked.total_units,
-    page: { offset: input.offset, limit: input.limit },
+    page: {
+      offset: input.offset,
+      limit: input.limit,
+      next_offset:
+        input.offset + walked.units.length < walked.total_units
+          ? input.offset + walked.units.length
+          : null,
+    },
     coverage,
     limitations: limitationsFor(located, coverage, absence),
   };
@@ -246,20 +249,14 @@ const limitationsFor = (
   return limitations;
 };
 
-const inputBudgetRemediation = (input: InspectDwarfUnitsInput): string =>
-  input.max_file_bytes >= MAX_INSPECT_DWARF_UNITS_FILE_BYTES
-    ? `The image exceeds the ${String(MAX_INSPECT_DWARF_UNITS_FILE_BYTES)}-byte input ceiling this operation accepts; select a smaller artifact.`
-    : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes or select a smaller artifact; the limit is the caller-selected input read budget.`;
-
 const dwarfUnitsFailure = (
   cause: unknown,
   input: InspectDwarfUnitsInput,
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: DWARF_UNITS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -269,26 +266,23 @@ const dwarfUnitsFailure = (
         if (failure instanceof ZstandardFrameAllowanceError)
           return projectZstandardFrameAllowance(OPERATION, failure);
         if (failure instanceof DwarfSectionAllowanceFailure)
+          // Sections decompress in turn, so the need is known only so far.
+          return parseLimitConstraint(OPERATION, "memory", failure, {
+            retryable: false,
+            limit: dwarfDecompressedLimit(failure.failure.limit.maximum),
+          });
+        const structure = nativeStructureConstraint(OPERATION, failure);
+        if (structure !== undefined) return structure;
+        if (
+          failure instanceof BinaryResourceFailure &&
+          failure.failure.limit.name === DWARF_RETAINED_SECTIONS_LIMIT
+        )
           return parseLimitConstraint(
             OPERATION,
             "memory",
             failure,
             fixedAllowanceOptions(
-              DWARF_DECOMPRESSED_SECTION_ALLOWANCE,
-              "parser",
-              {
-                limit: failure.failure.limit.maximum,
-                unit: "bytes",
-              },
-            ),
-          );
-        if (failure instanceof BinaryResourceFailure)
-          return parseLimitConstraint(
-            OPERATION,
-            "memory",
-            failure,
-            fixedAllowanceOptions(
-              "The native structural decoding allowance",
+              "The retained DWARF section bound",
               "parser",
               binaryResourceCeiling(failure),
             ),
@@ -307,17 +301,10 @@ const dwarfUnitsFailure = (
           ),
           {
             retryable: false,
-            remediationAction: inputBudgetRemediation(input),
+            limit: dwarfUnitsFileLimit(input.max_file_bytes),
           },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    DWARF_UNITS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

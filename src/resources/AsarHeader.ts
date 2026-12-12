@@ -22,7 +22,7 @@ import {
   MAXIMUM_ASAR_MAX_HEADER_BYTES,
 } from "../domain/analysisResourceLimits.js";
 import { parseAsarListingAdmission } from "../config/asarListingAdmission.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 
 /**
@@ -469,7 +469,7 @@ export const readAsarHeader = async (
     );
   let json: string;
   try {
-    json = strictUtf8Decoder("preserve").decode(bytes);
+    json = decodeStrictUtf8(bytes, "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("asar", "ASAR JSON header is not valid UTF-8", {
       cause,

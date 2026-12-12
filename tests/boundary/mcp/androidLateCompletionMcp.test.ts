@@ -71,7 +71,7 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   await client.connect(clientTransport);
   const request = {
     name: "inspect_android_package",
-    arguments: { detail: "complete", path: fixture.apk },
+    arguments: { path: fixture.apk },
   };
   const controlReply = await client.callTool(request);
   expect(controlReply.isError).not.toBe(true);
@@ -91,7 +91,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   cancelOnCompletion = true;
   await expect(
     client.callTool(request, { signal: controller.signal }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   // The SDK suppresses a cancelled reply; observe the server's canonical
   // recording/delivery boundary rather than treating client rejection as proof.
   const { error } = parseMcpToolError(await delivered.promise);

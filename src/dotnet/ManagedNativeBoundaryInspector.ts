@@ -10,7 +10,7 @@ import {
   readManagedResourceDirectory,
 } from "../domain/managed/managedMetadataInventory.js";
 import {
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
   type ManagedMetadataLayout,
 } from "../domain/managed/managedMetadataLayout.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
@@ -111,15 +111,10 @@ const readBoundaryInventory = (
   readonly layout: ManagedMetadataLayout;
   readonly inventory: Inventory;
 } => {
-  const metadataOffset = pe.rvaToOffset(
-    cli.metadata.rva,
-    cli.metadata.size,
-    "cli.metadata",
-  );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    metadataOffset,
-    cli.metadata.size,
+    pe,
+    cli.metadata,
     maxRepresentationBytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);

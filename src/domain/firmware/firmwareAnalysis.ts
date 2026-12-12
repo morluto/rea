@@ -1,5 +1,10 @@
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
@@ -9,10 +14,31 @@ const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
 /** Default analysis phase budget, excluding queue admission and publication. */
 export const DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS = 120_000;
+export const DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS = 120_000;
 /** Largest staging file-byte budget the schema accepts. */
 export const MAX_FIRMWARE_STAGING_BYTES = 512 * 1024 * 1024;
 /** Largest staging entry budget the schema accepts. */
 export const MAX_FIRMWARE_STAGING_ENTRIES = 100_000;
+/** The per-call staging budgets of `extract_firmware`. */
+export const FIRMWARE_STAGING_BUDGETS = {
+  max_output_bytes: {
+    minimum: 1,
+    maximum: MAX_FIRMWARE_STAGING_BYTES,
+    default_value: 256 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_output_files: {
+    minimum: 1,
+    maximum: MAX_FIRMWARE_STAGING_ENTRIES,
+    default_value: 10_000,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+/** The staging budget that stopped an extraction. */
+export const firmwareStagingBudgetLimit = parameterBudgetLimitFor(
+  FIRMWARE_STAGING_BUDGETS,
+);
 /** Largest extraction depth the input contract accepts. */
 export const MAX_FIRMWARE_EXTRACTION_DEPTH = 10;
 const target = {
@@ -44,24 +70,16 @@ export const firmwareInputSchemas = {
       .max(MAX_FIRMWARE_EXTRACTION_DEPTH)
       .default(3)
       .describe("Extraction depth; reaching it yields partial analysis"),
-    max_output_bytes: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_FIRMWARE_STAGING_BYTES)
-      .default(256 * 1024 * 1024)
-      .describe(
-        "Staging file-byte budget, checked during extraction; transient overshoot is possible",
-      ),
-    max_output_files: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_FIRMWARE_STAGING_ENTRIES)
-      .default(10_000)
-      .describe("Staging entry budget, including directories and links"),
+    max_output_bytes: parameterBudgetSchema(
+      FIRMWARE_STAGING_BUDGETS.max_output_bytes,
+    ).describe(
+      "Staging file-byte budget, checked during extraction; transient overshoot is possible",
+    ),
+    max_output_files: parameterBudgetSchema(
+      FIRMWARE_STAGING_BUDGETS.max_output_files,
+    ).describe("Staging entry budget, including directories and links"),
     publication_timeout_ms: timerDurationMsSchema
-      .default(120_000)
+      .default(DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS)
       .describe(
         "Publication and final cleanup budget in milliseconds, started after extraction and inventory; increase for a slow destination",
       ),
@@ -141,12 +159,12 @@ export const extractionGap = z.strictObject({
 });
 
 /** Completed firmware result retained when private-runtime cleanup cannot be confirmed. */
-export interface FirmwarePartialObservation {
+export type FirmwarePartialObservation = {
   readonly kind: "firmware";
   readonly result: JsonValue;
   /** Completed producer data, artifact identity and analysis metadata. */
   readonly provenance?: JsonValue;
-}
+};
 
 /** Portable results retain reported boundaries, unknowns and extraction lineage. */
 export const firmwareResultSchemas = {

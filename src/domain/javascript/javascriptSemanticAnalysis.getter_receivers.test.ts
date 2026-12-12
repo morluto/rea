@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
-import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
-
-const resultValue = (body: string) =>
-  onlyCallable(
-    analyzeJavaScriptSemantics(`export function result() { ${body} }`),
-    "result",
-  ).returnSites[0]?.value;
+import { resultValue } from "./javascriptSemanticAnalysis.fixture.js";
 
 const getterReceivers = [
   [

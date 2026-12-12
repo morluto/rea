@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { callOk } from "../support/mcp/toolResult.js";
 import { expect, onTestFinished } from "vitest";
 
 import type { BuildSettle } from "../../src/application/desktop/DesktopBuildSettle.js";
@@ -108,17 +108,6 @@ export const bundleFolder = async (
   if (computer !== undefined)
     await writeFile(join(bundle, "fake-computer-url"), computer.url);
   return bundle;
-};
-
-/** Call a tool and fail the test with its result when it is an error. */
-export const callOk = async (
-  client: Client,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<CallToolResult> => {
-  const result = await client.callTool({ name, arguments: args });
-  expect(result.isError, JSON.stringify(result)).not.toBe(true);
-  return result as CallToolResult;
 };
 
 /** Start a build computer and return its id. */

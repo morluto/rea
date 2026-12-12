@@ -43,6 +43,10 @@ const packageNameSchema = z
     "Package name must be dot-separated Java identifiers",
   );
 
+/** Flattened Android component syntax shared by input and device output. */
+export const ADB_COMPONENT_PATTERN =
+  /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u;
+
 /** Text states emitted by adb's ConnectionState formatter. */
 export const ADB_DEVICE_STATES = [
   "no permissions",
@@ -218,18 +222,17 @@ const listingPagingFields = {
     .describe("Zero-based starting entry index; defaults to 0"),
 } as const;
 
+const deviceSerialInputDescription =
+  "Device serial exactly as `adb devices` reports it";
+
 export const adbInputSchemas = {
   inspect_adb_client: z.strictObject({}),
   list_adb_devices: z.strictObject({}),
   inspect_adb_device: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
   }),
   list_adb_packages: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     scope: z
       .enum(["all", "third_party", "system"])
       .default("all")
@@ -239,9 +242,7 @@ export const adbInputSchemas = {
     ...listingPagingFields,
   }),
   pull_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe(
       "Installed package name whose APK set is pulled",
     ),
@@ -250,9 +251,7 @@ export const adbInputSchemas = {
     ),
   }),
   read_adb_logcat: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     count: z
       .int()
       .min(1)
@@ -270,15 +269,11 @@ export const adbInputSchemas = {
       .describe("Restrict to one process id (logcat --pid)"),
   }),
   inspect_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe("Installed package to inspect"),
   }),
   pull_adb_file: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     device_path: z
       .string()
       .min(1)
@@ -289,9 +284,7 @@ export const adbInputSchemas = {
     ),
   }),
   push_adb_file: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     local_path: localPathStringSchema.describe(
       "Existing local regular file to push",
     ),
@@ -306,23 +299,17 @@ export const adbInputSchemas = {
       .describe("Allow replacing an existing device file; refused by default"),
   }),
   capture_adb_screen: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     output_directory: localPathStringSchema.describe(
       "Local directory for the captured PNG; must not already contain it",
     ),
   }),
   list_adb_processes: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     ...listingPagingFields,
   }),
   list_adb_directory: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     device_path: z
       .string()
       .min(1)
@@ -333,31 +320,21 @@ export const adbInputSchemas = {
     ...listingPagingFields,
   }),
   list_adb_features: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     ...listingPagingFields,
   }),
   list_adb_services: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     ...listingPagingFields,
   }),
   inspect_adb_display: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
   }),
   inspect_adb_window: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
   }),
   read_adb_setting: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     namespace: z
       .enum(["system", "secure", "global"])
       .describe("Settings namespace to read"),
@@ -366,17 +343,13 @@ export const adbInputSchemas = {
       .describe("Setting key to read"),
   }),
   collect_adb_bugreport: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     output_directory: localPathStringSchema.describe(
       "Local directory for the bugreport archive; REA writes exactly one new zip into it",
     ),
   }),
   resolve_adb_packages: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     query: z
       .string()
       .min(2)
@@ -386,9 +359,7 @@ export const adbInputSchemas = {
       ),
   }),
   install_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     apk_path: localPathStringSchema.describe(
       "Existing local APK file to install",
     ),
@@ -400,23 +371,17 @@ export const adbInputSchemas = {
       ),
   }),
   uninstall_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe("Installed package to uninstall"),
   }),
   start_adb_app: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe(
       "Installed package whose launcher activity is started",
     ),
   }),
   start_adb_activity: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     action: z
       .string()
       .min(1)
@@ -437,10 +402,7 @@ export const adbInputSchemas = {
       .string()
       .min(1)
       .max(512)
-      .regex(
-        /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u,
-        "Component must be package/activity form",
-      )
+      .regex(ADB_COMPONENT_PATTERN, "Component must be package/activity form")
       .optional()
       .describe("Explicit component to start (-n)"),
     extras: z
@@ -450,9 +412,7 @@ export const adbInputSchemas = {
       .describe("Typed intent extras (--es/--ez/--ei/--el/--ef)"),
   }),
   stop_adb_app: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe(
       "Package whose processes are force-stopped",
     ),
@@ -582,7 +542,15 @@ const client = z.strictObject({
 });
 
 export const adbDeviceObservationSchema = z.strictObject({
-  serial: z.string().min(1),
+  /**
+   * The serial `adb devices` reports, or null when the transport has none. AOSP
+   * `transport.cpp append_transport()` prints the literal `(no serial number)` in
+   * that column for a transport registered without one (`client/usb_linux.cpp`
+   * keeps an empty serial during early bringup, http://b/20883914). That text is a
+   * display placeholder, not an identity: it names no device, so it is not repeated
+   * here as one; `transport_identity` still distinguishes such transports.
+   */
+  serial: z.string().min(1).nullable(),
   state: adbDeviceStateSchema,
   transport: z.enum(["usb", "tcp", "unknown"]),
   product: z.string().nullable(),
@@ -709,6 +677,32 @@ export type AdbPackageNumericIssues = z.infer<
 >;
 
 /** Portable ADB observations with explicit identity and coverage limitations. */
+/**
+ * The page a listing returned from its complete parsed entries: the
+ * caller's offset and limit (null when omitted), how many entries it
+ * returned, how many were parsed, and the offset of the next page (null when
+ * none remain). A requested page is the caller's selection, not lost
+ * coverage; `coverage` reports parse loss only.
+ */
+export const adbListingPageSchema = z.strictObject({
+  offset: z.int().nonnegative(),
+  limit: z.int().positive().nullable(),
+  returned: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+});
+export type AdbListingPage = z.output<typeof adbListingPageSchema>;
+
+const adbListingResult = <Shape extends z.ZodRawShape>(fields: Shape) =>
+  z.strictObject({
+    client,
+    serial: z.string().min(1),
+    ...fields,
+    unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
+    coverage: knownCoverageStatusSchema,
+  });
+
 export const adbResultSchemas = {
   inspect_adb_client: z.strictObject({
     client,
@@ -736,9 +730,7 @@ export const adbResultSchemas = {
     property_count: z.int().nonnegative(),
     emulator_observed: z.boolean().nullable(),
   }),
-  list_adb_packages: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_packages: adbListingResult({
     scope: z.enum(["all", "third_party", "system"]),
     packages: z.array(
       z.strictObject({
@@ -747,8 +739,6 @@ export const adbResultSchemas = {
         base_apk_device_path: z.string().min(1),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    coverage: knownCoverageStatusSchema,
   }),
   pull_adb_package: z.strictObject({
     client,
@@ -821,9 +811,7 @@ export const adbResultSchemas = {
     width: z.int().positive().nullable(),
     height: z.int().positive().nullable(),
   }),
-  list_adb_processes: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_processes: adbListingResult({
     columns: z.string().nullable(),
     processes: z.array(
       z.strictObject({
@@ -835,12 +823,8 @@ export const adbResultSchemas = {
         name: z.string(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    coverage: knownCoverageStatusSchema,
   }),
-  list_adb_directory: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_directory: adbListingResult({
     device_path: z.string().min(1),
     entries: z.array(
       z.strictObject({
@@ -854,32 +838,22 @@ export const adbResultSchemas = {
         link_target: z.string().nullable(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    coverage: knownCoverageStatusSchema,
   }),
-  list_adb_features: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_features: adbListingResult({
     features: z.array(
       z.strictObject({
         name: z.string().min(1),
         version: z.int().nullable(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    coverage: knownCoverageStatusSchema,
   }),
-  list_adb_services: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_services: adbListingResult({
     services: z.array(
       z.strictObject({
         name: z.string().min(1),
         interface: z.string().nullable(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    coverage: knownCoverageStatusSchema,
   }),
   inspect_adb_display: z.strictObject({
     client,
@@ -1023,7 +997,10 @@ export type AdbActivityStartPartialObservation =
 export type AdbPackagePullPartialObservation = {
   readonly provider_id: "adb";
   readonly operation: "pull_adb_package";
-  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package>;
+  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package> & {
+    /** Every pm path entry, kept when checking one of them stopped the pull. */
+    readonly device_paths?: readonly string[];
+  };
 };
 
 /** Acquired file facts retained when publication, digest verification or cleanup fails. */

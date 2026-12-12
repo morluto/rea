@@ -1,3 +1,5 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
+import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
@@ -5,19 +7,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { createCatalogIdentity } from "../dist/contracts/catalog/catalogIdentity.js";
-import { parseMcpOutputSchemaProfile } from "../dist/config/mcpOutputSchemaProfile.js";
-import {
-  TOOL_CONTRACTS,
-  toolContract,
-} from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -32,16 +29,40 @@ import {
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { createAnthropicModelFixture } from "./verify/clients/anthropic-model-fixture.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { resolveMcpOutputSchemaProfile } from "../dist/contracts/mcpSchemaPresentation.js";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const [
+  { TOOL_CONTRACTS, toolContract },
+  { contractsForToolFamilies },
+  { createCatalogIdentity },
+  { parseMcpOutputSchemaProfile },
+  { resolveMcpOutputSchemaProfile },
+] = await Promise.all([
+  importSelectedRuntime(runtimeRoot, "contracts/toolContracts.js", [
+    "TOOL_CONTRACTS",
+    "toolContract",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/toolFamilies.js", [
+    "contractsForToolFamilies",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/catalog/catalogIdentity.js", [
+    "createCatalogIdentity",
+  ]),
+  importSelectedRuntime(runtimeRoot, "config/mcpOutputSchemaProfile.js", [
+    "parseMcpOutputSchemaProfile",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/mcpSchemaPresentation.js", [
+    "resolveMcpOutputSchemaProfile",
+  ]),
+]);
 const command = process.env.REA_VERIFY_CLAUDE_COMMAND ?? "claude";
 const mode = process.argv[2] ?? "call";
 assert(
-  ["chat", "call"].includes(mode),
-  "Usage: verify-claude-client.mjs [chat|call]",
+  ["chat", "scoped-chat", "call"].includes(mode),
+  "Usage: verify-claude-client.mjs [chat|scoped-chat|call]",
 );
+const catalogFixture = clientCatalogFixture(mode, contractsForToolFamilies);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-claude-client-",
@@ -68,10 +89,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     const environment = {
       ...process.env,
       CLAUDE_CONFIG_DIR: profile,
@@ -79,6 +97,7 @@ await withVerifierCleanup(async () => {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
+    delete environment.REA_MCP_TOOL_FAMILIES;
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
@@ -92,9 +111,7 @@ await withVerifierCleanup(async () => {
         { cause },
       );
     }
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,
@@ -122,6 +139,38 @@ await withVerifierCleanup(async () => {
         const analysis = tools.find((t) =>
           t.name.endsWith("analyze_javascript_application"),
         );
+        if (
+          mode === "scoped-chat" &&
+          tools.some((tool) => tool.name === "ToolSearch")
+        ) {
+          // Claude advertises deferred names in its own reminder before loading schemas.
+          const prefix = "mcp__rea__";
+          const names = new Set(
+            tools
+              .map(({ name }) => name)
+              .filter((name) => name.startsWith(prefix)),
+          );
+          const visibleCount = names.size;
+          for (const message of body.messages) {
+            if (message.role !== "user" || !Array.isArray(message.content))
+              continue;
+            for (const part of message.content) {
+              if (
+                part.type !== "text" ||
+                !part.text.startsWith("<system-reminder>")
+              )
+                continue;
+              for (const line of part.text.split("\n"))
+                if (line.startsWith(prefix)) names.add(line);
+            }
+          }
+          if (names.size > visibleCount) {
+            catalogFixture.assertNames(names, prefix);
+            catalogSize = names.size;
+            finalSeen = true;
+            return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
+          }
+        }
         if (!analysis) {
           // Native automatic discovery can begin the conversation while MCP is still connecting.
           const wait = tools.find((t) => t.name === "WaitForMcpServers");
@@ -136,16 +185,8 @@ await withVerifierCleanup(async () => {
           0,
           -"analyze_javascript_application".length,
         );
-        const expected = sortVerifierNames(
-          TOOL_CONTRACTS.map((t) => prefix + t.name),
-        );
-        const reaTools = tools.filter((t) => t.name.startsWith(prefix));
+        const reaTools = catalogFixture.check(tools, prefix);
         catalogSize = reaTools.length;
-        assert.deepEqual(
-          sortVerifierNames(reaTools.map((t) => t.name)),
-          expected,
-          "Claude must forward the complete REA catalog after connection",
-        );
         if (schemasChecked === 0) {
           for (const tool of reaTools) {
             assert(
@@ -228,13 +269,14 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");
           await writeFile(join(lab, "claude-evidence.json"), bytes);
           evidenceSeen = true;
         }
-        if (mode === "chat" || (sessionStatusSeen && evidenceSeen)) {
+        if (mode !== "call" || (sessionStatusSeen && evidenceSeen)) {
           finalSeen = true;
           return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
         }
@@ -258,6 +300,7 @@ await withVerifierCleanup(async () => {
     );
     await writeFile(configPath, original);
     expectedSkillBody = await verifyClientSetupAndReadSkillBody({
+      setupArguments: catalogFixture.setupArguments,
       client: "claude_code",
       commands,
       runtimeRoot,
@@ -299,7 +342,7 @@ await withVerifierCleanup(async () => {
                 ],
               },
             }),
-            mode === "chat"
+            mode !== "call"
               ? "Say hello briefly."
               : `Use the REA skill and tools to analyze the JavaScript directory ${target}. Report the result.`,
           ],

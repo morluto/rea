@@ -23,11 +23,15 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   procedure_info: { procedure: "main" },
   trace_native_values: { procedure: "0x1000" },
   inspect_native_data_type: { type: "/MyStruct" },
+  define_native_data_types: {
+    declarations: "struct session { int id; struct session *next; };",
+  },
   inspect_native_instruction: { address: "0x1000" },
   resolve_native_call_targets: { address: "0x1000" },
   read_function_instructions: { procedure: "main" },
   read_bytes: { address: "0x1000", length: 16 },
   search_bytes: { pattern: "48 8B ?? ?? 89" },
+  search_instructions: { scalar: "0x5a827999" },
   address_to_file_offset: { address: "0x1000" },
   procedure_references: { procedure: "main" },
   procedure_pseudo_code: { procedure: "main" },
@@ -40,6 +44,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   set_comment: { address: "0x1000", comment: "validated entry point" },
   set_inline_comment: { address: "0x1000", comment: "calls parser" },
   unset_bookmark: { address: "0x1000" },
+  batch_decompile: { addresses: ["0x1000"] },
   get_call_graph: { address: "0x1000" },
   find_xrefs_to_name: { name: "malloc" },
   analyze_function: { procedure: "main" },
@@ -50,6 +55,10 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   },
   analyze_swift_types: { category: "classes", pattern: "Account" },
   inspect_native_api: { procedure: "main" },
+  inspect_procedure_hardware_instructions: {
+    procedure: "Reset_Handler",
+    hardware_architecture: "arm",
+  },
   trace_feature: { query: "license" },
   trace_call_path: { start: "0x1000", goal: "0x1100" },
   trace_native_ui_action: { action: "buildTapped:" },
@@ -76,6 +85,32 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   compare_artifacts: {
     left: ARTIFACT_COMPARISON_EXAMPLE.left,
     right: ARTIFACT_COMPARISON_EXAMPLE.right,
+  },
+  cluster_artifacts: {
+    members: [
+      {
+        label: "left",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
+        },
+      },
+      // The same artifact inspected twice: a family, without inventing bytes.
+      {
+        label: "left-repeat",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
+        },
+      },
+      {
+        label: "right",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.right.evidence_id,
+        },
+      },
+    ],
   },
   match_native_functions: {
     left: { kind: "retained-evidence", evidence_id: `ev_${"1".repeat(64)}` },

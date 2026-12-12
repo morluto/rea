@@ -7,22 +7,10 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   TSHARK_DNS_JSON,
   TSHARK_JSON,
+  pcapStubEnvironment,
   writeStubTools,
 } from "../fixtures/pcap/pcapTestTools.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-
-const environmentFor = (
-  root: string,
-  tools: { readonly tshark: string; readonly capinfos: string },
-) => ({
-  HOME: root,
-  USERPROFILE: root,
-  XDG_CONFIG_HOME: root,
-  XDG_CACHE_HOME: root,
-  REA_LOG_LEVEL: "silent",
-  REA_TSHARK_COMMAND: tools.tshark,
-  REA_CAPINFOS_COMMAND: tools.capinfos,
-});
 
 const parameterLimit = (field: string, effective: number) => ({
   control_kind: "parameter",
@@ -40,7 +28,7 @@ cliTest.skipIf(process.platform !== "linux")(
     const path = join(root, "capture.pcap");
     await writeFile(path, Buffer.from("pcap-fixture-bytes"));
     const tools = await writeStubTools(root);
-    const environment = environmentFor(root, tools);
+    const environment = pcapStubEnvironment(root, tools);
 
     // The 18-byte capture exceeds an 8-byte snapshot budget before tshark runs.
     const input = await cli.run({
@@ -63,7 +51,19 @@ cliTest.skipIf(process.platform !== "linux")(
         },
       },
     });
-    expect(input.json).not.toHaveProperty("details.refusal");
+    expect(input.json).toMatchObject({
+      details: {
+        limit: { required_value: 18, cli_flag: "--producer-limits" },
+        refusal: {
+          kind: "adjustable_budget",
+          control: "producer_limits.input_bytes",
+          required_value: 18,
+        },
+      },
+      remediation: {
+        action: `inspect_pcap_capture reached its producer_limits.input_bytes budget of 8 bytes. Pass a larger producer_limits.input_bytes (in --producer-limits) on the next rea inspect-pcap-capture run (at least 18 bytes; range 1..${String(Number.MAX_SAFE_INTEGER)} bytes), then retry.`,
+      },
+    });
 
     // The stub's tshark JSON exceeds a 16-byte output budget.
     const output = await cli.run({
@@ -127,7 +127,7 @@ cliTest.skipIf(process.platform !== "linux")(
     const root = await createTestTempDirectory("rea-pcap-raised-output-");
     const path = join(root, "capture.pcap");
     await writeFile(path, Buffer.from("pcap-fixture-bytes"));
-    const environment = environmentFor(
+    const environment = pcapStubEnvironment(
       root,
       await writeStubTools(root, {
         tsharkJson: padded(TSHARK_JSON),
@@ -169,7 +169,7 @@ cliTest.skipIf(process.platform !== "linux")(
     const root = await createTestTempDirectory("rea-pcap-dns-output-");
     const path = join(root, "capture.pcap");
     await writeFile(path, Buffer.from("pcap-fixture-bytes"));
-    const environment = environmentFor(
+    const environment = pcapStubEnvironment(
       root,
       await writeStubTools(root, { dnsJson: padded(TSHARK_DNS_JSON) }),
     );

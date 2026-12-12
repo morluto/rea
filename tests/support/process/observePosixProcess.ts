@@ -75,6 +75,19 @@ export const processHasStopped = async (pid: number): Promise<boolean> => {
 };
 
 /**
+ * Expect a recorded process to still be running. Use this instead of
+ * `process.kill(pid, 0)`: a test-owned child that REA wrongly signalled stays
+ * a zombie until it is reaped, and signal 0 still reaches it.
+ */
+export const expectProcessRunning = async (
+  pid: number | undefined,
+): Promise<void> => {
+  if (pid === undefined)
+    throw new Error("expectProcessRunning needs a recorded PID");
+  expect(await processHasStopped(pid), `process ${pid} is running`).toBe(false);
+};
+
+/**
  * True when no member of the process group is still running. Lists all
  * processes with `ps -A -o pgid= -o stat=`; the output carries no command
  * name, so process names with spaces cannot break the parse. Falls back

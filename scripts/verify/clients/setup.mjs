@@ -16,6 +16,7 @@ export async function verifyClientSetup({
   skillDirectory,
   requiredPlanTargets = [configPath, skillDirectory],
   checkConfigured,
+  setupArguments = [],
 }) {
   const run = async (command, flag, output) => {
     const result = await commands.exec(
@@ -25,6 +26,7 @@ export async function verifyClientSetup({
         command,
         "--client",
         client,
+        ...(command === "setup" ? setupArguments : []),
         flag,
         "--json",
       ],
