@@ -10,10 +10,7 @@ cliTest(
   "retains an aggregate web-analysis timeout and analyzes the next CLI request",
   async ({ cli }) => {
     const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }) =>
-        method === "Debugger.getScriptSource"
-          ? { scriptSource: webBundleContainmentSource }
-          : undefined,
+      scriptSource: webBundleContainmentSource,
     });
     const baseArguments = [
       "analyze-web-bundle",
