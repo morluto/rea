@@ -24,7 +24,7 @@ import {
   readMetadataString,
   readMetadataUserString,
 } from "../../domain/managed/managedMetadataHeaps.js";
-import { readManagedMetadataLayout } from "../../domain/managed/managedMetadataLayout.js";
+import { readManagedCliMetadataLayout } from "../../domain/managed/managedMetadataLayout.js";
 import { readMemberReferenceRowFacts } from "../../domain/managed/managedMemberReferenceRows.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
 import { ManagedReaderFailure } from "../../domain/managed/managedReaderFailure.js";
@@ -211,10 +211,10 @@ const recover = (
       "The file is not a managed assembly with a CLI header",
       { field: "cli-header" },
     );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
-    pe.cli.metadata.size,
+    pe,
+    pe.cli.metadata,
     input.max_metadata_representation_bytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);

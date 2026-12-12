@@ -33,7 +33,7 @@ import {
 } from "../../domain/managed/managedMetadataHeaps.js";
 import {
   MANAGED_CODED_INDEXES,
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
 } from "../../domain/managed/managedMetadataLayout.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
 import {
@@ -190,10 +190,10 @@ const recover = (
       "The file is not a managed assembly with a CLI header",
       { field: "cli-header" },
     );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
-    pe.cli.metadata.size,
+    pe,
+    pe.cli.metadata,
     input.max_metadata_representation_bytes,
   );
   const budget = managedDecodeBudget(layout);
