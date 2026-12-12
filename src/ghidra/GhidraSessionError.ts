@@ -85,7 +85,6 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
   readonly cleanupFailure: AnalysisError | undefined;
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly configurationFailure: ConfigurationError | undefined;
-  override readonly partialObservation: AnalysisPartialObservation | undefined;
   readonly concurrentCancellation: { readonly reason: unknown } | undefined;
   constructor(
     readonly kind: GhidraSessionFailureKind,
@@ -101,7 +100,6 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
     this.cleanupFailure = options.cleanupFailure;
     this.cancellation = options.cancellation;
     this.configurationFailure = options.configurationFailure;
-    this.partialObservation = options.partialObservation;
     this.concurrentCancellation = options.concurrentCancellation;
     if (options.cleanupFailure !== undefined)
       withInheritedCleanupOwnership(this, options.cleanupFailure);
