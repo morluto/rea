@@ -75,6 +75,7 @@ import {
   isGhidraProcessFailure,
   isGhidraProcessOrProtocolFailure,
   isGhidraProtocolFailure,
+  isGhidraRemoteFailure,
   isGhidraStartFailure,
   isGhidraTimeoutFailure,
   isGhidraTypeEditRefusalCode,
@@ -281,10 +282,9 @@ const projectPrimarySessionError = (
   }
   // A well-formed address that lacks one exact source offset keeps the
   // bridge's reason and the caller's exact spelling, not schema advice.
-  const fileOffset =
-    failure.kind === "remote"
-      ? ghidraFileOffsetOutcome(failure.remoteCode)
-      : undefined;
+  const fileOffset = isGhidraRemoteFailure(failure)
+    ? ghidraFileOffsetOutcome(failure.remoteCode)
+    : undefined;
   if (fileOffset !== undefined)
     return ghidraFileOffsetUnavailable(
       operation,
@@ -296,7 +296,7 @@ const projectPrimarySessionError = (
   // A schema-valid cursor for another bound context is not a malformed
   // argument. The one-way digest cannot name the differing component.
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
   )
     return ghidraSearchCursorMismatch(
@@ -307,7 +307,7 @@ const projectPrimarySessionError = (
     );
   if (
     operation === "annotate_native_function" &&
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "invalid_function_name"
   )
     return new AnalysisInputError(operation, context, [
@@ -320,10 +320,9 @@ const projectPrimarySessionError = (
     context,
   );
   if (overLimit !== undefined) return overLimit;
-  const typeEdit =
-    failure.kind === "remote"
-      ? ghidraTypeEditRefusal(operation, failure.remoteCode)
-      : undefined;
+  const typeEdit = isGhidraRemoteFailure(failure)
+    ? ghidraTypeEditRefusal(operation, failure.remoteCode)
+    : undefined;
   if (typeEdit !== undefined)
     return new AnalysisInputError(
       operation,
@@ -345,7 +344,7 @@ const projectPrimarySessionError = (
       ],
     );
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     (failure.remoteCode === "procedure_not_found" ||
       failure.remoteCode === "file_offset_unmapped" ||
       failure.remoteCode === "procedure_ambiguous" ||
@@ -478,7 +477,10 @@ const projectPrimarySessionError = (
       cancellationContext,
     );
   }
-  if (failure.kind === "remote" && failure.remoteCode === "decompile_failed")
+  if (
+    isGhidraRemoteFailure(failure) &&
+    failure.remoteCode === "decompile_failed"
+  )
     return new ProviderAdapterError("ghidra", operation, {
       ...context,
       related: { operations: ["analyze_function"] },
@@ -495,7 +497,7 @@ const projectPrimarySessionError = (
   // available. Only a continuing caller can reuse the session, and only when
   // no caller cancellation closed it while the timeout settled.
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "decompile_timed_out" &&
     limits.ghidraDecompileTimeoutSeconds !== undefined
   ) {
@@ -536,7 +538,7 @@ const projectPrimarySessionError = (
       context,
     );
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "regex_stack_exhausted"
   ) {
     const outcome = ghidraRequestOutcome(
@@ -561,7 +563,7 @@ const projectPrimarySessionError = (
     );
   }
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "invalid_regex_pattern"
   ) {
     const field =
@@ -577,7 +579,7 @@ const projectPrimarySessionError = (
   }
   // The bridge reports not_found only for a `document` that is not the
   // open program; the caller selects the current one.
-  if (failure.kind === "remote" && failure.remoteCode === "not_found")
+  if (isGhidraRemoteFailure(failure) && failure.remoteCode === "not_found")
     return new AnalysisInputError(
       operation,
       {
@@ -609,7 +611,7 @@ const projectPrimarySessionError = (
   // A lookup the bridge could not resolve is a valid request about the
   // current inventory; only a request the bridge rejected as malformed is
   // left to the input schema.
-  if (failure.kind === "remote" && failure.remoteCode === "ambiguous")
+  if (isGhidraRemoteFailure(failure) && failure.remoteCode === "ambiguous")
     return new AnalysisInputError(
       operation,
       {
@@ -648,11 +650,17 @@ const projectPrimarySessionError = (
       },
       [{ path: [], reason: "invalid_value", message: failure.message }],
     );
-  if (failure.kind === "remote" && isGhidraInputFailureCode(failure.remoteCode))
+  if (
+    isGhidraRemoteFailure(failure) &&
+    isGhidraInputFailureCode(failure.remoteCode)
+  )
     return new AnalysisInputError(operation, context, [
       { path: [], reason: "invalid_value", message: failure.message },
     ]);
-  if (failure.kind === "remote" && failure.remoteCode === "method_unavailable")
+  if (
+    isGhidraRemoteFailure(failure) &&
+    failure.remoteCode === "method_unavailable"
+  )
     return new AnalysisCapabilityUnavailableError(
       "ghidra",
       operation,
@@ -1140,7 +1148,7 @@ const ghidraCParserLimitRefusal = (
   context: AnalysisErrorOptions,
 ): AnalysisResourceConstraintError | undefined => {
   if (
-    failure.kind !== "remote" ||
+    !isGhidraRemoteFailure(failure) ||
     !isGhidraCParserLimitCode(failure.remoteCode)
   )
     return undefined;

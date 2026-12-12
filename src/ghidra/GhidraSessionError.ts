@@ -302,6 +302,9 @@ export const isGhidraAdmissionFailure = (
   failure instanceof GhidraAdmissionSessionError ||
   failure.kind === "admission";
 
+export const isGhidraRemoteFailure = (failure: GhidraSessionError): boolean =>
+  failure instanceof GhidraRemoteSessionError || failure.kind === "remote";
+
 export const isGhidraProcessOrProtocolFailure = (
   failure: GhidraSessionError,
 ): boolean =>
