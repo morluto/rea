@@ -34,6 +34,7 @@ import {
   NonRegularFileReadError,
   sameRegularFileState,
 } from "../../filesystem/RegularFile.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { RECOVERY_LIMITS, wakaruFixedLimitRecovery } from "./WakaruRelease.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
@@ -207,8 +208,16 @@ const snapshotRecoveryInput = async (
         },
         {
           cause,
-          retryable: false,
-          remediationAction: `Select JavaScript inputs whose combined size is within the ${String(RECOVERY_LIMITS.inputBytes)}-byte total input allowance (maximum_input_bytes). This release has no runtime override. Raising max_heap_mb does not raise it. Do not truncate required source; retrying the unchanged selection will fail again.`,
+          ...fixedAllowanceOptions(
+            "The JavaScript recovery total input allowance",
+            "input",
+            {
+              limit: RECOVERY_LIMITS.inputBytes,
+              unit: "bytes",
+              narrowing:
+                "Select JavaScript inputs whose combined size is within the total input allowance.",
+            },
+          ),
         },
       );
     throw recoveryInputFailure(
