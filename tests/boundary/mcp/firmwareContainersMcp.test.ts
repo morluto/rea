@@ -18,8 +18,8 @@ import { dfuseFile } from "../../../src/domain/firmware/dfuse.fixture.js";
 import {
   RP2040_FAMILY,
   UF2_FLAGS,
-  RP2XXX_ABSOLUTE_FAMILY,
   patternBytes,
+  rp2350WorkaroundBlock,
   uf2Block,
   uf2File,
   uf2Image,
@@ -39,13 +39,7 @@ it.each(["compact"] as const)(
     await writeFile(
       path,
       uf2File([
-        uf2Block({
-          address: 0x10ff_ff00,
-          payload: new Uint8Array(256).fill(0xef),
-          blockNo: 0,
-          numBlocks: 2,
-          familyId: RP2XXX_ABSOLUTE_FAMILY,
-        }),
+        rp2350WorkaroundBlock(true),
         ...uf2Image(RP2040_FAMILY, 0x1000_0000, APP),
       ]),
     );
@@ -60,16 +54,14 @@ it.each(["compact"] as const)(
       expect(summary.summary.root_format_metadata).toMatchObject({
         kind: "uf2",
         family_count: 2,
-        missing_block_count: 1,
+        missing_block_count: 0,
         region_count: 2,
       });
       expect(summary.summary.source_coverage).toMatchObject({
-        status: "unknown",
+        status: "complete",
       });
       expect(summary.limitations).toContainEqual(
-        expect.stringMatching(
-          /1 block.*absent.*0xe48bff57.*2 numbered blocks.*1/iu,
-        ),
+        expect.stringMatching(/RP2350-E10/iu),
       );
       const view = await inspectRetainedOccurrences(
         call,
@@ -89,7 +81,7 @@ it.each(["compact"] as const)(
       const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(result.containment_verified).toBe(true);
-      expect(result.coverage.status).toBe("unknown");
+      expect(result.coverage.status).toBe("complete");
       expect(
         Buffer.compare(await readFile(join(result.output_root, REGION)), APP),
       ).toBe(0);

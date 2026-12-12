@@ -76,3 +76,24 @@ export const patternBytes = (length: number, seed = 0): Uint8Array =>
 
 export const uf2File = (blocks: readonly Uint8Array[]): Buffer =>
   Buffer.concat(blocks);
+
+/** picotool's single-block RP2350-E10 prefix deliberately declares two blocks. */
+export const rp2350WorkaroundBlock = (
+  withExtensionTag: boolean,
+): Uint8Array => {
+  const block = uf2Block({
+    address: 0x10ff_ff00,
+    payload: new Uint8Array(256).fill(0xef),
+    blockNo: 0,
+    numBlocks: 2,
+    familyId: RP2XXX_ABSOLUTE_FAMILY,
+    flags: withExtensionTag ? UF2_FLAGS.extensionTags : 0,
+  });
+  if (withExtensionTag)
+    new DataView(block.buffer, block.byteOffset, block.byteLength).setUint32(
+      32 + 256,
+      0x9957_e304,
+      true,
+    );
+  return block;
+};

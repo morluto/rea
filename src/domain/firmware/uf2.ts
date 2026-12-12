@@ -77,6 +77,8 @@ interface BlockRun extends ArenaRun {
 interface NumberingGroup {
   readonly familyId: number | null;
   readonly declared: number;
+  /** Every block matches picotool's standalone RP2350-E10 workaround. */
+  onlyRp2350Workarounds: boolean;
   /** The first applicable address for each observed number, or null for a comment alone. */
   readonly first: Map<number, number | null>;
   /** How many observed numbers have at least one applicable address. */
@@ -100,6 +102,25 @@ const magicFault = (block: Uint8Array): string | undefined =>
     : readUint32At(block, UF2_BLOCK_BYTES - 4, true) !== UF2_MAGIC_END
       ? "end magic number does not match"
       : undefined;
+
+/** picotool check_abs_block: one RP2350-E10 prefix deliberately declares 0/2. */
+const isRp2350Workaround = (block: Uint8Array): boolean => {
+  // The caller has already validated all three UF2 magic words and the extent.
+  const flags = readUint32At(block, 8, true);
+  if (
+    (flags & ~UF2_FLAG_EXTENSION_TAGS) !== UF2_FLAG_FAMILY_ID ||
+    readUint32At(block, 28, true) !== 0xe48b_ff57 ||
+    readUint32At(block, 16, true) !== 256 ||
+    readUint32At(block, 20, true) !== 0 ||
+    readUint32At(block, 24, true) !== 2 ||
+    ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0 &&
+      readUint32At(block, UF2_DATA_OFFSET + 256, true) !== 0x9957_e304)
+  )
+    return false;
+  return block
+    .subarray(UF2_DATA_OFFSET, UF2_DATA_OFFSET + 256)
+    .every((byte) => byte === 0xef);
+};
 
 const familyText = (familyId: number | null): string => {
   if (familyId === null) return "no familyID";
@@ -229,7 +250,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
         boundary: "capacity",
         message: `payloads form ${String(regions.length)} address-discontiguous regions, more than the ${String(UF2_MAX_REGIONS)} retained as entries`,
       });
-    const numbering = numberingFacts(this.#groups.values());
+    const numbering = numberingFacts(this.#ordinaryNumberingGroups());
     const limitations = this.#limitations(numbering);
     return ok({
       metadata: this.#metadata(regions, duplicateBytes, numbering),
@@ -237,6 +258,12 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       complete: limitations.unknown.length === 0,
       limitations: [...limitations.unknown, ...limitations.known],
     });
+  }
+
+  /** Keep raw declarations; the standalone workaround is not an ordinary sequence. */
+  *#ordinaryNumberingGroups(): IterableIterator<NumberingGroup> {
+    for (const group of this.#groups.values())
+      if (!group.onlyRp2350Workarounds) yield group;
   }
 
   #decodeBlock(block: Uint8Array): Result<void, RegionDecodeFailure> {
@@ -272,6 +299,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       readUint32At(block, 24, true),
       readUint32At(block, 20, true),
       address,
+      isRp2350Workaround(block),
     );
     // The file-container flag overrides not-main-flash: such blocks hold files.
     if (fileContainer) {
@@ -299,6 +327,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     declared: number,
     blockNo: number,
     address: number | null,
+    rp2350Workaround: boolean,
   ): void {
     if (declared === 0 || blockNo >= declared) {
       this.#outOfRange += 1;
@@ -310,6 +339,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       group = {
         familyId,
         declared,
+        onlyRp2350Workarounds: true,
         first: new Map(),
         addressedNumbers: 0,
         further: new Map(),
@@ -317,6 +347,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       };
       this.#groups.set(key, group);
     }
+    group.onlyRp2350Workarounds &&= rp2350Workaround;
     const first = group.first.get(blockNo);
     if (first !== undefined) this.#repeated += 1;
     if (first === undefined || (first === null && address !== null)) {
@@ -378,6 +409,13 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   } {
     const unknown: string[] = [];
     const known: string[] = [];
+    for (const group of this.#groups.values())
+      if (group.onlyRp2350Workarounds) {
+        known.push(
+          "RP2350-E10 workaround blocks deliberately declare block 0 of 2 but are complete on their own; raw blocks and their payload regions are retained.",
+        );
+        break;
+      }
     if (this.#blockLength > 0)
       unknown.push(
         `UF2 file ends with ${String(this.#blockLength)} bytes after its last complete 512-byte block; the file may be truncated.`,
