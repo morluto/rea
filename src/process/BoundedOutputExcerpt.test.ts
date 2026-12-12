@@ -62,25 +62,18 @@ describe("bounded output excerpts", () => {
     { suffix: [0xf0, 0x90, 0x80], decoded: "" },
     { suffix: [0xf4, 0x8f], decoded: "" },
     { suffix: [0xf4, 0x8f, 0xbf], decoded: "" },
-  ])(
-    "omits only valid incomplete UTF-8 head suffixes: $suffix",
-    ({ suffix, decoded }) => {
-      const head = Buffer.from([0x41, ...suffix]);
-      const tail = `${"B".repeat(head.length - 1)}Z`;
-      const bytes = Buffer.concat([
-        head,
-        Buffer.from("x".repeat(30)),
-        Buffer.from(tail),
-      ]);
-      for (let split = 0; split <= bytes.length; split += 1) {
-        const excerpt = new BoundedOutputExcerpt(head.length * 2);
-        excerpt.append(bytes.subarray(0, split));
-        excerpt.append(bytes.subarray(split));
-        expect(excerpt.truncated).toBe(true);
-        expect(excerpt.text).toBe(`A${decoded} … [output omitted] … ${tail}`);
-      }
-    },
-  );
+  ])("omits only valid incomplete UTF-8 head suffixes: $suffix", ({ suffix, decoded }) => {
+    const head = Buffer.from([0x41, ...suffix]);
+    const tail = `${"B".repeat(head.length - 1)}Z`;
+    const bytes = Buffer.concat([head, Buffer.from("x".repeat(30)), Buffer.from(tail)]);
+    for (let split = 0; split <= bytes.length; split += 1) {
+      const excerpt = new BoundedOutputExcerpt(head.length * 2);
+      excerpt.append(bytes.subarray(0, split));
+      excerpt.append(bytes.subarray(split));
+      expect(excerpt.truncated).toBe(true);
+      expect(excerpt.text).toBe(`A${decoded} … [output omitted] … ${tail}`);
+    }
+  });
 
   it("preserves malformed output inside the retained head and tail", () => {
     const excerpt = new BoundedOutputExcerpt(4);
@@ -104,9 +97,7 @@ describe("bounded output ring buffer", () => {
     (limit, expected) => {
       const excerpt = new BoundedOutputExcerpt(limit);
       for (let index = 0; index < 120; index += 1)
-        excerpt.append(
-          Buffer.from(index % 7 === 0 ? `🙂${index}` : `_${index}_`),
-        );
+        excerpt.append(Buffer.from(index % 7 === 0 ? `🙂${index}` : `_${index}_`));
       expect(excerpt.truncated).toBe(true);
       expect(excerpt.text).toBe(expected);
     },
@@ -124,4 +115,25 @@ describe("bounded output ring buffer", () => {
     expect(replaced.truncated).toBe(true);
     expect(replaced.text).toBe("12345 … [output omitted] … GHIJK");
   });
+});
+
+it.each([
+  { bytes: [0x41, 0x80, 0x80, 0x80], tail: "���" },
+  { bytes: [0xed, 0xa0, 0x80, 0x42], tail: "��B" },
+  { bytes: [0xc2, 0x80, 0x80, 0x42], tail: "�B" },
+  { bytes: [0xf0, 0x90, 0x80, 0x80], tail: "" },
+  { bytes: [0xf0, 0x90, 0x80, 0x42], tail: "��B" },
+])("preserves malformed bytes at the tail cut in $bytes", ({ bytes, tail }) => {
+  const input = Buffer.concat([Buffer.from("abcdefghijk"), Buffer.from(bytes)]);
+  for (let size = 1; size <= input.length; size++) {
+    const excerpt = new BoundedOutputExcerpt(6);
+    for (let i = 0; i < input.length; i += size) excerpt.append(input.subarray(i, i + size));
+    expect(excerpt.text).toBe(`abc … [output omitted] … ${tail}`);
+  }
+});
+
+it("recognizes a character spanning both cuts", () => {
+  const excerpt = new BoundedOutputExcerpt(2);
+  excerpt.append(Buffer.from("🙂"));
+  expect(excerpt.text).toBe(" … [output omitted] … ");
 });
