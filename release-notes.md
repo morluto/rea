@@ -3020,6 +3020,7 @@
 * **kimi:** share client configuration fixtures ([#17349](https://github.com/morluto/rea/issues/17349)) ([8b2ca55](https://github.com/morluto/rea/commit/8b2ca551c9e34eec8b940d0c50114222250a008d))
 * **kimi:** share registration status lookups ([#15886](https://github.com/morluto/rea/issues/15886)) ([95f6b4f](https://github.com/morluto/rea/commit/95f6b4f4f0918f669d51c184aa1941d4cac345f4))
 * **kiro:** share registration default path fixtures ([#17096](https://github.com/morluto/rea/issues/17096)) ([918fedd](https://github.com/morluto/rea/commit/918feddb4d152e000f15ff0b4fe6f786d335d641))
+* **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
 * **labview:** share single-block RSRC fixture assembly ([#15980](https://github.com/morluto/rea/issues/15980)) ([36f26c2](https://github.com/morluto/rea/commit/36f26c263747282f67b88476bda589ef3f9410b1))
 * **layout:** share ELF section backing fixture rows ([#17449](https://github.com/morluto/rea/issues/17449)) ([0f93898](https://github.com/morluto/rea/commit/0f9389858ad07b44726443fa20b0d2b95ef79c14))
 * **lifecycle:** share Grok Build client fixtures ([#17054](https://github.com/morluto/rea/issues/17054)) ([f04c73a](https://github.com/morluto/rea/commit/f04c73ad743228c120b64b78d1816ede3aaff73b))
