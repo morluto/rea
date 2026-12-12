@@ -145,6 +145,22 @@ const MAX_OBJECT_TABLE_ENTRIES = 200_000;
 const MAX_VALUES_PER_SCAN = 200_000;
 const MAX_REFERENCE_EDGES = 200_000;
 
+/** Count the values, at any depth, that `selects` accepts. Consumes `pending`. */
+const countNestedValues = (
+  pending: JsonValue[],
+  selects: (value: object) => boolean,
+): number => {
+  let count = 0;
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    if (item === null || typeof item !== "object") continue;
+    if (selects(item)) count += 1;
+    else
+      for (const child of Array.isArray(item) ? item : Object.values(item))
+        pending.push(child);
+  }
+  return count;
+};
+
 /** Interpret decoded Foundation values without instantiating archive classes. */
 export const projectKeyedArchive = (
   value: unknown,
@@ -153,9 +169,14 @@ export const projectKeyedArchive = (
   // Classify generated scalar wrappers by their producer identity, never by
   // a caller-controlled $plist_type field in an ordinary dictionary.
   const wrappedScalars = new WeakSet<object>();
-  const projected = projectPlistValue(value, (scalar) =>
-    wrappedScalars.add(scalar),
-  );
+  // Generated integer wrappers hold exact integers: binary integer objects
+  // decoded with exactIntegers, and XML integers beyond the finite double range.
+  const decodedIntegers = new Map<object, string>();
+  const projected = projectPlistValue(value, (scalar) => {
+    wrappedScalars.add(scalar);
+    if (scalar.$plist_type === "integer" && typeof scalar.decimal === "string")
+      decodedIntegers.set(scalar, scalar.decimal);
+  });
   const archive = record(projected.value, wrappedScalars);
   const archiver = keyedArchiver(archive, wrappedScalars);
   if (archive === undefined || archiver === undefined)
@@ -323,6 +344,16 @@ export const projectKeyedArchive = (
     negativeZeroRealCount: projected.negativeZeroRealCount,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
+    decodedIntegerDecimals: [...decodedIntegers.values()],
+    // Like integers matched to their literals, decoded integers count only in
+    // the emitted roots and page.
+    emittedDecodedIntegerCount:
+      decodedIntegers.size === 0
+        ? 0
+        : countNestedValues(
+            [...Object.values(roots), ...page.map((object) => object.value)],
+            (item) => decodedIntegers.has(item),
+          ),
     archiver,
     roots,
     objects: page,

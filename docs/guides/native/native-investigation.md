@@ -1877,8 +1877,10 @@ elements. Real character references expand outside CDATA; integer and date
 literals use raw source text.
 Integers beyond the exact range of a JSON number are reported with the original
 decimal text as `{ "$plist_type": "integer", "decimal": "<exact digits>" }` when
-that source value can be associated unambiguously. Integral real values remain
-numbers. Colliding integer/real values, unclassified numbers, and malformed UID
+that source value can be associated unambiguously. Each binary integer is its
+own object with its exact value, so another number that rounds to the same
+value does not make it ambiguous. Integral real values remain numbers.
+Colliding XML integer/real values, unclassified numbers, and malformed UID
 markers remain decoded with an explicit precision limitation. The limitation
 also counts observed unsafe integer literals, including observations outside the
 selected object page. Incomplete supplemental metadata produces an explicit
@@ -1895,7 +1897,10 @@ a root and an object may contain the same value. Archive digests identify the
 original bytes.
 
 Interface Builder's XML and binary plist archives use the same number metadata
-and exact-decimal representation for emitted node attributes. Projection follows
+and exact-decimal representation for emitted node attributes. Unlike
+`inspect_keyed_archive`, Interface Builder decoding matches binary integers to
+their literals by rounded value, as for XML, so one that rounds like another
+number remains decoded with a precision limitation. Projection follows
 object and connection classification, so archive IDs, UID links and graph counts
 keep their meaning. Precision limitations name the source document. Unsafe
 integer-literal counts cover the archive, including fields not emitted as node

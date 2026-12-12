@@ -39,7 +39,10 @@ import {
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
 import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
-import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
+import {
+  createPlistNumberProjection,
+  withoutDecodedPlistIntegers,
+} from "../../domain/apple/plistNumbers.js";
 import {
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
@@ -135,16 +138,30 @@ export const decodeKeyedArchiveBytes = (
     });
   const parsed =
     binaryExpansion !== undefined
-      ? decodeBinaryPropertyList(bytes, binaryExpansion, binaryScalarMetadata)
+      ? decodeBinaryPropertyList(bytes, binaryExpansion, binaryScalarMetadata, {
+          exactIntegers: true,
+        })
       : parseXmlPropertyList(xmlText ?? "");
   const {
     nonFiniteRealCount,
     negativeZeroRealCount,
     unknownDateCount,
     unknownScalarCount,
+    decodedIntegerDecimals,
+    emittedDecodedIntegerCount,
     ...graph
   } = projectKeyedArchive(parsed.value, selection);
-  const numbers = createPlistNumberProjection(parsed.numberLiterals);
+  // As in inspect_plist, only binary integer objects decoded exactly leave
+  // value-based matching and add to the exact count. An XML integer beyond the
+  // finite double range is an integer wrapper too, but it is not counted.
+  const numbers = createPlistNumberProjection(
+    binary
+      ? withoutDecodedPlistIntegers(
+          parsed.numberLiterals,
+          decodedIntegerDecimals,
+        )
+      : parsed.numberLiterals,
+  );
   // Classify the serialized graph before projecting values to typed decimals.
   // Numeric IDs, node kinds, references and pagination retain their original meaning.
   const roots = Object.fromEntries(
@@ -164,7 +181,7 @@ export const decodeKeyedArchiveBytes = (
     objects,
     limitations: [
       ...graph.limitations,
-      ...numbers.limitations(),
+      ...numbers.limitations(binary ? emittedDecodedIntegerCount : 0),
       ...plistDuplicateKeyLimitations(parsed.duplicateKeys),
       ...projectedScalarLimitations(
         {
