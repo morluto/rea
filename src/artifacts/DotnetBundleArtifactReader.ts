@@ -37,7 +37,10 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
   readonly #source: ArtifactFileSource;
   readonly #scope = new ArtifactResourceScope();
   #admission: DotnetBundleAdmission | undefined;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #closed = false;
   readonly #entries = new Map<
     string,
@@ -73,11 +76,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
       await this.#source.readSelectedPath(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.#assertOpen(signal);
     for (const { entry } of this.#entries.values()) {

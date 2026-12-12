@@ -87,7 +87,10 @@ export abstract class PositionalArtifactReader<
   readonly #label: string;
   readonly #source: ArtifactFileSource;
   readonly #verifySelectedPath: boolean;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.assertOpen(signal),
+  );
   #prepared:
     | {
         readonly entries: ReadonlyMap<string, Entry>;
@@ -165,11 +168,7 @@ export abstract class PositionalArtifactReader<
       // The first preparation validates before publishing; cached traversals
       // still need their own freshness admission.
       if (this.#prepared !== undefined) await this.verifyCarrier(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.assertOpen(signal);
     const prepared = this.#prepared;

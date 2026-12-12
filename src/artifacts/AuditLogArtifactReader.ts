@@ -48,7 +48,10 @@ export abstract class AuditLogArtifactReader<
   readonly format: Format;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #decoding: AuditLogDecoding<Format>;
   #metadata: ArtifactFormatMetadata | undefined;
   #limitations: readonly string[] = [];
@@ -85,11 +88,7 @@ export abstract class AuditLogArtifactReader<
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       this.#assertOpen(signal);
       await this.#source.read(signal);
     });
