@@ -1,5 +1,7 @@
-import { isNativeObservationOperation } from "../domain/native/nativeObservation.js";
-import { isNativeInventoryOperation } from "../domain/native/nativeInventory.js";
+import {
+  isNativeInventoryOperation,
+  isNativeObservationOperation,
+} from "../domain/native/nativeOperations.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";

@@ -1,12 +1,10 @@
 import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
+import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
-  nativeInventoryOperationSchema,
-} from "../native/nativeInventory.js";
-import {
   NATIVE_OBSERVATION_OPERATIONS,
   type NativeObservationOperation,
-} from "../native/nativeObservation.js";
+} from "../native/nativeOperations.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";

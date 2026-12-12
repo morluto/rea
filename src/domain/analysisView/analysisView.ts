@@ -10,9 +10,11 @@ import { projectAndroidReferencesView } from "./androidReferencesView.js";
 import { projectArtifactExtractionView } from "./artifactExtractionView.js";
 import { projectApiContractView } from "./apiContractView.js";
 import {
+  isNativeInventoryOperation,
   isNativeObservationOperation,
+  NATIVE_INVENTORY_OPERATIONS,
   NATIVE_OBSERVATION_OPERATIONS,
-} from "../native/nativeObservation.js";
+} from "../native/nativeOperations.js";
 import { projectNativeObservationView } from "./nativeObservationView.js";
 import { projectRecordedArrayView } from "./recordedArrayView.js";
 import { projectEvidenceJsonView } from "./evidenceJsonView.js";
@@ -60,10 +62,6 @@ import { projectRustBinaryView } from "./rustBinaryView.js";
 import { projectCycloneDxView } from "./cyclonedxView.js";
 import { projectNativeFunctionMatchingView } from "./nativeFunctionMatchingView.js";
 import { projectNativeInventoryView } from "./nativeInventoryView.js";
-import {
-  isNativeInventoryOperation,
-  NATIVE_INVENTORY_OPERATIONS,
-} from "../native/nativeInventory.js";
 import { ANALYSIS_EVIDENCE_PREDICATE } from "../evidence.js";
 import { NATIVE_FUNCTION_MATCHING_PREDICATE } from "../native/functionMatching.js";
 import { z } from "zod";

@@ -37,8 +37,8 @@ import {
 import {
   analysisBookmarkSchema,
   nativeInventoryRowsSchemas as nativeRows,
-  type NativeInventoryOperation,
 } from "../domain/native/nativeInventory.js";
+import type { NativeInventoryOperation } from "../domain/native/nativeOperations.js";
 import { z } from "zod";
 import {
   evidenceBundleExportReceiptSchema,
