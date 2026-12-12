@@ -2,7 +2,7 @@ import { textBytes } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { byteEntropySchema } from "../../../src/domain/native/byteEntropy.js";
-import { byteEntropySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { byteEntropySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/byteEntropySummarySchema.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";

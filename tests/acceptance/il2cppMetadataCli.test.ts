@@ -15,10 +15,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import {
-  analysisViewResultSchema,
-  il2cppMetadataSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { il2cppMetadataSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import {
   createEvidenceBundle,

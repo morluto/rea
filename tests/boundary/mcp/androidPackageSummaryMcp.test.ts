@@ -29,6 +29,7 @@ import {
   androidPackageInspectionInputSchema,
   androidResultSchemas,
 } from "../../../src/domain/android/androidAnalysis.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   androidPackageSummaryViewResultSchema,
   androidManifestViewResultSchema,
@@ -36,8 +37,7 @@ import {
   androidComponentSummaryViewResultSchema,
   androidJniSummaryViewResultSchema,
   androidJniPageViewResultSchema,
-  analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import {
   createEvidence,
   parseEvidence,

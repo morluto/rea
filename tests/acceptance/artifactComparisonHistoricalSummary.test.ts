@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { sealAnalysisView } from "../../src/domain/analysisView/analysisView.js";
-import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
 import { RECREATE_EVIDENCE_GUIDANCE } from "../../src/domain/evidenceFormat.js";
 import { digestCanonicalValue } from "../../src/domain/canonicalDigest.js";

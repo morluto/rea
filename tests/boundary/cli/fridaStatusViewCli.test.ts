@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { fridaSessionStatusSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { fridaSessionStatusSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/fridaSessionStatusSummarySchema.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
