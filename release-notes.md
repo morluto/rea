@@ -2309,6 +2309,7 @@
 * **tests:** share recorded byte-source fixtures ([#18338](https://github.com/morluto/rea/issues/18338)) ([94a11d7](https://github.com/morluto/rea/commit/94a11d7a025e1d5aa95b48a74a290dee7d9c2b86))
 * **tests:** share RIFF fixture writers ([#18312](https://github.com/morluto/rea/issues/18312)) ([3c8a1aa](https://github.com/morluto/rea/commit/3c8a1aad432087c41e45e4f0dbfc4d9aa2e69c6a))
 * **tests:** share screenshot PNG fixture framing ([#18315](https://github.com/morluto/rea/issues/18315)) ([3c627a6](https://github.com/morluto/rea/commit/3c627a6ee6dfd09b7f3647bbb565cf92bc251310))
+* **tests:** share the artifact summary Evidence fixture ([027df65](https://github.com/morluto/rea/commit/027df6593531350335d3bb51275d9f0b5dc3bce0))
 * **tests:** share the JavaScript depth-test binding fixture ([#19102](https://github.com/morluto/rea/issues/19102)) ([2e160ff](https://github.com/morluto/rea/commit/2e160fff18059f0be1ee830ff2c56990d6cc0a5f))
 * **tests:** share the plist decoder invariant mock ([#18331](https://github.com/morluto/rea/issues/18331)) ([e1a3a85](https://github.com/morluto/rea/commit/e1a3a85ce1ea1d611c700ec818b27b032e629449))
 * **tests:** share the SQLite fixture writer ([#18319](https://github.com/morluto/rea/issues/18319)) ([ad6c642](https://github.com/morluto/rea/commit/ad6c6428303b1cac774a404f7b6f4260bdf83ba9))
