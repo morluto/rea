@@ -34,7 +34,10 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
   readonly format = ANDROID_SUPER_FORMAT;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #prepared:
     | { readonly inventory: Inventory; readonly limit?: ParseFailureError }
     | undefined;
@@ -62,11 +65,7 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const { inventory, limit } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       this.#assertOpen(signal);
       await this.#source.read(signal);
       return this.#prepared!;

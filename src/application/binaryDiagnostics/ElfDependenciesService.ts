@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDependenciesPort } from "../../ports/binaryDiagnostics/ElfDependenciesPort.js";
@@ -26,13 +27,7 @@ import {
 const OPERATION = "inspect_elf_dependencies";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfDependenciesService {
-  constructor(readonly provider: ElfDependenciesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfDependenciesService extends BinaryDiagnosticService<ElfDependenciesPort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

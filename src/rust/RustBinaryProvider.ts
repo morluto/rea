@@ -2,10 +2,8 @@ import { basename } from "node:path";
 import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "./RustBinaryProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -18,8 +16,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
   RUST_AUDITABLE_FORMAT_VERSIONS,
   rustBinarySchema,
@@ -68,8 +65,8 @@ export class RustBinaryProvider implements RustBinaryPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       RUST_BINARY_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -388,10 +385,9 @@ const failureFor = (
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: RustBinary | undefined,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: RUST_BINARY_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path,
@@ -454,15 +450,8 @@ const failureFor = (
           );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    RUST_BINARY_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

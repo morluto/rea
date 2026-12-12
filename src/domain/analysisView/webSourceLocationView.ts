@@ -13,14 +13,12 @@ import type { JsonValue } from "../jsonValue.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { err, ok } from "../result.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
   completeDelivery,
   summaryDelivery,
-  ownedView,
-  type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -88,9 +86,6 @@ export const webSourceLocationSummarySchema =
 export const webSourceLocationCompleteDeliveryShape = completeDelivery();
 export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
   webSourceLocationViewRequestSchema,
-);
-const readReport = createAnalysisViewResultReader(
-  webSourceLocationResultSchema,
 );
 type Match = z.output<typeof webSourceMapMatchSchema>;
 const metadata = (
@@ -267,21 +262,20 @@ const projectMatches = (
   return ok(result);
 };
 /** Query authenticated source-location facts without reopening any selected artifact. */
-export const projectWebSourceLocationView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof webSourceLocationViewRequestSchema>
-  >(admitted, "summary", "source-location");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Source-location Evidence supports summary and source-location views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const context = viewContext(parent, parsed.value);
-  return view.kind !== "summary" && view.collection === "source-text"
-    ? projectSourceText(context, parsed.value.matches, view)
-    : projectMatches(context, parsed.value.matches, view);
-};
+export const projectWebSourceLocationView = createReportProjector(
+  webSourceLocationResultSchema,
+  ["summary", "source-location"],
+  "Source-location Evidence supports summary and source-location views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof webSourceLocationViewRequestSchema>,
+    retainedReport,
+  ) => {
+    const context = viewContext(parent, retainedReport);
+    return view.kind !== "summary" && view.collection === "source-text"
+      ? projectSourceText(context, retainedReport.matches, view)
+      : projectMatches(context, retainedReport.matches, view);
+  },
+);

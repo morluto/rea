@@ -37,7 +37,10 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   readonly format = "systemd-journal" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #metadata: ArtifactFormatMetadata | undefined;
   #limitations: readonly string[] = [];
   #closing = false;
@@ -86,11 +89,7 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       this.#assertOpen(signal);
       await this.#source.read(signal);
     });

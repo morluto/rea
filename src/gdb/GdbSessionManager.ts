@@ -109,6 +109,7 @@ import {
 } from "../process/OwnedDebuggerSessionRegistry.js";
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const STARTUP_TIMEOUT_MS = 10_000;
 
@@ -261,6 +262,18 @@ class GdbCommandProcessExitError extends Error {
   }
 }
 
+/** Preserve the current output when command completion is unknown. */
+const incompleteGdbCommandResult = (
+  pending: PendingCommand,
+): GdbCommandResult => ({
+  command: pending.evidenceCommand,
+  mi: "",
+  ...snapshotGdbCommandRecords(pending.lines),
+  ...gdbOutputCapture(pending),
+  ...(pending.outputInvalidUtf8 ? { output_invalid_utf8: true as const } : {}),
+  completion_status: "unknown",
+});
+
 class GdbProtocolFailureError extends Error {
   constructor(
     message: string,
@@ -410,7 +423,7 @@ export class GdbSessionManager {
     );
   }
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(
     options: {
@@ -1436,13 +1449,7 @@ export class GdbSessionManager {
 
   async closeAll(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#drainStartsAndCloseSessions().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#drainStartsAndCloseSessions());
   }
 
   async #drainStartsAndCloseSessions(): Promise<void> {
@@ -1765,16 +1772,10 @@ export class GdbSessionManager {
       pending.cleanup();
 
       pending.reject(
-        new GdbProtocolFailureError(message, {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        }),
+        new GdbProtocolFailureError(
+          message,
+          incompleteGdbCommandResult(pending),
+        ),
       );
     }
     session.pending.clear();
@@ -2019,16 +2020,7 @@ export class GdbSessionManager {
         };
         session.protocolError = stop;
         pending.cleanup();
-        const partial: GdbCommandResult = {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        };
+        const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const timeout = new AnalysisTimeoutError(
           operation,
           acceptedDeadline.value,
@@ -2121,16 +2113,7 @@ export class GdbSessionManager {
       session.pending.set(token, pending);
       abortListener = (): void => {
         clearTimeout(pending.timer);
-        const partial: GdbCommandResult = {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        };
+        const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const evidence = createGdbSessionEvidence(session, {
           predicateType:
             operation === "start_gdb_session"

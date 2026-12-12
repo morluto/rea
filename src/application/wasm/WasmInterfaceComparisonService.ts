@@ -1,5 +1,6 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { joinCoverageStatus } from "../../domain/coverage.js";
+import { compareUtf16Strings } from "../../domain/canonicalOrdering.js";
 import { wasmInterfaceEntryRepresentationBytes } from "../../domain/wasm/wasmInterface.js";
 import { setImmediate } from "node:timers/promises";
 import { constants as bufferConstants } from "node:buffer";
@@ -224,13 +225,11 @@ export const compareWasmInterfaces = async (
         reason,
       });
     }
-    const compareText = (a: string, b: string): number =>
-      a < b ? -1 : a > b ? 1 : 0;
     changes.sort(
       (a, b) =>
-        compareText(a.direction, b.direction) ||
-        compareText(a.module ?? "", b.module ?? "") ||
-        compareText(a.name, b.name),
+        compareUtf16Strings(a.direction, b.direction) ||
+        compareUtf16Strings(a.module ?? "", b.module ?? "") ||
+        compareUtf16Strings(a.name, b.name),
     );
     const joined = joinCoverageStatus([
       inventoryCoverage,

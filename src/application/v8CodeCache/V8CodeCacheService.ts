@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../../ports/v8CodeCache/V8CodeCachePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -15,13 +16,7 @@ import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 const OPERATION = "inspect_v8_code_cache";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class V8CodeCacheService {
-  constructor(readonly provider: V8CodeCachePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class V8CodeCacheService extends ArtifactProviderService<V8CodeCachePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

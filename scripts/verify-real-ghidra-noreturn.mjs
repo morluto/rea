@@ -25,6 +25,7 @@ import {
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -275,34 +276,13 @@ await withVerifierFixture(workspaceFixture, async () => {
   } catch (cause) {
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await workspaceFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw workspaceFixture.retainedError(
-      `No-return verification failed; retained diagnostic workspace: ${workspace}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "No-return verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw workspaceFixture.retainedError(
-      `No-return verification interrupted; retained diagnostic workspace: ${workspace}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "No-return",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;

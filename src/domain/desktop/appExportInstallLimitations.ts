@@ -44,16 +44,14 @@ const providerLimitations = (
   file: DesktopPackage["package_file"],
 ): readonly string[] => {
   const provided = Object.entries(file?.dependency_providers ?? {});
-  return [
-    ...(provided.length === 0
-      ? []
-      : [
-          `The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: ${provided.map(([name, by]) => `${name} as ${by.join(" and ")}`).join(", ")}.`,
-        ]),
-    ...(file?.dependency_providers_reason === undefined
-      ? []
-      : [`${file.dependency_providers_reason}.`]),
-  ];
+  const limitations: string[] = [];
+  if (provided.length > 0)
+    limitations.push(
+      `The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: ${provided.map(([name, by]) => `${name} as ${by.join(" and ")}`).join(", ")}.`,
+    );
+  if (file?.dependency_providers_reason !== undefined)
+    limitations.push(`${file.dependency_providers_reason}.`);
+  return limitations;
 };
 
 /** What the export says about an AppImage or tarball the computer downloads and unpacks. */

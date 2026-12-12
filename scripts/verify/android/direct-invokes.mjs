@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
-import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 /** The public result keeps one using node and exposes its two raw DEX invokes. */
 export const verifyAndroidDirectInvokes = async ({
@@ -63,25 +61,13 @@ export const verifyAndroidDirectInvokes = async ({
     },
   );
   const cli = check(JSON.parse(cliResponse.stdout));
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const mcpOptions = {
+    entrypoint,
     cwd: repository,
     env: environment,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "rea-real-android-direct-invokes",
-      version: "1",
-    }),
-  );
-  try {
-    await client.connect(transport, { timeout: 30_000 });
+    name: "rea-real-android-direct-invokes",
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     const response = await client.callTool(
       {
         name: "trace_android_references",
@@ -98,12 +84,7 @@ export const verifyAndroidDirectInvokes = async ({
     assert.deepEqual(mcp.normalized_result, cli.normalized_result);
     assert.deepEqual(mcp.parameters, cli.parameters);
     assert.deepEqual(mcp.provider, cli.provider);
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  });
   assert.equal(
     await sha256File(apk),
     digest,

@@ -2,6 +2,7 @@
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpLifecycleResult,
   requireMcpOutput,
@@ -304,16 +305,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       unlisted,
     );
     const cliImage = await cli("inspect-native-load-image");
-    const stable = (x) => ({
-      ...x,
-      observations: {
-        ...x.observations,
-        source_files: x.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(stable(cliImage.normalized_result), stable(image));
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     assert.deepEqual(
       (
         await cli("read-bytes", fixture.entry, [

@@ -1,7 +1,8 @@
-import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { resolvePython3Executable } from "./fakeAgentEnvComputer.js";
+import { readFakeCommandNotes } from "./fakeCommandNotes.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 /**
@@ -233,17 +234,6 @@ export const fakeBuildComputerRea = async (
         ? {}
         : { FAKE_REA_WITHHELD: outputs.withheld }),
     },
-    notes: async (name) => {
-      const path = join(notes, name);
-      try {
-        await access(path);
-      } catch {
-        return [];
-      }
-      return (await readFile(path, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as unknown);
-    },
+    notes: (name) => readFakeCommandNotes(notes, name),
   };
 };

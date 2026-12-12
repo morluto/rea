@@ -465,8 +465,8 @@ const createItem = (
     basis: input.basis,
     confidence: input.confidence,
     reason: input.reason,
-    candidate_static_count: candidateReferences.count,
-    candidate_static_nodes: candidateReferences.items,
+    candidate_static_count: candidateReferences.length,
+    candidate_static_nodes: candidateReferences,
   } satisfies Omit<JavaScriptRuntimeReconciliationItem, "reconciliation_id">;
   return {
     reconciliation_id: `jrr_item_${digestCanonicalValue(semantic, "Runtime reconciliation")}`,
@@ -545,23 +545,18 @@ const candidateKey = (candidate: StaticRuntimeCandidate): string =>
 
 const uniqueCandidateReferences = (
   candidates: readonly StaticRuntimeCandidate[],
-): {
-  readonly count: number;
-  readonly items: JavaScriptRuntimeReconciliationItem["candidate_static_nodes"];
-} => {
+): JavaScriptRuntimeReconciliationItem["candidate_static_nodes"] => {
   const seen = new Set<string>();
-  let count = 0;
   const items: JavaScriptRuntimeReconciliationItem["candidate_static_nodes"] =
     [];
   for (const { layer, node } of candidates) {
     const key = `${layer.layerId}:${node.node_id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    count += 1;
     items.push({
       static_layer_id: layer.layerId,
       static_node_id: node.node_id,
     });
   }
-  return { count, items };
+  return items;
 };

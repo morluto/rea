@@ -1902,10 +1902,6 @@ main:has(.home-art) {
   vertical-align: 0.2em;
   background: currentColor;
 }
-.home-announcement-redacted {
-  color: var(--ink);
-  white-space: nowrap;
-}
 .home-announcement-more {
   color: var(--ink);
   white-space: nowrap;

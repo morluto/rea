@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
+import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
@@ -108,14 +108,11 @@ function admit() {
         throw new Error("Missing qualification artifact inventory");
       const candidates = artifacts.filter((artifact) => {
         const lineage = artifact?.workflow_run;
-        const age = now - Date.parse(artifact?.created_at);
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
         return (
           artifact?.name === artifactName &&
           artifact?.expired === false &&
-          typeof artifact?.created_at === "string" &&
-          Number.isFinite(age) &&
-          age >= 0 &&
-          age < MAX_AGE_MS &&
+          recent &&
           isGitHubId(lineage?.id) &&
           String(lineage.id) !== process.env.GITHUB_RUN_ID &&
           lineage?.repository_id === repositoryId &&
@@ -138,12 +135,8 @@ function admit() {
         }
         // An old run can upload a new artifact when only its gate is rerun.
         // Bound the original run age as well so retries cannot renew stale proof.
-        const runAge = Date.now() - Date.parse(run.created_at);
         if (
-          typeof run.created_at === "string" &&
-          Number.isFinite(runAge) &&
-          runAge >= 0 &&
-          runAge < MAX_AGE_MS &&
+          isRecent(run.created_at, Date.now(), MAX_AGE_MS) &&
           run.id === artifact.workflow_run.id &&
           run.status === "completed" &&
           run.conclusion === "success" &&

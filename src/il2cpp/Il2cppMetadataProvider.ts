@@ -19,7 +19,7 @@ import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js"
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { setImmediate } from "node:timers/promises";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   readStableArtifact,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -419,11 +419,9 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
   ) {}
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => {
-        this.#admissionStopped = true;
-        return this.#resources.close();
-      },
+    this.#admissionStopped = true;
+    return closeArtifactScope(
+      this.#resources,
       IL2CPP_METADATA_PROVIDER_IDENTITY,
       OPERATION,
     );
