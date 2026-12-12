@@ -3,8 +3,15 @@ import { DarwinProcessOwnershipInspectionError } from "../../../dist/process/Dar
 import { projectAnalysisError } from "../../../dist/domain/analysisErrorProjection.js";
 import { ExperimentCommandCleanupFailure } from "../command-scope.mjs";
 
+/** Inspection cleanup entries are recorded like their causes, without live owners. */
+const inspectionCleanupFailures = (inspectionCleanup, options, recordFailure) =>
+  inspectionCleanup.failures.map(({ failure, cause }) => ({
+    failure: recordFailure(failure, options),
+    cause: recordFailure(cause, options),
+  }));
+
 /** Stop results retain non-JSON inspection capabilities; reports retain only facts. */
-const cleanupRecord = (result, options) => ({
+const cleanupRecord = (result, options, recordFailure) => ({
   status: result.status,
   ...(result.reason === undefined ? {} : { reason: result.reason }),
   ...(result.cleanupResult === undefined
@@ -13,11 +20,10 @@ const cleanupRecord = (result, options) => ({
   ...(result.inspectionCleanup === undefined
     ? {}
     : {
-        inspection_failures: result.inspectionCleanup.failures.map(
-          ({ failure, cause }) => ({
-            failure: failureRecord(failure, options),
-            cause: failureRecord(cause, options),
-          }),
+        inspection_failures: inspectionCleanupFailures(
+          result.inspectionCleanup,
+          options,
+          recordFailure,
         ),
       }),
 });
@@ -71,13 +77,26 @@ export const createFailureRecorder = ({
           ? {}
           : { cleanup_result: cause.cleanupResult }),
         resources: cause.resources,
+        ...(cause.inspectionCleanup === undefined
+          ? {}
+          : {
+              inspection_failures: inspectionCleanupFailures(
+                cause.inspectionCleanup,
+                { diagnostics, seen },
+                recordFailure,
+              ),
+            }),
       });
     }
     if (cause instanceof ExperimentCommandCleanupFailure)
-      record.cleanup_result = cleanupRecord(cause.result, {
-        diagnostics,
-        seen,
-      });
+      record.cleanup_result = cleanupRecord(
+        cause.result,
+        {
+          diagnostics,
+          seen,
+        },
+        recordFailure,
+      );
     if (commandExited) {
       const { exitCode, signal } = cause.snapshot;
       record.reason = "process";

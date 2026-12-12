@@ -155,6 +155,47 @@ for (const diagnostics of [true, false]) {
       "operator cancelled during cleanup",
     );
   });
+  test(`command reports retain ownership-check inspection failures (diagnostics: ${diagnostics})`, () => {
+    const retainedValue = "UNRELATED_AMBIENT_VALUE=must-not-be-persisted";
+    const inspectionFailure = new RegularFileCleanupFailure({
+      path: "/proc/123/environ",
+      owner: {
+        close: async () => {},
+        identity: "live-owner-must-not-be-persisted",
+      },
+      outcome: { kind: "completed", value: retainedValue },
+      cleanupCause: new Error("descriptor close failed"),
+    });
+    const failure = new OwnedCommandFailure(
+      "process",
+      "child failed",
+      null,
+      null,
+      {
+        cause: new Error("physical process error"),
+        inspectionCleanup: {
+          causes: [inspectionFailure],
+          failures: [
+            { failure: inspectionFailure, cause: new Error("retry failed") },
+          ],
+        },
+      },
+    );
+    const record = failureRecord(failure, { diagnostics });
+    assert.equal(record.reason, "process");
+    assert.equal(record.inspection_failures.length, 1);
+    assert.equal(
+      record.inspection_failures[0].failure.name,
+      "RegularFileCleanupFailure",
+    );
+    assert.equal(record.inspection_failures[0].cause.message, "retry failed");
+    assert.match(JSON.stringify(record), /descriptor close failed/u);
+    assert.doesNotMatch(
+      JSON.stringify(record),
+      /UNRELATED_AMBIENT_VALUE|must-not-be-persisted/u,
+    );
+    assert.equal(inspectionFailure.outcome.value, retainedValue);
+  });
 }
 for (const nested of [false, true])
   test(`retains native compiler diagnostics only in the complete receipt (nested: ${nested})`, () => {

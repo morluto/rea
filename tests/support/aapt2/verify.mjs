@@ -385,15 +385,33 @@ await withVerifierCleanup(async () => {
         { cause },
       );
     }
+    // The receipt write is the last awaited step of the failure path; a
+    // cancellation that arrives after it still belongs to the run.
+    const cancellation = interruption.reason();
+    const cancellationRecord =
+      cancellation === undefined
+        ? undefined
+        : { reason: failureRecord(cancellation) };
+    if (cancellationRecord !== undefined) {
+      receipt.failure.cancellation = cancellationRecord;
+      if (published)
+        await writeFile(
+          join(output, "receipt.json"),
+          JSON.stringify(receipt, null, 2),
+        );
+    }
     // Node's uncaught-error inspector is not a publication boundary: cleanup
     // errors may carry live owners. Keep bounded producer output in the receipt,
     // not expanded again through stderr and every parent command's capture.
+    const terminalFailure = failureRecord(cause, { diagnostics: false });
+    if (cancellationRecord !== undefined)
+      terminalFailure.cancellation = cancellationRecord;
     process.stderr.write(
       JSON.stringify({
         outcome: "failed",
         receipt_path: join(output, "receipt.json"),
         receipt_published: published,
-        failure: failureRecord(cause, { diagnostics: false }),
+        failure: terminalFailure,
       }) + "\n",
     );
     process.exitCode = 1;
