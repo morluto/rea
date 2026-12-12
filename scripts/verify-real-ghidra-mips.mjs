@@ -4,6 +4,7 @@ import {
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraMappedBytes } from "./lib/real-ghidra-file-offsets.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
@@ -637,20 +638,10 @@ try {
         }),
       );
       assert.ok(dossier.pseudocode.trim().length > 0);
-      const mapping = await call("address_to_file_offset", {
-        address: entry.address,
-      });
-      const memory = await call("read_bytes", {
-        address: entry.address,
-        length: 16,
-      });
-      const sourceBytes = await readFile(fixture.path);
-      assert.equal(memory.returned_bytes, 16);
-      assert.equal(
-        memory.bytes_hex,
-        sourceBytes
-          .subarray(mapping.file_offset, mapping.file_offset + 16)
-          .toString("hex"),
+      const sourceBytes = await assertGhidraMappedBytes(
+        call,
+        fixture.path,
+        entry.address,
       );
       const saved = await call("close_binary", {
         snapshot_path: snapshotPath,
