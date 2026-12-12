@@ -14,6 +14,7 @@ import {
   ArtifactResourceScope,
   assertArtifactReadActive,
   ArtifactFileSource,
+  malformedArtifact,
 } from "../resources/index.js";
 import {
   ArtifactStreamLifecycle,
@@ -82,6 +83,7 @@ export abstract class PositionalArtifactReader<
   Entry extends ArtifactEntry = PositionalArtifactEntry,
 > implements ArtifactReader {
   abstract readonly format: ArtifactReader["format"];
+  protected readonly malformedEntryLabel: string | undefined = undefined;
   readonly #scope = new ArtifactResourceScope();
   readonly #lifecycle: ArtifactStreamLifecycle;
   readonly #label: string;
@@ -318,6 +320,11 @@ export abstract class PositionalArtifactReader<
 
   /** Format-specific failure when a member stream ends before its declared byte count. */
   protected entryEndedEarly(entry: Entry): ArtifactReaderFailure {
+    if (this.malformedEntryLabel !== undefined)
+      return malformedArtifact(
+        this.format,
+        `${this.malformedEntryLabel} ended early: ${entry.path}`,
+      );
     return new ArtifactReaderFailure(
       "integrity",
       `${this.#label} entry ended early: ${entry.path}`,

@@ -10,10 +10,7 @@ import {
   type QualcommMbnLegacyInspection,
   type QualcommMbnRanges,
 } from "../domain/qualcommMbnImage.js";
-import {
-  ArtifactReaderFailure,
-  malformedArtifact,
-} from "../resources/index.js";
+import { malformedArtifact } from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -30,18 +27,10 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
  */
 export class QualcommMbnArtifactReader extends PositionalArtifactReader<QualcommMbnMetadata> {
   override readonly format = "qualcomm-mbn" as const;
+  protected override readonly malformedEntryLabel = "Qualcomm MBN region";
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "Qualcomm MBN", admitted);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "qualcomm-mbn",
-      `Qualcomm MBN region ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(
