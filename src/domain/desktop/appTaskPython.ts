@@ -1,3 +1,4 @@
+import { pythonLiteral } from "../pythonLiteral.js";
 import type { JsonValue } from "../jsonValue.js";
 import { SETTLE_TIMING } from "./appSettle.js";
 import { renderPythonAppStateViews } from "./appStateViews.js";
@@ -430,18 +431,6 @@ def evaluate(checks: list, views: dict) -> list:
         results.append({"id": check["id"], "result": passed, "description": description})
     return results
 `;
-
-/** A JSON value as a Python literal. */
-export const pythonLiteral = (value: JsonValue): string => {
-  if (value === null) return "None";
-  if (typeof value === "boolean") return value ? "True" : "False";
-  if (typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(pythonLiteral).join(", ")}]`;
-  return `{${Object.entries(value)
-    .filter(([, item]) => item !== undefined)
-    .map(([key, item]) => `${JSON.stringify(key)}: ${pythonLiteral(item)}`)
-    .join(", ")}}`;
-};
 
 /** Seconds, as the verifier's constants spell them. */
 const pythonSeconds = (ms: number): string =>

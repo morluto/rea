@@ -1,3 +1,4 @@
+import { pythonLiteral } from "../../domain/pythonLiteral.js";
 import {
   parsePortableBundleName,
   PORTABLE_BUNDLE_NAME_PATTERN,
@@ -186,9 +187,6 @@ const servedCheck = (
   }
   return null;
 };
-
-const pythonLiteral = (value: string | number | null): string =>
-  value === null ? "None" : JSON.stringify(value);
 
 /** The verifier script in the shape of the agentenv echo example's `verify(mcp_url)`. */
 const bundleVerifier = (
