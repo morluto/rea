@@ -717,3 +717,14 @@ summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
 permitting extraction. See [MCUboot images](mcuboot-images.md).
+
+## Inspect Coreboot CBFS and FMAP ROM images
+
+`inspect-artifact` / `extract-artifact` recognize Coreboot ROM images carrying
+`__FMAP__` flash maps and/or `LARCHIVE` / `ORBC` CBFS volumes under
+`coreboot-cbfs`. Root facts decode FMAP areas, CBFS master headers (version,
+architecture, ROM size, alignment), extended CBFS attributes (`BCZL`
+compression, `StgH` stage load/entry headers, `hsaH` declared hashes), and
+`SELF` payload segment headers. Non-empty CBFS members are extracted as raw
+carrier byte slices under `cbfs/` without decompressing or executing payloads.
+See [Coreboot CBFS and FMAP ROM images](coreboot-cbfs.md).

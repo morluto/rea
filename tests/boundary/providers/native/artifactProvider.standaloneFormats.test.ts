@@ -34,6 +34,7 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import { buildCorebootCbfsRom } from "../../../../src/domain/firmware/corebootCbfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -654,4 +655,24 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   );
   expect(compressedInspection.subject.root_format).toBe("mcuboot");
   expect(compressedInspection.next_probes).toEqual([]);
+});
+
+it("routes a Coreboot CBFS ROM with uncompressed stages to extract_artifact and inspect_firmware_architecture_candidates", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const romPath = await writeBytes("coreboot.rom", () =>
+    buildCorebootCbfsRom(),
+  )(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(romPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("coreboot-cbfs");
+  expect(inspection.next_probes.map((p) => p.operation)).toEqual([
+    "extract_artifact",
+    "inspect_firmware_architecture_candidates",
+  ]);
 });

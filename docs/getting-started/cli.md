@@ -682,6 +682,17 @@ See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
 fields, plaintext digest checks, encrypted payload handling and raw-binary
 hand-off.
 
+Inventory and extract a Coreboot CBFS / FMAP ROM image:
+
+```sh
+rea inspect-artifact ./coreboot.rom --json
+rea extract-artifact ./coreboot.rom --json
+```
+
+See [Coreboot CBFS and FMAP ROM images](../guides/firmware/coreboot-cbfs.md)
+for FMAP area decoding, CBFS file attributes, SELF payload headers, and
+semantic diffing.
+
 Inspect local model declarations without loading weights:
 
 ```bash

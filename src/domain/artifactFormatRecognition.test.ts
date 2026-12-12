@@ -45,6 +45,7 @@ import {
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
+import { buildCorebootCbfsRom } from "./firmware/corebootCbfs.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -615,6 +616,42 @@ it("lets a prefix the table recognizes outrank whole-file firmware probes", () =
     false,
   );
   expect(recognizesArtifactPrefix(volume, volume.length)).toBe(false);
+});
+
+it("recognizes FMAP-backed, standalone LARCHIVE, and legacy EOF-4 ORBC Coreboot CBFS ROMs", () => {
+  const fmapRom = buildCorebootCbfsRom({ includeFmap: true });
+  expect(recognize(fmapRom)).toMatchObject(recognizedFormat("coreboot-cbfs"));
+  const directCbfs = buildCorebootCbfsRom({ includeFmap: false });
+  expect(recognize(directCbfs)).toMatchObject(
+    recognizedFormat("coreboot-cbfs"),
+  );
+  const legacyEofRom = buildCorebootCbfsRom({
+    includeFmap: false,
+    cbfsStart: 0x3000,
+    romSize: 0x8000,
+    includeMasterHeader: true,
+    writeEofPointer: true,
+  });
+  expect(recognize(legacyEofRom)).toMatchObject(
+    recognizedFormat("coreboot-cbfs"),
+  );
+  // A valid DfuSe container embedding a Coreboot FMAP ROM past byte 0 must
+  // keep its enclosing DfuSe recognition rather than being hijacked by FMAP.
+  const dfuseWithEmbeddedFmap = dfuseFile({
+    targets: [
+      {
+        alternateSetting: 0,
+        elements: [
+          { address: 0x0800_0000, data: [...fmapRom.subarray(0, 512)] },
+        ],
+      },
+    ],
+  });
+  expect(
+    recognize(dfuseWithEmbeddedFmap, {
+      suffix: dfuseWithEmbeddedFmap.subarray(-DFUSE_SUFFIX_BYTES),
+    }),
+  ).toMatchObject(recognizedFormat("dfuse"));
 });
 
 it("recognizes a Debian package ar archive whose first member is debian-binary", () => {

@@ -123,6 +123,10 @@ import {
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
+import {
+  corebootCbfsEntryMetadataSchema,
+  corebootCbfsMetadataSchema,
+} from "./formatMetadata/corebootCbfsMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   godotPckMetadataSchema,
@@ -188,6 +192,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
+  corebootCbfsMetadataSchema,
+  corebootCbfsEntryMetadataSchema,
   qualcommMbnMetadataSchema,
   esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
@@ -527,6 +533,25 @@ const declarationsByKind: {
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
   "mcuboot-entry":
     "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  "coreboot-cbfs":
+    "Its FMAP, master-header, and entry counts come from the ROM's own bytes, which content comparison covers.",
+  "coreboot-cbfs-entry": {
+    ...declaredFields(
+      "cbfs_type",
+      "cbfs_type_raw",
+      "compression",
+      "decompressed_size",
+      "load_address",
+      "entry_offset",
+      "memory_length",
+      "declared_hash_algorithm",
+      "declared_hash_hex",
+      "payload_entry_point",
+      "payload_segment_count",
+      "payload_segments_compressed",
+    ),
+    unreadable: (metadata) => metadata.unreadable_fields,
+  },
   "qualcomm-mbn":
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":
