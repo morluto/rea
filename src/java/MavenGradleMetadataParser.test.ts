@@ -1144,3 +1144,31 @@ it("distinguishes omitted Gradle coordinates from malformed declarations", () =>
     version: "1",
   });
 });
+
+it("rejects malformed decoded Gradle text without restricting unrelated variant attributes", () => {
+  const moduleText = (variant: object, gradle: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      createdBy: { gradle },
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const value of [null, 42, false, {}, []]) {
+    expectFailure(moduleText({}, { version: value }), "malformed");
+    expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    for (const key of ["org.gradle.category", "org.gradle.usage"])
+      expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
+  }
+  const result = parse(
+    moduleText(
+      {
+        attributes: {
+          "org.gradle.jvm.version": 17,
+          "org.gradle.usage": "java-api",
+        },
+      },
+      { version: "8.8" },
+    ),
+  );
+  expect(result.gradle?.created_by_gradle).toBe("8.8");
+  expect(result.gradle?.variants[0]?.usage).toBe("java-api");
+});
