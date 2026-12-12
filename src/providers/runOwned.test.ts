@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AnalysisCancelledError,
@@ -158,10 +158,18 @@ it("publishes recovered completion after cleanup resolves", async () => {
     reason: "pending",
   });
   const published: AnalysisPartialObservation[] = [];
-  const finalized = await runOwned(async () => err(failure), {
-    ...options(controller, async () => {
+  const primary = err(failure);
+  const inspectPrimary = vi.fn();
+  const finalized = await runOwned(async () => primary, {
+    providerId: "fixture",
+    operation: "fixture_operation",
+    signal: controller.signal,
+    inspectPrimary,
+    close: async (observed) => {
+      expect(inspectPrimary.mock.calls[0]?.[0]).toBe(observed);
+      expect(observed).toBe(primary);
       releaseOwnedCleanup(failure);
-    }),
+    },
     recoverCompleted: (_error, observed) =>
       observed.cleanupResolvedByClose ? { value } : undefined,
     commit: async (completed) => {
