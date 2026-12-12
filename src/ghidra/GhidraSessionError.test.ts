@@ -4,7 +4,16 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
+  GhidraAdmissionSessionError,
+  GhidraAnalysisTimeoutError,
+  GhidraCancelledError,
+  GhidraCheckpointError,
+  GhidraProcessError,
+  GhidraProtocolError,
+  GhidraRemoteSessionError,
   GhidraSessionError,
+  GhidraStartError,
+  GhidraTimeoutError,
   bindGhidraSessionFailure,
 } from "./GhidraSessionError.js";
 import { GhidraLaunchError } from "./GhidraLauncher.js";
@@ -25,6 +34,22 @@ it("keeps session failures inside the shared analysis-error algebra", () => {
     category: "unavailable",
     details: { stage: "transport" },
   });
+});
+
+it.each([
+  ["timeout", GhidraTimeoutError],
+  ["cancelled", GhidraCancelledError],
+  ["process", GhidraProcessError],
+  ["start", GhidraStartError],
+  ["protocol", GhidraProtocolError],
+  ["remote", GhidraRemoteSessionError],
+  ["checkpoint", GhidraCheckpointError],
+  ["admission", GhidraAdmissionSessionError],
+  ["analysis_timeout", GhidraAnalysisTimeoutError],
+] as const)("creates a typed provider failure for %s", (kind, Type) => {
+  const failure = bindGhidraSessionFailure(() => ({}))(kind, "failure");
+  expect(failure).toBeInstanceOf(Type);
+  expect(failure).toBeInstanceOf(AnalysisError);
 });
 
 it.each(["decompile_failed", "future_remote_failure"])(

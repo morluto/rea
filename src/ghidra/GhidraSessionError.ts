@@ -7,6 +7,7 @@ import {
   type AnalysisErrorOptions,
   type AnalysisErrorOwnPresentation,
   type AnalysisPartialObservation,
+  type ProviderErrorTag,
 } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
@@ -73,7 +74,8 @@ export interface GhidraSessionErrorOptions extends AnalysisErrorOptions {
 
 /** Provider-owned failure with bounded, token-redacted local diagnostics. */
 export class GhidraSessionError extends ProviderOwnedAnalysisError {
-  readonly _tag = providerErrorTag("GhidraSessionError");
+  override readonly _tag: ProviderErrorTag =
+    providerErrorTag("GhidraSessionError");
   override readonly diagnostics: Readonly<Record<string, JsonValue>>;
   readonly timeoutMs: number | undefined;
   readonly remoteCode: string | undefined;
@@ -183,22 +185,35 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
     partialObservation = this.partialObservation,
     concurrentCancellation = this.concurrentCancellation,
   ): GhidraSessionError {
-    const copied = new GhidraSessionError(this.kind, message, diagnostics, {
-      ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
-      ...(this.cancellation === undefined
-        ? {}
-        : { cancellation: this.cancellation }),
-      ...(this.configurationFailure === undefined
-        ? {}
-        : { configurationFailure: this.configurationFailure }),
-      ...(this.timeoutMs === undefined ? {} : { timeoutMs: this.timeoutMs }),
-      ...(this.remoteCode === undefined ? {} : { remoteCode: this.remoteCode }),
-      ...(cleanupFailure === undefined ? {} : { cleanupFailure }),
-      ...(partialObservation === undefined ? {} : { partialObservation }),
-      ...(concurrentCancellation === undefined
-        ? {}
-        : { concurrentCancellation }),
-    });
+    const SessionErrorConstructor = this.constructor as new (
+      kind: GhidraSessionFailureKind,
+      message: string,
+      diagnostics: Readonly<Record<string, JsonValue>>,
+      options: GhidraSessionErrorOptions,
+    ) => GhidraSessionError;
+    const copied = new SessionErrorConstructor(
+      this.kind,
+      message,
+      diagnostics,
+      {
+        ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
+        ...(this.cancellation === undefined
+          ? {}
+          : { cancellation: this.cancellation }),
+        ...(this.configurationFailure === undefined
+          ? {}
+          : { configurationFailure: this.configurationFailure }),
+        ...(this.timeoutMs === undefined ? {} : { timeoutMs: this.timeoutMs }),
+        ...(this.remoteCode === undefined
+          ? {}
+          : { remoteCode: this.remoteCode }),
+        ...(cleanupFailure === undefined ? {} : { cleanupFailure }),
+        ...(partialObservation === undefined ? {} : { partialObservation }),
+        ...(concurrentCancellation === undefined
+          ? {}
+          : { concurrentCancellation }),
+      },
+    );
     // A diagnostic refresh is not a new failure. Secondary facts recorded
     // on this error, such as a manifest read that failed without owning
     // cleanup, stay with the copy.
@@ -206,6 +221,51 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
       copied.retainSecondaryFailure(secondary);
     return copied;
   }
+}
+
+/** Ghidra startup or operation deadline failure. */
+export class GhidraTimeoutError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraTimeoutError");
+}
+
+/** Ghidra operation stopped by the caller or its owning lifecycle. */
+export class GhidraCancelledError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraCancelledError");
+}
+
+/** Ghidra's owned process or bridge became unavailable. */
+export class GhidraProcessError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraProcessError");
+}
+
+/** Ghidra launcher failed before the bridge session became ready. */
+export class GhidraStartError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraStartError");
+}
+
+/** Ghidra bridge or wire protocol failed. */
+export class GhidraProtocolError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraProtocolError");
+}
+
+/** Ghidra returned a remote operation outcome. */
+export class GhidraRemoteSessionError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraRemoteSessionError");
+}
+
+/** Ghidra checkpoint lifecycle failed. */
+export class GhidraCheckpointError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraCheckpointError");
+}
+
+/** Ghidra admission rejected the selected target or session. */
+export class GhidraAdmissionSessionError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraAdmissionSessionError");
+}
+
+/** Ghidra's per-file analysis deadline elapsed. */
+export class GhidraAnalysisTimeoutError extends GhidraSessionError {
+  override readonly _tag = providerErrorTag("GhidraAnalysisTimeoutError");
 }
 
 /** Build a session failure while preserving bounded remote failure metadata. */
@@ -219,8 +279,28 @@ const createGhidraSessionError = (failure: {
   readonly cancellation?: { readonly reason: unknown };
   readonly configurationFailure?: ConfigurationError;
   readonly redact: (value: string, incomplete?: boolean) => string;
-}): GhidraSessionError =>
-  new GhidraSessionError(
+}): GhidraSessionError => {
+  const SessionErrorConstructor =
+    failure.kind === "timeout"
+      ? GhidraTimeoutError
+      : failure.kind === "cancelled"
+        ? GhidraCancelledError
+        : failure.kind === "process"
+          ? GhidraProcessError
+          : failure.kind === "start"
+            ? GhidraStartError
+            : failure.kind === "protocol"
+              ? GhidraProtocolError
+              : failure.kind === "remote"
+                ? GhidraRemoteSessionError
+                : failure.kind === "checkpoint"
+                  ? GhidraCheckpointError
+                  : failure.kind === "admission"
+                    ? GhidraAdmissionSessionError
+                    : failure.kind === "analysis_timeout"
+                      ? GhidraAnalysisTimeoutError
+                      : GhidraSessionError;
+  return new SessionErrorConstructor(
     failure.kind,
     failure.message,
     {
@@ -250,6 +330,7 @@ const createGhidraSessionError = (failure: {
         : { remoteCode: failure.remoteCode }),
     },
   );
+};
 
 /**
  * Refusals of a prototype or type definition. The bridge rolled the call back
