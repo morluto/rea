@@ -1655,6 +1655,7 @@
 * remove the redundant reconciliation omission count ([#18529](https://github.com/morluto/rea/issues/18529)) ([1635550](https://github.com/morluto/rea/commit/163555077f5a1d5e32fcce8fb122c352dfbac222))
 * remove unused inventory projection forwarding ([#18075](https://github.com/morluto/rea/issues/18075)) ([bd52e39](https://github.com/morluto/rea/commit/bd52e3908a3a77b86ce554c77ea4fcdfb31c5bbc))
 * render listed IDs in one pass ([#17688](https://github.com/morluto/rea/issues/17688)) ([30c5c84](https://github.com/morluto/rea/commit/30c5c84aed1f28ceb9abf4ad704022e062941c8c))
+* **rendering:** share Python literals for JSON values ([d6c80d1](https://github.com/morluto/rea/commit/d6c80d1b21294b8d0a88501270ad79435e83a4ab))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * retain computed definition key types ([#17748](https://github.com/morluto/rea/issues/17748)) ([e7ca021](https://github.com/morluto/rea/commit/e7ca021b718f266eafd84f00f0f49cb978fc309d))
 * retain Ogg page facts during traversal ([#18343](https://github.com/morluto/rea/issues/18343)) ([64e4cb4](https://github.com/morluto/rea/commit/64e4cb45c6af27ee45336efaf9adcfdefd87d397))
