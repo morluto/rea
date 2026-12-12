@@ -209,6 +209,34 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
   ]);
 });
 
+it("reports partial coverage when non-zero bytes follow the data tar end marker", async () => {
+  const visible = tarMember({ name: "./usr/bin/visible", content: "x" });
+  const hidden = tarMember({ name: "./usr/bin/hidden", content: "y" });
+  const report = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024), hidden, Buffer.alloc(1024)]),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual([
+    "usr/bin/visible",
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  const trailing = [...hidden].filter((byte) => byte !== 0).length;
+  expect(report.limitations).toContain(
+    `${String(trailing)} non-zero byte(s) follow the tar end-of-archive marker in data.tar.gz; they were not inventoried.`,
+  );
+
+  const secondBlock = Buffer.alloc(512);
+  secondBlock[0] = 1;
+  const nonzeroSecond = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(512), secondBlock]),
+  );
+  expect(nonzeroSecond.coverage.status).toBe("partial");
+
+  const padded = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024 + 5120)]),
+  );
+  expect(padded.coverage.status).toBe("complete");
+});
+
 it.each(["gzip", "zstd", "xz", "none"] as const)(
   "decodes %s control and data members",
   async (compression) => {
