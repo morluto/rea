@@ -1,5 +1,8 @@
 import type { ConfigurationError } from "../domain/configurationErrors.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  withInheritedCleanupOwnership,
+} from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisError,
   ProviderOwnedAnalysisError,
@@ -101,7 +104,7 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
     this.partialObservation = options.partialObservation;
     this.concurrentCancellation = options.concurrentCancellation;
     if (options.cleanupFailure !== undefined)
-      this.bindCleanupDependencies([options.cleanupFailure]);
+      withInheritedCleanupOwnership(this, options.cleanupFailure);
   }
 
   /** Fallback presentation for callers that receive the provider error directly. */
