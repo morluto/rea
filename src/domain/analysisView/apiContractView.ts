@@ -6,13 +6,15 @@ import { z } from "zod";
 import {
   apiContractSchema,
   apiContractOperationSchema,
+  apiContractParameterReferenceSchema,
   apiContractPathReferenceSchema,
   apiContractDiagnosticSchema,
   API_CONTRACT_OPERATION,
   type ApiContract,
 } from "../apiContract/apiContract.js";
 import { apiContractViewRequestSchema } from "../apiContract/apiContractQuery.js";
-import { ok } from "../result.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { err, ok } from "../result.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -25,11 +27,15 @@ import {
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  INSPECT_ANALYSIS_VIEW_OPERATION,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
   operations: true,
   path_item_references: true,
+  parameter_references: true,
   diagnostics: true,
   limitations: true,
 });
@@ -47,6 +53,12 @@ const requiredFields = {
     state: true,
     credential_redacted: true,
   },
+  parameterReferences: {
+    operation_id: true,
+    source_pointer: true,
+    state: true,
+    credential_redacted: true,
+  },
   diagnostics: { diagnostic_id: true, source_pointer: true, code: true },
 } as const;
 export const apiContractViewItemsSchema = z.union([
@@ -57,6 +69,11 @@ export const apiContractViewItemsSchema = z.union([
     apiContractPathReferenceSchema
       .partial()
       .required(requiredFields.pathReferences),
+  ),
+  z.array(
+    apiContractParameterReferenceSchema
+      .partial()
+      .required(requiredFields.parameterReferences),
   ),
   z.array(
     apiContractDiagnosticSchema.partial().required(requiredFields.diagnostics),
@@ -79,21 +96,19 @@ const selectRows = (
     defaults: readonly string[],
     required: Readonly<Record<Key, true>>,
   ) => {
-    const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
-    const referenceFields =
-      view.collection === "path-item-references"
-        ? [...fields, "reason"]
-        : fields;
+    // pickFields retains an optional uncertainty reason only when the row has one.
+    const fields = [
+      ...(view.fields ?? defaults),
+      ...Object.keys(required),
+      "reason",
+    ];
     return selectViewPageWithSingleRowFallback(
       rows,
       view,
       {
         matches: matchingViewFields(filters),
         project: (row) =>
-          pickFields(
-            row,
-            row.reason === undefined ? fields : referenceFields,
-          ) as Partial<Row> & Pick<Row, Key>,
+          pickFields(row, fields) as Partial<Row> & Pick<Row, Key>,
       },
       context,
       `OpenAPI ${view.collection}`,
@@ -125,6 +140,18 @@ const selectRows = (
       requiredFields.pathReferences,
     );
   }
+  if (view.collection === "parameter-references") {
+    if (report.parameter_references === undefined) return undefined;
+    return select(
+      report.parameter_references,
+      [
+        ["operation_id", view.operation_ids],
+        ["state", view.states],
+      ],
+      ["method", "path", "reference", "target_pointer", "name", "in"],
+      requiredFields.parameterReferences,
+    );
+  }
   return select(
     report.diagnostics,
     [["code", view.codes]],
@@ -152,6 +179,7 @@ export const projectApiContractView = (
   const {
     operations: _operations,
     path_item_references: _references,
+    parameter_references: _parameterReferences,
     diagnostics: _diagnostics,
     limitations,
     ...context
@@ -162,7 +190,7 @@ export const projectApiContractView = (
     unknowns:
       context.source_coverage.status === "partial"
         ? [
-            'This inventory is partial. Inspect limitations for coverage and query path-item-references with states ["unresolved","malformed"] and diagnostics for any retained source pointers.',
+            'This inventory is partial. Inspect limitations and diagnostics for coverage. Filter reference pages by states ["unresolved","malformed"] for retained source pointers.',
           ]
         : [],
   };
@@ -174,5 +202,20 @@ export const projectApiContractView = (
     kind: "api-contract" as const,
     view,
   };
-  return ok({ ...envelope, ...selectRows(parsed.value, view, envelope) });
+  const selected = selectRows(parsed.value, view, envelope);
+  if (selected === undefined)
+    return err(
+      new AnalysisInputError(
+        INSPECT_ANALYSIS_VIEW_OPERATION,
+        {
+          conformsToInputContract: true,
+          userMessage:
+            "The parent Evidence did not record operation parameter references.",
+          remediationAction:
+            "Run inspect_api_contract on the original OpenAPI document to obtain this collection.",
+        },
+        [{ path: ["view", "collection"], reason: "invalid_value" }],
+      ),
+    );
+  return ok({ ...envelope, ...selected });
 };

@@ -59,12 +59,13 @@ it("reads a real published Petstore document without embedding its schemas", () 
     declared: 19,
     unknown: 0,
     unresolved_path_items: 0,
+    parameter_references: 0,
     diagnostics: 0,
   });
   expect(value.source_coverage).toMatchObject({
     status: "complete-within-scope",
     path_entries_examined: 13,
-    reference_resolution: "same-document-path-items",
+    reference_resolution: "same-document-path-items-and-operation-parameters",
     schema_validation: "not-performed",
   });
   expect(
@@ -377,6 +378,7 @@ it("keeps usable siblings, malformed slots and missing values distinct", () => {
     declared: 2,
     unknown: 2,
     unresolved_path_items: 1,
+    parameter_references: 0,
     diagnostics: 5,
   });
   expect(value.operations[0]?.declared_id).toBe("");
@@ -648,4 +650,282 @@ it("does not count a partially traversed Path Item as examined on cancellation",
   expect(reachedCompletion).toBe(true);
   expect(observedCompletedFirstPath).toBe(true);
   expect(observedMidPathCancellation).toBe(true);
+});
+
+it("retains the operation and exact source of parameter references shared by multiple endpoints", () => {
+  const shared = "#/components/pathItems/shared";
+  const key = "p/~ k";
+  const final = "/components/parameters/p~1~0 k";
+  const value = report({
+    ...document(
+      {
+        "/a": { $ref: shared },
+        "/b": { $ref: shared },
+      },
+      "3.2.0",
+    ),
+    components: {
+      parameters: {
+        alias: { $ref: "#/components/parameters/p~1~0%20k" },
+        [key]: { name: "", in: "querystring", content: {} },
+      },
+      pathItems: {
+        shared: {
+          parameters: [{ $ref: "#/missing" }],
+          additionalOperations: {
+            REPORT: {
+              parameters: [
+                { name: "inline", in: "cookie" },
+                {
+                  $ref: "#/components/parameters/alias",
+                  name: "ignored sibling",
+                  in: "query",
+                },
+              ],
+              responses: { "200": { $ref: "#/missing" } },
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(value.summary.parameter_references).toBe(2);
+  expect(value.parameter_references).toEqual(
+    value.operations.map((operation) => ({
+      operation_id: operation.operation_id,
+      path: operation.path,
+      method: "REPORT",
+      source_pointer:
+        "/components/pathItems/shared/additionalOperations/REPORT/parameters/1/$ref",
+      reference: "#/components/parameters/alias",
+      credential_redacted: false,
+      state: "resolved",
+      target_pointer: final,
+      name: "",
+      in: "querystring",
+    })),
+  );
+  expect(value.source_coverage.status).toBe("complete-within-scope");
+});
+
+it("preserves failed reference reasons without fabricating Parameter facts", () => {
+  const refs = [
+    "#/%ZZ",
+    "#/components/constructor",
+    "#/openapi",
+    "#/a",
+    "#/nested",
+    "#/next",
+    "#/self",
+    "https://name:password@example.test/spec?token=text",
+    false,
+  ];
+  const value = report({
+    ...document({
+      "/x": {
+        get: { operationId: false, parameters: refs.map(($ref) => ({ $ref })) },
+      },
+    }),
+    a: { name: "q", in: "querystring" },
+    nested: { $ref: 5 },
+    next: { $ref: "./missing.json" },
+    self: { $ref: "#/self" },
+  });
+  const rows = value.parameter_references ?? [];
+  expect(rows.map(({ reason }) => reason)).toEqual([
+    "invalid-fragment",
+    "missing-target",
+    "invalid-target",
+    "invalid-target",
+    "invalid-target",
+    "non-fragment-reference",
+    "cyclic-reference",
+    "non-fragment-reference",
+    "invalid-target",
+  ]);
+  expect(rows.map(({ state }) => state)).toEqual([
+    ...Array(8).fill("unresolved"),
+    "malformed",
+  ]);
+  expect(
+    rows.every(
+      (row) => !("name" in row || "in" in row || "target_pointer" in row),
+    ),
+  ).toBe(true);
+  expect(rows[7]).toMatchObject({
+    reference: "https://example.test/spec?token=text",
+    credential_redacted: true,
+  });
+  expect(rows[8]).toMatchObject({
+    reference: null,
+    credential_redacted: false,
+  });
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("diagnoses a malformed operation parameters list or entry while retaining valid siblings", () => {
+  const value = report(
+    document({
+      "/x": {
+        get: { parameters: { $ref: "#/x" } },
+        post: {
+          parameters: [
+            null,
+            ["bad"],
+            { name: "filter", in: "query" },
+            { $ref: "#/paths/~1x/post/parameters/2" },
+          ],
+        },
+      },
+    }),
+  );
+  expect(
+    value.diagnostics.map(({ code, source_pointer }) => [code, source_pointer]),
+  ).toEqual([
+    ["invalid-operation-parameters", "/paths/~1x/get/parameters"],
+    ["invalid-operation-parameters", "/paths/~1x/post/parameters/0"],
+    ["invalid-operation-parameters", "/paths/~1x/post/parameters/1"],
+  ]);
+  expect(value.parameter_references).toMatchObject([
+    { state: "resolved", name: "filter", in: "query" },
+  ]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("returns admitted references when repeated Parameter declarations exhaust the shared allowance", () => {
+  const ref = { $ref: "#/p" };
+  const result = parse({
+    ...document({ "/x": { get: { parameters: [ref, ref, ref] } } }),
+    p: { name: "n".repeat(1_000_000), in: "header" },
+  });
+  if (result.ok) throw new Error("Expected a retained-facts refusal");
+  expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+  const partial = apiContractSchema.parse(result.error.partialObservation);
+  expect(partial.summary.parameter_references).toBe(2);
+  expect(partial.parameter_references).toHaveLength(2);
+  expect(partial.source_coverage).toMatchObject({
+    status: "partial",
+    path_entries_examined: 0,
+  });
+});
+
+it("yields within one operation's parameter array and retains exactly the examined prefix on cancellation", () => {
+  const parameters = Array.from({ length: 4096 }, () => ({
+    name: "inline",
+    in: "query",
+  }));
+  const input = {
+    ...document({
+      "/x": {
+        get: { parameters: [{ $ref: "#/p" }, ...parameters, { $ref: "#/p" }] },
+      },
+    }),
+    p: { name: "q", in: "query" },
+  };
+  for (let checkpoint = 1; ; checkpoint++) {
+    const steps = parseApiContractSteps(input, artifact);
+    for (let index = 0; index < checkpoint; index++) {
+      if (steps.next().done)
+        throw new Error(
+          "Traversal completed without an in-array cancellation point",
+        );
+    }
+    const cancellation = new AnalysisCancelledError("inspect_api_contract");
+    const stopped = steps.throw(cancellation);
+    if (!stopped.done || stopped.value.ok)
+      throw new Error("Expected cancellation");
+    expect(stopped.value.error).toBe(cancellation);
+    if (cancellation.partialObservation === undefined) continue;
+    const partial = apiContractSchema.parse(cancellation.partialObservation);
+    if (partial.summary.parameter_references !== 1) continue;
+    expect(partial.parameter_references).toMatchObject([
+      { source_pointer: "/paths/~1x/get/parameters/0/$ref" },
+    ]);
+    expect(partial.source_coverage).toMatchObject({
+      status: "partial",
+      path_entries_examined: 0,
+    });
+    break;
+  }
+});
+
+it("checks URI fragment spelling before decoding JSON pointer keys", () => {
+  const references = ["#/a b", "#/a#b", "#/a%20b", "#/a%23b", "#/a%0Ab"];
+  const value = report({
+    ...document({
+      "/x": { get: { parameters: references.map(($ref) => ({ $ref })) } },
+      "/alias": { $ref: "#/a b" },
+    }),
+    "a b": { name: "space", in: "query" },
+    "a#b": { name: "hash", in: "query" },
+    "a\nb": { name: "newline", in: "query" },
+  });
+  expect(
+    value.parameter_references?.map((row) => row.name ?? row.reason),
+  ).toEqual([
+    "invalid-fragment",
+    "invalid-fragment",
+    "space",
+    "hash",
+    "newline",
+  ]);
+  expect(value.path_item_references[0]?.reason).toBe("invalid-fragment");
+});
+
+it("leaves a non-fragment reference unattempted even when its URI matches a 3.2 document's $self", () => {
+  const self = "https://example.test/spec";
+  const value = report({
+    ...document(
+      { "/x": { get: { parameters: [{ $ref: self + "#/p" }] } } },
+      "3.2.0",
+    ),
+    $self: self,
+    p: { name: "q", in: "query" },
+  });
+  expect(value.parameter_references).toMatchObject([
+    {
+      reference: self + "#/p",
+      state: "unresolved",
+      reason: "non-fragment-reference",
+    },
+  ]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("examines an inline-heavy shared array once and binds its retained refs to every endpoint", () => {
+  const parameters: unknown[] = Array.from({ length: 8192 }, () => ({
+    name: "inline",
+    in: "query",
+  }));
+  let visits = 0;
+  // Count visits to one real array slot independent of elapsed time and yield cadence.
+  Object.defineProperty(parameters, 1000, {
+    get() {
+      visits++;
+      return { name: "watched", in: "header" };
+    },
+  });
+  parameters.push({ $ref: "#/p" }, null);
+  const paths = Object.fromEntries(
+    Array.from({ length: 128 }, (_, index) => [
+      "/alias" + index,
+      { $ref: "#/shared" },
+    ]),
+  );
+  const value = report({
+    ...document(paths),
+    shared: { get: { parameters } },
+    p: { name: "q", in: "query" },
+  });
+  expect(visits).toBe(1);
+  expect(value.summary.parameter_references).toBe(128);
+  expect(
+    value.parameter_references?.map((row) => [row.operation_id, row.path]),
+  ).toEqual(
+    value.operations.map((operation) => [
+      operation.operation_id,
+      operation.path,
+    ]),
+  );
+  expect(value.diagnostics).toHaveLength(1);
 });
