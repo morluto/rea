@@ -24,7 +24,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   attachedScenarioLeaseKey,
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   openPlaywrightScenarioBrowser,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
@@ -1303,7 +1303,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
     cause: new Error("cancelled opening"),
   });
   const settled = vi.fn<(cause: unknown) => void>();
-  const opening = failBrowserScenarioOperation(lease, primary).catch(settled);
+  const retain = vi.fn<(lease: AnalysisCleanupLease) => void>();
+  const opening = failBrowserOpen(lease, primary, retain).catch(settled);
   try {
     await late.reached(opening, "opening failure cleanup");
     await vi.advanceTimersByTimeAsync(29_999);
@@ -1319,6 +1320,7 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: ["browser_profile"],
     });
     expect(lease.released).toBe(false);
+    expect(retain.mock.calls).toEqual([[lease]]);
     late.release();
     await lease.release();
     expect(failure).toMatchObject({
@@ -1326,6 +1328,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: [],
     });
     expect(projectAnalysisError(failure).code).toBe("cancelled");
+    await expect(failBrowserOpen(lease, primary, retain)).rejects.toBe(primary);
+    expect(retain).toHaveBeenCalledOnce();
   } finally {
     late.release();
     try {
