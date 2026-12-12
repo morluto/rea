@@ -2,7 +2,7 @@ import type { InspectAppleIpsInput } from "../../domain/native/appleIps.js";
 import {
   APPLE_IPS_FORMAT,
   appleIpsLimit,
-  type AppleIpsFixedBoundary,
+  type AppleIpsSelectedBoundary,
 } from "./AppleIps.errors.js";
 import {
   parseLosslessJson,
@@ -17,10 +17,6 @@ import {
 
 /** IPS JSON is at most a handful of levels deep; deeper input is not a crash report shape. */
 const MAX_IPS_JSON_DEPTH = 64;
-/** Unlisted member names retained per documented object. */
-const MAX_UNLISTED_KEYS = 1024;
-/** termination.reasons entries; real reports carry a few. */
-const MAX_TERMINATION_REASONS = 256;
 
 const SCALAR: JsonShape = { kind: "scalar" };
 
@@ -29,22 +25,25 @@ const scalarMembers = (
 ): Record<string, JsonShape> =>
   Object.fromEntries(names.map((name) => [name, SCALAR]));
 
-const fixedAllowance =
-  (boundary: AppleIpsFixedBoundary, maximum: number, noun: string) =>
+/** One caller-selected inventory allowance, checked against a row count. */
+const selectedAllowance =
+  (boundary: AppleIpsSelectedBoundary, maximum: number, noun: string) =>
   (count: number) => {
     if (count > maximum)
       throw appleIpsLimit(
         boundary,
         maximum,
-        `Crash report lists more than ${String(maximum)} ${noun}`,
+        `Crash report lists more than ${String(maximum)} ${noun}, above the selected ${String(maximum)}-entry ${boundary.replaceAll("_", " ")} allowance`,
       );
   };
 
-const unlistedKeys = fixedAllowance(
-  "unlisted_keys",
-  MAX_UNLISTED_KEYS,
-  "unlisted keys in one object",
-);
+/** Unlisted member names retained per documented object. */
+const unlistedKeys = (input: InspectAppleIpsInput) =>
+  selectedAllowance(
+    "unlisted_keys",
+    input.max_unlisted_keys,
+    "unlisted keys in one object",
+  );
 
 /** One running count per selected row collection, checked before each row. */
 const selectedAllowances = (input: InspectAppleIpsInput) => {
@@ -73,7 +72,9 @@ const selectedAllowances = (input: InspectAppleIpsInput) => {
 
 const threadShape = (
   take: ReturnType<typeof selectedAllowances>,
+  input: InspectAppleIpsInput,
 ): JsonShape => {
+  const unlisted = unlistedKeys(input);
   const register: JsonShape = {
     kind: "object",
     members: scalarMembers("value", "description"),
@@ -93,7 +94,7 @@ const threadShape = (
             "symbolLocation",
             "inline",
           ),
-          beforeUnlisted: unlistedKeys,
+          beforeUnlisted: unlisted,
         },
         beforeItem: take.frames,
       },
@@ -114,14 +115,15 @@ const threadShape = (
         beforeRest: take.registers,
       },
     },
-    beforeUnlisted: unlistedKeys,
+    beforeUnlisted: unlisted,
   };
 };
 
-const terminationShape = (): JsonShape => {
-  const reasonLimit = fixedAllowance(
+const terminationShape = (input: InspectAppleIpsInput): JsonShape => {
+  // termination.reasons entries; real reports carry a few.
+  const reasonLimit = selectedAllowance(
     "termination_reasons",
-    MAX_TERMINATION_REASONS,
+    input.max_termination_reasons,
     "termination reasons",
   );
   let reasons = 0;
@@ -145,7 +147,7 @@ const terminationShape = (): JsonShape => {
         },
       },
     },
-    beforeUnlisted: unlistedKeys,
+    beforeUnlisted: unlistedKeys(input),
   };
 };
 
@@ -156,6 +158,7 @@ const terminationShape = (): JsonShape => {
  */
 export const ipsBodyShape = (input: InspectAppleIpsInput): JsonShape => {
   const take = selectedAllowances(input);
+  const unlisted = unlistedKeys(input);
   return {
     kind: "object",
     members: {
@@ -172,17 +175,17 @@ export const ipsBodyShape = (input: InspectAppleIpsInput): JsonShape => {
       osVersion: {
         kind: "object",
         members: scalarMembers("train", "build", "releaseType", "isEmbedded"),
-        beforeUnlisted: unlistedKeys,
+        beforeUnlisted: unlisted,
       },
       exception: {
         kind: "object",
         members: scalarMembers("type", "signal", "subtype", "codes", "message"),
-        beforeUnlisted: unlistedKeys,
+        beforeUnlisted: unlisted,
       },
-      termination: terminationShape(),
+      termination: terminationShape(input),
       threads: {
         kind: "array",
-        items: threadShape(take),
+        items: threadShape(take, input),
         beforeItem: take.threads,
       },
       usedImages: {
@@ -198,17 +201,17 @@ export const ipsBodyShape = (input: InspectAppleIpsInput): JsonShape => {
             "name",
             "path",
           ),
-          beforeUnlisted: unlistedKeys,
+          beforeUnlisted: unlisted,
         },
         beforeItem: take.images,
       },
     },
-    beforeUnlisted: unlistedKeys,
+    beforeUnlisted: unlisted,
   };
 };
 
 /** Projection of the first-line IPS metadata object. */
-export const IPS_METADATA_SHAPE: JsonShape = {
+export const ipsMetadataShape = (input: InspectAppleIpsInput): JsonShape => ({
   kind: "object",
   members: scalarMembers(
     "bug_type",
@@ -220,8 +223,8 @@ export const IPS_METADATA_SHAPE: JsonShape = {
     "build_version",
     "platform",
   ),
-  beforeUnlisted: unlistedKeys,
-};
+  beforeUnlisted: unlistedKeys(input),
+});
 
 /** Parse one complete JSON value under a projection, mapping failures to IPS errors. */
 export const consumeJson = (

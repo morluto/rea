@@ -187,6 +187,8 @@ const SELECTED_BUDGETS = {
   images: "max_images",
   registers: "max_registers",
   integer_text: "max_integer_text_bytes",
+  termination_reasons: "max_termination_reasons",
+  unlisted_keys: "max_unlisted_keys",
 } as const satisfies Record<AppleIpsSelectedBoundary, AppleIpsBudget>;
 
 const isSelectedBoundary = (
@@ -196,8 +198,6 @@ const isSelectedBoundary = (
 
 /** The unit each fixed IPS format ceiling counts. */
 const FIXED_BOUNDARY_UNITS: Readonly<Record<AppleIpsFixedBoundary, string>> = {
-  termination_reasons: "termination reasons",
-  unlisted_keys: "keys",
   nesting: "levels",
 };
 
