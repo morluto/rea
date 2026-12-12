@@ -222,7 +222,25 @@ const inflateSectionPrefix = (
       cause.code === "Z_BUF_ERROR"
     )
       throw compressedSectionLimit(budgets);
-    throw inflateFailure(cause, budgets, allocationMaximum, storageBounded);
+    if (bufferTooLarge(cause) && storageBounded) {
+      // The storage-based allocation above is not the documented limit: the
+      // ratio applies to the consumed zlib stream, which the first attempt
+      // never learned. Retry once at the absolute cap so the ratio check
+      // below can report the stream-based limit instead of the storage one.
+      // Allocation stays bounded by the absolute cap either way.
+      try {
+        result = nodeCodecResult(
+          inflateSync(bytes, {
+            info: true,
+            maxOutputLength: budgets.inflatedBytes,
+          }),
+        );
+      } catch (retryCause) {
+        throw inflateFailure(retryCause, budgets);
+      }
+    } else {
+      throw inflateFailure(cause, budgets);
+    }
   }
   const compressedBytes = result.consumedBytes;
   if (compressedBytes > budgets.compressedBytes)
@@ -234,6 +252,11 @@ const inflateSectionPrefix = (
   if (storedBytes !== expectedStoredBytes) throw unexpectedTrailingBytes();
   return { bytes: result.buffer, compressedBytes };
 };
+
+const bufferTooLarge = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  "code" in cause &&
+  String(cause.code) === "ERR_BUFFER_TOO_LARGE";
 
 const unexpectedTrailingBytes = () =>
   malformedInput(
@@ -281,25 +304,13 @@ const assertInflationRatio = (
 const inflateFailure = (
   cause: unknown,
   budgets: RustDependencyBudgets,
-  allocationMaximum: number,
-  storageBounded: boolean,
 ): Error => {
   const code =
     cause instanceof Error && "code" in cause ? String(cause.code) : "";
   if (code === "ERR_BUFFER_TOO_LARGE") {
-    // The consumed length is unknown until inflate finishes. A stored extent
-    // below the absolute cap is the ratio applied to that extent, including
-    // PE alignment padding; otherwise the absolute cap stopped allocation.
-    if (storageBounded)
-      return decodeLimit(
-        RUST_AUDITABLE_FORMAT,
-        `Inflated dependency JSON exceeds the ${String(allocationMaximum)}-byte allocation from the padded section's storage size and max_dependency_inflate_ratio (${String(budgets.inflateRatio)}); the zlib stream length is unknown until it inflates`,
-        {
-          name: "max_dependency_inflate_ratio",
-          maximum: budgets.inflateRatio,
-        },
-        { cause },
-      );
+    // A storage-bounded inflate retries once at the absolute cap in
+    // inflateSectionPrefix, so reaching this branch means the absolute cap
+    // stopped allocation.
     return decodeLimit(
       RUST_AUDITABLE_FORMAT,
       `Inflated dependency JSON exceeds max_inflated_dependency_bytes (${String(budgets.inflatedBytes)})`,
