@@ -458,6 +458,18 @@ unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
+Every refusal at these delivery boundaries binds the limit it enforced. A
+result above the stdio response budget reports `details.limit` with
+`control_kind: "environment"` and `environment: "REA_MCP_MAX_RESPONSE_BYTES"`
+(its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
+An MCP argument bag above the input element allowance reports
+`control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
+(count, default 1,024). A reply that would exceed REA's reserved
+single-string limit reports the fixed allowance "The MCP response
+single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
+`unit: "code_units"`); neither setting raises it, and its `narrowing` names
+the paging or export step that fits the reply.
+
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the complete result remains intact. Delivery can be withheld when its
 summary exceeds the budget or cannot be retained:
@@ -478,7 +490,8 @@ summary exceeds the budget or cannot be retained:
   delivery note says the summary could not be retained. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
-  The CLI prints the delivery facts without the summary, and `--evidence_output`
+  `details.limit` names `delivery.agent_result_budget_bytes` with the
+  effective value and its source. The CLI prints the delivery facts without the summary, and `--evidence_output`
   or the retained-Evidence cache still holds the complete Evidence that
   `delivery.next` pages.
 - `inspect_analysis_view` with view
