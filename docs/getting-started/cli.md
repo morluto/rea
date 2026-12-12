@@ -1935,9 +1935,10 @@ breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
 cannot form emphasis and stay unescaped. These are presentation changes; retained
 Evidence and JSON output keep the original values. Nested objects and arrays
 use JSON inside their owning Markdown cells, retaining the field names and
-values instead of replacing them with an object label. Table widths are measured
-iteratively, so an admitted row page is not limited by the JavaScript function
-argument count.
+values. A column skips alignment padding when a long value would more than
+quadruple its text length. If more than three quarters of the cells would be
+missing, the table shows one JSON object per row in a single `Record` column.
+Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired

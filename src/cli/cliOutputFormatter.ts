@@ -394,6 +394,10 @@ const encodeMarkdownTableCell = (value: string): string =>
     markdownEdgeWhitespace.test(character),
   );
 
+// Keep ordinary tables aligned, but don't spend more than three empty cells
+// or padding characters per populated cell or character.
+const MAX_TABLE_EXPANSION = 4;
+
 const renderTable = (
   headers: readonly string[],
   rows: readonly string[][],
@@ -401,14 +405,22 @@ const renderTable = (
   if (headers.length === 0) return "";
   const escapedHeaders = headers.map(encodeMarkdownTableCell);
   const widths = escapedHeaders.map((header) => header.length);
+  const lengths = widths.slice();
   // Both callers give this renderer fresh rows to use as scratch space.
   for (const row of rows) {
     for (let index = 0; index < escapedHeaders.length; index += 1) {
       const cell = encodeMarkdownTableCell(row[index] ?? "");
       row[index] = cell;
+      lengths[index]! += cell.length;
       if (cell.length > widths[index]!) widths[index] = cell.length;
     }
   }
+
+  // Markdown needs delimiters, not equal source widths. A single long value
+  // should not add its length to every other row or to the separator.
+  for (const [index, width] of widths.entries())
+    if (width * (rows.length + 1) > MAX_TABLE_EXPANSION * lengths[index]!)
+      widths[index] = 1;
 
   const pad = (value: string, index: number) => value.padEnd(widths[index]!);
   const renderRow = (row: string[]) => `| ${row.map(pad).join(" | ")} |`;
@@ -436,7 +448,18 @@ const formatObjectTable = (
   items: readonly Record<string, unknown>[],
 ): string => {
   const keys = new Set<string>();
-  for (const item of items) for (const key of Object.keys(item)) keys.add(key);
+  let fields = 0;
+  for (const item of items) {
+    const names = Object.keys(item);
+    fields += names.length;
+    for (const name of names) keys.add(name);
+  }
+  // Decide before allocating a row for every combination of record and key.
+  if (keys.size * items.length > MAX_TABLE_EXPANSION * fields)
+    return renderTable(
+      ["Record"],
+      items.map((item) => [markdownCell(item)]),
+    );
   const headers = [...keys];
   if (headers.length === 0) return markdownCell(items);
   return renderTable(
