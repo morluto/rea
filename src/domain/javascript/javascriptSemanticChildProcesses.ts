@@ -41,6 +41,8 @@ import {
   assignedSemanticResultBindings,
   scalarAssignedResultBinding,
   semanticProjectedBindingFacts,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 const CHILD_PROCESS_METHODS = ["spawn", "exec", "execFile", "fork"] as const;
@@ -116,45 +118,31 @@ const collectSpawns = (
   callables: readonly JavaScriptSemanticCallable[],
 ): SpawnCandidate[] => {
   const output: SpawnCandidate[] = [];
-  const admittedCallables = new Set(
-    callables.map(({ callableId }) => callableId),
-  );
-  const callableStack = createSemanticCallableIdStack(admittedCallables);
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
-    enter: (node, parent) => {
-      callableStack.enter(node, parent);
-      if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
-        const identity = childProcessMethod(node.callee, state);
-        if (identity !== null) {
-          const { method, builtinAuthority } = identity;
-          const projectedResultBindings = assignedSemanticResultBindings(
-            node,
-            ancestors,
-            state,
-          );
-          output.push({
-            node,
-            method,
-            ...(builtinAuthority === undefined ? {} : { builtinAuthority }),
-            ownerCallableId: callableStack.callables.at(-1) ?? null,
-            resultBindingId: scalarAssignedResultBinding(
-              projectedResultBindings,
+  const context = createDataEffectTraversalContext(state, callables);
+  traverseDataEffects(program, context, (node) => {
+    if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+      const identity = childProcessMethod(node.callee, state);
+      if (identity !== null) {
+        const { method, builtinAuthority } = identity;
+        const projectedResultBindings = assignedSemanticResultBindings(
+          node,
+          context.ancestors,
+          state,
+        );
+        output.push({
+          node,
+          method,
+          ...(builtinAuthority === undefined ? {} : { builtinAuthority }),
+          ownerCallableId: context.callableStack.at(-1) ?? null,
+          resultBindingId: scalarAssignedResultBinding(projectedResultBindings),
+          projectedResultBindings: semanticProjectedBindingFacts(
+            projectedResultBindings.filter(
+              ({ projectionPath }) => projectionPath.length > 0,
             ),
-            projectedResultBindings: semanticProjectedBindingFacts(
-              projectedResultBindings.filter(
-                ({ projectionPath }) => projectionPath.length > 0,
-              ),
-            ),
-          });
-        }
+          ),
+        });
       }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      callableStack.exit(node);
-    },
+    }
   });
   return output;
 };

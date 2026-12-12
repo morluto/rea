@@ -7,7 +7,6 @@ import type {
   JavaScriptSemanticEventOperation,
   JavaScriptSemanticTimerOperation,
 } from "./javascriptSemanticIr.js";
-import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
 import { createSemanticThisReceiverKey } from "./javascriptSemanticThisReceivers.js";
 import {
   readExactJavaScriptLiteral,
@@ -21,7 +20,6 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import {
   isIntrinsicGlobalReference,
   isUnmodifiedGlobalReference,
@@ -45,6 +43,8 @@ import {
   assignedSemanticResultBindings,
   scalarAssignedResultBinding,
   semanticProjectedBindingFacts,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 const EVENT_REGISTER_METHODS = [
@@ -143,31 +143,21 @@ export const collectJavaScriptSemanticAsyncEffects = (
     ["Symbol", createGlobalReferenceReader(state, ["Symbol"])],
     ["BigInt", createGlobalReferenceReader(state, ["BigInt"])],
   ]);
-  const callableIds = new Set(callables.map(({ callableId }) => callableId));
-  const callableStack = createSemanticCallableIdStack(callableIds);
+  const context = createDataEffectTraversalContext(state, callables);
   const thisReceiverKey = createSemanticThisReceiverKey(state);
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
-    enter: (node, parent) => {
-      callableStack.enter(node, parent);
-      if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
-        const ownerCallableId = callableStack.callables.at(-1) ?? null;
-        collectEvent(node, ownerCallableId, state, events, thisReceiverKey);
-        collectTimer({
-          node,
-          ownerCallableId,
-          state,
-          output: timers,
-          delayConstructors,
-          ancestors,
-        });
-      }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      callableStack.exit(node);
-    },
+  traverseDataEffects(program, context, (node) => {
+    if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+      const ownerCallableId = context.callableStack.at(-1) ?? null;
+      collectEvent(node, ownerCallableId, state, events, thisReceiverKey);
+      collectTimer({
+        node,
+        ownerCallableId,
+        state,
+        output: timers,
+        delayConstructors,
+        ancestors: context.ancestors,
+      });
+    }
   });
   return {
     eventOperations: events,
