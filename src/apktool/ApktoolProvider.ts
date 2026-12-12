@@ -1,3 +1,4 @@
+import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import {
   deadlineParameterLimit,
@@ -44,7 +45,6 @@ import {
 } from "../config/producerOutputBytes.js";
 import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import {
-  apktoolDecodeOutputLimit,
   apktoolStringTablesRequested,
   DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
   DEFAULT_APKTOOL_DECODE_TIMEOUT_MS,
@@ -654,7 +654,12 @@ export class ApktoolProvider {
                   output.value,
                   MAX_APKTOOL_DECODE_OUTPUT_BYTES,
                 )
-              : apktoolDecodeOutputLimit(output.value.value),
+              : producerLimitControl(
+                  "output_bytes",
+                  output.value.value,
+                  DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+                  MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+                ),
         },
         signal,
         environment,
