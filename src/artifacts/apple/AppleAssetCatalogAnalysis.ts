@@ -1,3 +1,4 @@
+import { producerLimitControl } from "../../domain/producerResourceLimits.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import {
   AnalysisError,
@@ -39,7 +40,6 @@ import { parseJsonWithDuplicatePolicy } from "../../domain/jsonDuplicateMember.j
 import {
   appleAssetCatalogInputSchema,
   appleResourceKeyFields,
-  assetUtilOutputLimit,
   DEFAULT_ASSETUTIL_OUTPUT_BYTES,
   MAX_ASSETUTIL_OUTPUT_BYTES,
   parseAppleAssetCatalogRecords,
@@ -138,7 +138,12 @@ export const analyzeAppleAssetCatalogs = async (input: {
     const outputLimit =
       output.value.source === "runtime" || output.value.source === "setting"
         ? producerOutputBytesLimit(output.value, MAX_ASSETUTIL_OUTPUT_BYTES)
-        : assetUtilOutputLimit(output.value.value);
+        : producerLimitControl(
+            "output_bytes",
+            output.value.value,
+            DEFAULT_ASSETUTIL_OUTPUT_BYTES,
+            MAX_ASSETUTIL_OUTPUT_BYTES,
+          );
     collected = await resources.run(() =>
       collectAssetCatalogs({
         ...input,
