@@ -123,6 +123,10 @@ import {
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
+import {
+  intelIfdEntryMetadataSchema,
+  intelIfdMetadataSchema,
+} from "./formatMetadata/intelIfdMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   godotPckMetadataSchema,
@@ -188,6 +192,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
+  intelIfdMetadataSchema,
+  intelIfdEntryMetadataSchema,
   qualcommMbnMetadataSchema,
   esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
@@ -527,6 +533,19 @@ const declarationsByKind: {
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
   "mcuboot-entry":
     "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  "intel-ifd":
+    "Its descriptor, master-access, and region facts come from the image's 4 KiB descriptor bytes, which content comparison covers.",
+  "intel-ifd-entry": declaredFields(
+    "region_index",
+    "region_type",
+    "base_address",
+    "limit_address",
+    "host_readable",
+    "host_writable",
+    "me_readable",
+    "me_writable",
+    "payload_hint",
+  ),
   "qualcomm-mbn":
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":

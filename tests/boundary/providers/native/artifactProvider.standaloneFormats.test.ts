@@ -34,6 +34,11 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import {
+  buildIntelIfdImage,
+  buildSyntheticCorebootBiosPayload,
+  buildSyntheticUefiFvPayload,
+} from "../../../../src/domain/firmware/intelIfd.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -654,4 +659,62 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   );
   expect(compressedInspection.subject.root_format).toBe("mcuboot");
   expect(compressedInspection.next_probes).toEqual([]);
+});
+
+it("routes an Intel IFD SPI flash image with UEFI BIOS to extract_artifact and inspect_uefi_firmware, and omits UEFI probe for Coreboot BIOS", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const uefiSpiPath = await writeBytes("board_uefi.bin", () =>
+    buildIntelIfdImage({
+      version: "v2",
+      regions: [
+        { index: 0, base: 0x0000, limit: 0x0fff },
+        {
+          index: 1,
+          base: 0x1000,
+          limit: 0x2fff,
+          bytes: buildSyntheticUefiFvPayload(0x2000),
+        },
+      ],
+    }),
+  )(directory);
+  const uefiEvidence = parseEvidence(
+    await runProviderAnalysis(uefiSpiPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const uefiInspection = artifactInspectionResultSchema.parse(
+    uefiEvidence.normalized_result,
+  );
+  expect(uefiInspection.subject.root_format).toBe("intel-ifd");
+  expect(uefiInspection.next_probes.map((p) => p.operation)).toEqual([
+    "extract_artifact",
+    "inspect_uefi_firmware",
+  ]);
+
+  const corebootSpiPath = await writeBytes("board_coreboot.bin", () =>
+    buildIntelIfdImage({
+      version: "v2",
+      regions: [
+        { index: 0, base: 0x0000, limit: 0x0fff },
+        {
+          index: 1,
+          base: 0x1000,
+          limit: 0x2fff,
+          bytes: buildSyntheticCorebootBiosPayload(0x2000),
+        },
+      ],
+    }),
+  )(directory);
+  const corebootEvidence = parseEvidence(
+    await runProviderAnalysis(corebootSpiPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const corebootInspection = artifactInspectionResultSchema.parse(
+    corebootEvidence.normalized_result,
+  );
+  expect(corebootInspection.subject.root_format).toBe("intel-ifd");
+  expect(corebootInspection.next_probes.map((p) => p.operation)).toEqual([
+    "extract_artifact",
+  ]);
 });

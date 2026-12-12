@@ -12,6 +12,7 @@ import {
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
+import { hasIntelIfdSignature } from "./firmware/intelIfd.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
@@ -124,6 +125,7 @@ export type RecognizedArtifactFormat = Extract<
   | "fit"
   | "swf"
   | "mcuboot"
+  | "intel-ifd"
   | "qualcomm-mbn"
   | "apple-img4"
   | "mql-program"
@@ -305,6 +307,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "mcuboot" }
         : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
     },
+    when("intel-ifd", hasIntelIfdSignature),
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),

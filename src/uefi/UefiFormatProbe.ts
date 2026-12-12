@@ -43,22 +43,86 @@ export interface UefiFlashProbeKnownInput {
 
 /** Extend previously observed bytes without allocating a second tail buffer. */
 const extendPrefix = async (
-  handle: FileHandle,
+  handle: Pick<FileHandle, "read">,
   prefix: Buffer,
   length: number,
   assertActive: () => void,
+  regionOffset = 0,
 ): Promise<Buffer> => {
   const bytes = Buffer.alloc(length);
   prefix.copy(bytes);
   const tail = await readFileHandleRange(
     handle,
-    prefix.length,
+    regionOffset + prefix.length,
     length - prefix.length,
     assertActive,
     bytes.subarray(prefix.length),
   );
   return bytes.subarray(0, prefix.length + tail.length);
 };
+
+/**
+ * Whether a bounded prefix of a `size`-byte flash image or BIOS region could
+ * still be admitted as a PI UEFI flash image before running `admitUefiFlashImage`.
+ */
+const isUefiFlashProbeCandidate = (prefix: Buffer, size: number): boolean =>
+  !claimsExecutableHeader(prefix, size) &&
+  prefix.includes("_FVH", "ascii") &&
+  !recognizesArtifactPrefix(prefix, size);
+
+/**
+ * Detect a PI flash image inside `[regionOffset, regionOffset + size)` through
+ * an aligned `_FVH` plausibility probe over the declared admission prefix
+ * (1 MiB), extending into one allocation when `_FVH` is present.
+ */
+export async function probeUefiFlashRegion(
+  handle: Pick<FileHandle, "read">,
+  regionOffset: number,
+  size: number,
+  assertActive: () => void,
+  knownPrefix?: Buffer,
+): Promise<boolean> {
+  assertActive();
+  if (knownPrefix !== undefined && claimsExecutableHeader(knownPrefix, size))
+    return false;
+
+  const probeBytes = Math.min(UEFI_FIRMWARE_LIMITS.scanProbeBytes, size);
+  let prefix: Buffer;
+  if (knownPrefix !== undefined && knownPrefix.length >= probeBytes) {
+    prefix = knownPrefix.subarray(0, probeBytes);
+  } else if (knownPrefix !== undefined && knownPrefix.length > 0) {
+    prefix = await extendPrefix(
+      handle,
+      knownPrefix,
+      probeBytes,
+      assertActive,
+      regionOffset,
+    );
+  } else {
+    prefix = await readFileHandleRange(
+      handle,
+      regionOffset,
+      probeBytes,
+      assertActive,
+    );
+  }
+  assertActive();
+  if (!isUefiFlashProbeCandidate(prefix, size)) return false;
+
+  const readLimit = Math.min(UEFI_FIRMWARE_LIMITS.inputBytes, size);
+  const observed =
+    readLimit <= prefix.length
+      ? prefix
+      : await extendPrefix(
+          handle,
+          prefix,
+          readLimit,
+          assertActive,
+          regionOffset,
+        );
+  assertActive();
+  return admitUefiFlashImage(observed, prefix.length);
+}
 
 /**
  * Detect a PI flash image through an aligned `_FVH` plausibility probe over
@@ -80,37 +144,5 @@ export async function probeUefiFlashImage(
   };
   throwIfCancelled();
   const size = known?.fileSize ?? (await handle.stat()).size;
-  throwIfCancelled();
-  if (known?.prefix !== undefined && claimsExecutableHeader(known.prefix, size))
-    return false;
-
-  const probeBytes = Math.min(UEFI_FIRMWARE_LIMITS.scanProbeBytes, size);
-  let prefix: Buffer;
-  if (known?.prefix !== undefined && known.prefix.length >= probeBytes) {
-    prefix = known.prefix.subarray(0, probeBytes);
-  } else if (known?.prefix !== undefined && known.prefix.length > 0) {
-    prefix = await extendPrefix(
-      handle,
-      known.prefix,
-      probeBytes,
-      throwIfCancelled,
-    );
-  } else {
-    prefix = await readFileHandleRange(handle, 0, probeBytes, throwIfCancelled);
-  }
-  throwIfCancelled();
-  if (
-    claimsExecutableHeader(prefix, size) ||
-    !prefix.includes("_FVH", "ascii") ||
-    recognizesArtifactPrefix(prefix, size)
-  )
-    return false;
-
-  const readLimit = Math.min(UEFI_FIRMWARE_LIMITS.inputBytes, size);
-  const observed =
-    readLimit <= prefix.length
-      ? prefix
-      : await extendPrefix(handle, prefix, readLimit, throwIfCancelled);
-  throwIfCancelled();
-  return admitUefiFlashImage(observed, prefix.length);
+  return probeUefiFlashRegion(handle, 0, size, throwIfCancelled, known?.prefix);
 }

@@ -86,6 +86,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "wxapkg",
   "uimage",
   "mcuboot",
+  "intel-ifd",
   "nso",
   "nro",
   "android-boot-image",
