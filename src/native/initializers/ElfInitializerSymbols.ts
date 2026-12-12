@@ -30,6 +30,7 @@ import {
   elfRelocationWidthLookup,
 } from "../../domain/native/elfPointerRelocations.js";
 import type { NativeSection } from "../../domain/native/nativeSectionDirectory.js";
+import { decodeElfCompressedSection } from "../../domain/native/elfCompressedSection.js";
 import type { InitializerNotes } from "./initializerNotes.js";
 import {
   withheldInitializerSymbolName,
@@ -88,7 +89,103 @@ interface ImageFacts {
   readonly little: boolean;
   readonly machine: number;
   readonly bytes: Buffer;
+  /**
+   * Decoded bytes still allowed for SHF_COMPRESSED symbol, string and
+   * relocation sections together. It starts at the admitted image size, so a
+   * compressed section cannot expand past what `max_file_bytes` already
+   * admitted. Absent: compressed sections are reported, not decoded.
+   */
+  inflateBudget?: number;
+  /** Decode outcome per section index, so a shared section is decoded and charged once. */
+  decodedSections?: Map<number, Buffer | null>;
 }
+
+/**
+ * Decoded payload of one SHF_COMPRESSED section (ELFCOMPRESS_ZLIB or
+ * ELFCOMPRESS_ZSTD), or null with the reason recorded in `notes`. The decoded
+ * bytes of a success, and the work a failed attempt reported, are charged to
+ * `facts.inflateBudget`. Each section is decoded at most once: the outcome,
+ * failure included, is kept for every later table that reads it.
+ */
+const decodeCompressedSection = (
+  facts: ImageFacts,
+  section: NativeSection,
+  label: string,
+  notes: InitializerNotes,
+): Buffer | null => {
+  const cached = facts.decodedSections?.get(section.index);
+  if (cached !== undefined) return cached;
+  const decoded = decodeUncachedSection(facts, section, label, notes);
+  facts.decodedSections?.set(section.index, decoded);
+  return decoded;
+};
+
+const decodeUncachedSection = (
+  facts: ImageFacts,
+  section: NativeSection,
+  label: string,
+  notes: InitializerNotes,
+): Buffer | null => {
+  const allowance = facts.inflateBudget;
+  if (allowance === undefined) {
+    notes.add(`${label} is compressed; it was not decoded.`);
+    return null;
+  }
+  const start = Number(section.offset);
+  const size = Number(section.size);
+  if (
+    !section.file_backed ||
+    start < 0 ||
+    size < 0 ||
+    start > facts.bytes.length - size
+  ) {
+    notes.add(
+      `${label} is compressed and not stored in the file; it was not decoded.`,
+    );
+    return null;
+  }
+  const decoded = decodeElfCompressedSection(
+    facts.bytes.subarray(start, start + size),
+    section.flags,
+    facts.bits,
+    facts.little,
+    allowance,
+    label,
+  );
+  if (decoded.state === "available") {
+    facts.inflateBudget = allowance - decoded.bytes.length;
+    return decoded.bytes;
+  }
+  // A failed attempt still did the work it reports, so a crafted stream
+  // cannot be tried again and again for free.
+  if ("inflatedBytes" in decoded)
+    facts.inflateBudget = Math.max(0, allowance - decoded.inflatedBytes);
+  switch (decoded.state) {
+    case "limit":
+      notes.add(
+        `${label} decodes to more than the ${String(allowance)} bytes still allowed for compressed sections, which is bounded by the admitted image size; it was not decoded.`,
+      );
+      return null;
+    case "unsupported":
+      notes.add(
+        `${label} uses ELF compression type ${String(decoded.compressionType)}, which is not decoded.`,
+      );
+      return null;
+    case "malformed":
+      notes.add(`${label} is compressed and malformed: ${decoded.message}`);
+      return null;
+    case "work_limit":
+      notes.add(
+        `${label} has more Zstandard frames than ${decoded.setting} allows (${String(decoded.value)}, from ${decoded.source}; accepted ${String(decoded.minimum)} to ${String(decoded.maximum)}); it was not decoded. The stream is not necessarily corrupt.`,
+      );
+      return null;
+    case "configuration":
+      notes.add(
+        `${label} was not decoded because the Zstandard frame allowance is misconfigured: ${decoded.error.message}`,
+      );
+      return null;
+  }
+};
 
 const wordOf = (bits: 32 | 64): number => bits / 8;
 
@@ -138,16 +235,20 @@ const stringAt = (
 };
 
 const stringTableBytes = (
-  bytes: Buffer,
+  facts: ImageFacts,
   section: NativeSection | undefined,
+  notes: InitializerNotes,
 ): Buffer | null => {
-  if (
-    section === undefined ||
-    section.type !== 3 ||
-    !section.file_backed ||
-    section.compressed
-  )
+  const { bytes } = facts;
+  if (section === undefined || section.type !== 3 || !section.file_backed)
     return null;
+  if (section.compressed)
+    return decodeCompressedSection(
+      facts,
+      section,
+      "A symbol string table",
+      notes,
+    );
   const offset = Number(section.offset);
   const size = Number(section.size);
   if (offset < 0 || size < 0 || offset > bytes.length - size) return null;
@@ -161,19 +262,16 @@ const readTable = (
   budget: number,
   notes: InitializerNotes,
   extendedTables: ElfSymbolSectionIndexTables<NativeSection>,
+  /** Decoded records of a compressed table; `section` then starts at offset 0 of these bytes. */
+  decodedRecords?: Buffer,
 ): {
   readonly symbols: ElfInitializerSymbol[];
   readonly truncated: boolean;
   readonly incomplete: boolean;
 } => {
   const width = elfSymbolSize(facts.bits);
-  const strings = stringTableBytes(facts.bytes, sections[section.link]);
-  const compressedStrings = sections[section.link]?.compressed === true;
-  if (compressedStrings)
-    notes.add(
-      "A symbol string table is compressed; its names were not decoded.",
-    );
-  else if (strings === null)
+  const strings = stringTableBytes(facts, sections[section.link], notes);
+  if (strings === null && sections[section.link]?.compressed !== true)
     notes.add(
       "A symbol table does not link a readable SHT_STRTAB section; its names were not decoded.",
     );
@@ -191,7 +289,12 @@ const readTable = (
   let extendedBytes: Buffer | null | undefined;
   for (let index = 0; index < count; index += 1) {
     const at = start + index * width;
-    const parsed = readElfSymbolAt(facts.bytes, at, facts.bits, facts.little);
+    const parsed = readElfSymbolAt(
+      decodedRecords ?? facts.bytes,
+      at,
+      facts.bits,
+      facts.little,
+    );
     if (parsed === null) {
       notes.add(ELF_SYMBOL_TRUNCATED_MESSAGE);
       break;
@@ -304,11 +407,6 @@ export const loadElfSymbolIndex = (
   sections.forEach((section, index) => {
     if (truncated) return;
     if (section.type !== 2 && section.type !== 11) return;
-    if (section.compressed) {
-      notes.add("A symbol table is compressed; its symbols were not decoded.");
-      unreadable = true;
-      return;
-    }
     const width = BigInt(elfSymbolSize(facts.bits));
     if (section.entry_size !== 0n && section.entry_size !== width) {
       notes.add(
@@ -317,7 +415,24 @@ export const loadElfSymbolIndex = (
       unreadable = true;
       return;
     }
-    if (!section.file_backed || section.size % width !== 0n) {
+    // sh_size of a compressed section is its stored size; the records are the decoded bytes.
+    const decoded = section.compressed
+      ? decodeCompressedSection(facts, section, "A symbol table", notes)
+      : undefined;
+    if (decoded === null) {
+      unreadable = true;
+      return;
+    }
+    const records =
+      decoded === undefined
+        ? section
+        : {
+            ...section,
+            offset: 0n,
+            size: BigInt(decoded.length),
+            compressed: false,
+          };
+    if (!records.file_backed || records.size % width !== 0n) {
       notes.add(
         "A symbol table is not stored in the file or its size is not a whole number of entries, so its names were not read.",
       );
@@ -327,10 +442,11 @@ export const loadElfSymbolIndex = (
     const table = readTable(
       facts,
       sections,
-      section,
+      records,
       budget,
       notes,
       extendedTables,
+      decoded,
     );
     budget -= table.symbols.length;
     tables.set(index, table.symbols);
@@ -604,18 +720,31 @@ export const sectionRelocations = async (
         );
       continue;
     }
-    if (!section.file_backed || section.compressed) {
-      if (section.compressed)
-        input.notes.add(
-          "A relocation section is compressed; its records were not decoded.",
-        );
+    if (!section.file_backed) {
       skip(section);
       continue;
     }
+    // sh_size of a compressed section is its stored size; the records are the decoded bytes.
+    const decoded = section.compressed
+      ? decodeCompressedSection(
+          input,
+          section,
+          "A relocation section",
+          input.notes,
+        )
+      : undefined;
+    if (decoded === null) {
+      skip(section);
+      continue;
+    }
+    const recordBytes = decoded ?? input.bytes;
+    const recordStart = decoded === undefined ? Number(section.offset) : 0;
+    const recordSize =
+      decoded === undefined ? section.size : BigInt(decoded.length);
     const width = encoding === "rela" ? word * 3 : word * 2;
     const entsize =
       section.entry_size === 0n ? BigInt(width) : section.entry_size;
-    if (entsize !== BigInt(width) || section.size % entsize !== 0n) {
+    if (entsize !== BigInt(width) || recordSize % entsize !== 0n) {
       input.notes.tally("relocation-entry-size");
       skip(section);
       continue;
@@ -635,8 +764,8 @@ export const sectionRelocations = async (
       skip(section);
       continue;
     }
-    const start = Number(section.offset);
-    const declared = section.size / entsize;
+    const start = recordStart;
+    const declared = recordSize / entsize;
     const count = Number(declared < BigInt(budget) ? declared : BigInt(budget));
     budget -= count;
     const stopped = declared > BigInt(count);
@@ -651,7 +780,7 @@ export const sectionRelocations = async (
       }
       const at = start + index * width;
       const parsed = readElfRelocationEntryAt(
-        input.bytes,
+        recordBytes,
         at,
         input.bits,
         input.little,
