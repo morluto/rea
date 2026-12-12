@@ -45,6 +45,7 @@ import {
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
+import { buildTrxImage } from "./firmware/trx.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -734,5 +735,16 @@ it("recognizes EVTX by its complete signature, independently of structural valid
 it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
   expect(recognize(buildMcubootImage())).toMatchObject(
     recognizedFormat("mcuboot"),
+  );
+});
+
+it("recognizes a Broadcom TRX header only with version 1 or 2", () => {
+  expect(recognize(buildTrxImage())).toMatchObject(recognizedFormat("trx"));
+  expect(recognize(buildTrxImage({ version: 2 }))).toMatchObject(
+    recognizedFormat("trx"),
+  );
+  // "HDR0" alone is ordinary ASCII; any other version word is left unclaimed.
+  expect(recognize(buildTrxImage({ version: 3 }))).not.toMatchObject(
+    recognizedFormat("trx"),
   );
 });

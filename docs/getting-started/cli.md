@@ -682,6 +682,17 @@ See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
 fields, plaintext digest checks, encrypted payload handling and raw-binary
 hand-off.
 
+Inventory and extract the partitions of a Broadcom TRX (`HDR0`) router
+firmware image:
+
+```sh
+rea inspect-artifact ./firmware.trx --json
+rea extract-artifact ./firmware.trx --json
+```
+
+See [Broadcom TRX firmware images](../guides/firmware/trx-images.md) for header
+fields, the CRC check and partition boundaries.
+
 Inspect local model declarations without loading weights:
 
 ```bash

@@ -71,6 +71,8 @@ import {
   mcubootEntryMetadataSchema,
   mcubootMetadataSchema,
   qualcommMbnMetadataSchema,
+  trxEntryMetadataSchema,
+  trxMetadataSchema,
   uf2MetadataSchema,
   uf2RegionMetadataSchema,
   ubiImageMetadataSchema,
@@ -188,6 +190,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
+  trxMetadataSchema,
+  trxEntryMetadataSchema,
   qualcommMbnMetadataSchema,
   esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
@@ -527,6 +531,9 @@ const declarationsByKind: {
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
   "mcuboot-entry":
     "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  trx: "Its header facts come from the image's own bytes, which content comparison covers.",
+  "trx-entry":
+    "slot restates the entry's path; its stored bytes are compared by content.",
   "qualcomm-mbn":
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":

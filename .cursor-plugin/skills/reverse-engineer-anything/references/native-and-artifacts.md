@@ -1350,6 +1350,14 @@ leave `payload.bin` stored. Extract an unencrypted `payload.bin` and open it as
 `raw-binary` at the post-header slot address. See
 [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md).
 
+Broadcom TRX router firmware images (`"HDR0"` at offset 0, header version 1 or 2) use `inspect_artifact` and `extract_artifact` (`trx`). Root metadata records
+`version`, `header_size`, `declared_length`, raw `flags`, every `offsets` slot,
+`partition_count`, `trailing_bytes` and `crc_verified`; the CRC-32 over bytes
+12 to `len` is a `dfu-crc32` pair governed by `integrity_policy`. Entries are
+`partition-<slot>.bin` for each nonzero offset, stored as is: LZMA loaders,
+kernels and root filesystems are not decompressed or mounted. See
+[Broadcom TRX firmware images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/trx-images.md).
+
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
 partition table, dynamic groups and signature counts. Signatures are not

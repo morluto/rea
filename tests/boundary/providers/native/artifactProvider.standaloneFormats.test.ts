@@ -34,6 +34,7 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import { buildTrxImage } from "../../../../src/domain/firmware/trx.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -654,4 +655,19 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   );
   expect(compressedInspection.subject.root_format).toBe("mcuboot");
   expect(compressedInspection.next_probes).toEqual([]);
+});
+
+it("inspects a Broadcom TRX router image by content under a .bin name", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("router-firmware.bin", () =>
+    buildTrxImage({
+      partitions: [
+        Buffer.from("lzma-loader"),
+        Buffer.from("kernel"),
+        Buffer.from("rootfs"),
+      ],
+    }),
+  )(directory);
+  const inspected = await inspect(path);
+  expect(inspected).toEqual({ format: "trx", subject: "trx", probes: [] });
 });
