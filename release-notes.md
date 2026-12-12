@@ -2998,6 +2998,7 @@
 * **javascript:** share semantic result value fixtures ([#16956](https://github.com/morluto/rea/issues/16956)) ([070362b](https://github.com/morluto/rea/commit/070362bf2493dceb82a1d330a0a54389f492bb80))
 * **javascript:** share semantic unknown projection fixtures ([#16647](https://github.com/morluto/rea/issues/16647)) ([bc14d29](https://github.com/morluto/rea/commit/bc14d29a0e785b5770e6656a6e5c5ecd044e7a70))
 * **javascript:** share single-source map fixtures ([#15874](https://github.com/morluto/rea/issues/15874)) ([8257ffe](https://github.com/morluto/rea/commit/8257ffe5fb8fd04a984ca93132a3d9ca1d101989))
+* **javascript:** share socket resource analysis fixture ([4101cbe](https://github.com/morluto/rea/commit/4101cbe081f2dfa0f6470634bf6559d205131241))
 * **javascript:** share tag fact page requests ([#16012](https://github.com/morluto/rea/issues/16012)) ([9d1b1a0](https://github.com/morluto/rea/commit/9d1b1a0e720219bcafca6ccf2a995a8cb338792d))
 * **javascript:** share terminal progress failure fixtures ([#16602](https://github.com/morluto/rea/issues/16602)) ([d15290f](https://github.com/morluto/rea/commit/d15290ff9a07308a167efa0dcca71bcb04dd145d))
 * **javascript:** share tRPC procedure expectations ([#17402](https://github.com/morluto/rea/issues/17402)) ([e5d13c1](https://github.com/morluto/rea/commit/e5d13c1eb0bcf858349c3932df56d6afa67544b0))
