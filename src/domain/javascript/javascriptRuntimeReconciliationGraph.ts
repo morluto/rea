@@ -18,8 +18,11 @@ import {
   type Known,
 } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import {
+  sortByStringKey,
+  uniqueSorted,
+  uniqueSortedBy,
+} from "../canonicalOrdering.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
 interface ReconciledGraphInput {
@@ -146,9 +149,7 @@ const projectGraphContent = (
   readonly edges: ApplicationEdge[];
 } => {
   const rootNodeIds = preferredRootIds(input);
-  const retainedNodes = [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
+  const retainedNodes = sortByStringKey([...nodes], "node_id");
   const retainedIds = new Set(retainedNodes.map(({ node_id: id }) => id));
   const retainedEdges = uniqueSortedBy(edges, ({ edge_id }) => edge_id).filter(
     ({ source_node_id: source, target_node_id: target }) =>

@@ -93,18 +93,16 @@ const stepTag = (tag: JsonValue | undefined): tag is string =>
 /** The element children of a member, none for any other value. */
 const elementsOf = (member: JsonValue): Record<string, JsonValue>[] => {
   const children = isRecord(member) ? own(member, "children") : undefined;
-  return (Array.isArray(children) ? children : []).filter(
-    (child): child is Record<string, JsonValue> => isRecord(child),
-  );
+  return Array.isArray(children) ? children.filter(isRecord<JsonValue>) : [];
 };
 
 /** A child's text a condition could name an element by, and whether the child joins it from elements of its own. */
-const childTexts = (member: JsonValue) =>
-  elementsOf(member).flatMap((child) => {
+const childTexts = (children: ReturnType<typeof elementsOf>) =>
+  children.flatMap((child) => {
     const key = own(child, "name");
-    const value = stepTag(key) ? shortText(child) : undefined;
-    return stepTag(key) &&
-      value !== undefined &&
+    if (!stepTag(key)) return [];
+    const value = shortText(child);
+    return value !== undefined &&
       /[\p{L}\d]/u.test(value) &&
       !value.includes("][") &&
       !isTimestamp(value) &&
@@ -128,7 +126,7 @@ const spelledInside = (found: readonly Attribute[]) =>
  * generates names nothing a later save keeps.
  */
 export const childConditions = (member: JsonValue): string[] => [
-  ...new Set(spelledInside(childTexts(member))),
+  ...new Set(spelledInside(childTexts(elementsOf(member)))),
 ];
 
 /**
@@ -137,8 +135,8 @@ export const childConditions = (member: JsonValue): string[] => [
  * `<object id="submit_button">`: none an app generates or numbers anew as it
  * saves.
  */
-const childIdConditions = (member: JsonValue): string[] =>
-  elementsOf(member).flatMap((child) => {
+const childIdConditions = (children: ReturnType<typeof elementsOf>): string[] =>
+  children.flatMap((child) => {
     const tag = own(child, "name");
     const attributes = own(child, "attributes");
     return stepTag(tag) && isRecord(attributes)
@@ -167,11 +165,12 @@ const childIdConditions = (member: JsonValue): string[] =>
  * `childConditions` ranks them.
  */
 export const childCandidates = (member: JsonValue): string[] => {
-  const texts = childTexts(member);
+  const children = elementsOf(member);
+  const texts = childTexts(children);
   return [
     ...new Set([
       ...spelledInside(texts.filter(({ joined }) => !joined)),
-      ...childIdConditions(member),
+      ...childIdConditions(children),
       ...spelledInside(texts.filter(({ joined }) => joined)),
     ]),
   ];

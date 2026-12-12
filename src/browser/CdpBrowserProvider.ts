@@ -25,10 +25,12 @@ import {
   type WebBundleAnalysisAdmission,
 } from "./IsolatedWebBundleAnalyzer.js";
 import { sourceMapsWithCaptureExclusions } from "../domain/webSourceMapCoverage.js";
-import type {
-  AnalyzeWebBundleInput,
-  WebBundleAnalysis,
-  WebSourceMaps,
+import {
+  webSourceMapFetchPartialObservationSchema,
+  type AnalyzeWebBundleInput,
+  type WebBundleAnalysis,
+  type WebSourceMaps,
+  type WebBundleAcquisitionPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webObservationSessionSchema,
@@ -307,21 +309,19 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           options.signal,
         );
         if (!fetched.ok) {
-          const partial = fetched.error.partialObservation;
-          if (
-            partial !== undefined &&
-            "kind" in partial &&
-            partial.kind === "web-source-map-fetch"
-          )
+          const partial = webSourceMapFetchPartialObservationSchema.safeParse(
+            fetched.error.partialObservation,
+          );
+          if (partial.success)
             fetched.error.partialObservation = {
               kind: "web-bundle-acquisition",
               inspection: captured.inspection,
               source_maps: sourceMapsWithCaptureExclusions(
-                partial.source_maps,
+                partial.data.source_maps,
                 captured.inspection.completeness.excluded,
               ),
               analysis_status: "not_performed",
-            };
+            } satisfies WebBundleAcquisitionPartialObservation;
           else fetched.error.retainPartialObservation(captured.inspection);
           return err(fetched.error);
         }

@@ -149,10 +149,6 @@ export const projectInterfaceBuilderView = (
     return invalidAnalysisViewSubject(
       "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
     );
-  const limitations = uniqueSorted([
-    ...parent.limitations,
-    ...report.limitations,
-  ]);
   const shared = {
     ...viewParentIdentity(parent, "decode_interface_builder"),
     artifact: {
@@ -165,7 +161,7 @@ export const projectInterfaceBuilderView = (
     ...(report.resource_root === undefined
       ? {}
       : { resource_root: report.resource_root }),
-    limitations,
+    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [
       "Rows describe recognized archive objects and connections only; unrecognized classes, fields and runtime-created UI remain unknown.",
       ...(graph.truncated
@@ -178,7 +174,7 @@ export const projectInterfaceBuilderView = (
   if (view.kind === "summary") {
     const { summary, total } = summarizeInterfaceBuilder(
       report,
-      limitations.length,
+      shared.limitations.length,
     );
     return completeSummaryView(shared, view, summary, total);
   }

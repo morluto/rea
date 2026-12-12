@@ -1,4 +1,7 @@
-import { retryNativeRuntimeCleanup } from "./retryNativeRuntimeCleanup.js";
+import {
+  retryNativeRuntimeCleanup,
+  type NativeRuntimeCleanupFailure,
+} from "./retryNativeRuntimeCleanup.js";
 import { NativeOperationQueue } from "./NativeOperationQueue.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -231,10 +234,7 @@ class NativeWindowsClient implements AnalysisClient {
   }
 
   #cleanupFailure(
-    failures: readonly {
-      readonly runtime: WindowsProcessSampleRuntime;
-      readonly cause: unknown;
-    }[],
+    failures: readonly NativeRuntimeCleanupFailure<WindowsProcessSampleRuntime>[],
     operation: string,
     partialObservation?: WindowsProcessSamplingResult,
   ): ProviderCleanupError {

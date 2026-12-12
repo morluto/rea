@@ -315,7 +315,7 @@ const retainSnapshot = <Failure extends AnalysisError>(
         file_offset: fileOffset,
         source_sha256: snapshot.sha256,
       },
-    };
+    } satisfies FileOffsetPartialObservation;
   return failure.retainDiagnostics({
     source_sha256: snapshot.sha256,
     ...(fileOffset === undefined

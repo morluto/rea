@@ -15,7 +15,7 @@ import {
   freezeJsonSnapshot,
   isImmutableJsonSnapshot,
 } from "../domain/immutableJson.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { serializedJsonValueSchema } from "../domain/jsonValue.js";
 import { analysisOperationInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
@@ -211,7 +211,7 @@ export const keepIncompleteObservation = (
       // safeParse clones only after validation succeeds. Freeze that copy once.
       let snapshot = judged.get(partial);
       if (!judged.has(partial)) {
-        const parsed = jsonValueSchema.safeParse(partial);
+        const parsed = serializedJsonValueSchema.safeParse(partial);
         snapshot = parsed.success
           ? (freezeJsonSnapshot(parsed.data) as AnalysisPartialObservation)
           : undefined;

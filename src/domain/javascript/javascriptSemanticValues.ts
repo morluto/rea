@@ -37,7 +37,7 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticArrayLiteralLayout } from "./javascriptSemanticArrayLayout.js";
 import {
   readExactJavaScriptLiteral,
@@ -598,29 +598,29 @@ const evaluateExpression = (
   return value;
 };
 
+const expressionDepthValueLimit = (
+  context: EvaluationContext,
+): JavaScriptSemanticValue => {
+  context.dependence.lowest = EVERY_CALLER;
+  return semanticResourceLimitUnknown(
+    "expression-depth",
+    context.state.precision,
+  );
+};
+
 const evaluateExpressionValue = (
   node: t.Node,
   context: EvaluationContext,
 ): JavaScriptSemanticValue => {
-  if (context.expressionDepth > context.state.precision.expression_depth) {
-    context.dependence.lowest = EVERY_CALLER;
-    return semanticResourceLimitUnknown(
-      "expression-depth",
-      context.state.precision,
-    );
-  }
+  if (context.expressionDepth > context.state.precision.expression_depth)
+    return expressionDepthValueLimit(context);
   const unwrapped = unwrapJavaScriptExpression(node);
   if (unwrapped.depth > 0) {
     if (
       context.expressionDepth + unwrapped.depth >
       context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      return semanticResourceLimitUnknown(
-        "expression-depth",
-        context.state.precision,
-      );
-    }
+    )
+      return expressionDepthValueLimit(context);
     return evaluateExpression(unwrapped.node, {
       ...context,
       expressionDepth: context.expressionDepth + unwrapped.depth,
@@ -631,16 +631,8 @@ const evaluateExpressionValue = (
     context.state,
   );
   if (unwrappedSequence !== node) {
-    if (
-      context.expressionDepth + 1 >
-      context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      return semanticResourceLimitUnknown(
-        "expression-depth",
-        context.state.precision,
-      );
-    }
+    if (context.expressionDepth + 1 > context.state.precision.expression_depth)
+      return expressionDepthValueLimit(context);
     return evaluateExpression(unwrappedSequence, {
       ...context,
       expressionDepth: context.expressionDepth + 1,
@@ -928,9 +920,7 @@ const evaluateObject = (
             },
     });
   }
-  const properties = [...propertiesByName.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.name, right.name),
-  );
+  const properties = sortByStringKey([...propertiesByName.values()], "name");
   return unknownProperties
     ? {
         status: "object",
@@ -1248,34 +1238,30 @@ const provenanceForBindingInitializers = (
     : semanticOriginsProvenance(projected);
 };
 
+const expressionDepthProvenanceLimit = (
+  context: EvaluationContext,
+): JavaScriptBindingProvenance => {
+  context.dependence.lowest = EVERY_CALLER;
+  context.state.observations.valueResourceLimits.add("expression-depth");
+  return semanticUnresolvedProvenance(
+    "unknown",
+    semanticResourceLimitReason("expression-depth", context.state.precision),
+  );
+};
+
 const provenanceForExpression = (
   node: t.Node,
   context: EvaluationContext,
 ): JavaScriptBindingProvenance => {
-  if (context.expressionDepth > context.state.precision.expression_depth) {
-    context.dependence.lowest = EVERY_CALLER;
-    context.state.observations.valueResourceLimits.add("expression-depth");
-    return semanticUnresolvedProvenance(
-      "unknown",
-      semanticResourceLimitReason("expression-depth", context.state.precision),
-    );
-  }
+  if (context.expressionDepth > context.state.precision.expression_depth)
+    return expressionDepthProvenanceLimit(context);
   const unwrapped = unwrapJavaScriptExpression(node);
   if (unwrapped.depth > 0) {
     if (
       context.expressionDepth + unwrapped.depth >
       context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      context.state.observations.valueResourceLimits.add("expression-depth");
-      return semanticUnresolvedProvenance(
-        "unknown",
-        semanticResourceLimitReason(
-          "expression-depth",
-          context.state.precision,
-        ),
-      );
-    }
+    )
+      return expressionDepthProvenanceLimit(context);
     return provenanceForExpression(unwrapped.node, {
       ...context,
       expressionDepth: context.expressionDepth + unwrapped.depth,

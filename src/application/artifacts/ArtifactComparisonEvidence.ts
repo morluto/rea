@@ -151,10 +151,12 @@ export const resolveArtifactComparisonSources = async (
   return ok({
     left: left.value.evidence,
     right: right.value.evidence,
-    sourceEvidence: deduplicateEvidence([
-      ...left.value.sources,
-      ...right.value.sources,
-    ]),
+    sourceEvidence: [
+      ...indexEvidenceById([
+        ...left.value.sources,
+        ...right.value.sources,
+      ]).values(),
+    ],
   });
 };
 
@@ -172,10 +174,6 @@ export const artifactComparisonSourceEvidence = (
       : [sources.left, sources.right],
     undefined,
   );
-
-const deduplicateEvidence = (records: readonly Evidence[]): Evidence[] => [
-  ...indexEvidenceById(records).values(),
-];
 
 /** Compare resolved inventories and derive Evidence citing both complete owners. */
 export const compareArtifactEvidence = ({

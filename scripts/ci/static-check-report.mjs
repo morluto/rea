@@ -88,9 +88,10 @@ const parseChangedLintFiles = () => {
 try {
   await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
+  const typedReportPath = join(reportRoot, "typed-oxlint.json");
+  if (changed) await rm(typedReportPath, { force: true });
   const changedFiles = changed ? parseChangedLintFiles() : null;
   if (changedFiles?.length === 0) {
-    await rm(join(reportRoot, "typed-oxlint.json"), { force: true });
     console.log("Typed lint: 0 changed files to check.");
   } else if (mode === "lint" || mode === "typed-lint" || changed) {
     const typed = mode !== "lint";
@@ -98,7 +99,7 @@ try {
       reportRoot,
       typed ? "typed-oxlint.json" : "oxlint.json",
     );
-    await rm(reportPath, { force: true });
+    if (!changed) await rm(reportPath, { force: true });
     if (changedFiles === null && changed)
       console.log(
         "Changed file list exceeds the CI output limit. Running full typed lint.",

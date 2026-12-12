@@ -38,15 +38,16 @@ export function* canonicalJsonDigestSteps(
   let remainingKeyCodeUnits = 8192;
   let buffered = "";
   let flushed = false;
+  const flush = (): void => {
+    if (counted !== undefined)
+      counted.bytes += Buffer.byteLength(buffered, "utf8");
+    hash.update(buffered);
+    buffered = "";
+    flushed = true;
+  };
   const emit = (part: string): void => {
     buffered += part;
-    if (buffered.length >= 8192) {
-      if (counted !== undefined)
-        counted.bytes += Buffer.byteLength(buffered, "utf8");
-      hash.update(buffered);
-      buffered = "";
-      flushed = true;
-    }
+    if (buffered.length >= 8192) flush();
   };
   try {
     while (stack.length > 0) {
@@ -163,11 +164,7 @@ export function* canonicalJsonDigestSteps(
         }
       }
     }
-    if (buffered !== "") {
-      if (counted !== undefined)
-        counted.bytes += Buffer.byteLength(buffered, "utf8");
-      hash.update(buffered);
-    }
+    if (buffered !== "") flush();
     return hash.digest("hex");
   } finally {
     stack.length = 0;
