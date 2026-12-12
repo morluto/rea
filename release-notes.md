@@ -1532,6 +1532,7 @@
 * **native:** share observed hardening rows ([b482afe](https://github.com/morluto/rea/commit/b482afec599e13804e1e99aac7b1a5afa6b22bf8))
 * **native:** share segment schema fields ([#16680](https://github.com/morluto/rea/issues/16680)) ([8fe0e78](https://github.com/morluto/rea/commit/8fe0e785ec4293cb3e753096053b331220dea2f1))
 * **native:** share single-observation Mach-O UUID reconciliation ([#17300](https://github.com/morluto/rea/issues/17300)) ([13ffe9b](https://github.com/morluto/rea/commit/13ffe9b42fb05cee7cd0c76ceab2b8fc0bb862d8))
+* **native:** share structure limit error projection ([9c48bad](https://github.com/morluto/rea/commit/9c48bad022afbdd3180667480499451b75c93caf))
 * **native:** share toolchain marker construction ([#17252](https://github.com/morluto/rea/issues/17252)) ([0d183b5](https://github.com/morluto/rea/commit/0d183b58e9a01ceaac884495b82e46cf55af14b3))
 * **nds:** derive layout completeness from limitations ([#17293](https://github.com/morluto/rea/issues/17293)) ([840e05a](https://github.com/morluto/rea/commit/840e05af148961b658d5df089eaf12e5b20916ed))
 * **nds:** share the path allowance diagnostic ([#16943](https://github.com/morluto/rea/issues/16943)) ([e929d71](https://github.com/morluto/rea/commit/e929d712d56264eae3c4693751d540307869db2b))
