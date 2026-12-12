@@ -23,6 +23,7 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "python",
   "deb",
   "nuget",
+  "squirrel",
   "vsix",
   "oci",
   "rust",

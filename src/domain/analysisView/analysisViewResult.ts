@@ -247,6 +247,7 @@ const viewResultBase = {
     "trace_web_source_location",
     "inspect_python_pyc",
     "inspect_deb_package",
+    "inspect_squirrel_package",
     "inspect_sqlite_database",
     "inspect_nuget_nupkg",
     "inspect_vsix_package",

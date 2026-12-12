@@ -1,0 +1,167 @@
+import { createHash } from "node:crypto";
+
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+
+import { peResourceFixture } from "../domain/pe/peResources.fixture.js";
+import { peOverlayImage } from "../native/pe/PeOverlay.fixture.js";
+
+/** One synthetic ZIP member; `stored` writes it without compression. */
+export interface FixtureMember {
+  readonly name: string;
+  readonly data: Uint8Array | string;
+  readonly stored?: boolean;
+  /** Encrypt the member with this password (ZipCrypto). */
+  readonly password?: string;
+}
+
+/** A ZIP of the given members, written by zip.js independently of REA's readers. */
+export const zipOf = async (
+  members: readonly FixtureMember[],
+): Promise<Buffer> => {
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const member of members)
+    await writer.add(
+      member.name,
+      new Uint8ArrayReader(
+        typeof member.data === "string"
+          ? new TextEncoder().encode(member.data)
+          : member.data,
+      ),
+      {
+        level: member.stored === true ? 0 : 6,
+        ...(member.password === undefined
+          ? {}
+          : { password: member.password, zipCrypto: true }),
+      },
+    );
+  return Buffer.from(await writer.close());
+};
+
+export const sha1Hex = (bytes: Uint8Array): string =>
+  createHash("sha1").update(bytes).digest("hex");
+
+const nuspec = (
+  id: string,
+  version: string,
+) => `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd">
+  <metadata>
+    <id>${id}</id>
+    <version>${version}</version>
+    <authors>Fixture Author</authors>
+    <description>Synthetic Squirrel package</description>
+  </metadata>
+</package>
+`;
+
+/** A Squirrel `-full.nupkg`: the app under `lib/net45/` (Velopack: `lib/app/`). */
+export const squirrelFullPackage = (
+  options: {
+    readonly id?: string;
+    readonly version?: string;
+    readonly electron?: "asar" | "directory" | "none";
+    readonly appRoot?: string;
+  } = {},
+): Promise<Buffer> => {
+  const id = options.id ?? "DemoApp";
+  const root = options.appRoot ?? "lib/net45/";
+  const electron = options.electron ?? "asar";
+  return zipOf([
+    { name: `${id}.nuspec`, data: nuspec(id, options.version ?? "1.2.3") },
+    { name: `${root}DemoApp.exe`, data: "MZ synthetic app stub" },
+    { name: `${root}ffmpeg.dll`, data: "synthetic library" },
+    ...(electron === "asar"
+      ? [{ name: `${root}resources/app.asar`, data: "synthetic asar bytes" }]
+      : electron === "directory"
+        ? [
+            {
+              name: `${root}resources/app/package.json`,
+              data: '{"name":"demo","main":"main.js"}',
+            },
+            { name: `${root}resources/app/main.js`, data: "void 0;\n" },
+          ]
+        : []),
+  ]);
+};
+
+/** A Squirrel `-delta.nupkg` with bsdiff, diff and shasum parts. */
+export const squirrelDeltaPackage = (): Promise<Buffer> =>
+  zipOf([
+    { name: "DemoApp.nuspec", data: nuspec("DemoApp", "1.2.4") },
+    { name: "lib/net45/DemoApp.exe.bsdiff", data: "BSDIFF40 synthetic" },
+    {
+      name: "lib/net45/DemoApp.exe.shasum",
+      data: "0".repeat(40) + " DemoApp.exe 21",
+    },
+    { name: "lib/net45/ffmpeg.dll.diff", data: "" },
+    {
+      name: "lib/net45/ffmpeg.dll.shasum",
+      data: "1".repeat(40) + " ffmpeg.dll 17",
+    },
+  ]);
+
+/** RELEASES text, one `SHA1 filename size` line per entry. */
+export const releasesText = (
+  entries: readonly {
+    readonly sha1: string;
+    readonly filename: string;
+    readonly size: number;
+    readonly suffix?: string;
+  }[],
+): string =>
+  entries
+    .map(
+      ({ sha1, filename, size, suffix }) =>
+        `${sha1.toUpperCase()} ${filename} ${String(size)}${suffix ?? ""}`,
+    )
+    .join("\r\n");
+
+/** PE header offset the resource fixture writes. */
+const PE_OFFSET = 0x80;
+
+/**
+ * A PE32 Setup stub whose DATA/131 resource holds `bundle`, as Squirrel's
+ * WriteZipToSetup stores it.
+ */
+export const squirrelSetupImage = (bundle: Buffer, plus = false): Buffer => {
+  const { bytes } = peResourceFixture(
+    plus,
+    [{ type: "DATA", name: 131, language: 1033, payload: bundle }],
+    bundle.length + 4096,
+  );
+  // The resource fixture leaves alignments zero; give the overlay owner the
+  // loader's usual values so the image end is computed.
+  const optional = PE_OFFSET + 24;
+  bytes.writeUInt32LE(0x1000, optional + 32);
+  bytes.writeUInt32LE(0x200, optional + 36);
+  return bytes;
+};
+
+/** A Setup stub with one package appended after its last section, as Velopack ships. */
+export const appendedPackageImage = (pkg: Buffer): Buffer =>
+  peOverlayImage({ trailing: pkg });
+
+/** A Squirrel Setup bundle: Update.exe, RELEASES and the full package. */
+export const squirrelBundle = async (
+  options: {
+    readonly fullPackage?: Buffer;
+    readonly releases?: (pkg: Buffer) => string;
+  } = {},
+): Promise<{ readonly bundle: Buffer; readonly fullPackage: Buffer }> => {
+  const fullPackage = options.fullPackage ?? (await squirrelFullPackage());
+  const releases =
+    options.releases?.(fullPackage) ??
+    releasesText([
+      {
+        sha1: sha1Hex(fullPackage),
+        filename: "DemoApp-1.2.3-full.nupkg",
+        size: fullPackage.length,
+      },
+    ]);
+  const bundle = await zipOf([
+    { name: "Update.exe", data: "MZ synthetic Update.exe" },
+    { name: "RELEASES", data: releases },
+    { name: "DemoApp-1.2.3-full.nupkg", data: fullPackage, stored: true },
+  ]);
+  return { bundle, fullPackage };
+};
