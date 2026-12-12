@@ -24,15 +24,14 @@ const expectPeInputFailureAcrossAdapters = async (input: {
   readonly cli: TestCli;
   readonly call: PeResourceCall;
   readonly path: string;
-  readonly reason: "invalid_format" | "invalid_value";
+  readonly reason: "invalid_format" | "invalid_value" | "unrecognized";
 }) => {
   const { cli, call, path, reason } = input;
   const result = await cli.run({
     arguments: ["inspect-pe-resources", path, "--json"],
   });
   expect(result.exitCode).toBe(1);
-  // A missing file is a request-field error; malformed bytes are a target
-  // refusal.
+  // A missing file is a request error. The reader owns refusals of the bytes.
   expect(result.json).toMatchObject(
     reason === "invalid_value"
       ? {
@@ -49,7 +48,10 @@ const expectPeInputFailureAcrossAdapters = async (input: {
           details: {
             operation: "inspect_pe_resources",
             path,
-            failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
+            failure_kind:
+              reason === "unrecognized"
+                ? reason
+                : expect.stringMatching(/^(?:malformed|truncated)$/u),
           },
         },
   );
@@ -69,8 +71,8 @@ const expectPeInputFailuresAcrossAdapters = async (input: {
   readonly root: string;
 }) => {
   const { cli, call, root } = input;
-  const malformedPath = join(root, "malformed.exe");
-  await writeFile(malformedPath, Buffer.from("not a PE image"));
+  const foreignPath = join(root, "foreign.exe");
+  await writeFile(foreignPath, Buffer.from("not a PE image"));
   const truncatedPath = join(root, "truncated-resource-table.exe");
   const truncated = peResourceFixture();
   const directory = truncated.directoryOffsets[0];
@@ -92,7 +94,7 @@ const expectPeInputFailuresAcrossAdapters = async (input: {
 
   for (const [path, reason] of [
     [join(root, "missing.exe"), "invalid_value"],
-    [malformedPath, "invalid_format"],
+    [foreignPath, "unrecognized"],
     [truncatedPath, "invalid_format"],
     [paddingPath, "invalid_format"],
   ] as const)

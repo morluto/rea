@@ -659,15 +659,16 @@ it("reports RPATH entries and ${} search tokens as written", async () => {
 });
 
 it("refuses non-loadable inputs with their corresponding format guidance", async () => {
-  for (const [bytes, detail] of [
-    [elfDependencyFixture({ type: 1 }), "inspect_kernel_module"],
-    [elfDependencyFixture({ type: 4 }), "inspect_recorded_crash"],
-    [Buffer.from("not an elf"), "not an ELF image"],
+  for (const [bytes, kind, detail] of [
+    [elfDependencyFixture({ type: 1 }), "malformed", "inspect_kernel_module"],
+    [elfDependencyFixture({ type: 4 }), "malformed", "inspect_recorded_crash"],
+    [Buffer.from("\x7fEL"), "malformed", "ELF identification is truncated"],
+    [Buffer.from("not an elf"), "unrecognized", "not an ELF image"],
   ] as const) {
     const result = parse(bytes);
     await expect(result).rejects.toBeInstanceOf(BinaryFormatFailure);
     await expect(result).rejects.toMatchObject({
-      failure: { kind: "malformed", detail: expect.stringContaining(detail) },
+      failure: { kind, detail: expect.stringContaining(detail) },
     });
   }
 });

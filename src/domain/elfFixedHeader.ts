@@ -1,4 +1,8 @@
-import { hasElfMagic, BinaryReader } from "./binaryContainer.js";
+import {
+  BinaryFormatFailure,
+  hasElfMagic,
+  BinaryReader,
+} from "./binaryContainer.js";
 import type {
   BinaryArchitecture,
   RawOnlyArchitecture,
@@ -31,6 +35,19 @@ export interface ElfFixedHeader extends Omit<ElfHeaderFacts, "version"> {
 export const elfFixedHeaderWidth = (bits: 32 | 64): 52 | 64 =>
   bits === 32 ? 52 : 64;
 
+const elfMagicMismatch = (bytes: Buffer): string | undefined =>
+  bytes.length >= 4 && !hasElfMagic(bytes) ? "not an ELF image" : undefined;
+
+/** Only a complete signature can rule out ELF before decoding the header. */
+export const requireElfMagic = (
+  bytes: Buffer,
+  format = "native-binary",
+): void => {
+  const mismatch = elfMagicMismatch(bytes);
+  if (mismatch !== undefined)
+    throw new BinaryFormatFailure("unrecognized", mismatch, { format });
+};
+
 /**
  * Decode common ELF framing and fixed fields; version and declared-size admission belong to consumers.
  *
@@ -42,7 +59,8 @@ export const readElfHeaderFacts = (
   bytes: Buffer,
   totalBytes = bytes.length,
 ): Result<ElfHeaderFacts, string> => {
-  if (bytes.length >= 4 && !hasElfMagic(bytes)) return err("not an ELF image");
+  const mismatch = elfMagicMismatch(bytes);
+  if (mismatch !== undefined) return err(mismatch);
   if (bytes.length < 16) return err("ELF identification is truncated");
   const classByte = bytes[4];
   if (classByte !== 1 && classByte !== 2) return err("unsupported ELF class");

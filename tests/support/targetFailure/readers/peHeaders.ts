@@ -14,18 +14,35 @@ const withoutMz = (
       ] as const
     ).map(([name, prefix]) => ({
       name: `pe${String(bits)}-${name}-dos-signature`,
-      kind: "malformed" as const,
+      kind: "unrecognized" as const,
       bytes: () => {
         const bytes = image({ bits });
         prefix.copy(bytes);
         return bytes;
       },
-      identity: false,
+      identity: true,
     })),
   );
 
 /** PE readers that refuse a corrupt DOS header before reading their tables. */
 export default targetFailureReaders([
-  { operation: "inspect_pe_imports", cases: withoutMz(peImportImage) },
+  {
+    operation: "inspect_pe_imports",
+    cases: [
+      ...withoutMz(peImportImage),
+      {
+        name: "partial-mz-signature",
+        kind: "malformed",
+        bytes: () => Buffer.from("M"),
+        identity: true,
+      },
+      {
+        name: "foreign-dos-signature",
+        kind: "unrecognized",
+        bytes: () => Buffer.from("XX"),
+        identity: true,
+      },
+    ],
+  },
   { operation: "inspect_pe_load_config", cases: withoutMz(peLoadConfigImage) },
 ]);

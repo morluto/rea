@@ -6,7 +6,7 @@ import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
-import { elfFixedHeaderWidth } from "../elfFixedHeader.js";
+import { elfFixedHeaderWidth, requireElfMagic } from "../elfFixedHeader.js";
 import { readElfSectionHeader } from "../elfSectionHeader.js";
 import { readElfProgramHeader } from "../elfProgramHeader.js";
 import { observePeCoffFrame, PE_COFF_FRAME_BYTES } from "../peCoffHeader.js";
@@ -168,7 +168,8 @@ export function* readElfSectionDirectory(
   const maximumSourceAndDecodedNamesBytes = budgets.sourceAndDecodedNamesBytes;
   const request = (fileSize: number, offset: bigint, size: bigint) =>
     directoryRequest(fileSize, offset, size, structureBytes);
-  const prefix = yield request(fileSize, 0n, 16n);
+  const prefix = yield request(fileSize, 0n, BigInt(Math.min(fileSize, 16)));
+  requireElfMagic(prefix);
   const headerSize = elfFixedHeaderWidth(prefix[4] === 1 ? 32 : 64);
   const bytes = yield request(fileSize, 0n, BigInt(headerSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);

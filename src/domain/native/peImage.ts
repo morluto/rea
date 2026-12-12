@@ -43,6 +43,8 @@ const admitPeHeaderEvidence = (
   evidence: ReturnType<typeof parseMzHeaderEvidence>,
   fileSize: number,
 ): number => {
+  if (evidence.magic === "other")
+    throw new BinaryFormatFailure("unrecognized", "Missing DOS MZ signature");
   if (!evidence.declarations.ok)
     throw new BinaryFormatFailure("malformed", evidence.declarations.error);
   const { windowsHeader } = evidence;
