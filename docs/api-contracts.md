@@ -1,15 +1,29 @@
 # Offline API contract inventory
 
 `inspect_api_contract` / `rea inspect-api-contract` supports local OpenAPI JSON
-and GraphQL SDL (`format: "graphql-sdl"`). Neither profile contacts endpoints.
+(`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
+and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
-3.0, 3.1 or 3.2 JSON document. It inventories operations declared directly under
-`paths` or through same-document Path Item references; the facts describe declarations, not implemented, reachable or
-authorized runtime behavior. YAML, AsyncAPI, callbacks/webhooks, schema graphs,
-contract diffs and traffic correlation are outside this version.
+3.0, 3.1 or 3.2 JSON document; `openapi-yaml` reads the same declarations from
+an equivalent YAML document. Both inventory operations declared under `paths`,
+including those reached through same-document Path Item references. These facts
+describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
+diffs and traffic correlation are outside this version.
+
+YAML is composed into the same JSON-compatible shape before inventory, so
+anchors, aliases, recognised tags and comments change nothing in the reported
+facts. A local tag the parser cannot resolve (for example `!custom`) is refused
+with an `AnalysisInputError` instead of being inventoried: the tag may define
+the value's meaning, so composing the document without it would report facts
+the author did not write. Remove the tag or use a recognised one to inventory
+the document.
+Unlike JSON, a repeated mapping key is rejected instead of resolving
+last-value-wins: YAML composition cannot express which declaration the author
+meant. `source_coverage.duplicate_json_members` records `last-value-wins` for
+JSON and `rejected` for YAML.
 
 The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
 remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
@@ -121,7 +135,11 @@ Evidence is attached.
 
 The file-byte allowance and conservative expanded-facts allowance are each
 32 MiB resource policies, not OpenAPI format limits. `max_file_bytes` can lower
-the input allowance. Native JSON parsing additionally checks available heap
+the input allowance. `max_alias_expansions` bounds YAML alias expansion for an
+OpenAPI YAML document (default 100, up to 1,000,000); a document that shares an
+anchor across more nodes than the budget admits is refused with `details.limit`
+naming the parameter, so raise it rather than editing the anchors. Native JSON
+parsing additionally checks available heap
 against the shared representation-expansion estimate before decoding. The
 shared JSON nesting limit is 1,000, including uninterpreted schema regions.
 Capacity refusals are typed; reply paging does not increase parser allowances.
