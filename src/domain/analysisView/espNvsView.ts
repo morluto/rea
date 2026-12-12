@@ -1,16 +1,13 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { ok } from "../result.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
   kind: z.literal("esp-nvs"),
@@ -65,67 +62,76 @@ export const espNvsPageContextSchema = espNvsSummarySchema.omit({
   namespaces: true,
 });
 
-const readReport = createAnalysisViewResultReader(espNvsReportSchema);
+export const projectEspNvsView = createReportProjector(
+  espNvsReportSchema,
+  ["summary", "esp-nvs"],
+  "ESP-IDF NVS Evidence supports summary and esp-nvs views.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof espNvsViewRequestSchema>,
+    r,
+  ) => {
+    const context = {
+      artifact: r.artifact,
+      partition_range: r.partition_range,
+      coverage: r.coverage,
+      page_count: r.pages.length,
+      namespace_count: r.namespaces.length,
+      entry_count: r.entries.length,
+      corrupt_entry_count: r.corrupt_entry_count,
+      undecoded_page_count: r.undecoded_page_count,
+      anomaly_count: r.anomalies.length,
+    };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_esp_nvs", r),
+      unknowns: [
+        "Encrypted NVS entries (XTS-AES with nvs_keys) cannot be decrypted without key material; their pages decode with every item header unreadable.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(
+        shared,
+        view,
+        { ...context, namespaces: r.namespaces },
+        r.entries.length,
+      );
 
-export const projectEspNvsView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof espNvsViewRequestSchema>
-  >(admitted, "summary", "esp-nvs");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "ESP-IDF NVS Evidence supports summary and esp-nvs views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const context = {
-    artifact: r.artifact,
-    partition_range: r.partition_range,
-    coverage: r.coverage,
-    page_count: r.pages.length,
-    namespace_count: r.namespaces.length,
-    entry_count: r.entries.length,
-    corrupt_entry_count: r.corrupt_entry_count,
-    undecoded_page_count: r.undecoded_page_count,
-    anomaly_count: r.anomalies.length,
-  };
-  const shared = {
-    ...artifactReportContext(parent, "inspect_esp_nvs", r),
-    unknowns: [
-      "Encrypted NVS entries (XTS-AES with nvs_keys) cannot be decrypted without key material; their pages decode with every item header unreadable.",
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(
-      shared,
-      view,
-      { ...context, namespaces: r.namespaces },
-      r.entries.length,
-    );
+    if (view.namespace !== undefined && view.collection !== "entries")
+      return invalidAnalysisView(
+        "namespace filters only the entries collection.",
+      );
 
-  if (view.namespace !== undefined && view.collection !== "entries")
-    return invalidAnalysisView(
-      "namespace filters only the entries collection.",
-    );
-
-  const selected =
-    view.collection === "entries"
-      ? selectViewRows(
-          r.entries,
+    const envelope = { ...shared, kind: view.kind, view, nvs: context };
+    const page = <Row, Item>(
+      rows: readonly Row[],
+      project: (row: Row, sourceIndex: number) => Item,
+      matches?: (row: Row) => boolean,
+    ) =>
+      ok({
+        ...envelope,
+        ...selectViewPageWithSingleRowFallback(
+          rows,
           view,
+          { matches, project },
+          envelope,
+          `ESP NVS ${view.collection}`,
+        ),
+      });
+    switch (view.collection) {
+      case "entries":
+        return page(
+          r.entries,
+          indexedRow,
           view.namespace === undefined
             ? undefined
             : (entry) => entry.namespace === view.namespace,
-          indexedRow,
-        )
-      : view.collection === "pages"
-        ? selectViewRows(r.pages, view, undefined, indexedRow)
-        : view.collection === "namespaces"
-          ? selectViewRows(r.namespaces, view, undefined, indexedRow)
-          : selectViewRows(r.anomalies, view, undefined, anomalyRow);
-
-  return selectedReportView(shared, view, { nvs: context }, selected);
-};
+        );
+      case "pages":
+        return page(r.pages, indexedRow);
+      case "namespaces":
+        return page(r.namespaces, indexedRow);
+      case "anomalies":
+        return page(r.anomalies, anomalyRow);
+    }
+  },
+);

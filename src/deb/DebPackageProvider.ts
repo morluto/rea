@@ -4,7 +4,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactResourceScope,
   completedStableArtifactObservation,
-  closeArtifactResources,
+  closeArtifactScope,
 } from "../resources/index.js";
 import type { DebPackagePort } from "../ports/deb/DebPackagePort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -139,8 +139,8 @@ export class DebPackageProvider implements DebPackagePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       DEB_PACKAGE_PROVIDER_IDENTITY,
       OPERATION,
     );

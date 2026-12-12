@@ -12,7 +12,6 @@ import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { ok } from "../../../../src/domain/result.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
 import type { GhidraClientOptions } from "../../../../src/ghidra/GhidraClientTypes.js";
-import type { GhidraJavaObservation } from "../../../../src/ghidra/GhidraJavaProbe.js";
 import type {
   GhidraLaunchSession,
   GhidraLauncher,
@@ -20,6 +19,7 @@ import type {
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
 import { ghidraStartupTimeoutGuidance } from "../../../../src/ghidra/GhidraSessionErrorProjection.js";
 import { silentLogger } from "../../../../src/logger.js";
+import { ghidraJavaObservation } from "../../../fixtures/ghidraJavaObservation.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { GhidraFixtureLauncher } from "./ghidraClient.fixture.js";
 
@@ -72,21 +72,7 @@ const failedOperation = async (
       architecture: process.arch,
       readText: () => "application.version=12.2\napplication.java.min=25\n",
       executable: () => true,
-      probeJava: () =>
-        ok<GhidraJavaObservation>({
-          osArch: process.arch === "arm64" ? "aarch64" : "amd64",
-          osName:
-            process.platform === "darwin"
-              ? "Mac OS X"
-              : process.platform === "win32"
-                ? "Windows 11"
-                : "Linux",
-          version: "25.0.1",
-          major: 25,
-          home: "/fixture/jdk",
-          bits: 64,
-          runtime: "jdk",
-        }),
+      probeJava: () => ok(ghidraJavaObservation()),
     },
     (clientOptions) =>
       new GhidraClient({

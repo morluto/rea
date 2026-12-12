@@ -3,7 +3,6 @@ import {
   MAX_DWARF_FORM_DECODE_STEPS,
   MAX_DWARF_STRING_BYTES,
   MAX_DWARF_UNIT_ISSUES,
-  MAX_DWARF_UNITS,
   type DwarfCompileUnit,
   type DwarfNumberFact,
   type DwarfStringFact,
@@ -135,11 +134,9 @@ export const parseDwarfCompileUnits = (
   const units: DwarfCompileUnit[] = [];
   let total = 0;
   let reason: string | null = null;
+  // Only the requested page is retained, and each framed unit advances by at
+  // least its initial length, so the walk is bounded by the decoded section.
   while (cursor.remaining() > 0) {
-    if (total >= MAX_DWARF_UNITS) {
-      reason = `The walk stopped at ${String(MAX_DWARF_UNITS)} framed units. total_units is not a complete census.`;
-      break;
-    }
     const start = cursor.offset;
     const framed = readInitialLength(cursor);
     if (!framed.ok || cursor.remaining() < framed.payloadLength) {
@@ -506,47 +503,14 @@ const readDie = (
       baseAvailability = "present";
     }
   } else baseAvailability = "invalid";
-  draft.name = resolveString(
-    facts[SLOT_NAME]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
-  draft.comp_dir = resolveString(
-    facts[SLOT_COMP_DIR]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
-  draft.producer = resolveString(
-    facts[SLOT_PRODUCER]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
+  const resolveStringSlot = (slot: number): DwarfStringFact =>
+    resolveString(facts[slot]!, draft, input, base, baseAvailability, issue);
+  draft.name = resolveStringSlot(SLOT_NAME);
+  draft.comp_dir = resolveStringSlot(SLOT_COMP_DIR);
+  draft.producer = resolveStringSlot(SLOT_PRODUCER);
   draft.dwo_name = mergeDwoName(
-    resolveString(
-      facts[SLOT_DWO_NAME]!,
-      draft,
-      input,
-      base,
-      baseAvailability,
-      issue,
-    ),
-    resolveString(
-      facts[SLOT_GNU_DWO_NAME]!,
-      draft,
-      input,
-      base,
-      baseAvailability,
-      issue,
-    ),
+    resolveStringSlot(SLOT_DWO_NAME),
+    resolveStringSlot(SLOT_GNU_DWO_NAME),
     issue,
   );
   draft.language = resolveNumber(facts[SLOT_LANGUAGE]!, issue);

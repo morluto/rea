@@ -214,37 +214,23 @@ export class HopperApplicationLauncher implements BridgeLauncher {
 
   async cleanup(): Promise<Result<null, ProviderCleanupError>> {
     const failures: ProviderCleanupError[] = [];
-    try {
-      await this.#preparedImageResources.retryCleanup();
-    } catch (cause: unknown) {
-      const observation = ArtifactReaderFailure.cleanupObservation(
-        cause,
-        this.#preparedImageResources.cleanupResources,
-      );
-      const failure = new ProviderCleanupError(
-        "hopper",
-        observation.resources,
-        { reason: observation.reason },
-        { cause },
-      );
-      bindRetainedArtifactCleanup(failure, cause);
-      failures.push(failure);
-    }
-    try {
-      await this.#probeResources.retryCleanup();
-    } catch (cause: unknown) {
-      const observation = ArtifactReaderFailure.cleanupObservation(
-        cause,
-        this.#probeResources.cleanupResources,
-      );
-      const failure = new ProviderCleanupError(
-        "hopper",
-        observation.resources,
-        { reason: observation.reason },
-        { cause },
-      );
-      bindRetainedArtifactCleanup(failure, cause);
-      failures.push(failure);
+    for (const scope of [this.#preparedImageResources, this.#probeResources]) {
+      try {
+        await scope.retryCleanup();
+      } catch (cause: unknown) {
+        const observation = ArtifactReaderFailure.cleanupObservation(
+          cause,
+          scope.cleanupResources,
+        );
+        const failure = new ProviderCleanupError(
+          "hopper",
+          observation.resources,
+          { reason: observation.reason },
+          { cause },
+        );
+        bindRetainedArtifactCleanup(failure, cause);
+        failures.push(failure);
+      }
     }
     if (usesLinuxDemo(this.options)) {
       try {

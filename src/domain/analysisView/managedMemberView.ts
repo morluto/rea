@@ -19,18 +19,13 @@ import {
   type ManagedMemberInspection,
 } from "../managed/managedArtifact.js";
 import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { z } from "zod";
 import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { managedViewIdentityUnknowns } from "./managedArtifactView.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   validateAnalysisViewSubject,
 } from "./analysisViewParent.js";
 import { validateManagedTokenScope } from "../managed/managedInspectionEvidence.js";
@@ -281,10 +276,6 @@ const matchesField = <T extends Row>(
   return typeof value === "string" ? selection.has(value) : null;
 };
 
-const parseMemberReport = createAnalysisViewResultReader(
-  managedMemberInspectionSchema,
-);
-
 /** Everything but the member collections, which are replaced by their counts. */
 const summarizeMembers = (
   report: ManagedMemberInspection,
@@ -330,132 +321,130 @@ const summarizeMembers = (
 };
 
 /** Project authenticated member Evidence without reading a path or invoking a provider. */
-export const projectManagedMemberView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof managedMembersViewRequestSchema>
-  >(admitted, "summary", "managed-members");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Managed member inspection supports summary and managed-members views.",
-    );
-  const parsed = parseMemberReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  // Match the public view boundary's subject check before scope validation.
-  const identity = validateAnalysisViewSubject(
-    parent.subject,
-    report.artifact.sha256,
-  );
-  if (!identity.ok) return identity;
-  const scope = validateManagedTokenScope(
+export const projectManagedMemberView = createReportProjector(
+  managedMemberInspectionSchema,
+  ["summary", "managed-members"],
+  "Managed member inspection supports summary and managed-members views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof managedMembersViewRequestSchema>,
     report,
-    parent.operation,
-    parent.evidenceId,
-  );
-  if (!scope.ok) return scope;
-  const coordinates = report.unresolved_definitions;
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_managed_members"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
-    unknowns: [
-      "Collection counts and pages cover producer-returned rows; member completeness remains the original coverage, not an absence claim about unreturned rows.",
-      ...(report.selection === null
-        ? []
-        : [MANAGED_MEMBER_SCOPE_GUIDANCE.selectedNominalRows]),
-      ...(coordinates === undefined
-        ? []
-        : [
-            MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedTypeRows,
-            coordinates.method_names_examined
-              ? MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedMethodRows
-              : MANAGED_MEMBER_SCOPE_GUIDANCE.unexaminedMethodRows,
-          ]),
-      ...managedViewIdentityUnknowns(
-        parent,
-        report.identity_scope.requires_mvid,
-      ),
-    ],
-  };
-  if (view.kind === "summary") {
-    const summary = summarizeMembers(report);
-    const total = Object.values(summary.reported_counts).reduce<number>(
-      (sum, count) => sum + (count ?? 0),
-      0,
+  ) => {
+    // Match the public view boundary's subject check before scope validation.
+    const identity = validateAnalysisViewSubject(
+      parent.subject,
+      report.artifact.sha256,
     );
-    return completeSummaryView(shared, view, summary, total);
-  }
-  const selected = collectionPage(report, view);
-  if (selected === null)
-    return invalidAnalysisView(
-      view.collection === "unresolved_definitions"
-        ? "The parent Evidence did not record unresolved_definitions. Repeat inspect_managed_members to obtain checked coordinates."
-        : `The parent Evidence did not examine ${view.collection}; repeat inspect_managed_members with the current runtime to record it.`,
-      "collection",
+    if (!identity.ok) return identity;
+    const scope = validateManagedTokenScope(
+      report,
+      parent.operation,
+      parent.evidenceId,
     );
-  const { page, total } = selected;
-  if (
-    "unresolved_filter_rows" in page &&
-    page.unresolved_filter_rows !== undefined &&
-    page.unresolved_filter_rows > 0
-  )
-    shared.unknowns.push(
-      `${page.unresolved_filter_rows} source rows have unknown requested names or declaring types and may match the filters; the matched total excludes them.`,
-    );
-  const envelope = {
-    kind: "managed-members" as const,
-    view,
-    ...shared,
-    module: report.module,
-    signature_resolution: report.signature_resolution,
-    nesting_read: report.nesting_read,
-    identity_scope: report.identity_scope,
-    selection: report.selection,
-    method_rows: report.method_rows,
-    ...(view.collection === "unresolved_definitions" &&
-    coordinates !== undefined
-      ? {
-          unresolved_method_names_examined: coordinates.method_names_examined,
-        }
-      : {}),
-    source_metadata_status: report.metadata.status,
-    ...(report.metadata.unresolved_module_name === undefined
-      ? {}
-      : {
-          unresolved_module_name: report.metadata.unresolved_module_name,
-        }),
-    source_coverage:
-      view.collection === "user_strings" && report.user_strings !== null
+    if (!scope.ok) return scope;
+    const coordinates = report.unresolved_definitions;
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_managed_members"),
+      artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      unknowns: [
+        "Collection counts and pages cover producer-returned rows; member completeness remains the original coverage, not an absence claim about unreturned rows.",
+        ...(report.selection === null
+          ? []
+          : [MANAGED_MEMBER_SCOPE_GUIDANCE.selectedNominalRows]),
+        ...(coordinates === undefined
+          ? []
+          : [
+              MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedTypeRows,
+              coordinates.method_names_examined
+                ? MANAGED_MEMBER_SCOPE_GUIDANCE.unresolvedMethodRows
+                : MANAGED_MEMBER_SCOPE_GUIDANCE.unexaminedMethodRows,
+            ]),
+        ...managedViewIdentityUnknowns(
+          parent,
+          report.identity_scope.requires_mvid,
+        ),
+      ],
+    };
+    if (view.kind === "summary") {
+      const summary = summarizeMembers(report);
+      const total = Object.values(summary.reported_counts).reduce<number>(
+        (sum, count) => sum + (count ?? 0),
+        0,
+      );
+      return completeSummaryView(shared, view, summary, total);
+    }
+    const selected = collectionPage(report, view);
+    if (selected === null)
+      return invalidAnalysisView(
+        view.collection === "unresolved_definitions"
+          ? "The parent Evidence did not record unresolved_definitions. Repeat inspect_managed_members to obtain checked coordinates."
+          : `The parent Evidence did not examine ${view.collection}; repeat inspect_managed_members with the current runtime to record it.`,
+        "collection",
+      );
+    const { page, total } = selected;
+    if (
+      "unresolved_filter_rows" in page &&
+      page.unresolved_filter_rows !== undefined &&
+      page.unresolved_filter_rows > 0
+    )
+      shared.unknowns.push(
+        `${page.unresolved_filter_rows} source rows have unknown requested names or declaring types and may match the filters; the matched total excludes them.`,
+      );
+    const envelope = {
+      kind: "managed-members" as const,
+      view,
+      ...shared,
+      module: report.module,
+      signature_resolution: report.signature_resolution,
+      nesting_read: report.nesting_read,
+      identity_scope: report.identity_scope,
+      selection: report.selection,
+      method_rows: report.method_rows,
+      ...(view.collection === "unresolved_definitions" &&
+      coordinates !== undefined
         ? {
-            state: report.user_strings.state,
-            issues: report.user_strings.issues,
+            unresolved_method_names_examined: coordinates.method_names_examined,
           }
-        : report.coverage,
-  };
-  type PageRow = (typeof page.rows)[number];
-  const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
-    page.rows,
-    { offset: 0, limit: page.rows.length },
-    { matches: undefined, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...envelope,
-        page: { ...page, rows: [] },
-        coverage: PLACEHOLDER_COVERAGE,
-      } as unknown as JsonValue,
-      facet: `managed ${view.collection}`,
-    },
-  );
-  if (!bounded.ok) return bounded;
-  // Every selection owns its row array. Keep the collection-specific row type.
-  page.rows.length = bounded.value.rows.length;
-  return ok({
-    ...envelope,
-    page,
-    coverage: pageViewCoverage(view.offset, page.rows.length, total),
-  });
-};
+        : {}),
+      source_metadata_status: report.metadata.status,
+      ...(report.metadata.unresolved_module_name === undefined
+        ? {}
+        : {
+            unresolved_module_name: report.metadata.unresolved_module_name,
+          }),
+      source_coverage:
+        view.collection === "user_strings" && report.user_strings !== null
+          ? {
+              state: report.user_strings.state,
+              issues: report.user_strings.issues,
+            }
+          : report.coverage,
+    };
+    type PageRow = (typeof page.rows)[number];
+    const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
+      page.rows,
+      { offset: 0, limit: page.rows.length },
+      { matches: undefined, project: (row) => row },
+      {
+        parentEvidenceId: parent.evidenceId,
+        envelope: {
+          ...envelope,
+          page: { ...page, rows: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+        facet: `managed ${view.collection}`,
+      },
+    );
+    if (!bounded.ok) return bounded;
+    // Every selection owns its row array. Keep the collection-specific row type.
+    page.rows.length = bounded.value.rows.length;
+    return ok({
+      ...envelope,
+      page,
+      coverage: pageViewCoverage(view.offset, page.rows.length, total),
+    });
+  },
+);

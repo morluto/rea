@@ -15,7 +15,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
 } from "../resources/index.js";
 import {
   deliverCliAnalysisEvidence,
@@ -72,8 +72,7 @@ export const createArtifactInspectionService = (
   const resources = new ArtifactResourceScope();
   return {
     inspect: (input, { signal }) => inspect(input, resources, signal),
-    close: () =>
-      closeArtifactResources(() => resources.close(), provider, operation),
+    close: () => closeArtifactScope(resources, provider, operation),
   };
 };
 

@@ -1,22 +1,14 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { isMachOFormat } from "../binaryTargetTypes.js";
 import { machoSliceEncryptionViewSchema } from "../apple/machoEncryption.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 import { ok } from "../result.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectTarget } from "../evidence.js";
 
@@ -60,6 +52,13 @@ export const machoViewRows = {
   provenance: exactRows(shape.provenance),
 };
 
+type MachoPageSelection = {
+  [Facet in keyof typeof machoViewRows]: {
+    view: z.output<typeof machoViewRequestSchema> & { facet: Facet };
+    item: z.output<(typeof machoViewRows)[Facet]>;
+  };
+}[keyof typeof machoViewRows];
+
 /** The producer's own coverage of the paged collection, not of this page. */
 export const machoViewContextSchema = z.strictObject({
   source_total: z.int().nonnegative().nullable(),
@@ -92,8 +91,6 @@ export const machoSummarySchema = z.strictObject({
 });
 
 type MachoReport = z.output<typeof inspectMachoSchema>;
-
-const readMachoReport = createAnalysisViewResultReader(inspectMachoSchema);
 
 /** Counts replace rows; every collection caveat stays in the limitations. */
 const summarizeMacho = (
@@ -136,112 +133,83 @@ const summarizeMacho = (
 };
 
 /** Project retained inspect_macho Evidence without rerunning native tools. */
-export const projectMachoView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof machoViewRequestSchema>
-  >(admitted, "summary", "macho");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Mach-O inspection supports summary and macho views.",
-    );
-  const parsed = readMachoReport(parent);
-  if (!parsed.ok) return parsed;
-  const file = evidenceFileTarget(parent);
-  if (file !== undefined && !isMachOFormat(file.format))
-    return invalidAnalysisViewSubject(
-      "Mach-O parent Evidence subject must identify a thin or universal Mach-O.",
-    );
-  const report = parsed.value;
-  const incomplete = MACHO_COLLECTIONS.filter(
-    (name) => !report[name].exhaustive,
-  );
-  const subject = evidenceSubjectTarget(parent.subject);
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_macho"),
-    artifact:
-      subject === undefined
-        ? { path: "", sha256: null }
-        : { path: subject.path, sha256: subject.sha256 },
-    unknowns: [
-      ...(incomplete.length === 0
-        ? []
-        : [
-            `Inspection did not establish exhaustive ${incomplete.join(", ")}; page exhaustion does not establish absence of unreturned rows.`,
-          ]),
-      ...(file === undefined
-        ? [
-            "The parent has no recorded subject, so the inspected artifact path and SHA-256 are unknown.",
-          ]
-        : []),
-    ],
-  };
-  if (view.kind === "summary") {
-    const { summary, limitations, returned } = summarizeMacho(
-      report,
-      parent.limitations,
-    );
-    return completeSummaryView(
-      { ...shared, limitations },
-      view,
-      summary,
-      returned,
-    );
-  }
-  const source =
-    view.facet === "provenance"
-      ? {
-          items: report.provenance,
-          total: report.provenance.length,
-          exhaustive: true,
-          limitations: [],
-        }
-      : report[view.facet];
-  const common = {
-    kind: "macho" as const,
-    ...shared,
-    limitations: uniqueSorted([
-      ...parent.limitations,
-      ...report.limitations,
-      ...source.limitations,
-    ]),
-    source_total: source.total,
-    source_exhaustive: source.exhaustive,
-  };
-  const page = <Facet extends MachoCollection | "provenance", Row>(
-    facet: Facet,
-    rows: Row[],
+export const projectMachoView = createReportProjector(
+  inspectMachoSchema,
+  ["summary", "macho"],
+  "Mach-O inspection supports summary and macho views.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof machoViewRequestSchema>,
+    retainedReport,
   ) => {
-    const item = rows.slice(view.offset, view.offset + view.limit);
-    return {
-      ...common,
-      view: { ...view, facet },
-      item,
-      coverage: pageViewCoverage(view.offset, item.length, rows.length),
+    const file = evidenceFileTarget(parent);
+    if (file !== undefined && !isMachOFormat(file.format))
+      return invalidAnalysisViewSubject(
+        "Mach-O parent Evidence subject must identify a thin or universal Mach-O.",
+      );
+    const report = retainedReport;
+    const incomplete = MACHO_COLLECTIONS.filter(
+      (name) => !report[name].exhaustive,
+    );
+    const subject = evidenceSubjectTarget(parent.subject);
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_macho"),
+      artifact:
+        subject === undefined
+          ? { path: "", sha256: null }
+          : { path: subject.path, sha256: subject.sha256 },
+      unknowns: [
+        ...(incomplete.length === 0
+          ? []
+          : [
+              `Inspection did not establish exhaustive ${incomplete.join(", ")}; page exhaustion does not establish absence of unreturned rows.`,
+            ]),
+        ...(file === undefined
+          ? [
+              "The parent has no recorded subject, so the inspected artifact path and SHA-256 are unknown.",
+            ]
+          : []),
+      ],
     };
-  };
-  switch (view.facet) {
-    case "entrypoints":
-      return ok(page("entrypoints", report.entrypoints.items));
-    case "architectures":
-      return ok(page("architectures", report.architectures.items));
-    case "build_metadata":
-      return ok(page("build_metadata", report.build_metadata.items));
-    case "load_commands":
-      return ok(page("load_commands", report.load_commands.items));
-    case "dependencies":
-      return ok(page("dependencies", report.dependencies.items));
-    case "imports":
-      return ok(page("imports", report.imports.items));
-    case "exports":
-      return ok(page("exports", report.exports.items));
-    case "segments":
-      return ok(page("segments", report.segments.items));
-    case "encryption":
-      return ok(page("encryption", report.encryption.items));
-    case "provenance":
-      return ok(page("provenance", report.provenance));
-  }
-};
+    if (view.kind === "summary") {
+      const { summary, limitations, returned } = summarizeMacho(
+        report,
+        parent.limitations,
+      );
+      return completeSummaryView(
+        { ...shared, limitations },
+        view,
+        summary,
+        returned,
+      );
+    }
+    const source =
+      view.facet === "provenance"
+        ? {
+            items: report.provenance,
+            total: report.provenance.length,
+            exhaustive: true,
+            limitations: [],
+          }
+        : report[view.facet];
+    const common = {
+      kind: "macho" as const,
+      ...shared,
+      limitations: uniqueSorted([
+        ...parent.limitations,
+        ...report.limitations,
+        ...source.limitations,
+      ]),
+      source_total: source.total,
+      source_exhaustive: source.exhaustive,
+    };
+    const item = source.items.slice(view.offset, view.offset + view.limit);
+    // The selected facet and its rows come from the same retained collection.
+    const selection = { view: { ...view }, item } as MachoPageSelection;
+    return ok({
+      ...common,
+      ...selection,
+      coverage: pageViewCoverage(view.offset, item.length, source.items.length),
+    });
+  },
+);

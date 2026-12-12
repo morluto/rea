@@ -5,26 +5,17 @@ import type {
   ElectronDynamicCodeSource,
 } from "../../domain/javascript/electronStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
-import {
-  javascriptAnalysisCoverage,
-  type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
-} from "./JavaScriptArtifactGraphContext.js";
+import type { JavaScriptArtifactGraphContext } from "./JavaScriptArtifactGraphContext.js";
 import { astObservationEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
 import {
   addElectronInferenceEdge,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
+  type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
-
-interface DynamicCodeInput {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
-  readonly value: ElectronDynamicCodeFinding;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
-}
 
 const CACHED_DATA_COMPILATION_LIMITATION =
   "Source syntax declares or may supply cachedData to a V8 compilation API. Static analysis does not establish valid cache bytes, V8 acceptance, or execution; logic inside a possible cache remains unknown.";
@@ -37,22 +28,31 @@ const CACHED_DATA_COMPILATION_LIMITATION =
 export const addElectronDynamicCodeBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const value of javascript.electron.dynamic_code ?? [])
       addDynamicCodeSite({ context, file, value, coverage });
   }
 };
 
-const addDynamicCodeSite = (input: DynamicCodeInput): void => {
+const addDynamicCodeSite = (
+  input: ElectronFindingInput<ElectronDynamicCodeFinding>,
+): void => {
   const { context, file, value, coverage } = input;
   if (!isPossibleCachedDataCompilation(value)) return;
   const source = electronFindingSourceNode(context, file, value);
   if (source === undefined) return;
   const cache = value.cached_data;
   const resolved = resolveCache(context, file, cache);
+  const cacheProperties = {
+    cache_path: cache.source_path,
+    cache_expression: cache.source_expression,
+    cache_path_base:
+      cache.source_path === null ? null : (cache.source_path_base ?? null),
+    resolved_cache_path: resolved?.resolved_path ?? null,
+    resolution_status: resolved?.resolution_status ?? null,
+    resolution_context: resolved?.resolution_context ?? null,
+    candidate_cache_path: resolved?.candidate_path ?? null,
+  };
   const node = context.accumulator.addNode({
     kind: "unknown",
     identity: electronObservationIdentity(
@@ -72,16 +72,7 @@ const addDynamicCodeSite = (input: DynamicCodeInput): void => {
         properties: {
           api: value.api,
           cached_data_status: value.cached_data_status,
-          cache_path: cache.source_path,
-          cache_expression: cache.source_expression,
-          cache_path_base:
-            cache.source_path === null
-              ? null
-              : (cache.source_path_base ?? null),
-          resolved_cache_path: resolved?.resolved_path ?? null,
-          resolution_status: resolved?.resolution_status ?? null,
-          resolution_context: resolved?.resolution_context ?? null,
-          candidate_cache_path: resolved?.candidate_path ?? null,
+          ...cacheProperties,
           resolution_limitations: resolved?.limitations ?? [],
           source_text: value.source_text.value,
           source_expression: value.source_text.expression,
@@ -108,14 +99,7 @@ const addDynamicCodeSite = (input: DynamicCodeInput): void => {
     operation: "associate-v8-cached-data-compilation",
     properties: {
       api: value.api,
-      cache_path: cache.source_path,
-      cache_expression: cache.source_expression,
-      cache_path_base:
-        cache.source_path === null ? null : (cache.source_path_base ?? null),
-      resolved_cache_path: resolved?.resolved_path ?? null,
-      resolution_status: resolved?.resolution_status ?? null,
-      resolution_context: resolved?.resolution_context ?? null,
-      candidate_cache_path: resolved?.candidate_path ?? null,
+      ...cacheProperties,
       resolution_limitations: resolved?.limitations ?? [],
     },
     limitations: [CACHED_DATA_COMPILATION_LIMITATION],

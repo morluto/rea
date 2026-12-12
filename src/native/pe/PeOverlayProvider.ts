@@ -1,7 +1,7 @@
 import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   assertArtifactReadActive,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -22,11 +22,7 @@ export class PeOverlayProvider implements PeOverlayPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      PE_OVERLAY_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, PE_OVERLAY_PROVIDER, OPERATION);
   }
 
   inspect(input: InspectPeOverlayInput, options?: ExecutionOptions) {

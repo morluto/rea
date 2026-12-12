@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -14,13 +15,7 @@ import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 const OPERATION = "inspect_deb_package";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class DebPackageService {
-  constructor(readonly provider: DebPackagePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class DebPackageService extends ArtifactProviderService<DebPackagePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

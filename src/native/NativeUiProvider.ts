@@ -1,5 +1,8 @@
-import { retryNativeRuntimeCleanup } from "./retryNativeRuntimeCleanup.js";
-import { NativeOperationQueue } from "./NativeOperationQueue.js";
+import {
+  retryNativeRuntimeCleanup,
+  type NativeRuntimeCleanupFailure,
+} from "./retryNativeRuntimeCleanup.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -88,7 +91,7 @@ export class NativeUiProvider implements AnalysisProvider {
 
 class NativeUiClient implements AnalysisClient {
   readonly #pendingRuntimes = new Set<NativeUiHelperRuntime>();
-  readonly #operations = new NativeOperationQueue();
+  readonly #operations = new SerialTaskQueue();
   #closed = false;
 
   constructor(
@@ -271,10 +274,7 @@ class NativeUiClient implements AnalysisClient {
   }
 
   #cleanupFailure(
-    failures: readonly {
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }[],
+    failures: readonly NativeRuntimeCleanupFailure<NativeUiHelperRuntime>[],
     operation: string,
     partialObservation?: NativeUiObservationResult,
   ): ProviderCleanupError {

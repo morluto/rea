@@ -88,7 +88,7 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
     }
 
     /** The same analyzer universe AutoAnalysisManager filters by canAnalyze(program). */
-    private static Set<String> installedAnalyzerNames() {
+    static Set<String> installedAnalyzerNames() {
         Set<String> names = new HashSet<>();
         for (Analyzer analyzer : ClassSearcher.getInstances(Analyzer.class)) {
             names.add(analyzer.getName());

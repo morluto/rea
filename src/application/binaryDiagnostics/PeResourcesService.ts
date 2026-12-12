@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
@@ -17,13 +18,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_pe_resources";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeResourcesService {
-  constructor(readonly provider: PeResourcesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeResourcesService extends BinaryDiagnosticService<PeResourcesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

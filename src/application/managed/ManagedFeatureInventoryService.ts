@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ManagedFeatureInventoryPort } from "../../ports/managed/ManagedFeatureInventoryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -13,13 +14,7 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 const OPERATION = "inventory_managed_features";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class ManagedFeatureInventoryService {
-  constructor(readonly provider: ManagedFeatureInventoryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class ManagedFeatureInventoryService extends ArtifactProviderService<ManagedFeatureInventoryPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

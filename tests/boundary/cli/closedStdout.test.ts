@@ -148,6 +148,9 @@ process.stdout._writev = (_chunks, callback) => callback(disconnected());
             "t",
             "--row-limit",
             "64",
+            // Complete delivery streams the whole document instead of a summary.
+            "--detail",
+            "complete",
             "--format",
             "json",
           ],

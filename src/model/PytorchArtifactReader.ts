@@ -214,10 +214,11 @@ const interpret = (
 ) => {
   // Every storage persistent ID is inventoried and checked, whether or not a tensor uses it.
   const storages = storageRows([...references.values()], record, budget);
-  const { tensors: placed, uninterpretable } = placeTensors(
-    data.result!,
-    budget,
-  );
+  const {
+    tensors: placed,
+    uninterpretable,
+    unread,
+  } = placeTensors(data.result!, budget);
   const { rows, unnamed } = tensorRows(placed, storages, budget);
   const limitations: string[] = [];
   if (unnamed > 0)
@@ -226,13 +227,22 @@ const interpret = (
     );
   if (uninterpretable > 0)
     limitations.push(
-      `${String(uninterpretable)} tensor rebuild call(s) have arguments that do not state a storage, offset, shape and stride; they remain in pickle.references without tensor rows.`,
+      `${String(uninterpretable)} tensor rebuild call(s) have arguments that do not state a storage, offset, shape and stride, or a dtype for _rebuild_tensor_v3; they remain in pickle.references without tensor rows.`,
+    );
+  if (unread.size > 0)
+    limitations.push(
+      `PyTorch rebuilds ${[...unread]
+        .sort(([left], [right]) => (left < right ? -1 : 1))
+        .map(([name, calls]) => `${String(calls)} tensor(s) with ${name}`)
+        .join(
+          ", ",
+        )}; REA does not read these tensors, so they have no tensor rows. Tensors stored inside them have their own rows.`,
     );
   return {
     rows,
     storages: [...storages.values()],
     limitations,
-    complete: uninterpretable === 0,
+    complete: uninterpretable === 0 && unread.size === 0,
   };
 };
 

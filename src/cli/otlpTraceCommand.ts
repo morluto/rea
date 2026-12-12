@@ -1,9 +1,5 @@
 import type { Logger } from "pino";
 
-import {
-  ArtifactResourceScope,
-  closeArtifactResources,
-} from "../resources/index.js";
 import { OTLP_TRACE_TOOL_CONTRACTS } from "../contracts/otlpTraceToolContracts.js";
 import {
   OTLP_TRACE_OPERATION as operation,
@@ -12,8 +8,8 @@ import {
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
+  createArtifactInspectionService,
   deliverWithService,
-  type EvidenceInspectionService,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -46,10 +42,11 @@ export const registerOtlpTraceCommand = (
   );
 
 /** One-shot trace inspection that owns the file it opens. */
-const createOtlpTraceService = (): EvidenceInspectionService => {
-  const resources = new ArtifactResourceScope();
-  return {
-    inspect: async (input, { signal }) => {
+const createOtlpTraceService = () =>
+  createArtifactInspectionService(
+    OTLP_TRACE_PROVIDER,
+    operation,
+    async (input, resources, signal) => {
       const { inspectOtlpTraceEvidence } =
         await import("../application/otlpTrace/OtlpTraceService.js");
       const inspected = await inspectOtlpTraceEvidence(input, resources, {
@@ -59,11 +56,4 @@ const createOtlpTraceService = (): EvidenceInspectionService => {
         ? { ok: true, value: inspected.value.evidence }
         : inspected;
     },
-    close: () =>
-      closeArtifactResources(
-        () => resources.close(),
-        OTLP_TRACE_PROVIDER,
-        operation,
-      ),
-  };
-};
+  );

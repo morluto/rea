@@ -28,6 +28,7 @@ import {
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { sqliteDatabaseSchema } from "../../src/domain/sqlite/sqliteDatabase.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { budgetedSummaryOf } from "../fixtures/mcpClientProjection.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -1103,6 +1104,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       table: "records",
       columns,
       row_limit: 1,
+      detail: "complete",
     };
     // Admit this fixture's array elements and root members so the test still
     // reaches SQLite's own capacity boundary rather than transport admission.
@@ -1523,5 +1525,86 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
       expect(Buffer.compare(await readFile(path), original)).toBe(0);
     }
+  },
+);
+
+cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
+  "summarizes rows over the agent result budget and keeps the complete cells retained",
+  async () => {
+    const { call } = await connectLocalToolsMcp(
+      {},
+      onTestFinished,
+      {},
+      undefined,
+      "budgeted",
+    );
+    const root = await createTestTempDirectory("rea-sqlite-budget-");
+    const path = join(root, "notes.db");
+    writeDatabaseFixture(
+      path,
+      `CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);
+        INSERT INTO notes(body) VALUES ('short');
+        ${"INSERT INTO notes(body) VALUES ('bulk-' || hex(randomblob(40000)));".repeat(4)}`,
+    );
+    const inventory = await call("inspect_sqlite_database", { path });
+    expect(inventory.isError, JSON.stringify(inventory.content)).not.toBe(true);
+    expect(
+      sqliteDatabaseSchema.parse(
+        parseEvidence(inventory.structuredContent).normalized_result,
+      ).schema.tables,
+    ).toMatchObject([{ name: "notes" }]);
+
+    const summarized = await call("inspect_sqlite_database", {
+      path,
+      table: "notes",
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const summary = parseEvidence(budgetedSummaryOf(summarized));
+    expect(summary).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "inspect_sqlite_database",
+        summary: {
+          schema_scope: "selected_table",
+          table_count: 1,
+          rows: {
+            table: "notes",
+            column_count: 2,
+            returned_rows: 5,
+            truncated: false,
+            order: "rowid",
+            next_row_offset: null,
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(summary)).not.toContain("bulk-");
+    const { parent_evidence_id: parentId } = summary.normalized_result as {
+      readonly parent_evidence_id: string;
+    };
+    // The retained parent is read without reopening the database.
+    const moved = `${path}.moved`;
+    await rename(path, moved);
+    const retained = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parentId },
+      view: { kind: "evidence-json", offset: 0 },
+    });
+    expect(retained.isError, JSON.stringify(retained.content)).not.toBe(true);
+    expect(JSON.stringify(retained.structuredContent)).toContain("short");
+    await rename(moved, path);
+
+    const complete = await call("inspect_sqlite_database", {
+      path,
+      table: "notes",
+      detail: "complete",
+    });
+    const evidence = parseEvidence(complete.structuredContent);
+    expect(evidence.evidence_id).toBe(parentId);
+    expect(
+      sqliteDatabaseSchema.parse(evidence.normalized_result).rows?.values,
+    ).toHaveLength(5);
   },
 );

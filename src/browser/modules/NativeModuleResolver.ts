@@ -98,7 +98,6 @@ const moduleResolverFailure = (
 
 /** Use native import.meta.resolve in an owned context with locally fulfilled requests. */
 export class NativeModuleResolver implements WebModuleResolutionPort {
-  #tail: Promise<void> = Promise.resolve();
   readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: AnalysisCleanupLease | undefined;
 
@@ -117,18 +116,10 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
     input: Parameters<WebModuleResolutionPort["resolve"]>[0],
     options?: ExecutionOptions,
   ): ReturnType<WebModuleResolutionPort["resolve"]> {
-    if (this.#closeState.requested)
-      return Promise.resolve(err(this.#closedError()));
-    const operation = this.#tail.then(() =>
-      this.#closeState.requested
-        ? err(this.#closedError())
-        : this.#resolve(input, options),
+    return this.#closeState.run(
+      () => this.#resolve(input, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   async #resolve(
@@ -325,7 +316,7 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
   }
 
   async close(): Promise<void> {
-    return this.#closeState.closeAfter(this.#tail, () => this.#retryCleanup());
+    return this.#closeState.close(() => this.#retryCleanup());
   }
 
   #closedError(): AnalysisError {

@@ -34,6 +34,7 @@ import {
   type DifficultyRecord,
   type SolveRecord,
   type StopReason,
+  type PartialTaskMeasurement,
 } from "../../domain/desktop/taskDifficulty.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -310,7 +311,7 @@ export const measureBuildTask = async (
         bundle: request.bundle,
         task: task,
         solves: [...solves],
-      });
+      } satisfies PartialTaskMeasurement);
     return failure;
   };
   let agentenv: string | null = null;

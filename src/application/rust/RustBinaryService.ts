@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
   metadataReportAnswersSelection,
   metadataReportSubjectFacts,
@@ -17,13 +18,7 @@ import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.
 const OPERATION = "inspect_rust_binary";
 
 /** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
-export class RustBinaryService {
-  constructor(readonly provider: RustBinaryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class RustBinaryService extends ArtifactProviderService<RustBinaryPort> {
   /** Inspect one explicitly selected file without acquiring a binary session. */
   inspect(
     rawInput: unknown,

@@ -38,8 +38,7 @@ import {
 import { openAndVerifyLargeFixture } from "./lib/real-hopper-exhaustive-search.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
@@ -628,48 +627,14 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Hopper command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [primaryFailure, cleanupFailure],
-              "Hopper verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Real-Hopper verification failed; retained workspace: ${workspace}`,
-    { cause: primaryFailure },
-  );
-await workspaceFixture.release();
+const completedVerifierRun = await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspaceFixture,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Real-Hopper",
+  commandLabel: "Hopper",
+});
 await writeVerificationReport({
   verifier_run: completedVerifierRun,
   ...summary,
