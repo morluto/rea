@@ -378,6 +378,13 @@
       "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
     }
   },
+  "src/javascript/recovery/RecoveryFiles.ts": {
+    "\"The JavaScript recovery total input allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The Wakaru recovery total input allowance (RECOVERY_LIMITS.inputBytes) is a fixed producer budget with no runtime override."
+    }
+  },
   "src/kuna/KunaProjectReader.ts": {
     "`Kuna's buffered function-text allowance of ${String(KUNA_FUNCTION_TEXT_BYTES)} bytes`": {
       "class": "pending",

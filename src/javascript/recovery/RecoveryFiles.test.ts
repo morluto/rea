@@ -5,6 +5,7 @@ import {
   realpath,
   stat,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactFileCleanupFailure } from "../../resources/ArtifactFileOperation.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -24,6 +26,7 @@ import {
 import { readWithoutFifoWriter } from "../../../tests/fixtures/fifoInput.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { readRecoveryFile, snapshotRecoveryInputs } from "./RecoveryFiles.js";
+import { RECOVERY_LIMITS } from "./WakaruRelease.js";
 
 vi.mock("../../filesystem/RegularFile.js", async (importOriginal) => {
   const actual =
@@ -263,6 +266,33 @@ it("reports a file and directory name clash as an input error", async () => {
     expect.objectContaining({ path: ["additional_paths"] }),
   ]);
   expect((failure as AnalysisInputError).cause).toBe(clash);
+});
+
+it("names the fixed total input allowance when a selected input exhausts it", async () => {
+  const root = await createTestTempDirectory("rea-recovery-input-allowance-");
+  const selected = join(root, "bundle.js");
+  const snapshots = join(root, "snapshots");
+  await writeFile(selected, "");
+  await truncate(selected, RECOVERY_LIMITS.inputBytes + 1);
+  const failure = await snapshotRecoveryInputs([selected], snapshots).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(failure).toMatchObject({
+    fixedAllowance: {
+      name: "The JavaScript recovery total input allowance",
+      kind: "input",
+      limit: RECOVERY_LIMITS.inputBytes,
+      unit: "bytes",
+    },
+    retryable: false,
+    reportedLimits: {
+      maximum_input_bytes: RECOVERY_LIMITS.inputBytes,
+      remaining_input_bytes: RECOVERY_LIMITS.inputBytes,
+    },
+  });
+  if (!(failure instanceof AnalysisResourceConstraintError)) return;
+  expect(failure.remediationAction).toBeUndefined();
 });
 
 it("keeps an unrelated snapshot write failure unchanged", async () => {
