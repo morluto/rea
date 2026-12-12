@@ -37,6 +37,21 @@ import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
 
+const ignoreMissingStagedEntry = (cause: unknown): undefined => {
+  if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+    return undefined;
+  throw cause;
+};
+
+/** A concurrent removal is benign during staging observations. */
+export const lstatStagedEntry = (path: string | Buffer) =>
+  lstat(path).catch(ignoreMissingStagedEntry);
+
+export const openStagedDirectory = (path: string | Buffer) =>
+  opendir(path, { encoding: "buffer" as BufferEncoding }).catch(
+    ignoreMissingStagedEntry,
+  );
+
 /** One regular file or unpublished filesystem entry in a private extraction. */
 export interface FirmwareEntry {
   readonly relativePath: string;
@@ -392,24 +407,14 @@ export const inventoryFirmwareOutput = async (
     throwIfFirmwareInventoryCancelled(signal, operation, deadline);
     const directory = pending.pop();
     if (directory === undefined) break;
-    const directoryStat = await lstat(directory).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
-      throw cause;
-    });
+    const directoryStat = await lstatStagedEntry(directory);
     if (
       directoryStat === undefined ||
       !directoryStat.isDirectory() ||
       directoryStat.isSymbolicLink()
     )
       continue;
-    const handle = await opendir(directory, {
-      encoding: "buffer" as BufferEncoding,
-    }).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
-      throw cause;
-    });
+    const handle = await openStagedDirectory(directory);
     if (handle === undefined) continue;
     const names: string[] = [];
     for await (const entry of handle) {
@@ -452,15 +457,7 @@ export const inventoryFirmwareOutput = async (
         try {
           throwIfFirmwareInventoryCancelled(signal, operation, deadline);
           const path = join(directory, name);
-          const stat = await lstat(path).catch((cause: unknown) => {
-            if (
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ENOENT"
-            )
-              return undefined;
-            throw cause;
-          });
+          const stat = await lstatStagedEntry(path);
           if (stat === undefined) continue;
           const linkTarget = stat.isSymbolicLink()
             ? observedSymlinkTarget(
