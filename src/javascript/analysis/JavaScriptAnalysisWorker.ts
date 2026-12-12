@@ -85,6 +85,7 @@ import {
   readJavaScriptAnalysisTransfer,
   javaScriptForwardedTransferRemediation,
   javaScriptTransferRetentionBytes,
+  measureJavaScriptAnalysisTransfer,
 } from "./JavaScriptAnalysisTransfer.js";
 import type {
   JavaScriptSourceCacheEntryMetadata,
@@ -197,6 +198,7 @@ export class JavaScriptAnalysisWorker {
   #retained = new Budget(0);
   #staticCapacityBytes = 0;
   #lastTransferMetrics: JavaScriptSourceTransferMetrics | undefined;
+  #lastGraphCharge = 0;
   /** Null when the runtime enforces the V8 heap flags instead. */
   readonly #processMemoryLimitBytes: number | null;
   readonly #onStdout = (chunk: Buffer | string): void => {
@@ -321,8 +323,39 @@ export class JavaScriptAnalysisWorker {
     this.#nextSourceIndex = 0;
     this.#parentCapacityExhaustion = undefined;
     this.#applicationProjectionFailure = undefined;
+    this.#lastGraphCharge = 0;
     this.#refreshResultBudget();
     return true;
+  }
+
+  /** Refund parent result-budget bytes discarded when fitting into application graph ceilings. */
+  settleGraphRetention(
+    retainedProjection: JavaScriptSemanticFileProjection | null,
+  ): void {
+    const charged = this.#lastGraphCharge;
+    this.#lastGraphCharge = 0;
+    if (charged === 0) return;
+    if (
+      retainedProjection === null ||
+      (retainedProjection.nodes.length === 0 &&
+        retainedProjection.relations.length === 0 &&
+        retainedProjection.unknowns.length === 0 &&
+        retainedProjection.fingerprints.length === 0 &&
+        retainedProjection.evidenceContexts.length === 0)
+    ) {
+      this.#retained.refund(charged);
+      return;
+    }
+    const transfer = measureJavaScriptAnalysisTransfer(
+      null,
+      retainedProjection,
+    );
+    const retainedEstimate = javaScriptTransferRetentionBytes(
+      transfer.graphBytes,
+      transfer.graphRecords,
+    );
+    const refund = Math.max(0, charged - retainedEstimate);
+    if (refund > 0) this.#retained.refund(refund);
   }
 
   /** Keep the limit and usage in one V8 observation for every admission path. */
@@ -371,6 +404,7 @@ export class JavaScriptAnalysisWorker {
     const id = randomUUID();
     const sourceIndex = this.#nextSourceIndex++;
     this.#lastTransferMetrics = undefined;
+    this.#lastGraphCharge = 0;
     this.#applicationProjectionFailure = undefined;
     this.#parentCapacityExhaustion = undefined;
     this.#revokedStaticProjections = [];
@@ -583,6 +617,7 @@ export class JavaScriptAnalysisWorker {
         this.#retained.chargeOverCommitting(
           moduleEstimate + (retainGraph ? graphEstimate : 0),
         );
+        this.#lastGraphCharge = retainGraph ? graphEstimate : 0;
         if (retainGraph) {
           this.#lastTransferMetrics = {
             staticBytes,
@@ -712,6 +747,7 @@ export class JavaScriptAnalysisWorker {
     | undefined
   > {
     this.#lastTransferMetrics = undefined;
+    this.#lastGraphCharge = 0;
     if (isAbortedSignal(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
@@ -826,6 +862,7 @@ export class JavaScriptAnalysisWorker {
         this.#retained.chargeOverCommitting(
           moduleEstimate + (retainGraph ? graphEstimate : 0),
         );
+        this.#lastGraphCharge = retainGraph ? graphEstimate : 0;
         result =
           cached.projection === null || retainGraph
             ? ok({

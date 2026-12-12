@@ -129,7 +129,10 @@ export interface JavaScriptSemanticGraphProjection {
   /** Fit a per-file-bounded projection into remaining application capacity deterministically. */
   readonly fitAndAdoptFileProjection: (
     projection: JavaScriptSemanticFileProjection,
-  ) => void;
+  ) => {
+    readonly trimmed: boolean;
+    readonly retainedProjection: JavaScriptSemanticFileProjection | null;
+  };
   /** Preserve JavaScript-source unknowns; other file kinds have no semantic module. */
   readonly recordUnavailableFile: (
     file: JavaScriptArtifactFile,
@@ -526,7 +529,7 @@ export const createJavaScriptSemanticGraphProjection = (
           if (remainingUnknowns <= fileUnknownCeiling)
             unknownCeilingsReached.total = true;
         }
-        return;
+        return { trimmed: false, retainedProjection: projection };
       }
       const candidateKept: JavaScriptSemanticGraphNode[] = [];
       for (const node of newNodes) {
@@ -557,8 +560,12 @@ export const createJavaScriptSemanticGraphProjection = (
         state.nodes.set(node.node_id, node);
         state.nodesByLookupKey.set(semanticNodeIdentityLookupKey(node), node);
       }
+      const keptRoots: string[] = [];
       for (const root of projection.roots) {
-        if (state.nodes.has(root)) state.roots.add(root);
+        if (state.nodes.has(root)) {
+          state.roots.add(root);
+          keptRoots.push(root);
+        }
       }
       const keptRelations = projection.relations.filter(
         (relation) =>
@@ -611,9 +618,13 @@ export const createJavaScriptSemanticGraphProjection = (
         referencedContextIds.add(unknown.evidence.context_id);
       for (const fingerprint of keptFingerprints)
         referencedContextIds.add(fingerprint.evidence.context_id);
+      const keptContexts: JavaScriptSemanticFileProjection["evidenceContexts"][number][] =
+        [];
       for (const context of projection.evidenceContexts) {
-        if (referencedContextIds.has(context.context_id))
+        if (referencedContextIds.has(context.context_id)) {
           state.evidenceContexts.adopt(context);
+          keptContexts.push(context);
+        }
       }
       if (nodesDroppedByApp || projection.nodesTruncated) {
         truncatedFiles += 1;
@@ -623,6 +634,31 @@ export const createJavaScriptSemanticGraphProjection = (
       if (unknownsDroppedByApp) unknownCeilingsReached.total = true;
       if ((projection.omittedUnknownOccurrences?.length ?? 0) > 0)
         unknownCeilingsReached.perFile = true;
+      if (
+        keptNodes.length === 0 &&
+        keptRelations.length === 0 &&
+        keptUnknowns.length === 0 &&
+        keptFingerprints.length === 0 &&
+        keptContexts.length === 0
+      )
+        return { trimmed: true, retainedProjection: null };
+      return {
+        trimmed: true,
+        retainedProjection: {
+          roots: keptRoots,
+          nodesTruncated: projection.nodesTruncated,
+          ...(projection.omittedUnknownOccurrences === undefined
+            ? {}
+            : {
+                omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
+              }),
+          evidenceContexts: keptContexts,
+          nodes: keptNodes,
+          relations: keptRelations,
+          unknowns: keptUnknowns,
+          fingerprints: keptFingerprints,
+        },
+      };
     },
     recordUnavailableFile: (file, reason, limits, unknownReason) => {
       // Both full and incremental construction enter here. Metadata/native

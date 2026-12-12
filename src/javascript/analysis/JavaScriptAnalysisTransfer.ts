@@ -205,7 +205,7 @@ const isModuleTransferKind = (kind: string): boolean =>
 export const measureJavaScriptAnalysisTransfer = (
   module: JavaScriptModuleSemanticIr | null,
   projection: JavaScriptSemanticFileProjection | null,
-  transferBytes = TRANSFER_BYTES,
+  transferBytes = MAX_TRANSFER_BYTES,
 ): {
   readonly moduleBytes: number;
   readonly moduleRecords: number;

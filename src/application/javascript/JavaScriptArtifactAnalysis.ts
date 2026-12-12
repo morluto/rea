@@ -72,7 +72,10 @@ interface MutableArtifactAnalysis {
 /** Analyze sources behind a hard heap boundary, retaining collected facts on interruption. */
 export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   fileSet: JavaScriptArtifactFileSet,
-  worker: Pick<JavaScriptSourceAnalysisPort, "analyze">,
+  worker: Pick<
+    JavaScriptSourceAnalysisPort,
+    "analyze" | "settleGraphRetention"
+  >,
   projection: JavaScriptSemanticGraphProjection,
   beforeFile: (
     file: JavaScriptArtifactFile,
@@ -152,8 +155,11 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         };
       }
       const applicationProjectionFailure = facts.applicationProjectionFailure;
-      if (facts.projection !== null)
-        projection.fitAndAdoptFileProjection(facts.projection);
+      if (facts.projection !== null) {
+        const fitted = projection.fitAndAdoptFileProjection(facts.projection);
+        if (fitted.trimmed)
+          worker.settleGraphRetention?.(fitted.retainedProjection);
+      }
       const error = result.ok ? null : result.error.error;
       const limits =
         error instanceof AnalysisResourceConstraintError

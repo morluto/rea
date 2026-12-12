@@ -373,4 +373,72 @@ describe("JavaScriptSourceAnalysisCache", () => {
       await scope.close();
     }
   });
+
+  it("refunds parent result-budget reservations when trimmed or discarded via settleGraphRetention", async () => {
+    const worker = new JavaScriptAnalysisWorker(
+      { heapMb: 256, timeoutMs: 30_000 },
+      undefined,
+      3,
+    );
+    try {
+      const code = [
+        "export function f(a, b) {",
+        "  const c = a + b;",
+        "  return { value: c };",
+        "}",
+      ].join("\n");
+      const file1 = makeSourceFile("src/trim1.mjs", code, "6".repeat(64));
+      const file2 = makeSourceFile("src/trim2.mjs", code, "7".repeat(64));
+      const file3 = makeSourceFile("src/trim3.mjs", code, "8".repeat(64));
+      const liveRes = await worker.analyze(file1, {
+        nodes: 20_000,
+        unknowns: 20_000,
+      });
+      expect(liveRes.ok).toBe(true);
+      if (!liveRes.ok || liveRes.value.projection === null)
+        throw new Error("Expected full live projection");
+      const metrics = worker.lastTransferMetrics!;
+      expect(metrics.graphBytes).toBeGreaterThan(0);
+
+      // Simulate full application-level discard of file1's graph and partial trim of file2's cached graph.
+      worker.settleGraphRetention(null);
+      const smallMeta = {
+        path: "/tmp/cached-trim.json",
+        sha256: "a".repeat(64),
+        bytes: 4096,
+        staticBytes: metrics.staticBytes,
+        moduleBytes: metrics.moduleBytes,
+        moduleRecords: metrics.moduleRecords,
+        graphBytes: 1_000_000,
+        graphRecords: 500,
+      };
+      const cachedLarge = await worker.admitCachedSource(
+        file2,
+        "analysis",
+        smallMeta,
+        async () => liveRes.value,
+      );
+      expect(cachedLarge?.ok).toBe(true);
+      worker.settleGraphRetention({
+        roots: [],
+        nodesTruncated: true,
+        evidenceContexts: [],
+        nodes: [],
+        relations: [],
+        unknowns: [],
+        fingerprints: [],
+      });
+
+      // After refunding file2's discarded 1_000_000-byte graph reservation, a third large graph is still admitted.
+      const thirdAdmitted = await worker.admitCachedSource(
+        file3,
+        "analysis",
+        smallMeta,
+        async () => liveRes.value,
+      );
+      expect(thirdAdmitted?.ok).toBe(true);
+    } finally {
+      await worker.close();
+    }
+  });
 });

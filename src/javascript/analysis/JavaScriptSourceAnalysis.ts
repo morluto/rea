@@ -295,6 +295,14 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
     return result;
   }
 
+  settleGraphRetention(
+    retainedProjection: Parameters<
+      JavaScriptAnalysisWorker["settleGraphRetention"]
+    >[0],
+  ): void {
+    this.worker.settleGraphRetention(retainedProjection);
+  }
+
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
