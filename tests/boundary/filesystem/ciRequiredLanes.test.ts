@@ -30,6 +30,46 @@ const workflow = async (filename = "ci.yml") =>
     })
     .parse(parse(await readRepoFile(`../../../.github/workflows/${filename}`)));
 
+it("prepares provider dependencies before restoring the selected build", async () => {
+  const { runs } = z
+    .object({
+      runs: z.object({
+        steps: z.array(
+          z.object({
+            uses: z.string().optional(),
+            run: z.string().optional(),
+            with: z.record(z.string(), z.unknown()).optional(),
+          }),
+        ),
+      }),
+    })
+    .parse(
+      parse(
+        await readRepoFile(
+          "../../../.github/actions/prepare-provider-verification/action.yml",
+        ),
+      ),
+    );
+  const node = runs.steps.findIndex(({ uses }) =>
+    uses?.startsWith("actions/setup-node@"),
+  );
+  const npmCache = runs.steps.findIndex(
+    ({ uses }) => uses === "./.github/actions/npm-cache",
+  );
+  const install = runs.steps.findIndex(({ run }) => run === "npm ci");
+  const artifact = runs.steps.findIndex(
+    ({ uses }) => uses === "./.github/actions/portable-build-cache",
+  );
+  expect(node).toBeGreaterThanOrEqual(0);
+  expect(npmCache).toBeGreaterThan(node);
+  expect(install).toBeGreaterThan(npmCache);
+  expect(artifact).toBeGreaterThan(install);
+  expect(runs.steps[npmCache]?.with?.save ?? "false").toBe("false");
+  expect(runs.steps[artifact]?.with).toEqual({
+    build_cache_artifact: "${{ inputs.build_cache_artifact }}",
+  });
+});
+
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";
   const input = "noble-azure-fallback";
@@ -567,7 +607,9 @@ async function assertProviderCacheCallers(
     for (const job of Object.values(called.jobs))
       expect(
         job.steps.find(
-          (step) => step.uses === "./.github/actions/portable-build-cache",
+          (step) =>
+            step.uses === "./.github/actions/portable-build-cache" ||
+            step.uses === "./.github/actions/prepare-provider-verification",
         )?.with,
       ).toEqual({
         build_cache_artifact: "${{ inputs.build_cache_artifact }}",
