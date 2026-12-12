@@ -25,7 +25,10 @@ import type {
   CanonicalElectronActiveObservationInput,
   ElectronActiveObservationPort,
 } from "../ports/javascript/ElectronActiveObservationPort.js";
-import type { ElectronActiveObservationResult } from "../domain/javascript/electronActiveObservation.js";
+import type {
+  ElectronActiveObservationResult,
+  ElectronActivePartialObservation,
+} from "../domain/javascript/electronActiveObservation.js";
 import {
   AnalysisError,
   primaryAnalysisError,
@@ -313,7 +316,7 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
         error.retainPartialObservation({
           kind: "electron-active-observation",
           capture,
-        });
+        } satisfies ElectronActivePartialObservation);
       outcome = err(error);
     }
     if (application !== undefined) {
@@ -365,7 +368,7 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
                           },
                         }
                       : capture,
-                  },
+                  } satisfies ElectronActivePartialObservation,
                 }),
           },
         );
@@ -459,7 +462,10 @@ const cancelledCapture = (
 ): BrowserObservationError =>
   new BrowserObservationError(OPERATION, "cancelled", {
     cause: reason,
-    partialObservation: { kind: "electron-active-observation", capture },
+    partialObservation: {
+      kind: "electron-active-observation",
+      capture,
+    } satisfies ElectronActivePartialObservation,
   });
 
 export const safeElectronEnvironment = (

@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "./result.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 /** One file-backed virtual range; addresses stay exact until mapped to file offsets. */
 export interface FileMapping {
@@ -18,14 +19,12 @@ export const lastAtOrBelow = (
   sorted: readonly bigint[],
   value: bigint,
 ): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if ((sorted[middle] as bigint) <= value) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
+  return (
+    partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle] as bigint) <= value,
+    ) - 1
+  );
 };
 
 /** Why a declared virtual span does not establish one contiguous file span. */

@@ -29,6 +29,7 @@ import {
 } from "./analysisViewErrors.js";
 import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import { pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
@@ -222,27 +223,33 @@ export const projectNativeInventoryView = (
       ? undefined
       : [...new Set(view.fields)].filter((field) => field !== "address");
   const selectingValue = fields?.includes("value") === true;
-  const selected = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    ...shared,
-    kind: "native-inventory" as const,
+  const context = { ...shared, kind: "native-inventory" as const, view };
+  // The selector accounts for an "items" array; renaming it to "rows" below
+  // leaves one extra byte reserved in the page allowance.
+  const { items: selectedRows, coverage } = selectViewPageWithSingleRowFallback(
+    rows,
     view,
-    rows: selected.map((record, index) => ({
-      source_index: view.offset + index,
-      record:
-        fields === undefined
-          ? record
-          : {
-              address: record.address,
-              ...(selectingValue && record.string !== undefined
-                ? { string: record.string }
-                : {}),
-              ...(selectingValue && record.decoding !== undefined
-                ? { decoding: record.decoding }
-                : {}),
-              ...pickFields(record, fields),
-            },
-    })),
-    coverage: pageViewCoverage(view.offset, selected.length, rows.length),
-  });
+    {
+      matches: undefined,
+      project: (record, source_index) => ({
+        source_index,
+        record:
+          fields === undefined
+            ? record
+            : {
+                address: record.address,
+                ...(selectingValue && record.string !== undefined
+                  ? { string: record.string }
+                  : {}),
+                ...(selectingValue && record.decoding !== undefined
+                  ? { decoding: record.decoding }
+                  : {}),
+                ...pickFields(record, fields),
+              },
+      }),
+    },
+    context,
+    "native inventory",
+  );
+  return ok({ ...context, rows: selectedRows, coverage });
 };

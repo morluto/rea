@@ -55,6 +55,7 @@ import {
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 /** Exact trailer written by Bun's standalone module graph serializer. */
 const BUN_TRAILER = Buffer.from("\n---- Bun! ----\n");
@@ -278,10 +279,7 @@ class BunGraphRangeReader implements BunGraphData {
   async read(offset: number, length: number): Promise<Buffer> {
     abortIfNeeded(this.signal);
     if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(length) ||
-      offset < 0 ||
-      length < 0 ||
+      !isSafeByteRange(offset, length) ||
       offset > this.length ||
       length > this.length - offset
     )
@@ -931,10 +929,7 @@ const tryRead = async (
 ): Promise<Buffer | null> => {
   abortIfNeeded(signal);
   if (
-    !Number.isSafeInteger(position) ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    position < 0 ||
+    !isSafeByteRange(position, length) ||
     length === 0 ||
     position > fileSize ||
     fileSize - position < length

@@ -1,8 +1,10 @@
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  javascriptAnalysisCoverage,
   sourceNodeFor,
   type JavaScriptArtifactGraphContext,
+  type JavaScriptArtifactGraphCoverage,
   type AstEdgeInput,
 } from "./JavaScriptArtifactGraphContext.js";
 import {
@@ -10,6 +12,26 @@ import {
   staticInferenceEvidence,
 } from "./JavaScriptArtifactGraphEvidence.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+/** Source context common to the Electron boundary projectors. */
+export interface ElectronFindingInput<Value> {
+  readonly context: JavaScriptArtifactGraphContext;
+  readonly file: JavaScriptArtifactFile;
+  readonly value: Value;
+  readonly coverage: JavaScriptArtifactGraphCoverage;
+}
+
+/** Visit analyzed files in artifact order with their original source coverage. */
+export function* electronGraphFiles(context: JavaScriptArtifactGraphContext) {
+  for (const { file, javascript } of context.analysis.files) {
+    if (javascript === null) continue;
+    yield {
+      file,
+      javascript,
+      coverage: javascriptAnalysisCoverage(javascript),
+    };
+  }
+}
 
 /** Values for one Electron syntax relationship retained in the graph. */
 export interface ElectronGraphEdgeInput extends AstEdgeInput {

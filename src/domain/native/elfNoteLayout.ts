@@ -1,5 +1,6 @@
 import { createBinaryReaderCache } from "../binaryContainer.js";
 import { err, ok } from "../result.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export const ELF_NOTE_HEADER_BYTES = 12;
 export type ElfNoteAlignment = 4 | 8;
@@ -110,13 +111,10 @@ export const elfNoteSpanOverlapIndex = (spans: readonly ElfNoteSpan[]) => {
   }
   return ({ offset, size }: ElfNoteSpan): "none" | "covered" | "partial" => {
     if (size <= 0) return "none";
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if ((sorted[middle]?.offset ?? 0) < offset + size) low = middle + 1;
-      else high = middle;
-    }
+    const low = partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle]?.offset ?? 0) < offset + size,
+    );
     const span = sorted[low - 1];
     if (span === undefined || span.offset + span.size <= offset) return "none";
     return span.offset <= offset && span.offset + span.size >= offset + size

@@ -9,6 +9,7 @@ import { parseFailureFromCause } from "../domain/parseFailure.js";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
 import type { KunaInputPrefix } from "./KunaCommand.js";
 import type { KunaInventoryFunction } from "./KunaProjectFiles.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 // Section types and attributes from <mach-o/loader.h>.
 const SECTION_TYPE = 0xff;
@@ -203,17 +204,12 @@ const regionAt = (
   regions: readonly PlacedRegion[],
   address: bigint,
 ): PlacedRegion | undefined => {
-  let low = 0;
-  let high = regions.length - 1;
-  let found: PlacedRegion | undefined;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    const region = regions[middle]!;
-    if (region.start <= address) {
-      found = region;
-      low = middle + 1;
-    } else high = middle - 1;
-  }
+  const index =
+    partitionPoint(
+      regions.length,
+      (middle) => regions[middle]!.start <= address,
+    ) - 1;
+  const found = index < 0 ? undefined : regions[index];
   return found !== undefined && address < found.end ? found : undefined;
 };
 

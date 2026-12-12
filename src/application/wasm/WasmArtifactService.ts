@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { AnalysisSettingsReader } from "../../domain/analysisSettings.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
 import { constants as bufferConstants } from "node:buffer";
@@ -30,15 +31,12 @@ import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js"
 const OPERATION = "inspect_wasm_artifact";
 
 /** Shared artifact validation and typed inline Evidence for CLI/MCP. */
-export class WasmArtifactService {
+export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPort> {
   constructor(
-    readonly provider: WasmArtifactPort,
+    provider: WasmArtifactPort,
     readonly settings?: AnalysisSettingsReader,
-  ) {}
-
-  /** Join provider cleanup during shutdown or an explicit retry. */
-  close(): Promise<void> {
-    return this.provider.close();
+  ) {
+    super(provider);
   }
 
   /** Preserve exact selected artifact identity and validated upstream observations. */

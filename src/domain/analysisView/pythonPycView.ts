@@ -3,16 +3,12 @@ import { completeSummaryView } from "./analysisViewBase.js";
 import { ok } from "../result.js";
 import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   completeDelivery,
   summaryDelivery,
-  ownedView,
-  type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
 import {
   filterSet,
@@ -50,43 +46,38 @@ export const pythonPycSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-const readReport = createAnalysisViewResultReader(pythonPycSchema);
-
 /** Project code-constant references from historical facts, without reopening the pyc. */
-export const projectPythonPycView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof pythonPycViewRequestSchema>
-  >(admitted, "summary", "python-pyc");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Python pyc Evidence supports summary and python-pyc views.",
+export const projectPythonPycView = createReportProjector(
+  pythonPycSchema,
+  ["summary", "python-pyc"],
+  "Python pyc Evidence supports summary and python-pyc views.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof pythonPycViewRequestSchema>,
+    retainedReport,
+  ) => {
+    const { code_objects, limitations, ...identity } = retainedReport;
+    const summary = { ...identity, limitation_count: limitations.length };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_python_pyc", retainedReport),
+      unknowns: [],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, summary, code_objects.length);
+    const fields = filterSet<string>(view.fields);
+    const context = { ...shared, kind: view.kind, view, pyc: summary };
+    const selected = selectViewPageWithSingleRowFallback(
+      code_objects,
+      view,
+      {
+        matches: matchingViewFields([["name", view.names]]),
+        project: (row, source_index) =>
+          Object.assign(pickSourceOrderedFields(row, fields), { source_index }),
+        candidateIndices: filterSet(view.indices),
+      },
+      context,
+      "Python pyc code object",
     );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const { code_objects, limitations, ...identity } = parsed.value;
-  const summary = { ...identity, limitation_count: limitations.length };
-  const shared = {
-    ...artifactReportContext(parent, "inspect_python_pyc", parsed.value),
-    unknowns: [],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(shared, view, summary, code_objects.length);
-  const fields = filterSet<string>(view.fields);
-  const context = { ...shared, kind: view.kind, view, pyc: summary };
-  const selected = selectViewPageWithSingleRowFallback(
-    code_objects,
-    view,
-    {
-      matches: matchingViewFields([["name", view.names]]),
-      project: (row, source_index) =>
-        Object.assign(pickSourceOrderedFields(row, fields), { source_index }),
-      candidateIndices: filterSet(view.indices),
-    },
-    context,
-    "Python pyc code object",
-  );
-  return ok({ ...context, ...selected });
-};
+    return ok({ ...context, ...selected });
+  },
+);

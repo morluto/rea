@@ -17,6 +17,7 @@ import {
   ELF_HEADER_MAX_BYTES,
   type ElfParseFailure,
 } from "./DartElf.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const MAX_BUILD_IDS = 64;
@@ -49,10 +50,7 @@ export const readElfBuildIds = async (
   const read = async (offset: number, size: number): Promise<Buffer | null> => {
     assertArtifactReadActive(signal);
     if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
+      !isSafeByteRange(offset, size) ||
       size > totalBytes - offset ||
       size > MAX_METADATA_BYTES - examined
     )

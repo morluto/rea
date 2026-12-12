@@ -24,8 +24,10 @@ import {
 } from "../../domain/javascript/electronActiveObservation.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { createElectronActiveEvidence } from "./ElectronActiveEvidence.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import {
+  completeProviderEvidence,
+  parseProviderJsonReport,
+} from "../ProviderOperationExecution.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "capture_electron_scenario" as const;
@@ -211,41 +213,31 @@ export const captureElectronScenario = async (
     );
   const captured = await provider.capture(canonical.value, options);
   if (!captured.ok) return captured;
-  const json = jsonValueSchema.safeParse(captured.value);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        OPERATION,
-        "Electron provider returned non-JSON active capture data.",
-        { cause: json.error },
-      ),
-    );
-  const report = electronActiveObservationResultSchema.safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        OPERATION,
-        "Electron provider returned a malformed active capture.",
-        { cause: report.error },
-      ),
-    );
+  const report = parseProviderJsonReport(
+    OPERATION,
+    captured.value,
+    electronActiveObservationResultSchema,
+    "Electron provider returned non-JSON active capture data.",
+    "Electron provider returned a malformed active capture.",
+  );
+  if (!report.ok) return report;
   if (
-    report.data.application.executable_path !==
+    report.value.facts.application.executable_path !==
       canonical.value.executable_path ||
-    report.data.application.application_path !==
+    report.value.facts.application.application_path !==
       canonical.value.application_path
   )
     return err(
       new AnalysisOutputError(
         OPERATION,
         "Electron provider changed the selected executable or application.",
-        { partialObservation: report.data },
+        { partialObservation: report.value.facts },
       ),
     );
   return completeProviderEvidence(
     createElectronActiveEvidence(
       input,
-      report.data,
+      report.value.facts,
       provider.identity(),
       canonical.value,
     ),

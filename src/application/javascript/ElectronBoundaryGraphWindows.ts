@@ -5,14 +5,11 @@ import type {
   ElectronContextBridgeFinding,
   ElectronUtilityProcessFinding,
 } from "../../domain/javascript/electronStaticAnalysisTypes.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   artifactLocalIdentity,
   createElectronRoleNode,
-  javascriptAnalysisCoverage,
   linkElectronRoleToAsset,
   type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
 import { staticInferenceEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import {
@@ -20,28 +17,23 @@ import {
   addElectronInferenceEdge,
   electronFindingEvidence,
   electronFindingSourceNode,
+  electronGraphFiles,
+  type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
 import {
   artifactPathResolutionProperties,
   resolveArtifactPathByContext,
 } from "./JavaScriptArtifactPathResolution.js";
 
-interface FindingInput<Value> {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
+interface FindingInput<Value> extends ElectronFindingInput<Value> {
   readonly source: ApplicationNode;
-  readonly value: Value;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
 /** Project BrowserWindow, contextBridge, preload, and utility-process facts. */
 export const addElectronWindowBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const value of javascript.electron.browser_windows) {
       const source = electronFindingSourceNode(context, file, value);
       if (source !== undefined)

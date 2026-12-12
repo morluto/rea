@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 
 import { addToMapSet } from "../addToMapSet.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { sortByStringKey, uniqueSorted } from "../canonicalOrdering.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -82,22 +82,22 @@ const signalWeight = (kind: SourceToBundleSignal["kind"]): number => {
 export const sourceBearingNodes = (
   nodes: readonly ApplicationNode[],
 ): ApplicationNode[] =>
-  nodes
-    .filter(({ kind }) => RELEVANT_NODE_KINDS.has(kind))
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.node_id, right.node_id),
-    );
+  sortByStringKey(
+    nodes.filter(({ kind }) => RELEVANT_NODE_KINDS.has(kind)),
+    "node_id",
+  );
 
 /** Keep historical source files in stable path order. */
 export const historicalSourceFiles = (
   graph: HistoricalSourceGraph,
 ): SourceFile[] =>
-  graph.entries
-    .filter(
+  sortByStringKey(
+    graph.entries.filter(
       (entry): entry is SourceFile =>
         entry.kind === "file" && entry.classifications.includes("source"),
-    )
-    .sort((left, right) => compareUnicodeCodePoints(left.path, right.path));
+    ),
+    "path",
+  );
 
 /** Build deterministic candidate indices without assigning fuzzy matches. */
 export const buildSourceToBundleCandidateIndex = (

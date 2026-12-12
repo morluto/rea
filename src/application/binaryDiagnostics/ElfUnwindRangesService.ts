@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
@@ -27,13 +28,7 @@ type Range = { readonly offset: number; readonly bytes: number };
 type Encoding = { readonly raw: number; readonly name: string };
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfUnwindRangesService {
-  constructor(readonly provider: ElfUnwindRangesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfUnwindRangesService extends BinaryDiagnosticService<ElfUnwindRangesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
