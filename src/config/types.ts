@@ -51,6 +51,7 @@ export interface AppConfig {
   /** Analyzer option overrides applied before auto-analysis of a fresh import. */
   readonly ghidraAnalyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly ghidraSeedFile?: string;
+  readonly ghidraDiagnosticsDir?: string;
   readonly ghidraExistingProject?: GhidraProjectSelection;
   /** Opt-in storage for checkpoints of REA-owned Ghidra Programs. */
   readonly ghidraCheckpointDirectory?: string;
