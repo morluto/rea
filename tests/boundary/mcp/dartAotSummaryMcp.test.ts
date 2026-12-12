@@ -14,10 +14,8 @@ import {
 } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { dartAotInspectionInputSchema } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import { createFlutterBuildAnalysisProvider } from "../../../src/composition/flutter.js";
-import {
-  analysisViewResultSchema,
-  dartAotSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { dartAotSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/dartAotSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { flutterResultSchemas } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";

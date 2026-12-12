@@ -1,8 +1,6 @@
 import type { AnalysisViewRequest } from "../../src/domain/analysisView/analysisViewRequest.js";
-import {
-  analysisViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import type { SharedMcpCall } from "../support/cli/cliFixture.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 

@@ -9,7 +9,7 @@ import { gpuCodeObjectsSchema } from "../../src/domain/gpu/gpuCodeObjects.js";
 import {
   gpuCodeObjectsPageViewResultSchema,
   gpuCodeObjectsSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+} from "../../src/domain/analysisView/summarySchemas/gpuCodeObjectsSummarySchemas.js";
 import { parseEvidence, createEvidence } from "../../src/domain/evidence.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";

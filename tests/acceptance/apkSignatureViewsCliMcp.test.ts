@@ -7,7 +7,7 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import {
   apkSignaturePageViewResultSchema,
   apkSignatureSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+} from "../../src/domain/analysisView/summarySchemas/apkSignatureSummarySchema.js";
 import {
   apkDigestRowSchema,
   type apkSignatureViewRequestSchema,

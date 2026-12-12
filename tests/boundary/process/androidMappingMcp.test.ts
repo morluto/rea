@@ -12,7 +12,7 @@ import { androidResultSchemas } from "../../../src/domain/android/androidAnalysi
 import {
   androidClassSummaryViewResultSchema,
   androidMethodSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+} from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";

@@ -17,7 +17,7 @@ import {
 } from "vitest";
 import { z } from "zod";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/webNetworkCaptureSummarySchema.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { lifecycleResultOf } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import {

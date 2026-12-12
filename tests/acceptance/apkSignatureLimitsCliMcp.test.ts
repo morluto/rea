@@ -9,7 +9,7 @@ import {
 } from "../../src/domain/apkSignature/apkSigningBlock.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
-import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/apkSignatureSummarySchema.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";

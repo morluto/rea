@@ -13,10 +13,8 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { goBinarySchema } from "../../../src/domain/go/goBinary.js";
-import {
-  analysisViewResultSchema,
-  goBinarySummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { goBinarySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/goBinarySummarySchema.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import {

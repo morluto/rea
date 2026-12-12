@@ -6,7 +6,7 @@ import { expect } from "vitest";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../src/contracts/nuget/nupkgToolContracts.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/nugetNupkgSummarySchema.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import {
