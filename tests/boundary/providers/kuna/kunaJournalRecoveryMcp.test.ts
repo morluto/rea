@@ -6,20 +6,18 @@ import { AnalysisProviderRegistry } from "../../../../src/application/binary/Ana
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
 it("explains an unreadable journal without suggesting input-schema changes", async () => {
   const root = await createTestTempDirectory("rea-decompile-journal-recovery-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
   const output = join(root, "output");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const provider = new KunaProvider(
     { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, "cache") },
     { platform: process.platform },
