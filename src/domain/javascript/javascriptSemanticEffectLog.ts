@@ -21,6 +21,14 @@ import {
   invalidateSemanticEscapedPath,
   invalidateSemanticMutationPaths,
 } from "./javascriptSemanticMutationValues.js";
+import {
+  type JavaScriptSemanticMemberEffect,
+  resolveSemanticBindingState,
+  semanticBindingLookupAt,
+  type JavaScriptSemanticAnalysisState,
+  type JavaScriptSemanticBindingState,
+  type JavaScriptSemanticReferenceEffectsAtSite,
+} from "./javascriptSemanticState.js";
 import type { JavaScriptSemanticValue } from "./javascriptSemanticValueTypes.js";
 import type { SemanticAliasSelectionPath } from "./javascriptSemanticAliasSelections.js";
 import {
@@ -39,14 +47,6 @@ import {
   semanticReadPrecedesEffectWithinActivation,
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
-import {
-  resolveSemanticBindingState,
-  semanticBindingLookupAt,
-  type JavaScriptSemanticAnalysisState,
-  type JavaScriptSemanticBindingState,
-  type JavaScriptSemanticMemberEffect,
-  type JavaScriptSemanticReferenceEffectsAtSite,
-} from "./javascriptSemanticState.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
 export const indexSemanticOpaqueEffects = (
@@ -819,6 +819,13 @@ export const bindingObjectEscapedOutside = (
     (effect) => effect.path.length === 0 && effect.node !== except,
   );
 
+/** The recorded member writes to `binding`'s object, in record order. */
+export function* semanticMemberWrites(
+  binding: JavaScriptSemanticBindingState,
+): Generator<MemberWrite> {
+  yield* binding.memberWrites;
+}
+
 /** Whether a member write to `binding`'s object is recorded. */
 export const bindingHasMemberWrites = (
   binding: JavaScriptSemanticBindingState,
@@ -1182,7 +1189,10 @@ export const retainSemanticInactiveMemberWrites = (
   state: JavaScriptSemanticAnalysisState,
   nodes: readonly t.Node[],
 ): void => {
-  inactiveMemberWriteNodes.set(state, new WeakSet(nodes));
+  const retained = inactiveMemberWriteNodes.get(state);
+  if (retained === undefined)
+    inactiveMemberWriteNodes.set(state, new WeakSet(nodes));
+  else for (const node of nodes) retained.add(node);
 };
 
 const observesCapturedWrite = (
