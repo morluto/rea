@@ -167,6 +167,7 @@ it("publishes recovered completion after cleanup resolves", async () => {
       operation: "fixture_operation",
       signal: controller.signal,
       inspectPrimary,
+      partial: (completed) => completed,
       close: async (observed) => {
         expect(inspectPrimary.mock.calls[0]?.[0]).toBe(observed);
         expect(observed).toBe(primary);
