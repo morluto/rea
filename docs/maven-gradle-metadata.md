@@ -92,7 +92,11 @@ fail as malformed metadata (see below). Variant dependencies are `origin`
 `variant-dependencies`; `dependencyConstraints` are `origin`
 `variant-constraints`. Rich versions keep `requires`, `prefers`, `strictly`,
 and `rejects`. A variant whose category is `platform` or `enforced-platform`
-marks its constraints `platform: true`. `available-at` is not fetched. URL
+marks its constraints `platform: true`. A dependency that selects a classified
+or non-jar artifact from a module without Gradle metadata records that choice
+in `thirdPartyCompatibility.artifactSelector`; its `type` and `classifier`
+fill the row's fields, as Gradle writes the same choice to the POM.
+`available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be
 located, `url` is `null`.

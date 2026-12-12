@@ -518,6 +518,64 @@ cliTest(
 );
 
 cliTest(
+  "reports a Gradle artifact selector's type and classifier through the public CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-selector-");
+    const path = join(root, "demo-1.2.3.module");
+    await writeFile(
+      path,
+      `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[{"name":"runtime","dependencies":[{"group":"org.lwjgl","module":"lwjgl","version":{"requires":"3.3.3"},"thirdPartyCompatibility":{"artifactSelector":{"name":"lwjgl","type":"jar","extension":"jar","classifier":"natives-linux"}}}]}]}`,
+    );
+    const result = await inspectMetadataJson(cli, path);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = outputSchema.parse(result.json).normalized_result;
+    expect(report.dependencies).toEqual([
+      expect.objectContaining({
+        group_id: "org.lwjgl",
+        artifact_id: "lwjgl",
+        type: "jar",
+        classifier: "natives-linux",
+      }),
+    ]);
+    await checkRetainedMavenEvidence(cli, path, report);
+  },
+);
+
+cliTest(
+  "refuses an unreadable Gradle artifact selector through the public CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-selector-fail-");
+    const path = join(root, "demo-1.2.3.module");
+    const bytes = Buffer.from(
+      `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[{"name":"runtime","dependencies":[{"group":"a","module":"b","thirdPartyCompatibility":{"artifactSelector":{"classifier":7}}}]}]}`,
+      "utf8",
+    );
+    await writeFile(path, bytes);
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_maven_gradle_metadata",
+        failure_kind: "malformed",
+        reason: expect.stringContaining("artifactSelector.classifier"),
+        partial_observation: {
+          kind: "file-snapshot-hash",
+          path,
+          bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      },
+    };
+    const result = await inspectMetadataJson(cli, path);
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_maven_gradle_metadata", { path });
+    expect(parseMcpToolError(response).error).toMatchObject(expected);
+  },
+);
+
+cliTest(
   "resolves a relative POM path against the working directory",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-maven-cli-rel-");
