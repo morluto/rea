@@ -6,7 +6,10 @@ import type {
   AndroidOtaPartitionMetadata,
   AndroidOtaPayloadMetadata,
 } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   assertArtifactReadActive,
   yieldArtifactRead,
@@ -207,24 +210,22 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
-    const headerBytes = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
       "android-ota-payload",
       handle,
-      0,
-      Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
       initial.size,
       signal,
+    );
+    const headerBytes = await readBytes(
+      0,
+      Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
     );
     const header = parseAndroidOtaHeader(headerBytes, initial.size);
     if (!header.ok) throw parseFailure(header.error);
     const { manifestOffset, metadataPrefixEnd } = header.value;
-    const metadata = await readArtifactFileBytes(
-      "android-ota-payload",
-      handle,
+    const metadata = await readBytes(
       manifestOffset,
       metadataPrefixEnd - manifestOffset,
-      initial.size,
-      signal,
     );
     const payload = parseAndroidOtaPayload(
       header.value,
@@ -236,14 +237,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     const payloadSignature =
       signatureRange === null
         ? undefined
-        : await readArtifactFileBytes(
-            "android-ota-payload",
-            handle,
-            signatureRange.offset,
-            signatureRange.bytes,
-            initial.size,
-            signal,
-          );
+        : await readBytes(signatureRange.offset, signatureRange.bytes);
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const parsed =
