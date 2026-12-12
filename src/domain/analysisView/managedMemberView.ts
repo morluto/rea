@@ -19,7 +19,7 @@ import {
   type ManagedMemberInspection,
 } from "../managed/managedArtifact.js";
 import { ok } from "../result.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { z } from "zod";
 import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";

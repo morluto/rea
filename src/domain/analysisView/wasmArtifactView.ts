@@ -13,7 +13,7 @@ import {
   wasmArtifactSchema,
   wasmArtifactMatchesSubject,
 } from "../wasm/wasmArtifact.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
   type AnalysisViewCoverage,

@@ -4,7 +4,7 @@ import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import { devicetreeSchema } from "../firmware/devicetree.js";
 import { ok } from "../result.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";

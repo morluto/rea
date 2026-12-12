@@ -23,7 +23,7 @@ import {
   parentArtifactPath,
   validateAnalysisViewSubject,
 } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 
 const inspection = uefiResultSchemas.inspect_uefi_firmware;
 const volumeRecord = inspection.shape.firmware_volumes.element;

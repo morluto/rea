@@ -6,7 +6,7 @@ import { uniqueSorted } from "../canonicalOrdering.js";
 import { evmInterfaceSchema } from "../evm/evmInterface.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
   analysisTextPage,

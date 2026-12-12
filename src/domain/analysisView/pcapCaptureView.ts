@@ -12,7 +12,7 @@ import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { ok } from "../result.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";

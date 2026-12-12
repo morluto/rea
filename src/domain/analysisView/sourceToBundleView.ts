@@ -2,7 +2,7 @@ import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { sourceToBundleComparisonResultSchema } from "../javascript/sourceToBundleComparisonSchemas.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";

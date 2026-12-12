@@ -8,7 +8,7 @@ import { machoSliceEncryptionViewSchema } from "../apple/machoEncryption.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectTarget } from "../evidence.js";
 

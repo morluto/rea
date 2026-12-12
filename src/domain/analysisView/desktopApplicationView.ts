@@ -16,7 +16,7 @@ import {
 } from "../desktopApplication.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";

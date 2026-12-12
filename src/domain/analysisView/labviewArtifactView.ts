@@ -7,7 +7,7 @@ import {
 } from "../labview/labviewArtifact.js";
 import { ok } from "../result.js";
 import type { JsonValue } from "../jsonValue.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import {

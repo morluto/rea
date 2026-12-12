@@ -4,7 +4,7 @@ import {
   firmwareVectorTableSchema,
   savedFirmwareVectorTableSchema,
 } from "../firmware/firmwareVectorTable.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";

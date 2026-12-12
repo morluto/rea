@@ -27,7 +27,7 @@ import {
   createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,

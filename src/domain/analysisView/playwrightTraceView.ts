@@ -19,7 +19,7 @@ import {
 import { playwrightTraceViewRequestSchema } from "../playwrightTrace/playwrightTraceQuery.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,

@@ -17,7 +17,7 @@ import {
   createReportProjector,
   parentArtifactPath,
 } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   indexedRow,
   matchingViewFields,

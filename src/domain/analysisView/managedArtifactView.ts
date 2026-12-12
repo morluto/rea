@@ -12,7 +12,7 @@ import { validateManagedTokenScope } from "../managed/managedInspectionEvidence.
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 /** Original metadata rows; offsets count entries in the returned parent collection. */

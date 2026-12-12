@@ -23,7 +23,7 @@ import {
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
 import { ok } from "../result.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { flutterResultSchemas } from "../flutter/flutterBuildAnalysis.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const aotSchema = flutterResultSchemas.inspect_dart_aot;

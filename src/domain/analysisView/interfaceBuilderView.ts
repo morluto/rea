@@ -22,7 +22,7 @@ import {
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
 const page = analysisViewPageFields("interface-builder");

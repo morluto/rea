@@ -10,7 +10,7 @@ import {
   staticObservedEndpointComparisonSchema,
 } from "../javascript/staticObservedEndpointSchemas.js";
 import { createReportProjector } from "./analysisViewParent.js";
-import { type SummaryAnalysisView } from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   pickFields,
