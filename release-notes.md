@@ -2311,6 +2311,7 @@
 * **tests:** share the JavaScript depth-test binding fixture ([#19102](https://github.com/morluto/rea/issues/19102)) ([2e160ff](https://github.com/morluto/rea/commit/2e160fff18059f0be1ee830ff2c56990d6cc0a5f))
 * **tests:** share the plist decoder invariant mock ([#18331](https://github.com/morluto/rea/issues/18331)) ([e1a3a85](https://github.com/morluto/rea/commit/e1a3a85ce1ea1d611c700ec818b27b032e629449))
 * **tests:** share the SQLite fixture writer ([#18319](https://github.com/morluto/rea/issues/18319)) ([ad6c642](https://github.com/morluto/rea/commit/ad6c6428303b1cac774a404f7b6f4260bdf83ba9))
+* **text:** reuse the UTF-16 surrogate predicates ([ded96ac](https://github.com/morluto/rea/commit/ded96ac6c6bbde319200267d365cfb123f0bd712))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **tooling:** collect module boundary facts in one pass ([#16111](https://github.com/morluto/rea/issues/16111)) ([6877531](https://github.com/morluto/rea/commit/6877531eae47a350a6a8548c5ba2071608f6d3a1))
 * **tooling:** share generated artifact check mode ([#16063](https://github.com/morluto/rea/issues/16063)) ([fe64c85](https://github.com/morluto/rea/commit/fe64c8571b38e03c10a00063baed43e75b228a50))
