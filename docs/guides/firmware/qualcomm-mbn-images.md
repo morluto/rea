@@ -4,9 +4,10 @@
 boot image (`sbl1.mbn`, `aboot.mbn`, `tz.mbn` and similar) by its header
 contents, independent of the file name. The header has no magic number, so
 REA claims it only when the version word is 3, 5 or 6, the image size
-equals the sum of the payload region sizes, and the whole code region lies
-inside the file. Version 3 also checks the signature and certificate-chain
-pointers against the derived layout. Every signature-based format is tried first.
+equals the sum of the payload region sizes, with or without the version 6
+metadata, and the whole code region lies inside the file. Version 3 also
+checks the signature and certificate-chain pointers against the derived
+layout. Every signature-based format is tried first.
 
 REA reads the header offline. It locates the signature and certificate
 chain and reports their sizes; it does not verify signatures, check
@@ -35,7 +36,9 @@ offset 8, and `image_source_name` is `null` when not independently established
 metadata follow the header and precede the code. In versions 5 and 6, the QTI
 signature and certificate chain follow the code and precede the OEM signature
 and certificate chain. The image size counts all payload regions and excludes
-the header. Fields absent from a version are reported as null.
+the header. Version 6 firmware signed by Qualcomm leaves the metadata out of
+the image size, and REA accepts either form. Fields absent from a version are
+reported as null.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:
@@ -94,4 +97,6 @@ a hash segment through inventory and extraction, a truncated hash-segment
 signature, a hash segment that is not an MBN header, program header count
 65535, a wrong entry size, a table past the file end, several hash segments,
 version 6 hash headers cut short, a version 5 segment with a reduced `p_filesz`,
-and a hash count that does not match. Tests use synthetic images.
+a version 6 image size without the metadata, including a hash segment with
+the header words of linux-firmware `qcom/sm8250/a650_zap.mbn`, and a hash
+count that does not match. Tests use synthetic images.

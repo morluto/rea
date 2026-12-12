@@ -242,6 +242,33 @@ describe("MBN v5 and v6 headers", () => {
     },
   );
 
+  it("accepts a v6 image size that leaves out the metadata", () => {
+    const bytes = mbnLegacyImage({
+      version: 6,
+      code: Buffer.alloc(64, 1),
+      signature: Buffer.alloc(32, 2),
+      certificateChain: Buffer.alloc(16, 3),
+      metadata0: Buffer.alloc(8, 4),
+      metadata1: Buffer.alloc(12, 5),
+    });
+    // Firmware signed by Qualcomm counts the code, signature and chain only.
+    bytes.writeUInt32LE(112, 16);
+    expect(inspectQualcommMbnImage(bytes)).toMatchObject({
+      kind: "legacy",
+      header: { imageSize: 112, metadata0Size: 8, metadata1Size: 12 },
+      ranges: {
+        metadata0: { offset: 48, length: 8 },
+        metadata1: { offset: 56, length: 12 },
+        code: { offset: 68, length: 64 },
+        signature: { offset: 132, length: 32 },
+        certificateChain: { offset: 164, length: 16 },
+      },
+      limitations: [],
+    });
+    bytes.writeUInt32LE(113, 16);
+    expect(inspectQualcommMbnImage(bytes).kind).toBe("unrecognized");
+  });
+
   it("reports each missing QTI region once when a v5 image is truncated", () => {
     const bytes = mbnLegacyImage({
       version: 5,
