@@ -1,6 +1,5 @@
 import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
 import { batchDecompileResultSchema } from "../../../../src/domain/native/batchDecompile.js";
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -13,12 +12,11 @@ import { SESSION_TOOL_CONTRACTS } from "../../../../src/contracts/sessionToolCon
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../../src/domain/evidenceBundle.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createServer } from "../../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../../support/mcp/mcpFixture.js";
 import { writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const test = mcpTest.skipIf(process.platform === "win32");
 
@@ -78,8 +76,7 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
 }) => {
   const root = await createTestTempDirectory("rea-kuna-batch-mcp-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const session = composeBinarySession(
     new AnalysisProviderRegistry(
       [
