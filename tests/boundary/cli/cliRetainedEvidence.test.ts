@@ -191,7 +191,12 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   );
 });
 
-it.each(["inspect-artifact", "analyze", "analyze-javascript-application"])(
+it.each([
+  "inspect-artifact",
+  "inspect-desktop-application",
+  "analyze",
+  "analyze-javascript-application",
+])(
   "%s leaves a directory input unchanged when the cache is inside it",
   async (command) => {
     const root = await createTestTempDirectory("rea-retain-project-");
@@ -203,6 +208,11 @@ it.each(["inspect-artifact", "analyze", "analyze-javascript-application"])(
       join(root, "page.js"),
       'export const title = "Preferences";',
     );
+    if (command === "inspect-desktop-application") {
+      // Include enough inventory entries for the desktop report to exceed 4 KiB.
+      for (let i = 0; i < 16; i++)
+        await writeFile(join(root, `note-${String(i)}.txt`), "note");
+    }
     const before = await readdir(root);
     const { serve } = await workspace({
       HOME: root,
@@ -223,17 +233,27 @@ it.each(["inspect-artifact", "analyze", "analyze-javascript-application"])(
   },
 );
 
-it.skipIf(HOST_PLATFORM.platform !== "linux")(
-  "checks a linked cache parent before changing an existing input directory",
+it.skipIf(HOST_PLATFORM.platform === "win32")(
+  "leaves permissions and expired reports alone under a linked cache parent",
   async () => {
     const root = await createTestTempDirectory("rea-retain-link-");
     const project = join(root, "project");
     const cache = join(root, "cache");
-    const existing = join(project, "rea", "evidence");
+    const existing = cliRetainedEvidenceDirectory(
+      { HOME: project, XDG_CACHE_HOME: project },
+      process.platform,
+    );
     await mkdir(existing, { recursive: true });
     await chmod(existing, 0o755);
+    const report = join(existing, `${"a".repeat(64)}.json`);
+    const expired = new Date(
+      Date.now() - CLI_RETAINED_EVIDENCE_MAX_AGE_MS - 60_000,
+    );
+    await writeFile(report, "previous report");
+    await utimes(report, expired, expired);
     await symlink(project, cache);
     const { serve } = await workspace({
+      HOME: cache,
       XDG_CACHE_HOME: cache,
       REA_AGENT_RESULT_BUDGET_BYTES: "4096",
     });
@@ -243,7 +263,8 @@ it.skipIf(HOST_PLATFORM.platform !== "linux")(
       "--json",
     ])) as Output;
     expect((await stat(existing)).mode & 0o777).toBe(0o755);
-    expect(await files(existing)).toEqual([]);
+    expect(await files(existing)).toEqual([basename(report)]);
+    expect(await readFile(report, "utf8")).toBe("previous report");
     expect(result.delivery.retained).toBe("not-retained");
   },
 );
@@ -667,6 +688,20 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   });
   expect(zeroFailure.details.diagnostics?.evidence_bundle).toBeUndefined();
   expect(await files(zeroCap.directory)).toEqual([]);
+
+  const before = await readdir(appRoot);
+  const nested = await setup({
+    HOME: appRoot,
+    USERPROFILE: appRoot,
+    XDG_CACHE_HOME: join(appRoot, ".cache"),
+  });
+  const nestedFailure = (await nested.run()).json as FailureOutput;
+  expect(nestedFailure.code).toBe("provider_timeout");
+  expect(nestedFailure.details[PARTIAL_OBSERVATION_DELIVERY]).toMatchObject({
+    retained: "not-retained",
+    retention_failure: expect.stringContaining("input"),
+  });
+  expect(await readdir(appRoot)).toEqual(before);
 
   // Retention write failures fall back to rerun arguments without changing failure facts.
   const blocked = await setup();
