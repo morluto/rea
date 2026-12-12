@@ -116,6 +116,15 @@ describe("CLI output argument boundary", () => {
   });
 });
 
+it.each([false, true])(
+  "preserves strings containing exact JSON numeric literals (terminal: %s)",
+  (stdoutIsTerminal) => {
+    const values = ["[9007199254740993]", "[1e400]"];
+    const output = renderCliDocument(values, "json", stdoutIsTerminal);
+    expect(JSON.parse(output)).toEqual(values);
+  },
+);
+
 it("keeps an empty-object array under its Markdown heading", () => {
   expect(renderCliDocument({ empty: [{}] }, "md", false)).toBe(
     "## empty\n\n\\[\\{\\}\\]\n",
