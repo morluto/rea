@@ -3,7 +3,7 @@ import type {
   SetupDoctorSummary,
 } from "./SetupTypes.js";
 import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
-import { SUPPORTED_CLIENT_DEFINITIONS } from "./SupportedClients.js";
+import { clientDisplayName } from "./SupportedClients.js";
 
 /**
  * What the person does after a ready setup, decided once for every adapter.
@@ -31,16 +31,6 @@ export const addAnalysisToolMessage = (platform: NodeJS.Platform): string =>
 /** A first request that works for any app; brackets mark what to fill in. */
 export const SETUP_EXAMPLE_REQUEST =
   "Use REA to find out how [a feature] works in [an app on this computer].";
-
-const displayNames: ReadonlyMap<string, string> = new Map(
-  SUPPORTED_CLIENT_DEFINITIONS.map(({ name, displayName }) => [
-    name,
-    displayName,
-  ]),
-);
-
-export const clientDisplayName = (id: string): string =>
-  displayNames.get(id) ?? id;
 
 export const humanList = (
   values: readonly string[],
