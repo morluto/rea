@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   mbnElfImage,
   mbnElfWithHashSegment,
+  mbnElfWithV7HashSegment,
   mbnLegacyImage,
+  mbnV7HashSegment,
 } from "./qualcommMbnImage.fixture.js";
 import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
 import {
@@ -262,6 +264,58 @@ describe("MBN v5 and v6 headers", () => {
         "certificate chain range 168+16 exceeds the 104-byte file",
       ],
     });
+  });
+});
+
+describe("MBN version 7 hash segments", () => {
+  it("decodes the version 7 layout and lists every region", () => {
+    const bytes = mbnElfWithV7HashSegment({ loads: 1 });
+    const inspection = inspectQualcommMbnImage(bytes);
+    expect(inspection).toMatchObject({
+      kind: "elf",
+      facet: {
+        header: {
+          version: 7,
+          headerBytes: 40,
+          imageId: null,
+          imageSize: null,
+          imageSource: null,
+          imageDestination: null,
+          signaturePointer: null,
+          certificateChainPointer: null,
+          commonMetadataSize: 24,
+          metadata0Size: 0,
+          metadata1Size: 8,
+          codeSize: 144,
+          signatureSize: 104,
+          certificateChainSize: 336,
+        },
+        hashSize: 48,
+        hashCount: 3,
+      },
+      limitations: [],
+    });
+    if (inspection.kind !== "elf" || inspection.facet === null)
+      throw new Error("Expected a decoded hash segment");
+    expect(
+      qualcommMbnStoredRegions(inspection).map(({ name, range }) => [
+        name,
+        range.length,
+      ]),
+    ).toEqual([
+      ["header", 40],
+      ["hash-table", 144],
+      ["signature", 104],
+      ["certificate-chain", 336],
+      ["metadata1", 8],
+      ["common-metadata", 24],
+    ]);
+  });
+
+  it("does not claim a bare version 7 header as a legacy MBN", () => {
+    expect(
+      inspectQualcommMbnImage(mbnV7HashSegment({ hashCount: 3 })).kind,
+    ).toBe("unrecognized");
   });
 });
 

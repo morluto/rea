@@ -167,3 +167,75 @@ export const mbnElfWithHashSegment = ({
     })),
   ]);
 };
+
+/**
+ * A version 7 hash segment: a 40-byte header that declares the common
+ * metadata and every following region, in the order the header names them.
+ */
+export const mbnV7HashSegment = ({
+  hashCount,
+  hashSize = 48,
+  commonMetadata = Buffer.alloc(24, 0x21),
+  qtiMetadata = Buffer.alloc(0),
+  oemMetadata = Buffer.alloc(8, 0x22),
+  qtiSignature = Buffer.alloc(0),
+  qtiCertificateChain = Buffer.alloc(0),
+  signature = Buffer.alloc(104, 0x5a),
+  certificateChain = Buffer.alloc(336, 0xc3),
+}: {
+  readonly hashCount: number;
+  readonly hashSize?: number;
+  readonly commonMetadata?: Buffer;
+  readonly qtiMetadata?: Buffer;
+  readonly oemMetadata?: Buffer;
+  readonly qtiSignature?: Buffer;
+  readonly qtiCertificateChain?: Buffer;
+  readonly signature?: Buffer;
+  readonly certificateChain?: Buffer;
+}): Buffer => {
+  const hashTable = Buffer.alloc(hashCount * hashSize, 0x11);
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(0, 0); // reserved
+  header.writeUInt32LE(7, 4);
+  header.writeUInt32LE(commonMetadata.length, 8);
+  header.writeUInt32LE(qtiMetadata.length, 12);
+  header.writeUInt32LE(oemMetadata.length, 16);
+  header.writeUInt32LE(hashTable.length, 20);
+  header.writeUInt32LE(qtiSignature.length, 24);
+  header.writeUInt32LE(qtiCertificateChain.length, 28);
+  header.writeUInt32LE(signature.length, 32);
+  header.writeUInt32LE(certificateChain.length, 36);
+  return Buffer.concat([
+    header,
+    commonMetadata,
+    qtiMetadata,
+    oemMetadata,
+    hashTable,
+    qtiSignature,
+    qtiCertificateChain,
+    signature,
+    certificateChain,
+  ]);
+};
+
+/** A modem-style ELF MBN whose hash segment uses the version 7 layout. */
+export const mbnElfWithV7HashSegment = ({
+  loads = 1,
+}: {
+  readonly loads?: number;
+} = {}): Buffer => {
+  const programs = loads + 2;
+  return mbnElfImage([
+    { type: 0, flags: ELF_HEADER_SEGMENT_FLAGS, data: Buffer.alloc(0) },
+    {
+      type: 0,
+      flags: HASH_SEGMENT_FLAGS,
+      data: mbnV7HashSegment({ hashCount: programs }),
+    },
+    ...Array.from({ length: loads }, (_, index) => ({
+      type: 1,
+      flags: 5,
+      data: Buffer.alloc(64, index + 1),
+    })),
+  ]);
+};
