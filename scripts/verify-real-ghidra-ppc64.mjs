@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import {
+  assertReplay,
   createGhidraVerifierMcpOperations,
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraMappedBytes } from "./lib/real-ghidra-file-offsets.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -207,21 +209,7 @@ try {
         procedure: entry.local,
       });
       assert.ok(assembly.trim().length > 0);
-      const mapping = await call("address_to_file_offset", {
-        address: entry.local,
-      });
-      const memory = await call("read_bytes", {
-        address: entry.local,
-        length: 16,
-      });
-      const sourceBytes = await readFile(fixture.path);
-      assert.equal(memory.returned_bytes, 16);
-      assert.equal(
-        memory.bytes_hex,
-        sourceBytes
-          .subarray(mapping.file_offset, mapping.file_offset + 16)
-          .toString("hex"),
-      );
+      await assertGhidraMappedBytes(call, fixture.path, entry.local);
 
       const saved = await call("close_binary", {
         snapshot_path: snapshotPath,
@@ -245,13 +233,7 @@ try {
           parseEvidence(evidence).subject?.identity.architecture,
           "powerpc",
         );
-      await call("open_binary", {
-        path: fixture.path,
-        provider_id: "ghidra",
-        snapshot_path: snapshotPath,
-      });
-      assert.deepEqual(await call("list_procedures"), procedures);
-      await call("close_binary");
+      await assertReplay(call, fixture.path, snapshotPath, procedures);
 
       // Same public operation through CLI, not a private injected provider.
       const cli = await commands.exec(

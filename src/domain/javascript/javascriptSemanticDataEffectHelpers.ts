@@ -12,6 +12,7 @@ import {
 } from "./javascriptSemanticRequireOrigin.js";
 import type {
   JavaScriptModuleOrigin,
+  JavaScriptSemanticCallable,
   JavaScriptSemanticProjectedResultBinding,
 } from "./javascriptSemanticIr.js";
 import {
@@ -162,6 +163,16 @@ export interface DataEffectTraversalContext {
   readonly callableStack: string[];
   readonly ancestors: t.Node[];
 }
+
+export const createDataEffectTraversalContext = (
+  state: JavaScriptSemanticAnalysisState,
+  callables: readonly JavaScriptSemanticCallable[],
+): DataEffectTraversalContext => ({
+  state,
+  callableIds: new Set(callables.map(({ callableId }) => callableId)),
+  callableStack: [],
+  ancestors: [],
+});
 
 /** Recover the complete callable export path using the shared mutation proof. */
 export const builtinDataEffectCallablePath = (

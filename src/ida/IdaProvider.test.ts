@@ -1,3 +1,4 @@
+import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, vi } from "vitest";
@@ -202,25 +203,7 @@ describe("IDA provider target support", () => {
     if (!config.ok) throw new Error("expected valid configuration");
     const provider = new IdaProvider(config.value, {});
     expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/game.dol",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "gamecube-dol",
-        architecture: "powerpc",
-        availableArchitectures: ["powerpc"],
-        byteOrder: "big",
-        bits: 32,
-        entryPoint: "0x80003100",
-        entryPointSource: "dol-header",
-        dol: {
-          sections: [],
-          bss: { address: 0, size: 0 },
-          bssOverlaps: [],
-          bssGaps: [],
-          entryPoint: 0x8000_3100,
-        },
-      }),
+      provider.inspectTargetSupport(gamecubeDolTargetFixture()),
     ).toMatchObject({
       status: "unsupported",
       code: "target_format_unsupported",

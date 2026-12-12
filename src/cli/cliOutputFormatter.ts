@@ -138,20 +138,6 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
-/** Text that already holds a JSON object or array is re-indented, not quoted. */
-const formatJson = (value: unknown): string => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("["))
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-      } catch {
-        // Not JSON after all; encode it as a JSON string below.
-      }
-  }
-  return stringifyJson(value, 2);
-};
-
 const formatDocument = (
   value: unknown,
   format: "toon" | "json" | "yaml" | "jsonl",
@@ -159,7 +145,7 @@ const formatDocument = (
   if (value === undefined) return "";
   switch (format) {
     case "json":
-      return formatJson(value);
+      return stringifyJson(value, 2);
     case "yaml":
       return loadYaml().stringify(value);
     case "jsonl":

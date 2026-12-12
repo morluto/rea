@@ -252,15 +252,7 @@ export const createKunaResourceScope = (
     if (existing !== undefined) return existing;
     const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
     leases.set(owner, lease);
-    parent.retain(
-      {
-        close: () => lease.release(),
-        get cleanupResources() {
-          return lease.cleanupResources;
-        },
-      },
-      resource,
-    );
+    parent.retain(lease.asCloseOwner(), resource);
     return lease;
   };
   return {

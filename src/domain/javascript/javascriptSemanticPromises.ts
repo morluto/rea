@@ -6,7 +6,6 @@ import type {
   JavaScriptSemanticPromiseOperation,
 } from "./javascriptSemanticIr.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
-import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
 import {
   readExactJavaScriptLiteral,
   semanticStaticPropertyName,
@@ -17,7 +16,6 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
@@ -25,6 +23,8 @@ import {
   assignedSemanticResultBindings,
   dataEffectMemberCallee,
   scalarAssignedResultBinding,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 type PromiseMethod = JavaScriptSemanticPromiseOperation["method"];
@@ -149,30 +149,18 @@ const collectCandidates = (
   callables: readonly JavaScriptSemanticCallable[],
 ): PromiseCandidate[] => {
   const output: PromiseCandidate[] = [];
-  const admittedCallables = new Set(
-    callables.map(({ callableId }) => callableId),
-  );
-  const callableStack = createSemanticCallableIdStack(admittedCallables);
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
-    enter: (node, parent) => {
-      callableStack.enter(node, parent);
-      const details = promiseCandidateDetails(node, state);
-      if (details !== null && !rejectsPromiseExecutor(node, state)) {
-        output.push({
-          node,
-          ...details,
-          promiseId: semanticPromiseId(details.kind, node),
-          ownerCallableId: callableStack.callables.at(-1) ?? null,
-          ancestors: [...ancestors],
-        });
-      }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      callableStack.exit(node);
-    },
+  const context = createDataEffectTraversalContext(state, callables);
+  traverseDataEffects(program, context, (node) => {
+    const details = promiseCandidateDetails(node, state);
+    if (details !== null && !rejectsPromiseExecutor(node, state)) {
+      output.push({
+        node,
+        ...details,
+        promiseId: semanticPromiseId(details.kind, node),
+        ownerCallableId: context.callableStack.at(-1) ?? null,
+        ancestors: [...context.ancestors],
+      });
+    }
   });
   return output;
 };

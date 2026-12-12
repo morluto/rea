@@ -51,6 +51,7 @@ import {
   requiredModuleChanged,
   traverseDataEffects,
   type DataEffectTraversalContext,
+  createDataEffectTraversalContext,
 } from "./javascriptSemanticDataEffectHelpers.js";
 import {
   BUFFER_ENCODINGS,
@@ -78,12 +79,7 @@ export const collectJavaScriptSemanticResources = (
   state: JavaScriptSemanticAnalysisState,
   callables: readonly JavaScriptSemanticCallable[],
 ): JavaScriptSemanticResourceOperation[] => {
-  const context: DataEffectTraversalContext = {
-    state,
-    callableIds: new Set(callables.map(({ callableId }) => callableId)),
-    callableStack: [],
-    ancestors: [],
-  };
+  const context = createDataEffectTraversalContext(state, callables);
   const acquisitions = collectAcquisitions(program, context)
     .map((candidate): ResourceCandidate =>
       streamOptionsInSecondArgument(candidate) &&
