@@ -262,6 +262,8 @@ assert.ok(
     .normalized_result.matches.includes(fixture.class_name),
 );
 const classResult = cliResults.get("inspect_android_class").normalized_result;
+assert.equal(classResult.superclass, "android.app.ListActivity");
+assert.deepEqual(classResult.interfaces, []);
 assert.ok(
   classResult.methods.some((method) => method.name === fixture.method_name),
 );

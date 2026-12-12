@@ -343,3 +343,29 @@ it("refuses an admitted one-MiB source plus summary context without truncation a
   });
   expect(parent.normalizedResult).toEqual(facts);
 });
+
+it("preserves superclass and interfaces in class summary views when recorded", () => {
+  const facts = {
+    ...classReport(),
+    superclass: "android.app.Activity",
+    interfaces: ["android.view.View$OnClickListener"],
+  };
+  const { parent } = fixture("inspect_android_class", facts);
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  const view = androidClassSummaryViewResultSchema.parse(result.value);
+  expect(view.summary).toMatchObject({
+    class_name: facts.class_name,
+    superclass: "android.app.Activity",
+    interfaces: ["android.view.View$OnClickListener"],
+  });
+});
+
+it("omits superclass and interfaces from historical class summaries when absent", () => {
+  const { parent } = fixture("inspect_android_class", classReport());
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  const view = androidClassSummaryViewResultSchema.parse(result.value);
+  expect(Object.hasOwn(view.summary, "superclass")).toBe(false);
+  expect(Object.hasOwn(view.summary, "interfaces")).toBe(false);
+});

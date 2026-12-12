@@ -407,11 +407,12 @@ it("reuses immutable engine state while keeping each Evidence observation separa
     loaded: { class_count: 401 },
     calls: [expect.objectContaining({ operation: "get_class_summary" })],
   });
-  expect(
-    androidResultSchemas.inspect_android_class.parse(
-      second.value.normalized_result,
-    ).engine.heap_limit_mib,
-  ).toBe(8192);
+  const parsedClass = androidResultSchemas.inspect_android_class.parse(
+    second.value.normalized_result,
+  );
+  expect(parsedClass.engine.heap_limit_mib).toBe(8192);
+  expect(parsedClass.superclass).toBe("java.lang.Object");
+  expect(parsedClass.interfaces).toEqual([]);
   await provider.close();
   await expectProviderLaunchCleanup(launches);
 });

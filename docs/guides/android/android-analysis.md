@@ -374,9 +374,10 @@ rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt
 Class and method inspection follow the same budget: omitted `detail` returns
 the result inline when it fits, else the retained summary. A method summary is
 the selected body with its normalized facts and mapping annotations. A class
-summary counts methods, constructors, overloaded method names, fields, encoded
-static values and inner classes, lists overloaded method names with their
-overload counts, and keeps the mapping's identity and record counts. On VLC's
+summary reports `superclass` and `interfaces`, counts methods, constructors,
+overloaded method names, fields, encoded static values and inner classes, lists
+overloaded method names with their overload counts, and keeps the mapping's
+identity and record counts. On VLC's
 `org.videolan.vlc.PlaybackService` (302 methods) the previous summary, the whole
 member inventory, was 70,266 bytes. Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`

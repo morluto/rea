@@ -528,6 +528,8 @@ export const analyzeJadxRequest = async (
     return androidResultSchemas.inspect_android_class.parse({
       engine,
       class_name: summary.full_name,
+      superclass: summary.superclass ?? null,
+      interfaces: summary.interfaces ?? [],
       methods: methodsOf(summary),
       fields: summary.fields.map((field) => ({
         name: field.name,

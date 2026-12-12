@@ -40,6 +40,8 @@ const count = z.int().nonnegative();
 export const androidClassSummarySchema = z.strictObject({
   engine: shape.engine,
   class_name: shape.class_name,
+  superclass: shape.superclass,
+  interfaces: shape.interfaces,
   counts: z.strictObject({
     methods: count,
     constructors: count,
@@ -98,6 +100,8 @@ const summarize = (
   return {
     engine: value.engine,
     class_name: value.class_name,
+    ...(value.superclass === undefined ? {} : { superclass: value.superclass }),
+    ...(value.interfaces === undefined ? {} : { interfaces: value.interfaces }),
     counts: {
       methods: value.methods.length,
       constructors,

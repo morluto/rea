@@ -302,6 +302,8 @@ export const androidResultSchemas = {
   inspect_android_class: z.strictObject({
     ...common,
     class_name: z.string(),
+    superclass: z.string().nullable().exactOptional(),
+    interfaces: z.array(z.string()).exactOptional(),
     methods: z.array(method),
     fields: z.array(
       z.strictObject({

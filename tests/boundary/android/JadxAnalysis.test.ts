@@ -1425,3 +1425,100 @@ it("refuses inner class raw names that do not align with display names", async (
     ),
   ).rejects.toMatchObject({ _tag: "AnalysisOutputError" });
 });
+
+it("reports superclass and implemented interfaces from class summary metadata", async () => {
+  const result = androidResultSchemas.inspect_android_class.parse(
+    await analyzeJadxRequest(
+      {
+        listClasses: () => unexpectedClassInventory(),
+        text: () => Promise.reject(new Error("unexpected text call")),
+        json: () =>
+          Promise.resolve({
+            ...summary,
+            superclass: "android.app.Activity",
+            interfaces: [
+              "android.view.View$OnClickListener",
+              "java.io.Serializable",
+            ],
+          }),
+      },
+      {
+        operation: "inspect_android_class",
+        input: androidInputSchemas.inspect_android_class.parse({
+          path: "/fixture.apk",
+          class_name: "fixture.Target",
+        }),
+      },
+      { loaded: {} as never, engine },
+    ),
+  );
+  expect(result.superclass).toBe("android.app.Activity");
+  expect(result.interfaces).toEqual([
+    "android.view.View$OnClickListener",
+    "java.io.Serializable",
+  ]);
+});
+
+it.each([
+  { label: "omitted", bridgeFields: {} },
+  {
+    label: "null superclass",
+    bridgeFields: { superclass: null, interfaces: [] },
+  },
+])(
+  "normalizes $label and empty interfaces cleanly for backwards compatibility",
+  async ({ bridgeFields }) => {
+    const result = androidResultSchemas.inspect_android_class.parse(
+      await analyzeJadxRequest(
+        {
+          listClasses: () => unexpectedClassInventory(),
+          text: () => Promise.reject(new Error("unexpected text call")),
+          json: () => Promise.resolve({ ...summary, ...bridgeFields }),
+        },
+        {
+          operation: "inspect_android_class",
+          input: androidInputSchemas.inspect_android_class.parse({
+            path: "/fixture.apk",
+            class_name: "fixture.Target",
+          }),
+        },
+        { loaded: {} as never, engine },
+      ),
+    );
+    expect(result.superclass).toBeNull();
+    expect(result.interfaces).toEqual([]);
+  },
+);
+
+it.each([
+  { superclass: 42 },
+  { interfaces: "java.io.Serializable" },
+  { interfaces: [123] },
+])(
+  "rejects malformed class hierarchy metadata at the adapter boundary: %o",
+  async (invalidHierarchy) => {
+    await expect(
+      analyzeJadxRequest(
+        {
+          listClasses: () => unexpectedClassInventory(),
+          text: () => Promise.reject(new Error("unexpected text call")),
+          json: () => Promise.resolve({ ...summary, ...invalidHierarchy }),
+        },
+        {
+          operation: "inspect_android_class",
+          input: androidInputSchemas.inspect_android_class.parse({
+            path: "/fixture.apk",
+            class_name: "fixture.Target",
+          }),
+        },
+        { loaded: {} as never, engine },
+      ),
+    ).rejects.toMatchObject({
+      _tag: "AnalysisOutputError",
+      operation: "inspect_android_class",
+      message: expect.stringContaining(
+        "JADX class summary failed or was malformed",
+      ),
+    });
+  },
+);

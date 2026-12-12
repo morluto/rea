@@ -39,6 +39,11 @@ const inspected = (count: number) => {
   return {
     engine,
     class_name: "com.example.Player",
+    superclass: "android.app.Service",
+    interfaces: [
+      "android.media.MediaPlayer$OnPreparedListener",
+      "java.io.Closeable",
+    ],
     methods,
     fields: Array.from({ length: 40 }, (_, index) => ({
       name: index % 2 === 0 ? `KEY_${String(index)}` : `field${String(index)}`,
@@ -84,6 +89,11 @@ it("summarizes a large class with counts and pages its members", async () => {
       parent_operation: "inspect_android_class",
       summary: {
         class_name: "com.example.Player",
+        superclass: "android.app.Service",
+        interfaces: [
+          "android.media.MediaPlayer$OnPreparedListener",
+          "java.io.Closeable",
+        ],
         counts: {
           methods: 300,
           constructors: 2,
@@ -204,6 +214,13 @@ it("returns a small class inline when detail is omitted", async () => {
   const { call, target } = await connect(8);
   expect(await call("inspect_android_class", target)).toMatchObject({
     operation: "inspect_android_class",
-    normalized_result: { methods: expect.any(Array) },
+    normalized_result: {
+      superclass: "android.app.Service",
+      interfaces: [
+        "android.media.MediaPlayer$OnPreparedListener",
+        "java.io.Closeable",
+      ],
+      methods: expect.any(Array),
+    },
   });
 });
