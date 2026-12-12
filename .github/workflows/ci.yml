@@ -492,6 +492,9 @@ jobs:
       - name: Preflight both reverse tools mutation configurations
         # Run named hooks without adding their own pre/post lifecycle.
         shell: bash
+        env:
+          # Keep the checker and test runner below the hosted runner's RAM.
+          NODE_OPTIONS: "--max-old-space-size=5120"
         run: |
           npm run --ignore-scripts --if-present pretest:mutation:reverse-tools
           node scripts/prepare-reverse-tools-mutation.mjs
