@@ -160,22 +160,25 @@ it("publishes recovered completion after cleanup resolves", async () => {
   const published: AnalysisPartialObservation[] = [];
   const primary = err(failure);
   const inspectPrimary = vi.fn();
-  const finalized = await runOwned(async () => primary, {
-    providerId: "fixture",
-    operation: "fixture_operation",
-    signal: controller.signal,
-    inspectPrimary,
-    close: async (observed) => {
-      expect(inspectPrimary.mock.calls[0]?.[0]).toBe(observed);
-      expect(observed).toBe(primary);
-      releaseOwnedCleanup(failure);
+  const finalized = await runOwned<AnalysisPartialObservation>(
+    async () => primary,
+    {
+      providerId: "fixture",
+      operation: "fixture_operation",
+      signal: controller.signal,
+      inspectPrimary,
+      close: async (observed) => {
+        expect(inspectPrimary.mock.calls[0]?.[0]).toBe(observed);
+        expect(observed).toBe(primary);
+        releaseOwnedCleanup(failure);
+      },
+      recoverCompleted: (_error, observed) =>
+        observed.cleanupResolvedByClose ? { value } : undefined,
+      commit: async (completed) => {
+        published.push(completed);
+      },
     },
-    recoverCompleted: (_error, observed) =>
-      observed.cleanupResolvedByClose ? { value } : undefined,
-    commit: async (completed) => {
-      published.push(completed);
-    },
-  });
+  );
   expect(published).toEqual([value]);
   expect(finalized).toEqual({ kind: "completed", value });
 });
