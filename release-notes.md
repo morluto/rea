@@ -861,6 +861,7 @@
 * **contracts:** share indexed schema traversal ([#15540](https://github.com/morluto/rea/issues/15540)) ([6efdece](https://github.com/morluto/rea/commit/6efdece1bf8c523909346ce5027be0251ee004c0))
 * **contracts:** share verified API document identity ([#15616](https://github.com/morluto/rea/issues/15616)) ([9decdc0](https://github.com/morluto/rea/commit/9decdc0e2f716418ba6e2d8abd85aadde6727c73))
 * copy semantic evidence limits once ([#18131](https://github.com/morluto/rea/issues/18131)) ([5b706a3](https://github.com/morluto/rea/commit/5b706a3fc82d3469833ef9c185e339f2edddb9cc))
+* **core:** share binary search partition lookups ([#19204](https://github.com/morluto/rea/issues/19204)) ([3315460](https://github.com/morluto/rea/commit/331546037f799de6da287f2057387a7809fa0aff))
 * count managed reconstruction summary in one pass ([#18442](https://github.com/morluto/rea/issues/18442)) ([1870b88](https://github.com/morluto/rea/commit/1870b88d3a3a1b6772224f1d8d42bf40e709dc98))
 * count PyInstaller metadata roles in one pass ([#17847](https://github.com/morluto/rea/issues/17847)) ([b8a2275](https://github.com/morluto/rea/commit/b8a2275a2dbe50966f407bfde802c25d19a66d41))
 * count PyTorch tensor names during row construction ([#18323](https://github.com/morluto/rea/issues/18323)) ([7d5d0ed](https://github.com/morluto/rea/commit/7d5d0edc22635d3a14594aa4dd9855f00bb51dee))
