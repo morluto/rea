@@ -1,5 +1,3 @@
-(node:7172) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
-(Use `node --trace-warnings ...` to show where the warning was created)
 import assert from "node:assert/strict";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
@@ -149,46 +147,44 @@ export const verifyAndroidMethodBodies = async ({
     );
     cli.set(scenario, check(JSON.parse(response.stdout), scenario));
   }
-  await withLoggedVerifierMcpClient(
-    {
-      entrypoint,
-      cwd: repository,
-      env: environment,
-      name: "rea-real-android-method-bodies",
-    },
-    async (client) => {
-      for (const scenario of cases) {
-        const response = await client.callTool(
-          {
-            name: "inspect_android_method",
-            arguments: {
-              detail: "complete",
-              path: apk,
-              class_name: scenario.class_name,
-              method_name: scenario.method_name,
-              overload_index: scenario.overload_index,
-            },
+  const mcpOptions = {
+    entrypoint,
+    cwd: repository,
+    env: environment,
+    name: "rea-real-android-method-bodies",
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
+    for (const scenario of cases) {
+      const response = await client.callTool(
+        {
+          name: "inspect_android_method",
+          arguments: {
+            detail: "complete",
+            path: apk,
+            class_name: scenario.class_name,
+            method_name: scenario.method_name,
+            overload_index: scenario.overload_index,
           },
-          { timeout: 150_000 },
-        );
-        assert.notEqual(response.isError, true, JSON.stringify(response));
-        assert.equal(response.content.length, 1);
-        assert.equal(response.content[0].type, "text");
-        assert.deepEqual(
-          JSON.parse(response.content[0].text),
-          response.structuredContent,
-        );
-        const evidence = check(response.structuredContent, scenario);
-        assert.deepEqual(
-          evidence.normalized_result,
-          cli.get(scenario).normalized_result,
-        );
-        assert.deepEqual(evidence.parameters, cli.get(scenario).parameters);
-        assert.deepEqual(evidence.provider, cli.get(scenario).provider);
-      }
-      await client.ping();
-    },
-  );
+        },
+        { timeout: 150_000 },
+      );
+      assert.notEqual(response.isError, true, JSON.stringify(response));
+      assert.equal(response.content.length, 1);
+      assert.equal(response.content[0].type, "text");
+      assert.deepEqual(
+        JSON.parse(response.content[0].text),
+        response.structuredContent,
+      );
+      const evidence = check(response.structuredContent, scenario);
+      assert.deepEqual(
+        evidence.normalized_result,
+        cli.get(scenario).normalized_result,
+      );
+      assert.deepEqual(evidence.parameters, cli.get(scenario).parameters);
+      assert.deepEqual(evidence.provider, cli.get(scenario).provider);
+    }
+    await client.ping();
+  });
   assert.equal(
     await sha256File(apk),
     digest,

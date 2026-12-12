@@ -1,5 +1,3 @@
-(node:7174) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
-(Use `node --trace-warnings ...` to show where the warning was created)
 import { requireMcpOutput } from "../../lib/mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -149,91 +147,86 @@ for (const task of tasks) {
   cliResults.set(task.name, evidence);
   console.log(`PASS CLI ${task.name}`);
 }
-await withLoggedVerifierMcpClient(
-  {
-    entrypoint,
-    cwd: repository,
-    env: environment,
-    name: "rea-real-android-verifier",
-  },
-  async (client) => {
-    for (const task of tasks) {
-      const response = await client.callTool(
-        { name: task.name, arguments: task.input },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(response.structuredContent, undefined);
-      const evidence = parseEvidence(requireMcpOutput(response, task.name));
-      assert.deepEqual(
-        evidence.normalized_result,
-        cliResults.get(task.name).normalized_result,
-      );
-      // Raw observations retain different workspace paths and load durations.
-      // Validate each evidence ID independently; compare portable results/intent.
-      assert.deepEqual(
-        evidence.parameters,
-        cliResults.get(task.name).parameters,
-      );
-      assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
-      assert.deepEqual(
-        evidence.subject.identity,
-        cliResults.get(task.name).subject.identity,
-      );
-      assert.deepEqual(
-        evidence.limitations,
-        cliResults.get(task.name).limitations,
-      );
-      assert.equal(evidence.confidence, cliResults.get(task.name).confidence);
-      console.log(`PASS MCP/CLI parity ${task.name}`);
-    }
-    const overloadedInput = {
-      path,
-      class_name: "androidx.activity.ComponentActivity",
-      method_name: "setContentView",
-      overload_index: 0,
-    };
-    const overloadedCli = await execute(
-      process.execPath,
-      [
-        entrypoint,
-        "trace-android-references",
-        path,
-        overloadedInput.class_name,
-        "--method-name",
-        overloadedInput.method_name,
-        "--overload-index",
-        "0",
-        "--format",
-        "json",
-      ],
-      {
-        cwd: repository,
-        env: environment,
-        timeout: 150_000,
-        maxBuffer: 8 * 1024 * 1024,
-      },
-    );
-    const overloadedEvidence = parseEvidence(JSON.parse(overloadedCli.stdout));
-    assert.equal(overloadedEvidence.normalized_result.overload_index, 0);
-    assert.equal(
-      overloadedEvidence.normalized_result.reported_signature,
-      "setContentView(int): void",
-    );
-    assert.equal(overloadedEvidence.normalized_result.total, 1);
-    const overloadedMcp = await client.callTool(
-      { name: "trace_android_references", arguments: overloadedInput },
+const mcpOptions = {
+  entrypoint,
+  cwd: repository,
+  env: environment,
+  name: "rea-real-android-verifier",
+};
+await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
+  for (const task of tasks) {
+    const response = await client.callTool(
+      { name: task.name, arguments: task.input },
       { timeout: 150_000 },
     );
-    assert.notEqual(overloadedMcp.structuredContent, undefined);
+    assert.notEqual(response.structuredContent, undefined);
+    const evidence = parseEvidence(requireMcpOutput(response, task.name));
     assert.deepEqual(
-      parseEvidence(requireMcpOutput(overloadedMcp, "trace_android_references"))
-        .normalized_result,
-      overloadedEvidence.normalized_result,
+      evidence.normalized_result,
+      cliResults.get(task.name).normalized_result,
     );
-    console.log("PASS real overloaded method references through CLI/MCP");
-    await verifyAndroidClassSearch({ client, path, sha256: fixture.sha256 });
-  },
-);
+    // Raw observations retain different workspace paths and load durations.
+    // Validate each evidence ID independently; compare portable results/intent.
+    assert.deepEqual(evidence.parameters, cliResults.get(task.name).parameters);
+    assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
+    assert.deepEqual(
+      evidence.subject.identity,
+      cliResults.get(task.name).subject.identity,
+    );
+    assert.deepEqual(
+      evidence.limitations,
+      cliResults.get(task.name).limitations,
+    );
+    assert.equal(evidence.confidence, cliResults.get(task.name).confidence);
+    console.log(`PASS MCP/CLI parity ${task.name}`);
+  }
+  const overloadedInput = {
+    path,
+    class_name: "androidx.activity.ComponentActivity",
+    method_name: "setContentView",
+    overload_index: 0,
+  };
+  const overloadedCli = await execute(
+    process.execPath,
+    [
+      entrypoint,
+      "trace-android-references",
+      path,
+      overloadedInput.class_name,
+      "--method-name",
+      overloadedInput.method_name,
+      "--overload-index",
+      "0",
+      "--format",
+      "json",
+    ],
+    {
+      cwd: repository,
+      env: environment,
+      timeout: 150_000,
+      maxBuffer: 8 * 1024 * 1024,
+    },
+  );
+  const overloadedEvidence = parseEvidence(JSON.parse(overloadedCli.stdout));
+  assert.equal(overloadedEvidence.normalized_result.overload_index, 0);
+  assert.equal(
+    overloadedEvidence.normalized_result.reported_signature,
+    "setContentView(int): void",
+  );
+  assert.equal(overloadedEvidence.normalized_result.total, 1);
+  const overloadedMcp = await client.callTool(
+    { name: "trace_android_references", arguments: overloadedInput },
+    { timeout: 150_000 },
+  );
+  assert.notEqual(overloadedMcp.structuredContent, undefined);
+  assert.deepEqual(
+    parseEvidence(requireMcpOutput(overloadedMcp, "trace_android_references"))
+      .normalized_result,
+    overloadedEvidence.normalized_result,
+  );
+  console.log("PASS real overloaded method references through CLI/MCP");
+  await verifyAndroidClassSearch({ client, path, sha256: fixture.sha256 });
+});
 const packageResult = cliResults.get(
   "inspect_android_package",
 ).normalized_result;

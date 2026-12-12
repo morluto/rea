@@ -1,5 +1,3 @@
-(node:7171) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
-(Use `node --trace-warnings ...` to show where the warning was created)
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { requireMcpOutput } from "../../lib/mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
@@ -146,75 +144,73 @@ await withVerifierFixture(workspaceFixture, async () => {
   );
   console.log("PASS CLI project_harmony_application_graph");
 
-  await withLoggedVerifierMcpClient(
-    {
-      entrypoint,
-      cwd: repository,
-      env: process.env,
-      name: "rea-real-harmony-verifier",
-    },
-    async (client) => {
-      await client.listTools();
-      const opened = await client.callTool(
-        { name: "open_binary", arguments: { path } },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(opened.isError, true, JSON.stringify(opened));
-      assert.equal(opened.structuredContent?.result?.format, "hap");
-      assert.equal(opened.structuredContent?.result?.sha256, fixture.sha256);
-      const status = await client.callTool(
-        { name: "binary_session", arguments: {} },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(status.isError, true, JSON.stringify(status));
-      assert.equal(status.structuredContent?.result?.open, true);
-      assert.equal(status.structuredContent?.result?.format, "hap");
-      const inspected = await client.callTool(
-        { name: "inspect_artifact", arguments: { detail: "complete" } },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(inspected.structuredContent, undefined);
-      const mcpInspection = parseEvidence(
-        requireMcpOutput(inspected, "inspect_artifact"),
-      );
-      assert.deepEqual(
-        mcpInspection.normalized_result,
-        inspection.normalized_result,
-      );
-      console.log("PASS MCP open/status/inspect_artifact parity");
-      const response = await client.callTool(
-        {
-          name: "project_harmony_application_graph",
-          arguments: { inventory_evidence: [mcpInspection] },
-        },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(response.structuredContent, undefined);
-      const mcpEvidence = parseEvidence(
-        requireMcpOutput(response, "project_harmony_application_graph"),
-      );
-      assert.deepEqual(
-        mcpEvidence.normalized_result,
-        projectionEvidence.normalized_result,
-      );
-      console.log("PASS MCP/CLI parity project_harmony_application_graph");
-      const closed = await client.callTool(
-        { name: "close_binary", arguments: {} },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(closed.isError, true, JSON.stringify(closed));
-      const empty = await client.callTool(
-        { name: "binary_session", arguments: {} },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(empty.isError, true, JSON.stringify(empty));
-      assert.equal(empty.structuredContent?.result?.open, false);
-      assert.equal(
-        await sha256File(path),
-        fixture.sha256,
-        "MCP workflow must preserve source bytes",
-      );
-      console.log("PASS MCP close and unchanged source bytes");
-    },
-  );
+  const mcpOptions = {
+    entrypoint,
+    cwd: repository,
+    env: process.env,
+    name: "rea-real-harmony-verifier",
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
+    await client.listTools();
+    const opened = await client.callTool(
+      { name: "open_binary", arguments: { path } },
+      { timeout: 150_000 },
+    );
+    assert.notEqual(opened.isError, true, JSON.stringify(opened));
+    assert.equal(opened.structuredContent?.result?.format, "hap");
+    assert.equal(opened.structuredContent?.result?.sha256, fixture.sha256);
+    const status = await client.callTool(
+      { name: "binary_session", arguments: {} },
+      { timeout: 150_000 },
+    );
+    assert.notEqual(status.isError, true, JSON.stringify(status));
+    assert.equal(status.structuredContent?.result?.open, true);
+    assert.equal(status.structuredContent?.result?.format, "hap");
+    const inspected = await client.callTool(
+      { name: "inspect_artifact", arguments: { detail: "complete" } },
+      { timeout: 150_000 },
+    );
+    assert.notEqual(inspected.structuredContent, undefined);
+    const mcpInspection = parseEvidence(
+      requireMcpOutput(inspected, "inspect_artifact"),
+    );
+    assert.deepEqual(
+      mcpInspection.normalized_result,
+      inspection.normalized_result,
+    );
+    console.log("PASS MCP open/status/inspect_artifact parity");
+    const response = await client.callTool(
+      {
+        name: "project_harmony_application_graph",
+        arguments: { inventory_evidence: [mcpInspection] },
+      },
+      { timeout: 150_000 },
+    );
+    assert.notEqual(response.structuredContent, undefined);
+    const mcpEvidence = parseEvidence(
+      requireMcpOutput(response, "project_harmony_application_graph"),
+    );
+    assert.deepEqual(
+      mcpEvidence.normalized_result,
+      projectionEvidence.normalized_result,
+    );
+    console.log("PASS MCP/CLI parity project_harmony_application_graph");
+    const closed = await client.callTool(
+      { name: "close_binary", arguments: {} },
+      { timeout: 150_000 },
+    );
+    assert.notEqual(closed.isError, true, JSON.stringify(closed));
+    const empty = await client.callTool(
+      { name: "binary_session", arguments: {} },
+      { timeout: 150_000 },
+    );
+    assert.notEqual(empty.isError, true, JSON.stringify(empty));
+    assert.equal(empty.structuredContent?.result?.open, false);
+    assert.equal(
+      await sha256File(path),
+      fixture.sha256,
+      "MCP workflow must preserve source bytes",
+    );
+    console.log("PASS MCP close and unchanged source bytes");
+  });
 });
