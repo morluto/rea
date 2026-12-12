@@ -81,32 +81,131 @@ const packagedFileSystem = (
 });
 
 describe("Claude Desktop MSIX process view", () => {
-  it.each([true, false])(
-    "reports migrated storage as unresolved with legacy package storage %s",
-    (hasLegacyStorage) => {
-      const fs = packagedFileSystem((path) => path);
+  const dataConfig = join(migratedDirectory, "claude_desktop_config.json");
+  const thirdPartyConfig = join(
+    env.LOCALAPPDATA,
+    "Claude-3p",
+    "claude_desktop_config.json",
+  );
+  /** Package storage plus the `Claude-Data` folder and any `extra` files. */
+  const movedFileSystem = (
+    privateFiles: readonly string[],
+    extra: readonly string[] = [],
+  ): ClaudeDesktopLocationFileSystem => {
+    const fs = packagedFileSystem((path) => path, privateFiles);
+    return {
+      ...fs,
+      lstat: (path) =>
+        path === migratedDirectory
+          ? folder
+          : extra.includes(path)
+            ? file
+            : fs.lstat(path),
+    };
+  };
+
+  // Observed in #8968: after the move, the private folder holds only a
+  // handoff marker, or a copy an earlier setup created, and the app reads
+  // the Claude-Data file.
+  it.each([
+    ["only a handoff marker", [join(privateDirectory, ".user-data-left")]],
+    ["a stale private copy", [privateConfig]],
+  ])(
+    "reads the Claude-Data configuration once the package moved its data, with %s",
+    (_label, privateFiles) => {
       expect(
-        resolveWindowsClaudeDesktopLocation(home, env, {
-          ...fs,
-          readdir: (path) =>
-            path === packages && !hasLegacyStorage ? [] : fs.readdir(path),
-          lstat: (path) =>
-            path === migratedDirectory ? folder : fs.lstat(path),
-        }),
+        resolveWindowsClaudeDesktopLocation(
+          home,
+          env,
+          movedFileSystem(privateFiles),
+        ),
       ).toEqual({
-        ok: false,
-        error: {
-          path: join(migratedDirectory, "claude_desktop_config.json"),
-          message: expect.stringContaining("migrated Claude Desktop storage"),
-          ...(hasLegacyStorage
-            ? {
-                msixPackage: expect.objectContaining({ processView: "direct" }),
-              }
-            : {}),
+        ok: true,
+        value: {
+          configPath: dataConfig,
+          markerPath: join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY),
+          msixPackage: expect.objectContaining({
+            dataConfigPath: dataConfig,
+            privateConfigPath: privateConfig,
+            appDataConfigPath: appDataConfig,
+            processView: "direct",
+          }),
         },
       });
     },
   );
+
+  it("keeps the redirected process view when the package moved its data", () => {
+    const fs = movedFileSystem([privateConfig]);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        realpath: (path) => (path === appDataConfig ? privateConfig : path),
+      }),
+    ).toEqual({
+      ok: true,
+      value: expect.objectContaining({
+        configPath: dataConfig,
+        msixPackage: expect.objectContaining({ processView: "redirected" }),
+      }),
+    });
+  });
+
+  it("leaves the location unresolved beside a third-party deployment configuration", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        movedFileSystem([privateConfig], [thirdPartyConfig]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: thirdPartyConfig,
+        message: expect.stringContaining(
+          `does not choose between ${dataConfig} and ${thirdPartyConfig}`,
+        ),
+        msixPackage: expect.objectContaining({ processView: "direct" }),
+      },
+    });
+  });
+
+  it("leaves the location unresolved when Claude-Data remains without its package", () => {
+    const fs = movedFileSystem([]);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        readdir: (path) => (path === packages ? [] : fs.readdir(path)),
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: dataConfig,
+        message: expect.stringContaining(
+          `MSIX package ${CLAUDE_DESKTOP_PACKAGE_FAMILY} is not installed for this Windows account`,
+        ),
+      },
+    });
+  });
+
+  it("reports a Claude-Data folder it cannot inspect instead of guessing", () => {
+    const fs = packagedFileSystem((path) => path);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        lstat: (path) => {
+          if (path === migratedDirectory) throw failure("EACCES");
+          return fs.lstat(path);
+        },
+      }),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        path: migratedDirectory,
+        msixPackage: expect.objectContaining({ processView: "direct" }),
+      }),
+    });
+  });
 
   it("recognizes a process that sees the private copy at the AppData path", () => {
     const location = resolveWindowsClaudeDesktopLocation(
