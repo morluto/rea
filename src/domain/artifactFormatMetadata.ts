@@ -89,6 +89,8 @@ import {
   androidVbmetaDescriptorEntryMetadataSchema,
   androidVbmetaMetadataSchema,
   androidSparseImageMetadataSchema,
+  compoundFileEntryMetadataSchema,
+  compoundFileMetadataSchema,
   auditdLogMetadataSchema,
   kubernetesAuditLogMetadataSchema,
   iso9660EntryMetadataSchema,
@@ -169,6 +171,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   uf2MetadataSchema,
   uf2RegionMetadataSchema,
   ntfsMftMetadataSchema,
+  compoundFileMetadataSchema,
+  compoundFileEntryMetadataSchema,
   systemdJournalMetadataSchema,
   auditdLogMetadataSchema,
   kubernetesAuditLogMetadataSchema,
@@ -410,6 +414,35 @@ const declarationsByKind: {
     "Its familyID and addresses are in its path, family_name is REA's label for the familyID, and its block counts and positions are layout; content comparison covers its bytes.",
   "ntfs-mft":
     "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
+  "compound-file":
+    "Its counts and offsets come from the file's own header, allocation tables and directory entries, which content comparison covers.",
+  /**
+   * What a directory entry declares about itself, independent of where the
+   * directory places it: its role, its declared type, its declared name and,
+   * for a stream, the size the directory records. A mini stream has no content
+   * node, so its declared size is the only comparison that reports a size
+   * change. The declared name is compared because an entry that cannot claim a
+   * logical path is listed under a source ordinal; without its name a rename
+   * at the same ordinal would compare as unchanged. Index, parent_index, the
+   * tree links, starting_sector and storage/contiguous are placement or
+   * allocation-table facts.
+   */
+  "compound-file-entry": {
+    declaration: (metadata) => ({
+      role: metadata.role,
+      declared_type: metadata.declared_type,
+      declared_name: metadata.declared_name,
+      stream_size: metadata.stream_size,
+    }),
+    // A damaged name and an unrepresentable stream size can both be
+    // unreadable. A storage, in contrast, does not declare a stream size.
+    unreadable: (metadata) => [
+      ...(metadata.declared_name === null ? ["declared_name"] : []),
+      ...(metadata.role === "stream" && metadata.stream_size === null
+        ? ["stream_size"]
+        : []),
+    ],
+  },
   "systemd-journal":
     "Its fields come from the file's own header and object headers, which content comparison covers.",
   "auditd-log":
