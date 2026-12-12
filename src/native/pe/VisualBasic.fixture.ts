@@ -36,6 +36,11 @@ export interface VbFixtureOptions {
   readonly machine?: number;
   /** Where the import descriptor's FirstThunk and the entry thunk's `jmp [IAT]` point instead of the real slot. */
   readonly iatSlotRva?: number;
+  /** A second import descriptor that shares the runtime's FirstThunk and claims its slot. */
+  readonly sharedSlotImport?: {
+    readonly dll: string;
+    readonly function: string;
+  };
   /** The optional header's ImageBase; every VA the fixture writes is based on it. */
   readonly imageBase?: number;
 }
@@ -108,7 +113,8 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
   };
 
   // Imports: one descriptor, its lookup and address tables, and the name.
-  const descriptors = allocate(40);
+  const shared = options.sharedSlotImport;
+  const descriptors = allocate(shared === undefined ? 40 : 60);
   const lookup = allocate(8);
   const iat = allocate(8);
   const runtimeFunction = options.runtimeFunction ?? "ThunRTMain";
@@ -126,6 +132,15 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
   u32(descriptors + 16, iatSlot);
   u32(lookup, thunkData);
   u32(iat, thunkData);
+  if (shared !== undefined) {
+    const sharedLookup = allocate(8);
+    const hintName = allocate(2 + shared.function.length + 1, 2);
+    section.write(shared.function, at(hintName) + 2, "latin1");
+    u32(sharedLookup, hintName);
+    u32(descriptors + 20, sharedLookup);
+    u32(descriptors + 32, cstring(shared.dll));
+    u32(descriptors + 36, iatSlot);
+  }
 
   const thunk = allocate(6);
   section[at(thunk)] = 0xff;

@@ -159,6 +159,8 @@ export const VB_ISSUE_REASONS = [
   "null_table",
   /** The import table could not be read, or was read only in part, so the runtime call stays unresolved. */
   "imports_unreadable",
+  /** Imports claiming the called slot name different targets, so the runtime call stays unresolved. */
+  "conflicting_imports",
 ] as const;
 
 /** A pointer or structure that did not validate; what it would have held is unknown. */

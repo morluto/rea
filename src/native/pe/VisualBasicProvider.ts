@@ -534,22 +534,43 @@ const resolveRuntime = async (
     }
     throw cause;
   }
-  for (const dll of imports.imports) {
-    const runtimeDll = dll.name?.toUpperCase();
-    if (runtimeDll === undefined || !RUNTIME_DLLS.has(runtimeDll)) continue;
-    const ordinal = VB_RUNTIME_ENTRY_ORDINALS[runtimeDll];
-    for (const fn of dll.functions)
-      if (
-        fn.iat_rva === iatRva &&
-        (fn.name === VB_RUNTIME_ENTRY ||
-          (fn.name === null && ordinal !== undefined && fn.ordinal === ordinal))
-      )
-        return {
-          dll: dll.name!,
-          function: VB_RUNTIME_ENTRY,
-          ordinal: fn.ordinal,
-          iat_rva: iatRva,
-        };
+  // Descriptors can share one import address table, so every import that
+  // claims the slot is compared before the call is named.
+  const claims = imports.imports.flatMap((dll) => {
+    const name = dll.name?.toUpperCase() ?? null;
+    const ordinal =
+      name !== null && RUNTIME_DLLS.has(name)
+        ? VB_RUNTIME_ENTRY_ORDINALS[name]
+        : undefined;
+    return dll.functions
+      .filter((fn) => fn.iat_rva === iatRva)
+      .map((fn) => ({
+        dll,
+        fn,
+        name,
+        entry:
+          name !== null &&
+          RUNTIME_DLLS.has(name) &&
+          (fn.name === VB_RUNTIME_ENTRY ||
+            (fn.name === null &&
+              ordinal !== undefined &&
+              fn.ordinal === ordinal)),
+      }));
+  });
+  const runtime = claims.find(({ entry }) => entry);
+  if (runtime !== undefined) {
+    if (claims.every(({ entry, name }) => entry && name === runtime.name))
+      return {
+        dll: runtime.dll.name!,
+        function: VB_RUNTIME_ENTRY,
+        ordinal: runtime.fn.ordinal,
+        iat_rva: iatRva,
+      };
+    state.issue("imports", null, slot, {
+      reason: "conflicting_imports",
+      message: `${claims.length.toString()} imports claim this slot and do not all name the same runtime entry, so the call's target is unknown`,
+    });
+    return null;
   }
   // The shared reader returns some failures instead of throwing them: a DLL
   // name or thunk it could not read drops out of the loop above. Those may be

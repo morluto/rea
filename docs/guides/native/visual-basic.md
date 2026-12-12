@@ -61,7 +61,8 @@ in `issues` with the stored address and a reason. So is a nonzero count whose
 table pointer is null (`null_table`), and an import table the shared import
 reader could not read, or read only in part while the runtime call stayed
 unresolved (`imports_unreadable`, with the reader's own failures in the
-message). The structure that was not read stays unknown and coverage is
+message). When several imports claim the called slot and do not all name the
+same runtime entry, the call is left unresolved (`conflicting_imports`). The structure that was not read stays unknown and coverage is
 `partial`.
 
 - `header`: runtime build, language DLLs and LCIDs, the `Sub Main` address
