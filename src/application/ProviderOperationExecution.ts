@@ -138,14 +138,14 @@ export class ProviderOperationService<
 }
 
 /** Normalize the source receipt before parsing its operation-specific facts. */
-export const parseProviderJsonReport = <Report>(
+export const parseProviderJsonReport = <Schema extends z.ZodType>(
   operation: string,
   result: unknown,
-  schema: z.ZodType<Report>,
+  schema: Schema,
   nonJsonMessage: string,
   malformedMessage: string,
 ): Result<
-  { readonly source: JsonValue; readonly facts: Report },
+  { readonly source: JsonValue; readonly facts: z.output<Schema> },
   AnalysisOutputError
 > => {
   const json = jsonValueSchema.safeParse(result);
