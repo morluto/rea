@@ -1,6 +1,9 @@
 import * as t from "@babel/types";
 
-import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
+import {
+  javascriptBootstrapAt,
+  runsAtBootstrapStartup,
+} from "./javascriptBootstrap.js";
 import { javascriptBundlerFactoryRoles } from "./javascriptBundlerFactoryRoles.js";
 import { proveJavaScriptBootstrapIntegrity } from "./javascriptBootstrapIntegrity.js";
 import {
@@ -299,7 +302,7 @@ const isInstalledBeforeEntryDispatch = (
           entryIndex < 0 &&
           t.isCallExpression(node) &&
           t.isIdentifier(node.callee) &&
-          ancestors().every((ancestor) => !t.isFunction(ancestor)) &&
+          runsAtBootstrapStartup(ancestors(), loaderBindingIds, state) &&
           loaderBindingIds.has(identifierBindingId(state, node.callee) ?? "")
         )
           entryIndex = index;

@@ -103,6 +103,42 @@ export const javascriptBootstrapAt = (
   return undefined;
 };
 
+/**
+ * Whether a loader call in the bootstrap body runs at startup, given its
+ * ancestors from the body or one of its statements. A call in another function
+ * runs only when that function is called. Webpack runs an entry that waits for
+ * split chunks in a `loader.O(result, chunkIds, fn)` (onChunksLoaded) callback,
+ * and some targets run startup inside the `loader.x = fn` startup function.
+ */
+export const runsAtBootstrapStartup = (
+  ancestors: readonly t.Node[],
+  loaderBindingIds: ReadonlySet<string>,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  ancestors.every((node, index) => {
+    if (!t.isFunction(node)) return true;
+    const parent = ancestors[index - 1];
+    const wrapper =
+      t.isCallExpression(parent) && parent.arguments[2] === node
+        ? { member: parent.callee, key: "O" }
+        : t.isAssignmentExpression(parent, { operator: "=" }) &&
+            parent.right === node
+          ? { member: parent.left, key: "x" }
+          : undefined;
+    return (
+      wrapper !== undefined &&
+      t.isMemberExpression(wrapper.member) &&
+      t.isIdentifier(wrapper.member.object) &&
+      loaderBindingIds.has(
+        identifierBindingId(state, wrapper.member.object) ?? "",
+      ) &&
+      semanticStaticPropertyKey(
+        wrapper.member.property,
+        wrapper.member.computed,
+      ) === wrapper.key
+    );
+  });
+
 const dispatchedTableBinding = (
   call: t.CallExpression,
   loaderBindingId: string,

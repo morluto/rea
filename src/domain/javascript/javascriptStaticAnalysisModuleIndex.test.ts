@@ -311,6 +311,52 @@ it("only attributes bootstrap entries to the recovered loader binding", () => {
   ]);
 });
 
+// Webpack 5 runs an entry that waits for split chunks in an onChunksLoaded
+// (`O`) callback. Targets that load chunks with `require`, such as Electron
+// main, run that callback inside the startup function (`x`). Loader calls in
+// other functions, including another object's `x`, are not entries.
+it.each([
+  [
+    "an onChunksLoaded callback",
+    `var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
+  ],
+  [
+    "the startup function",
+    `__webpack_require__.x = () => {
+      var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));
+      __webpack_exports__ = __webpack_require__.O(__webpack_exports__);
+      return __webpack_exports__;
+    };
+    var __webpack_exports__ = __webpack_require__.x();`,
+  ],
+])("recovers a webpack entry run from %s", (_label, startup) => {
+  const analysis = analyzeJavaScriptStaticSource(`(() => {
+    var __webpack_modules__ = {
+      17: (module) => { module.exports = require("electron"); }
+    };
+    var __webpack_module_cache__ = {};
+    function __webpack_require__(moduleId) {
+      var cachedModule = __webpack_module_cache__[moduleId];
+      if (cachedModule !== undefined) return cachedModule.exports;
+      var module = __webpack_module_cache__[moduleId] = { exports: {} };
+      __webpack_modules__[moduleId](module, module.exports, __webpack_require__);
+      return module.exports;
+    }
+    __webpack_require__.helper = (id) => __webpack_require__(id);
+    var runtime = {};
+    runtime.x = (id) => __webpack_require__(id);
+    ${startup}
+  })();`);
+  expect(analysis.bundler_registrations).toMatchObject([
+    {
+      runtime_require_name: "__webpack_require__",
+      entry_module_keys: ["17"],
+      unknown_entry_module_keys: 0,
+    },
+  ]);
+});
+
 it("preserves first insertion precedence and inclusive interval bounds", () => {
   const nested = new JavaScriptModuleRangeIndex(100);
   expect(nested.find(0)).toBeUndefined();
