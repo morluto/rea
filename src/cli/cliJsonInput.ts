@@ -188,7 +188,10 @@ const readCliJsonStdin = async (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        {
+          measuredExhaustion: true,
+          remediationAction: JSON_INPUT_RESOURCE_REMEDIATION,
+        },
       );
   };
   // Destroying the reader wakes an idle next(); polling inside the loop cannot.

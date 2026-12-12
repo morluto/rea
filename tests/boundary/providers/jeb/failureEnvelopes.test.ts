@@ -283,6 +283,8 @@ it.each(exhaustion)(
         jvm_exhaustion_area: area,
       },
     });
+    expect(projected.error.details).not.toHaveProperty("limit");
+    expect(projected.error.details).not.toHaveProperty("refusal");
     expect(projected.error.remediation.action).toMatch(remediation);
   },
 );
