@@ -4,15 +4,16 @@ import {
 } from "../native/nativeAddress.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type {
-  HardwareChannelCategory,
   HardwareInstructionArchitecture,
   HardwareInstructionChannel,
   HardwareInstructionChannelsResult,
 } from "./hardwareInstructionChannels.js";
 import {
-  classifyRiscvInstruction,
+  untargetedControl,
   type ClassifiedInstruction,
-} from "./hardwareInstructionRiscv.js";
+  type FixedInstructionTable,
+} from "./hardwareInstructionClassification.js";
+import { classifyRiscvInstruction } from "./hardwareInstructionRiscv.js";
 import { classifyX86Instruction } from "./hardwareInstructionX86.js";
 
 const ARM_SYSREG_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -82,13 +83,6 @@ const describeArmSystemReg = (
   }
   return { target: fullUpper, description: null, basis: "architecture_manual" };
 };
-
-type FixedInstructionTable = Readonly<
-  Record<
-    string,
-    { readonly category: HardwareChannelCategory; readonly description: string }
-  >
->;
 
 const ARM_SHARED_CONTROL_OPS: FixedInstructionTable = {
   dsb: {
@@ -217,16 +211,8 @@ const classifyArmOrArm64 = (
         }
       : ARM_SHARED_CONTROL_OPS[baseMnem]
     : (ARM_SHARED_CONTROL_OPS[baseMnem] ?? ARM32_ONLY_CONTROL_OPS[baseMnem]);
-  if (fixed !== undefined) {
-    return {
-      mnemonic,
-      category: fixed.category,
-      direction: "control",
-      target: null,
-      target_description: fixed.description,
-      target_basis: "not_applicable",
-    };
-  }
+  if (fixed !== undefined)
+    return untargetedControl(mnemonic, fixed.category, fixed.description);
 
   if ((baseMnem === "mrs" || baseMnem === "msr") && operands.length >= 2) {
     const isRead = baseMnem === "mrs";
@@ -336,16 +322,11 @@ const classifyXtensa = (
     };
   }
   if (XTENSA_BARRIERS.has(mnemonic) || XTENSA_TRAPS.has(mnemonic)) {
-    return {
+    return untargetedControl(
       mnemonic,
-      category: XTENSA_BARRIERS.has(mnemonic)
-        ? "memory_barrier"
-        : "privilege_or_trap",
-      direction: "control",
-      target: null,
-      target_description: `Xtensa ${mnemonic.toUpperCase()}`,
-      target_basis: "not_applicable",
-    };
+      XTENSA_BARRIERS.has(mnemonic) ? "memory_barrier" : "privilege_or_trap",
+      `Xtensa ${mnemonic.toUpperCase()}`,
+    );
   }
   return null;
 };
@@ -402,16 +383,8 @@ const classifyMips = (
     };
   }
   const fixed = MIPS_FIXED_OPS[mnemonic];
-  if (fixed !== undefined) {
-    return {
-      mnemonic,
-      category: fixed.category,
-      direction: "control",
-      target: null,
-      target_description: fixed.description,
-      target_basis: "not_applicable",
-    };
-  }
+  if (fixed !== undefined)
+    return untargetedControl(mnemonic, fixed.category, fixed.description);
   return null;
 };
 
