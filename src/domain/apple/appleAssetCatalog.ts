@@ -20,6 +20,7 @@ const RESOURCE_KEY_FIELDS = new Set([
   "UIImageName",
   "NSImageName",
   "NSResourceName",
+  "UIResourceName",
 ]);
 
 /** Recognized direct scalar resource fields; nested dictionaries are not inferred. */
