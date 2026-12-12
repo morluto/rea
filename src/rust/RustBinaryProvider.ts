@@ -40,7 +40,6 @@ import {
   RUST_AUDITABLE_FORMAT,
   RUST_AUDITABLE_GRAPH_LIMIT,
 } from "./RustAuditableReader.js";
-import { isNativeStructureFailure } from "../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../domain/native/nativeStructureBudget.js";
 import { WASM_FORMAT } from "./RustWasmImage.js";
 import {
@@ -393,8 +392,8 @@ const failureFor = (
       path,
       description: "artifact",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, path);
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (isParseLimit(failure, RUST_AUDITABLE_FORMAT)) {
           const { name, maximum } = failure.failure.limit;
           if (name === RUST_AUDITABLE_GRAPH_LIMIT)

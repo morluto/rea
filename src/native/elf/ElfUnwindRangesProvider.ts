@@ -18,7 +18,6 @@ import {
   type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
 import { ELF_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   ELF_UNWIND_FORMAT,
@@ -97,9 +96,7 @@ const elfUnwindFailure = (
                 )),
           });
         }
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
-        return undefined;
+        return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
         new AnalysisResourceConstraintError(
