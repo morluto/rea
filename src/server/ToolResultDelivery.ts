@@ -15,19 +15,28 @@ import {
   unretainedEvidenceCandidates,
   type AnalysisErrorProjection,
 } from "../domain/analysisErrorProjection.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import { NoBinaryOpenError } from "../domain/configurationErrors.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
+  AnalysisResourceConstraintError,
+  type ResourceConstraintRecovery,
+} from "../domain/analysisErrorCore.js";
+import {
+  mcpResponseBudgetLimit,
   nodeStringCeilingRecovery,
   stdioResponseBudgetRecovery,
 } from "../config/mcpResponseBudget.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
   encodeToolResult,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
+  mcpResultStringAllowance,
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
   TARGET_CONTENT_RESULT_META,
@@ -36,6 +45,7 @@ import {
 import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import {
+  AGENT_RESULT_BUDGET_SETTING,
   agentBudgetDelivery,
   budgetedSummaryBytes,
   currentAgentResultBudget,
@@ -320,7 +330,10 @@ export class ToolResultDelivery {
           response_bytes_at_least: measured.bytesAtLeast,
           constraint: measured.constraint,
         },
-        projected.remediationAction,
+        {
+          remediationAction: projected.remediationAction,
+          limit: mcpResponseBudgetLimit(this.maximumResponseBytes),
+        },
       ),
       contract.returnsTargetContent,
       { result: result.ok ? result.value : null },
@@ -690,11 +703,12 @@ export class ToolResultDelivery {
           : {}),
       };
     const overflow = typeof recovery === "function" ? recovery() : recovery;
+    const nextStep = overflowNextStep(overflow, contract);
     const projected = mcpResponseOverflowProjection({
       completed: true,
       constraint: encoded.constraint,
       effectiveResponseBytes: this.maximumResponseBytes,
-      nextStep: overflowNextStep(overflow, contract),
+      nextStep,
     });
     return this.toErrorToolResult(
       responseRefusal(
@@ -713,7 +727,12 @@ export class ToolResultDelivery {
             ? {}
             : { next_operation: overflow.next.operation }),
         },
-        projected.remediationAction,
+        encoded.constraint === "string-length"
+          ? mcpResultStringAllowance(nextStep)
+          : {
+              remediationAction: projected.remediationAction,
+              limit: mcpResponseBudgetLimit(this.maximumResponseBytes),
+            },
       ),
       contract.returnsTargetContent,
     );
@@ -809,16 +828,23 @@ const overBudgetSummary = (
   };
 };
 
+/** The typed recovery a delivery refusal binds, with the limit it enforced. */
+type DeliveryRefusalOptions = AnalysisErrorOptions & ResourceConstraintRecovery;
+
 /** A delivery refusal: a response over a boundary this delivery enforces. */
 const responseRefusal = (
   operation: string,
   reason: string,
   facts: Readonly<Record<string, JsonValue>>,
-  remediationAction: string,
+  options: DeliveryRefusalOptions,
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(operation, "transport", reason, facts, {
-    remediationAction,
-  });
+  new AnalysisResourceConstraintError(
+    operation,
+    "transport",
+    reason,
+    facts,
+    options,
+  );
 
 /** Keep paging available when an over-budget result cannot use its summary. */
 const withheldSummaryRefusal = (
@@ -832,11 +858,18 @@ const withheldSummaryRefusal = (
       ? `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`
       : `The complete result is over the agent result budget of ${String(delivery.budget_bytes)} bytes and its summary could not be retained; complete Evidence ${delivery.evidence_id} is retained.`,
     { agent_budget: delivery as unknown as JsonValue },
-    // Only an idempotent call is safe to repeat; one with effects already
-    // ran, so the retained record is its result.
-    contract.effects.idempotent
-      ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
-      : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
+    {
+      // Only an idempotent call is safe to repeat; one with effects already
+      // ran, so the retained record is its result.
+      remediationAction: contract.effects.idempotent
+        ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
+        : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
+      limit: analysisSettingLimit(
+        AGENT_RESULT_BUDGET_SETTING,
+        delivery.budget_bytes,
+        delivery.budget_source,
+      ),
+    },
   );
 
 /** Wire bytes one more content block adds, with its array separator. */
