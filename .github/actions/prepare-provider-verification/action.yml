@@ -1,0 +1,22 @@
+name: Prepare provider verification
+description: Install the pinned Node runtime and dependencies, then restore the caller's portable build.
+inputs:
+  build_cache_artifact:
+    description: Portable build artifact from the calling run.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        package-manager-cache: false
+        node-version-file: .nvmrc
+    - name: Cache npm package downloads
+      id: npm-cache
+      uses: ./.github/actions/npm-cache
+    - shell: bash
+      run: npm ci
+    - uses: ./.github/actions/portable-build-cache
+      with:
+        build_cache_artifact: ${{ inputs.build_cache_artifact }}
