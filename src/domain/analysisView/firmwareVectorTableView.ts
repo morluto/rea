@@ -4,14 +4,8 @@ import {
   firmwareVectorTableSchema,
   savedFirmwareVectorTableSchema,
 } from "../firmware/firmwareVectorTable.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
@@ -82,10 +76,6 @@ export const firmwareVectorTableSummarySchema = firmwareVectorTableSchema
     anomaly_count: z.int().nonnegative(),
   });
 
-const readReport = createAnalysisViewResultReader(
-  savedFirmwareVectorTableSchema,
-);
-
 const primarySlotCount = (
   r: z.output<typeof firmwareVectorTableSchema>,
 ): number => {
@@ -103,72 +93,75 @@ const primarySlotCount = (
   }
 };
 
-export const projectFirmwareVectorTableView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof firmwareVectorTableViewRequestSchema>
-  >(admitted, "summary", "firmware-vector-table");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Firmware vector table Evidence supports summary and firmware-vector-table views.",
+export const projectFirmwareVectorTableView = createReportProjector(
+  savedFirmwareVectorTableSchema,
+  ["summary", "firmware-vector-table"],
+  "Firmware vector table Evidence supports summary and firmware-vector-table views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof firmwareVectorTableViewRequestSchema>,
+    r,
+  ) => {
+    const context = {
+      artifact: r.artifact,
+      architecture: r.architecture,
+      base_address: r.base_address,
+      vector_table_offset: r.vector_table_offset,
+      vector_table_address: r.vector_table_address,
+      vtor_aligned: r.vtor_aligned,
+      examined_entries: r.examined_entries,
+      table_file_range: r.table_file_range,
+      coverage: r.coverage,
+      initial_stack_pointer: r.initial_stack_pointer,
+      reset_code_address: r.reset_code_address,
+      trap_entry_address: r.trap_entry_address,
+      riscv_table_shape: r.riscv_table_shape,
+      avr_slot_bytes: r.avr_slot_bytes,
+      svd_interrupts: r.svd_interrupts,
+      arm_entry_count: r.arm_entries.length,
+      active_arm_entry_count: r.active_arm_entry_count,
+      arm_ar_slot_count: r.arm_ar_slots.length,
+      recognized_arm_ar_slot_count: r.recognized_arm_ar_slot_count,
+      riscv_slot_count: r.riscv_slots.length,
+      recognized_riscv_slot_count: r.recognized_riscv_slot_count,
+      avr_slot_count: r.avr_slots.length,
+      recognized_avr_slot_count: r.recognized_avr_slot_count,
+      m68k_entry_count: r.m68k_entries.length,
+      active_m68k_entry_count: r.active_m68k_entry_count,
+      shared_handler_group_count: r.shared_handler_groups.length,
+      anomaly_count: r.anomalies.length,
+    };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_firmware_vector_table", r),
+      unknowns: [
+        "Runtime VTOR, VBAR, VBR, or mtvec relocations, dynamic handler table rewrites, and interrupt-controller enable/priority state are not established from static table bytes alone.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, context, primarySlotCount(r));
+
+    const { collection } = view;
+    // Each page reads one collection, so its rows share that collection's shape.
+    const selected =
+      collection === "anomalies"
+        ? selectViewRows(r.anomalies, view, undefined, anomalyRow)
+        : (selectViewRows(
+            r[collection],
+            view,
+            undefined,
+            indexedRow<(typeof r)[typeof collection][number]>,
+          ) as {
+            rows: z.output<typeof firmwareVectorTableViewItemsSchema>;
+            total: number;
+          });
+
+    return selectedReportView(
+      shared,
+      view,
+      { vector_table: context },
+      selected,
     );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const context = {
-    artifact: r.artifact,
-    architecture: r.architecture,
-    base_address: r.base_address,
-    vector_table_offset: r.vector_table_offset,
-    vector_table_address: r.vector_table_address,
-    vtor_aligned: r.vtor_aligned,
-    examined_entries: r.examined_entries,
-    table_file_range: r.table_file_range,
-    coverage: r.coverage,
-    initial_stack_pointer: r.initial_stack_pointer,
-    reset_code_address: r.reset_code_address,
-    trap_entry_address: r.trap_entry_address,
-    riscv_table_shape: r.riscv_table_shape,
-    avr_slot_bytes: r.avr_slot_bytes,
-    svd_interrupts: r.svd_interrupts,
-    arm_entry_count: r.arm_entries.length,
-    active_arm_entry_count: r.active_arm_entry_count,
-    arm_ar_slot_count: r.arm_ar_slots.length,
-    recognized_arm_ar_slot_count: r.recognized_arm_ar_slot_count,
-    riscv_slot_count: r.riscv_slots.length,
-    recognized_riscv_slot_count: r.recognized_riscv_slot_count,
-    avr_slot_count: r.avr_slots.length,
-    recognized_avr_slot_count: r.recognized_avr_slot_count,
-    m68k_entry_count: r.m68k_entries.length,
-    active_m68k_entry_count: r.active_m68k_entry_count,
-    shared_handler_group_count: r.shared_handler_groups.length,
-    anomaly_count: r.anomalies.length,
-  };
-  const shared = {
-    ...artifactReportContext(parent, "inspect_firmware_vector_table", r),
-    unknowns: [
-      "Runtime VTOR, VBAR, VBR, or mtvec relocations, dynamic handler table rewrites, and interrupt-controller enable/priority state are not established from static table bytes alone.",
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(shared, view, context, primarySlotCount(r));
-
-  const { collection } = view;
-  // Each page reads one collection, so its rows share that collection's shape.
-  const selected =
-    collection === "anomalies"
-      ? selectViewRows(r.anomalies, view, undefined, anomalyRow)
-      : (selectViewRows(
-          r[collection],
-          view,
-          undefined,
-          indexedRow<(typeof r)[typeof collection][number]>,
-        ) as {
-          rows: z.output<typeof firmwareVectorTableViewItemsSchema>;
-          total: number;
-        });
-
-  return selectedReportView(shared, view, { vector_table: context }, selected);
-};
+  },
+);
