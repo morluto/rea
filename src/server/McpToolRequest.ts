@@ -15,6 +15,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { callerAnalysisParameters } from "../application/AnalysisInput.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProjectedErrorEncoding } from "./ToolResultDelivery.js";
+import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 
 const currentRequest = new AsyncLocalStorage<McpToolRequest>();
 
@@ -35,14 +36,18 @@ export class McpToolRequest {
   };
   /**
    * The `detail` this request's tool call spelled before schema defaults,
-   * captured at canonical validation. An omitted `detail` leaves delivery to
-   * the agent result budget; without a capture nothing is known about it.
-   * `pageable` records whether the session advertises the view tool that
-   * pages a summary, without which the budget never replaces Evidence.
+   * captured at canonical validation, for a refused call too. An omitted
+   * `detail` leaves delivery to the agent result budget; without a capture
+   * nothing is known about it. `pageable` records whether the session
+   * advertises the view tool that pages a summary, without which the budget
+   * never replaces Evidence or a failure. `record` is the session's
+   * Evidence writer, which retains a failure's over-budget partial
+   * observation, or the failure itself, before its summary replaces it.
    */
   deliverySelection?: {
     readonly detail: unknown;
     readonly pageable: boolean;
+    readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;
   #finishHandler: () => void = () => undefined;

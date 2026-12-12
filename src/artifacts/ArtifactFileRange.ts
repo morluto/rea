@@ -6,6 +6,7 @@ import {
   truncatedArtifact,
 } from "../resources/index.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /**
  * Validate a physical extent before callers apply independent capacity
@@ -22,12 +23,7 @@ export const assertArtifactFileRange = (
     throw invariantViolation(
       `Artifact source end is not a byte count: ${String(end)}`,
     );
-  if (
-    !Number.isSafeInteger(position) ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    position < 0
-  )
+  if (!isSafeByteRange(position, length))
     throw malformedArtifact(
       format,
       `Artifact read range is not a byte range: ${String(position)}+${String(length)}`,
@@ -73,3 +69,34 @@ export const readArtifactFileBytes = async (
   }
   return buffer;
 };
+
+/** Bind preparation reads to the carrier's measured extent. */
+export const createExactArtifactRead =
+  (
+    format: string,
+    handle: Pick<FileHandle, "read">,
+    end: number,
+    signal?: AbortSignal,
+  ) =>
+  (offset: number, length: number): Promise<Buffer> =>
+    readArtifactFileBytes(format, handle, offset, length, end, signal);
+
+/** Clip layout reads to the admitted extent, retaining exact-read integrity checks within it. */
+export const createBoundedArtifactRead =
+  (
+    format: string,
+    handle: Pick<FileHandle, "read">,
+    end: number,
+    signal?: AbortSignal,
+  ) =>
+  (offset: number, length: number): Promise<Buffer> =>
+    offset >= end
+      ? Promise.resolve(Buffer.alloc(0))
+      : readArtifactFileBytes(
+          format,
+          handle,
+          offset,
+          Math.min(length, end - offset),
+          end,
+          signal,
+        );

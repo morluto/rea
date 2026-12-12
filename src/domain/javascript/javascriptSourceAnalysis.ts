@@ -4,6 +4,7 @@ import type {
   JavaScriptSemanticProjectionCapacity,
   JavaScriptSemanticFileProjection,
 } from "./javascriptSemanticFileProjection.js";
+import type { AnalysisSettingLimit } from "../analysisSettings.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { Result } from "../result.js";
@@ -45,20 +46,10 @@ export interface JavaScriptSourceAnalysisLimits {
   readonly memberMutationAllowance?: JavaScriptMemberMutationAllowance;
   readonly heapMb: number;
   /** Where `heapMb` was selected. Absent when the caller did not record it. */
-  readonly heapSource?:
-    | "default"
-    | "setting"
-    | "runtime"
-    | "request"
-    | undefined;
+  readonly heapSource?: AnalysisSettingLimit["source"];
   readonly timeoutMs: number;
   /** Where `timeoutMs` was selected. Absent when the caller did not record it. */
-  readonly timeoutSource?:
-    | "default"
-    | "setting"
-    | "runtime"
-    | "request"
-    | undefined;
+  readonly timeoutSource?: AnalysisSettingLimit["source"];
 }
 
 /** Sequential source-analysis authority with independently verified cleanup. */

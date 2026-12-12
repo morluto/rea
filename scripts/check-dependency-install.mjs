@@ -29,6 +29,17 @@ const dependencyInstallProblems = (rootLock, installedLock) => {
         return [`${name}: missing resolved version in package-lock.json`];
       if (actual === undefined)
         return [`${name}: missing from the installed dependency lockfile`];
+      const lockedIntegrity = rootLock.packages[key].integrity;
+      const installedIntegrity = installedPackages[key].integrity;
+      if (
+        actual === expected &&
+        lockedIntegrity &&
+        installedIntegrity &&
+        lockedIntegrity !== installedIntegrity
+      )
+        return [
+          `${name}: installed archive integrity differs from package-lock.json`,
+        ];
       return actual === expected
         ? []
         : [`${name}: installed ${actual}, expected ${expected}`];

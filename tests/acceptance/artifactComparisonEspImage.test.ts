@@ -10,22 +10,15 @@ import {
   historicalInventoryEvidence,
   occurrenceAt,
 } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
+import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it("reports an ESP segment whose load address alone changed", async () => {
-  const root = await createTestTempDirectory("rea-esp-comparison-");
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
-  const inspect = async (
-    name: string,
-    segments: typeof ESP32C3_APP_SEGMENTS,
-  ): Promise<Evidence> => {
-    const path = join(root, name);
-    await writeFile(path, espImage({ segments }));
-    return inspectFile(path);
-  };
+  const { inspect, compare } = await connectArtifactFixtureComparison(
+    "rea-esp-comparison-",
+    (segments: typeof ESP32C3_APP_SEGMENTS) => espImage({ segments }),
+  );
 
   // The same bytes, with the DRAM segment loading 8 KiB higher.
   const moved = ESP32C3_APP_SEGMENTS.map((item, index) =>

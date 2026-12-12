@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -28,12 +27,14 @@ import { nativeInvestigationTraceSchema } from "../../../src/domain/native/nativ
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
-import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+} from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createSessionMcpHarness } from "./sessionMcpHarness.js";
+import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 
@@ -499,13 +500,6 @@ describe("native UI action availability for failures and target gates", () => {
   });
 });
 
-const readInventory = async (mcp: Client) => {
-  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
-  return toolContract("binary_session").outputSchema.parse(
-    result.structuredContent,
-  );
-};
-
 const dispatchAvailability = (
   inventory: Awaited<ReturnType<typeof readInventory>>,
 ) =>
@@ -563,15 +557,7 @@ const assertSuccessfulRoute = (
   );
 };
 
-const capabilityEffects = {
-  mutatesArtifact: false,
-  launchesProcess: false,
-  mayShowUi: false,
-  mayAccessNetwork: false,
-  mayWriteFilesystem: false,
-  changesPermissions: false,
-  requiresRoot: false,
-};
+const capabilityEffects = noProviderEffects();
 
 const providerOperations = new Set<AnalysisOperation>([
   "decode_interface_builder",

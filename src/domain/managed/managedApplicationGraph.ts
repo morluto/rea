@@ -21,10 +21,10 @@ import {
   type ManagedNativeBoundaryInspection,
 } from "./managedArtifact.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
+import { incrementCount } from "../valueCounts.js";
 import {
   assessManagedGraphOmissions,
   managedGraphEvidenceCoverage,
-  managedGraphResultCoverage,
   type ManagedGraphProjectionOmissions,
 } from "./managedApplicationGraphCoverage.js";
 import {
@@ -185,11 +185,15 @@ export const projectManagedGraph = (
   request: ManagedGraphProjection,
 ): ManagedApplicationGraphResult => {
   const { sources: parsed, artifact: artifactIdentity } = request;
-  const evidenceLinks = [
-    parsed.artifact?.evidence.evidence_id,
-    parsed.members?.evidence.evidence_id,
-    parsed.boundaries?.evidence.evidence_id,
-  ].filter((id): id is string => id !== undefined);
+  const sourceEvidence = {
+    managed_artifact_evidence_id: parsed.artifact?.evidence.evidence_id ?? null,
+    managed_members_evidence_id: parsed.members?.evidence.evidence_id ?? null,
+    managed_native_boundaries_evidence_id:
+      parsed.boundaries?.evidence.evidence_id ?? null,
+  };
+  const evidenceLinks = Object.values(sourceEvidence).filter(
+    (id) => id !== null,
+  );
   const state: GraphBuildState = {
     nodes: [],
     edges: [],
@@ -224,16 +228,15 @@ export const projectManagedGraph = (
   });
   const withoutId = {
     root_artifact_sha256: state.artifactSha256,
-    source_evidence: {
-      managed_artifact_evidence_id:
-        parsed.artifact?.evidence.evidence_id ?? null,
-      managed_members_evidence_id: parsed.members?.evidence.evidence_id ?? null,
-      managed_native_boundaries_evidence_id:
-        parsed.boundaries?.evidence.evidence_id ?? null,
-    },
+    source_evidence: sourceEvidence,
     summary: summarizeManagedGraph(graph),
     graph,
-    coverage: managedGraphResultCoverage(omissions),
+    coverage: {
+      status:
+        graph.coverage.status === "complete"
+          ? "complete-within-inputs"
+          : graph.coverage.status,
+    },
     evidence_links: evidenceLinks,
     limitations,
   };
@@ -250,41 +253,8 @@ const summarizeManagedGraph = (graph: {
   readonly nodes: readonly ApplicationNode[];
   readonly edges: readonly ApplicationEdge[];
 }) => {
-  let assemblies = 0;
-  let modules = 0;
-  let types = 0;
-  let methods = 0;
-  let fields = 0;
-  let pinvoke_imports = 0;
-  let native_implementations = 0;
-  for (const node of graph.nodes) {
-    switch (node.kind) {
-      case "managed-assembly":
-        assemblies += 1;
-        break;
-      case "managed-module":
-        modules += 1;
-        break;
-      case "managed-type":
-        types += 1;
-        break;
-      case "managed-method":
-        methods += 1;
-        break;
-      case "managed-field":
-        fields += 1;
-        break;
-      case "managed-pinvoke-import":
-        pinvoke_imports += 1;
-        break;
-      case "managed-native-implementation":
-        native_implementations += 1;
-        break;
-      default:
-        // The application graph also carries non-managed nodes; they have no managed count.
-        break;
-    }
-  }
+  const nodeCounts = new Map<ApplicationNode["kind"], number>();
+  for (const { kind } of graph.nodes) incrementCount(nodeCounts, kind);
   let calls = 0;
   let field_accesses = 0;
   for (const edge of graph.edges) {
@@ -294,13 +264,14 @@ const summarizeManagedGraph = (graph: {
   return {
     graph_nodes: graph.nodes.length,
     graph_edges: graph.edges.length,
-    assemblies,
-    modules,
-    types,
-    methods,
-    fields,
-    pinvoke_imports,
-    native_implementations,
+    assemblies: nodeCounts.get("managed-assembly") ?? 0,
+    modules: nodeCounts.get("managed-module") ?? 0,
+    types: nodeCounts.get("managed-type") ?? 0,
+    methods: nodeCounts.get("managed-method") ?? 0,
+    fields: nodeCounts.get("managed-field") ?? 0,
+    pinvoke_imports: nodeCounts.get("managed-pinvoke-import") ?? 0,
+    native_implementations:
+      nodeCounts.get("managed-native-implementation") ?? 0,
     calls,
     field_accesses,
   };

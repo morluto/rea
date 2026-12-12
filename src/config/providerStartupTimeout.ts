@@ -2,7 +2,7 @@ import {
   MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS,
   MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 /** Default deadline for Darwin ownership-helper `swiftc` compilation. */
 /** Fresh Swift SDK cache took ~88s on the supported Intel macOS VM. */

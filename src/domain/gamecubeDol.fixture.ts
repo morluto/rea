@@ -1,3 +1,5 @@
+import type { BinaryTarget } from "./binaryTargetTypes.js";
+
 /**
  * Build a minimal valid DOL: one text section at 0x80003100 with a 32-byte body.
  * Optional data and BSS ranges exercise the multi-section import path.
@@ -29,3 +31,27 @@ export const buildGamecubeDol = (
   header.writeUInt32BE(options.entryPoint ?? textAddress, 0xe0); // entry point
   return Buffer.concat([header, text, data]);
 };
+
+/** A caller-selected target for provider admission tests that do not read a file. */
+export const gamecubeDolTargetFixture = (): Extract<
+  BinaryTarget,
+  { format: "gamecube-dol" }
+> => ({
+  path: "/tmp/game.dol",
+  sha256: "a".repeat(64),
+  kind: "executable",
+  format: "gamecube-dol",
+  architecture: "powerpc",
+  availableArchitectures: ["powerpc"],
+  byteOrder: "big",
+  bits: 32,
+  entryPoint: "0x80003100",
+  entryPointSource: "dol-header",
+  dol: {
+    sections: [],
+    bss: { address: 0, size: 0 },
+    bssOverlaps: [],
+    bssGaps: [],
+    entryPoint: 0x8000_3100,
+  },
+});

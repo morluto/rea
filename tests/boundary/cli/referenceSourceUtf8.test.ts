@@ -10,9 +10,9 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
 
 cliTest(
   "retains malformed source bytes without inventing decoded import targets",
@@ -41,14 +41,7 @@ cliTest(
     await Promise.all(
       [...sources].map(([path, bytes]) => writeFile(join(root, path), bytes)),
     );
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, root);
     expect(graph.parse_failures).toEqual([
       {
         path: "comment.ts",
@@ -101,18 +94,7 @@ cliTest.skipIf(process.platform !== "linux")(
       writeFile(join(root, "good.js"), "GOOD_FILE"),
     ]);
 
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     expect(graph.inventory_state).toBe("partial");
     expect(graph.entries.map(({ path }) => path)).toEqual([
       "bad\ufffd.js",
@@ -150,18 +132,7 @@ cliTest.skipIf(process.platform === "win32")(
       symlink("\ufefftarget.ts", join(root, "bom-alias.ts")),
     ]);
 
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     expect(graph.entries).toContainEqual(
       expect.objectContaining({
         kind: "symlink",
@@ -212,18 +183,7 @@ cliTest.skipIf(process.platform === "win32")(
     ]);
     for (const [path, bytes] of sources)
       await writeFile(join(root, path), bytes);
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     for (const [path, bytes] of sources)
       expect(graph.entries).toContainEqual(
         expect.objectContaining({
@@ -256,18 +216,7 @@ cliTest.skipIf(process.platform === "win32")(
       "export const value = 42;\n",
     );
     await symlink("literal\\name.js", join(root, "link.js"));
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     expect(await readlink(join(root, "link.js"))).toBe("literal\\name.js");
     expect(await readFile(join(root, "literal\\name.js"), "utf8")).toBe(
       "export const value = 42;\n",
@@ -295,18 +244,7 @@ cliTest.skipIf(process.platform === "win32")(
     await writeFile(join(root, literal), literalBytes);
     await writeFile(join(root, "server", "share.js"), slashBytes);
     await symlink(literal, join(root, "link.js"));
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     expect(graph.entries).toContainEqual(
       expect.objectContaining({
         kind: "symlink",

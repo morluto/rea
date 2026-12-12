@@ -9,7 +9,7 @@ import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js"
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 export const CAPTURE_PACKET_JSON_EXPANSION_SETTING =
   "REA_CAPTURE_PACKET_JSON_EXPANSION_BYTES";

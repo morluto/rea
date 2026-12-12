@@ -1,4 +1,4 @@
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import {
   buildSemanticAdjacency,
@@ -45,8 +45,63 @@ export const queryJavaScriptSemanticGraph = (
     input.allowed_relations === undefined
       ? null
       : new Set(input.allowed_relations);
-  if (seeds.length === 0)
-    return buildEmptySeedQueryResult(graph, input, queryId, index, allowed);
+  const finish = (
+    relevantUnknowns: readonly JavaScriptSemanticGraphUnknown[],
+    evidenceContexts: readonly JavaScriptSemanticEvidenceContext[],
+    traversal?: Traversal,
+    expectedMatches: readonly JavaScriptSemanticGraphNode[] = [],
+  ): JavaScriptSemanticQueryResult => {
+    const assessment = assessJavaScriptSemanticQuery({
+      graph,
+      totalSeeds: seeds.length,
+      expectedMatches: expectedMatches.length,
+      hasExpectation: input.expected !== null,
+      unknowns: relevantUnknowns,
+      candidateRelations: traversal?.candidateRelations ?? 0,
+    });
+    return javaScriptSemanticQueryResultSchema.parse({
+      query_id: queryId,
+      source_graph_id: graph.graph_id,
+      seed: input.seed,
+      direction: input.direction,
+      status: assessment.status,
+      seed_node_ids: seeds,
+      evidence_contexts: evidenceContexts,
+      nodes: traversal?.retainedNodes ?? [],
+      relations: traversal?.retainedRelations ?? [],
+      unknowns: relevantUnknowns,
+      expected_match_node_ids: expectedMatches.map(({ node_id }) => node_id),
+      summary: {
+        total_seed_matches: seeds.length,
+        traversed_nodes: traversal?.nodeIds.size ?? 0,
+        traversed_relations: traversal?.retainedRelations.length ?? 0,
+        traversed_functions: traversal?.functionIds.size ?? 0,
+        traversed_modules: traversal?.modules.size ?? 0,
+        relevant_unknowns: relevantUnknowns.length,
+      },
+      coverage: assessment.coverage,
+      limitations: assessment.limitations,
+    });
+  };
+
+  if (seeds.length === 0) {
+    const globalUnknowns =
+      index !== undefined
+        ? index.getGlobalUnknowns()
+        : graph.unknowns.filter((unknown) => unknown.node_id === null);
+    const relevantUnknowns = globalUnknowns.filter((unknown) =>
+      unknownMatchesFilter(unknown, input.direction, allowed),
+    );
+    const evidenceContexts =
+      relevantUnknowns.length === 0
+        ? []
+        : selectEvidenceContexts(
+            graph,
+            collectContextIds([], [], relevantUnknowns),
+            index,
+          );
+    return finish(relevantUnknowns, evidenceContexts);
+  }
 
   const nodes =
     index !== undefined
@@ -79,92 +134,7 @@ export const queryJavaScriptSemanticGraph = (
     retainedContextIds,
     index,
   );
-  const assessment = assessJavaScriptSemanticQuery({
-    graph,
-    totalSeeds: seeds.length,
-    expectedMatches: expectedMatches.length,
-    hasExpectation: input.expected !== null,
-    unknowns: relevantUnknowns,
-    candidateRelations: traversal.candidateRelations,
-  });
-  return javaScriptSemanticQueryResultSchema.parse({
-    query_id: queryId,
-    source_graph_id: graph.graph_id,
-    seed: input.seed,
-    direction: input.direction,
-    status: assessment.status,
-    seed_node_ids: seeds,
-    evidence_contexts: evidenceContexts,
-    nodes: traversal.retainedNodes,
-    relations: traversal.retainedRelations,
-    unknowns: relevantUnknowns,
-    expected_match_node_ids: expectedMatches.map(({ node_id }) => node_id),
-    summary: {
-      total_seed_matches: seeds.length,
-      traversed_nodes: traversal.nodeIds.size,
-      traversed_relations: traversal.retainedRelations.length,
-      traversed_functions: traversal.functionIds.size,
-      traversed_modules: traversal.modules.size,
-      relevant_unknowns: relevantUnknowns.length,
-    },
-    coverage: assessment.coverage,
-    limitations: assessment.limitations,
-  });
-};
-
-const buildEmptySeedQueryResult = (
-  graph: JavaScriptSemanticGraph,
-  input: JavaScriptSemanticQueryInput,
-  queryId: string,
-  index: SemanticGraphIndex | undefined,
-  allowed: ReadonlySet<JavaScriptSemanticGraphRelation["relation"]> | null,
-): JavaScriptSemanticQueryResult => {
-  const globalUnknowns =
-    index !== undefined
-      ? index.getGlobalUnknowns()
-      : graph.unknowns.filter((unknown) => unknown.node_id === null);
-  const relevantUnknowns = globalUnknowns.filter((unknown) =>
-    unknownMatchesFilter(unknown, input.direction, allowed),
-  );
-  const evidenceContexts =
-    relevantUnknowns.length === 0
-      ? []
-      : selectEvidenceContexts(
-          graph,
-          collectContextIds([], [], relevantUnknowns),
-          index,
-        );
-  const assessment = assessJavaScriptSemanticQuery({
-    graph,
-    totalSeeds: 0,
-    expectedMatches: 0,
-    hasExpectation: input.expected !== null,
-    unknowns: relevantUnknowns,
-    candidateRelations: 0,
-  });
-  return javaScriptSemanticQueryResultSchema.parse({
-    query_id: queryId,
-    source_graph_id: graph.graph_id,
-    seed: input.seed,
-    direction: input.direction,
-    status: assessment.status,
-    seed_node_ids: [],
-    evidence_contexts: evidenceContexts,
-    nodes: [],
-    relations: [],
-    unknowns: relevantUnknowns,
-    expected_match_node_ids: [],
-    summary: {
-      total_seed_matches: 0,
-      traversed_nodes: 0,
-      traversed_relations: 0,
-      traversed_functions: 0,
-      traversed_modules: 0,
-      relevant_unknowns: relevantUnknowns.length,
-    },
-    coverage: assessment.coverage,
-    limitations: assessment.limitations,
-  });
+  return finish(relevantUnknowns, evidenceContexts, traversal, expectedMatches);
 };
 
 const traverse = (
@@ -242,15 +212,10 @@ const traverse = (
     }
   }
 
-  if (retainedNodes.length > 1)
-    retainedNodes.sort((left, right) =>
-      compareUnicodeCodePoints(left.node_id, right.node_id),
-    );
+  if (retainedNodes.length > 1) sortByStringKey(retainedNodes, "node_id");
   const retainedRelations = [...retainedRelationsMap.values()];
   if (retainedRelations.length > 1)
-    retainedRelations.sort((left, right) =>
-      compareUnicodeCodePoints(left.relation_id, right.relation_id),
-    );
+    sortByStringKey(retainedRelations, "relation_id");
   return {
     nodeIds,
     retainedNodes,
@@ -306,10 +271,7 @@ const relevantUnknownFrontiers = (
       if (unknownMatchesFilter(unknown, direction, allowed))
         retained.push(unknown);
   }
-  if (retained.length > 1)
-    retained.sort((left, right) =>
-      compareUnicodeCodePoints(left.unknown_id, right.unknown_id),
-    );
+  if (retained.length > 1) sortByStringKey(retained, "unknown_id");
   return retained;
 };
 
@@ -351,10 +313,7 @@ const selectEvidenceContexts = (
     const context = contextsById.get(contextId);
     if (context !== undefined) retained.push(context);
   }
-  if (retained.length > 1)
-    retained.sort((left, right) =>
-      compareUnicodeCodePoints(left.context_id, right.context_id),
-    );
+  if (retained.length > 1) sortByStringKey(retained, "context_id");
   return retained;
 };
 

@@ -45,6 +45,8 @@ export interface FakeOptions {
     origin: string,
     frameReads: number,
   ) => Readonly<Record<string, unknown>> | undefined;
+  /** Source text for the default Debugger.getScriptSource response. */
+  readonly scriptSource?: string;
   /** Return undefined to use the stock producer events; an empty array suppresses them. */
   readonly commandEvents?: (
     command: FakeCdpCommand,

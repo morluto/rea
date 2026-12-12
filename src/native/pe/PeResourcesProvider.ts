@@ -5,22 +5,19 @@ import {
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
   artifactParseFailure,
 } from "../../resources/index.js";
-import { fixedNativeAllowance } from "../../domain/native/nativeDeadlines.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  MAX_INSPECT_PE_DIRECTORY_ENTRIES,
+  peResourceEntryLimit,
+  peResourceMetadataLimit,
   MAX_INSPECT_PE_FILE_BYTES,
   type InspectPeResourcesInput,
 } from "../../domain/native/peResources.js";
@@ -43,8 +40,8 @@ export class PeResourcesProvider implements PeResourcesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_RESOURCES_PROVIDER,
       "inspect_pe_resources",
     );
@@ -107,25 +104,19 @@ export class PeResourcesProvider implements PeResourcesPort {
  * there is no value left to raise the bound to, so the advice names the
  * ceiling instead of an impossible raise.
  */
-const entryBudgetRemediation = (maximum: number): string =>
-  maximum >= MAX_INSPECT_PE_DIRECTORY_ENTRIES
-    ? `The image exceeds the ${String(MAX_INSPECT_PE_DIRECTORY_ENTRIES)}-entry resource-directory ceiling this operation accepts. This release has no runtime override. Select a smaller artifact.`
-    : `Raise max_entries above ${String(maximum)} or select a smaller artifact; the limit is the caller-selected resource directory entry budget.`;
-
 const peResourcesFailure = (
   cause: unknown,
   input: InspectPeResourcesInput,
   observed?: { readonly sha256: string; readonly bytes: number },
 ) => {
   const operation = "inspect_pe_resources";
-  const facts = artifactFilePrimaryFacts(cause);
   const reportedLimitContext = {
     max_file_bytes: input.max_file_bytes,
     max_entries: input.max_entries,
   };
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: PE_RESOURCES_PROVIDER.id,
       operation,
       path: input.path,
@@ -162,12 +153,10 @@ const peResourcesFailure = (
                 ...reportedLimitContext,
                 maximum_metadata_bytes: limit.maximum,
               },
-              ...fixedNativeAllowance(
-                "The PE resource metadata allowance",
-                "parser",
-                limit.maximum,
-                "bytes",
-              ),
+              retryable: false,
+              // The result is measured until it passes the budget, so its
+              // complete size is unknown.
+              limit: peResourceMetadataLimit(limit.maximum),
             });
           if (boundary === "capacity")
             return parseLimitConstraint(operation, boundary, failure, {
@@ -176,7 +165,7 @@ const peResourcesFailure = (
                 max_entries: limit.maximum,
               },
               retryable: false,
-              remediationAction: entryBudgetRemediation(limit.maximum),
+              limit: peResourceEntryLimit(limit.maximum),
             });
         }
         if (
@@ -195,14 +184,7 @@ const peResourcesFailure = (
           );
         return undefined;
       },
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    PE_RESOURCES_PROVIDER.id,
-    operation,
+    },
     observed,
   );
 };

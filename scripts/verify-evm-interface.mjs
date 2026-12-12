@@ -20,6 +20,7 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { withFixtureMcpClient } from "./lib/verifier-mcp-owner.mjs";
 import {
   completeEvidenceCliArguments,
   completeEvidenceClient,
@@ -359,20 +360,14 @@ try {
       process.execPath,
       "--disable-wasm-trap-handler",
     ];
-    const limitedClient = completeEvidenceClient(
-      new Client({
-        name: "limited-evm-verifier",
-        version: "1",
-      }),
-    );
-    const limitedTransport = new StdioClientTransport({
+    const limitedClientOptions = {
+      fixture: root,
       command: limiter,
       args: [...prefix, entrypoint, "mcp"],
       env: environment,
-      stderr: "pipe",
-    });
-    try {
-      await limitedClient.connect(limitedTransport);
+      name: "limited-evm-verifier",
+    };
+    await withFixtureMcpClient(limitedClientOptions, async (limitedClient) => {
       const scope = { command: limiter, prefix, client: limitedClient };
       for (const mode of ["cli", "mcp"]) {
         const report = await inspect(
@@ -385,13 +380,7 @@ try {
         assert.ok(report.limitations.some((item) => item.includes(expected)));
         cases++;
       }
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => limitedClient.close(),
-        () => limitedTransport.close(),
-      ]);
-    }
+    });
   }
   const brokenLimiter = join(root.path, "broken-limiter");
   await writeFile(brokenLimiter, "#!/rea-verifier-missing-interpreter\n", {
@@ -426,68 +415,61 @@ try {
       ...environment,
       REA_EVM_PRLIMIT_COMMAND: limiter,
     };
-    const selectedClient = completeEvidenceClient(
-      new Client({
-        name: "unavailable-evm-limiter-verifier",
-        version: "1",
-      }),
-    );
-    const selectedTransport = new StdioClientTransport({
+    const selectedClientOptions = {
+      fixture: root,
       command: process.execPath,
       args: [entrypoint, "mcp"],
       env: selectedEnvironment,
-      stderr: "pipe",
-    });
-    try {
-      await selectedClient.connect(selectedTransport);
-      const scope = {
-        command: process.execPath,
-        prefix: [],
-        client: selectedClient,
-        environment: selectedEnvironment,
-      };
-      for (const mode of ["cli", "mcp"]) {
-        const error = await inspect(
-          mode,
-          join(root.path, "zero-selector"),
-          "hex",
-          category,
-          scope,
-        );
-        if (category === "resource_constraint") {
-          assert.equal(error.code, "resource_constraint");
-          assert.equal(error.details.resource, resource);
-          assert.equal(
-            error.details.reported_limits.effective_soft_limits,
-            null,
+      name: "unavailable-evm-limiter-verifier",
+    };
+    await withFixtureMcpClient(
+      selectedClientOptions,
+      async (selectedClient) => {
+        const scope = {
+          command: process.execPath,
+          prefix: [],
+          client: selectedClient,
+          environment: selectedEnvironment,
+        };
+        for (const mode of ["cli", "mcp"]) {
+          const error = await inspect(
+            mode,
+            join(root.path, "zero-selector"),
+            "hex",
+            category,
+            scope,
           );
-          assert.equal(
-            typeof error.details.reported_limits.configured_soft_limits
-              .cpu_seconds,
-            "number",
-          );
-          assert.ok(
-            JSON.stringify(error).includes(
-              resource === "cpu" ? "SIGXCPU" : "EFBIG",
-            ),
-          );
-        } else if (category === "execution_failure") {
-          assert.equal(error.code, "execution_failure");
-          assert.ok(JSON.stringify(error).includes("launcher exit 76"));
-          assert.ok(JSON.stringify(error).includes("file_size_failure_marker"));
-        } else {
-          assert.equal(error.code, "capability_unavailable");
-          assert.ok(JSON.stringify(error).includes(limiter));
+          if (category === "resource_constraint") {
+            assert.equal(error.code, "resource_constraint");
+            assert.equal(error.details.resource, resource);
+            assert.equal(
+              error.details.reported_limits.effective_soft_limits,
+              null,
+            );
+            assert.equal(
+              typeof error.details.reported_limits.configured_soft_limits
+                .cpu_seconds,
+              "number",
+            );
+            assert.ok(
+              JSON.stringify(error).includes(
+                resource === "cpu" ? "SIGXCPU" : "EFBIG",
+              ),
+            );
+          } else if (category === "execution_failure") {
+            assert.equal(error.code, "execution_failure");
+            assert.ok(JSON.stringify(error).includes("launcher exit 76"));
+            assert.ok(
+              JSON.stringify(error).includes("file_size_failure_marker"),
+            );
+          } else {
+            assert.equal(error.code, "capability_unavailable");
+            assert.ok(JSON.stringify(error).includes(limiter));
+          }
+          cases++;
         }
-        cases++;
-      }
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => selectedClient.close(),
-        () => selectedTransport.close(),
-      ]);
-    }
+      },
+    );
   }
   for (const [name, encoding] of [
     ["plain.hex", "hex"],

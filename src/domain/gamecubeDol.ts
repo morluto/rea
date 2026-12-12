@@ -214,13 +214,7 @@ export const parseDolHeader = (
   if (cursor < bssEnd) bssGaps.push({ address: cursor, size: bssEnd - cursor });
 
   return ok({
-    sections: used.map(({ kind, index, fileOffset, address, size }) => ({
-      kind,
-      index,
-      fileOffset,
-      address,
-      size,
-    })),
+    sections: used,
     bss: { address: bssAddress, size: bssSize },
     bssGaps,
     bssOverlaps,

@@ -2,10 +2,15 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { elfDependencyFixture } from "../../../src/native/elf/ElfDependencies.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -15,13 +20,7 @@ const dependenciesContract = contractNamed(
 fileInspectionTest(
   "advertises inspect_elf_dependencies and reads a 32-bit big-endian image",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_elf_dependencies",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_elf_dependencies");
     const root = await createTestTempDirectory("rea-elf-dependencies-mcp-");
     const path = join(root, "program");
     await writeFile(path, elfDependencyFixture({ bits: 32, little: false }));
@@ -87,6 +86,130 @@ fileInspectionTest(
         { name: "libm.so.6" },
         { name: "libc.so.6" },
       ],
+    });
+  },
+);
+
+fileInspectionTest(
+  "names the dependency count budget that stopped an inspection",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-elf-dependencies-limit-");
+    const path = join(root, "program");
+    await writeFile(path, elfDependencyFixture({ bits: 64, little: true }));
+    const refused = parseMcpToolError(
+      await client.callTool({
+        name: "inspect_elf_dependencies",
+        arguments: { path, max_needed: 1 },
+      }),
+    ).error;
+    expect(refused).toMatchObject({
+      code: "resource_constraint",
+      remediation: {
+        action: expect.stringContaining(
+          "Pass a larger max_needed on the next inspect_elf_dependencies call",
+        ),
+      },
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_needed",
+          effective_value: 1,
+          unit: "count",
+          minimum: 1,
+          maximum: 65536,
+          default_value: 1024,
+          applies_at: "next_call",
+        },
+      },
+    });
+    const refusedFile = parseMcpToolError(
+      await client.callTool({
+        name: "inspect_elf_dependencies",
+        arguments: { path, max_file_bytes: 64 },
+      }),
+    ).error;
+    expect(refusedFile.details?.limit).toMatchObject({
+      parameter: "max_file_bytes",
+      effective_value: 64,
+      default_value: 67108864,
+    });
+  },
+);
+
+fileInspectionTest(
+  "continues retained ELF dependency pages at the byte budget",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-elf-dependency-page-");
+    const path = join(root, "program");
+    const count = 40;
+    const prefix = `lib${"x".repeat(32 * 1024)}`;
+    const names = Array.from({ length: count }, (_, i) => `${prefix}-${i}.so`);
+    await writeFile(
+      path,
+      elfDependencyFixture({
+        needed: ["skip.so", ...names],
+      }),
+    );
+    const inspection = await client.callTool({
+      name: "inspect_elf_dependencies",
+      arguments: { path, detail: "summary" },
+    });
+    expect(inspection.isError, JSON.stringify(inspection.content)).not.toBe(
+      true,
+    );
+    const evidence = dependenciesContract.outputSchema.parse(
+      inspection.structuredContent,
+    );
+    const { parent_evidence_id } = evidence.normalized_result as {
+      parent_evidence_id: string;
+    };
+    expect(parent_evidence_id).toMatch(/^ev_[0-9a-f]{64}$/u);
+    const read = async (offset: number) => {
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent_evidence_id,
+          },
+          view: {
+            kind: "elf-dependencies",
+            collection: "needed",
+            name_prefixes: ["lib"],
+            fields: ["name"],
+            limit: count,
+            offset,
+          },
+        },
+      });
+      expect(response.isError).not.toBe(true);
+      return (
+        response.structuredContent as {
+          normalized_result: {
+            items: { name: string; source_index: number }[];
+            coverage: { total: number; next_offset: number | null };
+          };
+        }
+      ).normalized_result;
+    };
+    const first = await read(0);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(first.items.length).toBeGreaterThan(0);
+    expect(first.items.length).toBeLessThan(count);
+    expect(first.coverage).toMatchObject({
+      total: count,
+      next_offset: first.items.length,
+    });
+    const last = await read(first.items.length);
+    expect([...first.items, ...last.items]).toEqual(
+      names.map((name, i) => ({ name, source_index: i + 1 })),
+    );
+    expect(last.coverage).toMatchObject({
+      total: count,
+      next_offset: null,
+      exhausted: true,
     });
   },
 );

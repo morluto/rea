@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { parameterBudgetSchema } from "../parameterBudget.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { ELF_OBJECT_TYPE_NAMES } from "./elfNotes.js";
@@ -9,6 +11,7 @@ import {
   MINIMUM_ELF_READ_FILE_BYTES,
   type ElfReadBudgets,
 } from "./elfReadBudgets.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const crc32Hex = z.string().regex(/^[0-9a-f]{8}$/u);
@@ -24,11 +27,13 @@ export const DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES = 128;
 /** The per-call budgets `inspect_elf_debug_link` accepts, shared by its schema and refusals. */
 export const ELF_DEBUG_LINK_READ_BUDGETS: ElfReadBudgets = {
   max_file_bytes: {
+    unit: "bytes",
     minimum: MINIMUM_ELF_READ_FILE_BYTES,
     maximum: MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES,
     default_value: DEFAULT_ELF_READ_FILE_BYTES,
   },
   max_entries: {
+    unit: "count",
     minimum: 1,
     maximum: MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES,
     default_value: DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
@@ -219,22 +224,15 @@ export const inspectElfDebugLinkInputSchema = z.strictObject({
     .describe(
       "Optional absolute path of one caller-selected file to verify against the debuglink CRC32 and GNU build-id",
     ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(ELF_DEBUG_LINK_READ_BUDGETS.max_file_bytes.minimum)
-    .max(ELF_DEBUG_LINK_READ_BUDGETS.max_file_bytes.maximum)
-    .default(ELF_DEBUG_LINK_READ_BUDGETS.max_file_bytes.default_value)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(ELF_DEBUG_LINK_READ_BUDGETS.max_entries.minimum)
-    .max(ELF_DEBUG_LINK_READ_BUDGETS.max_entries.maximum)
-    .default(ELF_DEBUG_LINK_READ_BUDGETS.max_entries.default_value)
-    .describe(
-      "Maximum note entries to examine while reading GNU build-ids; an image exceeding the budget fails without partial success, and a candidate exceeding it leaves its build-id check unavailable",
-    ),
+  max_structure_bytes: maxStructureBytesSchema,
+  max_file_bytes: parameterBudgetSchema(
+    ELF_DEBUG_LINK_READ_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_entries: parameterBudgetSchema(
+    ELF_DEBUG_LINK_READ_BUDGETS.max_entries,
+  ).describe(
+    "Maximum note entries to examine while reading GNU build-ids; an image exceeding the budget fails without partial success, and a candidate exceeding it leaves its build-id check unavailable",
+  ),
 });
 
 const debuglinkSchema = z.strictObject({
@@ -319,11 +317,7 @@ const verificationSchema = z.strictObject({
  * named section is absence only when section names are complete.
  */
 export const elfDebugLinkSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,

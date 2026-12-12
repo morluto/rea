@@ -10,6 +10,10 @@ export type GitHubApiRequest = (
   budget: GitHubApiBudget,
 ) => Promise<unknown>;
 
+export function validateRepository(repository: unknown): string;
+
+export function sameGitHubRepository(left: unknown, right: unknown): boolean;
+
 export function createGhApiRequest(options?: {
   env?: NodeJS.ProcessEnv;
   now?: () => number;

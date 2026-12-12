@@ -300,7 +300,16 @@ it("preserves validation for the referenced record's operation, predicate, and s
     ...application,
     provider: { ...application.provider, id: "tampered" },
   };
-  expect(() => parseEvidence(tampered)).toThrow();
+  expect(() => parseEvidence(tampered)).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["evidence_id"],
+          message: "Evidence semantic identifier does not match its record",
+        }),
+      ],
+    }),
+  );
   expect(session.recordEvidence(tampered).ok).toBe(false);
   const response = await client.callTool({
     name: "trace_application_feature",

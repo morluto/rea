@@ -1,5 +1,5 @@
 /** Native mapping facts retained through source verification and finalization. */
-export interface FileOffsetPartialObservation {
+export type FileOffsetPartialObservation = {
   readonly operation: "address_to_file_offset";
   readonly address: string;
   readonly provider_file_offset: number;
@@ -15,4 +15,4 @@ export interface FileOffsetPartialObservation {
         readonly file_offset: number;
         readonly source_sha256: string;
       };
-}
+};

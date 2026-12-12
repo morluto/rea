@@ -1,17 +1,9 @@
+import { propertyName } from "../bindings.mjs";
+
 const RAW_SESSION_FACTORIES = new Set([
   "newCDPSession",
   "newBrowserCDPSession",
 ]);
-
-const propertyName = (member) => {
-  if (!member.computed && member.property.type === "Identifier")
-    return member.property.name;
-  if (member.computed && member.property.type === "Literal")
-    return typeof member.property.value === "string"
-      ? member.property.value
-      : undefined;
-  return undefined;
-};
 
 export default {
   meta: {
@@ -28,8 +20,7 @@ export default {
   create(context) {
     return {
       MemberExpression(node) {
-        const name = propertyName(node);
-        if (name !== undefined && RAW_SESSION_FACTORIES.has(name))
+        if (RAW_SESSION_FACTORIES.has(propertyName(node)))
           context.report({ node, messageId: "raw" });
       },
     };

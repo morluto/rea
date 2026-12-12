@@ -55,17 +55,23 @@ import { MAX_INSPECT_ELF_NOTE_ENTRIES } from "../../domain/native/elfNotes.js";
 import {
   elfStringTableText,
   observeElfStringTableEntry,
-  observeElfStringTableWindow,
 } from "../../domain/elfStringTable.js";
+import {
+  STREAM_WINDOW_BYTES,
+  HardeningSymbolNameWindow,
+} from "./HardeningSymbolNameWindow.js";
 import {
   type ElfNoteTableWalk,
   type GnuPropertyWord,
   readGnuPropertyWordsSteps,
 } from "../elf/ElfNoteParser.js";
 import {
-  BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
+  DEFAULT_NATIVE_STRUCTURE_BYTES,
+  nativeStructureFailure,
   BinaryReader,
+  exactBinaryNumber as exact,
 } from "../../domain/binaryContainer.js";
 import {
   ELF_PT_GNU_PROPERTY,
@@ -80,7 +86,11 @@ import {
   type ElfProgramDeclaration,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const ET_EXEC = 2;
 const ET_DYN = 3;
@@ -125,22 +135,12 @@ const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_RISCV,
 ]);
 
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
-
 const budgetFailure = (count: number, label: string): BinaryResourceFailure =>
   new BinaryResourceFailure(
     "structure",
     MAX_BINARY_HARDENING_TABLE_ENTRIES,
-    `${label} has ${String(count)} entries, above the ${String(MAX_BINARY_HARDENING_TABLE_ENTRIES)}-entry structural budget. This release has no runtime override.`,
-    "structure",
+    `${label} has ${String(count)} entries, above the ${String(MAX_BINARY_HARDENING_TABLE_ENTRIES)}-entry table allowance. This release has no runtime override.`,
+    "hardening-table-entries",
     "entries",
   );
 
@@ -189,8 +189,6 @@ type MapVa = (va: bigint, size: bigint) => FileMapping;
 const isSpan = (program: ElfProgramDeclaration): program is SpanProgram =>
   program.type !== 2;
 
-const STREAM_WINDOW_BYTES = 65536;
-
 type HardeningStep = {
   readonly kind: "read";
   readonly offset: number;
@@ -210,11 +208,19 @@ function* readSlice(
 export const readElfHardening = (
   bytes: Buffer,
   signal?: AbortSignal,
+  structureBytes?: number,
 ): BinaryHardeningImage => {
   assertArtifactReadActive(signal);
-  const directory = readElfDirectoryFromBuffer(bytes, OPERATION);
+  const directory = readElfDirectoryFromBuffer(bytes, OPERATION, {
+    structureBytes,
+  });
   assertElfDeclaredRangesFromBuffer(bytes);
-  const steps = elfHardeningSteps(bytes.length, directory, signal);
+  const steps = elfHardeningSteps(
+    bytes.length,
+    directory,
+    signal,
+    structureBytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
+  );
   let next = steps.next();
   while (!next.done) {
     const step = next.value;
@@ -228,26 +234,29 @@ export const readElfHardening = (
 export const readElfHardeningFromHandle = async (
   source: ByteSource,
   signal?: AbortSignal,
+  structureBytes?: number,
 ): Promise<BinaryHardeningImage> => {
   assertArtifactReadActive(signal);
   const directory = await readElfDirectoryFromReader(
     source,
     () => yieldArtifactRead(signal),
     OPERATION,
+    { structureBytes },
   );
   assertArtifactReadActive(signal);
   await assertElfDeclaredRangesFromReader(source);
   assertArtifactReadActive(signal);
-  const readRange = (offset: number, length: number): Promise<Buffer> =>
-    source.prefix !== undefined && offset + length <= source.prefix.length
-      ? Promise.resolve(source.prefix.subarray(offset, offset + length))
-      : source.readRange(offset, length);
-  const steps = elfHardeningSteps(source.size, directory, signal);
+  const steps = elfHardeningSteps(
+    source.size,
+    directory,
+    signal,
+    structureBytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
+  );
   let next = steps.next();
   while (!next.done) {
     assertArtifactReadActive(signal);
-    const step = next.value;
-    next = steps.next(await readRange(step.offset, step.length));
+    const { offset, length } = next.value;
+    next = steps.next(await readByteSourceSlice(source, offset, length));
   }
   return next.value;
 };
@@ -255,7 +264,8 @@ export const readElfHardeningFromHandle = async (
 function* elfHardeningSteps(
   fileSize: number,
   directory: ReturnType<typeof readElfDirectoryFromBuffer>,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  structureBytes: number,
 ): Generator<HardeningStep, BinaryHardeningImage, HardeningStepResult> {
   const { bits, little, machine, programs, sections } = directory;
   const headerWidth = bits === 64 ? 56 : 32;
@@ -294,7 +304,14 @@ function* elfHardeningSteps(
   const dynamic =
     dynamicPrograms[0] === undefined
       ? null
-      : yield* readDynamic(fileSize, dynamicPrograms[0], bits, little, mapVa);
+      : yield* readDynamic(
+          fileSize,
+          dynamicPrograms[0],
+          bits,
+          little,
+          mapVa,
+          structureBytes,
+        );
   let symbols: SymbolScan;
   try {
     symbols = yield* readSymbols(
@@ -509,12 +526,16 @@ function* readDynamic(
   bits: 32 | 64,
   little: boolean,
   mapVa: MapVa,
+  structureBytes: number,
 ): Generator<HardeningStep, DynamicTable, HardeningStepResult> {
   const offset = exact(program.offset, "PT_DYNAMIC offset");
   const size = exact(program.size, "PT_DYNAMIC size");
   const { width, trailingBytes } = elfDynamicTableGeometry(size, bits);
   if (trailingBytes !== 0)
     malformed("ELF PT_DYNAMIC size is not a whole number of entries");
+  // A malformed table is refused as malformed; only whole rows meet the budget.
+  if (size > structureBytes)
+    throw nativeStructureFailure("The ELF dynamic table", size, structureBytes);
   const count = size / width;
   budget(count, "ELF dynamic table");
   const entries = new Map<bigint, DynamicEntry>();
@@ -702,8 +723,7 @@ function* readSymbolNames(
   let symChunkFirst = 0;
   let symChunkCount = 0;
   const stringEnd = stringFileOffset + stringSize;
-  let strWinBuf: Buffer = Buffer.alloc(0);
-  let strWinStart = 0;
+  const names = new HardeningSymbolNameWindow();
   let stackProtector: SymbolName | undefined;
   let fortify: SymbolName | undefined;
   let scanned = 0;
@@ -733,35 +753,14 @@ function* readSymbolNames(
       malformed("ELF dynamic symbol name offset is outside the string table");
     const absPos = stringFileOffset + nameOffset;
     const remaining = stringEnd - absPos;
-    const maximum = MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES;
-    const observe = () =>
-      observeElfStringTableWindow(
-        strWinBuf.subarray(
-          absPos - strWinStart,
-          absPos - strWinStart + maximum,
-        ),
+    const observed =
+      names.cachedAt(absPos, remaining) ??
+      names.replace(
+        absPos,
         remaining,
+        yield* readSlice(absPos, names.readLength(remaining)),
       );
-    const cached =
-      absPos >= strWinStart && absPos < strWinStart + strWinBuf.length
-        ? observe()
-        : null;
-    let observed = cached;
-    if (
-      cached === null ||
-      (cached.state === "truncated" &&
-        cached.scanLimited &&
-        cached.examinedBytes < maximum)
-    ) {
-      const readLen = Math.min(
-        Math.max(STREAM_WINDOW_BYTES, maximum),
-        remaining,
-      );
-      strWinBuf = yield* readSlice(absPos, readLen);
-      strWinStart = absPos;
-      observed = observe();
-    }
-    if (observed === null || observed.state === "outside")
+    if (observed.state === "outside")
       malformed("ELF dynamic symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)
@@ -1007,13 +1006,10 @@ const changesInside = (
   offset: number,
   end: number,
 ): boolean => {
-  let low = 0;
-  let high = changes.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((changes[middle] ?? 0) <= offset) low = middle + 1;
-    else high = middle;
-  }
+  const low = partitionPoint(
+    changes.length,
+    (middle) => (changes[middle] ?? 0) <= offset,
+  );
   return (changes[low] ?? end) < end;
 };
 

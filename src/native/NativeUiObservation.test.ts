@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { malformedInput } from "../domain/parseFailure.js";
 import { crc32 } from "node:zlib";
@@ -78,6 +79,22 @@ const observeWithScreenshot = (screenshot: Record<string, unknown>) =>
     },
   );
 
+/** The helper's screenshot failed validation for exactly these reasons. */
+const expectScreenshotRefusal = (
+  result: Awaited<ReturnType<typeof observeWithScreenshot>>,
+  ...messages: readonly string[]
+): void => {
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "ProviderAdapterError" },
+  });
+  if (result.ok) return;
+  const reason = z.string().parse(result.error.diagnostics?.reason);
+  expect(
+    z.array(z.object({ message: z.string() })).parse(JSON.parse(reason)),
+  ).toEqual(messages.map((message) => expect.objectContaining({ message })));
+};
+
 it.each([
   { offset: 8, value: 12 },
   { offset: 16, value: 0x8000_0000 },
@@ -88,8 +105,10 @@ it.each([
     const bytes = Buffer.from(validPng);
     bytes.writeUInt32BE(value, offset);
     bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-    const result = await observeWithScreenshot(screenshotOf(bytes));
-    expect(result.ok).toBe(false);
+    expectScreenshotRefusal(
+      await observeWithScreenshot(screenshotOf(bytes)),
+      "Screenshot bytes are not a PNG image",
+    );
   },
 );
 describe("native UI screenshot validation", () => {
@@ -104,8 +123,9 @@ describe("native UI screenshot validation", () => {
       }
       const payload =
         typeof kind === "number" ? bytes.subarray(0, kind) : bytes;
-      expect((await observeWithScreenshot(screenshotOf(payload))).ok).toBe(
-        false,
+      expectScreenshotRefusal(
+        await observeWithScreenshot(screenshotOf(payload)),
+        "Screenshot bytes are not a PNG image",
       );
     },
   );
@@ -114,21 +134,27 @@ describe("native UI screenshot validation", () => {
       ...screenshotOf(validPng),
       sha256: "0".repeat(64),
     });
-    expect(result.ok).toBe(false);
+    expectScreenshotRefusal(result, "PNG screenshot digest mismatch");
   });
 
   it.each([
-    { base64: "%%%=" },
-    { base64: Buffer.from("not a PNG").toString("base64") },
-    { width: 2 },
+    { change: { base64: "%%%=" }, reasons: ["Invalid canonical PNG base64"] },
+    {
+      change: { base64: Buffer.from("not a PNG").toString("base64") },
+      reasons: [
+        "PNG screenshot digest mismatch",
+        "Screenshot bytes are not a PNG image",
+      ],
+    },
+    { change: { width: 2 }, reasons: ["PNG screenshot dimensions mismatch"] },
   ])(
     "rejects invalid screenshot field variants from the helper",
-    async (change) => {
+    async ({ change, reasons }) => {
       const result = await observeWithScreenshot({
         ...screenshotOf(validPng),
         ...change,
       });
-      expect(result.ok).toBe(false);
+      expectScreenshotRefusal(result, ...reasons);
     },
   );
 
@@ -137,8 +163,10 @@ describe("native UI screenshot validation", () => {
     const type = bytes.subarray(12, 16);
     type[0] = (type[0] ?? 0) | 0x80;
     expect(type.toString("ascii")).toBe("IHDR");
-    const result = await observeWithScreenshot(screenshotOf(bytes));
-    expect(result.ok).toBe(false);
+    expectScreenshotRefusal(
+      await observeWithScreenshot(screenshotOf(bytes)),
+      "Screenshot bytes are not a PNG image",
+    );
   });
 
   it("accepts a self-consistent PNG screenshot from the helper", async () => {
@@ -739,5 +767,205 @@ describe("native UI target and cancellation failures", () => {
       }),
     });
     expect(replaced.ok).toBe(false);
+  });
+
+  it("supports Windows PE targets with UI Automation node metadata and platform gating", async () => {
+    const peTarget: BinaryTarget = {
+      path: "C:\\Apps\\Fixture.exe",
+      sha256: "b".repeat(64),
+      kind: "executable",
+      format: "pe",
+      architecture: "x86_64",
+      availableArchitectures: ["x86_64"],
+      executableRole: "application",
+      managed: false,
+    };
+    const windowsSnapshot = {
+      window: {
+        pid: 123,
+        window_id: 456,
+        executable: peTarget.path,
+        launch_time: 1700000000,
+        title: "Fixture Window",
+        class_name: "#32770",
+      },
+      nodes: [
+        {
+          path: [],
+          role: "Window",
+          title: "Fixture Window",
+          value: null,
+          actions: [],
+          children_count: 1,
+          automation_id: null,
+          class_name: "#32770",
+          control_id: null,
+          is_enabled: true,
+          bounds: { x: 0, y: 0, width: 400, height: 300 },
+        },
+        {
+          path: [0],
+          role: "Edit",
+          title: "Query",
+          value: "hello",
+          actions: ["SetValue"],
+          children_count: 0,
+          automation_id: "SearchBox",
+          class_name: "Edit",
+          control_id: 1001,
+          is_enabled: true,
+          bounds: { x: 10, y: 10, width: 200, height: 24 },
+        },
+      ],
+      screenshot: null,
+      gaps: [],
+      truncated: false,
+    };
+
+    const okResult = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({ ok: true, result: windowsSnapshot }),
+      },
+    );
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.value.initial.window.class_name).toBe("#32770");
+      expect(okResult.value.initial.nodes[1]?.control_id).toBe(1001);
+      expect(
+        okResult.value.limitations.some((line) => line.includes("PrintWindow")),
+      ).toBe(true);
+    }
+
+    const accessDenied = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({
+          ok: false,
+          code: "process-access-denied",
+          message: "Access denied for elevated PID",
+        }),
+      },
+    );
+    expect(accessDenied).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
+    });
+
+    const wrongFormatOnWindows = await observeNativeUi(
+      target,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({ ok: true, result: snapshot }),
+      },
+    );
+    expect(wrongFormatOnWindows).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
+    });
+
+    const unsupportedPlatform = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "linux",
+        invoke: async () => ({ ok: true, result: windowsSnapshot }),
+      },
+    );
+    expect(unsupportedPlatform).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCapabilityUnavailableError" },
+    });
+
+    const partialInitialFailure = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({
+          ok: false,
+          code: "capture-failed",
+          message: "PrintWindow failed for the selected window",
+          partial: {
+            ...windowsSnapshot,
+            truncated: true,
+            gaps: ["PrintWindow failed for the selected window"],
+          },
+        }),
+      },
+    );
+    expect(partialInitialFailure.ok).toBe(false);
+    if (!partialInitialFailure.ok) {
+      expect(partialInitialFailure.error.partialObservation).toMatchObject({
+        target_sha256: peTarget.sha256,
+        initial: {
+          window: { class_name: "#32770" },
+          nodes: windowsSnapshot.nodes,
+          truncated: true,
+        },
+        steps: [],
+      });
+    }
+
+    let stepCalls = 0;
+    const partialScenarioFailure = await observeNativeUi(
+      peTarget,
+      "capture_native_ui_scenario",
+      {
+        ...scope,
+        steps: [{ kind: "click", path: [0] }],
+      },
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => {
+          stepCalls += 1;
+          if (stepCalls === 1) return { ok: true, result: windowsSnapshot };
+          return {
+            ok: false,
+            code: "capture-failed",
+            message: "PrintWindow failed after click",
+            partial: {
+              ...windowsSnapshot,
+              window: { ...windowsSnapshot.window, title: "Clicked Dialog" },
+              truncated: true,
+              gaps: ["PrintWindow failed after click"],
+            },
+          };
+        },
+      },
+    );
+    expect(partialScenarioFailure.ok).toBe(false);
+    if (!partialScenarioFailure.ok) {
+      expect(partialScenarioFailure.error.partialObservation).toMatchObject({
+        initial: windowsSnapshot,
+        steps: [
+          {
+            index: 0,
+            kind: "click",
+            outcome: "failed",
+            after: {
+              window: { title: "Clicked Dialog" },
+              truncated: true,
+            },
+          },
+        ],
+      });
+    }
   });
 });

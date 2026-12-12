@@ -134,7 +134,15 @@ it.each([
 );
 
 it("leads with managed inspection only when the PE declares a CLI header", async () => {
-  const inspected = await inspect("Fixture.dll", buildManagedPeFixture());
+  // Without embedded resources the assembly stays a PE root; one that embeds
+  // them is a dotnet-assembly carrier, which its own test covers.
+  const managed = buildManagedPeFixture();
+  const cli = managed.indexOf(
+    Buffer.of(72, 0, 0, 0, 2, 0, 5, 0, 0, 0x21, 0, 0),
+  );
+  managed.writeUInt32LE(0, cli + 24);
+  managed.writeUInt32LE(0, cli + 28);
+  const inspected = await inspect("Fixture.dll", managed);
 
   expect(inspected.subject).toMatchObject({ architecture: "x86" });
   expect(operations(inspected.probes)).toEqual([

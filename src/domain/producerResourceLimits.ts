@@ -50,13 +50,14 @@ export const producerLimitControl = (
   field: Exclude<keyof ProducerResourceLimits, "command_timeout_ms">,
   effectiveValue: number,
   defaultValue: number,
+  maximum = Number.MAX_SAFE_INTEGER,
 ): AnalysisParameterLimit => ({
   control_kind: "parameter",
   parameter: `producer_limits.${field}`,
   effective_value: effectiveValue,
   unit: field === "cpu_seconds" ? "seconds" : "bytes",
   minimum: 1,
-  maximum: Number.MAX_SAFE_INTEGER,
+  maximum,
   default_value: defaultValue,
   applies_at: "next_call",
 });

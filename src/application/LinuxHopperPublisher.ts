@@ -538,7 +538,7 @@ export class LinuxHopperPublisher {
         return err(
           new HopperReleaseError(
             "unsupported_hopper_build",
-            "The selected Hopper launcher does not match an authenticated cached release or the official current Linux demo.",
+            `The selected Hopper launcher does not match an authenticated cached release or the current official Linux demo (${selected.value.version}). Unset or update HOPPER_LAUNCHER_PATH, then run rea setup --install-hopper to install and retain the current authenticated build.`,
           ),
         );
       const verified = await this.#withTemporary(
@@ -959,27 +959,10 @@ export class LinuxHopperPublisher {
     } catch (cause: unknown) {
       outcome = { ok: false, cause };
     }
-    const released = await temporaryResources.close().then(
-      () => ({ ok: true as const }),
-      (cause: unknown) => ({ ok: false as const, cause }),
-    );
-    if (!released.ok) {
-      this.#resources.retain(dependency);
-      pendingCleanup.add(this.#resources);
-      throw new HopperReleaseError(
-        "cleanup_failed",
-        `Hopper publisher verification retained temporary cleanup ownership for ${root.path}.`,
-        {
-          cause: new AggregateError(
-            outcome.ok ? [released.cause] : [outcome.cause, released.cause],
-            "Temporary operation and descendant cleanup outcomes",
-          ),
-        },
-      );
-    }
-    try {
-      await root.close();
-    } catch (cleanupCause: unknown) {
+    const retainTemporaryCleanupFailure = (
+      cleanupCause: unknown,
+      stage: "descendant cleanup" | "cleanup",
+    ): never => {
       this.#resources.retain(dependency);
       pendingCleanup.add(this.#resources);
       throw new HopperReleaseError(
@@ -988,10 +971,21 @@ export class LinuxHopperPublisher {
         {
           cause: new AggregateError(
             outcome.ok ? [cleanupCause] : [outcome.cause, cleanupCause],
-            "Temporary operation and cleanup outcomes",
+            `Temporary operation and ${stage} outcomes`,
           ),
         },
       );
+    };
+    const released = await temporaryResources.close().then(
+      () => ({ ok: true as const }),
+      (cause: unknown) => ({ ok: false as const, cause }),
+    );
+    if (!released.ok)
+      retainTemporaryCleanupFailure(released.cause, "descendant cleanup");
+    try {
+      await root.close();
+    } catch (cleanupCause: unknown) {
+      retainTemporaryCleanupFailure(cleanupCause, "cleanup");
     }
     if (!outcome.ok) throw outcome.cause;
     return outcome.value;

@@ -697,11 +697,12 @@ export const compareValues = (
     : undefined;
 };
 
-/** Whether the members are strictly ordered by the field in the direction. */
+/** Whether the members follow the field's order, with ties rejected by default. */
 export const orderedBy = (
   members: readonly JsonObject[],
   field: string,
   direction: "ascending" | "descending",
+  ties: "allow" | "reject" = "reject",
 ): boolean =>
   members.every((member, index) => {
     if (index === 0) return true;
@@ -710,7 +711,9 @@ export const orderedBy = (
       ownMember(member, field),
     );
     return (
-      order !== undefined && (direction === "ascending" ? order < 0 : order > 0)
+      order !== undefined &&
+      ((ties === "allow" && order === 0) ||
+        (direction === "ascending" ? order < 0 : order > 0))
     );
   });
 

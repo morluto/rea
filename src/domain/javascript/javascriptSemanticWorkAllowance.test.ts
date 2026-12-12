@@ -37,6 +37,32 @@ const refusalOf = (run: () => unknown): AnalysisResourceConstraintError => {
   throw new Error("Expected a work allowance refusal");
 };
 
+it("charges module-acquisition aliases to the selected phase allowance", () => {
+  const source = `import { EventEmitter } from "node:events";
+    const pending = import("node:events");
+    const ns = await pending;
+    ns.EventEmitter.prototype.on = replacement;
+    const emitter = new EventEmitter(); emitter.on("ready");`;
+  const refusal = refusalOf(() =>
+    analyzeJavaScriptSemantics(source, undefined, {
+      aliasStates: 1,
+      source: "runtime",
+    }),
+  );
+  expect(refusal.limit).toMatchObject({
+    setting: "javascript.member_mutation_alias_states",
+    effective_value: 1,
+    source: "runtime",
+  });
+  const raised = analyzeJavaScriptSemantics(source, undefined, {
+    aliasStates: 8192,
+    source: "runtime",
+  });
+  expect(raised.eventOperations.map(({ eventName }) => eventName)).toContain(
+    "ready",
+  );
+});
+
 it.each([8, 32])(
   "answers %i self-selections conservatively instead of refusing the source",
   (count) => {

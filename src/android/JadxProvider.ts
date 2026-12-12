@@ -1,3 +1,9 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
+import {
+  fileStatStamp,
+  sameFileStatStamp,
+  type FileStatStamp,
+} from "../filesystem/FileStatStamp.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
@@ -293,11 +299,7 @@ const cleanup = async (
 };
 
 interface VerifiedFileDigest {
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly size: bigint;
-  readonly mtimeNs: bigint;
-  readonly ctimeNs: bigint;
+  readonly stamp: FileStatStamp;
   readonly sha256: string;
 }
 
@@ -305,16 +307,6 @@ const MAX_VERIFIED_DIGEST_ENTRIES = 16;
 
 const isRegularNonSymlinkFile = (observed: BigIntStats): boolean =>
   observed.isFile() && !observed.isSymbolicLink();
-
-const sameFileStat = (
-  expected: Omit<VerifiedFileDigest, "sha256">,
-  observed: BigIntStats,
-): boolean =>
-  observed.dev === expected.dev &&
-  observed.ino === expected.ino &&
-  observed.size === expected.size &&
-  observed.mtimeNs === expected.mtimeNs &&
-  observed.ctimeNs === expected.ctimeNs;
 
 interface RetainedSession {
   readonly key: string;
@@ -340,7 +332,7 @@ export class JadxProvider implements AndroidAnalysisPort {
     Promise<Awaited<ReturnType<typeof inspectJadxAvailability>>>
   >();
   readonly #prerequisiteOwner = this.#prerequisites.forCloseOwners();
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   constructor(
     readonly environment: Readonly<Record<string, string | undefined>>,
     readonly launcher?: JadxLauncher,
@@ -443,8 +435,8 @@ export class JadxProvider implements AndroidAnalysisPort {
   close(): Promise<void> {
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
     clearTimeout(this.#idle);
-    this.#closePromise ??= this.#tail
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      this.#tail.then(async () => {
         this.#mappingCache = undefined;
         await Promise.allSettled(this.#inspections);
         const retired = await this.#retire();
@@ -465,12 +457,8 @@ export class JadxProvider implements AndroidAnalysisPort {
           throw cleanup;
         }
         if (!retired.ok) throw retired.error;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   async #retire(): Promise<Result<void, AnalysisError>> {
@@ -736,6 +724,8 @@ export class JadxProvider implements AndroidAnalysisPort {
             signal: workspaceSignal,
           },
           this.launcher,
+          this.environment,
+          this.settings,
         );
         retained = {
           key,
@@ -824,7 +814,7 @@ export class JadxProvider implements AndroidAnalysisPort {
       cached !== undefined &&
       before !== undefined &&
       isRegularNonSymlinkFile(before) &&
-      sameFileStat(cached, before)
+      sameFileStatStamp(cached.stamp, before)
     ) {
       throwIfJadxInterrupted(signal);
       return cached.sha256;
@@ -835,7 +825,7 @@ export class JadxProvider implements AndroidAnalysisPort {
       if (
         after !== undefined &&
         isRegularNonSymlinkFile(after) &&
-        sameFileStat(before, after)
+        sameFileStatStamp(before, after)
       ) {
         if (
           !this.#verifiedDigests.has(path) &&
@@ -845,11 +835,7 @@ export class JadxProvider implements AndroidAnalysisPort {
           if (oldest !== undefined) this.#verifiedDigests.delete(oldest);
         }
         this.#verifiedDigests.set(path, {
-          dev: after.dev,
-          ino: after.ino,
-          size: after.size,
-          mtimeNs: after.mtimeNs,
-          ctimeNs: after.ctimeNs,
+          stamp: fileStatStamp(after),
           sha256,
         });
       }

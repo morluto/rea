@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 
 import { TOOL_CONTRACTS } from "../../src/contracts/toolContracts.js";
-import { AGENT_BUDGET_OPERATIONS } from "../../src/domain/agentBudgetOperations.js";
+import { AGENT_BUDGET_OPERATIONS } from "../../src/domain/analysisView/retainedViewOperations.js";
 import { createCli } from "../../src/cli.js";
 import { parseCliArgv } from "../../src/cli/argvParser.js";
 import { cliCommands } from "../../src/cli/commandRegistry.js";

@@ -173,7 +173,12 @@ scalar, read that group's observations, with provenance, through
 such groups by paging `javascript-facts` with the same `where`.
 
 Rows follow retained node/observation order. The default offset/limit is 0/64;
-follow `coverage.next_offset`. Page totals count matching retained observations,
+follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
+`javascript`, and module `page` views size pages using the analysis-view byte
+budget and may end before `limit`. An oversized row or required page context is
+preserved for transport delivery, with at most one row per page. Empty or
+exhausted pages remain empty. Selected filters and source coverage stay intact.
+Page totals count matching retained observations,
 while `source_coverage` preserves caller selection and application/semantic
 partial or unknown states. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through
@@ -208,8 +213,11 @@ large application can exceed one MCP response. Over MCP, pass
 `view: {"kind":"summary"}` or a `feature-trace` page of `paths`, `nodes`,
 `edges`, `seed_matches` or `native_handoffs` to retain the complete trace in
 the session and return only selected rows with the trace's identity and
-coverage. Page the retained trace with `inspect_analysis_view`; an oversized
-complete reply offers its first `paths` page as a ready-to-call continuation.
+coverage. Page the retained trace with `inspect_analysis_view`; pages fit the
+analysis-view page byte budget, so a page may end before `limit` and continue via
+`coverage.next_offset`, while a single row exceeding the budget returns on its
+own for transport delivery. An oversized complete reply offers its first `paths`
+page as a ready-to-call continuation.
 See [MCP contracts](../../reference/mcp-contracts.md) for filters. A handoff binds
 the exact native artifact digest and requested exports from the application
 graph. Trace direction selects the reachable addons; requested
@@ -254,6 +262,11 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+Calls without a listener are omitted only for a proven native Node.js
+EventEmitter receiver with an unchanged listener contract. Replaced methods,
+escaped constructors and changes through shared module exports retain a
+candidate operation instead. An unawaited dynamic import is a Promise, not a
+module namespace.
 For `fs/promises.open`, a binding receiving the Promise is distinct from one
 receiving the awaited FileHandle. Awaiting the Promise later does not replace
 the original binding, but `h = await h` can replace it with the FileHandle.
@@ -406,7 +419,15 @@ search, semantic tracing, and version comparison use the preserved values.
 Event and listener nodes likewise preserve the complete event name in
 `properties.event_name`. Event role keys use the same reserved-prefix string
 digest rule, scoped to the emitter; repeated registrations, removals, and
-dispatches keep one event per exact emitter/name pair. Long event labels use
+dispatches keep one event per exact emitter/name pair. Class `this` receivers
+have separate instance and static candidate families. Possible local bases,
+including conditional bases, connect matching sides; a shared unknown external
+base does not connect unrelated classes. Member arrows inherit their side,
+while computed keys, decorators and heritage use the enclosing receiver.
+All `this` identities remain incomplete, with candidate relations and explicit
+event unknowns. Receiver rebinding and external/cross-file inheritance remain
+unresolved. New analyses change class `this` event IDs; select fresh graph IDs.
+Long event labels use
 `event`, and listener labels use the shorter of `<method>:<name>` and
 `<method>:listener`. Dynamic names remain `null` with explicit uncertainty. Query
 the preserved name or select IDs from the parent graph. Previously stored graphs keep their
@@ -460,6 +481,15 @@ Within a valid `file_occurrence`, `container_sha256` records provenance and does
 not by itself count as a semantic property change. The graph retains the original
 occurrence; its path and source digest still participate in comparison.
 Unrecognized occurrence metadata remains part of property comparison.
+
+An IPC handler with a literal channel pairs by side, operation, receiver kind and
+channel, so an edit elsewhere in its file does not report it as removed and added.
+The comparison covers the source of a function written inline in the registration,
+not the functions it calls or the values it captures. When that source was not
+recorded, as for `ipcMain.handle("save", save)`, a pair in an edited file is never
+`unchanged`. The same holds for registrations on a window's `webContents.ipc`,
+because the window is known only by its position in the source. Handlers with
+dynamic channels do not pair by this key.
 
 One-sided absence is `added` or `removed` only when the opposite input graph has
 complete coverage. With partial, unavailable, or truncated input, the same

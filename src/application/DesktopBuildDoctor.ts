@@ -1,4 +1,5 @@
 import { DESKTOP_EXPORT_FRAMEWORK_VERSION } from "../domain/desktop/appExport.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { DoctorHost, DoctorSkillState } from "./Doctor.js";
 import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import type {
@@ -83,8 +84,10 @@ export const desktopBuildChecks = (
   { ...nodeCheck(context.host), name: named("node") },
   result("ps", facts.ps.found, facts.ps.detail, {
     classification: "missing_dependency",
-    remediation:
+    remediation: toolSetupRemediation(
+      "procps",
       "Install procps, whose ps REA's process supervisor runs from /bin/ps or /usr/bin/ps: sudo apt install procps.",
+    ),
   }),
   dockerCheck(facts.docker),
   daemonCheck(facts.daemon),
@@ -128,7 +131,10 @@ const dockerCheck = (docker: DesktopBuildCommand): DoctorCheck =>
       remediation:
         docker.status === "invalid"
           ? "Set REA_DOCKER_COMMAND to the absolute path of the Docker CLI, or unset it to use docker on PATH."
-          : "Install Docker Engine: https://docs.docker.com/engine/install/",
+          : toolSetupRemediation(
+              "docker",
+              "Install Docker Engine: https://docs.docker.com/engine/install/",
+            ),
     },
   );
 
@@ -229,7 +235,10 @@ const agentEnvCheck = (facts: DesktopBuildFacts): DoctorCheck => {
     remediation:
       agentEnv.status === "invalid"
         ? `Set REA_AGENT_ENV_COMMAND to the absolute path of agent-env, or unset it to use agent-env on PATH. To install it: ${AGENTENV_INSTALL_COMMAND}`
-        : `${AGENTENV_INSTALL_COMMAND}, or rea setup --desktop-build --install-agentenv.`,
+        : toolSetupRemediation(
+            "agentenv",
+            `${AGENTENV_INSTALL_COMMAND}, or rea setup --desktop-build --install-agentenv.`,
+          ),
     details: { expected_version: DESKTOP_EXPORT_FRAMEWORK_VERSION },
   });
 };

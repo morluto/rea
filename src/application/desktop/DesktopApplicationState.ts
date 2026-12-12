@@ -21,7 +21,10 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
-import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
+import {
+  analysisInputErrorFromIssues,
+  invalidAnalysisInputValue,
+} from "../../domain/inputIssueProjection.js";
 import {
   desktopApplicationCaptureSchema,
   type DesktopApplicationCapture,
@@ -43,6 +46,7 @@ import {
 import {
   applicationNames,
   isApplicationDconfGroup,
+  relativeHomePath,
   roleFacts,
   selectedHomePath,
   stateReasons,
@@ -104,9 +108,9 @@ type Version = DesktopStatePath["versions"][number];
 type Change = DesktopStatePath["changes"][number];
 
 const inputError = (userMessage: string, remediationAction: string) =>
-  new AnalysisInputError(OPERATION, { userMessage, remediationAction }, [
-    { path: ["capture"], reason: "invalid_value", message: userMessage },
-  ]);
+  invalidAnalysisInputValue(OPERATION, ["capture"], userMessage, {
+    remediationAction,
+  });
 
 interface AdmittedDesktopCapture {
   readonly folder: string;
@@ -517,11 +521,10 @@ const describePath = async (
       versions.some(hasDconfGroups),
     ),
   ];
-  const home = capture.host.home;
   const role = stateRole(reasons, selectedHomePath(facts, path));
   return {
     path,
-    home_path: path.startsWith(`${home}/`) ? path.slice(home.length + 1) : null,
+    home_path: relativeHomePath(path, capture.host.home),
     role:
       facts.sqliteSidecars?.has(path) === true && role === "unrelated"
         ? "application_state"
