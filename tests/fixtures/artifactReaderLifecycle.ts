@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { collectEntries } from "./artifactEntries.js";
 import { getDefaultHighWaterMark } from "node:stream";
 import { buffer, text } from "node:stream/consumers";
@@ -286,6 +287,22 @@ export const boundedArchiveStreamCases = (
       reads.mockRestore();
       await reader.close();
       await admitted.handle.close();
+    }
+  });
+
+  it("rejects new member streams after the carrier changes", async () => {
+    const bytes = buildImage([{ path: "x", data: "before" }]);
+    const path = await fixture(bytes);
+    const reader = createReader(path);
+    try {
+      const [entry] = await collectEntries(reader);
+      expect(await text(await reader.open(entry!))).toBe("before");
+      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        reason: "integrity",
+      });
+    } finally {
+      await reader.close();
     }
   });
 

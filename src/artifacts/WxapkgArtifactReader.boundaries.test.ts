@@ -5,7 +5,6 @@ import {
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
 import { buffer, text } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -318,22 +317,6 @@ describe("wxapkg stream capacity and freshness", () => {
           limit: 4096,
           unit: "operations",
         },
-      });
-    } finally {
-      await reader.close();
-    }
-  });
-
-  it("validates freshness before serving member bytes", async () => {
-    const bytes = buildWxapkg([{ path: "x", data: "before" }]);
-    const path = await fixture(bytes);
-    const reader = new WxapkgArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      expect(await text(await reader.open(entry!))).toBe("before");
-      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        reason: "integrity",
       });
     } finally {
       await reader.close();
