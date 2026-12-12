@@ -37,6 +37,14 @@ const OWNERS = [
   "sqlite",
   "wasm",
 ];
+const namedAdapterTestGlobs = (owner) => [
+  `tests/**/${owner}/**/*.test.ts`,
+  `tests/**/${owner}*.test.ts`,
+];
+const adapterTestGlobs = (owner) => [
+  `src/${owner}/**/*.test.ts`,
+  ...namedAdapterTestGlobs(owner),
+];
 const PACKAGED_BRIDGE_TESTS = [
   "tests/boundary/process/packedBridgeVerification.test.ts",
   "tests/boundary/process/packageTarListing.test.ts",
@@ -49,11 +57,7 @@ const BRIDGE_OWNERS = [
   {
     patterns: ["bridge/ghidra/*.java"],
     explicitTests: PACKAGED_BRIDGE_TESTS,
-    ownerGlobs: [
-      "src/ghidra/**/*.test.ts",
-      "tests/**/ghidra/**/*.test.ts",
-      "tests/**/ghidra*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("ghidra"),
   },
   {
     patterns: ["bridge/hopper_bridge.py"],
@@ -61,22 +65,14 @@ const BRIDGE_OWNERS = [
       ...PACKAGED_BRIDGE_TESTS,
       "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
     ],
-    ownerGlobs: [
-      "src/hopper/**/*.test.ts",
-      "tests/**/hopper/**/*.test.ts",
-      "tests/**/hopper*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("hopper"),
   },
   {
     patterns: ["bridge/test_hopper_bridge.py"],
     explicitTests: [
       "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
     ],
-    ownerGlobs: [
-      "src/hopper/**/*.test.ts",
-      "tests/**/hopper/**/*.test.ts",
-      "tests/**/hopper*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("hopper"),
   },
   {
     patterns: ["bridge/ida/*.py"],
@@ -84,11 +80,7 @@ const BRIDGE_OWNERS = [
       ...PACKAGED_BRIDGE_TESTS,
       "src/ida/IdaHexRaysProtocol.test.ts",
     ],
-    ownerGlobs: [
-      "src/ida/**/*.test.ts",
-      "tests/**/ida/**/*.test.ts",
-      "tests/**/ida*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("ida"),
   },
   {
     patterns: ["bridge/cutter/*.py"],
@@ -96,12 +88,7 @@ const BRIDGE_OWNERS = [
       ...PACKAGED_BRIDGE_TESTS,
       "tests/boundary/providers/CutterBridgeClient.test.ts",
     ],
-    ownerGlobs: [
-      "src/cutter/**/*.test.ts",
-      "tests/**/cutter/**/*.test.ts",
-      "tests/**/cutter*.test.ts",
-      "tests/**/*Cutter*.test.ts",
-    ],
+    ownerGlobs: [...adapterTestGlobs("cutter"), "tests/**/*Cutter*.test.ts"],
   },
   {
     patterns: ["bridge/android/*.java"],
@@ -138,12 +125,7 @@ const BRIDGE_OWNERS = [
   {
     patterns: ["bridge/native/*.swift", "bridge/native/*.py"],
     explicitTests: PACKAGED_BRIDGE_TESTS,
-    ownerGlobs: [
-      "src/native/**/*.test.ts",
-      "tests/**/native/**/*.test.ts",
-      "tests/**/native*.test.ts",
-      "tests/**/lldb*.test.ts",
-    ],
+    ownerGlobs: [...adapterTestGlobs("native"), "tests/**/lldb*.test.ts"],
   },
   {
     patterns: ["bridge/process/*.swift"],
@@ -189,7 +171,7 @@ const bridgeOwnersFor = (path) =>
   );
 const ownedTests = (path) => [
   ...OWNERS.filter((owner) => path.startsWith(`src/${owner}/`)).flatMap(
-    (owner) => [`tests/**/${owner}/**/*.test.ts`, `tests/**/${owner}*.test.ts`],
+    namedAdapterTestGlobs,
   ),
   ...bridgeOwnersFor(path).flatMap(({ ownerGlobs }) => ownerGlobs),
 ];
