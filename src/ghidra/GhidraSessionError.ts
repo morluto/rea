@@ -2,6 +2,10 @@ import type { ConfigurationError } from "../domain/configurationErrors.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisError,
+  ProviderOwnedAnalysisError,
+  providerErrorTag,
+  type AnalysisErrorOptions,
+  type AnalysisErrorOwnPresentation,
   type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -56,7 +60,7 @@ export const isGhidraRemoteCancellation = (
     failure.remoteCode === "request_cancelled");
 
 /** Additional structured context for a Ghidra session failure. */
-export interface GhidraSessionErrorOptions extends ErrorOptions {
+export interface GhidraSessionErrorOptions extends AnalysisErrorOptions {
   readonly cancellation?: { readonly reason: unknown };
   readonly configurationFailure?: ConfigurationError;
   readonly partialObservation?: AnalysisPartialObservation;
@@ -68,25 +72,23 @@ export interface GhidraSessionErrorOptions extends ErrorOptions {
 }
 
 /** Provider-owned failure with bounded, token-redacted local diagnostics. */
-export class GhidraSessionError extends Error {
-  readonly diagnostics: Readonly<Record<string, JsonValue>>;
+export class GhidraSessionError extends ProviderOwnedAnalysisError {
+  readonly _tag = providerErrorTag("GhidraSessionError");
+  override readonly diagnostics: Readonly<Record<string, JsonValue>>;
   readonly timeoutMs: number | undefined;
   readonly remoteCode: string | undefined;
   readonly cleanupFailure: AnalysisError | undefined;
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly configurationFailure: ConfigurationError | undefined;
-  readonly partialObservation: AnalysisPartialObservation | undefined;
+  override readonly partialObservation: AnalysisPartialObservation | undefined;
   readonly concurrentCancellation: { readonly reason: unknown } | undefined;
-  /** Read failures that do not own cleanup, kept beside the primary outcome. */
-  #secondaryFailures: AnalysisError[] = [];
-
   constructor(
     readonly kind: GhidraSessionFailureKind,
     message: string,
     diagnostics: Readonly<Record<string, JsonValue>> = {},
     options: GhidraSessionErrorOptions = {},
   ) {
-    super(message, options);
+    super(message, { ...options, diagnostics });
     this.name = "GhidraSessionError";
     this.diagnostics = structuredClone(diagnostics);
     this.timeoutMs = options.timeoutMs;
@@ -98,15 +100,32 @@ export class GhidraSessionError extends Error {
     this.concurrentCancellation = options.concurrentCancellation;
   }
 
-  /** Failures recorded beside this outcome that do not own its cleanup. */
-  get secondaryFailures(): readonly AnalysisError[] {
-    return [...this.#secondaryFailures];
-  }
-
-  /** Keep a non-cleanup fact, such as a manifest read that opened no handle. */
-  retainSecondaryFailure(failure: AnalysisError): this {
-    this.#secondaryFailures.push(failure);
-    return this;
+  /** Fallback presentation for callers that receive the provider error directly. */
+  override ownPresentation(): AnalysisErrorOwnPresentation {
+    const classification: Pick<
+      AnalysisErrorOwnPresentation,
+      "code" | "category" | "retry"
+    > =
+      this.kind === "cancelled"
+        ? { code: "cancelled", category: "cancelled", retry: "same_call" }
+        : this.kind === "timeout" || this.kind === "analysis_timeout"
+          ? {
+              code: "provider_timeout",
+              category: "timeout",
+              retry: "same_call",
+            }
+          : {
+              code: "provider_unavailable",
+              category: "unavailable",
+              retry: "same_call",
+            };
+    return {
+      ...classification,
+      message: this.message,
+      details: this.diagnostics,
+      remediation:
+        "Review the retained Ghidra diagnostics, resolve any incomplete cleanup, and retry the operation.",
+    };
   }
 
   /** Refresh diagnostics without discarding owned failure or cleanup facts. */
