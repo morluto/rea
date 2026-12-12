@@ -1,4 +1,4 @@
-import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
+import { createVerifierCommands } from "../../../scripts/lib/verifier-command-owner.mjs";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
   access,
@@ -17,6 +17,7 @@ import { z } from "zod";
 import { parse as parseToml } from "smol-toml";
 
 import { manualRegistrationRemediation } from "../../../src/application/SupportedClients.js";
+import { FakeSetupHost } from "../../../src/application/Setup.fixture.js";
 import type {
   SetupClientState,
   SetupResult,
@@ -858,6 +859,40 @@ describe("interactive setup journey", () => {
   });
 });
 
+const completionResult = async (
+  providers: readonly string[],
+  client?: string,
+): Promise<SetupResult> => {
+  const host = new FakeSetupHost();
+  host.hopper = "/Applications/Hopper";
+  host.skill = "unchanged";
+  host.productRegistrations =
+    client === undefined
+      ? []
+      : [
+          {
+            client,
+            config_path: "/fixture/config",
+            command: ["rea", "mcp"],
+            command_identity: "owned",
+            state: "aligned",
+            remediation: null,
+          },
+        ];
+  return {
+    status: "ready",
+    plannedActions: [],
+    appliedActions: [],
+    clientStates: [],
+    clients: client === undefined ? {} : { [client]: { status: "configured" } },
+    doctor: {
+      ...(await host.doctor({
+        clients: client === undefined ? [] : [client],
+      })),
+      availableProviders: providers,
+    },
+  };
+};
 describe("interactive setup client hints", () => {
   const manual =
     "Found migrated Claude Desktop storage. Register REA manually in the active file.";
@@ -1010,6 +1045,13 @@ describe("interactive setup completion", () => {
               availableProviders: host.providers,
               checks: [],
               identity: { skill: { state: "aligned" }, registrations },
+              scope: {
+                mode: "explicit",
+                clients: [],
+                providers: [],
+                skill: false,
+                target: null,
+              },
             },
           })};`,
           `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
@@ -1126,6 +1168,13 @@ describe("interactive setup completion", () => {
   );
 
   it("prints IDA and JADX with their product spellings", async () => {
+    const result = await completionResult([
+      "hopper",
+      "ghidra",
+      "ida",
+      "jadx",
+      "kuna",
+    ]);
     const { stderr } = await execute(
       process.execPath,
       [
@@ -1133,17 +1182,7 @@ describe("interactive setup completion", () => {
         "--eval",
         [
           'import { renderInteractiveSetupResult } from "./dist/cli/interactiveSetup.js";',
-          "renderInteractiveSetupResult({",
-          '  status: "ready",',
-          "  plannedActions: [],",
-          "  appliedActions: [],",
-          "  clients: {},",
-          "  doctor: {",
-          "    healthy: true,",
-          '    availableProviders: ["hopper", "ghidra", "ida", "jadx", "kuna"],',
-          "    checks: [],",
-          "  },",
-          "}, {});",
+          `renderInteractiveSetupResult(${JSON.stringify(result)}, {});`,
         ].join("\n"),
       ],
       { cwd: process.cwd(), env: { ...process.env, NO_COLOR: "1" } },
