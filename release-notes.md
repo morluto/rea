@@ -2497,6 +2497,7 @@
 * **firmware:** document inspect_firmware_mmio ([f06019c](https://github.com/morluto/rea/commit/f06019cf097e546bace17320f6c7f3883964dccc))
 * **firmware:** list the filters each firmware-mmio collection accepts ([baafd35](https://github.com/morluto/rea/commit/baafd3535d82bb76079661fe31c25a6f31176b08))
 * **ghidra:** correct MIPS relocatable lane identifier ([#15260](https://github.com/morluto/rea/issues/15260)) ([70c6848](https://github.com/morluto/rea/commit/70c684894d165801248d72a34a46be4d0823ac45))
+* **ghidra:** correct the decompile-timeout lane's fixture and settings ([#19020](https://github.com/morluto/rea/issues/19020)) ([3b1f049](https://github.com/morluto/rea/commit/3b1f04906a0bdd2373a78663bd7dcefa5acfca96))
 * **ghidra:** document REA_GHIDRA_ANALYZER_OPTIONS ([33dbe54](https://github.com/morluto/rea/commit/33dbe54b3850f7a133e2ff5344375103055ec226))
 * **godot:** describe normalized PCK logical paths ([#15257](https://github.com/morluto/rea/issues/15257)) ([b445a04](https://github.com/morluto/rea/commit/b445a0445f9d86ccaf942d17aebf2f95bae22a64))
 * **godot:** include PCK format 1 in supported formats ([#15270](https://github.com/morluto/rea/issues/15270)) ([3772cab](https://github.com/morluto/rea/commit/3772cab2e5cff7a30e097ff270480ecf87a1e2bd))
