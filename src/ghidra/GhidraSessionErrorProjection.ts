@@ -68,7 +68,9 @@ import type { GhidraSessionSource } from "./GhidraProviderCapabilities.js";
 import {
   GHIDRA_STARTUP_DEADLINE_ELAPSED,
   isGhidraAnalysisTimeoutFailure,
+  isGhidraAdmissionFailure,
   isGhidraCancelledFailure,
+  isGhidraCheckpointFailure,
   isGhidraInputFailureCode,
   isGhidraProcessFailure,
   isGhidraProcessOrProtocolFailure,
@@ -161,7 +163,7 @@ const projectPrimarySessionError = (
   // is already the caller-facing refusal with its setting and allowed values.
   if (failure.configurationFailure !== undefined)
     return failure.configurationFailure;
-  if (failure.kind === "checkpoint") {
+  if (isGhidraCheckpointFailure(failure)) {
     if (failure.cause instanceof GhidraCheckpointBusyError)
       return new AnalysisCapabilityUnavailableError(
         "ghidra",
@@ -252,7 +254,7 @@ const projectPrimarySessionError = (
       { ...context, integrityCheck: physicalCause.integrityCheck },
     );
   if (
-    failure.kind === "admission" &&
+    isGhidraAdmissionFailure(failure) &&
     failure.cause instanceof GhidraAdmissionError &&
     (failure.cause.code === "import_identity_unavailable" ||
       failure.cause.code === "import_identity_mismatch")

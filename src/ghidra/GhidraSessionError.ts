@@ -291,6 +291,17 @@ export const isGhidraStartFailure = (failure: GhidraSessionError): boolean =>
 export const isGhidraProtocolFailure = (failure: GhidraSessionError): boolean =>
   failure instanceof GhidraProtocolError || failure.kind === "protocol";
 
+export const isGhidraCheckpointFailure = (
+  failure: GhidraSessionError,
+): boolean =>
+  failure instanceof GhidraCheckpointError || failure.kind === "checkpoint";
+
+export const isGhidraAdmissionFailure = (
+  failure: GhidraSessionError,
+): boolean =>
+  failure instanceof GhidraAdmissionSessionError ||
+  failure.kind === "admission";
+
 export const isGhidraProcessOrProtocolFailure = (
   failure: GhidraSessionError,
 ): boolean =>
