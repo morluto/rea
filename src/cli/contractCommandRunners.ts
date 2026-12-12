@@ -164,6 +164,7 @@ export const runOnSessionTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
+      callerInputPath: sessionTarget,
       detail: delivery.detail,
       evidenceOutput: delivery.evidenceOutput,
       rerunRecoversResult: delivery.rerunRecoversResult,
@@ -253,6 +254,7 @@ export const runDirectOnTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
+      callerInputPath: sessionTarget,
       detail: delivery.detail,
       evidenceOutput,
       rerunRecoversResult: delivery.rerunRecoversResult,

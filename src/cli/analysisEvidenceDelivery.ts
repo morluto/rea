@@ -134,6 +134,9 @@ export const deliverCliAnalysisEvidence = async (
     signal,
     detail,
     evidenceOutput,
+    ...(input.callerInputPath === undefined
+      ? {}
+      : { callerInputPath: input.callerInputPath }),
     ...(input.sensitiveValues === undefined
       ? {}
       : { sensitiveValues: input.sensitiveValues }),
@@ -426,6 +429,7 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
+    inputPath: input.callerInputPath,
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
         ? sensitiveCachePathReason
