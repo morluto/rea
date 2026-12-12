@@ -12,7 +12,7 @@ import { err, ok } from "../domain/result.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { hopperDeclinedArchitectureReason } from "./HopperAnalysisProfile.js";
 import { HopperClient } from "./HopperClient.js";
-import { procedureIdentity } from "./HopperReplyContracts.fixture.js";
+import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -235,7 +235,7 @@ describe("Hopper relationship coverage", () => {
               assembly: [],
               comments: [],
               callers: [],
-              callees: [procedureIdentity("0x2000")],
+              callees: [identity("0x2000")],
               incoming_references: [],
               outgoing_references: [],
               referenced_strings: [],
@@ -256,7 +256,7 @@ describe("Hopper relationship coverage", () => {
             ok(
               method === "rea_caller_base"
                 ? {
-                    target: procedureIdentity("0x1000"),
+                    target: identity("0x1000"),
                     instructions: ["0x1000"],
                     instructions_complete: true,
                     callers: [],
@@ -264,7 +264,7 @@ describe("Hopper relationship coverage", () => {
                   }
                 : method === "rea_caller_scan_target"
                   ? {
-                      target: procedureIdentity("0x1000"),
+                      target: identity("0x1000"),
                       instructions: ["0x1000"],
                       instructions_complete: true,
                     }
@@ -345,7 +345,7 @@ describe("Hopper caller reconciliation failures", () => {
     const config = parseConfig({});
     if (!config.ok) throw config.error;
     const native = {
-      target: procedureIdentity("0x1000"),
+      target: identity("0x1000"),
       instructions: ["0x1000"],
       instructions_complete: true,
       callers: ["0x1111"],
@@ -367,7 +367,7 @@ describe("Hopper caller reconciliation failures", () => {
               oversized: false,
               items: [
                 {
-                  caller: procedureIdentity("0x3000"),
+                  caller: identity("0x3000"),
                   callees: ["0x1000"],
                   references: [],
                 },
