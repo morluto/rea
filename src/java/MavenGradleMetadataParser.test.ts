@@ -1110,3 +1110,37 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
     await provider.close();
   }
 });
+
+it("distinguishes omitted Gradle coordinates from malformed declarations", () => {
+  const metadata = (variant: object, component: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      component,
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const field of ["group", "module", "version"]) {
+    for (const value of [42, null, ["lib"], { name: "lib" }]) {
+      const invalid = { [field]: value };
+      expectFailure(metadata({}, invalid), "malformed");
+      expectFailure(metadata({ "available-at": invalid }), "malformed");
+      if (field === "version") continue;
+      expectFailure(metadata({ dependencies: [invalid] }), "malformed");
+      expectFailure(
+        metadata({ dependencyConstraints: [invalid] }),
+        "malformed",
+      );
+      expectFailure(
+        metadata({ dependencies: [{ excludes: [invalid] }] }),
+        "malformed",
+      );
+    }
+  }
+  const report = parse(
+    metadata({ "available-at": { group: " g ", version: "1" } }),
+  );
+  expect(report.gradle?.variants[0]?.available_at).toMatchObject({
+    group_id: " g ",
+    artifact_id: null,
+    version: "1",
+  });
+});
