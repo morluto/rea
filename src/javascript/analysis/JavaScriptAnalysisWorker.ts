@@ -592,15 +592,6 @@ export class JavaScriptAnalysisWorker {
             graphRecords: descriptor.graph_records,
           };
         }
-        if (retainGraph) {
-          this.#lastTransferMetrics = {
-            staticBytes,
-            moduleBytes: descriptor.module_bytes,
-            moduleRecords: descriptor.module_records,
-            graphBytes: descriptor.graph_bytes,
-            graphRecords: descriptor.graph_records,
-          };
-        }
         result = retainGraph
           ? ok({ javascript, module, projection: decoded.projection })
           : err({
