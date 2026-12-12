@@ -4,6 +4,7 @@ import {
   ArtifactResourceScope,
   type ArtifactResourceOwner,
 } from "../resources/index.js";
+import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import type { FormatRecordHeader } from "../domain/analysisView/analysisViewParent.js";
 
@@ -20,7 +21,7 @@ export interface FormatRecordHeaderPageRequest {
   readonly resources?: ArtifactResourceScope | undefined;
 }
 
-/** Read a bounded header window while verifying the digest of the same bytes. */
+/** Read a bounded header window and require the parent inventory's digest. */
 export const readFormatRecordHeaderPage = async (
   request: FormatRecordHeaderPageRequest,
   /**
@@ -31,15 +32,22 @@ export const readFormatRecordHeaderPage = async (
     items: readonly FormatRecordHeader[],
   ) => AnalysisPartialObservation | undefined,
 ): Promise<readonly FormatRecordHeader[]> => {
-  if (request.format !== "systemd-journal")
+  const reader =
+    request.format === "systemd-journal"
+      ? new SystemdJournalArtifactReader(request.path, undefined, {
+          objectHeaderStart: request.start,
+          pageSha256: request.sha256,
+        })
+      : request.format === "ntfs-mft"
+        ? new NtfsMftArtifactReader(request.path, undefined, {
+            recordHeaderStartOrdinal: request.start,
+          })
+        : undefined;
+  if (reader === undefined)
     throw new ArtifactReaderFailure(
       "unavailable",
       `${request.format} declares no per-record header window to page`,
     );
-  const reader = new SystemdJournalArtifactReader(request.path, undefined, {
-    objectHeaderStart: request.start,
-    pageSha256: request.sha256,
-  });
   const resources = request.resources ?? new ArtifactResourceScope();
   // Entering the scope retries any reader an earlier page failed to close, and
   // refuses this page while that cleanup stays unresolved, so repeated close
@@ -57,16 +65,23 @@ export const readFormatRecordHeaderPage = async (
         }
       | { readonly kind: "failed"; readonly cause: unknown };
     try {
+      // Journal preparation verifies the digest in its existing decode pass.
+      // MFT binds the same descriptor before decoding and verifies its identity.
+      if (reader.format === "ntfs-mft")
+        await reader.prepareContainer(request.sha256, request.signal);
       for await (const _entry of reader.entries(request.signal)) {
         // Windowed formats declare no members; traversal builds the window.
       }
       const metadata = reader.formatMetadata?.();
+      const headers =
+        metadata?.kind === "systemd-journal"
+          ? metadata.object_headers
+          : metadata?.kind === "ntfs-mft"
+            ? metadata.record_headers
+            : [];
       outcome = {
         kind: "completed",
-        value:
-          metadata?.kind === "systemd-journal"
-            ? metadata.object_headers.slice(0, Math.max(0, request.limit))
-            : [],
+        value: headers.slice(0, Math.max(0, request.limit)),
       };
     } catch (cause: unknown) {
       outcome = { kind: "failed", cause };

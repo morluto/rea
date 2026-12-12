@@ -315,6 +315,10 @@ class MftInventoryAccumulator {
       : MFT_DEFAULT_RECORD_BYTES;
   }
 
+  get recordCount(): number {
+    return this.#recordCount;
+  }
+
   missingSignature(offset: number): void {
     this.#invalidSlots += 1;
     this.#firstInvalidOffset ??= offset;
@@ -881,6 +885,7 @@ interface MftDecoder {
  */
 class StreamingMftDecoder implements MftDecoder {
   readonly #fileBytes: number;
+  readonly #recordHeaderStartOrdinal: number;
   readonly #headerPrefix = Buffer.allocUnsafe(NTFS_MFT_MIN_RECORD_BYTES);
   #headerFill = 0;
   #written = 0;
@@ -895,8 +900,9 @@ class StreamingMftDecoder implements MftDecoder {
   readonly #recordHeaders: MftRecord[] = [];
   #nextRecordHeaderIndex: number | null = null;
 
-  constructor(fileBytes: number) {
+  constructor(fileBytes: number, recordHeaderStartOrdinal: number) {
     this.#fileBytes = fileBytes;
+    this.#recordHeaderStartOrdinal = recordHeaderStartOrdinal;
   }
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
@@ -963,12 +969,18 @@ class StreamingMftDecoder implements MftDecoder {
       return;
     }
     const restored = this.#restored!;
-    if (this.#recordHeaders.length < MFT_INLINE_HEADER_LIMIT) {
+    // Offsets count FILE rows, not physical slots without the signature.
+    const atOrAfterStart =
+      inventory.recordCount >= this.#recordHeaderStartOrdinal;
+    if (
+      atOrAfterStart &&
+      this.#recordHeaders.length < MFT_INLINE_HEADER_LIMIT
+    ) {
       const record = readRecordSlice(slice, offset, restored);
       this.#recordHeaders.push(record);
       inventory.addDetail(record);
     } else {
-      this.#nextRecordHeaderIndex ??= offset / recordBytes;
+      if (atOrAfterStart) this.#nextRecordHeaderIndex ??= offset / recordBytes;
       inventory.addSummary(
         readRecordSlice(slice, offset, restored, "summary"),
         offset,
@@ -1004,17 +1016,24 @@ class StreamingMftDecoder implements MftDecoder {
         : null;
       step = steps.next(record);
     }
-    return ok(inventory.finish(step.value, 0, this.#nextRecordHeaderIndex));
+    const startRecord =
+      this.#recordHeaderStartOrdinal === 0
+        ? 0
+        : (this.#recordHeaders[0]?.index ?? totalSlots);
+    return ok(
+      inventory.finish(step.value, startRecord, this.#nextRecordHeaderIndex),
+    );
   }
 }
 
 export const createMftDecoder = (
   fileBytes: number,
+  recordHeaderStartOrdinal = 0,
 ): Result<MftDecoder, RegionDecodeFailure> =>
   Number.isSafeInteger(fileBytes) &&
   fileBytes >= 0 &&
   fileBytes <= MFT_MAX_FILE_BYTES
-    ? ok(new StreamingMftDecoder(fileBytes))
+    ? ok(new StreamingMftDecoder(fileBytes, recordHeaderStartOrdinal))
     : err(
         limit(
           `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(MFT_MAX_FILE_BYTES)}-byte (512 MiB) ceiling`,

@@ -53,9 +53,9 @@ it("reads the requested window and verifies the digest in one descriptor pass", 
       start: 4094,
       limit: 2,
     });
-    expect(items.map(({ offset }) => offset)).toEqual([
-      HEADER_BYTES + 4094 * 32,
-      HEADER_BYTES + 4095 * 32,
+    expect(items).toMatchObject([
+      { offset: HEADER_BYTES + 4094 * 32 },
+      { offset: HEADER_BYTES + 4095 * 32 },
     ]);
     expect(await descriptorResults?.()).toBe(bytes);
   } finally {
