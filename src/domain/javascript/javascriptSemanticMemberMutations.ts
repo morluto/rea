@@ -586,19 +586,15 @@ export function* collectSemanticMemberMutationsSteps(
     state,
     "awaited-call",
   );
+  const isInvocation = (node: t.Node) =>
+    t.isCallExpression(node) ||
+    t.isOptionalCallExpression(node) ||
+    t.isNewExpression(node);
   const moduleReturnReferences = (
     expression: t.Node,
     awaited: boolean,
   ): readonly SemanticReturnedReference[] => {
-    if (
-      !hasModuleAcquisitions ||
-      !(
-        t.isCallExpression(expression) ||
-        t.isOptionalCallExpression(expression) ||
-        t.isNewExpression(expression)
-      )
-    )
-      return [];
+    if (!hasModuleAcquisitions || !isInvocation(expression)) return [];
     return (awaited ? awaitedModuleReturns : directModuleReturns)(
       expression.callee,
       t.isNewExpression(expression) ? undefined : expression,
@@ -1022,30 +1018,46 @@ export function* collectSemanticMemberMutationsSteps(
     let additionalAlternatives = 0;
     let projectionsWidened = false;
     const enqueue = (candidate: PendingValue): void => {
-      // A capture deeper than this projection is no longer applicable. Keep
-      // the canonical context before indexing or scheduling alias histories.
-      const value = candidate.capturedSelections?.length
-        ? {
-            ...candidate,
-            capturedSelections: semanticNormalizeCapturedSelections(
-              candidate.capturedSelections,
-              candidate.path.length,
-            ),
-          }
-        : candidate;
-      const expression = unwrapJavaScriptExpression(value.node).node;
+      const expression = unwrapJavaScriptExpression(candidate.node).node;
       const binding = t.isIdentifier(expression)
         ? resolveBinding(expression, expression.name)
         : undefined;
-      if (binding === undefined) {
+      // A returned expression can lead back to the same call without crossing
+      // a binding. Index those calls by syntax node in the same projection
+      // closure as bindings, including the selection and await context.
+      const call = hasModuleAcquisitions && isInvocation(expression);
+      // A recursive return such as f().next grows a distinct path each time.
+      // During whole-object replay, escape the call result at its root.
+      const projected =
+        queryCollapsed && call && candidate.path.length > 0
+          ? {
+              ...candidate,
+              path: [],
+              awaitDepths: collapsedAwaitDepths(
+                candidate,
+                candidate.path.length,
+              ),
+            }
+          : candidate;
+      // A capture deeper than this projection is no longer applicable. Keep
+      // the canonical context before indexing or scheduling alias histories.
+      const value = projected.capturedSelections?.length
+        ? {
+            ...projected,
+            capturedSelections: semanticNormalizeCapturedSelections(
+              projected.capturedSelections,
+              projected.path.length,
+            ),
+          }
+        : projected;
+      if (binding === undefined && !call) {
         schedule(value);
         return;
       }
-      const observablePath = observablePaths.normalize(
-        binding.bindingId,
-        value.path,
-        effect,
-      );
+      const observablePath =
+        binding === undefined
+          ? value.path
+          : observablePaths.normalize(binding.bindingId, value.path, effect);
       // Join unobserved suffixes within their exact prefix. Joining distinct
       // prefixes first could invent a wildcard reaching unrelated siblings.
       // Keep the raw path for capture, cycle and stored-source selection.
@@ -1056,7 +1068,7 @@ export function* collectSemanticMemberMutationsSteps(
             ? observablePath.slice(0, -1)
             : undefined;
       const context = JSON.stringify([
-        binding.bindingId,
+        binding?.bindingId ?? nodeIdentity(expression),
         nodeIdentity(value.originAt),
         nodeIdentity(value.ownerInitializer),
         nodeIdentity(value.memberReadAt),
@@ -2085,9 +2097,7 @@ export function* collectSemanticMemberMutationsSteps(
         t.isImportExpression(node) ||
         t.isObjectExpression(node) ||
         t.isArrayExpression(node) ||
-        t.isCallExpression(node) ||
-        t.isOptionalCallExpression(node) ||
-        t.isNewExpression(node))
+        isInvocation(node))
     ) {
       leaves.push(value);
       return true;
