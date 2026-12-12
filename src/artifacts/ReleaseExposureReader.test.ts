@@ -6196,4 +6196,85 @@ describe("ReleaseExposureReader inventory reuse regressions", () => {
       await scope.close();
     }
   });
+
+  it("classifies a selected PE executable whose e_lfanew lies past the initial probe prefix", async () => {
+    const root = await createTestTempDirectory("rea-release-shifted-pe-");
+    const executable = join(root, "shifted-app.exe");
+    const peOffset =
+      Math.max(4096, MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES) + 64;
+    await writeFile(executable, pe(0x8664, peOffset));
+    const scanned = await inspect(executable);
+    expect(scanned.native_images).toEqual([
+      {
+        format: "pe",
+        path: executable,
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+    ]);
+    expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
+  });
+
+  it("completes with coverage unknown when an ASAR companion .unpacked symlink fails inventory", async () => {
+    const root = await createTestTempDirectory("rea-release-unpacked-symlink-");
+    const archive = join(root, "app.asar");
+    await writeFile(
+      archive,
+      asarHeaderBytes(
+        JSON.stringify({
+          files: {
+            dist: {
+              files: { "notes.txt": { size: 12, unpacked: true } },
+            },
+          },
+        }),
+      ),
+    );
+    await symlink(join(root, "outside"), `${archive}.unpacked`);
+    const scanned = await inspect(archive);
+    expect(scanned.coverage).toBe("unknown");
+    expect(scanned.limitations.length).toBeGreaterThan(0);
+  });
+
+  it("does not misclassify a large fatCpuLookalike JVM class file as mach-o-universal", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-jvm-fat-lookalike-",
+    );
+    const classPath = join(root, "Lookalike.class");
+    await writeFile(classPath, javaClassFile(4096, true));
+    const scanned = await inspect(classPath);
+    expect(scanned.native_images).toEqual([]);
+  });
+
+  it("classifies a PyInstaller PE carrier whose e_lfanew lies at offset 8192", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-pyinstaller-pe8192-",
+    );
+    const exePath = join(root, "bundled.exe");
+    await writeFile(
+      exePath,
+      cArchiveExecutable({
+        carrier: "pe",
+        peHeaderOffset: 8192,
+        layout: "2.1",
+        pythonVersion: 39,
+        members: [
+          {
+            name: "app",
+            typeCode: "s",
+            payload: Buffer.from("print('ok')\n"),
+            compress: false,
+          },
+        ],
+      }),
+    );
+    const scanned = await inspect(exePath);
+    expect(scanned.native_images).toEqual([
+      {
+        format: "pe",
+        path: exePath,
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+    ]);
+    expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
+  });
 });

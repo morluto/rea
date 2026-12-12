@@ -76,4 +76,6 @@ export interface ArtifactInventoryOptions {
   readonly maxRootFileBytes?: number | undefined;
   /** Retain an open regular-file root descriptor through a scoped member consumer. */
   readonly retainRootSource?: boolean | undefined;
+  /** Invoked once root admission/hashing completes before any container reader opens. */
+  readonly onRootAdmitted?: (() => void) | undefined;
 }

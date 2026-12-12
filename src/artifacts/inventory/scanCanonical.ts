@@ -168,6 +168,7 @@ const scanCanonical = async <T = undefined>(
     { ...options, selectedPath },
     probeFacts,
   );
+  options.onRootAdmitted?.();
   let reader: ArtifactReader | undefined;
   let readerCreationFailure: { readonly cause: unknown } | undefined;
   try {

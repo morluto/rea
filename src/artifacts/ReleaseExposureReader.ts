@@ -147,6 +147,13 @@ import { htmlArtifactReferences } from "../domain/javascript/htmlArtifactReferen
 import { parseJavaScriptSource } from "../domain/javascript/javascriptSourceParser.js";
 import { addSourceMapDirectives } from "../domain/javascript/javascriptStaticAnalysisCalls.js";
 import { createJavaScriptAnalysisAccumulator } from "../domain/javascript/javascriptStaticAnalysisState.js";
+import {
+  classifyFatContainerEvidence,
+  readFatContainerHeader,
+  readFatSliceHeaders,
+  readMachoHeaderPrefixFacts,
+} from "../domain/apple/machoContainer.js";
+import { hasElfMagic } from "../domain/binaryContainer.js";
 
 const SIBLING_LIST_LIMIT = 4096;
 const CONTAINER_LIST_LIMIT = 4096;
@@ -325,6 +332,7 @@ const scanFile = async (
   path: string,
   context: ScanContext,
 ): Promise<ReleaseExposureScan> => {
+  let rootAdmitted = false;
   let inventoryCompleted = false;
   try {
     return await withArtifactInventoryMembersInScope(
@@ -341,6 +349,9 @@ const scanFile = async (
         asarHeaderAdmission: context.asarHeaderAdmission,
         maxRootFileBytes: context.maxFileBytes,
         retainRootSource: true,
+        onRootAdmitted: () => {
+          rootAdmitted = true;
+        },
       },
       async (inventory, inventoryMembers) => {
         inventoryCompleted = true;
@@ -385,15 +396,22 @@ const scanFile = async (
     if (inventoryCompleted) throw cause;
     // This inventory reads the selected artifact itself.
     rethrowReadFailure(cause, "container-identity");
-    // Selected-file admission, OS path, I/O, and file-size bounds must surface directly.
-    if (
-      !(cause instanceof ArtifactReaderFailure) ||
-      cause.admission !== undefined ||
-      cause.reason === "path" ||
-      cause.reason === "io" ||
-      (cause.reason === "limit" && cause.boundary === "file-size")
-    )
+    if (!rootAdmitted) {
+      // Selected-file admission, OS path, I/O, and file-size bounds must surface directly.
+      if (
+        !(cause instanceof ArtifactReaderFailure) ||
+        cause.admission !== undefined ||
+        cause.reason === "path" ||
+        cause.reason === "io" ||
+        (cause.reason === "limit" && cause.boundary === "file-size")
+      )
+        throw cause;
+    } else if (
+      cause instanceof ArtifactReaderFailure &&
+      cause.admission !== undefined
+    ) {
       throw cause;
+    }
   }
   const snapshot = await readStableArtifact(
     path,
@@ -1125,7 +1143,87 @@ const examineSelectedFile = async (
           input.signal,
         )
       : Buffer.alloc(0));
-  const nativeFormat = asNativeFormat(rootFormat) ?? sniffNativeFormat(prefix);
+  let nativeFormat = asNativeFormat(rootFormat);
+  let resolvedFullBytes = fullBytes;
+  if (nativeFormat === null) {
+    if (resolvedFullBytes !== null) {
+      nativeFormat = sniffNativeFormat(
+        resolvedFullBytes,
+        resolvedFullBytes.length,
+      );
+      if (
+        nativeFormat === null &&
+        peHeaderState(resolvedFullBytes, resolvedFullBytes.length) ===
+          "malformed"
+      ) {
+        noteUnresolvedPe(state, input.path, "malformed");
+        return;
+      }
+    } else {
+      if (hasElfMagic(prefix)) nativeFormat = "elf";
+      else if (readMachoHeaderPrefixFacts(prefix).format !== null)
+        nativeFormat = "mach-o";
+      else {
+        const fatHeader = readFatContainerHeader(prefix, rootSize);
+        if (fatHeader.state === "parsed") {
+          let fatEvidence = classifyFatContainerEvidence(fatHeader, prefix);
+          if (
+            fatEvidence.state === "needs-slice-header" &&
+            members?.readRootRange !== undefined
+          ) {
+            const readRootRange = members.readRootRange;
+            const { sliceHeadersByOffset } = await readFatSliceHeaders(
+              fatHeader,
+              (offset, length) => readRootRange(offset, length, input.signal),
+              { minSliceSize: 4 },
+            );
+            fatEvidence = classifyFatContainerEvidence(
+              fatHeader,
+              prefix,
+              sliceHeadersByOffset,
+            );
+          }
+          if (
+            fatEvidence.state === "failed" &&
+            members?.readRootBytes !== undefined
+          ) {
+            resolvedFullBytes = await members.readRootBytes(
+              input.maxFileBytes,
+              input.signal,
+            );
+            nativeFormat = sniffNativeFormat(
+              resolvedFullBytes,
+              resolvedFullBytes.length,
+            );
+          } else if (fatEvidence.state !== "not-mach-o")
+            nativeFormat = "mach-o-universal";
+        }
+      }
+      if (nativeFormat === null) {
+        const headerState = peHeaderState(prefix, rootSize);
+        if (headerState === "pe") nativeFormat = "pe";
+        else if (
+          headerState === "unexamined" &&
+          members?.readRootBytes !== undefined
+        ) {
+          const peBytes = await members.readRootBytes(
+            input.maxFileBytes,
+            input.signal,
+          );
+          resolvedFullBytes = peBytes;
+          const fullPeState = peHeaderState(peBytes, peBytes.length);
+          if (fullPeState === "pe") nativeFormat = "pe";
+          else if (fullPeState === "malformed") {
+            noteUnresolvedPe(state, input.path, "malformed");
+            return;
+          }
+        } else if (headerState === "malformed") {
+          noteUnresolvedPe(state, input.path, "malformed");
+          return;
+        }
+      }
+    }
+  }
   if (nativeFormat !== null) {
     state.native.set(input.path, nativeFormat);
     if (input.sha256 !== null)
@@ -1133,25 +1231,10 @@ const examineSelectedFile = async (
   }
   if (nativeFormat === "pe") {
     const peBytes =
-      fullBytes ??
+      resolvedFullBytes ??
       (await members?.readRootBytes?.(input.maxFileBytes, input.signal)) ??
       prefix;
     readPdb(state, peBytes, input.path);
-  } else if (nativeFormat === null) {
-    const headerState = peHeaderState(prefix, rootSize);
-    if (headerState === "unexamined" && members?.readRootBytes !== undefined) {
-      const peBytes = await members.readRootBytes(
-        input.maxFileBytes,
-        input.signal,
-      );
-      if (peHeaderState(peBytes, peBytes.length) === "malformed") {
-        noteUnresolvedPe(state, input.path, "malformed");
-        return;
-      }
-    } else if (headerState === "malformed") {
-      noteUnresolvedPe(state, input.path, "malformed");
-      return;
-    }
   }
   await examineMember(state, input, {
     logical: basename(input.path),
@@ -1165,7 +1248,8 @@ const examineSelectedFile = async (
     location: input.path,
     packageFormat: null,
     read: async (budget) => {
-      if (fullBytes !== null) return fitAllowance(fullBytes, budget);
+      if (resolvedFullBytes !== null)
+        return fitAllowance(resolvedFullBytes, budget);
       if (budget < rootSize) return overAllowance(prefix);
       if (members?.readRootBytes === undefined) return { kind: "unread" };
       return fitAllowance(
