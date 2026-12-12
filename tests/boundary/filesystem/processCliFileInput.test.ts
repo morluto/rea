@@ -41,7 +41,7 @@ const inputCleanupFailure = (cause: unknown): unknown => {
 
 const mockDryRunOwnershipAdmission = (): void => {
   const probe = vi
-    .spyOn(captureCapability, "processCaptureOwnershipUnavailableReason")
+    .spyOn(captureCapability, "processCaptureOwnershipRefusal")
     .mockReturnValue(undefined);
   onTestFinished(() => {
     probe.mockRestore();
