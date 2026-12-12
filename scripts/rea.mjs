@@ -67,8 +67,30 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
   process.stderr.write(missingCompiledRuntimeMessage(packageRoot));
   process.exitCode = 1;
 } else if (entry?.kind === "mcp-stdio") {
-  const { runEntrypoint } = await import("../dist/mcp/main.js");
-  await runEntrypoint();
+  const idleFront = await import("./lib/mcp-idle-front.mjs");
+  const idleRelease = idleFront.parseIdleReleaseMs(
+    process.env[idleFront.IDLE_RELEASE_ENV],
+  );
+  if (idleRelease.warning !== undefined)
+    process.stderr.write(`${idleRelease.warning}\n`);
+  if (idleRelease.enabled) {
+    // The front stays with the client; a backend copy of this launcher, with
+    // the release delay removed, serves the requests that need the runtime.
+    const backendEnv = { ...process.env };
+    delete backendEnv[idleFront.IDLE_RELEASE_ENV];
+    process.exitCode = await idleFront.runIdleFront({
+      idleReleaseMs: idleRelease.milliseconds,
+      backend: {
+        command: process.execPath,
+        args: [...process.execArgv, fileURLToPath(import.meta.url), ...args],
+        env: backendEnv,
+      },
+      cacheDirectory: idleFront.defaultIdleCacheDirectory(process.env),
+    });
+  } else {
+    const { runEntrypoint } = await import("../dist/mcp/main.js");
+    await runEntrypoint();
+  }
 } else if (entry?.kind === "mcp-http") {
   const { runMcpHttpEntrypoint } = await import("../dist/mcp/main.js");
   await runMcpHttpEntrypoint(entry.command);
