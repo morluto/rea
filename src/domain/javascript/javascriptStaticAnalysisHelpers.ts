@@ -1130,4 +1130,8 @@ const vendorPatterns = [
   { name: "Next.js", patterns: ["__NEXT_DATA__", "/_next/"] },
   { name: "Angular", patterns: ["ɵɵdefineComponent"] },
   { name: "Svelte", patterns: ["svelte/internal"] },
+  {
+    name: "Supabase",
+    patterns: ["@supabase/supabase-js", "supabase-js", "PostgrestClient"],
+  },
 ] as const;

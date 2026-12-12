@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 
 import { compactStringIdentityKey } from "../../domain/compactStringIdentity.js";
+import { resolveBundleClientSdkFindings } from "../../domain/javascript/javascriptClientSdkEndpoints.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import {
   VITE_OUTPUT_DEPENDENCY_PREFIX,
@@ -90,15 +91,62 @@ export function* addJavaScriptStaticFindingsSteps(
     selfReferences: 0,
     imports: new Map<string, Set<string>>(),
   };
+  const sdkInputUnits = context.analysis.files.flatMap(({ file, javascript }) =>
+    javascript !== null &&
+    (javascript.endpoints.some(
+      (endpoint) => endpoint.sdk_profile !== undefined,
+    ) ||
+      (javascript.sdk_clients?.length ?? 0) > 0 ||
+      (javascript.deferred_sdk_calls?.length ?? 0) > 0)
+      ? [
+          {
+            id: file.path,
+            endpoints: javascript.endpoints,
+            sdkClients: javascript.sdk_clients ?? [],
+            deferredCalls: javascript.deferred_sdk_calls ?? [],
+          },
+        ]
+      : [],
+  );
+  const resolvedSdkByPath = new Map(
+    (sdkInputUnits.length > 0
+      ? resolveBundleClientSdkFindings(sdkInputUnits)
+      : []
+    ).map((unit) => [unit.id, unit]),
+  );
   for (const analyzed of context.analysis.files) {
     yield;
     const { file, javascript } = analyzed;
     const asset = context.assetNodes.get(file.path);
     if (javascript === null || asset === undefined) continue;
     const coverage = javascriptAnalysisCoverage(javascript);
+    const resolvedSdk = resolvedSdkByPath.get(file.path);
+    const endpoints: readonly StaticEndpoint[] =
+      resolvedSdk === undefined
+        ? javascript.endpoints
+        : [
+            ...resolvedSdk.endpoints,
+            ...resolvedSdk.promotedCalls.map((call): StaticEndpoint => ({
+              kind: "network",
+              value: call.resolvedValue,
+              mechanism: call.mechanism,
+              sdk_profile: call.profile,
+              target_name: call.target_name,
+              binding_evidence: call.binding_evidence,
+              ...(call.method === undefined ? {} : { method: call.method }),
+              ...(call.argument_keys === undefined
+                ? {}
+                : { argument_keys: call.argument_keys }),
+              module_key: call.module_key,
+              ...(call.module_runtime === undefined
+                ? {}
+                : { module_runtime: call.module_runtime }),
+              location: call.location,
+            })),
+          ];
     for (const value of javascript.references)
       addReference(context, { file, asset, value, coverage }, omissions);
-    for (const value of javascript.endpoints)
+    for (const value of endpoints)
       addEndpoint(context, { file, asset, value, coverage });
     for (const value of javascript.storage)
       addStorage(context, { file, asset, value, coverage });
@@ -379,6 +427,14 @@ const addEndpoint = (
   const key = compactStringIdentityKey(input.value.value);
   const candidate = input.value.interpretation === "candidate";
   const partial = input.value.resolution === "partial";
+  const sdkInferred =
+    !candidate && input.value.binding_evidence?.state === "inferred";
+  const sdkConfidence =
+    input.value.binding_evidence?.basis === "sdk-call-shape"
+      ? ("low" as const)
+      : ("medium" as const);
+  const sdkLimitation =
+    "The client SDK receiver is minified or resolved across chunks; the endpoint binding remains inferred.";
   const candidateLimitation =
     input.value.kind === "route"
       ? "Only the property name suggests a route; the enclosing object has no router fields."
@@ -386,6 +442,21 @@ const addEndpoint = (
   const partialLimitation =
     "The request target is not an exact literal; the endpoint value retains the unresolved source expression.";
   const label = `${input.value.kind} ${candidate ? "endpoint candidate" : "endpoint"}`;
+  const sdkProperties = {
+    ...(input.value.method === undefined ? {} : { method: input.value.method }),
+    ...(input.value.sdk_profile === undefined
+      ? {}
+      : { sdk_profile: input.value.sdk_profile }),
+    ...(input.value.target_name === undefined
+      ? {}
+      : { target_name: input.value.target_name }),
+    ...(input.value.argument_keys === undefined
+      ? {}
+      : { argument_keys: [...input.value.argument_keys] }),
+    ...(input.value.binding_evidence === undefined
+      ? {}
+      : { binding_evidence: { ...input.value.binding_evidence } }),
+  };
   const node = context.accumulator.addNode({
     kind: "endpoint",
     identity: artifactLocalIdentity(
@@ -394,6 +465,9 @@ const addEndpoint = (
       JSON.stringify([
         input.value.interpretation ?? "literal",
         ...(partial ? ["partial", input.value.location] : []),
+        ...(input.value.sdk_profile === undefined
+          ? []
+          : [input.value.sdk_profile, input.value.method ?? "unknown"]),
         key,
       ]),
     ),
@@ -407,6 +481,7 @@ const addEndpoint = (
           mechanism: input.value.mechanism,
           ...(candidate ? { interpretation: input.value.interpretation } : {}),
           ...(partial ? { resolution: input.value.resolution } : {}),
+          ...sdkProperties,
         },
         evidence: candidate
           ? staticInferenceEvidence({
@@ -418,11 +493,21 @@ const addEndpoint = (
                 ...(partial ? [partialLimitation] : []),
               ],
             })
-          : astObservationEvidence({
-              ...findingEvidenceSource(input),
-              operation: "discover-static-endpoint",
-              ...(partial ? { limitations: [partialLimitation] } : {}),
-            }),
+          : sdkInferred
+            ? staticInferenceEvidence({
+                ...findingEvidenceSource(input),
+                operation: "infer-client-sdk-endpoint",
+                confidence: sdkConfidence,
+                limitations: [
+                  sdkLimitation,
+                  ...(partial ? [partialLimitation] : []),
+                ],
+              })
+            : astObservationEvidence({
+                ...findingEvidenceSource(input),
+                operation: "discover-static-endpoint",
+                ...(partial ? { limitations: [partialLimitation] } : {}),
+              }),
       },
     ],
   });
@@ -435,6 +520,7 @@ const addEndpoint = (
       mechanism: input.value.mechanism,
       ...(candidate ? { interpretation: input.value.interpretation } : {}),
       ...(partial ? { resolution: input.value.resolution } : {}),
+      ...sdkProperties,
     },
     ...(candidate
       ? {
@@ -444,9 +530,17 @@ const addEndpoint = (
             ...(partial ? [partialLimitation] : []),
           ],
         }
-      : partial
-        ? { limitations: [partialLimitation] }
-        : {}),
+      : sdkInferred
+        ? {
+            confidence: sdkConfidence,
+            limitations: [
+              sdkLimitation,
+              ...(partial ? [partialLimitation] : []),
+            ],
+          }
+        : partial
+          ? { limitations: [partialLimitation] }
+          : {}),
   });
 };
 

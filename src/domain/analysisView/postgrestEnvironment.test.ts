@@ -1,0 +1,569 @@
+import { describe, expect, it } from "vitest";
+
+import { analysisViewCaptureFixture } from "../../../tests/fixtures/analysisView.js";
+import { EnvironmentManifestAccumulator } from "./EnvironmentManifestAccumulator.js";
+import { EnvironmentStateAccumulator } from "./EnvironmentStateAccumulator.js";
+import { summarizeEnvironmentCoverage } from "./environmentCoverageView.js";
+import {
+  evaluatePostgrestFilter,
+  parsePostgrestFilter,
+  parsePostgrestOrder,
+  postgrestFilterTargets,
+} from "./postgrestQuery.js";
+import {
+  evaluateQuery,
+  learnQuery,
+  lineChoices,
+} from "./environmentStateListQuery.js";
+import type { JsonValue } from "../jsonValue.js";
+import type { WebNetworkCaptureRecord } from "../webNetworkCapture.js";
+
+const ORIGIN = "https://proj123.supabase.co";
+const BASE_RECORD = analysisViewCaptureFixture().records[0]!;
+
+interface ExchangeSpec {
+  readonly method: string;
+  readonly path: string;
+  readonly status?: number;
+  readonly requestBody?: JsonValue;
+  readonly responseBody?: JsonValue;
+  readonly startMs: number;
+  readonly durationMs?: number;
+}
+
+const makeRecord = (
+  ordinal: number,
+  spec: ExchangeSpec,
+): WebNetworkCaptureRecord => {
+  const requestText =
+    spec.requestBody === undefined
+      ? undefined
+      : JSON.stringify(spec.requestBody);
+  const responseText =
+    spec.responseBody === undefined
+      ? undefined
+      : JSON.stringify(spec.responseBody);
+  return {
+    ...BASE_RECORD,
+    ordinal,
+    limitations: [],
+    reported: {
+      startedDateTime: new Date(spec.startMs).toISOString(),
+      time: spec.durationMs ?? 5,
+      request: {
+        method: spec.method,
+        url: `${ORIGIN}${spec.path}`,
+        bodySize:
+          requestText === undefined ? 0 : Buffer.byteLength(requestText),
+        ...(requestText === undefined
+          ? {}
+          : {
+              postData: {
+                mimeType: "application/json",
+                text: requestText,
+              },
+            }),
+      },
+      response: {
+        status: spec.status ?? 200,
+        content: {
+          mimeType: "application/json",
+          ...(responseText === undefined
+            ? {}
+            : { text: responseText, size: Buffer.byteLength(responseText) }),
+        },
+      },
+    },
+  };
+};
+
+const extractState = (exchanges: readonly ExchangeSpec[]) => {
+  const accumulator = new EnvironmentStateAccumulator(undefined, [
+    "after-uid-literal",
+    "opaque-token",
+    "sibling-variance",
+    "prefix-variance",
+  ]);
+  for (const [ordinal, spec] of exchanges.entries()) {
+    const added = accumulator.add(makeRecord(ordinal, spec));
+    if (!added.ok) throw added.error;
+  }
+  const state = accumulator.finishState();
+  if (!state.ok) throw state.error;
+  return state.value;
+};
+
+describe("postgrestQuery syntax parser and evaluator", () => {
+  it("parses and evaluates eq, neq, in.(...), is, comparisons, like/ilike, and not. negation", () => {
+    const eq = parsePostgrestFilter("eq.list-1");
+    expect(eq).toEqual({ operator: "eq", value: "list-1", negated: false });
+    expect(evaluatePostgrestFilter(eq!, "list-1")).toBe(true);
+    expect(evaluatePostgrestFilter(eq!, "list-2")).toBe(false);
+
+    // Whole-value JSON equality (eq.["sea"] matches ["sea"], eq.sea does not match array membership).
+    const eqJsonArray = parsePostgrestFilter('eq.["sea"]')!;
+    const eqScalarInArray = parsePostgrestFilter("eq.sea")!;
+    expect(evaluatePostgrestFilter(eqJsonArray, ["sea"])).toBe(true);
+    expect(evaluatePostgrestFilter(eqJsonArray, ["other"])).toBe(false);
+    expect(evaluatePostgrestFilter(eqScalarInArray, ["sea"])).toBe(false);
+    expect(evaluatePostgrestFilter(eqScalarInArray, { name: "sea" })).toBe(
+      false,
+    );
+
+    const inFilter = parsePostgrestFilter('in.(a,"b,c","d""e")');
+    expect(inFilter).toEqual({
+      operator: "in",
+      values: ["a", "b,c", 'd"e'],
+      negated: false,
+    });
+    expect(evaluatePostgrestFilter(inFilter!, "b,c")).toBe(true);
+    expect(evaluatePostgrestFilter(inFilter!, 'd"e')).toBe(true);
+    expect(evaluatePostgrestFilter(inFilter!, "other")).toBe(false);
+
+    const notIsNull = parsePostgrestFilter("not.is.null");
+    expect(evaluatePostgrestFilter(notIsNull!, "present")).toBe(true);
+    expect(evaluatePostgrestFilter(notIsNull!, null)).toBe(false);
+
+    const gte = parsePostgrestFilter("gte.10");
+    expect(evaluatePostgrestFilter(gte!, 12)).toBe(true);
+    expect(evaluatePostgrestFilter(gte!, 9)).toBe(false);
+
+    const ilike = parsePostgrestFilter("ilike.*bread*");
+    expect(evaluatePostgrestFilter(ilike!, "Sourdough Bread")).toBe(true);
+    expect(evaluatePostgrestFilter(ilike!, "Milk")).toBe(false);
+
+    expect(parsePostgrestOrder("created_at.desc.nullslast")).toEqual({
+      column: "created_at",
+      descending: true,
+      nulls: "last",
+    });
+    expect(parsePostgrestOrder("created_at.asc.nullsfirst")).toEqual({
+      column: "created_at",
+      descending: false,
+      nulls: "first",
+    });
+
+    // SQL three-valued NULL handling: negative/negated comparison filters exclude null/undefined, while `is` remains boolean.
+    const neqClosed = parsePostgrestFilter("neq.closed")!;
+    const notEqClosed = parsePostgrestFilter("not.eq.closed")!;
+    const notInClosed = parsePostgrestFilter("not.in.(closed,archived)")!;
+    const notGtFive = parsePostgrestFilter("not.gt.5")!;
+    const notIsTrue = parsePostgrestFilter("not.is.true")!;
+    expect(evaluatePostgrestFilter(neqClosed, null)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, undefined)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, "open")).toBe(true);
+    expect(evaluatePostgrestFilter(notEqClosed, null)).toBe(false);
+    expect(evaluatePostgrestFilter(notEqClosed, "open")).toBe(true);
+    expect(evaluatePostgrestFilter(notInClosed, null)).toBe(false);
+    expect(evaluatePostgrestFilter(notInClosed, "open")).toBe(true);
+    expect(evaluatePostgrestFilter(notGtFive, null)).toBe(false);
+    expect(evaluatePostgrestFilter(notGtFive, 3)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, null)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, false)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, true)).toBe(false);
+
+    // Numeric PostgREST equality compares exact decimals for numbers without IEEE-754 integer rounding.
+    const eqOnePointZero = parsePostgrestFilter("eq.1.0")!;
+    const inOnePointZero = parsePostgrestFilter("in.(1.0)")!;
+    const eqLargeInt = parsePostgrestFilter("eq.9007199254740993")!;
+    const eqLargeIntExact = parsePostgrestFilter("eq.9007199254740992.0")!;
+    expect(evaluatePostgrestFilter(eqOnePointZero, 1)).toBe(true);
+    expect(evaluatePostgrestFilter(eqOnePointZero, "1")).toBe(false);
+    expect(evaluatePostgrestFilter(inOnePointZero, 1)).toBe(true);
+    expect(evaluatePostgrestFilter(eqLargeInt, 9007199254740992)).toBe(false);
+    expect(evaluatePostgrestFilter(eqLargeIntExact, 9007199254740992)).toBe(
+      true,
+    );
+
+    // Ordinary API literal filter values shaped like PostgREST operators keep working; PostgREST routes prefer operator semantics.
+    const ordinaryEntities = [
+      {
+        type: "tickets",
+        collection: "/api/tickets",
+        id: "1",
+        fields: { id: "1", status: "neq.closed" },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "tickets",
+        collection: "/api/tickets",
+        id: "2",
+        fields: { id: "2", status: "open" },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    const queryValues = new Map([["status", "neq.closed"]]);
+    const learnedOrdinary = learnQuery([
+      {
+        ordinal: 1,
+        values: queryValues,
+        listed: ["1"],
+        choices: lineChoices(queryValues, [{ id: "1", status: "neq.closed" }]),
+        entities: ordinaryEntities,
+      },
+    ]);
+    expect(learnedOrdinary?.parameters).toEqual({
+      status: { role: "filter", field: "status" },
+    });
+    const learnedPostgrest = learnQuery([
+      {
+        ordinal: 1,
+        values: queryValues,
+        listed: ["1"],
+        choices: lineChoices(
+          queryValues,
+          [{ id: "1", status: "neq.closed" }],
+          true,
+        ),
+        entities: [
+          { ...ordinaryEntities[0]!, collection: "/rest/v1/tickets" },
+          {
+            ...ordinaryEntities[1]!,
+            collection: "/rest/v1/tickets",
+            fields: { id: "2", status: "closed" },
+          },
+        ],
+      },
+    ]);
+    expect(learnedPostgrest?.parameters).toEqual({
+      status: { role: "filter", field: "status", syntax: "postgrest" },
+    });
+
+    // Null placement modifiers override default asc/desc null placement in evaluateQuery.
+    const scoredEntities = [
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "a",
+        fields: { id: "a", score: 10 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "b",
+        fields: { id: "b", score: null },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "c",
+        fields: { id: "c", score: 20 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    expect(
+      evaluateQuery(
+        { order: { role: "sort" } },
+        new Map([["order", "score.desc.nullslast"]]),
+        scoredEntities,
+      )?.page.map((e) => e.id),
+    ).toEqual(["c", "a", "b"]);
+    expect(
+      evaluateQuery(
+        { order: { role: "sort" } },
+        new Map([["order", "score.asc.nullsfirst"]]),
+        scoredEntities,
+      )?.page.map((e) => e.id),
+    ).toEqual(["b", "a", "c"]);
+    expect(
+      postgrestFilterTargets("?select=*&list_id=eq.list-2&id=in.(a,b)"),
+    ).toEqual([
+      { parameter: "list_id", operator: "eq", values: ["list-2"] },
+      { parameter: "id", operator: "in", values: ["a", "b"] },
+    ]);
+  });
+
+  it("keeps PostgREST tables, RPCs, and edge functions as distinct manifest tools under default template rules", () => {
+    const manifest = new EnvironmentManifestAccumulator(undefined, true, [
+      "after-uid-literal",
+      "opaque-token",
+      "sibling-variance",
+      "prefix-variance",
+    ]);
+    const specs: ExchangeSpec[] = [
+      {
+        method: "GET",
+        path: "/rest/v1/items_v1?select=*",
+        responseBody: [],
+        startMs: 1000,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items_v2?select=*",
+        responseBody: [],
+        startMs: 1100,
+      },
+      {
+        method: "POST",
+        path: "/rest/v1/rpc/create_item_v1",
+        requestBody: {},
+        responseBody: {},
+        startMs: 1200,
+      },
+      {
+        method: "POST",
+        path: "/rest/v1/rpc/create_item_v2",
+        requestBody: {},
+        responseBody: {},
+        startMs: 1300,
+      },
+      {
+        method: "POST",
+        path: "/functions/v1/notify-user-1",
+        requestBody: {},
+        responseBody: {},
+        startMs: 1400,
+      },
+      {
+        method: "POST",
+        path: "/functions/v1/notify-user-2",
+        requestBody: {},
+        responseBody: {},
+        startMs: 1500,
+      },
+    ];
+    for (const [ordinal, spec] of specs.entries()) {
+      const added = manifest.add(makeRecord(ordinal, spec));
+      if (!added.ok) throw added.error;
+    }
+    const built = manifest.finish();
+    if (!built.ok) throw built.error;
+    expect(built.value.tools.map((tool) => tool.path_template).sort()).toEqual([
+      "/functions/v1/notify-user-1",
+      "/functions/v1/notify-user-2",
+      "/rest/v1/items_v1",
+      "/rest/v1/items_v2",
+      "/rest/v1/rpc/create_item_v1",
+      "/rest/v1/rpc/create_item_v2",
+    ]);
+  });
+});
+
+describe("PostgREST RPC and edge-function write linking in environment export", () => {
+  it("links and serves a POST /rest/v1/rpc/<fn> create read back via GET /rest/v1/<table>?list_id=eq.<id>", () => {
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&list_id=eq.list-1",
+        responseBody: [{ id: "item-0001", list_id: "list-1", title: "Milk" }],
+        startMs: 1000,
+      },
+      {
+        method: "POST",
+        path: "/rest/v1/rpc/create_item",
+        requestBody: { list_id: "list-1", title: "Bread" },
+        responseBody: { id: "item-0002", list_id: "list-1", title: "Bread" },
+        startMs: 1100,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&list_id=eq.list-1",
+        responseBody: [
+          { id: "item-0001", list_id: "list-1", title: "Milk" },
+          { id: "item-0002", list_id: "list-1", title: "Bread" },
+        ],
+        startMs: 1200,
+      },
+    ]);
+
+    const itemsView = state.views.find(
+      (view) => view.shape === "list" && view.type === "/rest/v1/items",
+    );
+    expect(itemsView).toBeDefined();
+    if (itemsView?.shape !== "list") throw new Error("Expected list view");
+    expect(itemsView.query?.parameters.list_id).toEqual({
+      role: "filter",
+      field: "list_id",
+      syntax: "postgrest",
+    });
+
+    const rpcPlan = state.writes.find(
+      (write) => write.tool === "post_rest_rpc_create_item",
+    );
+    expect(rpcPlan).toMatchObject({
+      effect: "create",
+      target: "/rest/v1/items",
+      served: true,
+      reason: null,
+    });
+
+    const coverage = summarizeEnvironmentCoverage(state);
+    expect(coverage.writes.served).toContainEqual({
+      tool: "post_rest_rpc_create_item",
+      effect: "create",
+    });
+    expect(coverage.writes.withheld).toEqual([]);
+
+    // Learned PostgREST filter evaluates eq. and in.(...) dynamically on entities.
+    const queried = evaluateQuery(
+      itemsView.query!.parameters,
+      new Map([
+        ["select", "*"],
+        ["list_id", "eq.list-1"],
+      ]),
+      state.entities,
+    );
+    expect(queried?.page.map((e) => e.id)).toEqual(["item-0001"]);
+  });
+
+  it("links and serves an RPC returning a single-element array read back with a new PostgREST filter value", () => {
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&list_id=eq.list-1",
+        responseBody: [{ id: "item-0001", list_id: "list-1", title: "Milk" }],
+        startMs: 1000,
+      },
+      {
+        method: "POST",
+        path: "/rest/v1/rpc/create_item",
+        requestBody: { p_list_id: "list-2", p_title: "Eggs" },
+        responseBody: [{ id: "item-0002", list_id: "list-2", title: "Eggs" }],
+        startMs: 1100,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&list_id=eq.list-2",
+        responseBody: [{ id: "item-0002", list_id: "list-2", title: "Eggs" }],
+        startMs: 1200,
+      },
+    ]);
+
+    const rpcPlan = state.writes.find(
+      (write) => write.tool === "post_rest_rpc_create_item",
+    );
+    expect(rpcPlan).toMatchObject({
+      effect: "create",
+      target: "/rest/v1/items",
+      served: true,
+      reason: null,
+    });
+  });
+
+  it("links and serves a POST /functions/v1/<name> create read back via PostgREST in.(...) filter", () => {
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&id=in.(item-0001)",
+        responseBody: [{ id: "item-0001", list_id: "list-1", title: "Milk" }],
+        startMs: 1000,
+      },
+      {
+        method: "POST",
+        path: "/functions/v1/create-item",
+        requestBody: { list_id: "list-1", title: "Butter" },
+        responseBody: { id: "item-0002", list_id: "list-1", title: "Butter" },
+        startMs: 1100,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&id=in.(item-0001,item-0002)",
+        responseBody: [
+          { id: "item-0001", list_id: "list-1", title: "Milk" },
+          { id: "item-0002", list_id: "list-1", title: "Butter" },
+        ],
+        startMs: 1200,
+      },
+    ]);
+
+    const fnPlan = state.writes.find(
+      (write) => write.tool === "post_functions_create_item",
+    );
+    expect(fnPlan).toMatchObject({
+      effect: "create",
+      target: "/rest/v1/items",
+      served: true,
+      reason: null,
+    });
+  });
+
+  it("explains precisely when an RPC or edge-function write cannot be linked to a modelled PostgREST read", () => {
+    // Case A: RPC returns a parent list id that only appears as a foreign-key PostgREST filter on another table.
+    const filterOnly = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&list_id=eq.list-1",
+        responseBody: [{ id: "item-0001", list_id: "list-1", title: "Milk" }],
+        startMs: 1000,
+      },
+      {
+        method: "POST",
+        path: "/rest/v1/rpc/create_list",
+        requestBody: { name: "Work" },
+        responseBody: { id: "list-2", name: "Work" },
+        startMs: 1100,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*&list_id=eq.list-2",
+        responseBody: [],
+        startMs: 1200,
+      },
+    ]);
+    const filterCoverage = summarizeEnvironmentCoverage(filterOnly);
+    expect(filterCoverage.writes.withheld).toContainEqual(
+      expect.objectContaining({
+        tool: "post_rest_rpc_create_list",
+        reason: "no-state-target",
+        detail: expect.stringContaining("list_id=eq.<id> on /rest/v1/items"),
+      }),
+    );
+
+    // Case B: Edge function returns no candidate entity identity.
+    const noId = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*",
+        responseBody: [{ id: "item-0001", list_id: "list-1", title: "Milk" }],
+        startMs: 1000,
+      },
+      {
+        method: "POST",
+        path: "/functions/v1/send-digest",
+        requestBody: { list_id: "list-1" },
+        responseBody: { ok: true },
+        startMs: 1100,
+      },
+    ]);
+    const noIdCoverage = summarizeEnvironmentCoverage(noId);
+    expect(noIdCoverage.writes.withheld).toContainEqual(
+      expect.objectContaining({
+        tool: "post_functions_send_digest",
+        reason: "no-state-target",
+        detail: expect.stringContaining("no candidate entity identity"),
+      }),
+    );
+
+    // Case C: RPC creates into a table whose view is recorded-only (no-init-recording).
+    const recordedOnly = extractState([
+      {
+        method: "POST",
+        path: "/rest/v1/rpc/create_list",
+        requestBody: { name: "Work" },
+        responseBody: { id: "list-2", name: "Work" },
+        startMs: 1100,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/lists?select=*&id=eq.list-2",
+        responseBody: [{ id: "list-2", name: "Work" }],
+        startMs: 1200,
+      },
+    ]);
+    const recordedCoverage = summarizeEnvironmentCoverage(recordedOnly);
+    expect(recordedCoverage.writes.withheld).toContainEqual(
+      expect.objectContaining({
+        tool: "post_rest_rpc_create_list",
+        reason: "no-state-target",
+        detail: expect.stringContaining("recorded-only (no-init-recording)"),
+      }),
+    );
+  });
+});

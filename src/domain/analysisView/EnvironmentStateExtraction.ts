@@ -843,6 +843,7 @@ export class EnvironmentStateExtraction {
       },
       volatileOf: (type) => this.#volatileOf(type),
       idField: (type) => this.#identity.get(type)!.field,
+      queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
     };
   }
 

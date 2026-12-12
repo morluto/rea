@@ -22,10 +22,29 @@ type Match = StaticObservedEndpointComparison["matches"][number];
 const routeKey = (origin: string, path: string, rules: string) =>
   JSON.stringify([origin, path, rules]);
 
+const KNOWN_HTTP_METHODS = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+
 /** Interpret only method-bearing API spellings; fetch options and XHR methods stay unknown. */
 const methodFor = (
   mechanism: unknown,
+  declaredMethod?: unknown,
 ): Pick<Endpoint, "method" | "method_basis"> => {
+  if (
+    typeof declaredMethod === "string" &&
+    KNOWN_HTTP_METHODS.has(declaredMethod.toUpperCase())
+  )
+    return {
+      method: declaredMethod.toUpperCase(),
+      method_basis: "api-definition",
+    };
   if (typeof mechanism !== "string")
     return { method: null, method_basis: "unknown" };
   if (/(?:^|[.:])EventSource$/u.test(mechanism))
@@ -177,9 +196,12 @@ const readStaticEndpoint = (
   if (!admitted.ok) return admitted;
   const candidate = properties.interpretation === "candidate";
   const partial = properties.resolution === "partial";
+  const inferredSdk =
+    typeof properties.sdk_profile === "string" &&
+    observation.evidence.state === "inferred";
   let reason: Endpoint["reason"] = null;
   if (candidate) reason = "candidate-endpoint";
-  else if (observation.evidence.state !== "observed")
+  else if (observation.evidence.state !== "observed" && !inferredSdk)
     reason = "unconfirmed-static-observation";
   else if (partial) reason = "partial-target";
   return ok({
@@ -190,7 +212,10 @@ const readStaticEndpoint = (
     ]),
     node_id: node.node_id,
     observation_id: observation.observation_id,
-    ...methodFor(reason === null ? properties.mechanism : undefined),
+    ...methodFor(
+      reason === null ? properties.mechanism : undefined,
+      reason === null ? properties.method : undefined,
+    ),
     ...(reason !== null
       ? {
           origin: null,

@@ -315,6 +315,9 @@ export class EnvironmentStateWriteSimulation {
         plan: {
           ...unservedPlan(tool.name, effect, target, "no-state-target"),
           reason: effect === "none" ? "no-state-target" : null,
+          ...(effect === "none" && link.detail !== undefined
+            ? { reason_detail: link.detail }
+            : {}),
           ...(addressed === undefined ? {} : { address: addressed.address }),
         },
         observed: undefined,

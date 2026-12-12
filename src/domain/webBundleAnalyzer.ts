@@ -69,6 +69,12 @@ export const analyzeCapturedWebScript = (
       endpoints: accumulator.endpoints,
       webmcp_declarations: accumulator.webMcp,
       unresolved_endpoints: accumulator.unresolvedEndpoints,
+      ...(accumulator.sdkClients.length > 0
+        ? { sdk_clients: accumulator.sdkClients }
+        : {}),
+      ...(accumulator.deferredSdkCalls.length > 0
+        ? { deferred_sdk_calls: accumulator.deferredSdkCalls }
+        : {}),
     },
     inferences: accumulator.inferences,
   });
