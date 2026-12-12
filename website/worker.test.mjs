@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker from "./worker.mjs";
 
-function assets({ markdownStatus = 200 } = {}) {
+function assets({ markdownStatus = 200, contentType = "text/html" } = {}) {
   return {
     ASSETS: {
       async fetch(request) {
@@ -13,7 +13,7 @@ function assets({ markdownStatus = 200 } = {}) {
         if (url.pathname === "/guide")
           return Response.redirect(`${url.origin}/guide/`, 307);
         const headers = {
-          "Content-Type": markdown ? "text/plain" : "text/html",
+          "Content-Type": markdown ? "text/plain" : contentType,
           ETag: markdown ? '"markdown"' : '"html"',
           Link: '<https://rea.tools/.well-known/ard.json>; rel="ard"',
         };
@@ -76,6 +76,27 @@ await test("HTML is the default and explicit Accept preferences select Markdown"
       /<\/guide\/index.md>; rel="alternate"/,
     );
   }
+});
+
+await test("Markdown negotiation accepts mixed-case HTML with parameters", async () => {
+  const response = await fetchAsset(
+    "/guide/",
+    { headers: { Accept: "text/markdown" } },
+    { contentType: "Text/HTML ; charset=UTF-8" },
+  );
+  assert.equal(await response.text(), "# Guide");
+  assert.equal(response.headers.get("Vary"), "Accept");
+});
+
+await test("a different subtype with a text/html prefix skips Markdown negotiation", async () => {
+  const response = await fetchAsset(
+    "/guide/",
+    { headers: { Accept: "text/markdown" } },
+    { contentType: "text/html-extra" },
+  );
+  assert.equal(response.headers.get("Content-Type"), "text/html-extra");
+  assert.equal(response.headers.get("Vary"), null);
+  assert.doesNotMatch(response.headers.get("Link"), /rel="alternate"/);
 });
 
 await test("HEAD and validators use the selected representation", async () => {
