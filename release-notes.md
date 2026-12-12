@@ -1491,6 +1491,7 @@
 * **mql:** simplify UTF-16 metadata decoding ([#17290](https://github.com/morluto/rea/issues/17290)) ([72a0a5a](https://github.com/morluto/rea/commit/72a0a5a1f7b48b5408e9b8930fc956081dd8a308))
 * **n64:** reuse cartridge CRC report fields ([#16271](https://github.com/morluto/rea/issues/16271)) ([9192daa](https://github.com/morluto/rea/commit/9192daaf3673285ba346c71addd7f7bb6546c037))
 * **nativeaot:** assemble method-table scan results once ([#16148](https://github.com/morluto/rea/issues/16148)) ([dd46f52](https://github.com/morluto/rea/commit/dd46f5289ed1273e8e57168a596f877ba68dedc1))
+* **nativeaot:** reuse JSON control escape sizing ([44ff924](https://github.com/morluto/rea/commit/44ff924185bec112a47073178808997f1ffba5df))
 * **nativeaot:** share Ghidra build manifest data ([#16105](https://github.com/morluto/rea/issues/16105)) ([a2d6c71](https://github.com/morluto/rea/commit/a2d6c71c2449ebbf31518cd4a0e9c7693dc8c33b))
 * **nativeaot:** share inline fixup hydration ([#16039](https://github.com/morluto/rea/issues/16039)) ([af01fb6](https://github.com/morluto/rea/commit/af01fb6abe7c1191e672c51a44771a5877df0e35))
 * **nativeaot:** share report header and partial fields ([#17217](https://github.com/morluto/rea/issues/17217)) ([e0e77f5](https://github.com/morluto/rea/commit/e0e77f53e7f7d41e84d088e2cab0e6a89f0aead3))
