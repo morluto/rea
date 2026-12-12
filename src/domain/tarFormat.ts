@@ -213,7 +213,9 @@ const MAX_GZIP_TAR_PROBE_BYTES =
  * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
  * FHCRC, or `undefined` when the prefix ends inside it.
  */
-const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
+export const gzipMemberHeaderBytes = (
+  prefix: Uint8Array,
+): number | undefined => {
   if (prefix.length < 10) return undefined;
   const flags = prefix[3]!;
   let at = 10;
@@ -231,12 +233,29 @@ const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
   return at <= prefix.length ? at : undefined;
 };
 
+/**
+ * Whether a complete member header (as sized by {@link gzipMemberHeaderBytes})
+ * is one a gzip reader rejects: a reserved flag bit set, or an FHCRC that does
+ * not match the low 16 bits of the CRC-32 of the header before it.
+ */
+export const gzipMemberHeaderFault = (
+  header: Uint8Array,
+  crc32: (bytes: Uint8Array) => number,
+): boolean => {
+  const flags = header[3]!;
+  if ((flags & 0xe0) !== 0) return true;
+  if ((flags & 0x2) === 0) return false;
+  const body = header.subarray(0, header.length - 2);
+  const stored = header[header.length - 2]! | (header[header.length - 1]! << 8);
+  return (crc32(body) & 0xffff) !== stored;
+};
+
 /** Grow the probe only when optional RFC 1952 framing needs more bytes. */
 export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
   if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
   const flags = prefix[3]!;
   if ((flags & 0x18) !== 0) {
-    const header = gzipHeaderBytes(prefix);
+    const header = gzipMemberHeaderBytes(prefix);
     return header === undefined
       ? MAX_GZIP_TAR_PROBE_BYTES
       : Math.min(
@@ -263,7 +282,7 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
     // trailer is the reader's fact to report, not a reason to forget the tar.
     // The bound applies to compressed data after the header's optional
     // fields, so a long name or comment does not hide the first block.
-    const header = gzipHeaderBytes(prefix);
+    const header = gzipMemberHeaderBytes(prefix);
     if (header === undefined) return false;
     const input = prefix.subarray(
       0,

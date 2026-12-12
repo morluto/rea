@@ -43,6 +43,14 @@ import {
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import {
+  readFileBytesInputSchema,
+  readFileBytesSchema,
+} from "../../domain/native/fileBytes.js";
+import {
+  inspectRawInventoryInputSchema,
+  rawInventorySchema,
+} from "../../domain/native/rawInventory.js";
+import {
   inspectPeOverlayInputSchema,
   peOverlaySchema,
 } from "../../domain/native/peOverlay.js";
@@ -481,6 +489,60 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           length: 65536,
           block_size: 4096,
           detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_raw_inventory",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_raw_inventory", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Inventory one local file REA does not recognize, offline and read-only, instead of rejecting it: file-wide size and SHA-256, the leading bytes in hex, and the verdict unrecognised (distinct from malformed). Streams the examined offset/length window in bounded chunks and reports embedded signature CANDIDATES with exact RAW FILE OFFSETS (a raw file offset is a position in the file on disk, not a program memory address): zlib/gzip/zstd/lz4 streams, PE/ELF/Mach-O images, DXBC, SPIR-V, PNG, DDS and Ogg. Candidates are magic sightings, not identifications; an extent comes only from a declared header field (PE sections, DXBC total size) or a completed decompression probe. zlib and gzip candidates get an optional bounded probe reporting encoded extent, decoded size and clean end; decoded bytes never enter the result. Coverage reports the examined ranges, ranges explained by candidates, zero padding runs and unexplained gaps with entropy, and each candidate and gap links to a ready read_file_bytes probe for its range. max_candidates (default 64) pages with next_offset; max_probed_streams and max_decoded_bytes bound the probe; max_gap_entropy_bytes bounds gap entropy reads. A recognized root format is named with an inspect_artifact next probe.",
+    inputSchema: inspectRawInventoryInputSchema,
+    outputSchema: evidenceResultOf(rawInventorySchema),
+    examples: [
+      {
+        title: "Inventory an unrecognized game data archive",
+        input: { path: "/artifacts/pack.arc" },
+      },
+      {
+        title: "Page candidates through a large blob",
+        input: {
+          path: "/artifacts/dump.bin",
+          offset: 1048576,
+          length: 4194304,
+          max_candidates: 16,
+          probe_streams: false,
+        },
+      },
+    ],
+  },
+  {
+    name: "read_file_bytes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("read_file_bytes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read one bounded slice of a local file at an absolute RAW FILE OFFSET, offline and read-only, and return it as hex plus printable ASCII with the file-wide SHA-256. A raw file offset is a position in the file on disk, not a program memory address; a loader-adjusted address from read_bytes generally differs. For bytes inside an analyzed program use read_bytes instead. length is 1 to 4096 bytes; a window reaching past EOF is clamped to the file, and when more bytes remain, complete is false and next_offset is the offset for the next page. An optional expected_sha256 rejects a changed file. Whole-file hex dumps stay unsupported because of their token cost; the whole file is read to hash it even for a small window.",
+    inputSchema: readFileBytesInputSchema,
+    outputSchema: evidenceResultOf(readFileBytesSchema),
+    examples: [
+      {
+        title: "Read a candidate header an inventory reported",
+        input: { path: "/artifacts/pack.arc", offset: 12288, length: 64 },
+      },
+      {
+        title: "Verify the file before reading from it",
+        input: {
+          path: "/artifacts/pack.arc",
+          offset: 0,
+          length: 256,
+          expected_sha256:
+            "0000000000000000000000000000000000000000000000000000000000000000",
         },
       },
     ],

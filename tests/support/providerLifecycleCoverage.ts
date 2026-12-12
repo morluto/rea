@@ -1111,6 +1111,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "raw-inventory": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/RawInventoryService.test.ts",
+        "reports the synthetic archive's twelve zlib streams with exact extents",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/RawInventoryService.test.ts",
+        "honors cancellation before admission",
+      ),
+    ),
+  ),
   "rea-analysis-view": inProcess(
     covered(
       test(
