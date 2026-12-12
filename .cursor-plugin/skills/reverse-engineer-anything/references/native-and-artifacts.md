@@ -1350,6 +1350,18 @@ leave `payload.bin` stored. Extract an unencrypted `payload.bin` and open it as
 `raw-binary` at the post-header slot address. See
 [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md).
 
+Zigbee OTA Upgrade files (`0x0BEEF11E`, `zigbee-ota`) and Matter OTA images
+(`0x1BEEF11E`, `matter-ota`) use `inspect_artifact` and `extract_artifact`.
+Zigbee root metadata records the OTA header (`manufacturer_code`, `image_type`,
+`file_version`, `stack_version`, `header_string`, optional hardware range and
+`upgrade_file_destination`) and bounded `sub_elements`; each sub-element value
+is an entry such as `0-upgrade-image.bin`. Matter root metadata records the TLV
+header (`vendor_id`, `product_id`, `software_version`, applicable range,
+`release_notes_url`) and checks `image_digest` against `payload.bin` (governed
+by `integrity_policy`). Payloads are vendor-defined and stored as bytes; say so
+instead of describing their contents. See
+[Zigbee and Matter OTA images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/zigbee-matter-ota.md).
+
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
 partition table, dynamic groups and signature counts. Signatures are not

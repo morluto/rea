@@ -66,6 +66,8 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   fit: "archive",
   swf: "archive",
   mcuboot: "archive",
+  "zigbee-ota": "archive",
+  "matter-ota": "archive",
   "esp8266-image": "archive",
   "ntfs-mft": "archive",
   "systemd-journal": "archive",

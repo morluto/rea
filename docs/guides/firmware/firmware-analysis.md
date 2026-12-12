@@ -717,3 +717,15 @@ summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
 permitting extraction. See [MCUboot images](mcuboot-images.md).
+
+## Inspect Zigbee and Matter OTA images
+
+`inspect-artifact` / `extract-artifact` recognize Zigbee OTA Upgrade files
+(`0x0BEEF11E`) and Matter OTA images (`0x1BEEF11E`) by their file identifiers.
+Zigbee root facts record the OTA header (manufacturer code, image type, file
+and stack versions, header string, optional hardware range and destination)
+and each sub-element, whose value becomes an entry. Matter root facts record
+the TLV header (vendor and product IDs, software version, applicable range,
+release-notes URL) and check the declared image digest against `payload.bin`.
+Payloads are stored as bytes: nothing is decoded, decrypted or verified. See
+[Zigbee and Matter OTA images](zigbee-matter-ota.md).
