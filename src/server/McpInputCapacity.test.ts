@@ -75,6 +75,16 @@ it("refuses oversized Evidence arrays before canonical validation can expand dia
         operation: "capacity_probe",
         resource: "transport",
         reported_limits: { max_input_elements: defaultElements },
+        limit: {
+          control_kind: "environment",
+          environment: "REA_MCP_MAX_INPUT_ELEMENTS",
+          effective_value: defaultElements,
+          unit: "count",
+          minimum: 1,
+          maximum: Number.MAX_SAFE_INTEGER,
+          default_value: defaultElements,
+          applies_at: "next_startup",
+        },
       },
     },
   });

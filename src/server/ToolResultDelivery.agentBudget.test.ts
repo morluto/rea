@@ -116,6 +116,13 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
           evidence_reference: { evidence_id: evidence.evidence_id },
           agent_budget: { evidence_id: evidence.evidence_id },
         },
+        limit: {
+          control_kind: "environment",
+          environment: "REA_MCP_MAX_RESPONSE_BYTES",
+          effective_value: total - 1 + 1024,
+          unit: "bytes",
+          applies_at: "next_startup",
+        },
       },
     },
   });
