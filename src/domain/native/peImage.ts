@@ -17,6 +17,7 @@ import {
 } from "../dosMz.js";
 import {
   declaredFileRange,
+  requireBinaryTableBudget,
   BinaryFormatFailure,
   type BinaryContainer,
   type ImageSection,
@@ -336,6 +337,7 @@ function* readPeImageRecords(
   pe: number,
   fileSize: number,
   sections: PeSectionAdmission,
+  structureBytes?: number,
 ): Generator<{ offset: number; size: number }, PeImage, Buffer> {
   const optional = pe + 24;
   const coff = readPeCoffHeader(yield { offset: pe + 4, size: 20 });
@@ -346,20 +348,28 @@ function* readPeImageRecords(
     sectionCount: count,
     optionalHeaderSize: optionalSize,
   } = coff.value;
-  const optionalBytes = yield peOptionalHeaderRange(
-    fileSize,
-    optional,
-    optionalSize,
+  const optionalRange = peOptionalHeaderRange(fileSize, optional, optionalSize);
+  requireBinaryTableBudget(
+    BigInt(optionalRange.size),
+    "PE optional header",
+    structureBytes,
   );
+  const optionalBytes = yield optionalRange;
   const facts = readPeOptionalHeader(optionalBytes, machine);
   if (!facts.ok)
     throw new BinaryFormatFailure(facts.error.kind, facts.error.message);
-  const sectionTable = yield sectionTableRange(
+  const sectionRange = sectionTableRange(
     fileSize,
     optional,
     optionalSize,
     count,
   );
+  requireBinaryTableBudget(
+    BigInt(sectionRange.size),
+    "PE sections",
+    structureBytes,
+  );
+  const sectionTable = yield sectionRange;
   return buildPeImage(
     fileSize,
     optional,
@@ -376,9 +386,15 @@ function* readPeImageRecords(
 export const readPeImage = (
   bytes: Buffer,
   sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
 ): PeImage => {
   const pe = admitPeHeaderEvidence(parseMzHeaderEvidence(bytes), bytes.length);
-  const records = readPeImageRecords(pe, bytes.length, sections);
+  const records = readPeImageRecords(
+    pe,
+    bytes.length,
+    sections,
+    structureBytes,
+  );
   let next = records.next();
   while (!next.done) {
     const { offset, size } = next.value;
@@ -409,6 +425,7 @@ export const peImageRangeReader =
 export const readPeImageFromReader = async (
   source: PeImageSource,
   sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
 ): Promise<PeImage> => {
   const readBytes = peImageRangeReader(source);
   let evidence = parseMzHeaderEvidence(source.prefix, source.size);
@@ -422,7 +439,7 @@ export const readPeImageFromReader = async (
     });
   }
   const pe = admitPeHeaderEvidence(evidence, source.size);
-  const records = readPeImageRecords(pe, source.size, sections);
+  const records = readPeImageRecords(pe, source.size, sections, structureBytes);
   let next = records.next();
   while (!next.done) {
     const { offset, size } = next.value;

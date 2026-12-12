@@ -28,27 +28,38 @@ import type { ByteSource } from "../byteSource.js";
 export const readBinaryContainer = (
   bytes: Buffer,
   operation: string,
+  structureBytes?: number,
 ): BinaryContainer =>
   hasElfMagic(bytes)
-    ? readElfImage(bytes, operation)
-    : readNonElfContainer(bytes);
+    ? readElfImage(
+        bytes,
+        operation,
+        structureBytes === undefined ? undefined : { structureBytes },
+      )
+    : readNonElfContainer(bytes, structureBytes);
 
 /** Read the same facts, allowing the operation to pause during ELF name decoding. */
 export const readBinaryContainerCooperative = async (
   bytes: Buffer,
   operation: string,
   pause: ZstandardFramePause,
+  structureBytes?: number,
 ): Promise<BinaryContainer> =>
   hasElfMagic(bytes)
-    ? readElfImageCooperative(bytes, operation, pause)
-    : readNonElfContainer(bytes);
+    ? readElfImageCooperative(
+        bytes,
+        operation,
+        pause,
+        structureBytes === undefined ? undefined : { structureBytes },
+      )
+    : readNonElfContainer(bytes, structureBytes);
 
 /** Stream ELF, PE, or thin Mach-O headers and sections over a range reader. */
 export const readBinaryContainerFromReader = async (
   source: ByteSource,
   operation: string,
   pause: ZstandardFramePause,
-  /** `max_structure_bytes` for the ELF directory and Mach-O load commands. */
+  /** `max_structure_bytes` for native headers and tables. */
   structureBytes?: number,
 ): Promise<BinaryContainer> => {
   const probeLength = Math.min(source.size, 64);
@@ -61,11 +72,15 @@ export const readBinaryContainerFromReader = async (
   if (hasElfMagic(prefix))
     return readElfImageFromReader(source, operation, pause, { structureBytes });
   if (prefix.subarray(0, 2).equals(Buffer.from("MZ")))
-    return readPeImageFromReader({
-      size: source.size,
-      prefix: source.prefix ?? prefix,
-      readRange: source.readRange,
-    });
+    return readPeImageFromReader(
+      {
+        size: source.size,
+        prefix: source.prefix ?? prefix,
+        readRange: source.readRange,
+      },
+      "mapped",
+      structureBytes,
+    );
   if (prefix.length >= 4) {
     const fatPrefix = readFatHeaderPrefix(prefix);
     if (fatPrefix.state === "incomplete" || fatPrefix.state === "parsed") {
@@ -108,8 +123,12 @@ const unrecognizedNativeImage = (): BinaryFormatFailure =>
     "Only ELF, PE, and thin Mach-O native images are supported",
   );
 
-const readNonElfContainer = (bytes: Buffer): BinaryContainer => {
-  if (bytes.subarray(0, 2).equals(Buffer.from("MZ"))) return readPeImage(bytes);
+const readNonElfContainer = (
+  bytes: Buffer,
+  structureBytes?: number,
+): BinaryContainer => {
+  if (bytes.subarray(0, 2).equals(Buffer.from("MZ")))
+    return readPeImage(bytes, "mapped", structureBytes);
   if (bytes.length >= 4) {
     const fatPrefix = readFatHeaderPrefix(bytes);
     if (fatPrefix.state === "incomplete" || fatPrefix.state === "parsed") {
@@ -137,7 +156,7 @@ const readNonElfContainer = (bytes: Buffer): BinaryContainer => {
         );
     }
     if (readMachoHeaderPrefixFacts(bytes).format !== null)
-      return readMachoImage(bytes);
+      return readMachoImage(bytes, structureBytes);
   }
   throw unrecognizedNativeImage();
 };
