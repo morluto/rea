@@ -10,7 +10,10 @@ import type {
   TerminalFrame,
   ProcessSample,
 } from "../../domain/process/processCapture.js";
-import { isHighSurrogate, isLowSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+} from "../../kernel/hasUnpairedSurrogate.js";
 
 export type BoundedProcessTextNormalization =
   | {
