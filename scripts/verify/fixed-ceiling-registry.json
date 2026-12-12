@@ -95,6 +95,16 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/otlpTrace/OtlpTraceService.ts": {
+    "\"The OTLP JSON representation allowance\"": {
+      "class": "representation",
+      "reason": "A source value count bounds heap amplification from dense JSON before parsing, and bounds the inventory rows and retained raw values created from that tree."
+    },
+    "\"The OTLP imprecise-numeric-field allowance\"": {
+      "class": "representation",
+      "reason": "Source-coordinate metadata retained for imprecise numeric fields is bounded independently of the export's byte size; the OTLP JSON format states no such maximum."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",

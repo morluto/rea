@@ -533,6 +533,7 @@ export const documentationSections = [
         "/pcap-analysis",
         "guides/data/",
       ),
+      guideAtRoute("Offline OTLP traces", "/otlp-traces", "guides/data/"),
       guideAtRoute(
         "Offline Windows event logs",
         "/evtx-archives",
