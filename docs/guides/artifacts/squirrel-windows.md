@@ -108,7 +108,9 @@ A `RELEASES` file is checked against package files in its own directory. A
 `RELEASES` inside a Setup bundle is checked against the bundle member in its own
 folder; an encrypted member or a name several members share is `not-checked`.
 Each named file is read once, however many lines name it. Malformed or unchecked
-lines make coverage `partial`.
+lines make coverage `partial`. A bundled `RELEASES` that is not UTF-8 text is
+reported in `limitations` with `releases` null and coverage `partial`; the
+packages beside it are still reported.
 
 ## Electron hand-off
 
