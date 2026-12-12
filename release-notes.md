@@ -1643,6 +1643,7 @@
 * **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **plist:** simplify OpenStep octal decoding ([#18871](https://github.com/morluto/rea/issues/18871)) ([5f338df](https://github.com/morluto/rea/commit/5f338dfb68745d7816722392e6136cfc7277f271))
 * **png:** reuse IHDR facts in pixel comparison ([#17089](https://github.com/morluto/rea/issues/17089)) ([f8415b1](https://github.com/morluto/rea/commit/f8415b168d38344784052048aa8a039706f56667))
+* **process:** share capture host ownership refusal ([8baba2f](https://github.com/morluto/rea/commit/8baba2f4a47a8c3d7fe1c5c8db1c77981c6eabcb))
 * **process:** share found divergence types ([#17198](https://github.com/morluto/rea/issues/17198)) ([07dbd71](https://github.com/morluto/rea/commit/07dbd713223d9debd04555695f0ca1c111e715d6))
 * **process:** share retained inspection failure handling ([fca452e](https://github.com/morluto/rea/commit/fca452eca8ae6159fdd20d1cb750ba6683c7dd66))
 * project JavaScript fact properties after paging ([#18461](https://github.com/morluto/rea/issues/18461)) ([856177a](https://github.com/morluto/rea/commit/856177a01e0b8f521206426ef16e7dc705ac69d3))
