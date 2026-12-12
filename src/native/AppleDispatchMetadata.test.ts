@@ -26,8 +26,11 @@ const base = 0x100000000n;
 const fixture = (
   relative = false,
   category?: "partial-method" | "unmapped-pointer" | "unmapped-class",
+  typeEncoding = "i",
 ) => {
-  const bytes = Buffer.alloc(4096);
+  const longType = typeEncoding !== "i";
+  // A long ivar type encoding needs room past the fixed metadata layout.
+  const bytes = Buffer.alloc(longType ? 0x4000 : 4096);
   const u32 = (offset: number, value: number) =>
     bytes.writeUInt32LE(value, offset);
   const ptr = (offset: number, target: number) =>
@@ -40,8 +43,8 @@ const fixture = (
   u32(36, category === undefined ? 152 : 232);
   bytes.write("__DATA", 40);
   ptr(56, 0);
-  bytes.writeBigUInt64LE(4096n, 64);
-  bytes.writeBigUInt64LE(4096n, 80);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
   u32(92, 5);
   u32(96, category === undefined ? 1 : 2);
   bytes.write("__objc_classlist", 104);
@@ -85,10 +88,13 @@ const fixture = (
   u32(0x504, 1);
   ptr(0x508, 0x580);
   ptr(0x510, 0x5a0);
-  ptr(0x518, 0x5c0);
+  ptr(0x518, longType ? 0x1500 : 0x5c0);
   u32(0x580, 8);
   bytes.write("state\0", 0x5a0);
-  bytes.write("i\0", 0x5c0);
+  bytes.write(
+    longType ? `${typeEncoding}\0` : "i\0",
+    longType ? 0x1500 : 0x5c0,
+  );
   u32(0x600, 16);
   u32(0x604, 3);
   ptr(0x608, 0x640);
@@ -138,6 +144,24 @@ const fixture = (
   return bytes;
 };
 const provenance = { path: "/fixture/app", sha256: "a".repeat(64) };
+
+describe("metadata strings", () => {
+  it("reads an ivar type encoding longer than 4096 bytes to its terminator", () => {
+    const typeEncoding = `{Wide=${"int field;".repeat(500)}}`;
+    expect(typeEncoding.length).toBeGreaterThan(4096);
+    const baseline = decodeAppleDispatchMetadata(fixture(), 100, provenance);
+    const result = decodeAppleDispatchMetadata(
+      fixture(false, undefined, typeEncoding),
+      100,
+      provenance,
+    );
+    expect(
+      result.objc_ivars.find(({ name }) => name === "state")?.type_encoding,
+    ).toBe(typeEncoding);
+    // The long encoding adds no limitation the short one does not already have.
+    expect(result.coverage).toEqual(baseline.coverage);
+  });
+});
 
 describe("decoded Objective-C property attributes", () => {
   it("retains quoted class names, ownership and accessors", () => {
