@@ -308,6 +308,38 @@ describe.each([
     });
   });
 
+  it.each([
+    { name: "PaxHeader", type: "x", data: paxRecords({ path: "missing" }) },
+    gnuLongNameMember("missing"),
+    { name: "././@LongLink", type: "K", data: "missing\u0000" },
+  ])(
+    "reports a per-file extension ($type) without a following member",
+    async (extension) => {
+      const result = await read(
+        build([{ name: "prior", data: "ok" }, extension]),
+      );
+      expect(result.contents.get("prior")).toBe("ok");
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expect(result.metadata).toMatchObject({
+        end_state: "malformed",
+        end_offset: 2048,
+      });
+      expect(result.coverage[0]?.limitations.join(" ")).toContain(
+        "no following member",
+      );
+    },
+  );
+
+  it("accepts a trailing global pax header", async () => {
+    const result = await read(
+      build([
+        { name: "prior", data: "ok" },
+        { name: "Global", type: "g", data: paxRecords({ uname: "builder" }) },
+      ]),
+    );
+    expect(result.coverage[0]?.status).toBe("complete");
+  });
+
   it.each([0, 256])(
     "reports an incomplete second end block (%i bytes)",
     async (bytes) => {
