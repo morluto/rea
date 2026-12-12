@@ -74,3 +74,21 @@ describe("execFileBoundedOutput", () => {
     ).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
   });
 });
+
+it("distinguishes stray bytes from split UTF-8 in child diagnostics", async () => {
+  const script = `
+    process.stdout.write(Buffer.from([65, 66, 67, 68, 128, 128, 128]));
+    process.stderr.write("ABC🙂");
+  `;
+  await expect(
+    execFileBoundedOutput(process.execPath, ["-e", script], {
+      env: {},
+      limit: 6,
+    }),
+  ).resolves.toEqual({
+    exitCode: 0,
+    stdout: "ABC … [output omitted] … ���",
+    stderr: "ABC … [output omitted] … ",
+    outputTruncated: true,
+  });
+});
