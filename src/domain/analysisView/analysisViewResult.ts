@@ -6,6 +6,7 @@ import {
   type NativeObservationOperation,
 } from "../native/nativeOperations.js";
 import { z } from "zod";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
@@ -526,7 +527,7 @@ const viewResultBase = {
     "match_native_functions",
     "procedure_references",
     "inspect_evtx_archive",
-  ]),
+  ] as const satisfies readonly RetainedViewOperationName[]),
 } as const;
 
 const nativeObservationSummaryViewResultSchema = z.discriminatedUnion(
