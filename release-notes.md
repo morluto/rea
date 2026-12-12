@@ -708,6 +708,7 @@
 * **binary:** reuse bflt and mega drive integer reads ([#15656](https://github.com/morluto/rea/issues/15656)) ([56aa273](https://github.com/morluto/rea/commit/56aa273ee4ed8337e1506bd68220eb6f0a3acdf3))
 * **binary:** reuse session open options ([#17052](https://github.com/morluto/rea/issues/17052)) ([fd86f1f](https://github.com/morluto/rea/commit/fd86f1f7fd00dfc71b4157c2252cec678acee71d))
 * **binary:** reuse the 64-bit scalar reader for signed values ([#16770](https://github.com/morluto/rea/issues/16770)) ([2fc5459](https://github.com/morluto/rea/commit/2fc54591f85c3a90023fe2c78de2b7c4f032aed1))
+* **binary:** share exact unsigned number conversion ([b4719c0](https://github.com/morluto/rea/commit/b4719c094ec8a16a2b978ddf43956c9759eb7ef5))
 * **binary:** share guid text formatting ([#15670](https://github.com/morluto/rea/issues/15670)) ([83785b0](https://github.com/morluto/rea/commit/83785b0b97cbb90f7d72f50455d86e766bc235b0))
 * **binary:** share raw load address projection ([#15901](https://github.com/morluto/rea/issues/15901)) ([c6aa2a0](https://github.com/morluto/rea/commit/c6aa2a0f858553f4442864180161cac72d8e4999))
 * **binary:** share session status options ([#17057](https://github.com/morluto/rea/issues/17057)) ([37da005](https://github.com/morluto/rea/commit/37da005e14bdf458bfb15f23b04f90686aad0a51))
