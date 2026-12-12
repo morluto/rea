@@ -441,6 +441,7 @@
 
 * **analysis-view:** bound JavaScript fact group sorting for small pages ([#15265](https://github.com/morluto/rea/issues/15265)) ([72d2b74](https://github.com/morluto/rea/commit/72d2b749459819adf7fd20b4cf3db70f717f7c53))
 * **analysis-view:** count JavaScript fact group nodes without retaining ID sets ([#15261](https://github.com/morluto/rea/issues/15261)) ([88eaed6](https://github.com/morluto/rea/commit/88eaed6fa7401fbdbadcfab8d06cb8a13156c948))
+* **analysis-view:** reduce path glob work when paging inventories ([#19104](https://github.com/morluto/rea/issues/19104)) ([89261e5](https://github.com/morluto/rea/commit/89261e54337d004d1aceec92b9660152b8c842f8))
 * **analysis-view:** reuse the owner's sealed JavaScript result without a graph walk ([#16864](https://github.com/morluto/rea/issues/16864)) ([7b1d174](https://github.com/morluto/rea/commit/7b1d1749e6d76a700e2ed0df8c65c5e06f113d50))
 * **analysis-view:** stream indexed JavaScript fact matches in graph order ([#15267](https://github.com/morluto/rea/issues/15267)) ([f7bfa77](https://github.com/morluto/rea/commit/f7bfa770f35c539bce0f5d4a4fe896c19738ba80))
 * **apple:** build only the requested asset catalog page ([#14032](https://github.com/morluto/rea/issues/14032)) ([525b766](https://github.com/morluto/rea/commit/525b766213a4a44c0a9a0a8924e9a8189b166d8b))
