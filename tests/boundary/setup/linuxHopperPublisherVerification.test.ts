@@ -289,6 +289,108 @@ it("reports the current release and selected-path recovery for an unmatched laun
   }
 });
 
+it("admits an older extracted demo matched against a local .deb", async () => {
+  const f = await fixture();
+  const root = await createTestTempDirectory("rea-linux-local-deb-");
+  const release = feedRelease();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
+    ),
+  );
+  const publisher = new LinuxHopperPublisher(
+    {
+      ...process.env,
+      XDG_CACHE_HOME: root,
+      REA_HOPPER_LOCAL_DEB_PATH: f.archive,
+    },
+    async () => "deb",
+  );
+  try {
+    const result = await publisher.inspectLauncher(f.launcher);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        sha256: sha256(await readFile(f.launcher)),
+        version: "1.0",
+        primaryFingerprint: null,
+        signingFingerprint: null,
+        source: "local_package",
+      },
+    });
+  } finally {
+    await publisher.close();
+    await f.publisher.close();
+  }
+});
+
+it("refuses an extracted demo the local .deb does not contain", async () => {
+  const f = await fixture();
+  const root = await createTestTempDirectory("rea-linux-local-deb-mismatch-");
+  const other = join(root, "other-launcher");
+  await writeFile(other, "different launcher bytes");
+  const release = feedRelease();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
+    ),
+  );
+  const publisher = new LinuxHopperPublisher(
+    {
+      ...process.env,
+      XDG_CACHE_HOME: root,
+      REA_HOPPER_LOCAL_DEB_PATH: f.archive,
+    },
+    async () => "deb",
+  );
+  try {
+    const result = await publisher.inspectLauncher(other);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { reason: "unsupported_hopper_build" },
+    });
+    if (result.ok) throw new Error("Expected a launcher mismatch");
+    expect(result.error.message).toContain("REA_HOPPER_LOCAL_DEB_PATH");
+  } finally {
+    await publisher.close();
+    await f.publisher.close();
+  }
+});
+
+it("fails loudly on a relative local .deb path", async () => {
+  const f = await fixture();
+  const root = await createTestTempDirectory("rea-linux-local-deb-relative-");
+  const release = feedRelease();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
+    ),
+  );
+  const publisher = new LinuxHopperPublisher(
+    {
+      ...process.env,
+      XDG_CACHE_HOME: root,
+      REA_HOPPER_LOCAL_DEB_PATH: "relative/hopper.deb",
+    },
+    async () => "deb",
+  );
+  try {
+    const result = await publisher.inspectLauncher(f.launcher);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { reason: "verification_unavailable" },
+    });
+    if (result.ok) throw new Error("Expected a verification failure");
+    expect(result.error.message).toContain("must be an absolute path");
+  } finally {
+    await publisher.close();
+    await f.publisher.close();
+  }
+});
+
 it("rejects malformed UTF-8 fetched release metadata without repairing a vendor value", async () => {
   const root = await createTestTempDirectory("rea-linux-feed-bytes-");
   const publisher = new LinuxHopperPublisher(
