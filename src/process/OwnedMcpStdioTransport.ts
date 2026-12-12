@@ -199,6 +199,11 @@ export class OwnedMcpStdioTransport implements Transport {
     return this.#cleanup.release();
   }
 
+  /** The launched PID for diagnostics, independent of current liveness. */
+  get pid(): number | null {
+    return this.#spawned?.process.pid ?? null;
+  }
+
   /** Keep the interruption reason distinct from errors produced by its teardown. */
   interrupt(reason: unknown): Promise<void> {
     this.#failure ??= { kind: "interrupted", reason };

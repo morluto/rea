@@ -3,13 +3,17 @@ import { importVerifierSource } from "./verifier-source-loader.mjs";
 let implementation;
 
 /** Create an SDK-compatible transport which retains the exact process owner. */
-export async function createOwnedMcpStdioTransport(options) {
-  implementation ??= importVerifierSource(
-    new URL("../../src/process/OwnedMcpStdioTransport.ts", import.meta.url)
-      .href,
-    import.meta.url,
-  );
-  const { OwnedMcpStdioTransport } = await implementation;
+export async function createOwnedMcpStdioTransport(
+  options,
+  { onStderr, built = false } = {},
+) {
+  const { OwnedMcpStdioTransport } = await (built
+    ? import("../../dist/process/OwnedMcpStdioTransport.js")
+    : (implementation ??= importVerifierSource(
+        new URL("../../src/process/OwnedMcpStdioTransport.ts", import.meta.url)
+          .href,
+        import.meta.url,
+      )));
   return new OwnedMcpStdioTransport(options, {
     provider: "artifact-verifier",
     label: "Artifact verifier",
@@ -20,5 +24,6 @@ export async function createOwnedMcpStdioTransport(options) {
     // bounds each buffered message.
     gracefulInputCloseMs: 2000,
     maxDiagnosticBytes: 64 * 1024,
+    ...(onStderr === undefined ? {} : { onStderr }),
   });
 }
