@@ -481,6 +481,9 @@ public final class ReaUiRunner extends Instrumentation {
     boolean queryComplete = false;
     do {
       if (call.cancelled && snapshot != null) break;
+      // A wait that reached its deadline keeps the last observed snapshot
+      // and matches instead of capturing again from a deadline-exhausted call.
+      if (snapshot != null && call.expired()) break;
       call.checkCancelled();
       if (!wait && input.has("snapshot_id")) snapshot = selectedSnapshot(input);
       else snapshot = capture(input, call);
@@ -492,6 +495,7 @@ public final class ReaUiRunner extends Instrumentation {
             (selector.has("text") && visible.getBoolean("text_redacted"))
                 || (selector.has("content_description")
                     && visible.getBoolean("content_description_redacted"));
+        if (hidden && knownSelectorMismatch(node, selector, snapshot)) continue;
         if (hidden) queryComplete = false;
         else if (matches(visible, selector, snapshot)) matches.add(node);
       }
@@ -827,6 +831,45 @@ public final class ReaUiRunner extends Instrumentation {
       throw new Refusal(
           "stale_snapshot", "The selected snapshot is no longer retained by this runner");
     return latest;
+  }
+
+  /**
+   * A redacted node's known predicates can prove it cannot match the
+   * selector; redacted text fields stay unknown to coverage.
+   */
+  private static boolean knownSelectorMismatch(
+      Node node, JSONObject selector, Snapshot snapshot) throws Exception {
+    if (selector.has("resource_id")
+        && !selector.getString("resource_id").equals(nullable(node.facts, "resource_id")))
+      return true;
+    if (selector.has("class_name")
+        && !selector.getString("class_name").equals(nullable(node.facts, "class_name")))
+      return true;
+    for (String field :
+        new String[] {
+          "clickable",
+          "enabled",
+          "editable",
+          "scrollable",
+          "focused",
+          "selected",
+          "checked",
+          "visible"
+        })
+      if (selector.has(field) && selector.getBoolean(field) != node.facts.getBoolean(field))
+        return true;
+    if (selector.has("ancestor_resource_id")) {
+      String required = selector.getString("ancestor_resource_id");
+      String id = nullable(node.facts, "parent_id");
+      while (id != null) {
+        Node parent = snapshot.nodes.get(id);
+        if (parent == null) break;
+        if (required.equals(nullable(parent.facts, "resource_id"))) return false;
+        id = nullable(parent.facts, "parent_id");
+      }
+      return true;
+    }
+    return false;
   }
 
   private static boolean matches(JSONObject node, JSONObject selector, Snapshot snapshot)

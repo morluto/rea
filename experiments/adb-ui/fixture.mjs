@@ -116,6 +116,8 @@ export async function withFixture(
       snapshotRoot,
       "inspect_android_package",
       signal,
+      (path, owner) =>
+        files.retain({ kind: "file-handle", resource: path, handle: owner }),
     );
     // AAPT2 reads the binary manifest even when the fixture has no resources;
     // a full resource decoder need not support such an APK.
