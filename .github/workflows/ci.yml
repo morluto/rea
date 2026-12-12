@@ -79,6 +79,7 @@ jobs:
       # The build decides whether the Apple consumer needs the cache after npm ci.
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
+           steps.plan.outputs.package == 'true' ||
            steps.plan.outputs.browser == 'true' ||
            steps.plan.outputs.binary_layout == 'true' ||
            steps.plan.outputs.evm == 'true' ||
@@ -969,17 +970,9 @@ jobs:
           console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.os != 'windows-latest'
         with:
           name: rea-build-cache
           path: .turbo/cache/
-      - name: Restore Windows Turbo build cache
-        if: matrix.os == 'windows-latest'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache/
-          key: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-native-controls
@@ -1120,11 +1113,12 @@ jobs:
         with:
           save: ${{ matrix.suite == 'capabilities' }}
       - run: npm ci
-      - name: Restore Windows Turbo build cache
+      - name: Restore Windows typecheck cache
+        if: matrix.suite == 'capabilities'
         id: windows-build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .turbo/cache/
+          path: .turbo/windows-typecheck/
           key: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - name: Typecheck with the official Windows compiler
@@ -1132,21 +1126,25 @@ jobs:
         env:
           GOMAXPROCS: "2"
           GOMEMLIMIT: "3GiB"
-        run: node scripts/run-turbo.mjs run typecheck
+        run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
+      - name: Save Windows typecheck cache
+        if: >-
+          success() && matrix.suite == 'capabilities' && steps.npm-cache.outputs.can-save == 'true' &&
+          steps.windows-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/windows-typecheck/
+          key: ${{ steps.windows-build-cache.outputs.cache-primary-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rea-build-cache
+          path: .turbo/cache/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-native-controls
           path: native/windows/build/
       - run: npm run verify:windows-native:artifact
       - run: npm run build:cached
-      - name: Save validated Windows Turbo build cache
-        if: >-
-          success() && matrix.suite == 'capabilities' && steps.npm-cache.outputs.can-save == 'true' &&
-          steps.windows-build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache/
-          key: ${{ steps.windows-build-cache.outputs.cache-primary-key }}
       - name: Record named Windows host capabilities
         if: matrix.suite == 'capabilities'
         run: node scripts/windows-capabilities.mjs | Out-File -Encoding utf8NoBOM windows-capabilities.json

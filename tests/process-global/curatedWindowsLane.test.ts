@@ -230,15 +230,25 @@ it("checks the complete source with the fallback compiler before Windows build r
     parse(await readFile(WORKFLOW, "utf8")),
   );
   const steps = workflow.jobs["windows-curated"]?.steps ?? [];
-  const restored = steps.findIndex((step) => step.id === "windows-build-cache");
+  const restored = steps.findIndex(
+    (step) => step.with?.name === "rea-build-cache",
+  );
+  const baseline = workflow.jobs["package-e2e"]?.steps ?? [];
+  const shared = baseline.find((step) => step.with?.name === "rea-build-cache");
+  expect(shared).toBeDefined();
+  expect(shared?.if).toBeUndefined();
   const checked = steps.findIndex(
-    (step) => step.run === "node scripts/run-turbo.mjs run typecheck",
+    (step) =>
+      step.run ===
+      "node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck",
   );
   const built = steps.findIndex((step) => step.run === "npm run build:cached");
   expect(restored).toBeGreaterThan(-1);
-  expect(checked).toBeGreaterThan(restored);
+  expect(steps[restored]?.if).toBeUndefined();
+  expect(checked).toBeGreaterThan(-1);
+  expect(restored).toBeGreaterThan(checked);
   expect(steps[checked]?.if).toBe("matrix.suite == 'capabilities'");
-  expect(built).toBeGreaterThan(checked);
+  expect(built).toBeGreaterThan(restored);
   const vitestRuns = steps
     .map((step) => step.run)
     .filter((value) => value?.includes("npx vitest run"));
