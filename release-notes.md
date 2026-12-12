@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-11)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-12)
 
 
 ### ⚠ BREAKING CHANGES
@@ -2031,6 +2031,7 @@
 * share Ghidra verifier phase reports ([#18023](https://github.com/morluto/rea/issues/18023)) ([1339243](https://github.com/morluto/rea/commit/133924356ffa2f57b978e6981ae4e759eb80bccb))
 * share Ghidra verifier project snapshots ([#18213](https://github.com/morluto/rea/issues/18213)) ([da3d738](https://github.com/morluto/rea/commit/da3d738a94b22990f782f95dac50a205a732ec44))
 * share Go metadata page construction ([#17922](https://github.com/morluto/rea/issues/17922)) ([80c8739](https://github.com/morluto/rea/commit/80c873971fda03b484615b14ff15e52b084293ef))
+* share GPU and media asset layout reads ([#19192](https://github.com/morluto/rea/issues/19192)) ([28133a6](https://github.com/morluto/rea/commit/28133a69220e881a2fb6328239cbae0595f4f006))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
 * share GPU Zstandard frame checks across refill ([#19118](https://github.com/morluto/rea/issues/19118)) ([3f128e2](https://github.com/morluto/rea/commit/3f128e2e1308efa72a8f667df521cd2111b6183c))
 * share graph ordering diagnostics ([#18359](https://github.com/morluto/rea/issues/18359)) ([bf403ab](https://github.com/morluto/rea/commit/bf403abbaf2513afbb81b33762d9eae0a9513e26))
