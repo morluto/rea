@@ -73,8 +73,7 @@ export const projectWebNetworkApiSurfaceView = (
     const added = accumulator.add(record);
     if (!added.ok) return added;
   }
-  const page = accumulator.page(view.offset, view.limit);
-  return ok({
+  const head = {
     kind: "api-surface" as const,
     view,
     ...viewParentIdentity(parent, "inspect_web_network_capture"),
@@ -82,8 +81,11 @@ export const projectWebNetworkApiSurfaceView = (
     records: {
       examined: capture.records.length,
       total: capture.total_records,
-      excluded: page.excluded_records.length,
+      excluded: accumulator.comparisonCoverage().excluded_records,
     },
-    ...page,
+  };
+  return ok({
+    ...head,
+    ...accumulator.page(view.offset, view.limit, head),
   });
 };
