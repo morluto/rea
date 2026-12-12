@@ -34,6 +34,7 @@ import {
   truncatedInput,
 } from "../parseFailure.js";
 import { invariantViolation } from "../internalInvariant.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 /** loader.h defines these with LC_REQ_DYLD; the reader also accepts each code without that bit. */
 const withoutRequiredByDyld = (code: number): number => code & ~LC_REQ_DYLD;
@@ -216,13 +217,7 @@ export const readMachoCommandNames = async (
       "Mach-O read limits must be nonnegative safe integers",
     );
   const exact = async (offset: number, size: number): Promise<Uint8Array> => {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > imageSize - size
-    )
+    if (!isSafeByteRange(offset, size) || offset > imageSize - size)
       throw malformedInput("macho", "Mach-O range exceeds selected slice");
     const value = await read(offset, size);
     if (value.byteLength !== size)

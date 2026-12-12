@@ -2,6 +2,7 @@ import { assertArtifactReadActive } from "../resources/index.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { err, ok, type Result } from "../domain/result.js";
 import { partitionPoint } from "../kernel/partitionPoint.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 interface LoadSegment {
   readonly vaddr: number;
@@ -66,10 +67,7 @@ export const createElfLoadMap = async (
       err({ reason: "has no contiguous file-backed PT_LOAD range" });
     const ambiguous = () => err({ reason: "has conflicting PT_LOAD mappings" });
     if (
-      !Number.isSafeInteger(address) ||
-      !Number.isSafeInteger(size) ||
-      address < 0 ||
-      size < 0 ||
+      !isSafeByteRange(address, size) ||
       !Number.isSafeInteger(address + size)
     )
       return missing();
