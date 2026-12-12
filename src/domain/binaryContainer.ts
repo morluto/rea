@@ -12,6 +12,7 @@ import type {
   FormatTargetFailureKind,
   TruncatedExtent,
 } from "./targetFailure.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
   prefix.length >= magic.length &&
@@ -451,13 +452,7 @@ export class BinaryReader {
   ) {}
 
   #checkRange(offset: number, size: number, label: string): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > this.bytes.length
-    )
+    if (!isSafeByteRange(offset, size) || offset > this.bytes.length)
       throw new BinaryFormatFailure(
         "malformed",
         `${label} range is truncated or outside the file`,

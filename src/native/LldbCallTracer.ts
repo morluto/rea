@@ -1,4 +1,4 @@
-import { NativeOperationQueue } from "./NativeOperationQueue.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   bindArtifactFileCleanup,
@@ -238,7 +238,7 @@ const ATTACH_REMEDIATION =
 /** Production tracer: `lldb --batch` running the REA LLDB bridge. */
 export class LldbCallTracer implements NativeCallTracer {
   private readonly environment: NodeJS.ProcessEnv;
-  readonly #operations = new NativeOperationQueue();
+  readonly #operations = new SerialTaskQueue();
   #pendingCleanup: RetainedLldbResources | undefined;
   readonly #inspectionResources = new ArtifactResourceScope();
   /** Resolver supervisors owned by this tracer, distinct from the shared Darwin reader. */

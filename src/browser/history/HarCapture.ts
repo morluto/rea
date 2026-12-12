@@ -17,6 +17,7 @@ import { createHarValidator } from "./HarSchema.js";
 import { HAR_CAPTURE_PROVIDER_IDENTITY } from "./CaptureProviderIdentities.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { trimTrailing } from "../../kernel/trimEdges.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 
 type DecodedCapture = Omit<
   WebNetworkCapture,
@@ -171,14 +172,7 @@ const projectHar = (
           path.push(key);
           const projected = visitValidation(child, depth + 1);
           path.pop();
-          if (key === "__proto__")
-            Object.defineProperty(out, key, {
-              value: projected,
-              enumerable: true,
-              writable: true,
-              configurable: true,
-            });
-          else out[key] = projected;
+          setJsonProperty(out, key, projected);
         }
         return out;
       }
@@ -315,14 +309,7 @@ const projectHar = (
           depth + 1,
           item,
         );
-        if (key === "__proto__")
-          Object.defineProperty(out, key, {
-            value,
-            enumerable: true,
-            writable: true,
-            configurable: true,
-          });
-        else out[key] = value;
+        setJsonProperty(out, key, value);
       }
       return out;
     }

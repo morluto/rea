@@ -6,9 +6,7 @@ import {
   ArtifactResourceScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../ports/v8CodeCache/V8CodeCachePort.js";
@@ -22,8 +20,7 @@ import {
   type V8CodeCache,
 } from "../domain/v8/v8CodeCache.js";
 import { err, ok } from "../domain/result.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import { V8_CODE_CACHE_FORMAT } from "./V8CodeCache.errors.js";
 import { V8_CODE_CACHE_PROVIDER_IDENTITY } from "./V8CodeCacheProviderIdentity.js";
 import { parseV8CodeCacheFromHandle } from "./V8CodeCacheParser.js";
@@ -37,8 +34,8 @@ export class V8CodeCacheProvider implements V8CodeCachePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       V8_CODE_CACHE_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -119,14 +116,13 @@ const v8CodeCacheFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: V8CodeCache | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
   const reportedLimits = {
     max_file_bytes: input.max_file_bytes,
     max_strings: input.max_strings,
   };
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: V8_CODE_CACHE_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path: input.path,
@@ -173,15 +169,8 @@ const v8CodeCacheFailure = (
           );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    V8_CODE_CACHE_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

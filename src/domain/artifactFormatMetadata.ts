@@ -434,12 +434,14 @@ const declarationsByKind: {
       declared_name: metadata.declared_name,
       stream_size: metadata.stream_size,
     }),
-    // A stream whose declared size is past what a JavaScript number carries is
-    // published as null, so its size is unknown rather than absent.
-    unreadable: (metadata) =>
-      metadata.role === "stream" && metadata.stream_size === null
+    // A damaged name and an unrepresentable stream size can both be
+    // unreadable. A storage, in contrast, does not declare a stream size.
+    unreadable: (metadata) => [
+      ...(metadata.declared_name === null ? ["declared_name"] : []),
+      ...(metadata.role === "stream" && metadata.stream_size === null
         ? ["stream_size"]
-        : [],
+        : []),
+    ],
   },
   "systemd-journal":
     "Its fields come from the file's own header and object headers, which content comparison covers.",

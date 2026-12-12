@@ -36,6 +36,7 @@ const acknowledgement = (): { promise: Promise<void>; resolve: () => void } => {
 
 interface FixtureEntry {
   readonly name: string;
+  readonly nameBytes?: number;
   /** A declared type byte; values past the defined ones are modeled records. */
   readonly type: number;
   readonly start: number;
@@ -76,7 +77,7 @@ const compoundFile = (options: {
     const base = 2 * SECTOR + index * 128;
     const name = Buffer.from(`${entry.name}\0`, "utf16le");
     name.copy(file, base);
-    file.writeUInt16LE(name.length, base + 0x40);
+    file.writeUInt16LE(entry.nameBytes ?? name.length, base + 0x40);
     file.writeUInt8(entry.type, base + 0x42);
     file.writeUInt32LE(entry.left ?? FREE, base + 0x44);
     file.writeUInt32LE(entry.right ?? FREE, base + 0x48);
@@ -380,44 +381,51 @@ it("keeps an unsafe name as a source path instead of aborting the inventory", as
   });
 });
 
+const orphanEvidence = async (name: string | null) => {
+  const inventory = artifactInventoryResultSchema.parse(
+    await scanCanonicalArtifactInventory(
+      await write(
+        "renamed.automaticDestinations-ms",
+        compoundFile({
+          entries: rootWith(undefined, [
+            {
+              name: name ?? "Lost",
+              ...(name === null ? { nameBytes: 1 } : {}),
+              type: 2,
+              start: 2,
+              size: 3,
+            },
+          ]),
+        }),
+      ),
+    ),
+  );
+  return createEvidence(
+    {
+      path: "renamed.automaticDestinations-ms",
+      sha256: inventory.manifest.root_sha256,
+      format: "compound-file",
+    },
+    ARTIFACT_COMPARISON_EXAMPLE.left.provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: inventory,
+      confidence: "observed",
+      authority: "shipped-artifact",
+    },
+  );
+};
+
 it("compares the declared name of a member listed under its source ordinal", async () => {
   // Two orphan mini streams at the same directory ordinal, renamed from LostA
   // to LostB. Neither can claim a logical path, so both are listed as entry-1;
   // `source_path` is not compared for non-directory carriers, and the declared
   // type and size are equal, so without the declared name the rename would
   // report no change at all.
-  const evidence = async (name: string) => {
-    const inventory = artifactInventoryResultSchema.parse(
-      await scanCanonicalArtifactInventory(
-        await write(
-          "renamed.automaticDestinations-ms",
-          compoundFile({
-            entries: rootWith(undefined, [
-              { name, type: 2, start: 2, size: 3 },
-            ]),
-          }),
-        ),
-      ),
-    );
-    return createEvidence(
-      {
-        path: "renamed.automaticDestinations-ms",
-        sha256: inventory.manifest.root_sha256,
-        format: "compound-file",
-      },
-      ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: inventory,
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-    );
-  };
   const [left, right] = await Promise.all([
-    evidence("LostA"),
-    evidence("LostB"),
+    orphanEvidence("LostA"),
+    orphanEvidence("LostB"),
   ]);
   const change = compareArtifacts(left, right).changes.find(
     (row) => row.logical_path === "entry-1",
@@ -426,7 +434,28 @@ it("compares the declared name of a member listed under its source ordinal", asy
     classification: "changed",
     dimensions: ["metadata"],
   });
-  expect(compareArtifacts(left, await evidence("LostA")).changes).toEqual([]);
+  expect(compareArtifacts(left, await orphanEvidence("LostA")).changes).toEqual(
+    [],
+  );
+});
+
+it("keeps a damaged orphan name unknown at the same directory ordinal", async () => {
+  const damaged = await orphanEvidence(null);
+  const readable = await orphanEvidence("Lost");
+  for (const [left, right] of [
+    [damaged, readable],
+    [readable, damaged],
+    [damaged, damaged],
+  ] as const) {
+    expect(
+      compareArtifacts(left, right).changes.find(
+        (row) => row.logical_path === "entry-1",
+      ),
+    ).toMatchObject({
+      classification: "unknown",
+      dimensions: ["availability"],
+    });
+  }
 });
 
 it("keeps a descendant of an unusable name under its storage", async () => {

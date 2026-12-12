@@ -244,7 +244,7 @@ const scriptFromDraft = (
   draft: ScriptDraft,
   location: JavaScriptRuntimeTargetLocation,
 ): JavaScriptRuntimeObservation["scripts"]["items"][number] => {
-  const stable = JSON.stringify({
+  const identity = {
     location,
     ...(location.kind === "file" ? { reported_url: draft.rawUrl } : {}),
     execution_context_key: draft.executionContextKey,
@@ -252,16 +252,10 @@ const scriptFromDraft = (
     cdp_hash: draft.cdpHash,
     length: draft.length,
     is_module: draft.isModule,
-  });
+  };
   return {
-    script_key: `v8_script_${sha256Hex(stable)}`,
-    location,
-    ...(location.kind === "file" ? { reported_url: draft.rawUrl } : {}),
-    execution_context_key: draft.executionContextKey,
-    execution_context_id: draft.executionContextId,
-    cdp_hash: draft.cdpHash,
-    length: draft.length,
-    is_module: draft.isModule,
+    script_key: `v8_script_${sha256Hex(JSON.stringify(identity))}`,
+    ...identity,
     status: "observed-loaded",
   };
 };

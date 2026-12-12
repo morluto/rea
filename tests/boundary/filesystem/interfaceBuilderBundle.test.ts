@@ -28,11 +28,33 @@ import {
   interfaceBuilderEncodings,
   invalidInterfaceBuilderEncodings,
 } from "../../fixtures/interfaceBuilderEncoding.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 
 const APP_PLIST =
   "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>";
+
+const decodeBundleWithCli = async (
+  cli: TestCli,
+  bundle: string,
+  diagnostics: "stderr" | "combined" | "none" = "stderr",
+) => {
+  const output = await cli.run({
+    arguments: ["decode-interface-builder", bundle, "--json"],
+    environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
+  });
+  if (diagnostics === "none") expect(output.exitCode).toBe(0);
+  else
+    expect(
+      output.exitCode,
+      diagnostics === "stderr"
+        ? output.stderr
+        : `${output.stderr}\n${output.stdout}`,
+    ).toBe(0);
+  return interfaceBuilderAnalysisSchema.parse(
+    parseEvidence(output.json).normalized_result,
+  );
+};
 
 const compile = async (
   command: string,
@@ -994,14 +1016,7 @@ cliTest(
         objects: [{ classIndex: 0, values: { count: 1, "\uFEFFcount": 2 } }],
       }),
     );
-    const output = await cli.run({
-      arguments: ["decode-interface-builder", bundle, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const result = interfaceBuilderAnalysisSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
+    const result = await decodeBundleWithCli(cli, bundle);
     expect(result.graph.nodes).toContainEqual(
       expect.objectContaining({
         attributes: expect.objectContaining({
@@ -1064,14 +1079,7 @@ cliTest(
       ]),
     );
 
-    const output = await cli.run({
-      arguments: ["decode-interface-builder", bundle, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const result = interfaceBuilderAnalysisSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
+    const result = await decodeBundleWithCli(cli, bundle);
     expect(result.documents[0]?.connection_count).toBe(3);
     expect(result.graph.coverage).toContainEqual(
       expect.objectContaining({
@@ -1146,14 +1154,7 @@ cliTest(
       ]),
     );
 
-    const output = await cli.run({
-      arguments: ["decode-interface-builder", bundle, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const result = interfaceBuilderAnalysisSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
+    const result = await decodeBundleWithCli(cli, bundle);
     expect(result.documents[0]?.connection_count).toBe(3);
     expect(result.graph.coverage).toContainEqual(
       expect.objectContaining({
@@ -1269,18 +1270,7 @@ cliTest(
       }),
     );
 
-    const output = await cli.run({
-      arguments: ["decode-interface-builder", bundle, "--json"],
-      environment: {
-        REA_LOG_LEVEL: "silent",
-        REA_ANALYSIS_PROVIDER: "auto",
-      },
-    });
-
-    expect(output.exitCode, `${output.stderr}\n${output.stdout}`).toBe(0);
-    const result = interfaceBuilderAnalysisSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
+    const result = await decodeBundleWithCli(cli, bundle, "combined");
     expect(result.documents.map(({ relative_path }) => relative_path)).toEqual([
       "Contents/Resources/A-Good.nib",
     ]);
@@ -1919,17 +1909,7 @@ describe.skipIf(process.platform !== "darwin")(
       "built CLI preserves native $0 graph and original bytes",
       async (encoding, { cli }) => {
         const fixture = await createInterfaceBuilderEncodingFixture(encoding);
-        const output = await cli.run({
-          arguments: ["decode-interface-builder", fixture.app, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
-        expect(output.exitCode).toBe(0);
-        const result = interfaceBuilderAnalysisSchema.parse(
-          parseEvidence(output.json).normalized_result,
-        );
+        const result = await decodeBundleWithCli(cli, fixture.app, "none");
         expectInterfaceBuilderEncoding(
           result,
           fixture.expected,
@@ -1943,17 +1923,7 @@ describe.skipIf(process.platform !== "darwin")(
       "built CLI reports $0 as invalid archive bytes",
       async (encoding, { cli }) => {
         const fixture = await createInterfaceBuilderEncodingFixture(encoding);
-        const output = await cli.run({
-          arguments: ["decode-interface-builder", fixture.app, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
-        expect(output.exitCode).toBe(0);
-        const result = interfaceBuilderAnalysisSchema.parse(
-          parseEvidence(output.json).normalized_result,
-        );
+        const result = await decodeBundleWithCli(cli, fixture.app, "none");
         expectInvalidInterfaceBuilderEncoding(result);
       },
     );

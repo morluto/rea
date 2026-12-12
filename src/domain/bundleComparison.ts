@@ -10,7 +10,7 @@ import {
 import { AnalysisInputError } from "./analysisErrorCore.js";
 import type { ResidualUnknown } from "./residualUnknown.js";
 import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
-import { compareAsciiStrings, uniqueSorted } from "./canonicalOrdering.js";
+import { compareUtf16Strings, uniqueSorted } from "./canonicalOrdering.js";
 import { comparisonStatusSchema } from "./comparisonStatus.js";
 import { localPathStringSchema } from "./localPath.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -98,8 +98,8 @@ export const compareBundles = (
   const unknownResult = compareUnknowns(left, right);
   const changes = [...recordResult.changes, ...unknownResult.changes].sort(
     (left, right) =>
-      compareAsciiStrings(left.entity, right.entity) ||
-      compareAsciiStrings(left.key, right.key),
+      compareUtf16Strings(left.entity, right.entity) ||
+      compareUtf16Strings(left.key, right.key),
   );
   const unresolved = changes.filter(
     ({ conclusion_kind: kind }) => kind !== "observed_change",

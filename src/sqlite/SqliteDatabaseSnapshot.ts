@@ -1,7 +1,8 @@
-import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { constants, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import {
   ArtifactReaderFailure,
   type ArtifactResourceScope,
@@ -181,29 +182,6 @@ class SnapshotDestinationWriteError extends Error {
   }
 }
 
-const writeSnapshotChunk = async (
-  handle: FileHandle,
-  chunk: Buffer,
-  destinationPath: string,
-  signal?: AbortSignal,
-): Promise<void> => {
-  let offset = 0;
-  while (offset < chunk.length) {
-    assertArtifactReadActive(signal);
-    const { bytesWritten } = await handle.write(
-      chunk,
-      offset,
-      chunk.length - offset,
-    );
-    if (bytesWritten === 0)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `Output stopped accepting bytes: ${destinationPath}`,
-      );
-    offset += bytesWritten;
-  }
-};
-
 const openSnapshotDestination = async (
   destinationPath: string,
   selectedFileSystem: StableArtifactFileSystem,
@@ -296,11 +274,15 @@ const copyObservedArtifact = async (options: {
               destinationPath,
               selectedFileSystem,
             );
-            await writeSnapshotChunk(
+            await writeFileHandleChunk(
               destination.handle,
               chunk,
-              destinationPath,
-              signal,
+              () =>
+                new ArtifactReaderFailure(
+                  "unavailable",
+                  `Output stopped accepting bytes: ${destinationPath}`,
+                ),
+              () => assertArtifactReadActive(signal),
             );
           } catch (cause: unknown) {
             if (cause instanceof SnapshotDestinationWriteError) throw cause;

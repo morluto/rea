@@ -1,20 +1,12 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { evmInterfaceSchema } from "../evm/evmInterface.js";
 import { ok } from "../result.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
   analysisTextPage,
@@ -51,77 +43,76 @@ export const evmSummarySchema = z.strictObject({
   limitations: evmInterfaceSchema.shape.limitations,
 });
 
-const readEvmInterface = createAnalysisViewResultReader(evmInterfaceSchema);
-
 /** Select already authenticated producer facts; no interpreter or provider is invoked. */
-export const projectEvmInterfaceView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof evmViewRequestSchema>
-  >(admitted, "summary", "evm");
-  if (view === undefined)
-    return invalidAnalysisView("EVM Evidence supports summary and evm views.");
-  const parsed = readEvmInterface(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject == null ||
-    subject.format !== "file" ||
-    subject.sha256 !== report.artifact.sha256
-  )
-    return invalidAnalysisViewSubject(
-      "EVM parent subject must identify the report's carrier format and SHA-256.",
-    );
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_evm_interface"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
-    unknowns: [
-      "Candidates remain inferred; discovery completeness, bytecode kind, hardfork and deployment authenticity are unknown. Runtime execution was not performed.",
-    ],
-  };
-  if (view.kind === "summary") {
-    const { hex: _hex, ...bytecode } = report.bytecode;
-    const { stdout, ...diagnostics } = report.diagnostics;
-    return completeSummaryView(
-      shared,
-      view,
-      {
-        artifact: report.artifact,
-        bytecode,
-        evidence_kind: report.evidence_kind,
-        functions: report.functions,
-        discovery_completeness: report.discovery_completeness,
-        runtime_execution: report.runtime_execution,
-        diagnostics: { ...diagnostics, stdout_code_units: stdout.length },
-        limitations: report.limitations,
-      },
-      report.functions.length,
-    );
-  }
-  if (view.facet === "functions") {
-    const item = report.functions.slice(view.offset, view.offset + view.limit);
-    return ok({
-      kind: "evm" as const,
-      view,
-      item,
-      ...shared,
-      coverage: pageViewCoverage(
-        view.offset,
-        item.length,
+export const projectEvmInterfaceView = createReportProjector(
+  evmInterfaceSchema,
+  ["summary", "evm"],
+  "EVM Evidence supports summary and evm views.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof evmViewRequestSchema>,
+    report,
+  ) => {
+    const subject = evidenceFileTarget(parent);
+    if (
+      subject == null ||
+      subject.format !== "file" ||
+      subject.sha256 !== report.artifact.sha256
+    )
+      return invalidAnalysisViewSubject(
+        "EVM parent subject must identify the report's carrier format and SHA-256.",
+      );
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_evm_interface"),
+      artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      unknowns: [
+        "Candidates remain inferred; discovery completeness, bytecode kind, hardfork and deployment authenticity are unknown. Runtime execution was not performed.",
+      ],
+    };
+    if (view.kind === "summary") {
+      const { hex: _hex, ...bytecode } = report.bytecode;
+      const { stdout, ...diagnostics } = report.diagnostics;
+      return completeSummaryView(
+        shared,
+        view,
+        {
+          artifact: report.artifact,
+          bytecode,
+          evidence_kind: report.evidence_kind,
+          functions: report.functions,
+          discovery_completeness: report.discovery_completeness,
+          runtime_execution: report.runtime_execution,
+          diagnostics: { ...diagnostics, stdout_code_units: stdout.length },
+          limitations: report.limitations,
+        },
         report.functions.length,
-      ),
-    });
-  }
-  const text =
-    view.facet === "bytecode_hex"
-      ? report.bytecode.hex
-      : report.diagnostics[view.facet];
-  const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-  return page.ok
-    ? ok({ kind: "evm" as const, view, ...page.value, ...shared })
-    : page;
-};
+      );
+    }
+    if (view.facet === "functions") {
+      const item = report.functions.slice(
+        view.offset,
+        view.offset + view.limit,
+      );
+      return ok({
+        kind: "evm" as const,
+        view,
+        item,
+        ...shared,
+        coverage: pageViewCoverage(
+          view.offset,
+          item.length,
+          report.functions.length,
+        ),
+      });
+    }
+    const text =
+      view.facet === "bytecode_hex"
+        ? report.bytecode.hex
+        : report.diagnostics[view.facet];
+    const page = analysisTextPage(text, view.offset, view.limit, view.facet);
+    return page.ok
+      ? ok({ kind: "evm" as const, view, ...page.value, ...shared })
+      : page;
+  },
+);

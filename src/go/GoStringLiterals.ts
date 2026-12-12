@@ -21,6 +21,7 @@ import {
   type LoadRegion,
 } from "../domain/binaryContainer.js";
 import type { ByteSource } from "../domain/byteSource.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
 const TARGET_PAGE_BYTES = 4096;
@@ -682,12 +683,10 @@ const lastSpanAtOrBelow = (
   sorted: readonly FileMapping[],
   address: bigint,
 ): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((sorted[middle] as FileMapping).address <= address) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
+  return (
+    partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle] as FileMapping).address <= address,
+    ) - 1
+  );
 };

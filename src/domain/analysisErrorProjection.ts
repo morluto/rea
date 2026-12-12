@@ -5,7 +5,11 @@ import {
   cleanupRetryRemediation,
   type AnalysisErrorRecovery,
 } from "./analysisErrorRecovery.js";
-import { jsonValueSchema, type JsonValue } from "./jsonValue.js";
+import {
+  jsonValueSchema,
+  serializedJsonValueSchema,
+  type JsonValue,
+} from "./jsonValue.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 
 import {
@@ -475,7 +479,7 @@ const projectError = (
       : {
           partial_observation: isImmutableJsonSnapshot(partialObservation)
             ? partialObservation
-            : jsonValueSchema.parse(partialObservation),
+            : serializedJsonValueSchema.parse(partialObservation),
         }),
     ...(!options.partialObservation || argumentObservations.length === 0
       ? {}

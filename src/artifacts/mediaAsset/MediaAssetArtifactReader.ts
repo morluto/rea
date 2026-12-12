@@ -5,10 +5,8 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
-import { artifactParseFailure } from "../../resources/index.js";
-import { ParseFailureError } from "../../domain/parseFailure.js";
-import { createBoundedArtifactRead } from "../ArtifactFileRange.js";
 import { assetLayoutEntries, type AssetRead } from "../AssetLayout.js";
+import { readAssetLayout } from "../readAssetLayout.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -26,9 +24,6 @@ import {
   vulkanPipelineCacheLayout,
   type MediaAssetLayout,
 } from "./MediaAssetLayouts.js";
-
-/** Header bytes read before a layout asks for more. */
-const HEADER_BYTES = 4096;
 
 type MediaAssetMetadata =
   | OggOpusMetadata
@@ -84,27 +79,13 @@ export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAsse
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<MediaAssetMetadata>> {
-    const { handle, initial } = await this.verifyCarrier(signal);
-    const read = createBoundedArtifactRead(
+    const layout: MediaAssetLayout<MediaAssetMetadata> = await readAssetLayout(
+      await this.verifyCarrier(signal),
       this.format,
-      handle,
-      initial.size,
+      (header, fileSize, read) =>
+        LAYOUTS[this.format](header, fileSize, read, this.#limits),
       signal,
     );
-    const header = await read(0, HEADER_BYTES);
-    let layout: MediaAssetLayout<MediaAssetMetadata>;
-    try {
-      layout = await LAYOUTS[this.format](
-        header,
-        initial.size,
-        read,
-        this.#limits,
-      );
-    } catch (cause: unknown) {
-      if (cause instanceof ParseFailureError)
-        throw artifactParseFailure(cause, signal);
-      throw cause;
-    }
     // Every listed region, including the trailing audio and fixed-layout
     // regions, counts against the same admission as the walks.
     admitMediaAssetRegions(

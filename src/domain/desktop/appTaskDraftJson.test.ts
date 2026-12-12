@@ -4,6 +4,7 @@ import type { JsonValue } from "../jsonValue.js";
 import {
   draftFile,
   draftOf,
+  expectedValueCheck as expectedFileValueCheck,
   jsonStateArchive,
   passing as passingChecks,
   pointerOf,
@@ -16,12 +17,7 @@ import type { DesktopTaskCheckInput } from "./appTask.js";
 
 const FILE = "Documents/reading-list.trln";
 
-const expectedValueCheck = (pointer: string, value: string) => ({
-  kind: "value_equals",
-  file: FILE,
-  pointer,
-  value,
-});
+const expectedValueCheck = expectedFileValueCheck.bind(undefined, FILE);
 
 /** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (

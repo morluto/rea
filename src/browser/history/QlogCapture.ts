@@ -15,6 +15,7 @@ import {
 } from "./CaptureRedaction.js";
 import { isTransportCredentialHeader } from "../../domain/explicitSensitiveValues.js";
 import { QLOG_CAPTURE_PROVIDER_IDENTITY } from "./CaptureProviderIdentities.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 
 const MAX_VARINT = (1n << 62n) - 1n;
 type Projection = Pick<
@@ -477,14 +478,7 @@ const project = (
           continue;
         }
         const projectedValue = visit(child, capturePointer(pointer, key), item);
-        if (key === "__proto__")
-          Object.defineProperty(projected, key, {
-            value: projectedValue,
-            enumerable: true,
-            writable: true,
-            configurable: true,
-          });
-        else projected[key] = projectedValue;
+        setJsonProperty(projected, key, projectedValue);
       }
       return projected;
     }

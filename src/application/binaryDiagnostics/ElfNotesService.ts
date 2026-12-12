@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfNotesPort } from "../../ports/binaryDiagnostics/ElfNotesPort.js";
@@ -17,13 +18,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_elf_notes";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfNotesService {
-  constructor(readonly provider: ElfNotesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfNotesService extends BinaryDiagnosticService<ElfNotesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

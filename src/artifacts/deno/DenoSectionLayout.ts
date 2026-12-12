@@ -1,4 +1,5 @@
 import { copyOwnRecord } from "../../kernel/isRecord.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import {
@@ -147,10 +148,7 @@ export const parseDenoSection = async (
   const readExact = async (offset: number, length: number): Promise<Buffer> => {
     abortIfNeeded(signal);
     if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(length) ||
-      offset < 0 ||
-      length < 0 ||
+      !isSafeByteRange(offset, length) ||
       offset > sectionLength ||
       length > sectionLength - offset
     )

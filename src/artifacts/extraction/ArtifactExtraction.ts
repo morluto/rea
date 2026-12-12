@@ -1,3 +1,7 @@
+import type {
+  ArtifactExtractionPartialObservation,
+  ArtifactInventoryPartialObservation,
+} from "../../domain/artifactPartialObservation.js";
 import { selectArtifactExtractionOccurrences } from "./ArtifactExtractionSelection.js";
 import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import {
@@ -141,7 +145,7 @@ const extractArtifactInScope = async (
       cause.retainPartialObservation({
         kind: "artifact-inventory",
         inventory: snapshot,
-      });
+      } satisfies ArtifactInventoryPartialObservation);
     const attempt = await releaseTransferredArtifactSource(
       input.resourceScope,
       activeSource,
@@ -456,7 +460,10 @@ const materializeSelection = async ({
         { kind: "failed", cause },
         [firstCleanup, ...remainingCleanup],
         output?.published === true && completed !== undefined
-          ? { kind: "artifact-extraction", extraction: completed }
+          ? ({
+              kind: "artifact-extraction",
+              extraction: completed,
+            } satisfies ArtifactExtractionPartialObservation)
           : undefined,
       );
     }

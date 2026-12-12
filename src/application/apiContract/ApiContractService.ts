@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -116,6 +117,6 @@ export const inspectApiContractEvidence = async (
     result.error.retainPartialObservation({
       kind: "file-snapshot-hash",
       ...source.value.artifact,
-    });
+    } satisfies FileSnapshotPartialObservation);
   return result;
 };
