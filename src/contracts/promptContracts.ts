@@ -1,4 +1,5 @@
 import type { TOOL_CONTRACTS } from "./toolContracts.js";
+import { PLAN_INVESTIGATION_PROMPT } from "./planInvestigationPrompt.js";
 import { z } from "zod";
 
 type ToolName = (typeof TOOL_CONTRACTS)[number]["name"];
@@ -122,7 +123,7 @@ export const renderGuidedPrompt = (
   const workflow = contract.steps
     .map(
       (step) =>
-        `- ${step.instruction}\n  Tools: ${step.tools.map((tool) => `\`${tool}\``).join(", ")}`,
+        `- ${step.instruction}${step.tools.length === 0 ? "" : `\n  Tools: ${step.tools.map((tool) => `\`${tool}\``).join(", ")}`}`,
     )
     .join("\n");
   const discipline = COMMON_DISCIPLINE.map(
@@ -246,6 +247,7 @@ export const PROMPT_CONTRACTS = [
       },
     ],
   },
+  PLAN_INVESTIGATION_PROMPT,
   {
     name: "compare_application_versions",
     title: "Compare application versions",

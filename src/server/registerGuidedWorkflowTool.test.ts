@@ -132,6 +132,49 @@ it("lists workflows and renders text equivalent to the native MCP prompt", async
   expect(execute).not.toHaveBeenCalled();
 });
 
+it("renders an investigation plan without invoking analysis or claiming internal agents", async ({
+  mcp,
+}) => {
+  const { client, execute } = await fixture(mcp);
+  const arguments_ = {
+    goal: "Explain how search results are ranked",
+    target_path: "/workspace/notes",
+    success_criteria: "Cite the ranking function and inputs",
+  };
+  const native = await client.getPrompt({
+    name: "plan_investigation",
+    arguments: arguments_,
+  });
+  const rendered = await client.callTool({
+    name: "guided_workflows",
+    arguments: {
+      action: "render",
+      workflow_id: "plan_investigation",
+      arguments: arguments_,
+    },
+  });
+  expect(rendered.isError).not.toBe(true);
+  const renderedPayload = JSON.parse(textOf(rendered)) as {
+    rendered_prompt: string;
+  };
+  const text = renderedPayload.rendered_prompt;
+  expect(text).toContain("Plan an investigation");
+  expect(text).toContain("Plan only; do not call analysis tools");
+  expect(text).toContain("task IDs, dependencies");
+  expect(text).toContain("not proof or a permission grant");
+  expect(text).toContain("analyze_javascript_application");
+  expect(text).toContain("capture_browser_scenario");
+  const nativeContent = native.messages[0]?.content;
+  expect(nativeContent?.type).toBe("text");
+  if (nativeContent?.type !== "text")
+    throw new Error("Expected text prompt content");
+  expect(text).toBe(nativeContent.text);
+  expect(execute).not.toHaveBeenCalled();
+  await expect(
+    client.getPrompt({ name: "plan_investigation", arguments: {} }),
+  ).rejects.toThrow();
+});
+
 it("returns actionable errors and leaves native completion available", async ({
   mcp,
 }) => {

@@ -1,6 +1,6 @@
 # Guided MCP prompts and completion
 
-REA exposes six provider-neutral investigation workflows through the MCP
+REA exposes seven provider-neutral investigation workflows through the MCP
 `prompts` capability. They complement the generated tool catalog; they do not add, remove, or
 invoke tools by themselves.
 
@@ -54,12 +54,20 @@ locator unreadable.
 
 | Prompt                            | Purpose                                                                              |
 | --------------------------------- | ------------------------------------------------------------------------------------ |
+| `plan_investigation`              | Turn a goal into an ordered, evidence-aware plan using currently available tools.    |
 | `investigate_feature`             | Trace a feature from discovery into relevant function evidence.                      |
 | `compare_application_versions`    | Compare two shipped artifacts, with optional static and runtime follow-up.           |
 | `verify_reconstruction`           | Evaluate a finite reconstruction specification against retained comparison Evidence. |
 | `trace_crash`                     | Correlate a crash symptom with static paths and optional process capture evidence.   |
 | `audit_residual_unknowns`         | Audit current residual-unknown heads and evidence-qualified resolution.              |
 | `prepare_bounded_process_capture` | Design a bounded controlled process experiment before execution.                     |
+
+`plan_investigation` is a prompt for the connected host agent. It does not run
+analysis, create internal REA agents, or establish authorization. It asks the
+host agent to propose tasks, dependencies, expected Evidence, authority
+boundaries, completion criteria, and unresolved questions from the live tool
+catalog. Optional provider routes are omitted when their tool families are not
+advertised.
 
 A `REA_MCP_TOOL_FAMILIES` scope advertises a workflow when its required tools
 belong to selected families. Optional APK, managed, Apple-resource, and archive
