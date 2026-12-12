@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { YARA_SETTING_BOUNDS } from "../domain/yara/yaraMatches.js";
 
 const seed = (name: keyof typeof YARA_SETTING_BOUNDS) =>
