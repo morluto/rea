@@ -452,7 +452,7 @@ const prose = (text: string): string => {
       AUTOLINK_WORD.test(word)
         ? code(word)
         : word.replace(
-            /[\\`*_{}[\]<>()#+!|~]/gu,
+            /[\\`*_{}[\]<>()#+!|~&]/gu,
             (character) => `\\${character}`,
           ),
     )

@@ -375,3 +375,22 @@ test("renders result names and values that a viewer would show alike as distinct
     "&quot;count &quot;: 1",
   ]);
 });
+
+test("shows prose that spells a character reference as written", () => {
+  const limitation = "Shown as &copy; &#35; &amp;lt; and AT&T, not decoded.";
+  const record = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "inspect",
+    parameters: {},
+    result: null,
+    limitations: [limitation],
+  });
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle([record], []),
+    presentation,
+  );
+
+  // The viewer's HTML escapes each ampersand once, so it shows the text itself.
+  expect(new MarkdownIt().render(report)).toContain(
+    `<li>${limitation.replaceAll("&", "&amp;")}</li>`,
+  );
+});
