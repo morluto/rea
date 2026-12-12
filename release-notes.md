@@ -2343,6 +2343,7 @@
 * **verification:** collect numeric limit assignments once ([#16037](https://github.com/morluto/rea/issues/16037)) ([a05c260](https://github.com/morluto/rea/commit/a05c2605590ff49e45bbf23639b4403e89060716))
 * **verification:** reuse validated CycloneDX document bytes ([#16054](https://github.com/morluto/rea/issues/16054)) ([995f124](https://github.com/morluto/rea/commit/995f1243e33ab74ede4b94b6d361a3b6f73e1925))
 * **verification:** scan arrow return types in one pass ([#16040](https://github.com/morluto/rea/issues/16040)) ([07bbaee](https://github.com/morluto/rea/commit/07bbaee8940135b2ed6309635d8858ec1ec36cca))
+* **verification:** share capture address-space checks ([4217712](https://github.com/morluto/rea/commit/4217712568ec097f94640625307c0319cb065f45))
 * **verify:** reuse browser verifier MCP constructors ([0e824bd](https://github.com/morluto/rea/commit/0e824bdff111c3cf4b425967e98130cf82f45459))
 * **verify:** reuse Kuna close-owner scope ([5f5ba5d](https://github.com/morluto/rea/commit/5f5ba5dc6c6052af2e6cd0629923b16bd7291d69))
 * **verify:** share Android and Harmony MCP lifecycle ([bf3c548](https://github.com/morluto/rea/commit/bf3c548f43bb5b42b64302833fe442e1baf45bf9))
