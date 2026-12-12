@@ -9,20 +9,8 @@ import { runOnSessionTarget } from "./contractCommandRunners.js";
 import { CALLER_SELECTED_ROOT_FORMATS } from "../domain/targetFormats.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
-import { registerArtifactComparisonCommand } from "./artifactComparisonCommand.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
-
-export const registerArtifactCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-  environment: Readonly<NodeJS.ProcessEnv>,
-): void => {
-  registerInventoryCommands(cli, logger, runProviderAnalysis);
-  registerArtifactComparisonCommand(cli, logger, environment);
-  registerAppleBundleCommands(cli, logger, runProviderAnalysis);
-};
 
 /**
  * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
@@ -62,7 +50,7 @@ const artifactFields = {
 } as const;
 
 /** Inventory and extraction run on the artifact the CLI opens. */
-const registerInventoryCommands = (
+export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -118,7 +106,7 @@ const registerInventoryCommands = (
  * Mach-O an MCP session holds open, so the CLI opens it as the session
  * target and passes the rest of the contract input.
  */
-const registerAppleBundleCommands = (
+export const registerAppleBundleCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
