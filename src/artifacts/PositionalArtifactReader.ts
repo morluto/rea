@@ -1,5 +1,6 @@
 import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
@@ -71,6 +72,38 @@ export interface PositionalArtifactEntries<
   /** Report a stopped traversal after publishing its established prefix. */
   readonly terminalFailure?: ArtifactReaderFailure;
 }
+
+/** Admit aggregate readable bytes, then project entries from an already parsed layout. */
+export const budgetedPositionalEntries = <
+  Metadata extends ArtifactFormatMetadata,
+>(
+  layout: {
+    readonly regions: readonly {
+      readonly path: string;
+      readonly offset: number;
+      readonly length: number;
+      readonly metadata: ArtifactFormatMetadata;
+    }[];
+    readonly complete: boolean;
+    readonly limitations: readonly string[];
+    readonly metadata: Metadata;
+  },
+  keyPrefix: string,
+  fileSize: number,
+  expandedBytes: number | undefined,
+): PositionalArtifactEntries<Metadata> => {
+  admitPositionalRegionBytes(layout.regions, fileSize, expandedBytes);
+  return {
+    entries: layout.regions.map((region) =>
+      positionalRegionEntry(region, keyPrefix, region.metadata),
+    ),
+    coverage: {
+      status: layout.complete ? "complete" : "unknown",
+      limitations: [...layout.limitations],
+    },
+    formatMetadata: layout.metadata,
+  };
+};
 
 /**
  * Serve entries that are byte ranges of one carrier file. Preparation runs
