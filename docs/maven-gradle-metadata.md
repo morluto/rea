@@ -94,6 +94,9 @@ fail as malformed metadata (see below). Variant dependencies are `origin`
 and `rejects`. When present, Gradle group and module coordinates and the
 version in `component` or `available-at` must be strings. Other JSON types,
 including explicit `null`, are malformed. Omitted coordinates remain `null`.
+The same string requirement applies to `createdBy.gradle.version`,
+`available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
+variant attributes are not interpreted.
 A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
