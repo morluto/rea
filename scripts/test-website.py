@@ -611,6 +611,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
                 ## ![Caf&eacute; *crème*](badge.svg)
 
+                ## Build
+                ## Build
+                ## Build 1
+                ## Build
+
+                ## Test-1
+                ## Test
+                ## Test
+
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
@@ -626,6 +635,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Leading rule](../docs/rule.md#ordinary-heading)
                 [Formatted](../docs/guide.md#read-the-guide-with-rea)
                 [Image alt text](../docs/guide.md#caf%C3%A9-cr%C3%A8me)
+                [Numbered build](../docs/guide.md#build-1-1)
+                [Third build](../docs/guide.md#build-2)
+                [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
                 [Metadata title](../docs/guide.md#title-guide)
