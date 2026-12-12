@@ -518,6 +518,57 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
   ).toBe(selection.userMessage);
 });
 
+it("names another provider for target_unsupported only when one still supports the target", () => {
+  const withAlternative = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra"],
+      rejections: [
+        {
+          providerId: "hopper",
+          origin: "target",
+          code: "target_kind_unsupported",
+          reason: "Hopper cannot open this format",
+          diagnostics: {},
+        },
+      ],
+    }),
+  );
+  expect(withAlternative.message).toContain("ghidra");
+  expect(withAlternative.message).toContain("Choose another provider");
+  expect(withAlternative.remediation.action).toBe(withAlternative.message);
+
+  const noneLeft = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra"],
+      rejections: [
+        {
+          providerId: "hopper",
+          origin: "target",
+          code: "target_kind_unsupported",
+          reason: "Hopper cannot open this format",
+          diagnostics: {},
+        },
+        {
+          providerId: "ghidra",
+          origin: "target",
+          code: "target_kind_unsupported",
+          reason: "Ghidra cannot open this format",
+          diagnostics: {},
+        },
+      ],
+    }),
+  );
+  expect(noneLeft.message).toContain(
+    "No other configured provider supports it either",
+  );
+  expect(noneLeft.message).not.toContain("Choose another provider");
+  expect(noneLeft.remediation.action).toBe(noneLeft.message);
+});
+
 it.each([false, true])(
   "marks occupied capacity retryable only while cleanup is confirmed: %s",
   (cleanupIncomplete) => {
