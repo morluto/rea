@@ -109,10 +109,10 @@ it("waits for tracked requests started while drainRequests is awaiting earlier w
     await outerGate;
   });
 
-  const draining = server.drainRequests();
   let drained = false;
-  void draining.then(() => {
+  const draining = server.drainRequests().then((result) => {
     drained = true;
+    return result;
   });
 
   const inner = server.runRequest(undefined, async () => {
@@ -121,16 +121,20 @@ it("waits for tracked requests started while drainRequests is awaiting earlier w
     innerDone = true;
   });
 
-  releaseOuter();
-  await outer;
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    releaseOuter();
+    await outer;
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
-  expect(innerStarted).toBe(true);
-  expect(innerDone).toBe(false);
-  expect(drained).toBe(false);
-  expect(await server.drainRequests(10)).toBe(false);
-
-  releaseInner();
+    expect(innerStarted).toBe(true);
+    expect(innerDone).toBe(false);
+    expect(drained).toBe(false);
+    expect(await server.drainRequests(10)).toBe(false);
+  } finally {
+    releaseOuter();
+    releaseInner();
+    await Promise.allSettled([outer, inner, draining]);
+  }
   await inner;
   expect(await draining).toBe(true);
   expect(innerDone).toBe(true);
