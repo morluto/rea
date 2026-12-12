@@ -17,6 +17,10 @@ import {
   nativeMatchingTarget,
   nativeMatchingProvider,
 } from "../../../tests/fixtures/nativeFunctionMatching.js";
+import { parseNativeExports } from "../../domain/native/nativeExportParser.js";
+import { elfExportImage } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
+import type { InspectMacho } from "../../domain/native/nativeInspection.js";
+import type { MachoFunctionStarts } from "../../domain/native/machoFunctionStarts.js";
 
 const compare = async (input: unknown) => {
   const result = await matchNativeFunctions(input);
@@ -1349,3 +1353,963 @@ it.each(["left_observations", "right_observations"] as const)(
     expect(restored.report.summary.matched).toBe(1);
   },
 );
+
+const machoFixtureTarget = (side: "1" | "2") => ({
+  path: `/tmp/matching-${side}.macho`,
+  sha256: (side === "1" ? "a" : "b").repeat(64),
+  format: "mach-o" as const,
+  architecture: "arm64" as const,
+});
+const kunaShapedProvider = {
+  id: "kuna-fixture",
+  name: "Kuna Fixture",
+  version: "1.986",
+};
+const ghidraShapedProvider = {
+  id: "ghidra-fixture",
+  name: "Ghidra Fixture",
+  version: "12.1.4",
+};
+const machoInspectorProvider = {
+  id: "native-macos",
+  name: "Native macOS",
+  version: "1",
+};
+
+const machoReport = (
+  exports: InspectMacho["exports"]["items"],
+): InspectMacho => ({
+  format: "mach-o",
+  selected_architecture: { name: "arm64", container_file_offset: 0 },
+  endian: "little",
+  word_size: 64,
+  file_type: "MH_EXECUTE",
+  flags: ["MH_PIE"],
+  uuid: null,
+  entrypoints: { items: [], total: 0, exhaustive: true, limitations: [] },
+  architectures: { items: [], total: 0, exhaustive: true, limitations: [] },
+  build_metadata: { items: [], total: 0, exhaustive: true, limitations: [] },
+  load_commands: { items: [], total: 0, exhaustive: true, limitations: [] },
+  dependencies: { items: [], total: 0, exhaustive: true, limitations: [] },
+  imports: { items: [], total: 0, exhaustive: false, limitations: [] },
+  exports: { items: exports, total: null, exhaustive: false, limitations: [] },
+  segments: {
+    items: [
+      {
+        name: "__TEXT",
+        vm_address: "0x100000000",
+        vm_size: 0x4000,
+        file_offset: 0,
+        file_size: 0x4000,
+        maximum_permissions: {
+          read: true,
+          write: false,
+          execute: true,
+          raw: "5",
+        },
+        initial_permissions: {
+          read: true,
+          write: false,
+          execute: true,
+          raw: "5",
+        },
+        sections: {
+          items: [
+            {
+              segment: "__TEXT",
+              name: "__text",
+              address: "0x100000400",
+              size: 0x200,
+              file_offset: 0x400,
+              alignment: 4,
+              flags: ["0x80000400"],
+            },
+            {
+              segment: "__TEXT",
+              name: "__stubs",
+              address: "0x100000600",
+              size: 0x40,
+              file_offset: 0x600,
+              alignment: 4,
+              flags: ["0x80000408"],
+            },
+            {
+              segment: "__TEXT",
+              name: "__cstring",
+              address: "0x100000f00",
+              size: 0x80,
+              file_offset: 0xf00,
+              alignment: 1,
+              flags: ["0x2"],
+            },
+            {
+              segment: "__TEXT",
+              name: "__const",
+              address: "0x100000f80",
+              size: 0x80,
+              file_offset: 0xf80,
+              alignment: 4,
+              flags: ["0x0"],
+            },
+          ],
+          total: 4,
+          exhaustive: true,
+          limitations: [],
+        },
+      },
+      {
+        name: "__DATA",
+        vm_address: "0x100008000",
+        vm_size: 0x4000,
+        file_offset: 0x4000,
+        file_size: 0x4000,
+        maximum_permissions: {
+          read: true,
+          write: true,
+          execute: false,
+          raw: "3",
+        },
+        initial_permissions: {
+          read: true,
+          write: true,
+          execute: false,
+          raw: "3",
+        },
+        sections: {
+          items: [
+            {
+              segment: "__DATA",
+              name: "__data",
+              address: "0x100008000",
+              size: 0x100,
+              file_offset: 0x4000,
+              alignment: 4,
+              flags: ["0x0"],
+            },
+          ],
+          total: 1,
+          exhaustive: true,
+          limitations: [],
+        },
+      },
+    ],
+    total: 2,
+    exhaustive: true,
+    limitations: [],
+  },
+  encryption: { items: [], total: 0, exhaustive: true, limitations: [] },
+  provenance: [],
+  limitations: [],
+});
+
+const machoFunctionStartsFixture = (
+  side: "1" | "2",
+  starts: readonly string[],
+): MachoFunctionStarts => ({
+  artifact: {
+    path: machoFixtureTarget(side).path,
+    sha256: machoFixtureTarget(side).sha256,
+    bytes: 0x8000,
+  },
+  format: "macho",
+  architecture: "arm64",
+  bits: 64,
+  byte_order: "little",
+  function_starts: {
+    status: "present",
+    dataoff: 0x5000,
+    datasize: 16,
+    file_offset: 0x5000,
+    in_linkedit: true,
+  },
+  data_in_code: {
+    status: "absent",
+    dataoff: null,
+    datasize: null,
+    file_offset: null,
+    in_linkedit: null,
+  },
+  coverage: {
+    status: "complete",
+    total_starts: starts.length,
+    total_data_in_code: 0,
+    duplicate_commands: 0,
+    mis_sized_commands: 0,
+    outside_linkedit: 0,
+    truncated_commands: 0,
+    uleb_truncated: 0,
+    uleb_overflow: 0,
+    non_monotonic: 0,
+    out_of_text: 0,
+    missing_text_anchor: 0,
+    text_not_at_header: 0,
+    unterminated_starts: 0,
+    trailing_nonzero: 0,
+    data_trailing_bytes: 0,
+    section_crossings: 0,
+    unsorted_data: 0,
+    unmapped_data: 0,
+    zero_length_data: 0,
+  },
+  page: {
+    kind: "all",
+    offset: 0,
+    limit: 64,
+    returned_starts: starts.length,
+    total_starts: starts.length,
+    next_starts_offset: null,
+    returned_data: 0,
+    total_data: 0,
+    next_data_offset: null,
+  },
+  starts: starts.map((vmaddr, index) => ({
+    index,
+    vmaddr,
+    section: "__text",
+    issues: [],
+  })),
+  data_in_code_entries: [],
+  limitations: [],
+});
+
+it("corroborates Mach-O function symbols for originless inventories while excluding data exports, headers and stubs", async () => {
+  const rows = [
+    { address: "0x100000410", value: "_adjust" },
+    { address: "0x100008000", value: "_global_count" },
+    { address: "0x100000f00", value: "_message" },
+    { address: "0x100000f80", value: "_const_table" },
+    { address: "0x100000000", value: "__mh_execute_header" },
+    { address: "0x100000600", value: "_stub_fn" },
+  ];
+  const left = createEvidence(machoFixtureTarget("1"), kunaShapedProvider, {
+    operation: "list_procedures",
+    parameters: {},
+    result: rows,
+  });
+  const right = createEvidence(machoFixtureTarget("2"), kunaShapedProvider, {
+    operation: "list_procedures",
+    parameters: {},
+    result: rows,
+  });
+
+  // Without independent format evidence, every row stays unpaired with unknown origin.
+  const withoutFormat = await compare({ left, right });
+  expect(withoutFormat.report.summary).toEqual({
+    matched: 0,
+    only_left: 6,
+    only_right: 6,
+    unresolved: 0,
+  });
+
+  const exportItems = rows.map(({ address, value }) => ({
+    name: value,
+    runtime_name: value.startsWith("_") ? value.slice(1) : value,
+    address,
+    weak: null,
+    reexport: false,
+    source: null,
+  }));
+  const leftMacho = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho",
+      parameters: {},
+      result: machoReport(exportItems),
+    },
+  );
+  const rightMacho = createEvidence(
+    machoFixtureTarget("2"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho",
+      parameters: {},
+      result: machoReport(exportItems),
+    },
+  );
+  const withFormat = await compare({
+    left,
+    right,
+    left_observations: [leftMacho],
+    right_observations: [rightMacho],
+  });
+  expect(withFormat.report.summary).toEqual({
+    matched: 1,
+    only_left: 5,
+    only_right: 5,
+    unresolved: 0,
+  });
+  expect(withFormat.report.source_coverage).toMatchObject({
+    status: "partial",
+    left_inventory_completeness: "unknown",
+    right_inventory_completeness: "unknown",
+  });
+  const matched = withFormat.report.matches.find((m) => m.state === "matched")!;
+  expect(matched).toMatchObject({
+    basis: "exact-symbol",
+    left: [
+      {
+        name: "_adjust",
+        evidence_links: expect.arrayContaining([
+          left.evidence_id,
+          leftMacho.evidence_id,
+        ]),
+      },
+    ],
+    right: [
+      {
+        name: "_adjust",
+        evidence_links: expect.arrayContaining([
+          right.evidence_id,
+          rightMacho.evidence_id,
+        ]),
+      },
+    ],
+  });
+  expect(withFormat.evidence.evidence_links).toEqual(
+    expect.arrayContaining([leftMacho.evidence_id, rightMacho.evidence_id]),
+  );
+  expect(withFormat.sources.map((s) => s.evidence_id)).toEqual(
+    expect.arrayContaining([leftMacho.evidence_id, rightMacho.evidence_id]),
+  );
+  // Every data/header/stub entry remains unmatched with an explicit non-function limitation.
+  for (const name of [
+    "_global_count",
+    "_message",
+    "_const_table",
+    "__mh_execute_header",
+    "_stub_fn",
+  ]) {
+    const member = withFormat.report.matches
+      .flatMap((m) => m.left)
+      .find((m) => m.name === name);
+    expect(member?.limitations).toContainEqual(
+      expect.stringMatching(/non-function or outside pure-instruction code/u),
+    );
+  }
+
+  // Supplying inspect_macho_function_starts additionally links it when confirmed
+  // and refutes a pure-instruction export not present in LC_FUNCTION_STARTS.
+  const leftStarts = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho_function_starts",
+      parameters: { path: machoFixtureTarget("1").path },
+      result: machoFunctionStartsFixture("1", ["0x100000410"]),
+    },
+  );
+  const rightStartsEmpty = createEvidence(
+    machoFixtureTarget("2"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho_function_starts",
+      parameters: { path: machoFixtureTarget("2").path },
+      result: machoFunctionStartsFixture("2", []),
+    },
+  );
+  const refined = await compare({
+    left,
+    right,
+    left_observations: [leftMacho, leftStarts],
+    right_observations: [rightMacho, rightStartsEmpty],
+  });
+  expect(refined.report.summary.matched).toBe(0);
+  const leftAdjust = refined.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.name === "_adjust");
+  expect(leftAdjust?.evidence_links).toEqual(
+    expect.arrayContaining([leftMacho.evidence_id, leftStarts.evidence_id]),
+  );
+});
+
+it("handles stripped, rebased, alias, duplicate and conflicting inputs without false exact-symbol matches", async () => {
+  // 1. Stripped Mach-O (empty exports) stays unknown and unmatched.
+  const strippedLeft = createEvidence(
+    machoFixtureTarget("1"),
+    kunaShapedProvider,
+    {
+      operation: "list_procedures",
+      parameters: {},
+      result: [{ address: "0x100000410", value: "sub_100000410" }],
+    },
+  );
+  const strippedRight = createEvidence(
+    machoFixtureTarget("2"),
+    kunaShapedProvider,
+    {
+      operation: "list_procedures",
+      parameters: {},
+      result: [{ address: "0x100000410", value: "sub_100000410" }],
+    },
+  );
+  const emptyMacho = (side: "1" | "2") =>
+    createEvidence(machoFixtureTarget(side), machoInspectorProvider, {
+      operation: "inspect_macho",
+      parameters: {},
+      result: machoReport([]),
+    });
+  const stripped = await compare({
+    left: strippedLeft,
+    right: strippedRight,
+    left_observations: [emptyMacho("1")],
+    right_observations: [emptyMacho("2")],
+  });
+  expect(stripped.report.summary.matched).toBe(0);
+  expect(stripped.report.matches[0]?.left[0]?.limitations).toContainEqual(
+    expect.stringContaining("Symbol origin unavailable"),
+  );
+
+  // 2. Rebased ELF PIE inventory (provider at 0x101140 vs file static 0x1140)
+  // and non-default address space (EXTERNAL:0x1140) do NOT falsely corroborate.
+  const elfExports = (
+    side: "1" | "2",
+    symbols: Parameters<typeof elfExportImage>[0]["symbols"],
+  ) =>
+    createEvidence(
+      {
+        path: nativeMatchingTarget(side).path,
+        format: "elf",
+        sha256: nativeMatchingTarget(side).sha256,
+      },
+      { id: "native-exports", name: "Native Exports", version: "1" },
+      {
+        operation: "inspect_native_exports",
+        parameters: { path: nativeMatchingTarget(side).path },
+        result: parseNativeExports(elfExportImage({ symbols }), {
+          path: nativeMatchingTarget(side).path,
+          sha256: nativeMatchingTarget(side).sha256,
+          bytes: 4096,
+        }),
+      },
+    );
+  const rebased = await compare({
+    left: unqualifiedInventory("1", [
+      { address: "0x101140", value: "adjust" },
+      { address: "EXTERNAL:0x1140", value: "adjust_ext" },
+    ]),
+    right: unqualifiedInventory("2", [
+      { address: "0x1140", value: "adjust" },
+      { address: "0x1140", value: "adjust_ext" },
+    ]),
+    left_observations: [
+      elfExports("1", [
+        { name: "adjust", type: 2, value: 0x1140n, size: 16n },
+        { name: "adjust_ext", type: 2, value: 0x1140n, size: 16n },
+      ]),
+    ],
+    right_observations: [
+      elfExports("2", [
+        { name: "adjust", type: 2, value: 0x1140n, size: 16n },
+        { name: "adjust_ext", type: 2, value: 0x1140n, size: 16n },
+      ]),
+    ],
+  });
+  expect(rebased.report.summary.matched).toBe(0);
+
+  // 3. Duplicate function names:
+  // - both addresses present in inventory -> unresolved group (never forced)
+  // - additional address outside inventory -> withheld from unique match
+  const duplicates = await compare({
+    left: unqualifiedInventory("1", [
+      { address: "0x1010", value: "dup_both" },
+      { address: "0x1020", value: "dup_both" },
+      { address: "0x1030", value: "dup_hidden" },
+      { address: "0x1040", value: "alias_a" },
+    ]),
+    right: unqualifiedInventory("2", [
+      { address: "0x2010", value: "dup_both" },
+      { address: "0x2030", value: "dup_hidden" },
+      { address: "0x2040", value: "alias_b" },
+    ]),
+    left_observations: [
+      elfExports("1", [
+        { name: "dup_both", type: 2, value: 0x1010n, size: 8n },
+        { name: "dup_both", type: 2, value: 0x1020n, size: 8n },
+        { name: "dup_hidden", type: 2, value: 0x1030n, size: 8n },
+        { name: "dup_hidden", type: 2, value: 0x1090n, size: 8n },
+        { name: "alias_a", type: 2, value: 0x1040n, size: 8n },
+        { name: "alias_b", type: 2, value: 0x1040n, size: 8n },
+      ]),
+    ],
+    right_observations: [
+      elfExports("2", [
+        { name: "dup_both", type: 2, value: 0x2010n, size: 8n },
+        { name: "dup_hidden", type: 2, value: 0x2030n, size: 8n },
+        { name: "alias_a", type: 2, value: 0x2040n, size: 8n },
+        { name: "alias_b", type: 2, value: 0x2040n, size: 8n },
+      ]),
+    ],
+  });
+  expect(duplicates.report.summary).toEqual({
+    matched: 0,
+    only_left: 2,
+    only_right: 2,
+    unresolved: 1,
+  });
+  expect(
+    duplicates.report.matches
+      .flatMap((m) => m.left)
+      .find((m) => m.name === "dup_hidden")?.limitations,
+  ).toContainEqual(
+    expect.stringMatching(
+      /additional addresses outside the supplied inventory/u,
+    ),
+  );
+
+  // 4. Conflicting generated (provider) vs named (format) stays conflicting;
+  // complete independent body bytes remain eligible.
+  const generatedLeft = createEvidence(
+    nativeMatchingTarget("1"),
+    nativeMatchingProvider,
+    {
+      operation: "list_procedures",
+      parameters: {},
+      result: [
+        {
+          address: "0x1010",
+          value: "FUN_1010",
+          symbol: {
+            primary: true,
+            dynamic: true,
+            external: false,
+            type: "function",
+            source: "default",
+          },
+        },
+      ],
+    },
+  );
+  const conflicting = await compare({
+    left: generatedLeft,
+    right: nativeMatchingInventory("2", [
+      { address: "0x2010", value: "FUN_1010" },
+    ]),
+    left_observations: [
+      elfExports("1", [
+        { name: "FUN_1010", type: 2, value: 0x1010n, size: 4n },
+      ]),
+    ],
+  });
+  expect(conflicting.report.summary.matched).toBe(0);
+  expect(conflicting.report.matches[0]?.left[0]?.limitations).toContainEqual(
+    expect.stringMatching(/Conflicting generated and named symbol-origin/u),
+  );
+});
+
+it("preserves strict provider ownership for provider-scoped observations while allowing cross-provider format symbol corroboration", async () => {
+  const sameTarget = machoFixtureTarget("1");
+  const ghidraLeft = createEvidence(sameTarget, ghidraShapedProvider, {
+    operation: "list_procedures",
+    parameters: {},
+    result: [
+      {
+        address: "0x100000410",
+        value: "_adjust",
+        symbol: {
+          primary: true,
+          dynamic: false,
+          external: false,
+          type: "function",
+          source: "imported",
+        },
+      },
+    ],
+  });
+  const kunaRight = createEvidence(sameTarget, kunaShapedProvider, {
+    operation: "list_procedures",
+    parameters: {},
+    result: [{ address: "0x100000410", value: "_adjust" }],
+  });
+  const ghidraProcInfo = createEvidence(sameTarget, ghidraShapedProvider, {
+    operation: "procedure_info",
+    parameters: { procedure: "0x100000410" },
+    result: {
+      name: "_adjust",
+      entrypoint: "0x100000410",
+      basicblock_count: 1,
+      length: 4,
+      signature: null,
+      locals: [],
+      classification: null,
+      body: {
+        available: true,
+        provenance: "synthetic",
+        ranges: [{ start: "0x100000410", end: "0x100000413" }],
+        total_bytes: 4,
+        span_bytes: 4,
+        non_contiguous: false,
+        contains_entry: true,
+      },
+    },
+  });
+
+  // Supplying a Ghidra observation on the Kuna side MUST STILL be refused even
+  // when both share the exact same target SHA-256.
+  const crossProviderRefused = await matchNativeFunctions({
+    left: ghidraLeft,
+    right: kunaRight,
+    right_observations: [ghidraProcInfo],
+  });
+  expect(crossProviderRefused).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["right_observations", 0] }],
+    },
+  });
+
+  // Supplying a mismatched-target inspect_macho is refused at the exact index.
+  const wrongTargetMacho = createEvidence(
+    machoFixtureTarget("2"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho",
+      parameters: {},
+      result: machoReport([
+        {
+          name: "_adjust",
+          runtime_name: "adjust",
+          address: "0x100000410",
+          weak: null,
+          reexport: false,
+          source: null,
+        },
+      ]),
+    },
+  );
+  const wrongTargetRefused = await matchNativeFunctions({
+    left: ghidraLeft,
+    right: kunaRight,
+    right_observations: [wrongTargetMacho],
+  });
+  expect(wrongTargetRefused).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["right_observations", 0] }],
+    },
+  });
+
+  // Supplying the matching target's independent inspect_macho on the Kuna side
+  // safely corroborates _adjust and completes the cross-provider match.
+  const matchingMacho = createEvidence(sameTarget, machoInspectorProvider, {
+    operation: "inspect_macho",
+    parameters: {},
+    result: machoReport([
+      {
+        name: "_adjust",
+        runtime_name: "adjust",
+        address: "0x100000410",
+        weak: null,
+        reexport: false,
+        source: null,
+      },
+    ]),
+  });
+  const crossProviderMatched = await compare({
+    left: ghidraLeft,
+    right: kunaRight,
+    right_observations: [matchingMacho],
+  });
+  expect(crossProviderMatched.report.summary).toEqual({
+    matched: 1,
+    only_left: 0,
+    only_right: 0,
+    unresolved: 0,
+  });
+  expect(crossProviderMatched.report.matches[0]).toMatchObject({
+    state: "matched",
+    basis: "exact-symbol",
+    right: [
+      {
+        name: "_adjust",
+        evidence_links: expect.arrayContaining([
+          kunaRight.evidence_id,
+          matchingMacho.evidence_id,
+        ]),
+      },
+    ],
+  });
+});
+
+it("preserves provider-reported matches when Mach-O layout is non-exhaustive or function-starts pages are partial", async () => {
+  const named = (side: "1" | "2") =>
+    createEvidence(machoFixtureTarget(side), ghidraShapedProvider, {
+      operation: "list_procedures",
+      parameters: {},
+      result: [
+        {
+          address: "0x100000410",
+          value: "_first",
+          symbol: {
+            primary: true,
+            dynamic: false,
+            external: false,
+            type: "function",
+            source: "imported",
+          },
+        },
+        {
+          address: "0x100000420",
+          value: "_second",
+          symbol: {
+            primary: true,
+            dynamic: false,
+            external: false,
+            type: "function",
+            source: "imported",
+          },
+        },
+      ],
+    });
+  const baseMacho = machoReport([
+    {
+      name: "_first",
+      runtime_name: "first",
+      address: "0x100000410",
+      weak: null,
+      reexport: false,
+      source: null,
+    },
+    {
+      name: "_second",
+      runtime_name: "second",
+      address: "0x100000420",
+      weak: null,
+      reexport: false,
+      source: null,
+    },
+  ]);
+  // 1. Non-exhaustive segment layout leaves applicability unknown and does NOT
+  // suppress provider-reported names.
+  const nonExhaustiveMacho = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho",
+      parameters: {},
+      result: {
+        ...baseMacho,
+        segments: { ...baseMacho.segments, exhaustive: false },
+      },
+    },
+  );
+  const withUnknownLayout = await compare({
+    left: named("1"),
+    right: named("2"),
+    left_observations: [nonExhaustiveMacho],
+  });
+  expect(withUnknownLayout.report.summary).toEqual({
+    matched: 2,
+    only_left: 0,
+    only_right: 0,
+    unresolved: 0,
+  });
+
+  // 2. Partial function-starts page (1 of 2 starts returned) does NOT refute
+  // _second beyond the page or erase its provider-reported match.
+  const completeMacho = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    { operation: "inspect_macho", parameters: {}, result: baseMacho },
+  );
+  const partialStarts = createEvidence(
+    machoFixtureTarget("1"),
+    machoInspectorProvider,
+    {
+      operation: "inspect_macho_function_starts",
+      parameters: { path: machoFixtureTarget("1").path, offset: 0, limit: 1 },
+      result: {
+        ...machoFunctionStartsFixture("1", ["0x100000410"]),
+        coverage: {
+          ...machoFunctionStartsFixture("1", ["0x100000410"]).coverage,
+          total_starts: 2,
+        },
+        page: {
+          ...machoFunctionStartsFixture("1", ["0x100000410"]).page,
+          offset: 0,
+          limit: 1,
+          returned_starts: 1,
+          total_starts: 2,
+          next_starts_offset: 1,
+        },
+      },
+    },
+  );
+  const withPartialStarts = await compare({
+    left: named("1"),
+    right: named("2"),
+    left_observations: [completeMacho, partialStarts],
+  });
+  expect(withPartialStarts.report.summary).toEqual({
+    matched: 2,
+    only_left: 0,
+    only_right: 0,
+    unresolved: 0,
+  });
+});
+
+it("withholds exact-symbol matching for a duplicate function name when its sibling occurrence conflicts", async () => {
+  const elfExports = (
+    side: "1" | "2",
+    symbols: Parameters<typeof elfExportImage>[0]["symbols"],
+    tag: string,
+  ) =>
+    createEvidence(
+      {
+        path: nativeMatchingTarget(side).path,
+        format: "elf",
+        sha256: nativeMatchingTarget(side).sha256,
+      },
+      { id: "native-exports", name: "Native Exports", version: tag },
+      {
+        operation: "inspect_native_exports",
+        parameters: { path: nativeMatchingTarget(side).path },
+        result: parseNativeExports(elfExportImage({ symbols }), {
+          path: nativeMatchingTarget(side).path,
+          sha256: nativeMatchingTarget(side).sha256,
+          bytes: 4096,
+        }),
+      },
+    );
+
+  // Sub-case A: format observations report `dup` as a function at 0x1010 and
+  // 0x1020, while another format observation conflicts at 0x1020 (object).
+  // Neither 0x1010 nor 0x1020 may match uniquely against right's `dup`, and
+  // 0x1010 retains the conflicting observation ID in its evidence_links.
+  const leftFuncObs = elfExports(
+    "1",
+    [
+      { name: "dup", type: 2, value: 0x1010n, size: 8n },
+      { name: "dup", type: 2, value: 0x1020n, size: 8n },
+    ],
+    "obs-a",
+  );
+  const leftSiblingObjectObs = elfExports(
+    "1",
+    [{ name: "dup", type: 1, value: 0x1020n, size: 8n }],
+    "obs-b",
+  );
+  const formatConflict = await compare({
+    left: unqualifiedInventory("1", [
+      { address: "0x1010", value: "dup" },
+      { address: "0x1020", value: "dup" },
+    ]),
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [leftFuncObs, leftSiblingObjectObs],
+    right_observations: [
+      elfExports(
+        "2",
+        [{ name: "dup", type: 2, value: 0x2010n, size: 8n }],
+        "r",
+      ),
+    ],
+  });
+  expect(formatConflict.report.summary.matched).toBe(0);
+  const firstMember = formatConflict.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.address === "0x1010");
+  expect(firstMember?.limitations).toContainEqual(
+    expect.stringMatching(/conflicting symbol facts/u),
+  );
+  expect(firstMember?.evidence_links).toEqual(
+    expect.arrayContaining([
+      leftFuncObs.evidence_id,
+      leftSiblingObjectObs.evidence_id,
+    ]),
+  );
+
+  // Sub-case B: format observation reports `dup` as a function at 0x1010 and
+  // 0x1020, while the provider marks 0x1020 as generated via list_names;
+  // 0x1010 stays unmatched and retains the list_names Evidence ID.
+  const listNamesGenerated = createEvidence(
+    nativeMatchingTarget("1"),
+    nativeMatchingProvider,
+    {
+      operation: "list_names",
+      parameters: {},
+      result: [
+        {
+          address: "0x1020",
+          value: "dup",
+          symbol: {
+            primary: true,
+            dynamic: true,
+            external: false,
+            type: "function",
+            source: "default",
+          },
+        },
+      ],
+    },
+  );
+  const leftGenObs = elfExports(
+    "1",
+    [
+      { name: "dup", type: 2, value: 0x1010n, size: 8n },
+      { name: "dup", type: 2, value: 0x1020n, size: 8n },
+    ],
+    "obs-gen",
+  );
+  const generatedConflict = await compare({
+    left: unqualifiedInventory("1", [
+      { address: "0x1010", value: "dup" },
+      { address: "0x1020", value: "dup" },
+    ]),
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [leftGenObs, listNamesGenerated],
+    right_observations: [
+      elfExports(
+        "2",
+        [{ name: "dup", type: 2, value: 0x2010n, size: 8n }],
+        "r",
+      ),
+    ],
+  });
+  expect(generatedConflict.report.summary.matched).toBe(0);
+  const firstGeneratedSibling = generatedConflict.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.address === "0x1010");
+  expect(firstGeneratedSibling?.evidence_links).toEqual(
+    expect.arrayContaining([
+      leftGenObs.evidence_id,
+      listNamesGenerated.evidence_id,
+    ]),
+  );
+
+  // Sub-case C: a separate format observation reports an outside-inventory
+  // duplicate at 0x1090; 0x1010 stays unmatched and retains that observation ID.
+  const inInventoryObs = elfExports(
+    "1",
+    [{ name: "dup", type: 2, value: 0x1010n, size: 8n }],
+    "obs-in",
+  );
+  const outsideObs = elfExports(
+    "1",
+    [{ name: "dup", type: 2, value: 0x1090n, size: 8n }],
+    "obs-out",
+  );
+  const outsideConflict = await compare({
+    left: unqualifiedInventory("1", [{ address: "0x1010", value: "dup" }]),
+    right: unqualifiedInventory("2", [{ address: "0x2010", value: "dup" }]),
+    left_observations: [inInventoryObs, outsideObs],
+    right_observations: [
+      elfExports(
+        "2",
+        [{ name: "dup", type: 2, value: 0x2010n, size: 8n }],
+        "r",
+      ),
+    ],
+  });
+  expect(outsideConflict.report.summary.matched).toBe(0);
+  const outsideMember = outsideConflict.report.matches
+    .flatMap((m) => m.left)
+    .find((m) => m.address === "0x1010");
+  expect(outsideMember?.evidence_links).toEqual(
+    expect.arrayContaining([
+      inInventoryObs.evidence_id,
+      outsideObs.evidence_id,
+    ]),
+  );
+});
