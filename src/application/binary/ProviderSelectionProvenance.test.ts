@@ -22,6 +22,7 @@ const candidate = (
     diagnostics: {},
   },
   selected: false,
+  eligibility: "unevaluated",
   selectionSource: null,
   rejections: [],
   capabilities: [],

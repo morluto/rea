@@ -60,44 +60,50 @@ const sessionWithDirectOperations = () => {
   const session = createTestBinarySession(() => {
     throw new Error("Status projection must not acquire a provider");
   });
-  const status = session.status.bind(session);
+  const statusSnapshot = session.statusSnapshot.bind(session);
   const projected = vi
-    .spyOn(session, "status")
-    .mockImplementation(async (options) => ({
-      ...jsonObjectSchema.parse(await status(options)),
-      open: true,
-      ...binaryTargetSummary({
-        path: "/fixture/tool-family-target",
-        kind: "executable",
-        format: "mach-o",
-        architecture: "x86_64",
-        availableArchitectures: ["x86_64"],
-        sha256: "a".repeat(64),
-      }),
-      capabilities: [
-        {
-          provider: { id: "probe", name: "Probe", version: "1" },
-          shared_limitations: [],
-          groups: [
+    .spyOn(session, "statusSnapshot")
+    .mockImplementation(async (options) => {
+      const snapshot = await statusSnapshot(options);
+      return {
+        ...snapshot,
+        status: {
+          ...jsonObjectSchema.parse(snapshot.status),
+          open: true,
+          ...binaryTargetSummary({
+            path: "/fixture/tool-family-target",
+            kind: "executable",
+            format: "mach-o",
+            architecture: "x86_64",
+            availableArchitectures: ["x86_64"],
+            sha256: "a".repeat(64),
+          }),
+          capabilities: [
             {
-              operations: [
-                "open_binary",
-                "get_navigation_context",
-                "current_document",
-                "current_address",
-                "resolve_containing_procedure",
-                "inspect_macho",
+              provider: { id: "probe", name: "Probe", version: "1" },
+              shared_limitations: [],
+              groups: [
+                {
+                  operations: [
+                    "open_binary",
+                    "get_navigation_context",
+                    "current_document",
+                    "current_address",
+                    "resolve_containing_procedure",
+                    "inspect_macho",
+                  ],
+                  effects: ["mutates_artifact"],
+                  limitations: [],
+                  available: true,
+                  reason: null,
+                  availability_code: null,
+                },
               ],
-              effects: ["mutates_artifact"],
-              limitations: [],
-              available: true,
-              reason: null,
-              availability_code: null,
             },
           ],
         },
-      ],
-    }));
+      };
+    });
   onTestFinished(async () => {
     projected.mockRestore();
     const disposed = await session.dispose();

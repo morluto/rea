@@ -1124,6 +1124,7 @@ describe("snapshot cache eligibility", () => {
       const session = createTestBinarySession(provider);
       try {
         expect((await session.open(target)).ok).toBe(true);
+        const admittedRecords = session.exportEvidenceBundle().records;
         for (const observation of [1, 2]) {
           const result = await session.execute(operation, {});
           expect(result).toMatchObject({
@@ -1132,7 +1133,7 @@ describe("snapshot cache eligibility", () => {
           });
           if (result.ok) expect(result.value.evidenceId).toBeUndefined();
         }
-        expect(session.exportEvidenceBundle().records).toEqual([]);
+        expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
         expect(session.exportAnalysisSnapshot()).toMatchObject({
           ok: true,
           value: { entries: [] },
@@ -1176,6 +1177,7 @@ describe("snapshot cache eligibility", () => {
       const session = createTestBinarySession(provider);
       try {
         expect((await session.open(target)).ok).toBe(true);
+        const admittedRecords = session.exportEvidenceBundle().records;
         const parameters: Readonly<Record<string, JsonValue>> = live
           ? { address: "0x1000", document: "main" }
           : {};
@@ -1193,7 +1195,10 @@ describe("snapshot cache eligibility", () => {
           );
         } else {
           expect(evidenceIds).toEqual([undefined, undefined]);
-          expect(records).toEqual([source]);
+          expect(records).toHaveLength(admittedRecords.length + 1);
+          expect(records).toEqual(
+            expect.arrayContaining([...admittedRecords, source]),
+          );
         }
         expect(session.exportAnalysisSnapshot()).toMatchObject({
           ok: true,
@@ -1229,12 +1234,13 @@ describe("snapshot cache eligibility", () => {
     const session = createTestBinarySession(provider);
     try {
       expect((await session.open(target)).ok).toBe(true);
+      const admittedRecords = session.exportEvidenceBundle().records;
       const result = await session.execute("address_name", {});
       expect(result).toMatchObject({
         ok: false,
         error: { _tag: "EvidenceIntegrityError" },
       });
-      expect(session.exportEvidenceBundle().records).toEqual([]);
+      expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
     } finally {
       await session.close();
     }

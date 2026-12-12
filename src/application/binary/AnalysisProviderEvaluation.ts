@@ -17,6 +17,7 @@ import type {
   AnalysisProviderBoundClientFactory,
   AnalysisProfileResolutionOptions,
   AnalysisProviderCandidate,
+  ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
 import type { AnalysisProviderCandidateStatus } from "./AnalysisProviderRegistry.js";
 import { withCandidateRejections } from "./AnalysisProviderCandidateDiagnostics.js";
@@ -83,6 +84,7 @@ export const evaluateAnalysisProviderCandidate = async (
             candidate,
             status: withCandidateRejections({
               ...status,
+              eligibility: "ineligible" as const,
               targetSupport: {
                 status: "unsupported" as const,
                 code: "target_format_unsupported" as const,
@@ -140,7 +142,7 @@ export const evaluateAnalysisProviderCandidate = async (
       );
     return ok({
       candidate,
-      status,
+      status: eligibleStatus(status, profile.provider),
       profile,
       ...(verification === undefined
         ? {}
@@ -174,6 +176,29 @@ const profileRemediation = (candidate: AnalysisProviderCandidate): string => {
     : `Check the ${providerId} provider's installation and version against its documented requirements, then reopen the target, or select another analysis provider.`;
 };
 
+/**
+ * Attribute an eligible candidate to the identity its profile resolved.
+ *
+ * An adapter may declare an unresolved version and resolve the concrete one only
+ * while probing. The profile is the fact that settled the identity, so every
+ * eligible candidate must report that identity here — including the candidates
+ * of a `selection_required` target, where no provider is bound yet and the
+ * caller compares them. Every capability the provider published must carry the
+ * same identity, because the reported route and its descriptors are one fact.
+ */
+const eligibleStatus = (
+  status: AnalysisProviderCandidateStatus,
+  provider: ProviderIdentity,
+): AnalysisProviderCandidateStatus => ({
+  ...status,
+  provider: structuredClone(provider),
+  eligibility: "eligible",
+  capabilities: status.capabilities.map((capability) => ({
+    ...capability,
+    provider: structuredClone(provider),
+  })),
+});
+
 const rejectedProfile = (
   candidate: AnalysisProviderCandidate,
   status: AnalysisProviderCandidateStatus,
@@ -183,6 +208,7 @@ const rejectedProfile = (
   candidate,
   status: withCandidateRejections({
     ...status,
+    eligibility: "ineligible",
     availability: {
       status: "unavailable",
       code: "version_unresolved",

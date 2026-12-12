@@ -1,3 +1,10 @@
+/** Provider identity for deterministic deep-provider selection decisions. */
+export const PROVIDER_SELECTION_PROVIDER = {
+  id: "rea-provider-selection",
+  name: "REA deep-provider selection policy",
+  version: "1",
+} as const;
+
 /** Provider identity for deterministic composed analysis workflows. */
 export const REA_WORKFLOW_PROVIDER = {
   id: "rea-workflow",
