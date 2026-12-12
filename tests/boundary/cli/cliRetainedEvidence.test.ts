@@ -397,6 +397,38 @@ it("removes records past their age, then the least recently used over the cap", 
   }
 });
 
+it("rewrites a retained record whose bytes no longer match its digest name", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-corrupt-"),
+    "evidence",
+  );
+  const content = "x".repeat(400);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  const retain = () =>
+    retainCliEvidence({
+      cacheKey,
+      completeBytes: content.length,
+      retention: { directory, capBytes: 10_000 },
+      write: async (path) => {
+        await writeFile(path, content, { flag: "wx", mode: 0o600 });
+        return ok({ bytes: content.length });
+      },
+    });
+
+  const first = await retain();
+  expect(first).toMatchObject({ ok: true, value: { reused: false } });
+  if (!first.ok) throw new Error(first.error.reason);
+  // Same size, wrong bytes: a size check alone cannot catch this.
+  await writeFile(first.value.path, "y".repeat(content.length));
+
+  const second = await retain();
+  expect(second).toMatchObject({
+    ok: true,
+    value: { path: first.value.path, bytes: content.length, reused: false },
+  });
+  expect(await readFile(first.value.path, "utf8")).toBe(content);
+});
+
 it("keys a retained record by its complete content, not its Evidence ID", async () => {
   const root = await createTestTempDirectory("rea-retain-digest-");
   const path = join(root, "bytes");

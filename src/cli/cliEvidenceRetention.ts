@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { constants } from "node:fs";
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readdir,
   realpath,
   rm,
@@ -139,18 +141,63 @@ const admitDirectory = async (
   return ok(resolved);
 };
 
-/** A regular file this user owns at `path`, its size; undefined when absent. */
-const ownedFileBytes = async (
+/** A regular file this user owns at `path`; undefined when absent. */
+interface OwnedFile {
+  readonly bytes: number;
+  readonly ino: number;
+  readonly mtimeMs: number;
+}
+
+const ownedFile = async (
   path: string,
-): Promise<number | "foreign" | undefined> => {
+): Promise<OwnedFile | "foreign" | undefined> => {
   const stats = await lstat(path).catch((cause: unknown) => {
     if (isMissing(cause)) return undefined;
     throw cause;
   });
   if (stats === undefined) return undefined;
   return stats.isFile() && !stats.isSymbolicLink() && isOwnedEntry(stats)
-    ? stats.size
+    ? { bytes: stats.size, ino: stats.ino, mtimeMs: stats.mtimeMs }
     : "foreign";
+};
+
+const sameFile = (left: OwnedFile, right: OwnedFile): boolean =>
+  left.ino === right.ino &&
+  left.mtimeMs === right.mtimeMs &&
+  left.bytes === right.bytes;
+
+/**
+ * Whether the file still holds exactly the bytes its digest name claims.
+ * Undefined when it vanished first: that is a cache miss, not a failure.
+ */
+const fileMatchesDigest = async (
+  path: string,
+  file: OwnedFile,
+  digest: string,
+): Promise<boolean | undefined> => {
+  const handle = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  ).catch((cause: unknown) => {
+    if (isMissing(cause)) return undefined;
+    throw cause;
+  });
+  if (handle === undefined) return undefined;
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || !isOwnedEntry(stats) || stats.ino !== file.ino)
+      return false;
+    const hash = createHash("sha256");
+    let read = 0;
+    for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      read += chunk.length;
+      if (read > file.bytes) return false;
+      hash.update(chunk);
+    }
+    return read === file.bytes && hash.digest("hex") === digest;
+  } finally {
+    await handle.close();
+  }
 };
 
 /** Renew a retained record's age: it was used now. Its bytes never change. */
@@ -246,21 +293,38 @@ export const retainCliEvidence = async <Committed>(input: {
     const reuse = async (): Promise<
       Result<RetainedEvidenceFile, RetentionStop<Committed>> | undefined
     > => {
-      const bytes = await ownedFileBytes(path);
-      if (bytes === undefined) return undefined;
-      if (bytes === "foreign")
+      const file = await ownedFile(path);
+      if (file === undefined) return undefined;
+      if (file === "foreign")
         return err({
           reason:
             "A file that is not a retained Evidence record holds its name.",
         });
       // A prior invocation may have kept the bundle with a larger cap.
       // Its cited source records count towards the current invocation's cap.
-      if (bytes > capBytes) return err(tooLarge(bytes));
+      if (file.bytes > capBytes) return err(tooLarge(file.bytes));
+      // A damaged record is a cache miss, never a success receipt. Only the
+      // exact file that failed verification is removed, so a valid record a
+      // concurrent run just installed at this name is left for the retry.
+      const matches = await fileMatchesDigest(path, file, cacheKey);
+      if (matches === undefined) return undefined;
+      if (!matches) {
+        const current = await ownedFile(path);
+        if (
+          current !== undefined &&
+          current !== "foreign" &&
+          sameFile(current, file)
+        )
+          await rm(path, { force: true });
+        return undefined;
+      }
       await renew(path, now);
-      return ok({ path, bytes, cacheKey, reused: true });
+      return ok({ path, bytes: file.bytes, cacheKey, reused: true });
     };
     let kept = await reuse();
-    if (kept === undefined) {
+    // A second attempt covers a damaged record another run left at the name:
+    // reuse removes it, and the retry writes this bundle in its place.
+    for (let attempt = 0; kept === undefined && attempt < 2; attempt += 1) {
       const written = await input.write(path);
       if (written.ok && written.value.bytes > capBytes) {
         // The bundle, with the sources it cites, outgrew the cache.
@@ -284,10 +348,12 @@ export const retainCliEvidence = async <Committed>(input: {
       kept = written.ok
         ? ok({ path, bytes: written.value.bytes, cacheKey, reused: false })
         : written.error === "exists"
-          ? ((await reuse()) ??
-            err({ reason: "The retained Evidence file could not be written." }))
+          ? await reuse()
           : err(written.error);
     }
+    kept ??= err({
+      reason: "The retained Evidence file could not be written.",
+    });
     if (kept.ok) await evict(admitted, name, capBytes, now).catch(() => {});
     return kept;
   } catch (cause: unknown) {
@@ -315,6 +381,16 @@ export const renewRetainedEvidence = async (
   ]);
   if (parent === undefined || parent !== cache) return;
   const absolute = join(parent, basename(path));
-  const bytes = await ownedFileBytes(absolute).catch(() => undefined);
-  if (typeof bytes === "number") await renew(absolute, now).catch(() => {});
+  const file = await ownedFile(absolute).catch(() => undefined);
+  // A damaged record is not renewed; the next retention call repairs it.
+  if (
+    file !== undefined &&
+    file !== "foreign" &&
+    (await fileMatchesDigest(
+      absolute,
+      file,
+      basename(path).slice(0, -".json".length),
+    ).catch(() => false))
+  )
+    await renew(absolute, now).catch(() => {});
 };
