@@ -1,5 +1,6 @@
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ghidraArmUnsupportedReason } from "./GhidraArmProfile.js";
+import { ghidraLoongArchUnsupportedReason } from "./GhidraLoongArchProfile.js";
 import { ghidraMipsUnsupportedReason } from "./GhidraMipsProfile.js";
 import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
 import {
@@ -22,6 +23,8 @@ export const ghidraProcessorUnsupportedReason = (
   switch (target.architecture) {
     case "arm":
       return ghidraArmUnsupportedReason(target);
+    case "loongarch":
+      return ghidraLoongArchUnsupportedReason(target);
     case "powerpc":
       return ghidraPowerPcUnsupportedReason(target);
     case "riscv":
