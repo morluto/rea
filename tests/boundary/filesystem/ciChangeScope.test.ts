@@ -2002,6 +2002,13 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
   });
 });
 
+it("selects both provider lanes for an action-only preparation change", async () => {
+  const plan = await classifyCommit([
+    ".github/actions/prepare-provider-verification/action.yml",
+  ]);
+  expect(plan).toMatchObject({ apk_signature: true, binary_layout: true });
+});
+
 it.each([
   "src/apkSignature/ApkSignatureProvider.ts",
   "src/domain/apkSignature/apkSignatureSchemes.ts",
