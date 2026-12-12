@@ -686,6 +686,7 @@ const readClientRefresh = async (
       detail: configurationRemediation(desiredResult.error),
     });
   const desired = desiredResult.value;
+  const refresh = { original, parsed, desired, sources: files.value };
   const target =
     dshEditabilityBlocker(client, files.value) ??
     writeTargetOwnershipBlocker(
@@ -696,14 +697,7 @@ const readClientRefresh = async (
       platform,
       currentCommandPath,
     );
-  if (target !== undefined)
-    return ok({
-      original,
-      parsed,
-      desired,
-      sources: files.value,
-      refusal: target,
-    });
+  if (target !== undefined) return ok({ ...refresh, refusal: target });
   const overrideOrigin = inlineRegistrationOverride(
     client,
     files.value,
@@ -713,10 +707,7 @@ const readClientRefresh = async (
   );
   if (overrideOrigin !== undefined)
     return ok({
-      original,
-      parsed,
-      desired,
-      sources: files.value,
+      ...refresh,
       overrideOrigin,
       refusal: inlineOverrideRemediation(client, overrideOrigin),
     });
@@ -730,21 +721,9 @@ const readClientRefresh = async (
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
-    return ok({
-      original,
-      parsed,
-      desired,
-      sources: files.value,
-      refusal: policy.error.detail,
-    });
+    return ok({ ...refresh, refusal: policy.error.detail });
   }
-  return ok({
-    original,
-    parsed,
-    desired,
-    sources: files.value,
-    refusal: policy.value,
-  });
+  return ok({ ...refresh, refusal: policy.value });
 };
 
 /** Determine whether an existing client configuration matches the desired registration. */
