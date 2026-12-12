@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readdirSync } from "node:fs";
 import {
   chmod,
   lstat,
@@ -1017,6 +1018,132 @@ it("cleanup errors preserve completed Evidence in delivery and view paths", asyn
   });
   await rm(join(lock, "foreign"));
   expect(await renewRetainedEvidence(bundlePath, retention)).toBeUndefined();
+});
+
+it("keeps the saved receipt when cancellation and lock cleanup both fail", async () => {
+  const home = await createTestTempDirectory("rea-retain-receipt-home-");
+  const cache = await createTestTempDirectory("rea-retain-receipt-cache-");
+  const root = await createTestTempDirectory("rea-retain-receipt-target-");
+  const environment: Record<string, string> = {
+    HOME: home,
+    XDG_CACHE_HOME: cache,
+    TMPDIR: root,
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+  };
+  const directory = cliRetainedEvidenceDirectory(environment, process.platform);
+  const retention = { directory, capBytes: 1024 * 1024 * 1024 };
+  const target = join(root, "bytes");
+  await writeFile(target, randomBytes(8 * 1024 * 1024));
+  const inspected = await createByteEntropyService().inspect({
+    path: target,
+    block_size: 256,
+  });
+  if (!inspected.ok) throw inspected.error;
+
+  // Cancel only once the bundle file has committed: the signal reads as
+  // aborted from the first poll after the record appears in the cache, so
+  // publication wins the race and its receipt rides the cancellation.
+  const controller = new AbortController();
+  const signal = new Proxy(controller.signal, {
+    get: (targetSignal, property) => {
+      if (property === "aborted") {
+        let committed = false;
+        try {
+          committed = readdirSync(directory).some((name) =>
+            name.endsWith(".json"),
+          );
+        } catch {
+          committed = false;
+        }
+        if (committed) controller.abort();
+      }
+      const value: unknown = Reflect.get(targetSignal, property, targetSignal);
+      return typeof value === "function" ? value.bind(targetSignal) : value;
+    },
+  });
+
+  let settled = false;
+  const delivering = withCliEvidencePublication(
+    async () => ({
+      output: await publishCliAnalysisEvidence(
+        err({
+          code: "provider_timeout",
+          message: "Analysis timed out after partial work.",
+          retryable: true,
+          details: { partial_observation: inspected.value },
+        }),
+        {
+          operation: "inspect_byte_entropy",
+          signal,
+          detail: undefined,
+          evidenceOutput: undefined,
+        },
+      ),
+      publicationReceipt: cliEvidencePublicationReceipt(),
+    }),
+    { retention },
+  ).then(
+    ({ output, publicationReceipt }) => {
+      settled = true;
+      expect(publicationReceipt).toMatchObject({
+        path: expect.stringContaining(directory),
+        bytes: expect.any(Number),
+      });
+      return output as unknown as {
+        readonly code: string;
+        readonly details: {
+          readonly partial_observation: { readonly operation: string };
+          readonly diagnostics?: {
+            readonly evidence_bundle?: {
+              readonly path: string;
+              readonly bytes: number;
+              readonly record_sha256: string;
+            };
+            readonly evidence_bundle_error?: {
+              readonly limitation: string;
+            };
+          };
+        };
+      };
+    },
+    (cause: unknown) => {
+      settled = true;
+      throw cause;
+    },
+  );
+  // A foreign entry in the repair lock makes its release fail, composing
+  // the cleanup failure with the cancellation that carries the receipt.
+  let planted = false;
+  while (!planted && !settled) {
+    const entry = (await files(directory)).find((name) =>
+      name.endsWith(".lock"),
+    );
+    if (entry !== undefined) {
+      try {
+        await writeFile(join(directory, entry, "foreign"), "not ours");
+        planted = true;
+      } catch {
+        // The lock vanished between listing and planting; keep polling.
+      }
+    }
+    if (!planted) await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(planted).toBe(true);
+  const delivered = await delivering;
+  expect(controller.signal.aborted).toBe(true);
+  expect(delivered.code).toBe("cleanup_incomplete");
+  const receipt = delivered.details.diagnostics?.evidence_bundle;
+  expect(receipt).toBeDefined();
+  expect(dirname(receipt!.path)).toBe(directory);
+  expect(receipt!.record_sha256).toBe(retainedEvidenceDigest(inspected.value));
+  expect(
+    delivered.details.diagnostics?.evidence_bundle_error?.limitation,
+  ).toContain("was published");
+  expect(delivered.details.partial_observation.operation).toBe(
+    "inspect_analysis_view",
+  );
+  await rm(join(`${receipt!.path}.lock`, "foreign"));
+  expect(await renewRetainedEvidence(receipt!.path, retention)).toBeUndefined();
 });
 
 it("keys a retained record by its complete content, not its Evidence ID", async () => {

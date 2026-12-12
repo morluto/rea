@@ -466,7 +466,7 @@ const retainOverBudgetEvidence = async (
       });
     },
   });
-  const cacheReceipt = (path: string, bytes: number) => ({
+  const cacheReceipt = (path: string | undefined, bytes: number) => ({
     ...bundleReceipt(path, bytes, input),
     // The parent record digest is independent of the complete bundle's cache key.
     record_sha256: recordSha256,
@@ -489,10 +489,6 @@ const retainOverBudgetEvidence = async (
     // instead of a plain retention failure, preserving any record that
     // remains on disk and any primary committed/cleanup failure.
     if (kept.error.cleanupFailures !== undefined) {
-      if (remaining !== undefined)
-        recordCliEvidencePublication(
-          cacheReceipt(remaining.path, remaining.bytes),
-        );
       const cleanupError = retainedCleanupError(
         kept.error.cleanupFailures,
         remaining === undefined
@@ -500,19 +496,44 @@ const retainOverBudgetEvidence = async (
           : { path: remaining.path, bytes: remaining.bytes },
       );
       const primary = kept.error.committed ?? kept.error.cleanupIncomplete;
+      // A bundle committed before cancellation carries its receipt on the
+      // primary; composing nests that under primary_error, where delivery
+      // readers do not look. Keep the receipt at the contract field.
+      const primaryReceipt = primary?.diagnostics?.evidence_bundle;
+      const savedReceipt =
+        remaining !== undefined
+          ? cacheReceipt(remaining.path, remaining.bytes)
+          : isRecord(primaryReceipt) && typeof primaryReceipt.bytes === "number"
+            ? cacheReceipt(
+                typeof primaryReceipt.path === "string"
+                  ? primaryReceipt.path
+                  : undefined,
+                primaryReceipt.bytes,
+              )
+            : primary instanceof EvidenceFileError &&
+                primary.published !== undefined
+              ? cacheReceipt(primary.published.path, primary.published.bytes)
+              : undefined;
+      if (savedReceipt !== undefined)
+        recordCliEvidencePublication(savedReceipt);
+      const reportError =
+        primary === undefined
+          ? cleanupError
+          : analysisErrorWithCleanupDependencies(
+              primary,
+              cleanupError,
+              input.operation,
+            );
+      if (savedReceipt !== undefined)
+        reportError.retainDiagnostics({
+          evidence_bundle: savedReceipt as unknown as JsonValue,
+        });
       const committedPath = remaining?.path ?? attemptedPath;
       return err({
         reason: redactedReason,
-        reportError:
-          primary === undefined
-            ? cleanupError
-            : analysisErrorWithCleanupDependencies(
-                primary,
-                cleanupError,
-                input.operation,
-              ),
+        reportError,
         committed:
-          remaining !== undefined || kept.error.committed !== undefined,
+          savedReceipt !== undefined || kept.error.committed !== undefined,
         ...(committedPath === undefined ? {} : { committedPath }),
         recordSha256,
       });
@@ -559,6 +580,8 @@ const retainOverBudgetEvidence = async (
       reportError: retainedCleanupError(kept.value.cleanupFailures, {
         path: kept.value.path,
         bytes: kept.value.bytes,
+      }).retainDiagnostics({
+        evidence_bundle: receipt as unknown as JsonValue,
       }),
       committed: true,
       committedPath: kept.value.path,
