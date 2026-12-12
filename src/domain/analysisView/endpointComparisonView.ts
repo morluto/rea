@@ -1,4 +1,5 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -12,11 +13,8 @@ import {
 import { createReportProjector } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import {
-  pickFields,
-  selectViewRows,
-  matchingViewFields,
-} from "./selectViewRows.js";
+import { pickFields, matchingViewFields } from "./selectViewRows.js";
+import { ok } from "../result.js";
 
 const page = analysisViewPageFields("endpoint-comparison");
 export const endpointComparisonViewRequestSchema = z.discriminatedUnion(
@@ -70,6 +68,7 @@ export const endpointComparisonViewContextSchema =
 const selectComparisonRows = (
   report: StaticObservedEndpointComparison,
   view: z.output<typeof endpointComparisonViewRequestSchema>,
+  context: { readonly parent_evidence_id: string },
 ) => {
   const { static_endpoints, observed_groups, matches } = report;
   const filter = matchingViewFields<{
@@ -81,6 +80,17 @@ const selectComparisonRows = (
     ["group_id", "group_ids" in view ? view.group_ids : undefined],
     ["status", "statuses" in view ? view.statuses : undefined],
   ]);
+  const page = <Row extends Parameters<NonNullable<typeof filter>>[0], Item>(
+    rows: readonly Row[],
+    project: (row: Row) => Item,
+  ) =>
+    selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      { matches: filter, project },
+      context,
+      `endpoint comparison ${view.collection}`,
+    );
   if (view.collection === "static-endpoints") {
     const fields = view.fields ?? [
       "method",
@@ -91,7 +101,7 @@ const selectComparisonRows = (
       "status",
       "reason",
     ];
-    return selectViewRows(static_endpoints, view, filter, (row) => ({
+    return page(static_endpoints, (row) => ({
       ...pickFields(row, fields),
       endpoint_id: row.endpoint_id,
       node_id: row.node_id,
@@ -106,13 +116,13 @@ const selectComparisonRows = (
       "status",
       "reason",
     ];
-    return selectViewRows(observed_groups, view, filter, (row) => ({
+    return page(observed_groups, (row) => ({
       ...pickFields(row, fields),
       group_id: row.group_id,
     }));
   }
   const fields = view.fields ?? ["basis", "supporting_record_ordinal"];
-  return selectViewRows(matches, view, filter, (row) => ({
+  return page(matches, (row) => ({
     ...pickFields(row, fields),
     match_id: row.match_id,
     endpoint_id: row.endpoint_id,
@@ -152,7 +162,10 @@ export const projectEndpointComparisonView = createReportProjector(
     };
     if (view.kind === "summary")
       return completeSummaryView(shared, view, context);
-    const selected = selectComparisonRows(retainedReport, view);
-    return selectedReportView({ ...shared, ...context }, view, {}, selected);
+    const pageContext = { ...shared, ...context, kind: view.kind, view };
+    return ok({
+      ...pageContext,
+      ...selectComparisonRows(retainedReport, view, pageContext),
+    });
   },
 );
