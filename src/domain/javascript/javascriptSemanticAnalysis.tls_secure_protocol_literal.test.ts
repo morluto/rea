@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { socketResourceOperations } from "./javascriptSocketResource.fixture.js";
 
 /**
  * `tls.connect` builds its secure context before it opens a socket, so a
@@ -22,11 +23,7 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
  * `net` ignores the member entirely.
  */
 const acquisitionsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import tls from "node:tls";\nimport net from "node:net";\nfunction g(p, ctx) { ${body}; }`,
-  )
-    .resourceOperations.filter(({ kind }) => kind === "acquire")
-    .map(({ kind, method }) => ({ kind, method }));
+  socketResourceOperations(body, "p, ctx");
 
 it.each([
   [
