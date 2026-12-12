@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  assertReplay,
   createGhidraVerifierMcpOperations,
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
@@ -377,13 +378,7 @@ try {
           ),
           "Floating-point uncertainty missing from retained Evidence",
         );
-        await call("open_binary", {
-          path: fixture.path,
-          provider_id: "ghidra",
-          snapshot_path: snapshotPath,
-        });
-        assert.deepEqual(await call("list_procedures"), procedures);
-        await call("close_binary");
+        await assertReplay(call, fixture.path, snapshotPath, procedures);
       } catch (cause) {
         throw new Error(
           `MIPS32 recordless ${recordlessAbi} ${byteOrder} verification failed; MCP stderr: ${readStderr()}`,
@@ -691,13 +686,7 @@ try {
           parseEvidence(evidence).subject?.identity.architecture,
           "mips",
         );
-      await call("open_binary", {
-        path: fixture.path,
-        provider_id: "ghidra",
-        snapshot_path: snapshotPath,
-      });
-      assert.deepEqual(await call("list_procedures"), procedures);
-      await call("close_binary");
+      await assertReplay(call, fixture.path, snapshotPath, procedures);
 
       if (psp) {
         const alternate = join(workspace, "alternate");

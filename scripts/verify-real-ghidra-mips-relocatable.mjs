@@ -15,6 +15,7 @@ import {
   inspectMipsRelocatableReadelf,
 } from "../tests/conformance/ghidra/mips-relocatable-checks.mjs";
 import {
+  assertReplay,
   createGhidraVerifierMcpOperations,
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
@@ -233,13 +234,7 @@ async function verifyFixture(byteOrder, kernelModule) {
       kernelModule,
       "Soft-float prototype must cover the archive-typed external in module builds",
     );
-    await call("open_binary", {
-      path: fixture.path,
-      provider_id: "ghidra",
-      snapshot_path: snapshotPath,
-    });
-    assert.deepEqual(await call("list_procedures"), procedures);
-    await call("close_binary");
+    await assertReplay(call, fixture.path, snapshotPath, procedures);
     // Same public operation through CLI, not a private injected provider.
     const cli = await execOwned(
       process.execPath,

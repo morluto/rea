@@ -16,6 +16,7 @@ import {
   mipsSharedPlacementDelta,
 } from "../tests/conformance/ghidra/mips-shared-checks.mjs";
 import {
+  assertReplay,
   createGhidraVerifierMcpOperations,
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
@@ -237,13 +238,7 @@ async function verifyFixture(byteOrder, softFloat) {
       parameters.mips_soft_float_storage,
       softFloat ? "o32-soft-float-prototype-v1" : undefined,
     );
-    await call("open_binary", {
-      path: fixture.path,
-      provider_id: "ghidra",
-      snapshot_path: snapshotPath,
-    });
-    assert.deepEqual(await call("list_procedures"), procedures);
-    await call("close_binary");
+    await assertReplay(call, fixture.path, snapshotPath, procedures);
     // Same public operation through CLI, not a private injected provider.
     const cli = await execOwned(
       process.execPath,
