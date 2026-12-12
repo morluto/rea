@@ -110,6 +110,9 @@ const workspace = async (extra: Record<string, string> = {}) => {
   return { run, runOn, serve, directory, target };
 };
 
+const directoryLinkType =
+  HOST_PLATFORM.platform === "win32" ? "junction" : "dir";
+
 const files = (directory: string) =>
   readdir(directory).catch((cause: unknown) => {
     if ((cause as { code?: string }).code === "ENOENT") return [];
@@ -233,41 +236,39 @@ it.each([
   },
 );
 
-it.skipIf(HOST_PLATFORM.platform === "win32")(
-  "leaves permissions and expired reports alone under a linked cache parent",
-  async () => {
-    const root = await createTestTempDirectory("rea-retain-link-");
-    const project = join(root, "project");
-    const cache = join(root, "cache");
-    const existing = cliRetainedEvidenceDirectory(
-      { HOME: project, XDG_CACHE_HOME: project },
-      process.platform,
-    );
-    await mkdir(existing, { recursive: true });
-    await chmod(existing, 0o755);
-    const report = join(existing, `${"a".repeat(64)}.json`);
-    const expired = new Date(
-      Date.now() - CLI_RETAINED_EVIDENCE_MAX_AGE_MS - 60_000,
-    );
-    await writeFile(report, "previous report");
-    await utimes(report, expired, expired);
-    await symlink(project, cache);
-    const { serve } = await workspace({
-      HOME: cache,
-      XDG_CACHE_HOME: cache,
-      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
-    });
-    const result = (await serve([
-      "inspect-artifact",
-      project,
-      "--json",
-    ])) as Output;
-    expect((await stat(existing)).mode & 0o777).toBe(0o755);
-    expect(await files(existing)).toEqual([basename(report)]);
-    expect(await readFile(report, "utf8")).toBe("previous report");
-    expect(result.delivery.retained).toBe("not-retained");
-  },
-);
+it("leaves permissions and expired reports alone under a linked cache parent", async () => {
+  const root = await createTestTempDirectory("rea-retain-link-");
+  const project = join(root, "project");
+  const cache = join(root, "cache");
+  const existing = cliRetainedEvidenceDirectory(
+    { HOME: project, XDG_CACHE_HOME: project },
+    process.platform,
+  );
+  await mkdir(existing, { recursive: true });
+  if (HOST_PLATFORM.platform !== "win32") await chmod(existing, 0o755);
+  const originalMode = (await stat(existing)).mode;
+  const report = join(existing, `${"a".repeat(64)}.json`);
+  const expired = new Date(
+    Date.now() - CLI_RETAINED_EVIDENCE_MAX_AGE_MS - 60_000,
+  );
+  await writeFile(report, "previous report");
+  await utimes(report, expired, expired);
+  await symlink(project, cache, directoryLinkType);
+  const { serve } = await workspace({
+    HOME: cache,
+    XDG_CACHE_HOME: cache,
+    REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+  });
+  const result = (await serve([
+    "inspect-artifact",
+    project,
+    "--json",
+  ])) as Output;
+  expect((await stat(existing)).mode).toBe(originalMode);
+  expect(await files(existing)).toEqual([basename(report)]);
+  expect(await readFile(report, "utf8")).toBe("previous report");
+  expect(result.delivery.retained).toBe("not-retained");
+});
 
 it("retains nothing with --no-retain or a zero setting", async () => {
   const flagged = await workspace();
@@ -447,7 +448,7 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
   const secretRoot = join(root, marked);
   const linkRoot = join(root, "cache-link");
   await mkdir(secretRoot, { recursive: true, mode: 0o700 });
-  await symlink(secretRoot, linkRoot);
+  await symlink(secretRoot, linkRoot, directoryLinkType);
   const linked = (await withCliEvidencePublication(
     () =>
       publishCliAnalysisEvidence(inspected, {
