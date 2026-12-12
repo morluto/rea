@@ -41,9 +41,14 @@ export const runWithExecutionLimits = async <Value>(
       }),
     );
   try {
-    return interruptions.length === 0
-      ? await operation
-      : await Promise.race([operation, ...interruptions]);
+    const value =
+      interruptions.length === 0
+        ? await operation
+        : await Promise.race([operation, ...interruptions]);
+    // A promise continuation can run before an overdue timer callback.
+    if (deadline !== undefined && performance.now() >= deadline)
+      throw new BrowserObservationError(OPERATION, "timeout");
+    return value;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (abortListener !== undefined)

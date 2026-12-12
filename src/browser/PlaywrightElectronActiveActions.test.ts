@@ -770,3 +770,24 @@ it("retains the caller reason when cancellation precedes failed handle disposal"
   expect(outcome.cleanupError?.cleanupIncomplete).toBe(false);
   expect(outcome.cleanupError?.cleanupPrimary?.cause).toBe(reason);
 });
+
+it.each([25, 26])(
+  "refuses an Electron completion at %i ms before the overdue timer runs",
+  async (elapsed) => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const pending = runWithExecutionLimits(
+        Promise.resolve("done"),
+        undefined,
+        25,
+      );
+      now.mockReturnValue(elapsed);
+      await expect(pending).rejects.toMatchObject({
+        _tag: "BrowserObservationError",
+        reason: "timeout",
+      });
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
