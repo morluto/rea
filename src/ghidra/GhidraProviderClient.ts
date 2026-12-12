@@ -1,6 +1,7 @@
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
+  type GhidraMainEntryHint,
   type GhidraProjection,
 } from "./GhidraSessionErrorProjection.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
@@ -893,7 +894,7 @@ export const createGhidraProviderClient = (input: {
     request: Readonly<Record<string, JsonValue>>,
     signal: AbortSignal | undefined,
   ): Promise<{
-    readonly hint?: string;
+    readonly hint?: GhidraMainEntryHint;
     readonly cleanupFailure?: AnalysisError;
   }> => {
     if (
@@ -933,7 +934,7 @@ export const createGhidraProviderClient = (input: {
     // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};
     return {
-      hint: `Retry the same operation at Ghidra procedure address ${address} (Mach-O LC_MAIN file offset ${fileOffset}) by setting procedure to "${address}".`,
+      hint: { address, fileOffset },
     };
   };
   let projectHistory: Evidence | undefined;

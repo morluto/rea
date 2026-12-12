@@ -8,6 +8,11 @@ import type {
   AnalysisError,
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
+import {
+  remapSelectorRecoveryParameter,
+  type SelectorRecovery,
+} from "../domain/selectorRecovery.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 
@@ -28,6 +33,49 @@ export const resolveProcedureAddress = async (
   return parseProcedureAddress(result.value);
 };
 
+const remapRecovery = (
+  recovery: SelectorRecovery | undefined,
+  field: string,
+): SelectorRecovery | undefined =>
+  recovery === undefined
+    ? undefined
+    : remapSelectorRecoveryParameter(recovery, "procedure", field);
+
+const remapContinuingGuidance = (
+  guidance: AnalysisErrorOptions["continuingCallerGuidance"],
+  field: string,
+): AnalysisErrorOptions["continuingCallerGuidance"] =>
+  guidance?.selectorRecovery === undefined
+    ? guidance
+    : {
+        ...guidance,
+        selectorRecovery: remapSelectorRecoveryParameter(
+          guidance.selectorRecovery,
+          "procedure",
+          field,
+        ),
+      };
+
+const remapObservedSelector = (
+  observed: JsonValue,
+  field: string,
+): JsonValue => {
+  if (
+    !isRecord(observed) ||
+    !Object.hasOwn(observed, "procedure") ||
+    Object.hasOwn(observed, field)
+  ) {
+    return observed;
+  }
+  const remapped: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(observed)) {
+    if (value !== undefined) {
+      remapped[key === "procedure" ? field : key] = value;
+    }
+  }
+  return remapped;
+};
+
 const copySharedOptions = (
   error: AnalysisInputError,
   field: string,
@@ -45,6 +93,10 @@ const copySharedOptions = (
                 ),
               }),
         };
+  const continuingCallerGuidance = remapContinuingGuidance(
+    error.continuingCallerGuidance,
+    field,
+  );
   return {
     ...(error.cause === undefined ? {} : { cause: error.cause }),
     ...(error.cleanupPrimary === undefined
@@ -55,9 +107,9 @@ const copySharedOptions = (
       : { diagnostics: error.diagnostics }),
     ...(error.limit === undefined ? {} : { limit: error.limit }),
     ...(related === undefined ? {} : { related }),
-    ...(error.continuingCallerGuidance === undefined
+    ...(continuingCallerGuidance === undefined
       ? {}
-      : { continuingCallerGuidance: error.continuingCallerGuidance }),
+      : { continuingCallerGuidance }),
     ...(error.invocationDiagnostics === undefined
       ? {}
       : { invocationDiagnostics: error.invocationDiagnostics }),
@@ -76,6 +128,7 @@ const remapInputErrorOptions = (
   field: string,
 ): AnalysisInputErrorOptions => {
   const sharedOptions = copySharedOptions(error, field);
+  const selectorRecovery = remapRecovery(error.selectorRecovery, field);
   if (error.ambiguousSelector !== undefined) {
     const remappedField =
       error.ambiguousSelector.field[0] === "procedure"
@@ -83,9 +136,7 @@ const remapInputErrorOptions = (
         : error.ambiguousSelector.field;
     return {
       ...sharedOptions,
-      ...(error.selectorRecovery === undefined
-        ? {}
-        : { selectorRecovery: error.selectorRecovery }),
+      ...(selectorRecovery === undefined ? {} : { selectorRecovery }),
       ...(error.conformsToInputContract
         ? { conformsToInputContract: true as const }
         : {}),
@@ -104,13 +155,13 @@ const remapInputErrorOptions = (
   if (
     error.conformsToInputContract &&
     error.userMessage !== undefined &&
-    error.selectorRecovery !== undefined
+    selectorRecovery !== undefined
   ) {
     return {
       ...sharedOptions,
       conformsToInputContract: true,
       userMessage: error.userMessage,
-      selectorRecovery: error.selectorRecovery,
+      selectorRecovery,
     };
   }
   if (
@@ -127,9 +178,7 @@ const remapInputErrorOptions = (
   }
   return {
     ...sharedOptions,
-    ...(error.selectorRecovery === undefined
-      ? {}
-      : { selectorRecovery: error.selectorRecovery }),
+    ...(selectorRecovery === undefined ? {} : { selectorRecovery }),
     conformsToInputContract: false,
     ...(error.userMessage === undefined
       ? {}
@@ -158,7 +207,13 @@ export const remapProcedureAddressError = (
   }
   const remappedIssues = error.issues.map((issue) =>
     issue.path[0] === "procedure"
-      ? { ...issue, path: [field, ...issue.path.slice(1)] }
+      ? {
+          ...issue,
+          path: [field, ...issue.path.slice(1)],
+          ...(issue.observed === undefined
+            ? {}
+            : { observed: remapObservedSelector(issue.observed, field) }),
+        }
       : issue,
   );
   return new AnalysisInputError(

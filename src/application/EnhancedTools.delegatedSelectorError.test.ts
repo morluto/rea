@@ -97,8 +97,23 @@ describe("delegated procedure_address input error attribution", () => {
                     suffix: ", then retry.",
                   },
                 ],
+                continuingCallerGuidance: {
+                  selectorRecovery: [
+                    { kind: "text", text: "Retry by setting " },
+                    { kind: "parameter", name: "procedure" },
+                    { kind: "text", text: ' to "0x401000".' },
+                  ],
+                },
               },
-              [{ path: ["procedure"], reason: "invalid_value" }],
+              [
+                {
+                  path: ["procedure"],
+                  reason: "invalid_value",
+                  ...(typeof procedure === "string"
+                    ? { observed: { procedure } }
+                    : {}),
+                },
+              ],
             ),
       ),
     );
@@ -126,7 +141,13 @@ describe("delegated procedure_address input error attribution", () => {
     if (startFailed.ok || goalFailed.ok || customFailed.ok) return;
     expect(projectAnalysisError(startFailed.error).details).toEqual({
       operation: "trace_call_path",
-      issues: [{ path: ["start"], reason: "invalid_value" }],
+      issues: [
+        {
+          path: ["start"],
+          reason: "invalid_value",
+          observed: { start: "missing_start" },
+        },
+      ],
     });
     expect(projectAnalysisError(goalFailed.error)).toEqual({
       code: "invalid_request",
@@ -135,14 +156,24 @@ describe("delegated procedure_address input error attribution", () => {
       retryable: false,
       retry_class: "change_first",
       remediation: {
-        action:
-          "Find an observed name or address with search_procedures or list_names, then retry.",
+        action: 'Retry by setting goal to "0x401000".',
       },
       details: {
         operation: "trace_call_path",
-        issues: [{ path: ["goal"], reason: "invalid_value" }],
+        issues: [
+          {
+            path: ["goal"],
+            reason: "invalid_value",
+            observed: { goal: "missing_goal" },
+          },
+        ],
       },
     });
+    expect(
+      projectAnalysisError(goalFailed.error, "invocation").remediation.action,
+    ).toBe(
+      "Find an observed name or address with search_procedures or list_names, then retry.",
+    );
     expect(projectAnalysisError(customFailed.error)).toEqual({
       code: "invalid_request",
       category: "invalid_input",
