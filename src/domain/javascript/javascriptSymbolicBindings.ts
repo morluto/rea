@@ -663,14 +663,15 @@ export class JavaScriptSymbolicBindings {
           return symbolicUnknown("export getter skipped by an owned key");
         // A local alias such as `const out = exports` keeps its writes under
         // its own binding, but `out.handle = ...` also owns the getter's key.
-        // Before a replacement, such a write reached the earlier object.
+        // A write before the replacement object existed reached an earlier
+        // object, so the object literal's own site bounds the writes. A
+        // reused object, such as `const saved = {...}` assigned twice, may
+        // already hold a key an alias wrote, and any other value keeps them all.
         if (
           this.#exportAliasOwnsKey(
             value.bindingId,
             key,
-            replacement === undefined || reconnect
-              ? undefined
-              : replacement.site,
+            object?.kind === "object" ? object.node : undefined,
           )
         )
           return symbolicUnknown("export getter skipped by an owned key");

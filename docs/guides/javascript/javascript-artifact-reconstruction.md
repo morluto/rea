@@ -712,8 +712,10 @@ or reshaped helper, a write to an intrinsic they call by its global path
 (`Object.defineProperty`, `Object.prototype.hasOwnProperty` or its `call`, and
 `Function.prototype.call`), and helpers installed inside another function stay
 unresolved, as does a getter whose key a local alias of `exports`
-(`const out = exports`) also writes. Other reads of an export written through
-such an alias do not see that write. Recovered Electron
+(`const out = exports`) also writes. When `module.exports` is replaced by an
+object literal, alias writes before that literal reached the earlier object;
+a reused object, such as one held in a `const`, keeps them. Other reads of an
+export written through such an alias do not see that write. Recovered Electron
 paths retain source ranges, module identities, literal channels and branch
 conditions as static candidates. A channel the IPC call site itself
 determines, such as a local constant, resolves that call's observation rather

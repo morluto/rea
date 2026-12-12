@@ -2779,6 +2779,12 @@ describe("Webpack harmony export getters", () => {
       },
     ],
     [
+      "a reused replacement that an earlier exports alias wrote",
+      {
+        exports: `const replacement = { other: () => {} };\n__unused_module.exports = replacement;\n__webpack_exports__ = __unused_module.exports;\nconst out = __webpack_exports__;\nout.handle = () => {};\n__unused_module.exports = replacement;\n__webpack_exports__ = __unused_module.exports;\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
       "an old exports alias that wrote the key before a reconnect",
       {
         exports: `const out = __webpack_exports__;\nout.handle = () => {};\n__unused_module.exports = {};\n__unused_module.exports = __webpack_exports__;\n${DEFINE_HANDLE}`,
