@@ -1,8 +1,12 @@
+(node:7168) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   closeVerifierResources,
   withVerifierCleanup,
 } from "./verifier-cleanup.mjs";
+import { completeEvidenceClient } from "./complete-evidence.mjs";
 
 /** Share an in-flight SDK close, including one started during failed initialization. */
 export class VerifierStdioTransport extends StdioClientTransport {
@@ -51,4 +55,32 @@ export function createVerifierMcpOwner() {
       );
     },
   };
+}
+
+/** Run a verifier session with its full stderr available on failure. */
+export async function withLoggedVerifierMcpClient(
+  { entrypoint, cwd, env, name },
+  useClient,
+) {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [entrypoint, "mcp"],
+    cwd,
+    env,
+    stderr: "pipe",
+  });
+  let stderr = "";
+  transport.stderr?.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+  const client = completeEvidenceClient(new Client({ name, version: "1" }));
+  try {
+    await client.connect(transport, { timeout: 30_000 });
+    await useClient(client);
+  } catch (cause) {
+    process.stderr.write(stderr);
+    throw cause;
+  } finally {
+    await client.close();
+  }
 }

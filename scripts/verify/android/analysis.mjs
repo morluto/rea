@@ -1,3 +1,5 @@
+(node:7174) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
 import { requireMcpOutput } from "../../lib/mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -5,8 +7,6 @@ import { access, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { JADX_RELEASE } from "../../../dist/android/JadxRelease.js";
@@ -20,10 +20,8 @@ import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfig
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
 import { verifyWindowsAndroidLifecycle } from "./windows-lifecycle.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "../../lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const apk = process.env.REA_ANDROID_TEST_APK;
@@ -151,100 +149,91 @@ for (const task of tasks) {
   cliResults.set(task.name, evidence);
   console.log(`PASS CLI ${task.name}`);
 }
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  cwd: repository,
-  env: environment,
-  stderr: "pipe",
-});
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr += chunk.toString();
-});
-const client = completeEvidenceClient(
-  new Client({ name: "rea-real-android-verifier", version: "1" }),
-);
-try {
-  await client.connect(transport, { timeout: 30_000 });
-  for (const task of tasks) {
-    const response = await client.callTool(
-      { name: task.name, arguments: task.input },
+await withLoggedVerifierMcpClient(
+  {
+    entrypoint,
+    cwd: repository,
+    env: environment,
+    name: "rea-real-android-verifier",
+  },
+  async (client) => {
+    for (const task of tasks) {
+      const response = await client.callTool(
+        { name: task.name, arguments: task.input },
+        { timeout: 150_000 },
+      );
+      assert.notEqual(response.structuredContent, undefined);
+      const evidence = parseEvidence(requireMcpOutput(response, task.name));
+      assert.deepEqual(
+        evidence.normalized_result,
+        cliResults.get(task.name).normalized_result,
+      );
+      // Raw observations retain different workspace paths and load durations.
+      // Validate each evidence ID independently; compare portable results/intent.
+      assert.deepEqual(
+        evidence.parameters,
+        cliResults.get(task.name).parameters,
+      );
+      assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
+      assert.deepEqual(
+        evidence.subject.identity,
+        cliResults.get(task.name).subject.identity,
+      );
+      assert.deepEqual(
+        evidence.limitations,
+        cliResults.get(task.name).limitations,
+      );
+      assert.equal(evidence.confidence, cliResults.get(task.name).confidence);
+      console.log(`PASS MCP/CLI parity ${task.name}`);
+    }
+    const overloadedInput = {
+      path,
+      class_name: "androidx.activity.ComponentActivity",
+      method_name: "setContentView",
+      overload_index: 0,
+    };
+    const overloadedCli = await execute(
+      process.execPath,
+      [
+        entrypoint,
+        "trace-android-references",
+        path,
+        overloadedInput.class_name,
+        "--method-name",
+        overloadedInput.method_name,
+        "--overload-index",
+        "0",
+        "--format",
+        "json",
+      ],
+      {
+        cwd: repository,
+        env: environment,
+        timeout: 150_000,
+        maxBuffer: 8 * 1024 * 1024,
+      },
+    );
+    const overloadedEvidence = parseEvidence(JSON.parse(overloadedCli.stdout));
+    assert.equal(overloadedEvidence.normalized_result.overload_index, 0);
+    assert.equal(
+      overloadedEvidence.normalized_result.reported_signature,
+      "setContentView(int): void",
+    );
+    assert.equal(overloadedEvidence.normalized_result.total, 1);
+    const overloadedMcp = await client.callTool(
+      { name: "trace_android_references", arguments: overloadedInput },
       { timeout: 150_000 },
     );
-    assert.notEqual(response.structuredContent, undefined);
-    const evidence = parseEvidence(requireMcpOutput(response, task.name));
+    assert.notEqual(overloadedMcp.structuredContent, undefined);
     assert.deepEqual(
-      evidence.normalized_result,
-      cliResults.get(task.name).normalized_result,
+      parseEvidence(requireMcpOutput(overloadedMcp, "trace_android_references"))
+        .normalized_result,
+      overloadedEvidence.normalized_result,
     );
-    // Raw observations retain different workspace paths and load durations.
-    // Validate each evidence ID independently; compare portable results/intent.
-    assert.deepEqual(evidence.parameters, cliResults.get(task.name).parameters);
-    assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
-    assert.deepEqual(
-      evidence.subject.identity,
-      cliResults.get(task.name).subject.identity,
-    );
-    assert.deepEqual(
-      evidence.limitations,
-      cliResults.get(task.name).limitations,
-    );
-    assert.equal(evidence.confidence, cliResults.get(task.name).confidence);
-    console.log(`PASS MCP/CLI parity ${task.name}`);
-  }
-  const overloadedInput = {
-    path,
-    class_name: "androidx.activity.ComponentActivity",
-    method_name: "setContentView",
-    overload_index: 0,
-  };
-  const overloadedCli = await execute(
-    process.execPath,
-    [
-      entrypoint,
-      "trace-android-references",
-      path,
-      overloadedInput.class_name,
-      "--method-name",
-      overloadedInput.method_name,
-      "--overload-index",
-      "0",
-      "--format",
-      "json",
-    ],
-    {
-      cwd: repository,
-      env: environment,
-      timeout: 150_000,
-      maxBuffer: 8 * 1024 * 1024,
-    },
-  );
-  const overloadedEvidence = parseEvidence(JSON.parse(overloadedCli.stdout));
-  assert.equal(overloadedEvidence.normalized_result.overload_index, 0);
-  assert.equal(
-    overloadedEvidence.normalized_result.reported_signature,
-    "setContentView(int): void",
-  );
-  assert.equal(overloadedEvidence.normalized_result.total, 1);
-  const overloadedMcp = await client.callTool(
-    { name: "trace_android_references", arguments: overloadedInput },
-    { timeout: 150_000 },
-  );
-  assert.notEqual(overloadedMcp.structuredContent, undefined);
-  assert.deepEqual(
-    parseEvidence(requireMcpOutput(overloadedMcp, "trace_android_references"))
-      .normalized_result,
-    overloadedEvidence.normalized_result,
-  );
-  console.log("PASS real overloaded method references through CLI/MCP");
-  await verifyAndroidClassSearch({ client, path, sha256: fixture.sha256 });
-} catch (cause) {
-  process.stderr.write(stderr);
-  throw cause;
-} finally {
-  await client.close();
-}
+    console.log("PASS real overloaded method references through CLI/MCP");
+    await verifyAndroidClassSearch({ client, path, sha256: fixture.sha256 });
+  },
+);
 const packageResult = cliResults.get(
   "inspect_android_package",
 ).normalized_result;

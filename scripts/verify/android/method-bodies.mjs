@@ -1,12 +1,10 @@
+(node:7172) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
 import assert from "node:assert/strict";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "../../lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const initializers = [
   {
@@ -151,61 +149,46 @@ export const verifyAndroidMethodBodies = async ({
     );
     cli.set(scenario, check(JSON.parse(response.stdout), scenario));
   }
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    cwd: repository,
-    env: environment,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = completeEvidenceClient(
-    new Client({
+  await withLoggedVerifierMcpClient(
+    {
+      entrypoint,
+      cwd: repository,
+      env: environment,
       name: "rea-real-android-method-bodies",
-      version: "1",
-    }),
-  );
-  try {
-    await client.connect(transport, { timeout: 30_000 });
-    for (const scenario of cases) {
-      const response = await client.callTool(
-        {
-          name: "inspect_android_method",
-          arguments: {
-            detail: "complete",
-            path: apk,
-            class_name: scenario.class_name,
-            method_name: scenario.method_name,
-            overload_index: scenario.overload_index,
+    },
+    async (client) => {
+      for (const scenario of cases) {
+        const response = await client.callTool(
+          {
+            name: "inspect_android_method",
+            arguments: {
+              detail: "complete",
+              path: apk,
+              class_name: scenario.class_name,
+              method_name: scenario.method_name,
+              overload_index: scenario.overload_index,
+            },
           },
-        },
-        { timeout: 150_000 },
-      );
-      assert.notEqual(response.isError, true, JSON.stringify(response));
-      assert.equal(response.content.length, 1);
-      assert.equal(response.content[0].type, "text");
-      assert.deepEqual(
-        JSON.parse(response.content[0].text),
-        response.structuredContent,
-      );
-      const evidence = check(response.structuredContent, scenario);
-      assert.deepEqual(
-        evidence.normalized_result,
-        cli.get(scenario).normalized_result,
-      );
-      assert.deepEqual(evidence.parameters, cli.get(scenario).parameters);
-      assert.deepEqual(evidence.provider, cli.get(scenario).provider);
-    }
-    await client.ping();
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+          { timeout: 150_000 },
+        );
+        assert.notEqual(response.isError, true, JSON.stringify(response));
+        assert.equal(response.content.length, 1);
+        assert.equal(response.content[0].type, "text");
+        assert.deepEqual(
+          JSON.parse(response.content[0].text),
+          response.structuredContent,
+        );
+        const evidence = check(response.structuredContent, scenario);
+        assert.deepEqual(
+          evidence.normalized_result,
+          cli.get(scenario).normalized_result,
+        );
+        assert.deepEqual(evidence.parameters, cli.get(scenario).parameters);
+        assert.deepEqual(evidence.provider, cli.get(scenario).provider);
+      }
+      await client.ping();
+    },
+  );
   assert.equal(
     await sha256File(apk),
     digest,
