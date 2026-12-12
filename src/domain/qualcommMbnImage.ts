@@ -1,4 +1,8 @@
-import { hasElfMagic, BinaryReader } from "./binaryContainer.js";
+import {
+  hasElfMagic,
+  BinaryReader,
+  safeUnsignedBinaryNumber,
+} from "./binaryContainer.js";
 import { readElfFixedHeader, type ElfFixedHeader } from "./elfFixedHeader.js";
 import {
   elfProgramHeaderWidth,
@@ -186,11 +190,6 @@ const rangeLimitation = (
 
 const exceedsEnd = (offset: number, length: number, end: number): boolean =>
   length > 0 && (offset > end || length > end - offset);
-
-const safeUint = (value: bigint): number | null =>
-  value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(value)
-    : null;
 
 const unrecognized = (detail: string): QualcommMbnInspection => ({
   kind: "unrecognized",
@@ -430,7 +429,7 @@ export const qualcommMbnElfTableSpan = (
       preface,
       "program header count 65535 is the ELF extended numbering sentinel; the hash segment is unknown",
     );
-  const offset = safeUint(preface.programOffset);
+  const offset = safeUnsignedBinaryNumber(preface.programOffset);
   const expected = elfProgramHeaderWidth(preface.header.elfClass);
   if (offset === null)
     return unreadElfTable(
@@ -474,8 +473,8 @@ const walkPrograms = (
       type: parsed.value.type,
       flags: parsed.value.flags,
       segmentType: (parsed.value.flags >>> 24) & 7,
-      fileOffset: safeUint(parsed.value.offset),
-      fileSize: safeUint(parsed.value.fileSize),
+      fileOffset: safeUnsignedBinaryNumber(parsed.value.offset),
+      fileSize: safeUnsignedBinaryNumber(parsed.value.fileSize),
     });
   }
   return rows;
