@@ -1380,10 +1380,12 @@ The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
 at most 2,048 pixels and captured only for the selected window. On macOS, REA
-compiles one owned helper per scenario, removes its temporary compiler cache
-and stops its helper on cancellation; on Windows, REA runs each capture inside
-a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
-terminate even a hung capture without abandoning host resources. REA does not
+uses the [packaged UI helper](../runtime/process-capture.md#finalization-interval)
+when available. Otherwise it compiles one helper per scenario and removes the
+temporary compiler cache on cleanup. Both paths stop the helper on cancellation.
+On Windows, REA runs each capture inside a Job-Object-owned worker process so
+cancellation and `native_ui_deadline_ms` terminate even a hung capture
+without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
