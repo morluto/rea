@@ -40,6 +40,7 @@ import {
 } from "./NativeDmgOwnership.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 const HDIUTIL = "/usr/bin/hdiutil";
 const HDIUTIL_COMMAND_TIMEOUT_MS = 120_000;
 /**
@@ -225,7 +226,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
   #attachMayHaveMounted = false;
   #ownershipUncertainty: string | undefined;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #activeDirectoryOperations = new Set<Promise<unknown>>();
   #verificationProbeHandle: OwnedFileHandle | undefined;
   #checksumAbsent = false;
@@ -302,13 +303,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
 
   close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= this.#closeOwnedResources().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeOwnedResources());
   }
 
   async #closeOwnedResources(): Promise<void> {

@@ -89,6 +89,7 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 const CLEANUP_DOMAINS = [
   "Network",
   "Debugger",
@@ -103,7 +104,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
   #activeOperations = 0;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #idleWaiters = new Set<() => void>();
 
   readonly #memberMutationAllowance: () => Result<
@@ -128,11 +129,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#closeResources().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return await this.#closePromise;
+    return await this.#closeAttempt.run(() => this.#closeResources());
   }
 
   async #closeResources(): Promise<void> {
