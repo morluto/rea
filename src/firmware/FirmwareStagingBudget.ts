@@ -1,9 +1,10 @@
-import { lstat, opendir } from "node:fs/promises";
 import { sep } from "node:path";
 import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import {
   firmwareFileSizeLimitReached,
   firmwareStagingLimit,
+  lstatStagedEntry,
+  openStagedDirectory,
   throwIfFirmwareInventoryCancelled,
 } from "./FirmwareFiles.js";
 
@@ -14,22 +15,6 @@ const joinRawPath = (directory: Buffer, name: Uint8Array): Buffer =>
   directory.subarray(directory.length - SEP_BYTES.length).equals(SEP_BYTES)
     ? Buffer.concat([directory, name])
     : Buffer.concat([directory, SEP_BYTES, name]);
-
-const optionalLstat = async (path: Buffer) =>
-  lstat(path).catch((cause: unknown) => {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
-    throw cause;
-  });
-
-const optionalOpendirBuffer = async (directory: Buffer) =>
-  opendir(directory, {
-    encoding: "buffer" as BufferEncoding,
-  }).catch((cause: unknown) => {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
-    throw cause;
-  });
 
 /** Parameters for lightweight staging-budget verification while extraction runs. */
 export interface FirmwareStagingBudgetCheck {
@@ -59,7 +44,7 @@ const flushStagingBudgetStats = async (
     options.operation,
     options.deadline,
   );
-  const settledStats = await Promise.allSettled(batch.map(optionalLstat));
+  const settledStats = await Promise.allSettled(batch.map(lstatStagedEntry));
   const firstRejected = settledStats.find(
     (outcome): outcome is PromiseRejectedResult =>
       outcome.status === "rejected",
@@ -105,14 +90,14 @@ export const checkFirmwareStagingBudget = async (
     throwIfFirmwareInventoryCancelled(signal, operation, deadline);
     const directory = pending.pop();
     if (directory === undefined) break;
-    const directoryStat = await optionalLstat(directory);
+    const directoryStat = await lstatStagedEntry(directory);
     if (
       directoryStat === undefined ||
       !directoryStat.isDirectory() ||
       directoryStat.isSymbolicLink()
     )
       continue;
-    const handle = await optionalOpendirBuffer(directory);
+    const handle = await openStagedDirectory(directory);
     if (handle === undefined) continue;
     let statBatch: Buffer[] = [];
     for await (const entry of handle) {
