@@ -2335,6 +2335,7 @@
 * **verification:** scan arrow return types in one pass ([#16040](https://github.com/morluto/rea/issues/16040)) ([07bbaee](https://github.com/morluto/rea/commit/07bbaee8940135b2ed6309635d8858ec1ec36cca))
 * **verify:** reuse browser verifier MCP constructors ([0e824bd](https://github.com/morluto/rea/commit/0e824bdff111c3cf4b425967e98130cf82f45459))
 * **verify:** share Android and Harmony MCP lifecycle ([bf3c548](https://github.com/morluto/rea/commit/bf3c548f43bb5b42b64302833fe442e1baf45bf9))
+* **verify:** share fixture-owned MCP sessions ([b80cf0a](https://github.com/morluto/rea/commit/b80cf0a4bf09795e8d9daf155661b9f18266b9f6))
 * **vibe:** share TOML edit context typing ([#16990](https://github.com/morluto/rea/issues/16990)) ([1610a52](https://github.com/morluto/rea/commit/1610a52985c14b53786ca70ebd537195dea6eef0))
 * **views:** build GraphQL filters in the row selector ([#16760](https://github.com/morluto/rea/issues/16760)) ([18715b4](https://github.com/morluto/rea/commit/18715b45acc6b2386538b81e2c5de307ddb6964d))
 * **views:** construct source-location pages once ([#16872](https://github.com/morluto/rea/issues/16872)) ([c38551a](https://github.com/morluto/rea/commit/c38551a79a79d0fc170e284acc953fc07b2cd4f0))
