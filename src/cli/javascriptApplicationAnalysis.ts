@@ -115,6 +115,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
   environment: Readonly<Record<string, string | undefined>>,
   signal?: AbortSignal,
   delivery?: {
+    readonly callerInputPath?: string;
     readonly detail: "complete" | "summary" | undefined;
     readonly evidenceOutput: string | undefined;
     readonly view?: AnalysisViewRequest;
@@ -275,7 +276,10 @@ export const runJavaScriptApplicationCommand =
     host: CliJavaScriptAnalysisHost = processJavaScriptAnalysis,
   ) =>
   async (
-    input: object & { readonly source_paths?: readonly string[] | undefined },
+    input: {
+      readonly input_path: string;
+      readonly source_paths?: readonly string[] | undefined;
+    },
     {
       signal,
       delivery,
@@ -299,7 +303,9 @@ export const runJavaScriptApplicationCommand =
       },
       environment,
       signal,
-      delivery,
+      delivery === undefined
+        ? undefined
+        : { ...delivery, callerInputPath: input.input_path },
       host,
     );
   };

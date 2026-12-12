@@ -191,6 +191,63 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   );
 });
 
+it.each(["inspect-artifact", "analyze", "analyze-javascript-application"])(
+  "%s leaves a directory input unchanged when the cache is inside it",
+  async (command) => {
+    const root = await createTestTempDirectory("rea-retain-project-");
+    await writeFile(
+      join(root, "app.js"),
+      'import { title } from "./page.js"; console.log(title);',
+    );
+    await writeFile(
+      join(root, "page.js"),
+      'export const title = "Preferences";',
+    );
+    const before = await readdir(root);
+    const { serve } = await workspace({
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CACHE_HOME: join(root, ".cache"),
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    });
+    const run = () => serve([command, root, "--json"]) as Promise<Output>;
+    const first = await run();
+    expect(await readdir(root)).toEqual(before);
+    expect(first.delivery).toMatchObject({
+      retained: "not-retained",
+      retention_failure: expect.stringContaining("input"),
+      rerun: { complete: ["--detail", "complete"] },
+    });
+    expect(first.evidence_bundle).toBeUndefined();
+    expect((await run()).delivery.evidence_id).toBe(first.delivery.evidence_id);
+  },
+);
+
+it.skipIf(HOST_PLATFORM.platform !== "linux")(
+  "checks a linked cache parent before changing an existing input directory",
+  async () => {
+    const root = await createTestTempDirectory("rea-retain-link-");
+    const project = join(root, "project");
+    const cache = join(root, "cache");
+    const existing = join(project, "rea", "evidence");
+    await mkdir(existing, { recursive: true });
+    await chmod(existing, 0o755);
+    await symlink(project, cache);
+    const { serve } = await workspace({
+      XDG_CACHE_HOME: cache,
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    });
+    const result = (await serve([
+      "inspect-artifact",
+      project,
+      "--json",
+    ])) as Output;
+    expect((await stat(existing)).mode & 0o777).toBe(0o755);
+    expect(await files(existing)).toEqual([]);
+    expect(result.delivery.retained).toBe("not-retained");
+  },
+);
+
 it("retains nothing with --no-retain or a zero setting", async () => {
   const flagged = await workspace();
   const off = await flagged.run("--no-retain");
