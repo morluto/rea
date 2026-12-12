@@ -8,6 +8,7 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -244,17 +245,23 @@ const jsonFileCleanupError = <Value>(
       primary = cancelledBy(operation, carriedReason(cancellation.reason));
   }
   if (primary === undefined) return cleanup;
-  const combined = new EvidenceFileError("read", "io", {
-    path,
-    cause: new AggregateError(
-      [primary, cleanup],
-      "JSON read and cleanup failures",
-      { cause: primary },
-    ),
-    cleanupPrimary: primary,
-    cleanup: cleanup.cleanup,
-    ...childFailureDiagnostics({ primary_error: { error: primary } }),
-  }).bindCleanupDependencies([primary, cleanup]);
+  const combined = analysisErrorWithCleanupDependencies(
+    primary,
+    cleanup,
+    operation,
+    (readFailure, closeFailure) =>
+      new EvidenceFileError("read", "io", {
+        path,
+        cause: new AggregateError(
+          [readFailure, closeFailure],
+          "JSON read and cleanup failures",
+          { cause: readFailure },
+        ),
+        cleanupPrimary: readFailure,
+        cleanup: closeFailure.cleanup,
+        ...childFailureDiagnostics({ primary_error: { error: readFailure } }),
+      }),
+  );
   if (!primary.cleanupIncomplete) rememberJsonReadCleanup(combined, failure);
   return combined;
 };
