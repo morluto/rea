@@ -3505,6 +3505,7 @@
 
 ### Continuous Integration
 
+* bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
