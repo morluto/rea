@@ -285,6 +285,17 @@ export const isGhidraTimeoutFailure = (failure: GhidraSessionError): boolean =>
 export const isGhidraProcessFailure = (failure: GhidraSessionError): boolean =>
   failure instanceof GhidraProcessError || failure.kind === "process";
 
+export const isGhidraStartFailure = (failure: GhidraSessionError): boolean =>
+  failure instanceof GhidraStartError || failure.kind === "start";
+
+export const isGhidraProtocolFailure = (failure: GhidraSessionError): boolean =>
+  failure instanceof GhidraProtocolError || failure.kind === "protocol";
+
+export const isGhidraProcessOrProtocolFailure = (
+  failure: GhidraSessionError,
+): boolean =>
+  isGhidraProcessFailure(failure) || isGhidraProtocolFailure(failure);
+
 export const isGhidraAnalysisTimeoutFailure = (
   failure: GhidraSessionError,
 ): boolean =>

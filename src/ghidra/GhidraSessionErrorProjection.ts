@@ -71,6 +71,9 @@ import {
   isGhidraCancelledFailure,
   isGhidraInputFailureCode,
   isGhidraProcessFailure,
+  isGhidraProcessOrProtocolFailure,
+  isGhidraProtocolFailure,
+  isGhidraStartFailure,
   isGhidraTimeoutFailure,
   isGhidraTypeEditRefusalCode,
   isGhidraCParserLimitCode,
@@ -655,9 +658,9 @@ const projectPrimarySessionError = (
       context,
     );
   const output =
-    failure.kind === "start" ||
+    isGhidraStartFailure(failure) ||
     isGhidraProcessFailure(failure) ||
-    failure.kind === "protocol" ||
+    isGhidraProtocolFailure(failure) ||
     isGhidraTimeoutFailure(failure)
       ? readGhidraFailureOutput(failure.diagnostics.failure_output)
       : undefined;
@@ -1295,9 +1298,8 @@ const projectSigkill = (
   },
 ): AnalysisError | undefined => {
   if (
-    (failure.kind !== "start" &&
-      failure.kind !== "process" &&
-      failure.kind !== "protocol") ||
+    (!isGhidraStartFailure(failure) &&
+      !isGhidraProcessOrProtocolFailure(failure)) ||
     failure.diagnostics.exit_signal !== "SIGKILL"
   )
     return undefined;
@@ -1306,7 +1308,7 @@ const projectSigkill = (
     failure.diagnostics.memory_cgroup,
   );
   if (
-    (failure.kind === "process" || failure.kind === "protocol") &&
+    isGhidraProcessOrProtocolFailure(failure) &&
     failure.diagnostics.stop_requested === false &&
     cgroup.success &&
     cgroup.data.oom_kill_after > cgroup.data.oom_kill_before
@@ -1432,8 +1434,7 @@ const exitedProviderMessage = (
   health: ProviderOperationHealth | undefined,
   source: GhidraSessionSource,
 ): string | undefined => {
-  if (failure.kind !== "process" && failure.kind !== "protocol")
-    return undefined;
+  if (!isGhidraProcessOrProtocolFailure(failure)) return undefined;
   if (
     health === undefined ||
     providerRetryAction(health.state) !== "restart_provider"
