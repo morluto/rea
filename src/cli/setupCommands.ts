@@ -210,7 +210,7 @@ const registerMaintenanceCommands = (
       project: localPathStringSchema
         .optional()
         .describe(
-          "Remove owned Pi and OpenCode registrations in this directory only",
+          "Remove owned registrations from supported project configuration files in this directory only",
         ),
       purgeData: z
         .boolean()
