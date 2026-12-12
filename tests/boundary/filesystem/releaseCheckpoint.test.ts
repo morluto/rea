@@ -733,6 +733,12 @@ it.each([
     accepted: true,
   },
   {
+    form: "equivalent emphasis and entities in diagram alt text",
+    footer: "Follow ![steps & notes](migration.png)",
+    notes: "Follow ![**steps** &amp; notes](migration.png)",
+    accepted: true,
+  },
+  {
     form: "a changed migration diagram destination",
     footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
     notes: "Follow the diagram. ![steps](https://example.com/other.png)",
