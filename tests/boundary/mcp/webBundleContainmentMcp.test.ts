@@ -24,10 +24,7 @@ afterEach(async () => {
 
 it("retains timeout Evidence and recovers on the same MCP server", async () => {
   const browser = await startFakeCdpBrowser({
-    commandResult: ({ method }) =>
-      method === "Debugger.getScriptSource"
-        ? { scriptSource: webBundleContainmentSource }
-        : undefined,
+    scriptSource: webBundleContainmentSource,
   });
   browsers.push(browser);
   const session = createTestBinarySession(() => ({
