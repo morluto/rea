@@ -740,24 +740,30 @@ export const qualcommMbnMetadataSchema = z.strictObject({
   layout: z.enum(["legacy", "elf"]),
   header: z
     .strictObject({
-      version: z.union([z.literal(3), z.literal(5), z.literal(6)]),
+      version: z.union([
+        z.literal(3),
+        z.literal(5),
+        z.literal(6),
+        z.literal(7),
+      ]),
       header_bytes: z.union([z.literal(40), z.literal(48)]),
-      image_id: uint32,
+      image_id: uint32.nullable(),
       image_source: uint32.nullable(),
       image_source_name: z
         .enum(["nand", "nor", "emmc", "emmc-user"])
         .nullable(),
       image_destination: uint32.nullable(),
-      image_size: uint32,
+      image_size: uint32.nullable(),
       code_size: uint32,
-      signature_pointer: uint32,
+      signature_pointer: uint32.nullable(),
       signature_size: uint32,
-      certificate_chain_pointer: uint32,
+      certificate_chain_pointer: uint32.nullable(),
       certificate_chain_size: uint32,
       metadata0_size: uint32.nullable(),
       qti_signature_size: uint32.nullable(),
       metadata1_size: uint32.nullable(),
       qti_certificate_chain_size: uint32.nullable(),
+      common_metadata_size: uint32.nullable(),
       ranges: z.strictObject({
         header: qualcommMbnRangeSchema,
         code: qualcommMbnRangeSchema,
@@ -767,6 +773,7 @@ export const qualcommMbnMetadataSchema = z.strictObject({
         qti_certificate_chain: qualcommMbnRangeSchema.nullable(),
         metadata0: qualcommMbnRangeSchema.nullable(),
         metadata1: qualcommMbnRangeSchema.nullable(),
+        common_metadata: qualcommMbnRangeSchema.nullable(),
       }),
     })
     .nullable(),

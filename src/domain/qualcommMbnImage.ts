@@ -35,14 +35,14 @@ import { CoverageAccumulator } from "./coverageAccumulator.js";
  * the file. That extent is the format's own bound, not a separate byte budget.
  */
 
-const HEADER_BYTES = { 3: 40, 5: 40, 6: 48 } as const;
+const HEADER_BYTES = { 3: 40, 5: 40, 6: 48, 7: 40 } as const;
 export const QUALCOMM_MBN_MAX_HEADER_BYTES = HEADER_BYTES[6];
 const HASH_SEGMENT_TYPE = 2;
 const EXTENDED_PROGRAM_COUNT = 0xffff;
 const UINT32_MAX = 0xffff_ffff;
 const HASH_SIZES = [32, 48, 20] as const;
 
-type MbnVersion = 3 | 5 | 6;
+type MbnVersion = 3 | 5 | 6 | 7;
 type HeaderBytes = (typeof HEADER_BYTES)[MbnVersion];
 type HashSize = (typeof HASH_SIZES)[number];
 
@@ -52,21 +52,22 @@ export interface QualcommMbnByteRange {
 }
 
 export interface QualcommMbnHeader {
-  readonly imageId: number;
+  readonly imageId: number | null;
   readonly version: MbnVersion;
   readonly imageSource: number | null;
   readonly imageSourceName: null;
   readonly imageDestination: number | null;
-  readonly imageSize: number;
+  readonly imageSize: number | null;
   readonly codeSize: number;
-  readonly signaturePointer: number;
+  readonly signaturePointer: number | null;
   readonly signatureSize: number;
-  readonly certificateChainPointer: number;
+  readonly certificateChainPointer: number | null;
   readonly certificateChainSize: number;
   readonly metadata0Size: number | null;
   readonly qtiSignatureSize: number | null;
   readonly metadata1Size: number | null;
   readonly qtiCertificateChainSize: number | null;
+  readonly commonMetadataSize: number | null;
   readonly headerBytes: HeaderBytes;
 }
 
@@ -77,6 +78,7 @@ export interface QualcommMbnRanges {
   readonly certificateChain: QualcommMbnByteRange;
   readonly metadata0: QualcommMbnByteRange | null;
   readonly metadata1: QualcommMbnByteRange | null;
+  readonly commonMetadata: QualcommMbnByteRange | null;
   readonly qtiSignature: QualcommMbnByteRange | null;
   readonly qtiCertificateChain: QualcommMbnByteRange | null;
 }
@@ -208,6 +210,9 @@ const v3PointersPlausible = (
   ranges: QualcommMbnRanges,
 ): boolean => {
   const { code, signature, certificateChain, header } = ranges;
+  const { signaturePointer, certificateChainPointer } = raw;
+  if (signaturePointer === null || certificateChainPointer === null)
+    return false;
   const relative = signature.offset - header.offset;
   const destination = raw.imageDestination ?? 0;
   return [
@@ -219,8 +224,8 @@ const v3PointersPlausible = (
     const cert = sumUint32([start, signature.length]);
     return (
       cert !== null &&
-      pointerOk(signature, raw.signaturePointer, start) &&
-      pointerOk(certificateChain, raw.certificateChainPointer, cert)
+      pointerOk(signature, signaturePointer, start) &&
+      pointerOk(certificateChain, certificateChainPointer, cert)
     );
   });
 };
@@ -231,9 +236,33 @@ const readRawHeader = (
   if (bytes.length < 8) return null;
   const reader = new BinaryReader(bytes, true, "qualcomm-mbn");
   const version = reader.u32(4);
-  if (version !== 3 && version !== 5 && version !== 6) return null;
+  if (version !== 3 && version !== 5 && version !== 6 && version !== 7)
+    return null;
   const headerBytes = HEADER_BYTES[version];
   if (bytes.length < headerBytes) return { truncatedVersion: version };
+  if (version === 7)
+    // Version 7 has no image size or pointer words. Its 40-byte header declares
+    // the common metadata and the sizes of every following region; the code
+    // region of an ELF hash segment is the hash table.
+    return {
+      imageId: null,
+      version,
+      imageSource: null,
+      imageSourceName: null,
+      imageDestination: null,
+      imageSize: null,
+      codeSize: reader.u32(20),
+      signaturePointer: null,
+      signatureSize: reader.u32(32),
+      certificateChainPointer: null,
+      certificateChainSize: reader.u32(36),
+      metadata0Size: reader.u32(12),
+      qtiSignatureSize: reader.u32(24),
+      metadata1Size: reader.u32(16),
+      qtiCertificateChainSize: reader.u32(28),
+      commonMetadataSize: reader.u32(8),
+      headerBytes,
+    };
   return {
     imageId: reader.u32(0),
     version,
@@ -251,6 +280,7 @@ const readRawHeader = (
     metadata1Size: version === 6 ? reader.u32(44) : null,
     qtiSignatureSize: version !== 3 ? reader.u32(8) : null,
     qtiCertificateChainSize: version !== 3 ? reader.u32(12) : null,
+    commonMetadataSize: null,
     headerBytes,
   };
 };
@@ -269,6 +299,7 @@ const fileRanges = (
     length === null ? null : next(length);
   return {
     header: next(raw.headerBytes),
+    commonMetadata: optional(raw.commonMetadataSize),
     metadata0: optional(raw.metadata0Size),
     metadata1: optional(raw.metadata1Size),
     code: next(raw.codeSize),
@@ -294,13 +325,19 @@ const decodeMbnHeader = (
     raw.codeSize,
     raw.signatureSize,
     raw.certificateChainSize,
+    raw.commonMetadataSize ?? 0,
     raw.metadata0Size ?? 0,
     raw.metadata1Size ?? 0,
     raw.qtiSignatureSize ?? 0,
     raw.qtiCertificateChainSize ?? 0,
   ]);
-  const imageLength = raw.headerBytes + raw.imageSize;
-  if (raw.imageSize !== payload || sumSafe([base, imageLength]) === null)
+  // Version 7 has no image size word; every declared region follows the
+  // header. Versions 3, 5 and 6 declare an image size that must match.
+  const imagePayload =
+    raw.version === 7 ? payload : raw.imageSize === payload ? payload : null;
+  const imageLength =
+    imagePayload === null ? null : raw.headerBytes + imagePayload;
+  if (imageLength === null || sumSafe([base, imageLength]) === null)
     return { kind: "rejected" };
   const ranges = fileRanges(raw, base);
   // V5 and V6 may leave OEM pointer words unused. Stored offsets follow the sizes.
@@ -308,6 +345,7 @@ const decodeMbnHeader = (
     return { kind: "rejected" };
   const named = [
     ["image", { offset: base, length: imageLength }],
+    ["common metadata", ranges.commonMetadata],
     ["metadata 0", ranges.metadata0],
     ["metadata 1", ranges.metadata1],
     [codeRole, ranges.code],
@@ -345,6 +383,12 @@ const inspectLegacy = (
     exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
   )
     return unrecognized("bytes are not a Qualcomm MBN header");
+  // Version 7 has no image size word, so a bare file cannot be recognized by
+  // this gate; it is decoded only through a located ELF hash segment.
+  if (parsed.header.version === 7)
+    return unrecognized(
+      "a version 7 header is recognized only inside an ELF hash segment",
+    );
   return { ...parsed, kind: "legacy" };
 };
 
@@ -823,6 +867,7 @@ export type QualcommMbnRegionName =
   | "certificate-chain"
   | "metadata0"
   | "metadata1"
+  | "common-metadata"
   | "qti-signature"
   | "qti-certificate-chain";
 
@@ -853,6 +898,7 @@ export const qualcommMbnStoredRegions = (
     ["certificate-chain", ranges.certificateChain],
     ["metadata0", ranges.metadata0],
     ["metadata1", ranges.metadata1],
+    ["common-metadata", ranges.commonMetadata],
   ];
   return regions.flatMap(([name, range]) =>
     range === null ||
