@@ -1,3 +1,4 @@
+import { nativeAddressCoordinateInputSchema } from "./nativeAddress.js";
 import { ConfigurationError } from "../configurationErrors.js";
 import { err, ok, type Result } from "../result.js";
 
@@ -12,6 +13,7 @@ export const MAX_GHIDRA_SEED_NAME_LENGTH = 2000;
 
 export type GhidraSeedKind = "function" | "code" | "label";
 export interface GhidraSeedEntry {
+  readonly space?: string;
   readonly address: bigint;
   readonly kind: GhidraSeedKind;
   readonly name?: string;
@@ -28,9 +30,24 @@ export const ghidraSeedLineError = (line: number, constraint: string) =>
     ],
   });
 
+const decodedAddressSpace = (space: string | null): string => {
+  if (space === null) return "";
+  const bytes: number[] = [];
+  for (let index = 0; index < space.length;) {
+    if (space[index] === "%") {
+      bytes.push(Number.parseInt(space.slice(index + 1, index + 3), 16));
+      index += 3;
+    } else {
+      bytes.push(space.charCodeAt(index));
+      index += 1;
+    }
+  }
+  return Buffer.from(bytes).toString("utf8");
+};
+
 /**
  * Parse `address<TAB>kind[<TAB>name]` lines. Blank lines and `#` comments are
- * ignored. Addresses are hexadecimal offsets in the default address space.
+ * ignored. Addresses are hexadecimal offsets with an optional encoded address space.
  */
 export const parseGhidraSeeds = (
   text: string,
@@ -51,9 +68,13 @@ export const parseGhidraSeeds = (
         ghidraSeedLineError(number, "expected address<TAB>kind[<TAB>name]"),
       );
     const [address, kind, name] = fields;
-    if (address === undefined || !/^0x[0-9a-fA-F]{1,16}$/u.test(address))
+    const coordinate = nativeAddressCoordinateInputSchema.safeParse(address);
+    if (!coordinate.success || coordinate.data.offset > 0xffffffffffffffffn)
       return err(
-        ghidraSeedLineError(number, "address must be 0x-prefixed hex"),
+        ghidraSeedLineError(
+          number,
+          "address must be 0x-prefixed hex, optionally qualified by an encoded address space",
+        ),
       );
     if (kind !== "function" && kind !== "code" && kind !== "label")
       return err(
@@ -80,8 +101,8 @@ export const parseGhidraSeeds = (
           "a code seed takes no name; add a label seed",
         ),
       );
-    const value = BigInt(address);
-    const key = `${value.toString(16)}:${kind}`;
+    const value = coordinate.data.offset;
+    const key = `${decodedAddressSpace(coordinate.data.space)}:${value.toString(16)}:${kind}`;
     if (seen.has(key))
       return err(
         ghidraSeedLineError(number, `duplicate ${kind} seed at ${address}`),
@@ -89,6 +110,9 @@ export const parseGhidraSeeds = (
     seen.add(key);
     entries.push({
       address: value,
+      ...(coordinate.data.space === null
+        ? {}
+        : { space: coordinate.data.space }),
       kind,
       ...(name === undefined ? {} : { name }),
     });
@@ -110,6 +134,6 @@ export const normalizedGhidraSeeds = (
   entries
     .map(
       (entry) =>
-        `0x${entry.address.toString(16)}\t${entry.kind}${entry.name === undefined ? "" : `\t${entry.name}`}\n`,
+        `${entry.space === undefined ? "" : `${entry.space}:`}0x${entry.address.toString(16)}\t${entry.kind}${entry.name === undefined ? "" : `\t${entry.name}`}\n`,
     )
     .join("");

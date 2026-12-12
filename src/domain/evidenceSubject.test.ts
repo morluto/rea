@@ -38,12 +38,15 @@ describe("persisted observation subject declarations", () => {
         });
         const allowed =
           architecture !== "unsupported" &&
-          (format === "gamecube-dol"
-            ? architecture === "powerpc"
-            : format === "raw-binary" ||
-              !(RAW_ONLY_ARCHITECTURES as readonly unknown[]).includes(
-                architecture,
-              ));
+          (format === "gameboy-rom"
+            ? architecture === "sm83"
+            : format === "gamecube-dol"
+              ? architecture === "powerpc"
+              : format === "raw-binary" ||
+                (architecture !== "sm83" &&
+                  !(RAW_ONLY_ARCHITECTURES as readonly unknown[]).includes(
+                    architecture,
+                  )));
         expect(evidence.success, JSON.stringify(declaration)).toBe(allowed);
         const manifest = evidenceBundleSchema.shape.artifacts.element.safeParse(
           {

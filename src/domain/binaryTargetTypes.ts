@@ -1,4 +1,5 @@
 import type { AnalysisDatabaseEngine } from "./analysisDatabase.js";
+import type { GameBoyHeader } from "./gameBoyRom.js";
 import type { DolHeader } from "./gamecubeDol.js";
 import type {
   ArchitectureVariant,
@@ -21,7 +22,7 @@ import {
   EF_MIPS_NAN2008,
 } from "./mipsElfFlags.js";
 
-/** Provider-neutral CPU families detected from headers or explicitly selected raw loads. */
+/** Provider-neutral CPU families established by headers or explicit format/load selection. */
 export const BINARY_ARCHITECTURES = [
   "x86",
   "x86_64",
@@ -36,6 +37,7 @@ export const BINARY_ARCHITECTURES = [
   "hexagon",
   "xtensa",
   "8051",
+  "sm83",
 ] as const;
 export type BinaryArchitecture = (typeof BINARY_ARCHITECTURES)[number];
 
@@ -132,6 +134,7 @@ export const HEADER_ARCHITECTURE_EXCLUSIONS = [
   ...RAW_ONLY_ARCHITECTURES,
   "hexagon",
   "arm64_32",
+  "sm83",
 ] as const satisfies readonly BinaryArchitecture[];
 
 /** Families recognized in ordinary headers; each format may carry additional facts. */
@@ -449,6 +452,16 @@ type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
  * Each variant carries only metadata established for that exact file kind.
  */
 export type BinaryTarget =
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "gameboy-rom";
+      readonly architecture: "sm83";
+      readonly availableArchitectures: readonly ["sm83"];
+      readonly entryPoint: "0x100";
+      readonly gameBoy: GameBoyHeader;
+      readonly executableRole?: never;
+      readonly managed?: never;
+    })
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
   | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
   | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { GHIDRA_GAME_BOY_LANGUAGE } from "./GhidraGameBoyProfile.js";
 import { resolveGhidraCheckpoint } from "./GhidraCheckpoint.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -83,6 +84,7 @@ import { resolveGhidraAnalysisSeeds } from "./GhidraAnalysisSeeds.js";
 import {
   admitGhidraLanguageOverride,
   readGhidraLanguageCatalog,
+  readGhidraLanguageFingerprint,
 } from "./GhidraLanguageCatalog.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
 import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
@@ -114,6 +116,7 @@ const GHIDRA_ARCHITECTURES = {
   m68k: true,
   hexagon: true,
   xtensa: true,
+  sm83: true,
   "8051": true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 
@@ -667,6 +670,33 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       const installation =
         resolvedInstallation ??
         (await this.#observeInstallation(signal, resourceOwner));
+      if (
+        target.format === "gameboy-rom" &&
+        installation.status === "available"
+      ) {
+        const fingerprint = await readGhidraLanguageFingerprint(
+          installation.installDir,
+          GHIDRA_GAME_BOY_LANGUAGE.languageId,
+          this.#inspectionResources,
+          signal,
+        );
+        if (
+          fingerprint === null ||
+          fingerprint !== profile?.parameters.language_fingerprint
+        )
+          throw new ConfigurationError(
+            "The SM83 processor files differ from the committed Ghidra profile",
+            {
+              settings: [
+                {
+                  setting: "GHIDRA_INSTALL_DIR",
+                  constraint:
+                    "Reopen the target to resolve a profile for the currently installed SM83 language.",
+                },
+              ],
+            },
+          );
+      }
       const created = createGhidraProviderClient({
         config: this.config,
         environment: this.environment,
