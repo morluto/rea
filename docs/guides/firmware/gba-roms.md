@@ -68,7 +68,7 @@ reads the stored members, including `program.bin`, to hash them.
 ## CLI
 
 ```sh
-rea inspect-artifact ./game.gba --detail summary --json
+rea inspect-artifact ./game.gba --detail summary --evidence_output gba-evidence.json --json
 rea extract-artifact ./game.gba --json
 ```
 

@@ -62,7 +62,7 @@ reads the stored members, including `text.bin`, to hash them.
 ## CLI
 
 ```sh
-rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea inspect-artifact ./SLUS_000.01 --detail summary --evidence_output psx-evidence.json --json
 rea extract-artifact ./SLUS_000.01 --json
 ```
 
