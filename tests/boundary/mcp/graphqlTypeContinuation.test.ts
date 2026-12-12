@@ -1,12 +1,15 @@
 import { expect, it } from "vitest";
+import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { callStructured } from "../../support/mcp/mcpFixture.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import {
   GRAPHQL_CONTRACT_PROFILE,
   type GraphqlContract,
-} from "../apiContract/graphqlContract.js";
-import { projectAnalysisView } from "./analysisView.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+} from "../../../src/domain/apiContract/graphqlContract.js";
 
-it("returns a large retained GraphQL type and continues with the next type", () => {
+it("delivers a complete oversized GraphQL type and its successor through MCP", async () => {
   const sha256 = "a".repeat(64);
   const names = ["LongType".padEnd(ANALYSIS_VIEW_PAGE_BYTES, "A"), "Query"];
   const types: GraphqlContract["types"] = names.map((name, index) => ({
@@ -66,31 +69,39 @@ it("returns a large retained GraphQL type and continues with the next type", () 
     },
     limitations: [],
   };
-  const read = (offset: number) =>
-    projectAnalysisView(
-      {
-        evidenceId: `ev_${sha256}`,
-        operation: "inspect_api_contract",
-        predicateType: "fixture",
-        normalizedResult: report,
-        artifact: report.artifact,
-        limitations: [],
-      },
-      { kind: "graphql-contract", collection: "types", offset, limit: 2 },
-    );
 
-  expect(read(0)).toMatchObject({
-    ok: true,
-    value: {
-      items: [{ type_id: types[0]!.type_id, name: names[0] }],
-      coverage: { total: 2, next_offset: 1 },
+  const { session, client } = await connectRetainedFacts();
+  const parent = createEvidence(
+    { ...report.artifact, format: "file" },
+    { id: "rea-workflow", name: "REA workflow", version: "1" },
+    {
+      operation: "inspect_api_contract",
+      parameters: {},
+      result: report,
+      confidence: "derived",
+      limitations: [],
     },
-  });
-  expect(read(1)).toMatchObject({
-    ok: true,
-    value: {
-      items: [{ type_id: types[1]!.type_id, name: "Query" }],
-      coverage: { total: 2, next_offset: null },
-    },
-  });
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = async (offset: number) => {
+    const evidence = parseEvidence(
+      await callStructured(client, "inspect_analysis_view", {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: {
+          kind: "graphql-contract",
+          collection: "types",
+          offset,
+          limit: 3,
+        },
+      }),
+    );
+    const page = analysisViewResultSchema.parse(evidence.normalized_result);
+    expect(page).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      coverage: { total: 2, next_offset: offset === 0 ? 1 : null },
+      items: [{ name: names[offset], type_id: types[offset]!.type_id }],
+    });
+  };
+  await read(0);
+  await read(1);
 });
