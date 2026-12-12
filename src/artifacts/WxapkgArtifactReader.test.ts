@@ -387,6 +387,7 @@ describe("WxapkgArtifactReader data region", () => {
       async (reader) => {
         await expect(list(reader)).rejects.toMatchObject({
           reason: "truncated",
+          message: expect.stringMatching(/^wxapkg is truncated: /u),
         });
       },
     );
