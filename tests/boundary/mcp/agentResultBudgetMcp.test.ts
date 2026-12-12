@@ -281,19 +281,38 @@ it.each([
     });
     // A summary that fits is delivered; one whose answer is over the budget
     // too is refused with the same delivery facts. Either names next.
-    const delivery = (
+    const refused =
       delivered.isError === true
-        ? (
-            parseMcpToolError(delivered).error.details as {
-              readonly reported_limits: { readonly agent_budget: Delivery };
-            }
-          ).reported_limits.agent_budget
-        : deliveryOf(delivered)
+        ? parseMcpToolError(delivered).error
+        : undefined;
+    const details = refused?.details as
+      | {
+          readonly reported_limits: { readonly agent_budget: Delivery };
+          readonly limit: Record<string, unknown>;
+          readonly refusal: Record<string, unknown>;
+        }
+      | undefined;
+    const delivery = (
+      details === undefined
+        ? deliveryOf(delivered)
+        : details.reported_limits.agent_budget
     ) as Delivery & { readonly budget_source?: string };
-    if (delivered.isError === true)
-      expect(parseMcpToolError(delivered).error.code).toBe(
-        "resource_constraint",
-      );
+    if (refused !== undefined) {
+      expect(refused.code).toBe("resource_constraint");
+      expect(details?.limit).toMatchObject({
+        setting: AGENT_RESULT_BUDGET_SETTING,
+        effective_value: budget,
+        unit: "bytes",
+        source,
+        applies_at: "next_operation",
+      });
+      expect(details?.refusal).toMatchObject({
+        kind: "adjustable_budget",
+        setting: AGENT_RESULT_BUDGET_SETTING,
+        effective_value: budget,
+        source,
+      });
+    }
     expect(delivery).toMatchObject({
       budget_bytes: budget,
       budget_source: source,
