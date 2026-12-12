@@ -12,6 +12,7 @@ import { err, ok } from "../domain/result.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { hopperDeclinedArchitectureReason } from "./HopperAnalysisProfile.js";
 import { HopperClient } from "./HopperClient.js";
+import { procedureIdentity } from "./HopperReplyContracts.fixture.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -226,13 +227,6 @@ describe("Hopper relationship coverage", () => {
     async (operation, directions) => {
       const config = parseConfig({});
       if (!config.ok) throw config.error;
-      const identity = (address: string) => ({
-        address,
-        name: address,
-        symbol: null,
-        classification: null,
-        body: { available: false as const, reason: "unknown" },
-      });
       const source =
         operation === "analyze_function"
           ? {
@@ -241,7 +235,7 @@ describe("Hopper relationship coverage", () => {
               assembly: [],
               comments: [],
               callers: [],
-              callees: [identity("0x2000")],
+              callees: [procedureIdentity("0x2000")],
               incoming_references: [],
               outgoing_references: [],
               referenced_strings: [],
@@ -262,7 +256,7 @@ describe("Hopper relationship coverage", () => {
             ok(
               method === "rea_caller_base"
                 ? {
-                    target: identity("0x1000"),
+                    target: procedureIdentity("0x1000"),
                     instructions: ["0x1000"],
                     instructions_complete: true,
                     callers: [],
@@ -270,7 +264,7 @@ describe("Hopper relationship coverage", () => {
                   }
                 : method === "rea_caller_scan_target"
                   ? {
-                      target: identity("0x1000"),
+                      target: procedureIdentity("0x1000"),
                       instructions: ["0x1000"],
                       instructions_complete: true,
                     }
@@ -350,15 +344,8 @@ describe("Hopper caller reconciliation failures", () => {
   it("keeps the native caller reply when a later scan page fails", async () => {
     const config = parseConfig({});
     if (!config.ok) throw config.error;
-    const identity = (address: string) => ({
-      address,
-      name: address,
-      symbol: null,
-      classification: null,
-      body: { available: false as const, reason: "unknown" },
-    });
     const native = {
-      target: identity("0x1000"),
+      target: procedureIdentity("0x1000"),
       instructions: ["0x1000"],
       instructions_complete: true,
       callers: ["0x1111"],
@@ -380,7 +367,7 @@ describe("Hopper caller reconciliation failures", () => {
               oversized: false,
               items: [
                 {
-                  caller: identity("0x3000"),
+                  caller: procedureIdentity("0x3000"),
                   callees: ["0x1000"],
                   references: [],
                 },

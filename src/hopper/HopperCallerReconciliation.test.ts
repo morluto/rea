@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { err, ok } from "../domain/result.js";
 import type { HopperClient } from "./HopperClient.js";
+import { procedureIdentity } from "./HopperReplyContracts.fixture.js";
 import { reconcileHopperCallers } from "./HopperCallerReconciliation.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import {
@@ -16,15 +17,8 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 
-const identity = (address: string) => ({
-  address,
-  name: address,
-  symbol: null,
-  classification: null,
-  body: { available: false as const, reason: "unknown" },
-});
-const target = identity("0x2000");
-const caller = identity("0x3000");
+const target = procedureIdentity("0x2000");
+const caller = procedureIdentity("0x3000");
 const edge = {
   source_address: "0x3004",
   target_address: "0x2000",
@@ -56,7 +50,7 @@ const page = (start: number) => ({
   items:
     start === 0
       ? Array.from({ length: 64 }, (_, index) => ({
-          caller: identity(`0x${(0x4000 + index).toString(16)}`),
+          caller: procedureIdentity(`0x${(0x4000 + index).toString(16)}`),
           callees: [],
           references: [],
         }))
@@ -166,7 +160,7 @@ it("builds one forward index for successive queries in a workflow", async () => 
   ).toHaveLength(4);
 });
 it("links each compact call site to its owning caller address", async () => {
-  const other = identity("0x5000");
+  const other = procedureIdentity("0x5000");
   const otherEdge = {
     ...compactEdge,
     source_address: "0x5004",
