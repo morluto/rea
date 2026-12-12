@@ -18,10 +18,6 @@ import {
 import { desktopCoverageSchema } from "../desktopApplication.js";
 import { nativeFunctionMatchingContextSchema } from "../native/functionMatching.js";
 import {
-  rustBinaryViewPageSchema,
-  rustBinaryViewRequestSchema,
-} from "../rust/rustBinaryQuery.js";
-import {
   analysisViewCoverageSchema,
   nullableCollectionViewCoverageSchema,
 } from "./analysisViewCoverage.js";
@@ -198,10 +194,6 @@ import {
   qlogViewPageSchema,
   qlogViewRequestSchema,
 } from "./qlogCaptureView.js";
-import {
-  rustBinarySummarySchema,
-  rustBinaryViewContextSchema,
-} from "./rustBinaryView.js";
 import {
   wasmViewItemSchema,
   wasmViewRequestSchema,
