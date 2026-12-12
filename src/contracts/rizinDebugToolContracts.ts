@@ -98,10 +98,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
   },
   {
     name: "rizin_debug_session_status",
-    ...toolContractMetadata(
-      "rizin_debug_session_status",
-      toolEffects({ mutatesSession: true }),
-    ),
+    ...toolContractMetadata("rizin_debug_session_status", toolEffects()),
     kind: "native-provider",
     description:
       "Return observed lifecycle state and bounded recent NUL-framed output and process diagnostics for one Rizin debugger session; closed_reason says why a closed session stopped, truncation fields report discarded data, and output_invalid_utf8 reports whether invalid UTF-8 has been observed in session frame bytes; recent output may contain replacement characters.",
@@ -144,6 +141,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
         accessesNetwork: true,
         mutatesTarget: true,
         executesForeignCode: true,
+        idempotent: false,
       }),
     ),
     kind: "native-provider",

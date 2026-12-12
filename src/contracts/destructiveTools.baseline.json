@@ -40,5 +40,6 @@
   "start_rizin_debug_session",
   "stop_adb_app",
   "uninstall_adb_package",
+  "unload_frida_script",
   "unset_bookmark"
 ]
