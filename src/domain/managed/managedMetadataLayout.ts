@@ -3,6 +3,7 @@ import { isUtf8 } from "node:buffer";
 
 import { BinaryReader } from "../binaryContainer.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
+import type { ManagedCliHeader, ManagedPeLayout } from "./managedPeReader.js";
 
 import {
   attachManagedDecodeBudget,
@@ -588,3 +589,17 @@ export const metadataRowOffset = (
     );
   return descriptor.offset + (row - 1) * descriptor.rowSize;
 };
+
+/** Read the metadata directory through the section mapping that admitted the CLI header. */
+export const readManagedCliMetadataLayout = (
+  bytes: Buffer,
+  pe: ManagedPeLayout,
+  metadata: ManagedCliHeader["metadata"],
+  maxRepresentationBytes?: number,
+): ManagedMetadataLayout =>
+  readManagedMetadataLayout(
+    bytes,
+    pe.rvaToOffset(metadata.rva, metadata.size, "cli.metadata"),
+    metadata.size,
+    maxRepresentationBytes,
+  );
