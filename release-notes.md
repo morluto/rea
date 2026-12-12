@@ -490,6 +490,7 @@
 * accumulate deduplicated runtime path records directly ([#19000](https://github.com/morluto/rea/issues/19000)) ([defaacd](https://github.com/morluto/rea/commit/defaacd6fe693b30a62f45746e9f4eb24312e276))
 * **adb:** share paged listing result fields ([#17069](https://github.com/morluto/rea/issues/17069)) ([521d31a](https://github.com/morluto/rea/commit/521d31ab5cfa7f51b911298d880f12080e3cedd3))
 * **adb:** share parsed package fields ([#17036](https://github.com/morluto/rea/issues/17036)) ([ca665ed](https://github.com/morluto/rea/commit/ca665ed83fdf512d08b4e486e0803f6af17d0680))
+* **adb:** share the startup notice scan ([40b4f5b](https://github.com/morluto/rea/commit/40b4f5b8ed6dc3456a127a73b139bedbeeb22c11))
 * **analysis-view:** accumulate GPU target totals in one record ([#18894](https://github.com/morluto/rea/issues/18894)) ([1d6c07d](https://github.com/morluto/rea/commit/1d6c07ddde5736a5106234e55318a00cb11d1fc3))
 * **analysis-view:** build the bounded VSIX summary directly ([#18901](https://github.com/morluto/rea/issues/18901)) ([413babd](https://github.com/morluto/rea/commit/413babdb407abbe88d48652555eca70f40176a81))
 * **analysis-view:** collect APK scheme counts with signer facts ([#18829](https://github.com/morluto/rea/issues/18829)) ([fe147ea](https://github.com/morluto/rea/commit/fe147ea797cc8881493423be50aa77af3fe8d16b))
