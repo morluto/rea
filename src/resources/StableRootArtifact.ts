@@ -1,4 +1,8 @@
-import { artifactOperationCause } from "./ArtifactFileOperation.js";
+import {
+  ArtifactFileCleanupFailure,
+  ArtifactFileFailureGroup,
+  artifactOperationCause,
+} from "./ArtifactFileOperation.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
@@ -99,10 +103,25 @@ export const openRootArtifact = async (
         resource,
         handle: cause.owner,
       });
-      if (cleanup.kind === "failed")
+      if (cleanup.kind === "failed") {
+        if (
+          failure instanceof ArtifactFileCleanupFailure ||
+          failure instanceof ArtifactFileFailureGroup
+        ) {
+          const grouped = resourceScope.cleanupFailure(
+            { kind: "failed", cause: failure },
+            [cleanup],
+          );
+          throw new ArtifactFileFailureGroup(
+            failure,
+            ArtifactReaderFailure.cleanupObservation(cleanup.cause, resource),
+            grouped.cleanupLeases,
+          );
+        }
         throw resourceScope.cleanupFailure({ kind: "failed", cause: failure }, [
           cleanup,
         ]);
+      }
     }
     throw failure;
   }

@@ -68,7 +68,10 @@ import {
   classifyStableRootArtifactHandle,
   type HashResult,
 } from "../ArtifactHash.js";
-import type { ArtifactInventoryOptions } from "./types.js";
+import type {
+  ArtifactInventoryOptions,
+  ArtifactInventoryRootNativeFacts,
+} from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
 import { hasDiskImageSignature } from "../../domain/apple/diskImageFormat.js";
 import {
@@ -94,8 +97,19 @@ interface RootClassification {
 type RootInventoryClassification = RootClassification & {
   readonly rootSource: RootInventorySource | undefined;
   readonly readerAdmission: ArtifactReaderAdmission | undefined;
+  readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
   readonly recognitionLimitations?: readonly string[];
 };
+
+const asRootNativeFormat = (
+  format: string,
+): ArtifactInventoryRootNativeFacts["nativeFormat"] =>
+  format === "elf" ||
+  format === "mach-o" ||
+  format === "mach-o-universal" ||
+  format === "pe"
+    ? format
+    : null;
 
 /** The admitted descriptor and the single owner that can confirm its close. */
 export interface RootInventorySource extends StableRegularFileDescriptor {
@@ -117,6 +131,8 @@ export const classifyAndHashRootForInventory = async (
     | "espFlashSelection"
     | "selectedRootFormat"
     | "readerLimits"
+    | "maxRootFileBytes"
+    | "retainRootSource"
   >,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
 ): Promise<RootInventoryClassification> => {
@@ -166,6 +182,15 @@ export const classifyAndHashRootForInventory = async (
         `Root artifact changed before inventory: ${path}`,
         { integrityCheck: "container-identity" },
       );
+    if (
+      options.maxRootFileBytes !== undefined &&
+      initial.size > options.maxRootFileBytes
+    )
+      throw new ArtifactReaderFailure(
+        "limit",
+        `Selected artifact exceeds byte limit (${String(initial.size)} > ${String(options.maxRootFileBytes)} bytes): ${path}`,
+        { boundary: "file-size", observedBytes: BigInt(initial.size) },
+      );
     // Prior probe state can prove replacement without interpreting any bytes.
     const probes = new ArtifactEmbeddedFormatProbes(
       path,
@@ -189,7 +214,7 @@ export const classifyAndHashRootForInventory = async (
         options.expectedRootSha256,
         admittedDigest.sha256,
       );
-    const classified = await classifyRootFormat(
+    const { admission: classified, rootNativeFacts } = await classifyRootFormat(
       path,
       source,
       probes,
@@ -218,10 +243,14 @@ export const classifyAndHashRootForInventory = async (
       value: {
         format,
         digest,
+        rootNativeFacts,
         ...(recognitionLimitations.length === 0
           ? {}
           : { recognitionLimitations }),
-        rootSource: retainSource ? source : undefined,
+        rootSource:
+          retainSource || options.retainRootSource === true
+            ? source
+            : undefined,
         readerAdmission:
           typeof classified !== "string"
             ? classified
@@ -340,6 +369,40 @@ export const hasEmbeddedManagedResources = async (
   return managed.state === "located" && managed.location.resources !== null;
 };
 
+const NO_ROOT_NATIVE_FACTS: ArtifactInventoryRootNativeFacts = {
+  nativeFormat: null,
+  malformedPe: false,
+};
+
+const readRootHeaderEvidence = async (
+  handle: FileHandle,
+  evidence: ArtifactClassificationEvidence,
+  archiveBytes: number,
+  signal?: AbortSignal,
+): Promise<ArtifactClassificationEvidence> => {
+  const fatEvidence = await readRootFatSliceHeaders(handle, evidence, signal);
+  const mzWindowsHeaderRecord = await readRootMzWindowsHeaderRecord(
+    handle,
+    fatEvidence,
+    archiveBytes,
+    signal,
+  );
+  const mzWindowsHeaderSignature =
+    mzWindowsHeaderRecord === undefined
+      ? fatEvidence.mzWindowsHeaderSignature
+      : {
+          offset: mzWindowsHeaderRecord.offset,
+          bytes: mzWindowsHeaderRecord.bytes.subarray(0, 4),
+        };
+  return {
+    ...fatEvidence,
+    ...(mzWindowsHeaderSignature === undefined
+      ? {}
+      : { mzWindowsHeaderSignature }),
+    ...(mzWindowsHeaderRecord === undefined ? {} : { mzWindowsHeaderRecord }),
+  };
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -350,7 +413,12 @@ const classifyRootFormat = async (
   espFlashSelection?: EspFlashSelection,
   selectedRootFormat?: ArtifactInventoryOptions["selectedRootFormat"],
   readerLimits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
-): Promise<ArtifactOccurrence["artifact_format"] | ArtifactFormatAdmission> => {
+): Promise<{
+  readonly admission:
+    | ArtifactOccurrence["artifact_format"]
+    | ArtifactFormatAdmission;
+  readonly rootNativeFacts: ArtifactInventoryRootNativeFacts;
+}> => {
   const { handle } = source;
   const probe = createArtifactClassificationProbe(asarHeaderAdmission);
   const chunk = Buffer.alloc(64 * 1024);
@@ -403,83 +471,110 @@ const classifyRootFormat = async (
         "unavailable",
         `ESP flash image layout is not recognized: ${selected.error}`,
       );
-    return { kind: "esp-flash-image", source, location: selected.value };
+    return {
+      admission: { kind: "esp-flash-image", source, location: selected.value },
+      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+    };
   }
   if (selectedRootFormat === "esp8266-image") {
     const admitted = admitEsp8266ImageHeader(evidence.prefix, archiveBytes);
     if (!admitted.ok)
       throw espImageReaderFailure(admitted.error, "esp8266-image");
-    return "esp8266-image";
+    return {
+      admission: "esp8266-image",
+      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+    };
   }
-  if (nesContainerFormat(evidence.prefix) !== undefined) return "ines";
+  if (nesContainerFormat(evidence.prefix) !== undefined)
+    return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const classificationPath = artifactNameForClassification(
     selectedPath ?? path,
     path,
   );
   const lower = classificationPath.toLowerCase();
-  if (hasZipSignature(evidence.prefix)) return zipRootPackageFormat(lower);
-  if (lower.endsWith(".pkg") && hasXarMagic(evidence.prefix)) return "pkg";
+  if (hasZipSignature(evidence.prefix))
+    return {
+      admission: zipRootPackageFormat(lower),
+      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+    };
+  if (lower.endsWith(".pkg") && hasXarMagic(evidence.prefix))
+    return { admission: "pkg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   if (
     lower.endsWith(".dmg") &&
     (await hasDiskImageSignature(archiveBytes, read))
   )
-    return "dmg";
+    return { admission: "dmg", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: archiveBytes,
       prefix: evidence.prefix,
     })
   )
-    return "uefi";
+    return { admission: "uefi", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const pck = await embeddedProbes.godotPck(evidence.prefix);
-  if (pck !== undefined) return { kind: "godot-pck", source, location: pck };
+  if (pck !== undefined) {
+    const pckHeaderEvidence = await readRootHeaderEvidence(
+      handle,
+      evidence,
+      archiveBytes,
+      signal,
+    );
+    const pckContent = classifyArtifactContent(
+      classificationPath,
+      pckHeaderEvidence,
+      archiveBytes,
+    );
+    return {
+      admission: { kind: "godot-pck", source, location: pck },
+      rootNativeFacts: {
+        nativeFormat: asRootNativeFormat(pckContent.format),
+        malformedPe: pckContent.malformedPe === true,
+      },
+    };
+  }
   // A C3 or S3 dump begins with its bootloader, so the layout is located
   // before the bytes are read as one ESP image.
   const flash = await locateFlash({}, false);
   if (flash.ok)
-    return { kind: "esp-flash-image", source, location: flash.value };
-  const fatEvidence = await readRootFatSliceHeaders(handle, evidence, signal);
-  const mzWindowsHeaderRecord = await readRootMzWindowsHeaderRecord(
+    return {
+      admission: { kind: "esp-flash-image", source, location: flash.value },
+      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+    };
+  const headerEvidence = await readRootHeaderEvidence(
     handle,
-    fatEvidence,
+    evidence,
     archiveBytes,
     signal,
   );
-  const mzWindowsHeaderSignature =
-    mzWindowsHeaderRecord === undefined
-      ? fatEvidence.mzWindowsHeaderSignature
-      : {
-          offset: mzWindowsHeaderRecord.offset,
-          bytes: mzWindowsHeaderRecord.bytes.subarray(0, 4),
-        };
   // The probe stops at its bounded prefix, so a DfuSe trailer is read from
   // the file's own end unless the probe already observed every byte.
   const suffix =
-    fatEvidence.suffix === undefined &&
+    headerEvidence.suffix === undefined &&
     archiveBytes >= DFUSE_SUFFIX_BYTES &&
     hasDfuSePrefix(evidence.prefix)
       ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
-      : fatEvidence.suffix;
+      : headerEvidence.suffix;
   // Likewise the ISO 9660 descriptor signature lies past the bounded prefix.
   const iso9660Descriptor =
-    fatEvidence.iso9660Descriptor === undefined &&
+    headerEvidence.iso9660Descriptor === undefined &&
     archiveBytes >= ISO9660_RECOGNITION_BYTES
       ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
-      : fatEvidence.iso9660Descriptor;
+      : headerEvidence.iso9660Descriptor;
   const classificationEvidence = {
-    ...fatEvidence,
+    ...headerEvidence,
     ...(suffix === undefined ? {} : { suffix }),
     ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
-    ...(mzWindowsHeaderSignature === undefined
-      ? {}
-      : { mzWindowsHeaderSignature }),
-    ...(mzWindowsHeaderRecord === undefined ? {} : { mzWindowsHeaderRecord }),
   };
-  const format = classifyArtifactContent(
+  const content = classifyArtifactContent(
     classificationPath,
     classificationEvidence,
     archiveBytes,
-  ).format;
+  );
+  const format = content.format;
+  const rootNativeFacts: ArtifactInventoryRootNativeFacts = {
+    nativeFormat: asRootNativeFormat(format),
+    malformedPe: content.malformedPe === true,
+  };
   // Only bytes no other format claims may lead a located ZIP, so an
   // executable with an appended archive keeps its executable classification.
   if (
@@ -487,7 +582,7 @@ const classifyRootFormat = async (
     !claimsExecutableHeader(evidence.prefix, archiveBytes) &&
     (await hasTrailingZipArchive(archiveBytes, read))
   )
-    return zipRootPackageFormat(lower);
+    return { admission: zipRootPackageFormat(lower), rootNativeFacts };
   if (["elf", "pe", "mach-o", "mach-o-universal"].includes(format)) {
     const embeddedProbe = await classifyEmbeddedExecutablePackage(
       embeddedProbes,
@@ -509,11 +604,14 @@ const classifyRootFormat = async (
           readerLimits.node_sea,
         );
         return {
-          kind: "node-sea",
-          source,
-          location: embedded.location,
-          decoded,
-          limits: readerLimits.node_sea,
+          admission: {
+            kind: "node-sea",
+            source,
+            location: embedded.location,
+            decoded,
+            limits: readerLimits.node_sea,
+          },
+          rootNativeFacts,
         };
       } catch (cause: unknown) {
         if (
@@ -527,36 +625,48 @@ const classifyRootFormat = async (
         ) {
           abortIfNeeded(signal);
           embeddedProbes.recordNodeSeaRecognitionFailure(cause);
-          return format;
+          return { admission: format, rootNativeFacts };
         }
         throw cause;
       }
     }
     if (embedded?.format === "bun-standalone")
-      return { kind: "bun-standalone", source, probe: embedded.probe };
+      return {
+        admission: { kind: "bun-standalone", source, probe: embedded.probe },
+        rootNativeFacts,
+      };
     if (embedded?.format === "deno-standalone")
-      return { kind: "deno-standalone", source, probe: embedded.probe };
+      return {
+        admission: { kind: "deno-standalone", source, probe: embedded.probe },
+        rootNativeFacts,
+      };
     if (embedded?.format === "dotnet-bundle")
       return {
-        kind: "dotnet-bundle",
-        source,
-        headerOffset: embedded.headerOffset,
+        admission: {
+          kind: "dotnet-bundle",
+          source,
+          headerOffset: embedded.headerOffset,
+        },
+        rootNativeFacts,
       };
     // A valid cookie also proves enough bytes for a thin Mach-O identity;
     // PE and universal Mach-O classification already require stronger proof.
     if (embedded?.format === "pyinstaller")
       return {
-        kind: "pyinstaller",
-        source,
-        cookie: embedded.cookie,
-        carrierPathDialect: format === "pe" ? "windows" : "posix",
+        admission: {
+          kind: "pyinstaller",
+          source,
+          cookie: embedded.cookie,
+          carrierPathDialect: format === "pe" ? "windows" : "posix",
+        },
+        rootNativeFacts,
       };
     if (
       format === "elf" &&
       embedded === undefined &&
       (await locatesQualcommMbnHashSegment(read, archiveBytes))
     )
-      return "qualcomm-mbn";
+      return { admission: "qualcomm-mbn", rootNativeFacts };
     // An assembly that embeds manifest resources lists them; a carried
     // package or an unresolved recognition keeps its own classification.
     if (format === "pe" && embeddedProbe.status === "absent") {
@@ -564,7 +674,14 @@ const classifyRootFormat = async (
       // leads its probes, reports the CLI header.
       const managed = await embeddedProbes.managedImage();
       if (managed.state === "located" && managed.location.resources !== null)
-        return { kind: "dotnet-assembly", source, location: managed.location };
+        return {
+          admission: {
+            kind: "dotnet-assembly",
+            source,
+            location: managed.location,
+          },
+          rootNativeFacts,
+        };
     }
   }
   if (
@@ -573,17 +690,20 @@ const classifyRootFormat = async (
     evidence.asarHeader.extents.archiveBytes === archiveBytes
   ) {
     return {
-      kind: "asar",
-      source,
-      extents: {
-        archiveBytes,
-        headerBytes: evidence.asarHeader.extents.headerBytes,
-        jsonBytes: evidence.asarHeader.extents.jsonBytes,
+      admission: {
+        kind: "asar",
+        source,
+        extents: {
+          archiveBytes,
+          headerBytes: evidence.asarHeader.extents.headerBytes,
+          jsonBytes: evidence.asarHeader.extents.jsonBytes,
+        },
+        headerAdmission: evidence.asarHeader.admission,
       },
-      headerAdmission: evidence.asarHeader.admission,
+      rootNativeFacts,
     };
   }
-  return format;
+  return { admission: format, rootNativeFacts };
 };
 
 /** Read exact FAT header windows missed by the bounded prefix probe. */
