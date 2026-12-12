@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  assertReplay,
   createGhidraVerifierMcpOperations,
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
@@ -197,13 +198,7 @@ try {
           parseEvidence(evidence).subject?.identity.architecture,
           "powerpc",
         );
-      await call("open_binary", {
-        path: fixture.path,
-        provider_id: "ghidra",
-        snapshot_path: snapshotPath,
-      });
-      assert.deepEqual(await call("list_procedures"), procedures);
-      await call("close_binary");
+      await assertReplay(call, fixture.path, snapshotPath, procedures);
 
       // Same public operation through CLI, not a private injected provider.
       const cli = await commands.exec(
