@@ -190,6 +190,15 @@ it("advertises inspect_macho's temporary private operand filesystem writes", () 
   });
 });
 
+it("advertises type reference search with the same evidence effects as type inspection", () => {
+  const search = contractNamed("find_native_type_references");
+  expect(search?.effects).toEqual(
+    contractNamed("inspect_native_data_type")?.effects,
+  );
+  expect(search?.effects).toMatchObject({ mutatesTarget: false });
+  expect(search?.annotations).toMatchObject({ destructiveHint: false });
+});
+
 it("advertises search_instructions with search_bytes' evidence-only effects", () => {
   const contract = contractNamed("search_instructions");
   expect(contract?.effects).toEqual(contractNamed("search_bytes")?.effects);

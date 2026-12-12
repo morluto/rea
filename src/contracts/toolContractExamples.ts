@@ -23,6 +23,10 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   procedure_info: { procedure: "main" },
   trace_native_values: { procedure: "0x1000" },
   inspect_native_data_type: { type: "/MyStruct" },
+  find_native_type_references: {
+    type: "/rea_caller_defined/session",
+    field: "mask",
+  },
   define_native_data_types: {
     declarations: "struct session { int id; struct session *next; };",
   },

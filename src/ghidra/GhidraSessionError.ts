@@ -280,7 +280,9 @@ export const isGhidraInputFailureCode = (code: string | undefined): boolean =>
   code === "file_offset_unmapped" ||
   code === "procedure_ambiguous" ||
   code === "file_offset_ambiguous" ||
-  code === "ambiguous";
+  code === "ambiguous" ||
+  code === "data_type_not_found" ||
+  code === "data_type_field_not_found";
 
 /** Bind session-failure construction to its causal diagnostic scope. */
 /**
