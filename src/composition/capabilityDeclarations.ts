@@ -65,6 +65,7 @@ import {
   WEB_SCRIPT_EXPORT_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
 } from "../domain/investigationProviders.js";
+import { SOLANA_PROGRAM_PROVIDER_IDENTITY } from "../solana/SolanaProviderIdentity.js";
 import { SQLITE_PROVIDER_IDENTITY } from "../domain/sqlite/SqliteProviderIdentity.js";
 import {
   WEB_MODULE_TRACE_PROVIDER,
@@ -632,6 +633,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(SIGROK_PROVIDER_IDENTITY, {
         group: "SIGNAL_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solanaProgram: {
+    providers: [
+      providerBinding(SOLANA_PROGRAM_PROVIDER_IDENTITY, {
+        group: "SOLANA_TOOL_CONTRACTS",
       }),
     ],
   },

@@ -83,3 +83,14 @@ website/.i18n-*/
 .impeccable/
 PRODUCT.md
 DESIGN.md
+
+# local build output (contains absolute /Users paths)
+tests/fixtures/nativeaot/obj/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id.json
+*keypair*.json
+*.log

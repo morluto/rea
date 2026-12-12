@@ -34,6 +34,7 @@ import {
   evmHostSupported,
   evmLimiterAvailability,
 } from "../evm/EvmoleInterfaceProvider.js";
+import { createSolanaToolServices } from "./solana.js";
 import { createSqliteDatabaseService } from "./sqlite.js";
 import { createDesktopApplicationService } from "./desktop.js";
 import { DesktopBuildComputers } from "../application/desktop/DesktopBuildComputers.js";
@@ -121,6 +122,7 @@ import type { SignalRecordingService } from "../application/signals/SignalRecord
 import type { WasmArtifactService } from "../application/wasm/WasmArtifactService.js";
 import type { ApkSignatureService } from "../application/apkSignature/ApkSignatureService.js";
 import type { EvmInterfaceService } from "../application/evm/EvmInterfaceService.js";
+import type { SolanaToolServices } from "../application/solana/SolanaToolServices.js";
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
 import type { Il2cppMetadataService } from "../application/il2cpp/Il2cppMetadataService.js";
 import type { GoBinaryService } from "../application/go/GoBinaryService.js";
@@ -165,6 +167,7 @@ export interface CapabilityServiceOptions {
   readonly wasmArtifact?: WasmArtifactService;
   readonly apkSignature?: ApkSignatureService;
   readonly evmInterface?: EvmInterfaceService;
+  readonly solanaProgram?: SolanaToolServices;
   readonly sqliteDatabase?: SqliteDatabaseService;
   readonly binaryLayout?: BinaryLayoutService;
   readonly goBinary?: GoBinaryService;
@@ -332,6 +335,10 @@ const modules = {
             },
           }),
     }),
+  ),
+  solanaProgram: service(
+    ({ environment, options }) =>
+      options.solanaProgram ?? createSolanaToolServices(environment),
   ),
   sqliteDatabase: service(
     ({ environment, options }) =>
