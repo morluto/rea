@@ -118,6 +118,11 @@ single-parameter syntax limit remain fixed ceilings; see
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 
+`inspect_visual_basic` does not refuse at `max_objects`, `max_controls` or
+`max_methods`: it returns a partial report whose `coverage.stop_reason` names
+the cap that stopped the work. See
+[Visual Basic 5/6](../guides/native/visual-basic.md).
+
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
 `max_file_bytes`, a decoded section-name table above it, or more notes than
 `max_entries` with `details.limit` naming that field
@@ -135,7 +140,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
-`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
+`inspect_pe_resources` (`max_entries`), `inspect_visual_basic` (`max_file_bytes`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
@@ -193,7 +198,7 @@ whose declared count exceeds `max_entries` reports that count as
 
 ### Static reader read allowance
 
-`inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
+`inspect_pe_imports`, `inspect_pe_resources`, `inspect_visual_basic`, `inspect_pe_load_config`,
 `inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
