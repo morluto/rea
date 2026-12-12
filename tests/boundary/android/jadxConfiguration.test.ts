@@ -1,5 +1,8 @@
 import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
-import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import {
+  HOST_PLATFORM,
+  type HostPlatform,
+} from "../../../src/platform/HostPlatform.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -36,9 +39,10 @@ import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 const inspectJadxAvailability = (
   environment: Parameters<typeof inspectAvailability>[0],
   signal?: AbortSignal,
+  host: HostPlatform = HOST_PLATFORM,
 ) =>
   inspectAvailability(environment, {
-    host: HOST_PLATFORM,
+    host,
     resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
     signal,
   });
@@ -48,11 +52,12 @@ const it = test.skipIf(process.platform === "win32");
 const resolveConfiguration = async (
   environment: Parameters<typeof resolveJadxConfigurationInputs>[0],
   operation: Parameters<typeof resolveJadxConfigurationInputs>[1],
+  host: HostPlatform = HOST_PLATFORM,
 ) => {
   const configuration = await resolveJadxConfigurationInputs(
     environment,
     operation,
-    HOST_PLATFORM,
+    host,
   );
   await validateJadxConfiguration(configuration, environment, operation, {
     resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
@@ -138,6 +143,47 @@ it("accepts a full JDK and canonicalizes the selected JAR", async () => {
     jar: await realpath(jar),
     java: join(javaHome, "bin", "java"),
     jvmArguments: [],
+  });
+});
+
+it("admits an Android (Termux) host for JADX configuration", async () => {
+  const root = await createTestTempDirectory("rea-jadx-android-host-");
+  const jar = join(root, "jadx-headless-mcp.jar");
+  const javaHome = await createFakeJdk(root);
+  await writeJadxJarInventory(jar);
+  const environment = { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome };
+  const androidHost: HostPlatform = {
+    platform: "android",
+    architecture: "arm64",
+  };
+
+  await expect(
+    resolveConfiguration(environment, "inspect_android_package", androidHost),
+  ).resolves.toEqual({
+    jar: await realpath(jar),
+    java: join(javaHome, "bin", "java"),
+    jvmArguments: [],
+  });
+  await expect(
+    inspectJadxAvailability(environment, undefined, androidHost),
+  ).resolves.toMatchObject({ status: "available" });
+});
+
+it("still rejects an unsupported host for JADX configuration", async () => {
+  const root = await createTestTempDirectory("rea-jadx-unsupported-host-");
+  const jar = join(root, "jadx-headless-mcp.jar");
+  const javaHome = await createFakeJdk(root);
+  await writeJadxJarInventory(jar);
+
+  await expect(
+    resolveConfiguration(
+      { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome },
+      "inspect_android_package",
+      { platform: "freebsd", architecture: "x64" },
+    ),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    reason: expect.stringContaining("unsupported on freebsd/x64"),
   });
 });
 
