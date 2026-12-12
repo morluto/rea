@@ -30,6 +30,7 @@ import {
 import type { VerifiedLinuxHopperPackage } from "./LinuxHopperPublisher.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import * as nativeCommands from "../process/ExecFileOutput.js";
+import { LinuxHopperPythonError } from "./LinuxHopperPython.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
@@ -41,6 +42,11 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
     hopperSetupSupported: true,
   };
   archive = new Uint8Array([1, 2, 3]);
+  installedHold: {
+    unfinishedTransaction?: LinuxPackageInstallFailure["unfinishedTransaction"];
+    unfinishedDescendants?: LinuxPackageInstallFailure["unfinishedDescendants"];
+    censusIncomplete?: true;
+  } = {};
   archiveOk = true;
   installSucceeds = true;
   cleanupFails = false;
@@ -122,9 +128,24 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
     if (!this.verifiedBeforeInstall)
       throw new Error("Package manager ran before publisher verification");
     this.installed.push({ family, archive });
+    const carried = {
+      ...(this.installedHold.unfinishedTransaction === undefined
+        ? {}
+        : {
+            unfinishedTransaction: this.installedHold.unfinishedTransaction,
+          }),
+      ...(this.installedHold.unfinishedDescendants === undefined
+        ? {}
+        : {
+            unfinishedDescendants: this.installedHold.unfinishedDescendants,
+          }),
+      ...(this.installedHold.censusIncomplete === true
+        ? { censusIncomplete: true as const }
+        : {}),
+    };
     const outcome: LinuxPackageInstallOutcome = this.installSucceeds
-      ? { status: "installed" }
-      : { status: "failed", failure: this.packageFailure };
+      ? { status: "installed", ...carried }
+      : { status: "failed", failure: this.packageFailure, ...carried };
     return Promise.resolve(outcome);
   };
   launcherStatus = (): Promise<LinuxHopperLauncherStatus> =>
@@ -324,9 +345,13 @@ describe("Linux Hopper installation", () => {
     (family, executable, packages) => {
       const root = linuxHopperInstallDisclosure(family, true).commands;
       const nonRoot = linuxHopperInstallDisclosure(family, false).commands;
-      expect(root.some((command) => command.startsWith(`${executable} `))).toBe(
-        true,
-      );
+      expect(
+        root.some((command) =>
+          command.startsWith(
+            `/usr/bin/timeout --signal=TERM --kill-after=5s 900s ${executable} `,
+          ),
+        ),
+      ).toBe(true);
       for (const dependency of packages)
         expect(
           root.some((command) => command.split(" ").includes(dependency)),
@@ -334,8 +359,9 @@ describe("Linux Hopper installation", () => {
       expect(
         nonRoot.some(
           (command) =>
-            command.startsWith(`pkexec ${executable} `) &&
-            command.includes(`"<verified-hopper.${family}>"`),
+            command.startsWith(
+              `pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s ${executable} `,
+            ) && command.includes(`"<verified-hopper.${family}>"`),
         ),
       ).toBe(true);
     },
@@ -344,7 +370,9 @@ describe("Linux Hopper installation", () => {
   it.each([true, false])(
     "keeps installed apt dependencies at their versions while Hopper may upgrade (root: %s)",
     (isRoot) => {
-      const prefix = isRoot ? "" : "pkexec ";
+      const prefix = isRoot
+        ? "/usr/bin/timeout --signal=TERM --kill-after=5s 900s "
+        : "pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s ";
       expect(
         linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
       ).toEqual([
@@ -519,6 +547,254 @@ describe("Linux Hopper cleanup and failure details", () => {
     expect(host.cleaned).toEqual(["/tmp/rea test"]);
   });
 
+  it("keeps the staging directory when the package stop was not delivered", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+      unfinishedTransaction: { pid: 4242, startTime: "100" },
+    };
+    expect(await installFixture(host)).toMatchObject({
+      status: "failed",
+      reason: "authorization_or_package_manager",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        reason:
+          "The package transaction may still be running and can still read this directory.",
+        retainUntil: "transaction-exit",
+        transaction: { pid: 4242, startTime: "100" },
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("removes the staging directory when an undelivered stop has no live transaction", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "authorization_or_package_manager",
+    });
+    expect(result).not.toHaveProperty("cleanupFailure");
+    expect(host.cleaned).toEqual(["/tmp/rea test"]);
+  });
+
+  it("keeps the staging directory when the stop census is incomplete", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+      censusIncomplete: true,
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        censusIncomplete: true,
+      },
+    });
+    if (result.status === "failed")
+      expect(result.cleanupFailure).not.toHaveProperty("transaction");
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps an incomplete census with the recorded leader", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+      unfinishedTransaction: { pid: 4242, startTime: "100" },
+      censusIncomplete: true,
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        transaction: { pid: 4242, startTime: "100" },
+        censusIncomplete: true,
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when a successful install still has a descendant", async () => {
+    const host = new RecordingLinuxHost();
+    host.installedHold = {
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      censusIncomplete: true,
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "installed",
+      launcherPath: "/opt/hopper/bin/Hopper",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+        censusIncomplete: true,
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when cancellation follows a recorded reader", async () => {
+    const host = new RecordingLinuxHost();
+    const cause = new Error("caller cancelled after the archive command");
+    host.installPackage = () =>
+      Promise.resolve({
+        status: "cancelled",
+        cause,
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "cancelled",
+      cancellationReason: cause,
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps a reported reader when the completion window was delivered", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: 124,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: true },
+      censusIncomplete: true,
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+        censusIncomplete: true,
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps an earlier reader when a later stop was delivered", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: true },
+    };
+    host.installedHold = {
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "authorization_or_package_manager",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when runtime inspection fails after a recorded reader", async () => {
+    const host = new RecordingLinuxHost();
+    host.installPackage = () =>
+      Promise.resolve({
+        status: "runtime_unavailable",
+        failure: new LinuxHopperPythonError(
+          "query_failed",
+          "Fixture interpreter unavailable",
+        ),
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+      });
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "runtime_dependencies",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+      },
+    });
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory while a recorded worker remains", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: null,
+      completionWindow: { timeoutMs: 900_000, signalDelivered: false },
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+      },
+    });
+    if (result.status === "failed") {
+      expect(result.cleanupFailure).not.toHaveProperty("transaction");
+      expect(result.cleanupFailure).not.toHaveProperty("censusIncomplete");
+    }
+    expect(host.cleaned).toEqual([]);
+  });
+
+  it("keeps the staging directory when the leader exited and a descendant remains", async () => {
+    const host = new RecordingLinuxHost();
+    host.installSucceeds = false;
+    host.packageFailure = {
+      ...host.packageFailure,
+      exitCode: 7,
+      censusIncomplete: true,
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    };
+    const result = await installFixture(host);
+    expect(result).toMatchObject({
+      status: "failed",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        retainUntil: "transaction-exit",
+        descendants: [{ pid: 4242, startTime: "100" }],
+        censusIncomplete: true,
+      },
+    });
+    if (result.status === "failed")
+      expect(result.cleanupFailure).not.toHaveProperty("transaction");
+    expect(host.cleaned).toEqual([]);
+  });
+
   it("preserves a successful install result when temporary cleanup fails", async () => {
     const host = new RecordingLinuxHost();
     host.cleanupFails = true;
@@ -605,6 +881,107 @@ describe("Linux Hopper temporary cleanup ownership", () => {
       }),
     ).toBeUndefined();
     expect(attempts).toBe(2);
+  });
+
+  it("does not remove a directory a package transaction may still read", async () => {
+    const owner = new LinuxHopperTemporaryCleanupOwner();
+    const reason =
+      "The package transaction may still be running and can still read this directory.";
+    owner.retain({
+      path: "/tmp/rea-hopper",
+      reason,
+      retainUntil: "transaction-exit",
+    });
+    let attempts = 0;
+    const report = await owner.retry(async () => {
+      attempts += 1;
+    });
+    expect(report).toMatchObject({
+      resources: ["/tmp/rea-hopper"],
+    });
+    expect(report?.reason).toContain(reason);
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }),
+    ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
+    expect(attempts).toBe(0);
+  });
+
+  it("removes the directory after the recorded transaction exits", async () => {
+    const owner = new LinuxHopperTemporaryCleanupOwner();
+    const states = ["running", "exited"] as const;
+    let index = 0;
+    owner.retain({
+      path: "/tmp/rea-hopper",
+      reason:
+        "The package transaction may still be running and can still read this directory.",
+      retainUntil: "transaction-exit",
+      transaction: { pid: 4242, startTime: "100" },
+    });
+    let attempts = 0;
+    const liveness = () => states[index++] ?? "exited";
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }, liveness),
+    ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
+    expect(attempts).toBe(0);
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }, liveness),
+    ).toBeUndefined();
+    expect(attempts).toBe(1);
+  });
+
+  it("removes the directory after a recorded descendant exits", async () => {
+    const owner = new LinuxHopperTemporaryCleanupOwner();
+    const states = ["running", "exited"] as const;
+    let index = 0;
+    owner.retain({
+      path: "/tmp/rea-hopper",
+      reason:
+        "The package transaction may still be running and can still read this directory.",
+      retainUntil: "transaction-exit",
+      descendants: [{ pid: 4242, startTime: "100" }],
+    });
+    let attempts = 0;
+    const liveness = () => states[index++] ?? "exited";
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }, liveness),
+    ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
+    expect(attempts).toBe(0);
+    expect(
+      await owner.retry(async () => {
+        attempts += 1;
+      }, liveness),
+    ).toBeUndefined();
+    expect(attempts).toBe(1);
+  });
+
+  it("keeps the directory after the recorded leader exits when the census was incomplete", async () => {
+    const owner = new LinuxHopperTemporaryCleanupOwner();
+    owner.retain({
+      path: "/tmp/rea-hopper",
+      reason:
+        "The package transaction may still be running and can still read this directory.",
+      retainUntil: "transaction-exit",
+      transaction: { pid: 4242, startTime: "100" },
+      censusIncomplete: true,
+    });
+    let attempts = 0;
+    expect(
+      await owner.retry(
+        async () => {
+          attempts += 1;
+        },
+        () => "exited",
+      ),
+    ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
+    expect(attempts).toBe(0);
   });
 });
 

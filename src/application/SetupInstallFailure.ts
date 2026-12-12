@@ -126,7 +126,40 @@ const packageManagerRemediation = (
   const excerpt = packageOutputExcerpt(failure);
   const observed =
     excerpt === "" ? "no output was captured." : `its output: ${excerpt}`;
-  return `The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
+  return `${packageTransactionStateText(failure)}The system package-manager command failed (${failure.command}; ${status}); ${observed} Resolve the reported problem, grant the authorization the command needs, or install the planned Hopper package and Linux runtime dependencies manually, then rerun rea setup.`;
+};
+
+const cancelledPackageText = (failure: LinuxPackageInstallFailure): string => {
+  const status =
+    failure.exitCode === null ? "no exit status" : `exit ${failure.exitCode}`;
+  const excerpt = packageOutputExcerpt(failure);
+  const observed =
+    excerpt === "" ? "no output was captured" : `its output: ${excerpt}`;
+  return `${packageTransactionStateText(failure)}The package-manager command was ${failure.command} (${status}); ${observed}. `;
+};
+
+const packageTransactionStateText = (
+  failure: LinuxPackageInstallFailure,
+): string => {
+  const recovery =
+    "Inspect the package state and repair it before retrying so a second transaction does not overlap. ";
+  const window = failure.completionWindow;
+  const active =
+    failure.censusIncomplete === true ||
+    failure.unfinishedTransaction !== undefined ||
+    (failure.unfinishedDescendants?.length ?? 0) > 0 ||
+    window?.signalDelivered === false
+      ? "The package-manager transaction may still be running. "
+      : "";
+  if (window === undefined) return active === "" ? "" : active + recovery;
+  const minutes = window.timeoutMs / 60_000;
+  const bound = Number.isInteger(minutes)
+    ? `${minutes} minutes`
+    : `${window.timeoutMs} ms`;
+  const outcome = window.signalDelivered
+    ? `A stop signal was sent when the completion window of ${bound} elapsed.`
+    : `The completion window of ${bound} elapsed. REA could not confirm delivery of a stop signal.`;
+  return `${outcome} ${active}${recovery}`;
 };
 
 /**
@@ -226,8 +259,7 @@ const stageFailure = (
       return {
         status: "failed",
         code: "setup_cancelled",
-        remediation:
-          "Setup was cancelled. Run rea doctor to inspect the current state before retrying.",
+        remediation: `${packageFailure === undefined ? "" : cancelledPackageText(packageFailure)}Setup was cancelled. Run rea doctor to inspect the current state before retrying.`,
       };
     case "destination_inspection":
       return {
