@@ -174,6 +174,7 @@ const TARGETS: TargetFixtures = {
   "esp-nvs": { ...artifact, format: "esp-nvs" },
   deb: { ...artifact, format: "deb" },
   "labview-rsrc": { ...artifact, format: "labview-rsrc" },
+  "hermes-bytecode": { ...artifact, format: "hermes-bytecode" },
 };
 
 const provider = { id: "fixture", name: "Fixture", version: "1" } as const;
