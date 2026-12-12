@@ -62,7 +62,7 @@ describe.each([
   });
 
   it("stays a launch-only control outside the runtime setting registry", () => {
-    const seeds: (string | undefined)[] = Object.values(ANALYSIS_settingS).map(
+    const seeds: (string | undefined)[] = Object.values(ANALYSIS_SETTINGS).map(
       (definition) =>
         "environment" in definition ? definition.environment : undefined,
     );
