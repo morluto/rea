@@ -165,12 +165,11 @@ export function* decodeAppleDispatchMetadataSteps(
   const string = (address: bigint) => {
     const start = offset(address);
     let end = start;
-    while (end < bytes.length && end - start < 4096 && bytes[end] !== 0) end++;
-    if (end === bytes.length || end - start >= 4096)
-      throw malformedInput(
-        "macho",
-        "Unterminated or oversized metadata string",
-      );
+    // Metadata strings are NUL-terminated C strings with no declared length;
+    // objc4 and the Mach-O format set no cap, so stop only at the terminator.
+    while (end < bytes.length && bytes[end] !== 0) end++;
+    if (end === bytes.length)
+      throw malformedInput("macho", "Unterminated metadata string");
     offset(address, end - start + 1);
     // A metadata C string owns every code point, including an initial U+FEFF.
     return decodeStrictUtf8(bytes.subarray(start, end), "preserve");
