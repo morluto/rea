@@ -33,6 +33,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Differential verification with an external oracle](guides/native/differential-verification-with-external-oracle.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
+- [AutoIt and AutoHotkey executables](guides/native/autoit-autohotkey.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
 - [YARA rule matches](guides/native/yara-matches.md)
