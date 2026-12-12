@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 import type { JsonValue } from "../jsonValue.js";
 import { readRecordedDateTime } from "../offsetDateTime.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -322,11 +323,7 @@ const isAlphanumeric = (character: string | undefined): boolean =>
 /** Source offsets stay UTF-16, while delimiter classification reads complete code points. */
 const previousCharacter = (text: string, at: number): string | undefined => {
   if (at === 0) return undefined;
-  const last = text.charCodeAt(at - 1);
-  if (last >= 0xdc00 && last <= 0xdfff && at > 1) {
-    const first = text.charCodeAt(at - 2);
-    if (first >= 0xd800 && first <= 0xdbff) return text.slice(at - 2, at);
-  }
+  if (splitsSurrogatePair(text, at - 1)) return text.slice(at - 2, at);
   return text[at - 1];
 };
 
