@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,11 +8,11 @@ import {
   NativeCommandFailure,
   XcrunCommandRunner,
 } from "../providers/NativeCommandRunner.js";
-import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import { err } from "../domain/result.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import {
+  exitedNativeCommandCleanupFixture,
   NativeFixtureRunner,
   nativeMachoTargetForFile,
 } from "../../tests/fixtures/nativeCommands.js";
@@ -580,29 +579,9 @@ it.each(
     const path = join(root, "fixture.macho");
     await writeFile(path, inspectionImage());
     const target = await nativeMachoTargetForFile(path);
-    // The exited event handle and cleanup callback are inert; no process starts.
-    const process = Object.assign(new EventEmitter(), {
-      exitCode: 1,
-      signalCode: null,
-      stdout: null,
-      stderr: null,
-      kill: () => {
-        throw new Error("Exited fixture must not be signalled");
-      },
-    });
-    let mayClean = false;
-    let cleanupAttempts = 0;
-    const owner = new ProviderProcessSupervisor({
-      process,
-      ownsProcessLifetime: true,
-      cleanup: async () => {
-        cleanupAttempts++;
-        return mayClean
-          ? { cleaned: true, signaled: false }
-          : { cleaned: false, reason: "worker remains owned" };
-      },
-    });
-    process.emit("close", 1, null);
+    const { owner, cleanup } = exitedNativeCommandCleanupFixture(
+      "worker remains owned",
+    );
     const physical = new Error("physical command read failure");
     const failure = new NativeCommandFailure(
       "lipo",
@@ -652,7 +631,7 @@ it.each(
     onTestFinished(async () => {
       stat.mockRestore();
       descriptorCloseFails = false;
-      mayClean = true;
+      cleanup.allowed = true;
       expect((await client.close()).ok).toBe(true);
     });
     const result = await client.execute(
@@ -704,10 +683,10 @@ it.each(
     expect(blocked.ok).toBe(false);
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toEqual(["native-command-process"]);
-    expect(cleanupAttempts).toBe(1);
-    mayClean = true;
+    expect(cleanup.attempts).toBe(1);
+    cleanup.allowed = true;
     expect((await client.close()).ok).toBe(true);
-    expect(cleanupAttempts).toBe(2);
+    expect(cleanup.attempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
   },
