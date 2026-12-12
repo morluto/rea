@@ -19,11 +19,18 @@ export interface ArtifactInventoryBoundEntry {
   readonly entry: ArtifactEntry;
 }
 
+/** Root-level native header identity and malformed-PE facts resolved by inventory classification. */
+export interface ArtifactInventoryRootNativeFacts {
+  readonly nativeFormat: "elf" | "mach-o" | "mach-o-universal" | "pe" | null;
+  readonly malformedPe: boolean;
+}
+
 /** Borrowed live-reader access valid only for the duration of a scoped inventory consumer. */
 export interface ArtifactInventoryMemberAccess {
   readonly entryForOccurrence: (
     occurrenceId: string,
   ) => ArtifactInventoryBoundEntry | undefined;
+  readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
   readonly rootSize?: number | undefined;
   readonly readRootBytes?:
     | ((maximumBytes: number, signal?: AbortSignal) => Promise<Buffer>)

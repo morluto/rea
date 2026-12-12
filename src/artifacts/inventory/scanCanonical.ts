@@ -160,6 +160,7 @@ const scanCanonical = async <T = undefined>(
     digest: rootDigest,
     rootSource,
     readerAdmission,
+    rootNativeFacts,
     recognitionLimitations,
   } = await classifyAndHashRootForInventory(
     path,
@@ -232,6 +233,7 @@ const scanCanonical = async <T = undefined>(
           entriesById.set(occurrence.occurrence_id, bound);
         const members: ArtifactInventoryMemberAccess = {
           entryForOccurrence: (occurrenceId) => entriesById.get(occurrenceId),
+          ...(rootNativeFacts === undefined ? {} : { rootNativeFacts }),
           releaseResources: async () => {
             const failures: Extract<
               ArtifactCleanupAttempt,
