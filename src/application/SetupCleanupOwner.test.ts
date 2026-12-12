@@ -24,6 +24,30 @@ const errorSources = (error: unknown): ReadonlySet<unknown> => {
   return seen;
 };
 
+const delegatedCleanupFixture = () => {
+  const source = new ProviderCleanupError("fixture", ["/independent"], {});
+  const sourceLease = new AnalysisCleanupLease(async () => {}, [
+    "/independent",
+  ]);
+  new AnalysisCleanupLeaseGroup(source, [sourceLease]);
+  let calls = 0;
+  const owner = new SetupCleanupOwner([
+    {
+      close: async () => {
+        calls++;
+        if (calls === 1)
+          return {
+            reason: "delegated work pending",
+            resources: ["/delegated"],
+          };
+        if (calls === 2) return source;
+        return undefined;
+      },
+    },
+  ]);
+  return { owner, source, sourceLease, closeCalls: () => calls };
+};
+
 it("updates every report through mixed cleanup outcomes and exact retries", async () => {
   let firstHeld = true;
   let secondHeld = true;
@@ -193,26 +217,8 @@ it.each(["group", "direct"])(
 it.each(["pending", "already recovered"] as const)(
   "keeps delegated cleanup pending when the next report has an independent owner: %s",
   async (timing) => {
-    const source = new ProviderCleanupError("fixture", ["/independent"], {});
-    const sourceLease = new AnalysisCleanupLease(async () => {}, [
-      "/independent",
-    ]);
-    new AnalysisCleanupLeaseGroup(source, [sourceLease]);
-    let calls = 0;
-    const owner = new SetupCleanupOwner([
-      {
-        close: async () => {
-          calls++;
-          if (calls === 1)
-            return {
-              reason: "delegated work pending",
-              resources: ["/delegated"],
-            };
-          if (calls === 2) return source;
-          return undefined;
-        },
-      },
-    ]);
+    const { owner, source, sourceLease, closeCalls } =
+      delegatedCleanupFixture();
     const first = await owner.close();
     if (timing === "already recovered") await sourceLease.release();
     const second = await owner.close();
@@ -223,7 +229,7 @@ it.each(["pending", "already recovered"] as const)(
     expect(first?.cleanupResources).toEqual(["/delegated"]);
     expect(second?.cleanupResources).toEqual(["/delegated"]);
     expect(await owner.close()).toBeUndefined();
-    expect(calls).toBe(3);
+    expect(closeCalls()).toBe(3);
     expect(first?.cleanupIncomplete).toBe(false);
     expect(second?.cleanupIncomplete).toBe(false);
   },
@@ -251,26 +257,7 @@ it("keeps an immutable ownerless source snapshot while its owned report recovers
 });
 
 it("keeps both authorities pending when the callback succeeds before its independent source", async () => {
-  const source = new ProviderCleanupError("fixture", ["/independent"], {});
-  const sourceLease = new AnalysisCleanupLease(async () => {}, [
-    "/independent",
-  ]);
-  new AnalysisCleanupLeaseGroup(source, [sourceLease]);
-  let calls = 0;
-  const owner = new SetupCleanupOwner([
-    {
-      close: async () => {
-        calls++;
-        if (calls === 1)
-          return {
-            reason: "delegated work pending",
-            resources: ["/delegated"],
-          };
-        if (calls === 2) return source;
-        return undefined;
-      },
-    },
-  ]);
+  const { owner, source, sourceLease, closeCalls } = delegatedCleanupFixture();
   const first = await owner.close();
   const second = await owner.close();
   const third = await owner.close();
@@ -280,10 +267,10 @@ it("keeps both authorities pending when the callback succeeds before its indepen
     expect(report?.cleanupResources).toEqual(["/independent"]);
   }
   expect(await owner.close()).toBeDefined();
-  expect(calls).toBe(3);
+  expect(closeCalls()).toBe(3);
   await sourceLease.release();
   expect(await owner.close()).toBeUndefined();
-  expect(calls).toBe(3);
+  expect(closeCalls()).toBe(3);
   for (const report of [first, second, third])
     expect(report?.cleanupIncomplete).toBe(false);
 });
