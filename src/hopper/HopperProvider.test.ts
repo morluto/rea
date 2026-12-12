@@ -12,6 +12,7 @@ import { err, ok } from "../domain/result.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { hopperDeclinedArchitectureReason } from "./HopperAnalysisProfile.js";
 import { HopperClient } from "./HopperClient.js";
+import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -226,13 +227,6 @@ describe("Hopper relationship coverage", () => {
     async (operation, directions) => {
       const config = parseConfig({});
       if (!config.ok) throw config.error;
-      const identity = (address: string) => ({
-        address,
-        name: address,
-        symbol: null,
-        classification: null,
-        body: { available: false as const, reason: "unknown" },
-      });
       const source =
         operation === "analyze_function"
           ? {
@@ -350,13 +344,6 @@ describe("Hopper caller reconciliation failures", () => {
   it("keeps the native caller reply when a later scan page fails", async () => {
     const config = parseConfig({});
     if (!config.ok) throw config.error;
-    const identity = (address: string) => ({
-      address,
-      name: address,
-      symbol: null,
-      classification: null,
-      body: { available: false as const, reason: "unknown" },
-    });
     const native = {
       target: identity("0x1000"),
       instructions: ["0x1000"],
