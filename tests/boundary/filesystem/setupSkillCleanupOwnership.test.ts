@@ -50,6 +50,20 @@ beforeEach(async () => {
 
 afterEach(() => openMock.mockReset());
 
+const createSkillManifest = async (
+  prefix: string,
+  platform: NodeJS.Platform,
+  contents: string,
+) => {
+  const home = await createTestTempDirectory(prefix);
+  const [destination] = skillDestinations(home, [], {}, platform);
+  if (destination === undefined) throw new Error("Shared skill root missing");
+  const manifest = join(destination.path, "SKILL.md");
+  await mkdir(dirname(manifest), { recursive: true });
+  await writeFile(manifest, contents);
+  return { home, manifest };
+};
+
 const failFirstCloses = (path: string) => {
   const attempts: FileHandle[] = [];
   let allowClose = false;
@@ -64,10 +78,20 @@ const failFirstCloses = (path: string) => {
     });
     return handle;
   });
+  const release = () => {
+    allowClose = true;
+  };
   return {
     attempts,
-    release: () => {
-      allowClose = true;
+    release,
+    async expectCloseRetry(dispose: () => Promise<unknown> | undefined) {
+      expect(new Set(attempts).size).toBe(1);
+      const attemptsBeforeClose = attempts.length;
+      release();
+      expect(await dispose()).toBeUndefined();
+      expect(attempts.length).toBeGreaterThan(attemptsBeforeClose);
+      expect(new Set(attempts).size).toBe(1);
+      expect(attempts[0]?.fd).toBe(-1);
     },
   };
 };
@@ -76,21 +100,17 @@ describe("setup skill backup cleanup ownership", () => {
   it.each(["first", "recovery", "verification"] as const)(
     "retains a failed %s backup read until setup host disposal",
     async (stage) => {
-      const home = await createTestTempDirectory(
-        "rea-setup-skill-backup-close-",
-      );
-      const [destination] = skillDestinations(home, [], {}, "linux");
-      if (destination === undefined)
-        throw new Error("Shared skill root missing");
-      const manifest = join(destination.path, "SKILL.md");
       const original = "stale managed skill\n";
+      const { home, manifest } = await createSkillManifest(
+        "rea-setup-skill-backup-close-",
+        "linux",
+        original,
+      );
       const firstBackup = `${manifest}.rea.backup`;
       const backup =
         stage === "recovery"
           ? `${firstBackup}.${createHash("sha256").update(original).digest("hex")}.recovery`
           : firstBackup;
-      await mkdir(dirname(manifest), { recursive: true });
-      await writeFile(manifest, original);
       if (stage === "recovery")
         await writeFile(firstBackup, "historical skill\n");
       if (stage !== "verification") await writeFile(backup, original);
@@ -103,7 +123,6 @@ describe("setup skill backup cleanup ownership", () => {
       try {
         const result = await host.installSkill([]);
         expect(result).toMatchObject({ ok: false, error: { stage: "backup" } });
-        expect(close.attempts.length).toBeGreaterThan(0);
         expect(new Set(close.attempts).size).toBe(1);
         const opensBeforeAdmission = openMock.mock.calls.length;
         expect((await host.installSkill([])).ok).toBe(false);
@@ -151,9 +170,7 @@ describe("setup skill backup cleanup ownership", () => {
         expect(failure.diagnostics?.primary_error).toEqual(
           projectAnalysisError(primary),
         );
-        const attemptsBeforeClose = close.attempts.length;
-        close.release();
-        expect(await host.close?.()).toBeUndefined();
+        await close.expectCloseRetry(() => host.close?.());
         expect(failure.cleanupIncomplete).toBe(false);
         expect(projectAnalysisError(failure)).toMatchObject(
           projectAnalysisError(primary),
@@ -167,8 +184,6 @@ describe("setup skill backup cleanup ownership", () => {
         expect(projectAnalysisError(failure).details).toHaveProperty(
           "cleanup_history",
         );
-        expect(close.attempts.length).toBeGreaterThan(attemptsBeforeClose);
-        expect(close.attempts[0]?.fd).toBe(-1);
       } finally {
         close.release();
         await host.close?.();
@@ -181,12 +196,11 @@ describe("setup skill backup cleanup ownership", () => {
 
 describe("skill regular-file cleanup ownership", () => {
   it("retains a failed setup skill read until setup host disposal", async () => {
-    const home = await createTestTempDirectory("rea-setup-skill-close-");
-    const [destination] = skillDestinations(home, [], {}, "linux");
-    if (destination === undefined) throw new Error("Shared skill root missing");
-    const manifest = join(destination.path, "SKILL.md");
-    await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(manifest, "stale managed skill\n");
+    const { home, manifest } = await createSkillManifest(
+      "rea-setup-skill-close-",
+      "linux",
+      "stale managed skill\n",
+    );
     const close = failFirstCloses(manifest);
     const host = systemSetupHost(
       createDoctorHostFixture({ platform: "linux", homeDirectory: home }),
@@ -206,14 +220,7 @@ describe("skill regular-file cleanup ownership", () => {
           message: "test holds the skill handle open",
         }),
       });
-      expect(close.attempts.length).toBeGreaterThan(0);
-      expect(new Set(close.attempts).size).toBe(1);
-      const attemptsBeforeClose = close.attempts.length;
-      close.release();
-      expect(await host.close?.()).toBeUndefined();
-      expect(close.attempts.length).toBeGreaterThan(attemptsBeforeClose);
-      expect(new Set(close.attempts).size).toBe(1);
-      expect(close.attempts[0]?.fd).toBe(-1);
+      await close.expectCloseRetry(() => host.close?.());
     } finally {
       close.release();
       await host.close?.();
@@ -221,12 +228,11 @@ describe("skill regular-file cleanup ownership", () => {
   });
 
   it("waits for an admitted skill read before its resource scope closes", async () => {
-    const home = await createTestTempDirectory("rea-setup-skill-inflight-");
-    const [destination] = skillDestinations(home, [], {}, process.platform);
-    if (destination === undefined) throw new Error("Shared skill root missing");
-    const manifest = join(destination.path, "SKILL.md");
-    await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(manifest, "stale managed skill\n");
+    const { manifest } = await createSkillManifest(
+      "rea-setup-skill-inflight-",
+      process.platform,
+      "stale managed skill\n",
+    );
     const resources = new ArtifactResourceScope();
     const skillRead = phaseGate<FileHandle>();
     let heldRead = false;
@@ -271,12 +277,11 @@ describe("skill regular-file cleanup ownership", () => {
 
 describe("skill cleanup diagnostics", () => {
   it("preserves read and host cleanup failures when doctor identity cannot complete", async () => {
-    const home = await createTestTempDirectory("rea-doctor-skill-close-");
-    const [destination] = skillDestinations(home, [], {}, process.platform);
-    if (destination === undefined) throw new Error("Shared skill root missing");
-    const manifest = join(destination.path, "SKILL.md");
-    await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(manifest, "managed skill fixture\n");
+    const { manifest } = await createSkillManifest(
+      "rea-doctor-skill-close-",
+      process.platform,
+      "managed skill fixture\n",
+    );
     const close = failFirstCloses(manifest);
     const resources = new ArtifactResourceScope();
     const host = createDoctorHostFixture({
@@ -314,14 +319,7 @@ describe("skill cleanup diagnostics", () => {
           message: expect.stringContaining(manifest),
         }),
       );
-      expect(close.attempts.length).toBeGreaterThan(0);
-      expect(new Set(close.attempts).size).toBe(1);
-      const attemptsBeforeClose = close.attempts.length;
-      close.release();
-      expect(await host.close?.()).toBeUndefined();
-      expect(close.attempts.length).toBeGreaterThan(attemptsBeforeClose);
-      expect(new Set(close.attempts).size).toBe(1);
-      expect(close.attempts[0]?.fd).toBe(-1);
+      await close.expectCloseRetry(() => host.close?.());
     } finally {
       close.release();
       await host.close?.();
@@ -329,13 +327,9 @@ describe("skill cleanup diagnostics", () => {
   });
 
   it("returns uninstall changes with a failed cleanup item for a retained handle", async () => {
-    const home = await createTestTempDirectory("rea-uninstall-skill-close-");
-    const [destination] = skillDestinations(home, [], {}, process.platform);
-    if (destination === undefined) throw new Error("Shared skill root missing");
-    const manifest = join(destination.path, "SKILL.md");
-    await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(
-      manifest,
+    const { home, manifest } = await createSkillManifest(
+      "rea-uninstall-skill-close-",
+      process.platform,
       `---\nname: ${PRODUCT_IDENTITY.skillName}\n---\nmanaged fixture\n`,
     );
     const close = failFirstCloses(manifest);
@@ -378,19 +372,12 @@ describe("skill cleanup diagnostics", () => {
       expect(failure.diagnostics?.primary_error).toEqual(
         projectAnalysisError(primary),
       );
-      expect(close.attempts.length).toBeGreaterThan(0);
-      expect(new Set(close.attempts).size).toBe(1);
-      const attemptsBeforeClose = close.attempts.length;
-      close.release();
-      expect(await host.close?.()).toBeUndefined();
+      await close.expectCloseRetry(() => host.close?.());
       expect(result.cleanup).toBeUndefined();
       expect(failure.cleanupIncomplete).toBe(false);
       expect(projectAnalysisError(failure)).toMatchObject(
         projectAnalysisError(primary),
       );
-      expect(close.attempts.length).toBeGreaterThan(attemptsBeforeClose);
-      expect(new Set(close.attempts).size).toBe(1);
-      expect(close.attempts[0]?.fd).toBe(-1);
     } finally {
       close.release();
       await host.close?.();
