@@ -115,7 +115,9 @@ export interface JavaScriptSemanticBindingState {
 /** Mutable lexical-scope state used only during AST recovery. */
 export interface JavaScriptSemanticScopeState {
   readonly scopeId: string;
-  readonly parentScopeId: string | null;
+  /** Reparented once when a global augmentation introduces an outer scope. */
+  parentScopeId: string | null;
+  readonly namespaceExportScopeId?: string;
   readonly kind: JavaScriptSemanticScope["kind"];
   readonly location: JavaScriptSemanticScope["location"];
   bindingsComplete: boolean;
@@ -185,11 +187,14 @@ export interface JavaScriptSemanticAnalysisState {
   observations: JavaScriptSemanticObservations;
   /** What the index steps themselves encountered; every consumer starts from it. */
   readonly indexObservations: JavaScriptSemanticObservations;
+  /** True when a declaration file's top-level declarations are ambient. */
+  readonly ambientDeclarationFile: boolean;
   readonly parentsByNode: WeakMap<t.Node, t.Node>;
   /** TypeScript syntax omitted from JavaScript value evaluation. */
   readonly erasedSyntaxNodes: WeakSet<t.Node>;
   readonly scopes: JavaScriptSemanticScopeState[];
   readonly scopesById: Map<string, JavaScriptSemanticScopeState>;
+  readonly namespaceExportScopes: Map<string, JavaScriptSemanticScopeState>;
   /** Scope boundaries and descendant scopes resolved on demand. */
   readonly scopeByNode: WeakMap<t.Node, JavaScriptSemanticScopeState>;
   readonly bindingsById: Map<string, JavaScriptSemanticBindingState>;
@@ -318,7 +323,9 @@ export const semanticStableInitializer = (
     ((definition?.kind === "variable" &&
       binding.definitions.every(({ kind }) => kind === "variable")) ||
       (binding.definitions.length === 1 &&
-        (definition?.kind === "function" || definition?.kind === "class"))) &&
+        (definition?.kind === "function" ||
+          definition?.kind === "class" ||
+          (definition?.kind === "import" && !binding.runtimeImport)))) &&
     binding.initializers.length === 1 &&
     initializer !== undefined &&
     !state.conditionallySkippedExpressions.has(initializer.node)
@@ -420,6 +427,12 @@ export const semanticBindingLookupFromScope = (
     const binding = scope.bindings.get(name);
     if (binding !== undefined)
       return { kind: uncertain ? "uncertain-binding" : "binding", binding };
+    const namespaceBinding = semanticScopedBinding(scope, name, state);
+    if (namespaceBinding !== undefined)
+      return {
+        kind: uncertain ? "uncertain-binding" : "binding",
+        binding: namespaceBinding,
+      };
     if (name === "arguments" && scope.implicitArguments === true)
       return { kind: "implicit-arguments" };
     if (!scope.bindingsComplete) {
@@ -603,6 +616,74 @@ const isSemanticWithPrimitive = (node: t.Node): boolean =>
   t.isBigIntLiteral(node) ||
   (t.isUnaryExpression(node, { operator: "-" }) &&
     (t.isNumericLiteral(node.argument) || t.isBigIntLiteral(node.argument)));
+
+/** Resolve private names before the shared exported names of a namespace. */
+const semanticScopedBinding = (
+  scope: JavaScriptSemanticScopeState,
+  name: string,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptSemanticBindingState | undefined => {
+  const privateBinding = scope.bindings.get(name);
+  if (privateBinding !== undefined) return privateBinding;
+  let owner =
+    scope.namespaceExportScopeId === undefined
+      ? undefined
+      : state.scopesById.get(scope.namespaceExportScopeId);
+  // A dotted body's lexical parent skips its outer segments, so only the
+  // shared owner chain retains namespaces such as A in A.B. An owner that an
+  // enclosing lexical scope already claims is deferred to that scope's own
+  // lookup, keeping block-private names ahead of outer shared exports.
+  while (owner !== undefined && !deferredNamespaceOwner(owner, scope, state)) {
+    const exported = owner.bindings.get(name);
+    if (exported !== undefined) return exported;
+    if (!owner.bindingsComplete || owner.parentScopeId === null)
+      return undefined;
+    owner = state.scopesById.get(owner.parentScopeId);
+  }
+  return undefined;
+};
+
+/**
+ * Scope ids each scope's enclosing lexical chain claims, cached per scope. The
+ * deferred-owner check runs once per shared export owner on every name lookup,
+ * so precomputing this set once per scope replaces the per-owner ancestor walk
+ * that made nested namespace lookups quadratic in scope depth.
+ */
+const enclosingLexicalScopeIds = new WeakMap<
+  JavaScriptSemanticScopeState,
+  ReadonlySet<string>
+>();
+
+const lexicalAncestorScopeIds = (
+  scope: JavaScriptSemanticScopeState,
+  state: JavaScriptSemanticAnalysisState,
+): ReadonlySet<string> => {
+  const cached = enclosingLexicalScopeIds.get(scope);
+  if (cached !== undefined) return cached;
+  const ids = new Set<string>();
+  let lexical =
+    scope.parentScopeId === null
+      ? undefined
+      : state.scopesById.get(scope.parentScopeId);
+  while (lexical !== undefined) {
+    ids.add(lexical.scopeId);
+    if (lexical.namespaceExportScopeId !== undefined)
+      ids.add(lexical.namespaceExportScopeId);
+    lexical =
+      lexical.parentScopeId === null
+        ? undefined
+        : state.scopesById.get(lexical.parentScopeId);
+  }
+  enclosingLexicalScopeIds.set(scope, ids);
+  return ids;
+};
+
+/** Report a shared owner that an enclosing lexical scope resolves itself. */
+const deferredNamespaceOwner = (
+  owner: JavaScriptSemanticScopeState,
+  scope: JavaScriptSemanticScopeState,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => lexicalAncestorScopeIds(scope, state).has(owner.scopeId);
 
 /** Select the function/program owner for a var declaration. */
 export const semanticVariableScope = (

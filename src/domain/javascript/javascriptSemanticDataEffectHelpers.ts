@@ -638,6 +638,14 @@ const computeBuiltinBindingPath = (
           capture:
             callableValue && selectedPath.length === 0 ? node : current.capture,
         });
+      } else if (t.isTSQualifiedName(node)) {
+        pending.push({
+          node: node.left,
+          path: [node.right.name, ...current.path],
+          savedObjectCapture: current.savedObjectCapture,
+          capture:
+            callableValue && selectedPath.length === 0 ? node : current.capture,
+        });
       } else if (t.isSequenceExpression(node)) {
         const final = node.expressions.at(-1);
         if (final === undefined) return null;
