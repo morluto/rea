@@ -10,7 +10,7 @@ import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudg
 import { Budget } from "../../domain/budget.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
-import { hasGzipMagic } from "../../domain/tarFormat.js";
+import { hasGzipMagic } from "../../domain/gzipPrefix.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
   ArtifactFileSource,

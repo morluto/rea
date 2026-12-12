@@ -109,6 +109,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "ntfs-mft",
   "plist",
   "tar",
+  "warc",
   "ar",
   "dotnet-resources",
   "dds",

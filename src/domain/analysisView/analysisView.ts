@@ -1,3 +1,4 @@
+import { projectWarcArchiveView } from "./warcArchiveView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -209,6 +210,7 @@ const retainParsed = <Value>(
 };
 
 const retainedViewProjectors = new Map<string, RetainedViewProjector>([
+  retain("inspect_warc_archive", projectWarcArchiveView),
   retainParsed(
     "inspect_byte_entropy",
     byteEntropySchema,

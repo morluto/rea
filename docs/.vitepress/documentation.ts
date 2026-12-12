@@ -533,6 +533,7 @@ export const documentationSections = [
         "/pcap-analysis",
         "guides/data/",
       ),
+      guideAtRoute("Offline WARC archives", "/warc-archives", "guides/data/"),
       guideAtRoute(
         "Offline Windows event logs",
         "/evtx-archives",
