@@ -20,6 +20,10 @@ import {
 import { ESP_CHIP_TABLE_SOURCE } from "./espChips.js";
 import { ESP_IMAGE_HEADER_BYTES } from "./espImage.js";
 import {
+  scanElfDynamicTables,
+  type ElfDynamicScanResult,
+} from "./firmwareElfDynamicProbe.js";
+import {
   runInstructionSignatureCensus,
   type InstructionCensusOutcome,
 } from "./firmwareArchitectureInstructionCensus.js";
@@ -52,6 +56,7 @@ const emptyCandidateReport = (
     margin_hits: null,
     profiles: [],
   },
+  elf_dynamic_tables: { total: 0, omitted: 0, items: [] },
   limitations: [
     "File size is 0 bytes; CPU architecture and endianness are unknown.",
   ],
@@ -246,8 +251,10 @@ const summarizeDetectors = (options: {
   readonly elf?: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>> | undefined;
   readonly vectorScan?: CortexMVectorScanResult | undefined;
   readonly census?: InstructionCensusOutcome | undefined;
+  readonly dynamic?: ElfDynamicScanResult | undefined;
 }): DetectorRunSummary[] => {
-  const { examined, uimageTotal, esp, elf, vectorScan, census } = options;
+  const { examined, uimageTotal, esp, elf, vectorScan, census, dynamic } =
+    options;
   return [
     {
       detector: "uimage-header",
@@ -320,6 +327,22 @@ const summarizeDetectors = (options: {
               ? `Top profile ${census.leader.profile_id} (${String(census.leader.total_hits)} hits).`
               : "No instruction profile met the multi-signature prologue/return threshold.",
         },
+    dynamic === undefined
+      ? {
+          detector: "elf-dynamic-table",
+          examined_bytes: 0,
+          status: "cancelled",
+          detail: CANCELLED_DETECTOR_DETAIL,
+        }
+      : {
+          detector: "elf-dynamic-table",
+          examined_bytes: dynamic.examined_bytes,
+          status: dynamic.total > 0 ? "matched" : "no_match",
+          detail:
+            dynamic.total > 0
+              ? `Found ${String(dynamic.total)} ELF dynamic table(s) naming symbol and string tables${dynamic.omitted > 0 ? ` (${String(dynamic.items.length)} retained, ${String(dynamic.omitted)} omitted)` : ""}; ${String(dynamic.items.filter((table) => table.load_base_candidates.length > 0).length)} decode under a load base.`
+              : "No terminated ELF dynamic table with DT_SYMTAB, DT_STRTAB, DT_STRSZ and DT_SYMENT found.",
+        },
   ];
 };
 
@@ -355,6 +378,7 @@ const buildCandidateSnapshot = (options: {
   readonly elf?: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>>;
   readonly vectorScan?: CortexMVectorScanResult;
   readonly census?: InstructionCensusOutcome;
+  readonly dynamic?: ElfDynamicScanResult;
 }): FirmwareArchitectureCandidates => {
   const {
     artifact,
@@ -365,6 +389,7 @@ const buildCandidateSnapshot = (options: {
     elf,
     vectorScan,
     census,
+    dynamic,
   } = options;
   const limitations = [...baseLimitations];
   const unranked: Omit<FirmwareArchitectureCandidate, "rank">[] = [];
@@ -383,7 +408,10 @@ const buildCandidateSnapshot = (options: {
   );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
   const allDetectorsCompleted =
-    elf !== undefined && vectorScan !== undefined && census !== undefined;
+    elf !== undefined &&
+    vectorScan !== undefined &&
+    census !== undefined &&
+    dynamic !== undefined;
   const detectors = summarizeDetectors({
     examined,
     uimageTotal: uimage.report.total,
@@ -391,6 +419,7 @@ const buildCandidateSnapshot = (options: {
     elf,
     vectorScan,
     census,
+    dynamic,
   });
   if (!allDetectorsCompleted) {
     const cancelledNames = detectors
@@ -438,6 +467,14 @@ const buildCandidateSnapshot = (options: {
             margin_hits: census.margin_hits,
             profiles: [...census.profiles],
           },
+    elf_dynamic_tables:
+      dynamic === undefined
+        ? { total: 0, omitted: 0, items: [] }
+        : {
+            total: dynamic.total,
+            omitted: dynamic.omitted,
+            items: dynamic.items,
+          },
     limitations,
   };
 };
@@ -453,7 +490,7 @@ export interface ScanFirmwareCandidatesOptions {
   readonly onPartialReport?: (report: FirmwareArchitectureCandidates) => void;
 }
 
-/** Run all four static CPU/endianness/base detectors over `prefixBytes`. */
+/** Run the static CPU/endianness/base detectors over `prefixBytes`. */
 export const scanFirmwareArchitectureCandidates = async (
   options: ScanFirmwareCandidatesOptions,
 ): Promise<FirmwareArchitectureCandidates> => {
@@ -517,6 +554,12 @@ export const scanFirmwareArchitectureCandidates = async (
     examined,
     checkActive,
   );
+  checkActive?.();
+  const dynamic = scanElfDynamicTables(
+    prefixBytes,
+    artifact.bytes,
+    checkActive,
+  );
 
   return buildCandidateSnapshot({
     artifact,
@@ -527,5 +570,6 @@ export const scanFirmwareArchitectureCandidates = async (
     elf,
     vectorScan,
     census,
+    dynamic,
   });
 };
