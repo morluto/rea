@@ -10,6 +10,7 @@ it.each([
   ['path.join(__dirname, "page.html")', "page.html", "source-directory"],
   ['path.resolve(__dirname, "page.html")', "page.html", "source-directory"],
   ['__dirname + "/page.html"', "page.html", "source-directory"],
+  ["`${__dirname}/page.html`", "page.html", "source-directory"],
   ['path.join("pages", "page.html")', "pages/page.html", undefined],
   ['path.join("prefix", __dirname, "page.html")', null, undefined],
   ['path.join(__dirname, __dirname, "page.html")', null, undefined],
@@ -98,6 +99,8 @@ const anchoredExpressions = [
   ['__dirname + "/preload.js"', "preload.js"],
   ['__dirname + "/" + "preload.js"', "preload.js"],
   ['path.dirname(__filename) + "/lib" + "/preload.js"', "lib/preload.js"],
+  ["`${__dirname}/preload.js`", "preload.js"],
+  ["`${path.dirname(__filename)}/lib/preload.js`", "lib/preload.js"],
 ] as const;
 
 const unknownExpressions = [
@@ -126,6 +129,8 @@ const unknownExpressions = [
   'resolve("/app", "preload.js")',
   '__dirname + "preload.js"',
   'path.dirname(__filename) + "preload.js"',
+  "`${__dirname}preload.js`",
+  "`${__dirname}/${runtimeFile}`",
   'new URL("./pre%2Fload.js", import.meta.url)',
   'path.join(new URL("./", import.meta.url), "preload.js")',
   'path.resolve(new URL("./", import.meta.url), "preload.js")',

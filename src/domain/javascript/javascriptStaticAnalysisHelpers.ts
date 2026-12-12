@@ -363,8 +363,9 @@ const staticPathFact = (
       ? undefined
       : staticPathFact(initializer, pathIntrinsics);
   }
-  if (t.isBinaryExpression(node, { operator: "+" }))
-    return staticConcatenation(node, pathIntrinsics);
+  const operands = concatenationOperands(node);
+  if (operands !== undefined)
+    return staticConcatenation(operands, pathIntrinsics);
   if (t.isCallExpression(node) || t.isNewExpression(node))
     return staticCallPath(node, pathIntrinsics);
   return undefined;
@@ -387,26 +388,55 @@ export const staticFileExpressionPath = (
 };
 
 /**
- * Concatenate inert text. A leading source directory contributes no text:
- * `__dirname + "/preload.js"` names a file inside it, while text without a
- * leading separator extends the directory's own name and stays unknown.
+ * Source-ordered operands of a `+` chain or of a template literal, whose text
+ * is its cooked value. Empty template text adds nothing, so `${__dirname}/a`
+ * starts with the directory like `__dirname + "/a"`. A template with an
+ * invalid escape has no value and is not a concatenation.
  */
-const staticConcatenation = (
-  node: t.BinaryExpression,
-  pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery,
-): StaticPathFact | undefined => {
+const concatenationOperands = (
+  node: t.Node,
+): readonly (string | t.Node)[] | undefined => {
+  if (t.isTemplateLiteral(node)) {
+    const operands: (string | t.Node)[] = [];
+    for (const [index, quasi] of node.quasis.entries()) {
+      const text = quasi.value.cooked;
+      if (text === null || text === undefined) return undefined;
+      if (text !== "") operands.push(text);
+      const expression = node.expressions[index];
+      if (expression !== undefined) operands.push(expression);
+    }
+    return operands;
+  }
   const operands: t.Node[] = [];
   let current: t.Node = node;
   while (t.isBinaryExpression(current, { operator: "+" })) {
     operands.push(current.right);
     current = unwrapJavaScriptExpression(current.left).node;
   }
-  const anchored = isDirectoryPath(current, pathIntrinsics);
-  if (!anchored) operands.push(current);
+  if (operands.length === 0) return undefined;
+  operands.push(current);
+  return operands.reverse();
+};
+
+/**
+ * Concatenate inert text. A leading source directory contributes no text:
+ * `__dirname + "/preload.js"` names a file inside it, while text without a
+ * leading separator extends the directory's own name and stays unknown.
+ */
+const staticConcatenation = (
+  operands: readonly (string | t.Node)[],
+  pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery,
+): StaticPathFact | undefined => {
+  const [first] = operands;
+  const anchored =
+    typeof first !== "string" && isDirectoryPath(first, pathIntrinsics);
   let text = "";
   let literal = true;
-  for (const operand of operands.reverse()) {
-    const value = staticPathFact(operand, pathIntrinsics);
+  for (const operand of anchored ? operands.slice(1) : operands) {
+    const value: StaticPathFact | undefined =
+      typeof operand === "string"
+        ? { path: operand, base: "literal-path" }
+        : staticPathFact(operand, pathIntrinsics);
     if (value === undefined) return undefined;
     text += value.path;
     literal &&= value.base === "literal-path";
@@ -626,10 +656,12 @@ const isFilesystemPathExpression = (
   }
   if (isFileIdentity(node) || isDirectoryPath(node, pathIntrinsics))
     return true;
-  if (t.isBinaryExpression(node, { operator: "+" }))
-    return (
-      isFilesystemPathExpression(node.left, pathIntrinsics) ||
-      isFilesystemPathExpression(node.right, pathIntrinsics)
+  const operands = concatenationOperands(node);
+  if (operands !== undefined)
+    return operands.some((operand) =>
+      typeof operand === "string"
+        ? operand.startsWith("/")
+        : isFilesystemPathExpression(operand, pathIntrinsics),
     );
   if (t.isCallExpression(node) || t.isNewExpression(node)) {
     if (!t.isCallExpression(node)) return false;
