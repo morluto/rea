@@ -8,6 +8,7 @@ import {
   realpath,
   stat,
   symlink,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -24,9 +25,14 @@ import {
 } from "../../../src/cli/cliEvidencePublication.js";
 import {
   cliRetainedEvidenceDirectory,
+  renewRetainedEvidence,
   retainCliEvidence,
+  retainedCleanupError,
   retainedEvidenceDigest,
 } from "../../../src/cli/cliEvidenceRetention.js";
+import { RetainedRegularFileCleanupFailure } from "../../../src/process/RegularFileRead.js";
+import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
+import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
@@ -427,6 +433,193 @@ it("rewrites a retained record whose bytes no longer match its digest name", asy
     value: { path: first.value.path, bytes: content.length, reused: false },
   });
   expect(await readFile(first.value.path, "utf8")).toBe(content);
+});
+
+it("concurrent repairs never delete a valid replacement", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-race-"),
+    "evidence",
+  );
+  const content = "x".repeat(400);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  const retain = (write: (path: string) => Promise<never> | Promise<unknown>) =>
+    retainCliEvidence({
+      cacheKey,
+      completeBytes: content.length,
+      retention: { directory, capBytes: 10_000 },
+      write: write as never,
+    });
+  const first = await retain(async (path: string) => {
+    await writeFile(path, content, { flag: "wx", mode: 0o600 });
+    return ok({ bytes: content.length });
+  });
+  if (!first.ok) throw new Error(first.error.reason);
+  await writeFile(first.value.path, "y".repeat(content.length));
+
+  // Both repairs race; one wins the lock, the other backs off or reuses.
+  // Whichever order they interleave in, the valid record must survive.
+  const write = async (path: string) => {
+    await writeFile(path, content, { flag: "wx", mode: 0o600 });
+    return ok({ bytes: content.length });
+  };
+  const results = await Promise.all([retain(write), retain(write)]);
+  expect(results.some((result) => result.ok)).toBe(true);
+  expect(await readFile(first.value.path, "utf8")).toBe(content);
+  expect(await files(directory)).toEqual([basename(first.value.path)]);
+});
+
+it("repairs a damaged record that appears during the write", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-appears-"),
+    "evidence",
+  );
+  const content = "x".repeat(400);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  let writes = 0;
+  const retained = await retainCliEvidence({
+    cacheKey,
+    completeBytes: content.length,
+    retention: { directory, capBytes: 10_000 },
+    write: async (path) => {
+      writes += 1;
+      if (writes === 1) {
+        // Another run left a damaged record at the name first.
+        await writeFile(path, "y".repeat(content.length), { flag: "wx" });
+        return err("exists" as const);
+      }
+      await writeFile(path, content, { flag: "wx", mode: 0o600 });
+      return ok({ bytes: content.length });
+    },
+  });
+  expect(retained).toMatchObject({ ok: true, value: { reused: false } });
+  if (!retained.ok) throw new Error(retained.error.reason);
+  expect(await readFile(retained.value.path, "utf8")).toBe(content);
+  expect(await files(directory)).toEqual([basename(retained.value.path)]);
+});
+
+it("a repair lock blocks repair until removed", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-lock-"),
+    "evidence",
+  );
+  const content = "x".repeat(400);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  let writes = 0;
+  const retain = () =>
+    retainCliEvidence({
+      cacheKey,
+      completeBytes: content.length,
+      retention: { directory, capBytes: 10_000 },
+      write: async (path) => {
+        writes += 1;
+        await writeFile(path, content, { flag: "wx", mode: 0o600 });
+        return ok({ bytes: content.length });
+      },
+    });
+  const first = await retain();
+  if (!first.ok) throw new Error(first.error.reason);
+  await writeFile(first.value.path, "y".repeat(content.length));
+
+  // Another run holds the repair lock: retain nothing, touch nothing.
+  const lock = `${first.value.path}.lock`;
+  await mkdir(lock, { mode: 0o700 });
+  const blocked = await retain();
+  expect(blocked).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("Another run is repairing") },
+  });
+  expect(writes).toBe(1);
+  expect(await readFile(first.value.path, "utf8")).toBe(
+    "y".repeat(content.length),
+  );
+
+  // A lock left by a dead holder is never stolen; removing it manually
+  // unblocks repair.
+  const stale = new Date(Date.now() - 120_000);
+  await utimes(lock, stale, stale);
+  expect(await retain()).toMatchObject({ ok: false });
+  expect(writes).toBe(1);
+  const { rm } = await import("node:fs/promises");
+  await rm(lock, { recursive: true });
+  const repaired = await retain();
+  expect(repaired).toMatchObject({ ok: true, value: { reused: false } });
+  expect(await readFile(first.value.path, "utf8")).toBe(content);
+  expect(await files(directory)).toEqual([basename(first.value.path)]);
+});
+
+it("cancellation stops digest verification without renewing or repairing", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-cancel-"),
+    "evidence",
+  );
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  // A large valid record: hashing it takes long enough to cancel mid-read.
+  const bytes = 256 * 1024 * 1024;
+  const hash = createHash("sha256");
+  const zeros = Buffer.alloc(1024 * 1024);
+  for (let written = 0; written < bytes; written += zeros.length)
+    hash.update(zeros);
+  const cacheKey = hash.digest("hex");
+  const path = join(directory, `${cacheKey}.json`);
+  await writeFile(path, "");
+  await truncate(path, bytes);
+  const old = new Date(Date.now() - 60_000);
+  await utimes(path, old, old);
+  const retention = { directory, capBytes: 1024 * 1024 * 1024 };
+
+  const retainController = new AbortController();
+  const retaining = retainCliEvidence({
+    cacheKey,
+    completeBytes: bytes,
+    retention,
+    signal: retainController.signal,
+    write: async () => {
+      throw new Error("write must not run after cancellation");
+    },
+  });
+  setTimeout(() => retainController.abort(), 20);
+  const retained = await retaining;
+  expect(retained).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("cancelled") },
+  });
+  expect((await stat(path)).mtimeMs).toBeLessThan(old.getTime() + 1_000);
+
+  const renewController = new AbortController();
+  const renewing = renewRetainedEvidence(
+    path,
+    retention,
+    Date.now(),
+    renewController.signal,
+  );
+  setTimeout(() => renewController.abort(), 20);
+  expect(await renewing).toBeUndefined();
+  expect((await stat(path)).mtimeMs).toBeLessThan(old.getTime() + 1_000);
+
+  // Control: without cancellation the same record verifies and renews.
+  expect(await renewRetainedEvidence(path, retention)).toBeUndefined();
+  expect((await stat(path)).mtimeMs).toBeGreaterThan(old.getTime() + 1_000);
+});
+
+it("a failed verification close keeps its cleanup owner", async () => {
+  const directory = await createTestTempDirectory("rea-retain-cleanup-");
+  const path = join(directory, "record.json");
+  await writeFile(path, "{}");
+  const { open } = await import("node:fs/promises");
+  const owner = new OwnedFileHandle(await open(path, "r"));
+  const failure = new RetainedRegularFileCleanupFailure(
+    new RegularFileCleanupFailure({
+      path,
+      owner,
+      outcome: { kind: "completed", value: true },
+      cleanupCause: new Error("close failed"),
+    }),
+  );
+  const error = retainedCleanupError(failure);
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.cleanup).toMatchObject({ resources: [path] });
+  expect(failure.cleanupLease).toBeDefined();
+  await owner.close();
 });
 
 it("keys a retained record by its complete content, not its Evidence ID", async () => {

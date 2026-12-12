@@ -19,13 +19,17 @@ import type { CliInstance } from "./types.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
-import { renewRetainedEvidence } from "./cliEvidenceRetention.js";
+import {
+  renewRetainedEvidence,
+  retainedCleanupError,
+} from "./cliEvidenceRetention.js";
 
 /** The Evidence files a successful view read: its file source and bundle. */
 const renewReadRetainedEvidence = async (
   document: unknown,
   bundlePath: string | undefined,
-): Promise<void> => {
+  signal: AbortSignal,
+) => {
   const { retention } = cliPublicationInvocation();
   const source =
     typeof document === "object" && document !== null
@@ -37,8 +41,38 @@ const renewReadRetainedEvidence = async (
     (source as { readonly kind?: unknown }).kind === "evidence-file"
       ? (source as { readonly path?: unknown }).path
       : undefined;
-  for (const path of [sourcePath, bundlePath])
-    if (typeof path === "string") await renewRetainedEvidence(path, retention);
+  for (const path of [sourcePath, bundlePath]) {
+    if (typeof path !== "string") continue;
+    const cleanupFailure = await renewRetainedEvidence(
+      path,
+      retention,
+      Date.now(),
+      signal,
+    );
+    if (cleanupFailure !== undefined) return cleanupFailure;
+  }
+  return undefined;
+};
+/**
+ * Renewal is best-effort, except a verification descriptor that could not
+ * be confirmed closed: its cleanup owner is reported, not discarded.
+ */
+const renewalCleanupFailure = async (
+  document: unknown,
+  bundlePath: string | undefined,
+  signal: AbortSignal,
+) => {
+  const cleanupFailure = await renewReadRetainedEvidence(
+    document,
+    bundlePath,
+    signal,
+  );
+  return cleanupFailure === undefined
+    ? undefined
+    : {
+        error: "Application workflow failed",
+        ...projectAnalysisError(retainedCleanupError(cleanupFailure)),
+      };
 };
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
@@ -145,7 +179,10 @@ export const registerAnalysisViewCommands = (
         signal,
       );
       // Reading a retained record renews its age in the private cache.
-      if (result.ok) await renewReadRetainedEvidence(document, bundlePath);
+      const renewalFailure = result.ok
+        ? await renewalCleanupFailure(document, bundlePath, signal)
+        : undefined;
+      if (renewalFailure !== undefined) return renewalFailure;
       // Preserve the inline command's existing error label without copying
       // the authenticated completed Evidence or its partial observation.
       return result.ok

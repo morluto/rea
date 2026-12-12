@@ -396,6 +396,7 @@ const retainOverBudgetEvidence = async (
     return err({ reason: sensitiveCachePathReason });
   const {
     retainCliEvidence,
+    retainedCleanupError,
     retainedEvidenceDigest,
     retainedEvidenceBundleDigest,
   } = await import("./cliEvidenceRetention.js");
@@ -429,6 +430,7 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
+    signal: input.signal,
     inputPath: input.callerInputPath,
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
@@ -508,6 +510,14 @@ const retainOverBudgetEvidence = async (
       return err({
         reason: redactedReason,
         reportError: kept.error.cleanupIncomplete,
+        committed: false,
+      });
+    // A verification descriptor that could not be confirmed closed keeps
+    // its cleanup lease; report it instead of a plain retention failure.
+    if (kept.error.cleanupFailure !== undefined)
+      return err({
+        reason: redactedReason,
+        reportError: retainedCleanupError(kept.error.cleanupFailure),
         committed: false,
       });
     return err({ reason: redactedReason });
