@@ -9,7 +9,7 @@ import {
   artifactReadBudgetConstraint,
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   withStableArtifactHandle,
 } from "../../resources/index.js";
@@ -78,8 +78,8 @@ export class AutoitAutohotkeyProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       AUTOIT_AUTOHOTKEY_PROVIDER,
       OPERATION,
     );
