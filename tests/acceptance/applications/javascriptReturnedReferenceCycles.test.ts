@@ -14,10 +14,22 @@ const verify = (value: unknown) => {
     parseEvidence(value).normalized_result,
   );
   expect(result.statistics).toMatchObject({
-    parsed_javascript_files: 5,
+    parsed_javascript_files: 6,
     skipped_javascript_files: 0,
     parse_failures: 0,
   });
+  const lazy = findSourceModule(result.graph, "lazy.js");
+  expect(lazy).toBeDefined();
+  expect(result.graph.edges).toContainEqual(
+    expect.objectContaining({
+      source_node_id: lazy?.node_id,
+      relation: "imports",
+      properties: expect.objectContaining({
+        kind: "dynamic-import",
+        specifier: "./independent.js",
+      }),
+    }),
+  );
   const endpoints = result.graph.nodes
     .filter(({ kind }) => kind === "endpoint")
     .flatMap(({ observations }) =>
@@ -26,6 +38,10 @@ const verify = (value: unknown) => {
         interpretation: properties.interpretation,
       })),
     );
+  expect(endpoints).toContainEqual({
+    value: "/health",
+    interpretation: undefined,
+  });
   expect(endpoints).toContainEqual({
     value: "/preserved",
     interpretation: undefined,
@@ -116,6 +132,14 @@ fetch("/copied-factory");`,
 while(flag) box={...box};
 box.loader.require("./possible.cjs");
 fetch("/copied-module");`,
+    );
+    await writeFile(
+      join(root, "lazy.js"),
+      `export const lazy = () => import("./independent.js");
+export function countdown(n) { return n > 0 ? countdown(n - 1) : 0; }
+const settings = {};
+settings.debug = true;
+fetch("/health");`,
     );
     const response = await cli.run({
       arguments: [
