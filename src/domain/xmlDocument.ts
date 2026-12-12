@@ -85,27 +85,42 @@ export const xmlFirstChildTrimmedText = (
 ): string | null =>
   xmlFirstChildNamed(element, local)?.textContent?.trim() || null;
 
-/** Read a qualified attribute, trimming its value and treating blank text as absent. */
+/**
+ * Read a qualified attribute. Trims its value and treats blank text as absent
+ * unless `trim` is false, which keeps the source text and only maps an absent
+ * attribute to null.
+ */
 export const xmlTrimmedAttribute = (
   element: Element,
   name: string,
-): string | null => element.getAttribute(name)?.trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const value = element.getAttribute(name);
+  if (value === null) return null;
+  return trim ? value.trim() || null : value;
+};
 
-/** Join a node's direct text and CDATA in source order. */
-export const xmlDirectText = (node: Node): string => {
+/** The direct text and CDATA in source order, or null when there is none. */
+const directTextOrNull = (node: Node): string | null => {
   const parts: string[] = [];
   for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  return parts.join("");
+  return parts.length === 0 ? null : parts.join("");
 };
 
-/** Trim direct text, treating missing or blank text as absent. */
+export const xmlDirectText = (node: Node): string =>
+  directTextOrNull(node) ?? "";
+
+/** Trim and omit blank text by default; preserve source text when trim is false. */
 export const xmlTrimmedDirectText = (
   element: Element | undefined,
-): string | null =>
-  element === undefined ? null : xmlDirectText(element).trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const text = element === undefined ? null : directTextOrNull(element);
+  return trim ? text?.trim() || null : text;
+};
 
 const XML_FORMAT = "xml";
 

@@ -37,6 +37,6 @@ export const projectEvtxArchiveView = createSummaryReportProjector(
         source_coverage: report.source_coverage,
       }),
       limitations: boundedViewLimitations(parent, report.limitations),
-      unknowns: ["Event XML and payload values are not decoded."],
+      unknowns: ["Event templates and binary payloads are not decoded."],
     }),
 );
