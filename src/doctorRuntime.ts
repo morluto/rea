@@ -762,15 +762,7 @@ const inspectLinuxHopperDemoRuntime = async (
   });
   if (!selection.ok && selection.cleanup !== undefined) {
     const { lease, reason } = selection.cleanup;
-    resourceScope.retain(
-      {
-        close: () => lease.release(),
-        get cleanupResources() {
-          return lease.cleanupResources;
-        },
-      },
-      "hopper-private-display-probe",
-    );
+    resourceScope.retain(lease.asCloseOwner(), "hopper-private-display-probe");
     const cleanup = {
       reason,
       resources: [
