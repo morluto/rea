@@ -1,6 +1,6 @@
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
 import { withVerifierCleanup } from "../scripts/lib/verifier-cleanup.mjs";
@@ -646,9 +646,17 @@ test("probes the selected client's registration environment instead of the termi
     expect(inspections?.find(({ id }) => id === "jeb")).toMatchObject({
       configured: true,
       available: null,
-      registrationEnvironment: { REA_JEB_MCP_URL: "http://127.0.0.1:9999/mcp" },
+      registrationEnvironment: {
+        REA_JEB_MCP_URL: "http://127.0.0.1:9999/mcp",
+        REA_JEB_MCP_TIMEOUT_MS: "900000",
+      },
       checks: [
         expect.objectContaining({ name: "registration", ok: true }),
+        expect.objectContaining({
+          name: "request-timeout",
+          ok: true,
+          code: null,
+        }),
         expect.objectContaining({ name: "availability", code: "not_probed" }),
       ],
     });
@@ -769,7 +777,9 @@ test("refuses a selected client's relative IDA path without losing its valid JEB
     JSON.stringify({ command: "fixture", protocol: "native" }),
   );
   await opencodeRegistration(home, {
-    REA_IDA_MCP_CONFIG: relative(process.cwd(), path),
+    // The reader rejects any relative spelling before opening it, so the
+    // test does not depend on the fixture's drive.
+    REA_IDA_MCP_CONFIG: join("relative", "ida.json"),
     REA_JEB_MCP_URL: endpoint,
   });
   const host = createSystemDoctorHost({ HOME: home });

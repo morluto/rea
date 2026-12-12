@@ -31,6 +31,14 @@ export const inspectJebRegistration = (
   const requestTimeout = unresolvedSettings.has("REA_JEB_MCP_TIMEOUT_MS")
     ? undefined
     : parseJebMcpTimeoutMs(environment.REA_JEB_MCP_TIMEOUT_MS);
+  // A validated literal timeout is retained alongside the endpoint so a
+  // terminal query can replay the diagnosed request budget.
+  const timeoutValue =
+    requestTimeout !== undefined &&
+    requestTimeout.ok &&
+    environment.REA_JEB_MCP_TIMEOUT_MS !== undefined
+      ? environment.REA_JEB_MCP_TIMEOUT_MS
+      : undefined;
   const unknownCheck = (
     name: string,
     setting: string,
@@ -46,7 +54,18 @@ export const inspectJebRegistration = (
     requestTimeout === undefined
       ? [unknownCheck("request-timeout", "REA_JEB_MCP_TIMEOUT_MS")]
       : requestTimeout.ok
-        ? []
+        ? timeoutValue === undefined
+          ? []
+          : [
+              {
+                name: "request-timeout",
+                ok: true,
+                code: null,
+                detail: `REA_JEB_MCP_TIMEOUT_MS is ${timeoutValue} ms; the request budget for inspect_jeb_client and tools/call.`,
+                remediation: null,
+                classification: "healthy",
+              },
+            ]
         : [
             {
               name: "request-timeout",
@@ -91,10 +110,14 @@ export const inspectJebRegistration = (
         ? false
         : null,
     providerVersion: null,
-    registrationEnvironment:
-      valid && value !== undefined && value.length > 0
+    registrationEnvironment: {
+      ...(valid && value !== undefined && value.length > 0
         ? { REA_JEB_MCP_URL: value }
-        : {},
+        : {}),
+      ...(timeoutValue === undefined
+        ? {}
+        : { REA_JEB_MCP_TIMEOUT_MS: timeoutValue }),
+    },
     checks: [
       parsed === undefined
         ? unknownCheck("registration", "REA_JEB_MCP_URL")

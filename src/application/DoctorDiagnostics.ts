@@ -9,6 +9,7 @@ import {
   unsupportedHopperHostAdvice,
 } from "../hopperPaths/HopperLauncherDiscovery.js";
 import { selectedHomeDirectorySettings } from "../config/homeDirectory.js";
+import { parseEnvironmentValues } from "../config/environment.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
@@ -515,6 +516,27 @@ const optionalIlspyCheck = async (
   host: DoctorProviderProbeHost,
 ): Promise<DoctorCheck | undefined> => {
   if (host.configuredIlspyCmdPath === undefined) return undefined;
+  // The runtime environment requires an absolute executable path; a selected
+  // client's registration may still carry the invalid literal for diagnosis,
+  // but it must not authorize running the version probe.
+  const selected = parseEnvironmentValues({
+    REA_ILSPY_CMD_PATH: host.configuredIlspyCmdPath,
+  });
+  if (!selected.ok) {
+    const constraint = selected.error.settings
+      .map(({ setting, constraint }) => `${setting}: ${constraint}`)
+      .join("; ");
+    return check(
+      "ilspycmd",
+      false,
+      `${host.configuredIlspyCmdPath} is not a valid REA_ILSPY_CMD_PATH: ${constraint}`,
+      {
+        remediation:
+          "Unset REA_ILSPY_CMD_PATH or point it at a runnable ilspycmd executable.",
+        classification: "config_drift",
+      },
+    );
+  }
   const version = await host.ilspyCmdVersion?.(host.configuredIlspyCmdPath);
   return check(
     "ilspycmd",

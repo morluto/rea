@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import { appendFile, rm, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createIdaTarget } from "../../tests/fixtures/idaMcp.js";
@@ -33,7 +33,11 @@ describe("IDA registration and MCP result boundaries", () => {
     const path = join(root, "mcp.json");
     await writeFile(path, ATTACHED_REGISTRATION);
     const opened = vi.mocked(fs.open).mock.calls.length;
-    const result = await read(relative(process.cwd(), path));
+    // The reader rejects any relative spelling before opening it, so the
+    // test does not depend on the fixture's drive.
+    const relativePath = join("relative", "mcp.json");
+    expect(isAbsolute(relativePath)).toBe(false);
+    const result = await read(relativePath);
     expect(result).toMatchObject({
       ok: false,
       error: {
