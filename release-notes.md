@@ -878,6 +878,7 @@
 * consolidate managed signature sentinel refusal ([#19075](https://github.com/morluto/rea/issues/19075)) ([9a2c249](https://github.com/morluto/rea/commit/9a2c249585259be659e91b87955a69b8db307287))
 * **contracts:** merge validated enum branches directly ([#17475](https://github.com/morluto/rea/issues/17475)) ([f1547b0](https://github.com/morluto/rea/commit/f1547b09d32bf6b25ef48b76067a13d5139f2d99))
 * **contracts:** share API Evidence construction ([#15623](https://github.com/morluto/rea/issues/15623)) ([cab1047](https://github.com/morluto/rea/commit/cab10478700af19157abdf5c436bc729a6ef5cf6))
+* **contracts:** share artifact inventory examples ([1fd4043](https://github.com/morluto/rea/commit/1fd40436c61c16d970b783440d91a03ae7ae8590))
 * **contracts:** share compact schema alternative traversal ([#16698](https://github.com/morluto/rea/issues/16698)) ([6a8f09a](https://github.com/morluto/rea/commit/6a8f09aafe490c30872ba1cc94fdca8f59a59cf4))
 * **contracts:** share empty Evidence bundle examples ([#17077](https://github.com/morluto/rea/issues/17077)) ([0de82e5](https://github.com/morluto/rea/commit/0de82e59ed71672bc5a27b71d94c36ecd10cda87))
 * **contracts:** share Evidence example construction ([#15526](https://github.com/morluto/rea/issues/15526)) ([a7039c7](https://github.com/morluto/rea/commit/a7039c73e59b1b8daa3e7984806b2ad3ec18946a))
