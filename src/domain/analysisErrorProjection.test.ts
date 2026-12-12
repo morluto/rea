@@ -1031,6 +1031,18 @@ describe("analysis error projection: caller contract", () => {
     expect(JSON.stringify(projected)).not.toContain("secret-token");
   });
 
+  it("names raw-binary and any-file probes on file_format_rejected remediations", () => {
+    const projected = projectAnalysisError(
+      new BinaryTargetError("/local/targets/odd.bin", "unrecognized content", {
+        constraint: "file_format_rejected",
+      }),
+    );
+    expect(projected.remediation.action).toContain('"raw-binary"');
+    expect(projected.remediation.action).toContain("inspect_byte_entropy");
+    expect(projected.remediation.action).toContain("inspect_yara_matches");
+    expect(projected.remediation.action).not.toContain("inspect_artifact");
+  });
+
   it.each(["EACCES", "EPERM"] as const)(
     "reports a target the host refused to read (%s) as access_denied",
     (systemCode) => {
