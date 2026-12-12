@@ -64,5 +64,8 @@ export interface JavaScriptSourceAnalysisPort {
     /** Discover loader declarations, or return static facts without semantic analysis. */
     purpose?: "analysis" | "preload-discovery" | "structure-only",
   ): Promise<Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>>;
+  settleGraphRetention?(
+    retainedProjection: JavaScriptSemanticFileProjection | null,
+  ): void;
   close(): Promise<void>;
 }
