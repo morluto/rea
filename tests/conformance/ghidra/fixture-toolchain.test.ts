@@ -112,6 +112,32 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "admits LoongArch GNU target triplets with or without a vendor",
+  async () => {
+    const directory = await createTestTempDirectory("rea-fixture-toolchain-");
+    vi.stubEnv(
+      "REA_LOONGARCH_READELF",
+      await command(directory, "readelf", "GNU readelf 2.43"),
+    );
+    for (const target of [
+      "loongarch64-linux-gnu",
+      "loongarch64-unknown-linux-gnu",
+    ]) {
+      vi.stubEnv("REA_LOONGARCH_GCC", await command(directory, target, target));
+      await expect(requireLaneToolchain("loongarch")).resolves.toBeUndefined();
+    }
+
+    const host = await command(directory, "host-gcc", "x86_64-linux-gnu");
+    vi.stubEnv("REA_LOONGARCH_GCC", host);
+    const [compiler] = await refusalFor(
+      "loongarch",
+      `REA_LOONGARCH_GCC=${host}`,
+    );
+    expect(compiler).toContain("x86_64-linux-gnu");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "checks the ESP lanes' RISC-V Clang and ld.lld through the shared variables",
   async () => {
     const directory = await createTestTempDirectory("rea-fixture-toolchain-");

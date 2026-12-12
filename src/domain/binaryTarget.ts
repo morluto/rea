@@ -11,6 +11,7 @@ import {
   type BinaryArchitecture,
   type ElfFamilyMetadata,
   type HeaderArchitecture,
+  type LoongArchElfMetadata,
   type MipsElfMetadata,
   type PeCodeViewPath,
   type PeCodeViewRecord,
@@ -33,6 +34,7 @@ import { readPeCoffHeader } from "./peCoffHeader.js";
 import { readPeSectionHeader } from "./peSectionHeader.js";
 import { isStrictUtf8 } from "./strictUtf8.js";
 import { readElfFixedHeader } from "./elfFixedHeader.js";
+import { loongarchAbiDeclaration } from "./loongarchAbi.js";
 import {
   hasDosMzMagic,
   parseMzHeaderEvidence,
@@ -67,6 +69,12 @@ import {
 
 /** Format and architecture facts recovered from an executable header. */
 export type ExecutableMetadata =
+  | {
+      readonly format: "elf";
+      readonly architecture: "loongarch";
+      readonly availableArchitectures: readonly "loongarch"[];
+      readonly loongarch: LoongArchElfMetadata;
+    }
   | {
       readonly format: "elf";
       readonly architecture: "mips";
@@ -558,6 +566,7 @@ const parseElf = (
   if (architecture === null)
     return err(`unsupported ELF architecture: e_machine ${String(machine)}`);
   if (
+    architecture === "loongarch" ||
     architecture === "mips" ||
     architecture === "riscv" ||
     architecture === "powerpc" ||
@@ -569,6 +578,13 @@ const parseElf = (
       type,
       flags,
     };
+    if (architecture === "loongarch")
+      return ok({
+        format: "elf",
+        architecture,
+        availableArchitectures: [architecture],
+        loongarch: { ...metadata, ...loongarchAbiDeclaration(flags) },
+      });
     if (architecture === "powerpc")
       return ok({
         format: "elf",
