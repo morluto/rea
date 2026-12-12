@@ -111,11 +111,13 @@ export const createReportProjector = <
   kinds: readonly View["kind"][],
   unsupportedMessage: string,
   project: (parent: AnalysisViewParent, view: View, report: Report) => Output,
+  ...unsupportedFields: readonly string[]
 ) => {
   const read = createAnalysisViewResultReader(parser);
   return (parent: AnalysisViewParent, admitted: AdmittedView) => {
     const view = ownedView<View>(admitted, ...kinds);
-    if (view === undefined) return invalidAnalysisView(unsupportedMessage);
+    if (view === undefined)
+      return invalidAnalysisView(unsupportedMessage, ...unsupportedFields);
     const parsed = read(parent);
     return parsed.ok ? project(parent, view, parsed.value) : parsed;
   };
