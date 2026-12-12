@@ -261,6 +261,18 @@ class GdbCommandProcessExitError extends Error {
   }
 }
 
+/** Preserve the current output when command completion is unknown. */
+const incompleteGdbCommandResult = (
+  pending: PendingCommand,
+): GdbCommandResult => ({
+  command: pending.evidenceCommand,
+  mi: "",
+  ...snapshotGdbCommandRecords(pending.lines),
+  ...gdbOutputCapture(pending),
+  ...(pending.outputInvalidUtf8 ? { output_invalid_utf8: true as const } : {}),
+  completion_status: "unknown",
+});
+
 class GdbProtocolFailureError extends Error {
   constructor(
     message: string,
@@ -1765,16 +1777,10 @@ export class GdbSessionManager {
       pending.cleanup();
 
       pending.reject(
-        new GdbProtocolFailureError(message, {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        }),
+        new GdbProtocolFailureError(
+          message,
+          incompleteGdbCommandResult(pending),
+        ),
       );
     }
     session.pending.clear();
@@ -2019,16 +2025,7 @@ export class GdbSessionManager {
         };
         session.protocolError = stop;
         pending.cleanup();
-        const partial: GdbCommandResult = {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        };
+        const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const timeout = new AnalysisTimeoutError(
           operation,
           acceptedDeadline.value,
@@ -2121,16 +2118,7 @@ export class GdbSessionManager {
       session.pending.set(token, pending);
       abortListener = (): void => {
         clearTimeout(pending.timer);
-        const partial: GdbCommandResult = {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        };
+        const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const evidence = createGdbSessionEvidence(session, {
           predicateType:
             operation === "start_gdb_session"

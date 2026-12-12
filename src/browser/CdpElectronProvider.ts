@@ -15,6 +15,7 @@ import {
   type ElectronTargetList,
   type InspectElectronPageInput,
   type ListElectronTargetsInput,
+  type ElectronPagePartialObservation,
 } from "../domain/javascript/electronObservation.js";
 import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -322,11 +323,12 @@ export class CdpElectronProvider implements ElectronObservationPort {
         operation,
         providerId: CDP_ELECTRON_PROVIDER_IDENTITY.id,
         signal: options.signal,
-        partial: (inspection) => ({
-          kind: "electron-page-observation",
-          inspection,
-          cleanup: cleanupIncomplete ? "incomplete" : "transport-closed",
-        }),
+        partial: (inspection) =>
+          ({
+            kind: "electron-page-observation",
+            inspection,
+            cleanup: cleanupIncomplete ? "incomplete" : "transport-closed",
+          }) satisfies ElectronPagePartialObservation,
         close: async () => {
           if (targetSession === undefined) return;
           try {

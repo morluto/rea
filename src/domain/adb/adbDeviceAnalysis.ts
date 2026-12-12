@@ -224,18 +224,17 @@ const listingPagingFields = {
     .describe("Zero-based starting entry index; defaults to 0"),
 } as const;
 
+const deviceSerialInputDescription =
+  "Device serial exactly as `adb devices` reports it";
+
 export const adbInputSchemas = {
   inspect_adb_client: z.strictObject({}),
   list_adb_devices: z.strictObject({}),
   inspect_adb_device: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
   }),
   list_adb_packages: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     scope: z
       .enum(["all", "third_party", "system"])
       .default("all")
@@ -245,9 +244,7 @@ export const adbInputSchemas = {
     ...listingPagingFields,
   }),
   pull_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe(
       "Installed package name whose APK set is pulled",
     ),
@@ -256,9 +253,7 @@ export const adbInputSchemas = {
     ),
   }),
   read_adb_logcat: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     count: z
       .int()
       .min(1)
@@ -276,15 +271,11 @@ export const adbInputSchemas = {
       .describe("Restrict to one process id (logcat --pid)"),
   }),
   inspect_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe("Installed package to inspect"),
   }),
   pull_adb_file: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     device_path: z
       .string()
       .min(1)
@@ -295,9 +286,7 @@ export const adbInputSchemas = {
     ),
   }),
   push_adb_file: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     local_path: localPathStringSchema.describe(
       "Existing local regular file to push",
     ),
@@ -312,23 +301,17 @@ export const adbInputSchemas = {
       .describe("Allow replacing an existing device file; refused by default"),
   }),
   capture_adb_screen: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     output_directory: localPathStringSchema.describe(
       "Local directory for the captured PNG; must not already contain it",
     ),
   }),
   list_adb_processes: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     ...listingPagingFields,
   }),
   list_adb_directory: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     device_path: z
       .string()
       .min(1)
@@ -339,31 +322,21 @@ export const adbInputSchemas = {
     ...listingPagingFields,
   }),
   list_adb_features: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     ...listingPagingFields,
   }),
   list_adb_services: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     ...listingPagingFields,
   }),
   inspect_adb_display: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
   }),
   inspect_adb_window: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
   }),
   read_adb_setting: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     namespace: z
       .enum(["system", "secure", "global"])
       .describe("Settings namespace to read"),
@@ -372,17 +345,13 @@ export const adbInputSchemas = {
       .describe("Setting key to read"),
   }),
   collect_adb_bugreport: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     output_directory: localPathStringSchema.describe(
       "Local directory for the bugreport archive; REA writes exactly one new zip into it",
     ),
   }),
   resolve_adb_packages: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     query: z
       .string()
       .min(2)
@@ -392,9 +361,7 @@ export const adbInputSchemas = {
       ),
   }),
   install_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     apk_path: localPathStringSchema.describe(
       "Existing local APK file to install",
     ),
@@ -406,23 +373,17 @@ export const adbInputSchemas = {
       ),
   }),
   uninstall_adb_package: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe("Installed package to uninstall"),
   }),
   start_adb_app: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe(
       "Installed package whose launcher activity is started",
     ),
   }),
   start_adb_activity: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     action: z
       .string()
       .min(1)
@@ -453,9 +414,7 @@ export const adbInputSchemas = {
       .describe("Typed intent extras (--es/--ez/--ei/--el/--ef)"),
   }),
   stop_adb_app: z.strictObject({
-    serial: deviceSerialSchema.describe(
-      "Device serial exactly as `adb devices` reports it",
-    ),
+    serial: deviceSerialSchema.describe(deviceSerialInputDescription),
     package: packageNameSchema.describe(
       "Package whose processes are force-stopped",
     ),
@@ -1040,7 +999,10 @@ export type AdbActivityStartPartialObservation =
 export type AdbPackagePullPartialObservation = {
   readonly provider_id: "adb";
   readonly operation: "pull_adb_package";
-  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package>;
+  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package> & {
+    /** Every pm path entry, kept when checking one of them stopped the pull. */
+    readonly device_paths?: readonly string[];
+  };
 };
 
 /** Acquired file facts retained when publication, digest verification or cleanup fails. */

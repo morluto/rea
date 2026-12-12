@@ -53,6 +53,16 @@ const addDynamicCodeSite = (input: DynamicCodeInput): void => {
   if (source === undefined) return;
   const cache = value.cached_data;
   const resolved = resolveCache(context, file, cache);
+  const cacheProperties = {
+    cache_path: cache.source_path,
+    cache_expression: cache.source_expression,
+    cache_path_base:
+      cache.source_path === null ? null : (cache.source_path_base ?? null),
+    resolved_cache_path: resolved?.resolved_path ?? null,
+    resolution_status: resolved?.resolution_status ?? null,
+    resolution_context: resolved?.resolution_context ?? null,
+    candidate_cache_path: resolved?.candidate_path ?? null,
+  };
   const node = context.accumulator.addNode({
     kind: "unknown",
     identity: electronObservationIdentity(
@@ -72,16 +82,7 @@ const addDynamicCodeSite = (input: DynamicCodeInput): void => {
         properties: {
           api: value.api,
           cached_data_status: value.cached_data_status,
-          cache_path: cache.source_path,
-          cache_expression: cache.source_expression,
-          cache_path_base:
-            cache.source_path === null
-              ? null
-              : (cache.source_path_base ?? null),
-          resolved_cache_path: resolved?.resolved_path ?? null,
-          resolution_status: resolved?.resolution_status ?? null,
-          resolution_context: resolved?.resolution_context ?? null,
-          candidate_cache_path: resolved?.candidate_path ?? null,
+          ...cacheProperties,
           resolution_limitations: resolved?.limitations ?? [],
           source_text: value.source_text.value,
           source_expression: value.source_text.expression,
@@ -108,14 +109,7 @@ const addDynamicCodeSite = (input: DynamicCodeInput): void => {
     operation: "associate-v8-cached-data-compilation",
     properties: {
       api: value.api,
-      cache_path: cache.source_path,
-      cache_expression: cache.source_expression,
-      cache_path_base:
-        cache.source_path === null ? null : (cache.source_path_base ?? null),
-      resolved_cache_path: resolved?.resolved_path ?? null,
-      resolution_status: resolved?.resolution_status ?? null,
-      resolution_context: resolved?.resolution_context ?? null,
-      candidate_cache_path: resolved?.candidate_path ?? null,
+      ...cacheProperties,
       resolution_limitations: resolved?.limitations ?? [],
     },
     limitations: [CACHED_DATA_COMPILATION_LIMITATION],

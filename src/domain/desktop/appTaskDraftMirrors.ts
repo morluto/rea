@@ -1,10 +1,13 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isNameLikeKey } from "./attributeRank.js";
 import type { DesktopStateDifference } from "./stateChanges.js";
-import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
-import { selectorOf } from "./viewSelector.js";
+import {
+  elementText,
+  isXmlElement,
+  lastSelectorOf,
+  resolvePointer,
+} from "./viewPointer.js";
 import { zipEntryAt } from "./zipView.js";
 
 /** A file's views at its two ends. */
@@ -18,12 +21,6 @@ const documentAt = (view: JsonValue | null, pointer: string) => {
   const entry = zipEntryAt(view, pointer);
   return typeof entry === "object" ? entry : view;
 };
-
-/** The value of the name-like attribute a pointer's last step names its element by, as `label` for `[name=elementInformation][@name=label]`. */
-const fieldKeyOf = (element: string) =>
-  selectorOf(unescapeJsonPointerToken(element.split("/").at(-1) ?? ""))?.find(
-    ({ prefix, key }) => prefix === "@" && isNameLikeKey(key),
-  )?.value;
 
 /**
  * Text an app shows of another field it keeps, which changed alike: a text
@@ -55,7 +52,9 @@ export const mirrorsOf = (
       return [];
     const document = documentAt(ends.final, pointer);
     const alike = JSON.stringify([before, after]);
-    const key = fieldKeyOf(element);
+    const key = lastSelectorOf(element).find(
+      ({ prefix, key }) => prefix === "@" && isNameLikeKey(key),
+    )?.value;
     if (key !== undefined)
       appendToMapList(keys, alike, { pointer, key, document });
     return [{ pointer, element, alike, document }];

@@ -815,6 +815,20 @@ const initializerPosition = (
     : directInitializerPosition(initializer.node, parents);
 };
 
+const positionedInitializers = (
+  binding: JavaScriptSemanticBindingState,
+  parents: WeakMap<t.Node, t.Node>,
+) => [
+  ...binding.initializers.map((initializer) => ({
+    initializer,
+    position: initializerPosition(initializer, parents),
+  })),
+  ...binding.referenceInitializers.map((initializer) => ({
+    initializer,
+    position: initializerPosition(initializer, parents, true),
+  })),
+];
+
 /** Resolve origins at their use or capture, never at a later transitive effect. */
 export const semanticMutationInitializers = (
   binding: JavaScriptSemanticBindingState,
@@ -828,16 +842,7 @@ export const semanticMutationInitializers = (
     directMutationPosition(mutation, parents) ??
     referenceInitializerPosition(mutation, parents);
   if (mutationPosition === null) return binding;
-  const origins = [
-    ...binding.initializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents),
-    })),
-    ...binding.referenceInitializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents, true),
-    })),
-  ];
+  const origins = positionedInitializers(binding, parents);
   if (
     origins.some(
       ({ position }) =>
@@ -1831,16 +1836,7 @@ const selectInitializers = (
     }
   | undefined => {
   if (position === null) return undefined;
-  const origins = [
-    ...binding.initializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents),
-    })),
-    ...binding.referenceInitializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents, true),
-    })),
-  ];
+  const origins = positionedInitializers(binding, parents);
   const preceding: typeof origins = [];
   for (const origin of origins) {
     const source = origin.position;

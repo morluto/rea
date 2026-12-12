@@ -113,7 +113,10 @@ export {
   stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
+export {
+  completedStableArtifactObservation,
+  type CompletedStableArtifact,
+} from "./StableArtifactObservation.js";
 export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
   fileAccessFailureReason,

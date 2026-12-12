@@ -546,20 +546,27 @@ const dateTimeValue = (
   const kindBits = Number(BigInt.asUintN(64, raw) >> 62n);
   const kind =
     kindBits === 0 ? "unspecified" : kindBits === 1 ? "utc" : "local";
-  const ticks = BigInt.asUintN(62, raw);
-  // DateTime.MaxValue.Ticks; larger values are not a valid DateTime.
-  if (ticks > 3_155_378_975_999_999_999n) return { text: null, kind };
-  const milliseconds = ticks / TICKS_PER_MILLISECOND - EPOCH_OFFSET_MS;
+  let ticks = BigInt.asUintN(62, raw);
+  // TimeZoneInfo bounds UTC offsets to +/-14 hours. Local ToBinary ticks
+  // may cross the calendar bounds; negative ticks wrap just below 2^62.
+  const margin = kind === "local" ? 504_000_000_000n : 0n;
+  const ceiling = 1n << 62n;
+  if (ticks >= ceiling - margin) ticks -= ceiling;
+  if (ticks > 3_155_378_975_999_999_999n + margin) {
+    return { text: null, kind };
+  }
+  const remainder =
+    ((ticks % TICKS_PER_MILLISECOND) + TICKS_PER_MILLISECOND) %
+    TICKS_PER_MILLISECOND;
+  const milliseconds =
+    (ticks - remainder) / TICKS_PER_MILLISECOND - EPOCH_OFFSET_MS;
   const date = new Date(Number(milliseconds));
   const iso = date.toISOString();
-  // toISOString uses expanded years outside 0000-9999; the range check keeps
-  // four-digit years. Append the remaining sub-millisecond ticks.
-  const subMillisecond = (ticks % TICKS_PER_MILLISECOND)
-    .toString()
-    .padStart(4, "0");
+  // Keep toISOString's expanded year when Local UTC ticks reach year 10000.
+  const subMillisecond = remainder.toString().padStart(4, "0");
   // ToBinary stores a Local value's UTC instant, so it is shown as UTC too;
   // only an Unspecified value has no instant.
-  const text = `${iso.slice(0, 23)}${subMillisecond}${kind === "unspecified" ? "" : "Z"}`;
+  const text = `${iso.slice(0, -1)}${subMillisecond}${kind === "unspecified" ? "" : "Z"}`;
   return { text, kind };
 };
 

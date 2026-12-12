@@ -1,3 +1,5 @@
+import { AdmissionError } from "../kernel/AdmissionError.js";
+
 const PROCESS_ADMISSION_CODES = [
   "runtime_closing",
   "stdout_missing",
@@ -28,15 +30,7 @@ const PROCESS_ADMISSION_CODES = [
 export type ProcessAdmissionCode = (typeof PROCESS_ADMISSION_CODES)[number];
 
 /** Process ownership, worker, or limit admission failure. `code` is the stable identity. */
-export class ProcessAdmissionError extends Error {
+export class ProcessAdmissionError extends AdmissionError<ProcessAdmissionCode> {
   readonly _tag = "ProcessAdmissionError";
-
-  constructor(
-    readonly code: ProcessAdmissionCode,
-    readonly detail?: Readonly<Record<string, string | number>>,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-    this.name = "ProcessAdmissionError";
-  }
+  override name = this._tag;
 }
