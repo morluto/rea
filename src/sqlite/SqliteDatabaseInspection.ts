@@ -68,7 +68,7 @@ const arrayRow = z.array(
     z.custom<number>(
       (value) => typeof value === "number" && !Number.isNaN(value),
     ),
-    z.string(),
+    z.instanceof(Uint8Array),
   ]),
 );
 const encodingSchema = z.enum(["UTF-8", "UTF-16le", "UTF-16be"]);
@@ -98,7 +98,7 @@ const parseArrayRowFast = (raw: unknown): ArrayRowValue[] => {
       if (
         value !== null &&
         typeof value !== "bigint" &&
-        typeof value !== "string" &&
+        !(value instanceof Uint8Array) &&
         !(typeof value === "number" && !Number.isNaN(value))
       ) {
         valid = false;
@@ -144,7 +144,7 @@ class OutputBudget {
   beforeDecode(row: z.output<typeof arrayRow>): void {
     let minimumBytes = 0;
     for (const value of row)
-      if (typeof value === "string") minimumBytes += Buffer.byteLength(value);
+      if (value instanceof Uint8Array) minimumBytes += (value.length - 1) * 2;
     if (minimumBytes > this.#bytes.remaining)
       throw new SqliteInspectionFailure(
         "output-limit",
@@ -246,6 +246,30 @@ const decodeSchemaText = (
   }
 };
 
+const TEXT_CELL = 0;
+const BLOB_CELL = 1;
+
+/** Keep the SQLite storage class with the original bytes until the JSON projection. */
+const registerCellBytes = (db: DatabaseSync): void => {
+  db.function(
+    "rea_cell_bytes",
+    { deterministic: true, directOnly: true },
+    (kind, bytes) => {
+      if (
+        (kind !== TEXT_CELL && kind !== BLOB_CELL) ||
+        !(bytes instanceof Uint8Array)
+      )
+        throw new TypeError(
+          "Expected a text or blob cell and its stored bytes",
+        );
+      const result = Buffer.allocUnsafe(bytes.length + 1);
+      result[0] = kind;
+      result.set(bytes, 1);
+      return result;
+    },
+  );
+};
+
 const cell = (
   value: z.output<typeof arrayRow>[number],
   encoding: DatabaseEncoding,
@@ -265,22 +289,17 @@ const cell = (
               ? "-0"
               : value,
     };
-  const hex = value.slice(1).toLowerCase();
-  if (!/^(?:[0-9a-f]{2})*$/.test(hex))
-    throw new SqliteInspectionFailure(
-      "malformed",
-      "SQLite returned an invalid encoded cell.",
-    );
-  if (value[0] === "b") return { type: "blob", hex };
-  if (value[0] !== "t")
-    throw new SqliteInspectionFailure(
-      "malformed",
-      "SQLite returned an unknown encoded cell type.",
-    );
+  const bytes = Buffer.from(
+    value.buffer,
+    value.byteOffset + 1,
+    value.byteLength - 1,
+  );
+  if (value[0] === BLOB_CELL)
+    return { type: "blob", hex: bytes.toString("hex") };
   return {
     type: "text",
-    value: LENIENT_TEXT_DECODERS[encoding].decode(Buffer.from(hex, "hex")),
-    bytes_hex: hex,
+    value: LENIENT_TEXT_DECODERS[encoding].decode(bytes),
+    bytes_hex: bytes.toString("hex"),
     encoding,
   };
 };
@@ -1016,7 +1035,7 @@ const readRows = (
   const projection = columns
     .map((name) => {
       const column = quoteIdentifier(name);
-      return `CASE typeof(${column}) WHEN 'text' THEN 't' || hex(CAST(${column} AS BLOB)) WHEN 'blob' THEN 'b' || hex(${column}) ELSE ${column} END`;
+      return `CASE typeof(${column}) WHEN 'text' THEN rea_cell_bytes(${String(TEXT_CELL)}, CAST(${column} AS BLOB)) WHEN 'blob' THEN rea_cell_bytes(${String(BLOB_CELL)}, ${column}) ELSE ${column} END`;
     })
     .join(", ");
   const source = `main.${quoteIdentifier(input.table)} NOT INDEXED`;
@@ -1048,11 +1067,12 @@ const readRows = (
     lengths.setReturnArrays(true);
     for (const raw of lengths.iterate(limit, offset))
       budget.beforeProjection(parseCellByteLengthsFast(raw));
+    registerCellBytes(db);
     const statement = db.prepare(`SELECT ${projection} FROM ${window}`);
     statement.setReturnArrays(true);
     for (const raw of statement.iterate(limit, offset)) {
       const rawRow = parseArrayRowFast(raw);
-      // Hex expansion already belongs to the retained-output budget, before decoding/copying cells.
+      // Charge the raw row before expanding any cell into hex and display text.
       budget.beforeDecode(rawRow);
       const values = rawRow.map((value) => cell(value, encoding));
       budget.retain(values);

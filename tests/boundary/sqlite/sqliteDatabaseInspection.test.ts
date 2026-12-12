@@ -525,6 +525,33 @@ it("reports additional rows without expanding an unselected generated cell", asy
   });
 });
 
+it.each(["UTF-16le", "UTF-16be"])(
+  "returns large %s blob and text cells when each page fits the reply budget",
+  async (encoding) => {
+    const count = 5 * 1024 * 1024;
+    const path = await createDatabase(`
+      PRAGMA encoding='${encoding}';
+      CREATE TABLE records(payload);
+      INSERT INTO records VALUES (zeroblob(${String(count)})),
+        (replace(hex(zeroblob(${String(count / 2)})), '00', 'a'));
+    `);
+    const read = (row_offset: number) =>
+      inspectFixture(path, { table: "records", row_limit: 1, row_offset }).rows
+        ?.values[0]?.[0];
+    const blob = read(0);
+    if (blob?.type !== "blob") throw new Error("Expected a BLOB cell");
+    expect(blob.hex.length).toBe(count * 2);
+    expect(/^0+$/u.test(blob.hex)).toBe(true);
+    const text = read(1);
+    if (text?.type !== "text") throw new Error("Expected a TEXT cell");
+    expect(text.value === "a".repeat(count / 2)).toBe(true);
+    expect(
+      text.bytes_hex ===
+        (encoding === "UTF-16le" ? "6100" : "0061").repeat(count / 2),
+    ).toBe(true);
+  },
+);
+
 it("rejects the combined representation of individually small generated cells", async () => {
   const columns = Array.from(
     { length: 6 },
