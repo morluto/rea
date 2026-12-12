@@ -99,6 +99,7 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { parseExecutableHeader } from "../domain/binaryTarget.js";
 import { elf, thinMach } from "../domain/binaryTarget.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
+import { explicitSetupRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import type { GhidraExtensionResult } from "./extensions/GhidraExtensions.js";
 import { GhidraClient, type GhidraTargetSnapshot } from "./GhidraClient.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
@@ -452,6 +453,9 @@ it("states the fresh-session and pseudocode boundaries", () => {
   expect(functionNotes).toMatch(/auto.analysis.*complete/iu);
   expect(functionNotes).toMatch(
     /original executable bytes (?:are unchanged|are never written|remain unmodified)/iu,
+  );
+  expect(functionNotes).toContain(
+    "Caller cancellation uses the session's configured cancel grace",
   );
   const pseudocodeNotes = limitationsFor("procedure_pseudo_code").join("\n");
   expect(pseudocodeNotes).toMatch(/not original source/iu);
@@ -8520,7 +8524,19 @@ describe("Windows Ghidra readiness repair", () => {
       reason: "Windows native controls are unavailable: missing manifest",
     });
     const ghidra = provider(installationHost("win32"));
-    const owner = await ghidra.inspectAvailability();
+    const readiness = await ghidra.inspectReadinessSnapshot();
+    const owner = readiness.availability;
+    for (const capabilities of [
+      ghidra.capabilities(),
+      readiness.capabilities,
+    ]) {
+      expect(capabilities[0]?.limitations.join("\n")).toContain(
+        "Windows Ghidra P0",
+      );
+      expect(capabilities[0]?.limitations.join("\n")).not.toContain(
+        "even without a configured directory",
+      );
+    }
     if (owner.status !== "unavailable")
       throw new Error(
         "Windows P0 must stay unavailable without native controls",
@@ -8799,6 +8815,223 @@ it.each([
     } finally {
       await client.close();
       await ghidra.closeOwnedResources();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "selects deployed accountable Ghidra by default and preserves explicit direct selection",
+  async () => {
+    const install = await createTestTempDirectory("rea-accountable-");
+    const state = await createTestTempDirectory("rea-accountable-state-");
+    const put = async (path: string, contents: string) => {
+      await mkdir(join(install, path, ".."), { recursive: true });
+      await writeFile(join(install, path), contents);
+    };
+    const target = executableTarget("elf", "x86_64");
+    const createProvider = (
+      selection: Readonly<Record<string, string>> = {},
+    ) => {
+      const config = parseConfig({ GHIDRA_INSTALL_DIR: install, ...selection });
+      if (!config.ok) throw config.error;
+      const ghidra = new GhidraProvider(
+        config.value,
+        silentLogger,
+        { XDG_STATE_HOME: state },
+        installationHost(),
+        () => ({
+          start: async () => ok(sessionInfo()),
+          callTool: async () => ok([]),
+          close: async () => ok(null),
+        }),
+      );
+      onTestFinished(async () => {
+        await ghidra.closeOwnedResources();
+      });
+      return ghidra;
+    };
+    const resolve = (mode?: "accountable" | "direct") =>
+      createProvider(
+        mode === undefined ? {} : { REA_GHIDRA_EXECUTION_MODE: mode },
+      ).resolveAnalysisProfile(target);
+    const healthLimitations = async (ghidra: GhidraProvider) => {
+      const client = await createElfClient(ghidra);
+      try {
+        const health = await client.execute("health", {});
+        if (!health.ok) throw health.error;
+        return health.value.limitations.join("\n");
+      } finally {
+        await client.close();
+      }
+    };
+
+    await put(
+      "support/checkpoint/capabilities.json",
+      '{"queue_checkpoint_protocol":1}',
+    );
+    expect(await resolve()).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: expect.not.objectContaining({
+            owned_checkpoint: expect.anything(),
+          }),
+        },
+      },
+    });
+    expect(await resolve("accountable")).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          expect.objectContaining({ setting: "REA_GHIDRA_EXECUTION_MODE" }),
+        ],
+      }),
+    });
+    const queueOnlyAuto = createProvider();
+    expect(
+      (await queueOnlyAuto.inspectReadinessSnapshot()).availability.status,
+    ).toBe("available");
+    expect(await healthLimitations(queueOnlyAuto)).toContain(
+      "closing discards metadata edits",
+    );
+
+    await put(
+      "support/checkpoint/capabilities.json",
+      '{"queue_checkpoint_protocol":1,"durable_hosted_function_protocol":1}',
+    );
+    expect(await resolve()).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: expect.not.objectContaining({
+            hosted_function_worker: expect.anything(),
+          }),
+        },
+      },
+    });
+    expect(await resolve("accountable")).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          expect.objectContaining({ setting: "REA_GHIDRA_EXECUTION_MODE" }),
+        ],
+      }),
+    });
+    await Promise.all([
+      put("support/hosted-worker/runner.cjs", "runner"),
+      put("support/hosted-worker/decompile.wasm", "worker"),
+      put("Ghidra/Framework/Generic/lib/Generic.jar", "generic"),
+      put("Ghidra/Features/Base/lib/Base.jar", "analysis"),
+      put("Ghidra/Features/Decompiler/lib/Decompiler.jar", "decompiler"),
+    ]);
+    expect(await resolve()).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: {
+            hosted_function_worker: expect.stringMatching(/^[a-f0-9]{64}$/u),
+            owned_checkpoint: {
+              directory: expect.stringContaining(
+                join(state, "rea", "ghidra-checkpoints"),
+              ),
+              queue_build: expect.stringMatching(/^[a-f0-9]{64}$/u),
+            },
+          },
+        },
+      },
+    });
+    expect(await resolve("direct")).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: expect.not.objectContaining({
+            hosted_function_worker: expect.anything(),
+          }),
+        },
+      },
+    });
+
+    const automatic = createProvider();
+    for (const capabilities of [
+      automatic.capabilities(),
+      (await automatic.inspectReadinessSnapshot()).capabilities,
+    ]) {
+      const limitations = capabilities[0]?.limitations.join("\n");
+      expect(limitations).toContain("REA selects the mode for each target");
+      expect(limitations).toContain("without a configured directory");
+      expect(limitations).not.toContain("checkpoint mode is disabled");
+    }
+    const automaticHealth = await healthLimitations(automatic);
+    expect(automaticHealth).toContain(
+      "automatically selected checkpoint directory",
+    );
+    expect(automaticHealth).toContain("eligible published queue checkpoint");
+    expect(automaticHealth).toContain("Hosted function recovery");
+    expect(automaticHealth).toContain("metadata changes on normal close");
+
+    const direct = createProvider({ REA_GHIDRA_EXECUTION_MODE: "direct" });
+    expect(direct.capabilities()[0]?.limitations.join("\n")).toContain(
+      "closing discards metadata edits",
+    );
+    const directHealth = await healthLimitations(direct);
+    expect(directHealth).toContain("closing discards metadata edits");
+    expect(directHealth).not.toContain("eligible published queue checkpoint");
+
+    const directWithDirectory = createProvider({
+      REA_GHIDRA_EXECUTION_MODE: "direct",
+      REA_GHIDRA_CHECKPOINT_DIR: join(state, "direct"),
+    });
+    const directWithCheckpointHealth =
+      await healthLimitations(directWithDirectory);
+    expect(directWithCheckpointHealth).toContain(
+      "metadata changes on normal close",
+    );
+    expect(directWithCheckpointHealth).toContain(
+      "unfinished initial auto-analysis is not resumable",
+    );
+    expect(directWithCheckpointHealth).toContain("within 2000 ms");
+
+    for (const checkpointMode of ["queue", "completed"] as const) {
+      // Setup uses this selection when writing the client registration. Parse
+      // only the recorded settings in the new client to expose dropped choices.
+      const registration = explicitSetupRegistrationEnvironment({
+        REA_GHIDRA_CHECKPOINT_DIR: join(state, checkpointMode),
+        REA_GHIDRA_CHECKPOINT_MODE: checkpointMode,
+        REA_GHIDRA_EXECUTION_MODE:
+          checkpointMode === "queue" ? "direct" : "auto",
+        UNRELATED_SECRET: "must not be registered",
+      });
+      expect(registration).toEqual({
+        REA_GHIDRA_CHECKPOINT_DIR: join(state, checkpointMode),
+        REA_GHIDRA_CHECKPOINT_MODE: checkpointMode,
+        REA_GHIDRA_EXECUTION_MODE:
+          checkpointMode === "queue" ? "direct" : "auto",
+      });
+      const ghidra = createProvider(registration);
+      expect(ghidra.capabilities()[0]?.limitations.join("\n")).toContain(
+        "configured directory allows owned checkpoints",
+      );
+      const resolved = await ghidra.resolveAnalysisProfile(target);
+      if (!resolved.ok) throw resolved.error;
+      const parameters = resolved.value.profile?.parameters;
+      expect(parameters).not.toHaveProperty("hosted_function_worker");
+      expect(parameters?.owned_checkpoint).toHaveProperty("directory");
+      if (checkpointMode === "queue") {
+        expect(parameters?.owned_checkpoint).toHaveProperty("queue_build");
+      } else {
+        expect(parameters?.owned_checkpoint).not.toHaveProperty("queue_build");
+      }
+      const limitations = await healthLimitations(ghidra);
+      expect(limitations).toContain("metadata changes on normal close");
+      expect(limitations).not.toContain("Hosted function recovery");
+      expect(limitations.includes("eligible published queue checkpoint")).toBe(
+        checkpointMode === "queue",
+      );
+      expect(
+        limitations.includes(
+          "unfinished initial auto-analysis is not resumable",
+        ),
+      ).toBe(checkpointMode === "completed");
     }
   },
 );

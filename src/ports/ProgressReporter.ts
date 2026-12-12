@@ -5,6 +5,15 @@ export interface ProgressUpdate {
   readonly total: number | null;
   readonly message: string;
   readonly terminal?: boolean;
+  readonly runId?: string;
+  readonly pending?: number;
+  readonly percent?: number;
+  readonly etaSeconds?: number;
+  readonly checkpointSource?:
+    | "completed_cache"
+    | "pending_queue"
+    | "fresh_analysis";
+  readonly checkpointSha256?: string;
 }
 
 /** Progress boundary shared by CLI, MCP, application workflows, and providers. */

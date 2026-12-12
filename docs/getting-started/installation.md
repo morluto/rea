@@ -1860,6 +1860,58 @@ overrides, analysis seeds and extra analysis extensions are not admitted with
 this setting; unset it to use their existing workflows.
 The checkpoint directory must be private to the current user.
 
+#### Resume an interrupted Ghidra analysis queue
+
+Set `REA_GHIDRA_CHECKPOINT_MODE=queue` with a checkpoint-enabled Ghidra build on
+Linux or macOS. The distribution must include
+`support/checkpoint/capabilities.json` declaring queue checkpoint protocol 1.
+For example, point the CLI at the checkpoint-enabled Ghidra 12.4 DEV distribution.
+
+```bash
+export GHIDRA_INSTALL_DIR=/absolute/ghidra_12.4_DEV
+export REA_GHIDRA_CHECKPOINT_DIR=/absolute/rea-checkpoints
+export REA_GHIDRA_CHECKPOINT_MODE=queue
+rea inspect /absolute/target/app --provider ghidra --json > evidence.json
+```
+
+The CLI writes live `rea_progress` JSON lines on stderr. Progress records can
+include the REA run ID, the current phase, completed and pending units, percentage
+and phase ETA. Unknown phase totals stay unknown. The scheduler's total is work
+known at that point and can grow during discovery. Ghidra application and script
+logs, the run receipt and analyzer range journals remain under the target and
+profile checkpoint directory after interruption. Each queue-mode attempt
+also writes a bounded, atomically replaced `status.json`, including completed
+cache restores. It records the run ID, source checkpoint digests when available,
+the latest measured phase and its observation time, and the terminal readiness
+or failure state. If progress receipt publication fails or the process stops
+abruptly, the last published receipt can be stale. Check its timestamps and
+the matching run log before inferring the worker is still active.
+Successful operations keep
+the ordinary REA Evidence format.
+
+Repeat the original command to restore the newest verified database/queue pair
+after an interruption. REA matches the target SHA-256, analysis profile,
+protocol and the contents of the installed module tree before it selects
+a checkpoint. The fingerprint covers installed JARs, module metadata,
+patched files, processor data and native helpers under `Ghidra/`, including
+Objective-C, Swift and extensions installed in that tree. External tool data,
+the JDK, and resources outside the inspected module tree have their own
+lifecycle. Keep those inputs stable for recovery. A valid older generation can recover from corruption of
+the newest. A completed Program takes precedence. An interruption during import
+can require reimport, and an interrupted callback starts from its saved
+scheduler boundary. Worker-private state depends on analyzer support in Ghidra.
+An analyzer exception stops the REA open and leaves its journal; use the Ghidra
+checkpoint launcher for continued analysis or targeted range repair. REA's
+interactive decompilation operates on the completed Program and uses its
+existing per-call settings.
+
+Choose `REA_GHIDRA_CHECKPOINT_MODE=completed` for the completed-Program workflow
+above. When run with an explicit checkpoint mode, `rea setup` records that choice
+in the client registration alongside the checkpoint directory. Each mode has its
+own checkpoint namespace. Queue recovery can use
+storage proportional to the packed program and range journals. The per-attempt
+logs and published recovery generations are retained for inspection.
+
 REA analysis snapshots remain separate immutable query results. Initial analysis
 has a stable generation bound to the target and analysis profile: publishing its
 first checkpoint neither replaces a live MCP session nor invalidates its initial
@@ -1876,6 +1928,61 @@ sessions, corruption refusal and explicit recovery. `npm run verify:ghidra:type-
 verifies caller-defined types and function signatures, their refusals and
 their restoration from a checkpoint in a new process. Lifecycle fixtures cover
 save failure/retry and cancellation during checkpoint finalization separately.
+
+#### Resume an interrupted Ghidra function
+
+An installed Ghidra distribution can advertise both the queue checkpoint and
+hosted function protocols in `support/checkpoint/capabilities.json`. REA
+automatically selects them together for stock ELF, PE and Mach-O imports on
+Linux and macOS. The installation also supplies
+`support/hosted-worker/runner.cjs` and
+`support/hosted-worker/decompile.wasm`. REA runs the worker with its own Node
+runtime. Hosted recovery applies to defined functions in the saved Program.
+Functions inferred on demand from listing data still use native decompilation.
+REA serializes hosted work and uses its native read-ahead workers in direct
+mode. Configure `GHIDRA_INSTALL_DIR` with the installed distribution path.
+
+`REA_GHIDRA_EXECUTION_MODE=accountable` requires these capabilities.
+`REA_GHIDRA_EXECUTION_MODE=direct` selects normal native function decompilation
+and disables automatic queue selection. Explicit queue or completed checkpoint
+settings still control program analysis in direct mode. Other installations
+and existing-project or specialized imports keep their established behavior
+when the execution mode is automatic. Builds that omit the optional hosted
+worker use this fallback even when the capability file is present.
+
+```sh
+rea decompile /path/to/program function_name --provider ghidra
+REA_GHIDRA_EXECUTION_MODE=direct rea decompile /path/to/program function_name --provider ghidra
+```
+
+Default storage is `${XDG_STATE_HOME:-$HOME/.local/state}/rea/ghidra-checkpoints`.
+Set `REA_GHIDRA_CHECKPOINT_DIR` to choose a different private absolute directory.
+Keep the directory and repeat the same REA command to continue an interrupted
+analysis or function. Analyzer work resumes at a verified queue boundary.
+Hosted function work resumes at the last verified native boundary and may
+repeat work beyond it. Large function batches share one independently
+verified frozen Program per checkpoint revision. If another REA session is
+opening that revision, repeat the function request after its open completes.
+A completed function retains its typed decompiler response and callback
+journal. New Programs, worker bytes and payload settings select distinct
+function jobs.
+
+For function status, pass the applicable `hosted-*/function-*` directory to
+`"$GHIDRA_INSTALL_DIR/support/hostedStatus"`. The job's `session.json`
+identifies the function address. Status reports the last observed executed
+work, the verified recoverable work and any observed gap. Neither counter
+predicts the remaining work before the function completes.
+
+Run the real-provider verification on Linux or macOS with a compatible Ghidra
+installation and `GHIDRA_INSTALL_DIR` set. The verifiers stage a private copy of
+the installation for each fixture. Allow space for one complete distribution
+in the temporary directory if the filesystem cannot clone files. The checks
+cover interrupted function recovery, completed-result reuse, inferred-function
+fallback, and cancellation of a later request on a shared analysis.
+
+```sh
+npm run verify:ghidra:accountable
+```
 
 ### Reuse an existing Ghidra project
 

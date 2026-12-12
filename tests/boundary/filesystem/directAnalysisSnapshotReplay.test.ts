@@ -58,7 +58,7 @@ import { BinarySession } from "../../../src/application/binary/BinarySession.js"
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { CAPABILITIES as GHIDRA_CAPABILITIES } from "../../../src/ghidra/GhidraProviderCapabilities.js";
+import { freshImportCapabilities } from "../../../src/ghidra/GhidraProviderCapabilities.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../../../src/ghidra/GhidraProviderMetadata.js";
 import { nativeInventoryRowsSchemas } from "../../../src/domain/native/nativeInventory.js";
 import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "../../../src/native/NativeMacOSProviderMetadata.js";
@@ -1268,7 +1268,7 @@ describe("Ghidra composed workflow runtime-budget admission", () => {
           profile,
           identity: GHIDRA_PROVIDER_IDENTITY,
         }),
-        capabilities: () => GHIDRA_CAPABILITIES,
+        capabilities: () => freshImportCapabilities(true, false),
       };
       const dependencies = fixture.dependencies(provider);
       const first = await runDirectAnalysis(

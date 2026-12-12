@@ -1,3 +1,4 @@
+import type { GhidraHostedWorker } from "./GhidraHostedWorker.js";
 import {
   processInspectionCancellationError,
   processInspectionFailure,
@@ -12,6 +13,7 @@ import {
   ghidraFileDialect,
 } from "./GhidraFileArtifacts.js";
 import { copyExistingGhidraProject } from "./GhidraProjectSnapshot.js";
+import type { GhidraQueueAttempt } from "./GhidraCheckpoint.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 import {
@@ -97,6 +99,7 @@ export interface GhidraLaunchSession {
   readonly providerVersion: string;
   readonly profileDigest: string;
   readonly packedProgram?: import("./GhidraCheckpoint.js").GhidraPackedProgram;
+  readonly queueAttempt?: GhidraQueueAttempt;
 }
 
 /** Process plus private log coordinates returned by a Ghidra launcher. */
@@ -258,6 +261,7 @@ export interface GhidraRawBinaryImport {
 
 /** Static coordinates for an extracted Ghidra release and packaged script. */
 export interface GhidraHeadlessLauncherOptions {
+  readonly hostedWorker?: GhidraHostedWorker & { readonly root: string };
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly analyzeHeadlessPath: string;
   /** Release coordinate owned by installation inspection; null must not be guessed. */
@@ -328,7 +332,19 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
   ): Promise<Result<GhidraLaunch, GhidraLaunchError | AnalysisCancelledError>> {
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
-    const paths = ghidraRuntimePaths(session.runtimeRoot);
+    const previousPaths = ghidraRuntimePaths(session.runtimeRoot);
+    const capturesQueue =
+      session.queueAttempt !== undefined &&
+      (session.packedProgram === undefined ||
+        session.packedProgram.queue !== undefined);
+    const paths =
+      session.queueAttempt === undefined
+        ? previousPaths
+        : {
+            ...previousPaths,
+            ghidraLogPath: join(session.queueAttempt.directory, "ghidra.log"),
+            scriptLogPath: join(session.queueAttempt.directory, "scripts.log"),
+          };
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
     const existingProject = this.options.existingProject;
     let started: SpawnedOwnedProviderProcess | undefined;
@@ -379,6 +395,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         this.options.configurationDirectoryName,
       );
       let packedProgramPath: string | undefined;
+      let queuePath: string | undefined;
       if (session.packedProgram !== undefined) {
         packedProgramPath = join(session.runtimeRoot, "restored-program.gzf");
         restoringCheckpoint = true;
@@ -406,6 +423,24 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           throw new GhidraLaunchError(
             "Ghidra checkpoint changed before its private import; reopen the target.",
           );
+        const queue = session.packedProgram.queue;
+        if (queue !== undefined) {
+          queuePath = join(session.runtimeRoot, "restored-queue.gz");
+          const queueHash = createHash("sha256");
+          await copyGhidraRegularFile(
+            queue.path,
+            queuePath,
+            options.resourceScope,
+            {
+              signal: options.signal,
+              hash: queueHash,
+            },
+          );
+          if (queueHash.digest("hex") !== queue.sha256)
+            throw new GhidraLaunchError(
+              "Ghidra pending queue changed before recovery; reopen the target.",
+            );
+        }
         restoringCheckpoint = false;
       }
       // Copy-first: open the caller's project only through the owned copy so
@@ -452,6 +487,18 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           target_sha256: session.targetSha256,
           provider_version: session.providerVersion,
           profile_digest: session.profileDigest,
+          ...(this.options.hostedWorker === undefined
+            ? {}
+            : {
+                hosted_function_worker: {
+                  ...this.options.hostedWorker,
+                  node: process.execPath,
+                  program_sha256:
+                    session.packedProgram?.queue === undefined
+                      ? (session.packedProgram?.sha256 ?? null)
+                      : null,
+                },
+              }),
           ...(existingProject === undefined ? {} : { existing_project: true }),
           ...(this.options.decompileTimeoutSeconds === undefined
             ? {}
@@ -514,6 +561,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         targetPath: session.targetPath,
         ...(existingProject === undefined ? {} : { existingProject }),
         ...(packedProgramPath === undefined ? {} : { packedProgramPath }),
+        ...(queuePath === undefined ? {} : { restoringAnalysisQueue: true }),
         bridgeScriptPath: this.options.bridgeScriptPath,
         descriptorPath: paths.descriptorPath,
         ghidraLogPath: paths.ghidraLogPath,
@@ -589,6 +637,15 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         argumentFileRoot: session.runtimeRoot,
         resourceScope: options.resourceScope,
         arguments: headlessArguments,
+        ...(!capturesQueue
+          ? {}
+          : {
+              applicationJvmOptions: [
+                "-Dghidra.analysis.checkpoint=true",
+                "-Dghidra.analysis.trace=true",
+                "-Dghidra.analysis.stopOnFailure=true",
+              ],
+            }),
         environment,
         onStderr: (mode, stderr) => {
           if (stderr === "") return;
@@ -606,6 +663,28 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         },
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
+      if (queuePath !== undefined && session.queueAttempt === undefined)
+        throw new GhidraLaunchError(
+          "A pending Ghidra queue requires a persistent queue attempt.",
+        );
+      // Rebuild the child environment from inspected launch inputs. Ambient checkpoint
+      // directives cannot attach an ordinary REA run to storage it does not own.
+      const javaEnvironment = { ...inspectedJavaLaunch.environment };
+      delete javaEnvironment.GHIDRA_CHECKPOINT_SNAPSHOTS;
+      delete javaEnvironment.GHIDRA_CHECKPOINT_JOURNAL;
+      delete javaEnvironment.GHIDRA_CHECKPOINT_RESTORE;
+      if (capturesQueue && session.queueAttempt !== undefined) {
+        if (platform === "win32")
+          throw new GhidraLaunchError(
+            "Queue checkpoints require a POSIX Ghidra host.",
+          );
+        javaEnvironment.GHIDRA_CHECKPOINT_SNAPSHOTS =
+          session.queueAttempt.snapshots;
+        javaEnvironment.GHIDRA_CHECKPOINT_JOURNAL =
+          session.queueAttempt.journal;
+        if (queuePath !== undefined)
+          javaEnvironment.GHIDRA_CHECKPOINT_RESTORE = queuePath;
+      }
       // Windows starts the script wrapper rather than this inspected JVM command.
       configuredMaxHeap =
         platform === "win32"
@@ -625,7 +704,10 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
                     }),
               },
             }
-          : inspectedJavaLaunch;
+          : {
+              ...inspectedJavaLaunch,
+              environment: javaEnvironment,
+            };
       started = await (this.options.spawnProcess ?? spawnOwnedProviderProcess)({
         command: command.command,
         arguments: command.arguments,
@@ -857,6 +939,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly projectRoot: string;
   readonly targetPath: string;
   readonly packedProgramPath?: string;
+  readonly restoringAnalysisQueue?: true;
   /** Open this pre-imported program with -process instead of importing. */
   readonly existingProject?: Pick<
     GhidraExistingProject,
@@ -1134,7 +1217,10 @@ export const ghidraHeadlessArguments = (
     // when the project was imported, outside this session's startup deadline.
     ...(existing === undefined
       ? [
-          ...(options.packedProgramPath === undefined ? [] : ["-noanalysis"]),
+          ...(options.packedProgramPath === undefined ||
+          options.restoringAnalysisQueue === true
+            ? []
+            : ["-noanalysis"]),
           "-readOnly",
           "-deleteProject",
         ]
@@ -1218,7 +1304,8 @@ export const ghidraHeadlessArguments = (
           options.analyzerOptionsPath,
         ]),
     ...(existing !== undefined ||
-    options.packedProgramPath !== undefined ||
+    (options.packedProgramPath !== undefined &&
+      options.restoringAnalysisQueue !== true) ||
     (options.platform ?? HOST_PLATFORM.platform) === "win32"
       ? []
       : [

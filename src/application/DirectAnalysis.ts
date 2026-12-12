@@ -125,7 +125,7 @@ export const runDirectAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly espFlash?: EspFlashSelection;
     readonly includeEvidenceSources?: boolean;
-    /** Receives a long workflow's own waiting reports; provider reads stay silent. */
+    /** Receives startup and workflow progress as available from the provider. */
     readonly progress?: ProgressReporter;
   } = {},
 ): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
@@ -543,6 +543,7 @@ const runAnalysis = async (
     }
     const openOptions = {
       signal,
+      ...(options.progress === undefined ? {} : { progress: options.progress }),
       ...targetSelection(options),
       ...(snapshot === undefined ? {} : { snapshot }),
       ...(options.providerId === undefined
@@ -794,6 +795,7 @@ const executeAnalysisTool = async (input: {
           input.progress,
         ),
       composedLimitationBudget(tool),
+      input.progress,
     );
     retainPartialWorkflowEvidence(result, {
       target: input.openedTarget,

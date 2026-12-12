@@ -1,10 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  defaultGhidraAccountableDirectory,
+  ghidraAccountableUnavailable,
+  resolveGhidraHostedWorker,
+} from "./GhidraHostedWorker.js";
 import { resolveGhidraCheckpoint } from "./GhidraCheckpoint.js";
+import { resolveGhidraQueueBuild } from "./GhidraQueueBuild.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
-  checkpointCapabilities,
-  CAPABILITIES,
+  freshImportCapabilities,
   existingProjectCapabilities,
   EXISTING_PROJECT_WINDOWS_REMEDIATION,
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
@@ -171,9 +176,15 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       ? existingProjectCapabilities(platform)
       : platform === "win32"
         ? windowsP0Capabilities()
-        : this.config.ghidraCheckpointDirectory === undefined
-          ? CAPABILITIES
-          : checkpointCapabilities();
+        : this.#freshImportCapabilities();
+  }
+
+  #freshImportCapabilities(): readonly CapabilityDescriptor[] {
+    return freshImportCapabilities(
+      this.config.ghidraExecutionMode !== "direct" &&
+        this.config.ghidraCheckpointMode !== "completed",
+      this.config.ghidraCheckpointDirectory !== undefined,
+    );
   }
 
   async inspectAvailability(
@@ -215,9 +226,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         this.config.ghidraExistingProject !== undefined
           ? existingProjectCapabilities(installation.platform)
           : readiness === undefined
-            ? this.config.ghidraCheckpointDirectory === undefined
-              ? CAPABILITIES
-              : checkpointCapabilities()
+            ? this.#freshImportCapabilities()
             : windowsP0Capabilities(readiness),
     };
   }
@@ -482,6 +491,12 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       target.kind === "executable" &&
       installation.status === "available"
     ) {
+      if (this.config.ghidraExecutionMode === "accountable")
+        return err(
+          ghidraAccountableUnavailable(
+            "Open a stock executable import for accountable analysis.",
+          ),
+        );
       if (
         installation.platform === "win32" ||
         ghidraPinnedLanguage(target) !== undefined ||
@@ -568,12 +583,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       options?.signal,
     );
     if (!seeds.ok) return seeds;
-    if (
-      extensions.value.length === 0 &&
-      seeds.value === undefined &&
-      this.config.ghidraCheckpointDirectory === undefined
-    )
-      return resolved;
     const baseProfile = createAnalysisProfile(resolved.value.profile.provider, {
       ...resolved.value.profile.parameters,
       ...(extensions.value.length === 0
@@ -583,27 +592,54 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         ? {}
         : { analysis_seeds: jsonValueSchema.parse(seeds.value) }),
     });
-    const checkpointDirectory = this.config.ghidraCheckpointDirectory;
+    const unsupportedCheckpoint =
+      installation.platform === "win32" ||
+      target.kind !== "executable" ||
+      !(
+        target.format === "elf" ||
+        target.format === "pe" ||
+        isMachOFormat(target.format)
+      ) ||
+      ghidraPinnedLanguage(target) !== undefined ||
+      extensions.value.length !== 0 ||
+      baseProfile.parameters.loader !== "auto-from-header" ||
+      // A committed ELF image base is an import-time loader option; restoring
+      // a saved Program would not re-apply it, so it is not a stock import.
+      baseProfile.parameters.elf_image_base !== undefined ||
+      baseProfile.parameters.psp_extension !== undefined ||
+      seeds.value !== undefined ||
+      this.config.ghidraLanguageOverride !== undefined ||
+      this.config.ghidraDisabledAnalyzers !== undefined;
+    const executionMode = this.config.ghidraExecutionMode ?? "auto";
+    const hosted =
+      executionMode !== "direct" &&
+      this.config.ghidraCheckpointMode !== "completed" &&
+      !unsupportedCheckpoint &&
+      installation.installDir !== null
+        ? await resolveGhidraHostedWorker(
+            installation.installDir,
+            this.#inspectionResources,
+            options?.signal,
+          )
+        : undefined;
+    if (executionMode === "accountable" && hosted === undefined)
+      return err(
+        ghidraAccountableUnavailable(
+          "Select a stock ELF, PE, or Mach-O import on Linux/macOS with the installed durable hosted worker and queue checkpoint support.",
+        ),
+      );
+    const checkpointDirectory =
+      this.config.ghidraCheckpointDirectory ??
+      (hosted === undefined
+        ? undefined
+        : defaultGhidraAccountableDirectory(this.environment));
     if (
-      checkpointDirectory !== undefined &&
-      (installation.platform === "win32" ||
-        target.kind !== "executable" ||
-        !(
-          target.format === "elf" ||
-          target.format === "pe" ||
-          isMachOFormat(target.format)
-        ) ||
-        ghidraPinnedLanguage(target) !== undefined ||
-        extensions.value.length !== 0 ||
-        baseProfile.parameters.loader !== "auto-from-header" ||
-        // A committed ELF image base is an import-time loader option; restoring
-        // a saved Program would not re-apply it, so it is not a stock import.
-        baseProfile.parameters.elf_image_base !== undefined ||
-        baseProfile.parameters.psp_extension !== undefined ||
-        seeds.value !== undefined ||
-        this.config.ghidraLanguageOverride !== undefined ||
-        this.config.ghidraDisabledAnalyzers !== undefined)
+      extensions.value.length === 0 &&
+      seeds.value === undefined &&
+      checkpointDirectory === undefined
     )
+      return resolved;
+    if (checkpointDirectory !== undefined && unsupportedCheckpoint)
       return err(
         new ConfigurationError(
           "Ghidra checkpoints currently support stock ELF/PE/Mach-O imports on Linux/macOS",
@@ -618,6 +654,15 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           },
         ),
       );
+    const queueBuild =
+      (hosted !== undefined || this.config.ghidraCheckpointMode === "queue") &&
+      installation.installDir !== null
+        ? await resolveGhidraQueueBuild(
+            installation.installDir,
+            this.#inspectionResources,
+            options?.signal,
+          )
+        : undefined;
     const checkpoint =
       checkpointDirectory === undefined
         ? undefined
@@ -627,6 +672,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
             baseProfile,
             this.#inspectionResources,
             options?.signal,
+            queueBuild === undefined ? {} : { queueBuild },
           );
     return ok({
       ...resolved.value,
@@ -639,6 +685,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           : createAnalysisProfile(baseProfile.provider, {
               ...baseProfile.parameters,
               owned_checkpoint: jsonValueSchema.parse(checkpoint),
+              ...(hosted === undefined
+                ? {}
+                : { hosted_function_worker: hosted.identity }),
             }),
     });
   }
@@ -667,7 +716,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       const installation =
         resolvedInstallation ??
         (await this.#observeInstallation(signal, resourceOwner));
-      const created = createGhidraProviderClient({
+      const created = await createGhidraProviderClient({
         config: this.config,
         environment: this.environment,
         logger: this.logger,
@@ -675,6 +724,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         admission: admitted.value,
         ...(context === undefined ? {} : { context }),
         installation,
+        resources: this.#inspectionResources,
         signal,
       });
       if (!created.ok) throw created.error;
