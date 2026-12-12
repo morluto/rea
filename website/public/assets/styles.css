@@ -492,9 +492,6 @@ section[id] {
 .home-setup .code-inline {
   margin-block: 1rem;
 }
-.home-setup > .caption {
-  margin-bottom: 0;
-}
 .code-block {
   margin-block: 1.3rem;
   border: 1px solid var(--line);
@@ -689,9 +686,6 @@ pre code {
   font-size: clamp(2.6rem, 5.5vw, 4.25rem);
 }
 .page-heading .lede {
-  max-width: 730px;
-}
-.page-heading .evidence-details {
   max-width: 730px;
 }
 .breadcrumb {
@@ -1320,23 +1314,6 @@ pre code {
 }
 .prompt p {
   margin: 0;
-}
-.provider {
-  display: grid;
-  grid-template-columns: 105px minmax(0, 1fr);
-  gap: 1.3rem;
-  padding-block: 1.2rem;
-  border-top: 1px solid var(--line);
-}
-.provider h3 {
-  font-size: 1rem;
-  margin-top: 0.2rem;
-}
-.provider p {
-  margin-bottom: 0.5rem;
-}
-.provider a {
-  font-size: 0.9rem;
 }
 .small-heading {
   margin-top: 1.8rem;
@@ -2236,9 +2213,6 @@ main:has(.home-art) {
   font-size: 1.05rem;
   color: var(--muted);
 }
-.comparison-question strong {
-  color: var(--ink);
-}
 .comparison-label {
   padding-bottom: 0.8rem;
   border-bottom: 1px solid var(--line);
@@ -2570,7 +2544,6 @@ main:has(.home-art) {
   margin-top: 1rem;
   font-size: 0.9rem;
 }
-.percent-figure figcaption,
 .dino-demo figcaption {
   margin-top: 0.8rem;
   color: var(--muted);
@@ -2690,9 +2663,6 @@ main:has(.home-art) {
 .dino-rule {
   color: var(--muted);
   font-size: 0.95rem;
-}
-.dino-rule strong {
-  color: var(--ink);
 }
 .dino-loop {
   margin-top: 2rem;
@@ -2922,10 +2892,6 @@ main:has(.home-art) {
   }
   .article .stats {
     gap: 1rem;
-  }
-  .provider {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.25rem;
   }
   .evidence-details[open]::details-content {
     padding-inline-start: 0.65rem;
