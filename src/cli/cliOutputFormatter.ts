@@ -157,6 +157,11 @@ const formatDocument = (
   }
 };
 
+const DELIMITED_SURROGATE_MESSAGE =
+  "CSV/TSV cannot preserve unpaired UTF-16 surrogates in UTF-8 output; use JSON.";
+const DELIMITED_FORMULA_MESSAGE =
+  "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.";
+
 /** Validate a complete row page before the caller writes any output. */
 export const prepareDelimitedOutput = (
   rows: unknown,
@@ -164,46 +169,28 @@ export const prepareDelimitedOutput = (
   { fields, metadata }: CliDelimitedOutputOptions,
 ): Result<PreparedDelimitedOutput, AnalysisInputError> => {
   const operation =
-    typeof metadata.command === "string"
-      ? metadata.command
-      : "render-cli-delimited-output";
+    typeof metadata.command === "string" ? metadata.command : undefined;
+  const invalid = (path: readonly string[], message: string) =>
+    err(delimitedOutputInputError(path, message, operation));
   if (!isPlainObjectArray(rows))
-    return err(
-      delimitedOutputInputError(
-        ["--filter-output"],
-        Array.isArray(rows)
-          ? "CSV/TSV output requires every selected row to be a plain object."
-          : "The selected output path does not contain a row array.",
-        operation,
-      ),
+    return invalid(
+      ["--filter-output"],
+      Array.isArray(rows)
+        ? "CSV/TSV output requires every selected row to be a plain object."
+        : "The selected output path does not contain a row array.",
     );
   if (fields.length === 0)
-    return err(
-      delimitedOutputInputError(
-        ["--columns"],
-        "CSV/TSV output requires at least one explicitly selected field.",
-        operation,
-      ),
+    return invalid(
+      ["--columns"],
+      "CSV/TSV output requires at least one explicitly selected field.",
     );
 
   const encodedHeaders: string[] = [];
   for (const field of fields) {
     if (hasUnpairedSurrogate(field))
-      return err(
-        delimitedOutputInputError(
-          ["--columns"],
-          "CSV/TSV cannot preserve unpaired UTF-16 surrogates in UTF-8 output; use JSON.",
-          operation,
-        ),
-      );
+      return invalid(["--columns"], DELIMITED_SURROGATE_MESSAGE);
     if (isSpreadsheetFormula(field))
-      return err(
-        delimitedOutputInputError(
-          ["--columns", field],
-          "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.",
-          operation,
-        ),
-      );
+      return invalid(["--columns", field], DELIMITED_FORMULA_MESSAGE);
     encodedHeaders.push(encodeDelimitedScalar(field, format));
   }
 
@@ -219,29 +206,14 @@ export const prepareDelimitedOutput = (
         typeof value !== "boolean" &&
         !(typeof value === "number" && Number.isFinite(value))
       )
-        return err(
-          delimitedOutputInputError(
-            ["--columns", field],
-            "CSV/TSV cells must be scalar values; nested objects and arrays are not flattened.",
-            operation,
-          ),
+        return invalid(
+          ["--columns", field],
+          "CSV/TSV cells must be scalar values; nested objects and arrays are not flattened.",
         );
       if (typeof value === "string" && isSpreadsheetFormula(value))
-        return err(
-          delimitedOutputInputError(
-            ["--columns", field],
-            "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.",
-            operation,
-          ),
-        );
+        return invalid(["--columns", field], DELIMITED_FORMULA_MESSAGE);
       if (typeof value === "string" && hasUnpairedSurrogate(value))
-        return err(
-          delimitedOutputInputError(
-            ["--columns", field],
-            "CSV/TSV cannot preserve unpaired UTF-16 surrogates in UTF-8 output; use JSON.",
-            operation,
-          ),
-        );
+        return invalid(["--columns", field], DELIMITED_SURROGATE_MESSAGE);
       preparedRow.push(value);
     }
     preparedRows.push(preparedRow);
