@@ -1010,6 +1010,40 @@ it("leaves type and classifier null when a dependency declares no selector", () 
   ]);
 });
 
+it("reports property references in an artifact selector", () => {
+  const report = parse(
+    gradleModule(
+      `{"name":"v","dependencies":[{"group":"a","module":"b","version":{"requires":"1"},"thirdPartyCompatibility":{"artifactSelector":{"type":"\${type}","classifier":"\${os}-\${arch}"}}}]}`,
+    ),
+  );
+  expect(report.unresolved).toHaveLength(3);
+  expect(report.unresolved).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "property",
+        reference: "${type}",
+        field: "type",
+        owner: "variant",
+        index: 0,
+      }),
+      expect.objectContaining({
+        kind: "property",
+        reference: "${os}",
+        field: "classifier",
+        owner: "variant",
+        index: 0,
+      }),
+      expect.objectContaining({
+        kind: "property",
+        reference: "${arch}",
+        field: "classifier",
+        owner: "variant",
+        index: 0,
+      }),
+    ]),
+  );
+});
+
 it.for([
   `{"name":"v","dependencies":[{"group":"a","module":"b","thirdPartyCompatibility":"native"}]}`,
   `{"name":"v","dependencies":[{"group":"a","module":"b","thirdPartyCompatibility":{"artifactSelector":"native"}}]}`,

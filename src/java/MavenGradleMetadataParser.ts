@@ -481,6 +481,14 @@ const parseGradleDependency = <
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
   const selector = gradleArtifactSelector(value.thirdPartyCompatibility);
+  unresolved.properties(
+    [
+      ["type", selector.type],
+      ["classifier", selector.classifier],
+    ],
+    "variant",
+    index,
+  );
   return {
     ...coordinates,
     version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
