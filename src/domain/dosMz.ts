@@ -49,6 +49,16 @@ export const dosMzDeclaredImageByteLength = ({
   return ok((pages - 1) * 512 + (lastPageBytes === 0 ? 512 : lastPageBytes));
 };
 
+/**
+ * Load-module offset of a header segment:offset pair. DOS adds the load
+ * segment to each header segment in 16-bit arithmetic, so a segment can wrap
+ * below the load segment: a COM program wrapped as an EXE declares CS:IP
+ * FFF0:0100, the module's first byte. For a module smaller than 1 MiB, the
+ * wrapped location inside it is the segment:offset sum modulo 1 MiB.
+ */
+const dosModuleOffset = (segment: number, offset: number): number =>
+  (segment * 16 + offset) % 0x100000;
+
 /** One validated relocation, retaining raw words and both target coordinate spaces. */
 export interface DosMzRelocation {
   readonly segment: number;
@@ -262,7 +272,7 @@ const parseDeclaredDosMzHeader = (
     moduleBytes,
   );
   if (!relocations.ok) return relocations;
-  if (entrySegment * 16 + entryOffset >= moduleBytes)
+  if (dosModuleOffset(entrySegment, entryOffset) >= moduleBytes)
     return err("DOS MZ entry point lies outside its initialized load module");
   return ok({
     headerBytes,
@@ -366,7 +376,7 @@ const readRelocations = (
     const record = relocationTableOffset + index * 4;
     const offset = reader.u16(record);
     const segment = reader.u16(record + 2);
-    const moduleOffset = segment * 16 + offset;
+    const moduleOffset = dosModuleOffset(segment, offset);
     if (moduleOffset + 2 > moduleBytes)
       return err(`DOS MZ relocation ${index} points outside its load module`);
     relocations.push({
