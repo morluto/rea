@@ -12,7 +12,7 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   selectedFileRequirement,
   streamStableArtifact,
@@ -188,8 +188,8 @@ export class SquirrelPackageProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       SQUIRREL_PACKAGE_PROVIDER_IDENTITY,
       OPERATION,
     );
