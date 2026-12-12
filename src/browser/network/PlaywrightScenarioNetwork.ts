@@ -3,6 +3,7 @@ import type {
   BrowserNetworkHeaders,
   BrowserNetworkContentSelection,
 } from "../../domain/browserNetworkEvidence.js";
+import { browserResponseStatusSchema } from "../../domain/browserObservation.js";
 import type { BrowserScenarioCaptureLimits } from "../../domain/browserScenarioCaptureLimits.js";
 import type {
   BrowserScenarioEventAdmission,
@@ -149,6 +150,8 @@ export class PlaywrightScenarioNetwork {
   private readonly queuedReads: QueuedContentRead[] = [];
   private queuedReadsHead = 0;
   private readonly gaps = new Set<string>();
+  /** Transactions whose producer response carried no HTTP status (Playwright reports 0). */
+  private readonly statuslessResponses: string[] = [];
   private accepting = true;
   private activeReads = 0;
   private readonly readOptions: NetworkReadOptions;
@@ -229,6 +232,13 @@ export class PlaywrightScenarioNetwork {
         this.omitOmittedTransactionContent(request, "response");
       return;
     }
+    // Non-HTTP sources such as browser-extension resources reach the response
+    // event with status 0. The status stays unknown; no response event exists.
+    const status = browserResponseStatusSchema.safeParse(response.status());
+    if (!status.success) {
+      this.statuslessResponses.push(transaction.id);
+      return;
+    }
     if (
       !this.admitMetadata(
         transaction,
@@ -244,7 +254,7 @@ export class PlaywrightScenarioNetwork {
       ...this.metadata(request, transaction),
       kind: "response",
       url: this.options.secrets.sanitizeUrl(response.url()),
-      status: response.status(),
+      status: status.data,
       header_names: this.headerNames(response),
       failure: null,
     });
@@ -394,7 +404,11 @@ export class PlaywrightScenarioNetwork {
 
   /** Missing selected content contributes to aggregate completeness. */
   limitations(): readonly string[] {
-    return [...this.gaps];
+    if (this.statuslessResponses.length === 0) return [...this.gaps];
+    return [
+      ...this.gaps,
+      `The browser reported no HTTP status for the responses of ${this.statuslessResponses.join(", ")} (for example a browser-extension resource); their response metadata and selected response content are unavailable.`,
+    ];
   }
 
   /** Source identity and readiness for the retained-event owner's final privacy pass. */
