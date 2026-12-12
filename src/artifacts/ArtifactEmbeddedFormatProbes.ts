@@ -26,6 +26,7 @@ import {
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   locateNodeSea,
   type NodeSeaLocation,
@@ -101,10 +102,13 @@ export class ArtifactEmbeddedFormatProbes {
     if (this.#facts.godotPck !== undefined)
       return this.#facts.godotPck ?? undefined;
     const location = await locateGodotPck(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+        prefix,
+      ),
       this.signal,
-      prefix,
     );
     this.#facts = { ...this.#facts, godotPck: location ?? null };
     return location;
