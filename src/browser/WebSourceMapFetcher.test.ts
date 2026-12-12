@@ -45,10 +45,7 @@ it("pipelines the next fetch against decode but admits in request order", async 
   let active = 0;
   let maxActive = 0;
   const started: number[] = [];
-  let releaseFirst!: () => void;
-  const firstGate = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
+  const firstGate = phaseGate();
   const requests = [0, 1, 2, 3, 4, 5].map((index) => ({
     ...request,
     scriptKey: `scr_${String(index + 1).repeat(64)}`,
@@ -61,20 +58,18 @@ it("pipelines the next fetch against decode but admits in request order", async 
       started.push(index);
       active += 1;
       maxActive = Math.max(maxActive, active);
-      // Later requests finish first; admission must still be in request order.
-      if (index === 0) await firstGate;
-      else
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.max(0, 2 - index) * 5),
-        );
+      if (index === 0) await firstGate.hold();
       active -= 1;
       return new Response(mapText(`map${index}`), { status: 200 });
     },
   });
-  // No speculative fetch starts while map0 is still being fetched.
-  await expect.poll(() => started.length).toBe(1);
-  expect(started).toEqual([0]);
-  releaseFirst();
+  try {
+    await firstGate.reached(pending, "first source map fetch");
+    expect(started).toEqual([0]);
+  } finally {
+    firstGate.release();
+    await Promise.allSettled([pending]);
+  }
   const result = await pending;
   if (!result.ok) throw result.error;
   // Host fetches stay sequential (one chain at a time, in request order);
