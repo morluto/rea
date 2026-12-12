@@ -174,6 +174,49 @@ cliTest(
 );
 
 cliTest(
+  "keeps a long Markdown cell without padding every other row to its width",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-markdown-wide-");
+    const path = join(root, "bundle.json");
+    const rows = Array.from({ length: 96 }, (_, id) => ({
+      id,
+      note: id === 10 ? " a|b <T> ".repeat(512) : "ok",
+    }));
+    await writeLiteralBundle(path, { rows });
+    const result = await cli.run({
+      arguments: [...literalBundleArgs(path), "--format", "md"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.length).toBeLessThan(8 * JSON.stringify(rows).length);
+    const renderer = await createMarkdownRenderer(root, { linkify: false });
+    expect(renderedCells(renderer.render(result.stdout), "data")).toEqual(
+      rows.flatMap(({ id, note }) => [String(id), note]),
+    );
+  },
+);
+
+cliTest(
+  "keeps sparse records in order without expanding missing fields into a grid",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-markdown-sparse-");
+    const path = join(root, "bundle.json");
+    const rows = Array.from({ length: 128 }, (_, id) => ({
+      id,
+      [`source_${id}`]: { label: "a|b", enabled: false },
+    }));
+    await writeLiteralBundle(path, { rows });
+    const result = await cli.run({
+      arguments: [...literalBundleArgs(path), "--format", "md"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.length).toBeLessThan(8 * JSON.stringify(rows).length);
+    const renderer = await createMarkdownRenderer(root, { linkify: false });
+    const cells = renderedCells(renderer.render(result.stdout), "data");
+    expect(cells.map((cell) => JSON.parse(cell))).toEqual(rows);
+  },
+);
+
+cliTest(
   "renders long internal Unicode whitespace within the CLI deadline",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-markdown-long-whitespace-");
