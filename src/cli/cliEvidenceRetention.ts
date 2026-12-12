@@ -28,12 +28,16 @@ import {
   RejectedRegularFileSymlink,
 } from "../filesystem/RegularFile.js";
 import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
+import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import {
-  bindRegularFileCleanup,
   RetainedRegularFileCleanupFailure,
   withRegularFileCompletion,
 } from "../process/RegularFileRead.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import {
+  AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import { registerCliScopeCleanup } from "./cliResources.js";
 
 /** Where one invocation may retain over-budget Evidence, and how much. */
@@ -74,12 +78,30 @@ const retainedJsonDigest = (parts: Iterable<string>): string => {
 /** A retained bundle is named by its complete bundle digest. */
 const RETAINED_NAME = /^[0-9a-f]{64}\.json$/u;
 
+/**
+ * Cleanup that could not be confirmed: the resource, why its release
+ * failed, and the exact lease that retains the release capability for
+ * retry. A verification descriptor and a repair lock both report this way;
+ * it is never reduced to a reason string.
+ */
+export interface RetainedCleanupFailure {
+  readonly path: string;
+  readonly cleanupCause: unknown;
+  readonly cleanupLease: AnalysisCleanupLease;
+}
+
 /** One retained record: its file, size, digest and whether it was already there. */
 export interface RetainedEvidenceFile {
   readonly path: string;
   readonly bytes: number;
   readonly cacheKey: string;
   readonly reused: boolean;
+  /**
+   * Unfinished cleanup after the record was kept (such as a repair lock
+   * whose release failed). The receipt stays valid; the caller reports
+   * these failures while preserving it.
+   */
+  readonly cleanupFailures?: readonly RetainedCleanupFailure[];
 }
 
 /**
@@ -94,10 +116,11 @@ export interface RetentionStop<Committed> {
   readonly committed?: Committed;
   readonly cleanupIncomplete?: Committed;
   /**
-   * A digest-verification descriptor whose close failed; its cleanup lease
-   * stays with this failure for the caller to report, never reduced to text.
+   * Cleanup that could not be confirmed (a verification descriptor close,
+   * a repair-lock release); each lease stays with this failure for the
+   * caller to report, never reduced to text.
    */
-  readonly cleanupFailure?: RetainedRegularFileCleanupFailure;
+  readonly cleanupFailures?: readonly RetainedCleanupFailure[];
   /**
    * True when the file was published and remains on disk because a post-write
    * removal (such as discarding an oversized bundle) failed; the caller must
@@ -186,21 +209,30 @@ const sameFile = (left: OwnedFile, right: OwnedFile): boolean =>
   left.bytes === right.bytes;
 
 /**
- * The cleanup-incomplete error for a verification descriptor that could not
- * be confirmed closed, with its exact lease bound for retry/reporting.
+ * The cleanup-incomplete error for cleanup that could not be confirmed,
+ * with each exact lease bound for retry/reporting. A record that was kept
+ * before the cleanup failed keeps its published receipt on the error.
  */
 export const retainedCleanupError = (
-  failure: RetainedRegularFileCleanupFailure,
+  failures: RetainedCleanupFailure | readonly RetainedCleanupFailure[],
+  published?: { readonly path: string; readonly bytes: number },
 ): EvidenceFileError => {
+  const retained = Array.isArray(failures) ? failures : [failures];
   const error = new EvidenceFileError("read", "io", {
-    cause: failure,
-    path: failure.path,
+    cause: retained[0],
+    path: retained[0]?.path,
     cleanup: {
-      reason: errorMessage(failure.cleanupCause),
-      resources: [failure.path],
+      reason: retained
+        .map((failure) => errorMessage(failure.cleanupCause))
+        .join("; "),
+      resources: retained.map((failure) => failure.path),
     },
+    ...(published === undefined ? {} : { published }),
   });
-  bindRegularFileCleanup(failure, error);
+  new AnalysisCleanupLeaseGroup(
+    error,
+    retained.map((failure) => failure.cleanupLease),
+  );
   return error;
 };
 
@@ -354,19 +386,42 @@ const claimDamaged = async (
 const REPAIR_RESIDUE_STALE_MS = 60_000;
 
 /**
+ * Failed repair-lock releases stay owned here for retry: the next retention
+ * or renewal call retries them, and the CLI process owner retries at close.
+ */
+const lockResources = new ArtifactResourceScope();
+const retainLockScope = registerCliScopeCleanup(
+  "retained-evidence-repair-lock",
+  "Retained-Evidence repair-lock cleanup failed",
+);
+const retryPendingLockCleanup = async (): Promise<void> => {
+  // Each pending failure was already reported with its lease when it
+  // happened; a still-failing retry stays owned for the process close.
+  if (lockResources.hasPending)
+    await lockResources.retryCleanup().catch(() => {});
+};
+
+/** One held repair lock; release reports unfinished cleanup, never hides it. */
+interface RepairLock {
+  release(): Promise<RetainedCleanupFailure | undefined>;
+}
+
+/**
  * Coordinate repair of one record across runs with a lock directory beside
  * it, so a stale repair can never move or delete a valid replacement another
  * run published. Undefined when another run holds the lock: the caller
  * retains nothing and falls back, rather than racing the repair. A lock
  * left by a dead holder is never stolen (a takeover cannot distinguish it
  * from a successor's fresh lock); it blocks repair until removed manually,
- * as with the configuration lock.
+ * as with the configuration lock. Release goes through the owned staged
+ * output the configuration lock uses, so a failed removal keeps its exact
+ * owner for retry instead of leaving a stuck lock behind a success report.
  */
 const acquireRepairLock = async (
   path: string,
   waitMs = 0,
   signal?: AbortSignal,
-): Promise<(() => Promise<void>) | undefined> => {
+): Promise<RepairLock | undefined> => {
   const lock = `${path}.lock`;
   const deadline = Date.now() + waitMs;
   for (;;) {
@@ -379,12 +434,31 @@ const acquireRepairLock = async (
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
+  const owner = await OwnedStagedOutput.create(lock);
   const generation = (await lstat(lock).catch(() => undefined))?.ino;
-  return async () => {
-    // Release only this generation; a replaced lock belongs to its holder.
-    const stats = await lstat(lock).catch(() => undefined);
-    if (stats !== undefined && stats.ino === generation)
-      await rm(lock, { recursive: true, force: true }).catch(() => {});
+  const lease = new AnalysisCleanupLease(async () => {
+    // Release only this generation; a replaced lock belongs to its holder,
+    // and a vanished one is already released. Any other lookup failure
+    // keeps this owner pending: absence was not confirmed.
+    const stats = await lstat(lock).catch((cause: unknown) => {
+      if (isMissing(cause)) return undefined;
+      throw cause;
+    });
+    if (
+      stats === undefined ||
+      (generation !== undefined && stats.ino !== generation)
+    )
+      return;
+    await owner.close();
+  }, [lock]);
+  const resource = { kind: "lease", resource: lock, lease } as const;
+  return {
+    release: async () => {
+      const attempt = await lockResources.release(resource);
+      if (attempt.kind === "released") return undefined;
+      retainLockScope(lockResources);
+      return { path: lock, cleanupCause: attempt.cause, cleanupLease: lease };
+    },
   };
 };
 
@@ -400,14 +474,16 @@ const renew = async (path: string, now: number): Promise<void> => {
  * named like a retained record are considered, never the record just kept.
  * Each removal first checks that the record was not used since it was
  * listed, so a concurrent run's renewal keeps it; a file that cannot be
- * removed is left for a later run.
+ * removed is left for a later run. A repair lock whose release fails keeps
+ * its owner for retry and is returned for the caller to report.
  */
 const evict = async (
   directory: string,
   keep: string,
   capBytes: number,
   now: number,
-): Promise<void> => {
+): Promise<readonly RetainedCleanupFailure[]> => {
+  const cleanupFailures: RetainedCleanupFailure[] = [];
   const entries: { name: string; bytes: number; used: number }[] = [];
   for (const name of await readdir(directory)) {
     // Quarantined records from a dead holder are reclaimed once stale, so
@@ -441,8 +517,8 @@ const evict = async (
     const path = join(directory, entry.name);
     // Removal takes the record's repair lock, so eviction cannot unlink a
     // replacement a concurrent repair just published; a held lock skips it.
-    const release = await acquireRepairLock(path).catch(() => undefined);
-    if (release === undefined) return false;
+    const lock = await acquireRepairLock(path).catch(() => undefined);
+    if (lock === undefined) return false;
     try {
       const current = await lstat(path).catch(() => undefined);
       if (current === undefined || current.mtimeMs !== entry.used) return false;
@@ -451,7 +527,8 @@ const evict = async (
         () => false,
       );
     } finally {
-      await release();
+      const failure = await lock.release();
+      if (failure !== undefined) cleanupFailures.push(failure);
     }
   };
   let total = 0;
@@ -470,6 +547,7 @@ const evict = async (
     if (entry.name === keep) continue;
     if (await remove(entry)) total -= entry.bytes;
   }
+  return cleanupFailures;
 };
 
 /**
@@ -495,12 +573,13 @@ export const retainCliEvidence = async <Committed>(input: {
   const name = `${cacheKey}.json`;
   if (!RETAINED_NAME.test(name))
     return err({ reason: `${cacheKey} is not a SHA-256 digest.` });
-  const tooLarge = (bytes: number) => ({
+  const tooLarge = (bytes: number): RetentionStop<Committed> => ({
     reason: `The complete Evidence (${String(bytes)} bytes) is larger than the retained-Evidence cache (${String(capBytes)} bytes).`,
   });
   if (input.completeBytes > capBytes) return err(tooLarge(input.completeBytes));
   const now = input.now ?? Date.now();
   try {
+    await retryPendingLockCleanup();
     const checked = await admitDirectory(
       directory,
       input.inputPath,
@@ -509,7 +588,7 @@ export const retainCliEvidence = async <Committed>(input: {
     if (!checked.ok) return err({ reason: checked.error });
     const admitted = checked.value;
     const path = join(admitted, name);
-    let releaseLock: (() => Promise<void>) | undefined;
+    let releaseLock: RepairLock | undefined;
     const reuseOnce = async (): Promise<
       | Result<RetainedEvidenceFile, RetentionStop<Committed>>
       | { readonly damaged: OwnedFile }
@@ -541,24 +620,49 @@ export const retainCliEvidence = async <Committed>(input: {
             ? { reason: "Retained-Evidence verification was cancelled." }
             : {
                 reason: `The retained-Evidence record could not be verified: ${errorMessage(matches.error.cleanupCause)}`,
-                cleanupFailure: matches.error,
+                cleanupFailures: [matches.error],
               },
         );
       if (matches.value === undefined) return undefined;
       if (matches.value === "changed") return "changed";
       if (!matches.value) return { damaged: file };
-      if (input.signal?.aborted === true)
+      const cancelled = (): boolean => input.signal?.aborted === true;
+      if (cancelled())
         return err({ reason: "Retained-Evidence verification was cancelled." });
       // Renew under the record lock so eviction cannot unlink the record
       // between its mtime check and removal after this receipt is issued.
-      const release =
+      const lock =
         releaseLock === undefined
           ? await acquireRepairLock(path, 2_000, input.signal)
           : undefined;
-      if (releaseLock === undefined && release === undefined)
+      if (releaseLock === undefined && lock === undefined)
         return err({
           reason: `Another run is repairing the retained-Evidence record. If no repair is active, remove the empty lock directory ${path}.lock and retry.`,
         });
+      const remainingFile = {
+        path,
+        bytes: file.bytes,
+        cacheKey,
+        reused: true,
+      };
+      // Cancellation can arrive while waiting for the lock and the holder
+      // can release it before the retry: recheck before renewing, and
+      // still report a lock release that cannot be confirmed.
+      if (lock !== undefined && cancelled()) {
+        const releaseFailure = await lock.release();
+        return err({
+          reason: "Retained-Evidence verification was cancelled.",
+          ...(releaseFailure === undefined
+            ? {}
+            : {
+                cleanupFailures: [releaseFailure],
+                fileRemains: true as const,
+                remainingFile,
+              }),
+        });
+      }
+      let changed = false;
+      let renewFailure: unknown;
       try {
         const current = await ownedFile(path);
         if (
@@ -566,12 +670,24 @@ export const retainCliEvidence = async <Committed>(input: {
           current === "foreign" ||
           !sameFile(current, file)
         )
-          return "changed";
-        await renew(path, now);
-      } finally {
-        await release?.();
+          changed = true;
+        else await renew(path, now);
+      } catch (cause: unknown) {
+        renewFailure = cause;
       }
-      return ok({ path, bytes: file.bytes, cacheKey, reused: true });
+      const releaseFailure = await lock?.release();
+      if (releaseFailure !== undefined)
+        return err({
+          reason: `The retained-Evidence repair lock could not be released: ${errorMessage(releaseFailure.cleanupCause)}${renewFailure === undefined ? "" : ` Renewal also failed: ${errorMessage(renewFailure)}`}`,
+          cleanupFailures: [releaseFailure],
+          ...(changed || renewFailure !== undefined
+            ? {}
+            : { fileRemains: true as const, remainingFile }),
+        });
+      if (renewFailure !== undefined) throw renewFailure;
+      return changed
+        ? "changed"
+        : ok({ path, bytes: file.bytes, cacheKey, reused: true });
     };
     const reuse = async () => {
       // A concurrent renewal can change mtime mid-verification; re-verify
@@ -584,8 +700,11 @@ export const retainCliEvidence = async <Committed>(input: {
         reason: "The retained-Evidence record kept changing while verified.",
       });
     };
-    let kept = await reuse();
-    try {
+    let kept:
+      | Result<RetainedEvidenceFile, RetentionStop<Committed>>
+      | { readonly damaged: OwnedFile }
+      | undefined = await reuse();
+    const attempt = async () => {
       // Attempts cover a damaged record another run left at the name, lock
       // acquisition and revalidation, and the rewrite under the lock.
       for (
@@ -617,7 +736,7 @@ export const retainCliEvidence = async <Committed>(input: {
           if (claim instanceof RetainedRegularFileCleanupFailure)
             return err({
               reason: `The retained-Evidence record could not be verified: ${errorMessage(claim.cleanupCause)}`,
-              cleanupFailure: claim,
+              cleanupFailures: [claim],
             });
           if (claim === "foreign")
             return err({
@@ -666,15 +785,44 @@ export const retainCliEvidence = async <Committed>(input: {
             ? await reuse()
             : err(written.error);
       }
-    } finally {
-      await releaseLock?.();
+      return kept;
+    };
+    let attemptFailure: unknown;
+    try {
+      kept = await attempt();
+    } catch (cause: unknown) {
+      attemptFailure = cause;
+    }
+    // A lock whose release fails keeps its owner for retry; the failure is
+    // reported with the outcome, preserving any receipt already published.
+    const cleanupFailures: RetainedCleanupFailure[] = [];
+    const releaseFailure = await releaseLock?.release();
+    if (releaseFailure !== undefined) cleanupFailures.push(releaseFailure);
+    if (attemptFailure !== undefined) {
+      if (cleanupFailures.length === 0) throw attemptFailure;
+      return err({
+        reason: `The retained-Evidence cache could not be used: ${errorMessage(attemptFailure)}`,
+        cleanupFailures,
+      });
     }
     if (kept !== undefined && "damaged" in kept) kept = undefined;
     kept ??= err({
       reason: "The retained Evidence file could not be written.",
     });
     if (kept.ok && input.signal?.aborted !== true)
-      await evict(admitted, name, capBytes, now).catch(() => {});
+      cleanupFailures.push(
+        ...(await evict(admitted, name, capBytes, now).catch(() => [])),
+      );
+    if (cleanupFailures.length > 0)
+      kept = kept.ok
+        ? ok({ ...kept.value, cleanupFailures })
+        : err({
+            ...kept.error,
+            cleanupFailures: [
+              ...(kept.error.cleanupFailures ?? []),
+              ...cleanupFailures,
+            ],
+          });
     return kept;
   } catch (cause: unknown) {
     return err({
@@ -687,17 +835,19 @@ export const retainCliEvidence = async <Committed>(input: {
  * A read through `rea inspect-analysis-view` uses a retained record, so it
  * renews the record's age as a repeat run does. Only a record file in this
  * invocation's cache directory is touched; anything else is left alone.
- * Best-effort except for a failed verification-descriptor close, whose
- * cleanup owner is returned instead of being discarded.
+ * Best-effort except for cleanup that could not be confirmed (a failed
+ * verification-descriptor close, a failed repair-lock release), whose
+ * owners are returned instead of being discarded.
  */
 export const renewRetainedEvidence = async (
   path: string,
   retention: CliEvidenceRetention | undefined,
   now = Date.now(),
   signal?: AbortSignal,
-): Promise<RetainedRegularFileCleanupFailure | undefined> => {
+): Promise<readonly RetainedCleanupFailure[] | undefined> => {
   if (retention === undefined || !RETAINED_NAME.test(basename(path)))
     return undefined;
+  await retryPendingLockCleanup();
   // Compare the directories as the filesystem resolves them.
   const [parent, cache] = await Promise.all([
     realpath(dirname(resolve(path))).catch(() => undefined),
@@ -705,15 +855,16 @@ export const renewRetainedEvidence = async (
   ]);
   if (parent === undefined || parent !== cache) return undefined;
   const absolute = join(parent, basename(path));
-  const release = await acquireRepairLock(absolute, 2_000, signal).catch(
+  const lock = await acquireRepairLock(absolute, 2_000, signal).catch(
     () => undefined,
   );
-  if (release === undefined) return undefined;
-  try {
-    return await renewVerified(absolute, now, signal);
-  } finally {
-    await release();
-  }
+  if (lock === undefined) return undefined;
+  const failures: RetainedCleanupFailure[] = [];
+  const verification = await renewVerified(absolute, now, signal);
+  if (verification !== undefined) failures.push(verification);
+  const releaseFailure = await lock.release();
+  if (releaseFailure !== undefined) failures.push(releaseFailure);
+  return failures.length === 0 ? undefined : failures;
 };
 
 const renewVerified = async (

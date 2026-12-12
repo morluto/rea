@@ -19,9 +19,11 @@ import type { CliInstance } from "./types.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
+import type { Evidence } from "../domain/evidence.js";
 import {
   renewRetainedEvidence,
   retainedCleanupError,
+  type RetainedCleanupFailure,
 } from "./cliEvidenceRetention.js";
 
 /** The Evidence files a successful view read: its file source and bundle. */
@@ -41,37 +43,44 @@ const renewReadRetainedEvidence = async (
     (source as { readonly kind?: unknown }).kind === "evidence-file"
       ? (source as { readonly path?: unknown }).path
       : undefined;
+  const failures: RetainedCleanupFailure[] = [];
   for (const path of [sourcePath, bundlePath]) {
     if (typeof path !== "string") continue;
-    const cleanupFailure = await renewRetainedEvidence(
+    const cleanupFailures = await renewRetainedEvidence(
       path,
       retention,
       Date.now(),
       signal,
     );
-    if (cleanupFailure !== undefined) return cleanupFailure;
+    if (cleanupFailures !== undefined) failures.push(...cleanupFailures);
   }
-  return undefined;
+  return failures.length === 0 ? undefined : failures;
 };
 /**
- * Renewal is best-effort, except a verification descriptor that could not
- * be confirmed closed: its cleanup owner is reported, not discarded.
+ * Renewal is best-effort, except cleanup that could not be confirmed: its
+ * owners are reported with the completed view preserved as the partial
+ * observation, not discarded or replaced by the error alone.
  */
 const renewalCleanupFailure = async (
   document: unknown,
   bundlePath: string | undefined,
   signal: AbortSignal,
+  completed: Evidence,
 ) => {
-  const cleanupFailure = await renewReadRetainedEvidence(
+  const cleanupFailures = await renewReadRetainedEvidence(
     document,
     bundlePath,
     signal,
   );
-  return cleanupFailure === undefined
+  return cleanupFailures === undefined
     ? undefined
     : {
         error: "Application workflow failed",
-        ...projectAnalysisError(retainedCleanupError(cleanupFailure)),
+        ...projectAnalysisError(
+          retainedCleanupError(cleanupFailures).retainPartialObservation(
+            completed,
+          ),
+        ),
       };
 };
 import { contractNamed } from "./contractCliDescription.js";
@@ -180,7 +189,12 @@ export const registerAnalysisViewCommands = (
       );
       // Reading a retained record renews its age in the private cache.
       const renewalFailure = result.ok
-        ? await renewalCleanupFailure(document, bundlePath, signal)
+        ? await renewalCleanupFailure(
+            document,
+            bundlePath,
+            signal,
+            result.value,
+          )
         : undefined;
       if (renewalFailure !== undefined) return renewalFailure;
       // Preserve the inline command's existing error label without copying

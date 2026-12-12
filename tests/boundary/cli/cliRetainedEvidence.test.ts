@@ -6,6 +6,8 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
+  rm,
   stat,
   symlink,
   truncate,
@@ -37,6 +39,7 @@ import { createByteEntropyService } from "../../../src/composition/binaryDiagnos
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
   createEvidence,
   parseEvidence,
@@ -539,7 +542,6 @@ it("a repair lock blocks repair until removed", async () => {
   await utimes(lock, stale, stale);
   expect(await retain()).toMatchObject({ ok: false });
   expect(writes).toBe(1);
-  const { rm } = await import("node:fs/promises");
   await rm(lock, { recursive: true });
   const repaired = await retain();
   expect(repaired).toMatchObject({ ok: true, value: { reused: false } });
@@ -547,13 +549,107 @@ it("a repair lock blocks repair until removed", async () => {
   expect(await files(directory)).toEqual([basename(first.value.path)]);
 });
 
-it("cancellation stops digest verification without renewing or repairing", async () => {
+it("a failed repair-lock release keeps its owner for retry and preserves the receipt", async () => {
   const directory = join(
-    await createTestTempDirectory("rea-retain-cancel-"),
+    await createTestTempDirectory("rea-retain-lock-release-"),
+    "evidence",
+  );
+  const content = "x".repeat(400);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  let writes = 0;
+  const retain = () =>
+    retainCliEvidence({
+      cacheKey,
+      completeBytes: content.length,
+      retention: { directory, capBytes: 10_000 },
+      write: async (path) => {
+        writes += 1;
+        await writeFile(path, content, { flag: "wx", mode: 0o600 });
+        // A foreign entry in the lock directory makes its release fail:
+        // the lock must stay owned for retry, never deleted or hidden
+        // behind the successful receipt.
+        await writeFile(join(`${path}.lock`, "foreign"), "not ours");
+        return ok({ bytes: content.length });
+      },
+    });
+
+  const first = await retain();
+  if (!first.ok) throw new Error(first.error.reason);
+  expect(first.value).toMatchObject({ reused: false, bytes: content.length });
+  expect(first.value.cleanupFailures).toHaveLength(1);
+  expect(first.value.cleanupFailures?.[0]?.path).toBe(
+    `${first.value.path}.lock`,
+  );
+  expect(first.value.cleanupFailures?.[0]?.cleanupLease).toBeDefined();
+  expect(await readFile(first.value.path, "utf8")).toBe(content);
+  expect(
+    await readFile(join(`${first.value.path}.lock`, "foreign"), "utf8"),
+  ).toBe("not ours");
+
+  // Once the entry is gone, the next retention call retries the retained
+  // release before reusing the record; the lock does not stay stuck.
+  await rm(join(`${first.value.path}.lock`, "foreign"));
+  const second = await retain();
+  expect(second).toMatchObject({ ok: true, value: { reused: true } });
+  if (!second.ok) throw new Error(second.error.reason);
+  expect(second.value.cleanupFailures).toBeUndefined();
+  expect(writes).toBe(1);
+  expect(await files(directory)).toEqual([basename(first.value.path)]);
+});
+
+it("a lock lookup failure keeps its owner until access is restored", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-lock-lookup-"),
+    "evidence",
+  );
+  const moved = `${directory}-moved`;
+  const content = "x".repeat(400);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  let writes = 0;
+  const retain = () =>
+    retainCliEvidence({
+      cacheKey,
+      completeBytes: content.length,
+      retention: { directory, capBytes: 10_000 },
+      write: async (path) => {
+        writes += 1;
+        await writeFile(path, content, { flag: "wx", mode: 0o600 });
+        // The cache path stops resolving to a directory before release:
+        // looking the lock up fails without confirming it is gone, so the
+        // release owner must stay pending instead of reporting success.
+        await rename(directory, moved);
+        await writeFile(directory, "not a directory");
+        return ok({ bytes: content.length });
+      },
+    });
+
+  const first = await retain();
+  if (!first.ok) throw new Error(first.error.reason);
+  expect(first.value.cleanupFailures).toHaveLength(1);
+  expect(first.value.cleanupFailures?.[0]?.path).toBe(
+    `${first.value.path}.lock`,
+  );
+  expect(first.value.cleanupFailures?.[0]?.cleanupLease).toBeDefined();
+
+  // Restoring the directory lets the next call retry the retained
+  // release; the lock clears and the record is reused, not rewritten.
+  await rm(directory);
+  await rename(moved, directory);
+  const second = await retain();
+  expect(second).toMatchObject({ ok: true, value: { reused: true } });
+  if (!second.ok) throw new Error(second.error.reason);
+  expect(second.value.cleanupFailures).toBeUndefined();
+  expect(writes).toBe(1);
+  expect(await files(directory)).toEqual([basename(first.value.path)]);
+});
+
+/** A large valid retained record whose digest verification reads many chunks. */
+const largeRetainedRecord = async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-large-"),
     "evidence",
   );
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  // A large valid record: hashing it takes long enough to cancel mid-read.
   const bytes = 256 * 1024 * 1024;
   const hash = createHash("sha256");
   const zeros = Buffer.alloc(1024 * 1024);
@@ -565,40 +661,161 @@ it("cancellation stops digest verification without renewing or repairing", async
   await truncate(path, bytes);
   const old = new Date(Date.now() - 60_000);
   await utimes(path, old, old);
-  const retention = { directory, capBytes: 1024 * 1024 * 1024 };
+  return {
+    directory,
+    bytes,
+    cacheKey,
+    path,
+    old,
+    retention: { directory, capBytes: 1024 * 1024 * 1024 },
+  };
+};
 
-  const retainController = new AbortController();
-  const retaining = retainCliEvidence({
+/**
+ * Abort from inside the hash loop: verification polls the signal at every
+ * 64 KiB chunk, while setup polls it only a handful of times, so aborting
+ * on the hundredth poll can only happen while hashing is under way. A
+ * fixed delay after dispatch could fire before the read even starts.
+ */
+const abortDuringHashing = (checkpoints = 100) => {
+  const controller = new AbortController();
+  let polls = 0;
+  const signal = new Proxy(controller.signal, {
+    get: (target, property) => {
+      if (property === "aborted") {
+        polls += 1;
+        if (polls >= checkpoints) controller.abort();
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { controller, signal, polls: () => polls };
+};
+
+it("cancellation stops digest verification without renewing or repairing", async () => {
+  const { bytes, cacheKey, path, old, retention } = await largeRetainedRecord();
+
+  const retainingSignal = abortDuringHashing();
+  const retained = await retainCliEvidence({
     cacheKey,
     completeBytes: bytes,
     retention,
-    signal: retainController.signal,
+    signal: retainingSignal.signal,
     write: async () => {
       throw new Error("write must not run after cancellation");
     },
   });
-  setTimeout(() => retainController.abort(), 20);
-  const retained = await retaining;
+  expect(retainingSignal.polls()).toBeGreaterThanOrEqual(100);
   expect(retained).toMatchObject({
     ok: false,
     error: { reason: expect.stringContaining("cancelled") },
   });
   expect((await stat(path)).mtimeMs).toBeLessThan(old.getTime() + 1_000);
 
-  const renewController = new AbortController();
-  const renewing = renewRetainedEvidence(
-    path,
-    retention,
-    Date.now(),
-    renewController.signal,
-  );
-  setTimeout(() => renewController.abort(), 20);
-  expect(await renewing).toBeUndefined();
+  const renewingSignal = abortDuringHashing();
+  expect(
+    await renewRetainedEvidence(
+      path,
+      retention,
+      Date.now(),
+      renewingSignal.signal,
+    ),
+  ).toBeUndefined();
+  expect(renewingSignal.polls()).toBeGreaterThanOrEqual(100);
   expect((await stat(path)).mtimeMs).toBeLessThan(old.getTime() + 1_000);
 
   // Control: without cancellation the same record verifies and renews.
   expect(await renewRetainedEvidence(path, retention)).toBeUndefined();
   expect((await stat(path)).mtimeMs).toBeGreaterThan(old.getTime() + 1_000);
+});
+
+it("cancellation while waiting for the reuse lock never renews", async () => {
+  const directory = join(
+    await createTestTempDirectory("rea-retain-lock-cancel-"),
+    "evidence",
+  );
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const content = "x".repeat(16 * 1024 * 1024);
+  const cacheKey = createHash("sha256").update(content).digest("hex");
+  const path = join(directory, `${cacheKey}.json`);
+  await writeFile(path, content, { mode: 0o600 });
+  const old = new Date(Date.now() - 60_000);
+  await utimes(path, old, old);
+  const lock = `${path}.lock`;
+  await mkdir(lock, { mode: 0o700 });
+
+  const waiting = abortDuringHashing(Number.MAX_SAFE_INTEGER);
+  const retaining = retainCliEvidence({
+    cacheKey,
+    completeBytes: content.length,
+    retention: { directory, capBytes: 1024 * 1024 * 1024 },
+    signal: waiting.signal,
+    write: async () => {
+      throw new Error("write must not run after cancellation");
+    },
+  });
+  // Verification polls the signal at every hash chunk; once the polls
+  // plateau, hashing is done and the call is sleeping between lock
+  // retries. Cancel there and release the holder, so the retry acquires
+  // the lock with an already-aborted signal.
+  let lastPolls = 0;
+  let stableMs = 0;
+  while (stableMs < 10) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const polls = waiting.polls();
+    stableMs = polls === lastPolls && polls >= 100 ? stableMs + 1 : 0;
+    lastPolls = polls;
+  }
+  waiting.controller.abort();
+  await rm(lock, { recursive: true });
+
+  const retained = await retaining;
+  expect(retained).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("cancelled") },
+  });
+  expect((await stat(path)).mtimeMs).toBeLessThan(old.getTime() + 1_000);
+  expect(await files(directory)).toEqual([basename(path)]);
+});
+
+it("a failed renewal lock release keeps its owner for retry", async () => {
+  const { directory, path, old, retention } = await largeRetainedRecord();
+  const lock = `${path}.lock`;
+  const renewing = renewRetainedEvidence(path, retention);
+  let settled = false;
+  void renewing.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  // The lock is taken before the long verification hash, so a foreign
+  // entry placed in it while hashing makes the release fail.
+  let planted = false;
+  while (!planted && !settled) {
+    try {
+      await writeFile(join(lock, "foreign"), "not ours");
+      planted = true;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+  }
+  expect(planted).toBe(true);
+  const failures = await renewing;
+  expect(failures).toHaveLength(1);
+  expect(failures?.[0]?.path).toBe(lock);
+  expect(failures?.[0]?.cleanupLease).toBeDefined();
+  // Renewal itself completed before the release failed.
+  expect((await stat(path)).mtimeMs).toBeGreaterThan(old.getTime() + 1_000);
+  expect(await readFile(join(lock, "foreign"), "utf8")).toBe("not ours");
+
+  // The next renewal retries the retained release first; the lock clears.
+  await rm(join(lock, "foreign"));
+  expect(await renewRetainedEvidence(path, retention)).toBeUndefined();
+  expect(await files(directory)).toEqual([basename(path)]);
 });
 
 it("a failed verification close keeps its cleanup owner", async () => {
@@ -619,7 +836,187 @@ it("a failed verification close keeps its cleanup owner", async () => {
   expect(error.cleanupIncomplete).toBe(true);
   expect(error.cleanup).toMatchObject({ resources: [path] });
   expect(failure.cleanupLease).toBeDefined();
+
+  // A cleanup error after a completed result preserves that result as the
+  // partial observation and the published receipt, instead of replacing
+  // the answer with the error alone.
+  const completed = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "cleanup_fixture",
+      parameters: {},
+      result: { marker: "completed-kept" },
+    },
+  );
+  const projected = projectAnalysisError(
+    retainedCleanupError([failure], {
+      path,
+      bytes: 2,
+    }).retainPartialObservation(completed),
+  );
+  expect(projected.code).toBe("cleanup_incomplete");
+  expect(projected.details).toMatchObject({
+    cleanup: "incomplete",
+    resources: [path],
+    published: true,
+    published_path: path,
+    bytes: 2,
+    partial_observation: { evidence_id: completed.evidence_id },
+  });
   await owner.close();
+});
+
+it("cleanup errors preserve completed Evidence in delivery and view paths", async () => {
+  const home = await createTestTempDirectory("rea-retain-cleanup-home-");
+  const cache = await createTestTempDirectory("rea-retain-cleanup-cache-");
+  const root = await createTestTempDirectory("rea-retain-cleanup-target-");
+  const environment: Record<string, string> = {
+    HOME: home,
+    XDG_CACHE_HOME: cache,
+    TMPDIR: root,
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+  };
+  const directory = cliRetainedEvidenceDirectory(environment, process.platform);
+  const retention = { directory, capBytes: 1024 * 1024 * 1024 };
+  const target = join(root, "bytes");
+  await writeFile(target, randomBytes(8 * 1024 * 1024));
+  const inspected = await createByteEntropyService().inspect({
+    path: target,
+    block_size: 256,
+  });
+  if (!inspected.ok) throw inspected.error;
+
+  type CleanupOutput = {
+    readonly code: string;
+    readonly details: {
+      readonly cleanup: string;
+      readonly resources: readonly string[];
+      readonly published?: boolean;
+      readonly published_path?: string;
+      readonly partial_observation: {
+        readonly evidence_id: string;
+        readonly operation: string;
+      };
+    };
+  };
+  // Place a foreign entry in the repair lock while the long bundle write
+  // or verification hash holds it, so its release cannot be confirmed.
+  const plantForeign = async (
+    lock: () => Promise<string | undefined>,
+    settled: () => boolean,
+  ): Promise<boolean> => {
+    while (!settled()) {
+      const path = await lock();
+      if (path !== undefined) {
+        try {
+          await writeFile(join(path, "foreign"), "not ours");
+          return true;
+        } catch {
+          // The lock vanished between listing and planting; keep polling.
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    return false;
+  };
+
+  let deliverySettled = false;
+  const delivering = withCliEvidencePublication(
+    () =>
+      publishCliAnalysisEvidence(inspected, {
+        operation: "inspect_byte_entropy",
+        signal: new AbortController().signal,
+        detail: undefined,
+        evidenceOutput: undefined,
+      }),
+    { retention },
+  ).then(
+    (output) => {
+      deliverySettled = true;
+      return output as unknown as CleanupOutput;
+    },
+    (cause: unknown) => {
+      deliverySettled = true;
+      throw cause;
+    },
+  );
+  const deliveryPlanted = await plantForeign(
+    async () => {
+      const entry = (await files(directory)).find((name) =>
+        name.endsWith(".lock"),
+      );
+      return entry === undefined ? undefined : join(directory, entry);
+    },
+    () => deliverySettled,
+  );
+  expect(deliveryPlanted).toBe(true);
+  const delivered = await delivering;
+  expect(delivered.code).toBe("cleanup_incomplete");
+  expect(delivered.details).toMatchObject({
+    cleanup: "incomplete",
+    published: true,
+    partial_observation: { evidence_id: inspected.value.evidence_id },
+  });
+  const bundlePath = delivered.details.published_path!;
+  const lock = `${bundlePath}.lock`;
+  expect(delivered.details.resources).toEqual([lock]);
+
+  // Clear the retained release, then read the bundle through the view
+  // command and fail its renewal lock release the same way.
+  await rm(join(lock, "foreign"));
+  expect(await renewRetainedEvidence(bundlePath, retention)).toBeUndefined();
+  expect(await files(directory)).toEqual([basename(bundlePath)]);
+
+  let viewSettled = false;
+  const viewing = (async (): Promise<CleanupOutput> => {
+    let stdout = "";
+    await createCli(environment).serve(
+      [
+        "inspect-analysis-view",
+        JSON.stringify({
+          source: {
+            kind: "evidence-file",
+            path: bundlePath,
+            evidence_id: inspected.value.evidence_id,
+          },
+          view: { kind: "summary" },
+        }),
+        "--json",
+      ],
+      {
+        env: environment,
+        exit: () => undefined,
+        stdout: (text) => {
+          stdout += text;
+        },
+      },
+    );
+    return JSON.parse(stdout) as CleanupOutput;
+  })().then(
+    (output) => {
+      viewSettled = true;
+      return output;
+    },
+    (cause: unknown) => {
+      viewSettled = true;
+      throw cause;
+    },
+  );
+  const viewPlanted = await plantForeign(
+    async () => lock,
+    () => viewSettled,
+  );
+  expect(viewPlanted).toBe(true);
+  const viewed = await viewing;
+  expect(viewed.code).toBe("cleanup_incomplete");
+  expect(viewed.details).toMatchObject({
+    cleanup: "incomplete",
+    resources: [lock],
+    partial_observation: { operation: "inspect_analysis_view" },
+  });
+  await rm(join(lock, "foreign"));
+  expect(await renewRetainedEvidence(bundlePath, retention)).toBeUndefined();
 });
 
 it("keys a retained record by its complete content, not its Evidence ID", async () => {
