@@ -20,7 +20,10 @@ import {
   supportedClients,
   type SetupClient,
 } from "./SupportedClients.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  setupClientAt,
+  supportedClientRegistrationProfile,
+} from "../../tests/fixtures/clientRegistrationProfile.js";
 
 // Host joins keep containment checks meaningful on POSIX test hosts too.
 const PROFILE = String.raw`C:\Users\a`;
@@ -179,11 +182,10 @@ describe("setup workflow", () => {
   it("writes the same Kiro agent configuration that setup shows for approval", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    const client: SetupClient = {
-      name: "kiro",
-      registrationProfile: supportedClientRegistrationProfile("kiro"),
-      configPath: "/fixture/home/.kiro/settings/mcp.json",
-    };
+    const client: SetupClient = setupClientAt(
+      "kiro",
+      "/fixture/home/.kiro/settings/mcp.json",
+    );
     const agentPath = "/fixture/home/.kiro/agents/review.json";
     host.clients = [client];
     host.clientInspections.set("kiro", {
@@ -450,13 +452,7 @@ describe("configured Linux Hopper selection", () => {
 it("offers shared skill intent when the detected personal copy is current", async () => {
   const host = new FakeSetupHost();
   host.hopper = "/Applications/Hopper";
-  host.clients = [
-    {
-      name: "claude_code",
-      registrationProfile: supportedClientRegistrationProfile("claude_code"),
-      configPath: "/claude.json",
-    },
-  ];
+  host.clients = [setupClientAt("claude_code", "/claude.json")];
   host.skillNeedsInstall = (clients) => Promise.resolve(clients.length === 0);
   const result = await runSetup(
     { ...options(false), structured: false },
@@ -541,13 +537,7 @@ describe("setup workflow action selection", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     host.productRegistrations = [
       {
         client: "codex",
@@ -573,13 +563,7 @@ describe("setup workflow action selection", () => {
     const host = new FakeSetupHost("win32");
     host.scopedDoctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "C:\\config\\codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "C:\\config\\codex.toml")];
 
     const result = await runSetup(
       { ...options(true), clientIds: ["codex"], installSkill: false },
