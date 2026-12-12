@@ -2,7 +2,7 @@ import {
   retryNativeRuntimeCleanup,
   type NativeRuntimeCleanupFailure,
 } from "./retryNativeRuntimeCleanup.js";
-import { NativeOperationQueue } from "./NativeOperationQueue.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -83,7 +83,7 @@ export class NativeWindowsProvider implements AnalysisProvider {
 
 class NativeWindowsClient implements AnalysisClient {
   readonly #pendingRuntimes = new Set<WindowsProcessSampleRuntime>();
-  readonly #operations = new NativeOperationQueue();
+  readonly #operations = new SerialTaskQueue();
   #closed = false;
 
   constructor(

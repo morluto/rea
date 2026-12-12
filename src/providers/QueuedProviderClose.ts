@@ -1,9 +1,11 @@
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 
 export class QueuedProviderClose {
-  #tail: Promise<void> = Promise.resolve();
+  readonly #queue = new SerialTaskQueue();
   #requested = false;
-  #attempt: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   /** Admission stays closed even when cleanup needs another attempt. */
   get requested(): boolean {
@@ -16,37 +18,21 @@ export class QueuedProviderClose {
     onClosed: () => Value,
   ): Promise<Value> {
     if (this.#requested) return Promise.resolve(onClosed());
-    const pending = this.#tail.then(() =>
-      this.#requested ? onClosed() : operation(),
-    );
-    this.#tail = pending.then(
-      () => undefined,
-      () => undefined,
-    );
-    return pending;
+    return this.#queue.run(() => (this.#requested ? onClosed() : operation()));
   }
 
   /** Reserve a turn for a caller that must wait with its own cancellation policy. */
   reserveTurn() {
-    const predecessor = this.#tail;
-    let releaseTurn!: () => void;
-    this.#tail = new Promise<void>((resolve) => {
-      releaseTurn = resolve;
-    });
-    return { predecessor, releaseTurn } as const;
+    return this.#queue.reserveTurn();
   }
 
   close(cleanup: () => Promise<AnalysisError | undefined>): Promise<void> {
     this.#requested = true;
-    this.#attempt ??= this.#tail
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      this.#queue.drain().then(async () => {
         const failure = await cleanup();
         if (failure !== undefined) throw failure;
-      })
-      .catch((cause: unknown) => {
-        this.#attempt = undefined;
-        throw cause;
-      });
-    return this.#attempt;
+      }),
+    );
   }
 }
