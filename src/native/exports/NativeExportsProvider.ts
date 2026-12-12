@@ -26,7 +26,6 @@ import {
   BinaryResourceFailure,
   binaryResourceAllowance,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
@@ -141,11 +140,10 @@ const nativeExportsFailure = (
         artifactReadBudgetConstraint(OPERATION, failure, {
           max_file_bytes: input.max_file_bytes,
         }) ??
-        (isNativeStructureFailure(failure)
-          ? nativeStructureConstraint(OPERATION, failure, input.path)
-          : failure instanceof BinaryResourceFailure
-            ? exportInventoryConstraint(failure, input.path)
-            : undefined),
+        nativeStructureConstraint(OPERATION, failure, input.path) ??
+        (failure instanceof BinaryResourceFailure
+          ? exportInventoryConstraint(failure, input.path)
+          : undefined),
       fileSize: (failure) =>
         artifactFileCeilingConstraint(
           OPERATION,

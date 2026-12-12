@@ -24,7 +24,6 @@ import { err, ok } from "../../domain/result.js";
 import {
   binaryResourceCeiling,
   BinaryResourceFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
@@ -272,8 +271,8 @@ const dwarfUnitsFailure = (
             retryable: false,
             limit: dwarfDecompressedLimit(failure.failure.limit.maximum),
           });
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
+        const structure = nativeStructureConstraint(OPERATION, failure);
+        if (structure !== undefined) return structure;
         if (
           failure instanceof BinaryResourceFailure &&
           failure.failure.limit.name === DWARF_RETAINED_SECTIONS_LIMIT
