@@ -1522,6 +1522,7 @@
 * **native:** reuse prefix-backed hardening reads ([#15882](https://github.com/morluto/rea/issues/15882)) ([0ca5e57](https://github.com/morluto/rea/commit/0ca5e5733e5c4861e4abd75a169fc7cd7a20bdb3))
 * **native:** reuse the function facet envelope ([#18660](https://github.com/morluto/rea/issues/18660)) ([e82a32d](https://github.com/morluto/rea/commit/e82a32dfe286316c6967d041025563ab2ddbf0e1))
 * **native:** reuse the load-image row fallback ([#18656](https://github.com/morluto/rea/issues/18656)) ([72bee36](https://github.com/morluto/rea/commit/72bee3607a68e054166d38429df4ca145003da99))
+* **native:** share ELF export range checks ([40f93c0](https://github.com/morluto/rea/commit/40f93c0e2e2af01c334fc8734f7a8c85489a1797))
 * **native:** share hardening symbol name windows ([#18496](https://github.com/morluto/rea/issues/18496)) ([af7c80e](https://github.com/morluto/rea/commit/af7c80eec21f4759a6e34e1d32b07c4bd3025253))
 * **native:** share NativeAOT summary fields ([#16332](https://github.com/morluto/rea/issues/16332)) ([20230a1](https://github.com/morluto/rea/commit/20230a138dd9d3854ffcf9bc3bc5c4968f5c00cd))
 * **native:** share NativeAOT table iteration ([#17616](https://github.com/morluto/rea/issues/17616)) ([6ae81f9](https://github.com/morluto/rea/commit/6ae81f904006edba6c7e2a72843c8bc5f30c47d9))
