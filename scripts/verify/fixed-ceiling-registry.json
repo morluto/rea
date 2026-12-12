@@ -95,6 +95,27 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/environment/environmentState.ts": {
+    "\"The served state intake allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 32 MiB data/add intake size is a resource policy without a control; a derived state above it could not be restored from its own data/get report."
+    }
+  },
+  "src/application/environment/environmentStateAnswer.ts": {
+    "\"The state answer body allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 256 KiB reply body size, shared with replay, is a resource policy without a control; a state answer is refused rather than cut."
+    }
+  },
+  "src/application/environment/environmentTools.ts": {
+    "\"The environment discovery reservation\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 1 MiB discovery reservation is a resource policy without a control, calibrated for concurrent discovery requests."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",
