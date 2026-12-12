@@ -67,6 +67,11 @@ import {
   parseBridgeMaxRequestBytes,
   type BridgeMaxRequestBytes,
 } from "../config/bridgeMaxRequestBytes.js";
+import {
+  BRIDGE_MAX_REPLY_BYTES_SETTING,
+  parseBridgeMaxReplyBytes,
+  type BridgeMaxReplyBytes,
+} from "../config/bridgeMaxReplyBytes.js";
 import { DEFAULT_BRIDGE_MAX_REQUEST_BYTES } from "../domain/analysisResourceLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
@@ -299,6 +304,8 @@ interface CutterBridgeClientOptions {
 export class CutterBridgeClient {
   readonly #launchRequestBytes: BridgeMaxRequestBytes | undefined;
   readonly #launchRequestError: ConfigurationError | undefined;
+  readonly #launchReplyBytes: BridgeMaxReplyBytes | undefined;
+  readonly #launchReplyError: ConfigurationError | undefined;
   readonly #read: AnalysisSettingsReader | undefined;
   readonly #directory: string;
   readonly #descriptorResources = new ArtifactResourceScope();
@@ -319,6 +326,14 @@ export class CutterBridgeClient {
     this.#launchRequestError = launchRequest.ok
       ? undefined
       : launchRequest.error;
+    // The Cutter bridge is composed from settings alone, so it reads the launch
+    // reply seed itself instead of relying on a parsed configuration it never
+    // receives. A malformed seed is refused rather than replaced by the default.
+    const launchReply = parseBridgeMaxReplyBytes(
+      environment[BRIDGE_MAX_REPLY_BYTES_SETTING],
+    );
+    this.#launchReplyBytes = launchReply.ok ? launchReply.value : undefined;
+    this.#launchReplyError = launchReply.ok ? undefined : launchReply.error;
     this.#read = options.read;
     const configured = environment.REA_CUTTER_BRIDGE_DIR;
     const localAppData = environment.LOCALAPPDATA;
@@ -370,6 +385,23 @@ export class CutterBridgeClient {
         new ConfigurationError("Invalid REA environment configuration")
       );
     return this.#launchRequestBytes;
+  }
+
+  /** Ceiling for the authenticated reply frame of this call. */
+  #replyLimit(): BridgeMaxReplyBytes {
+    const snapshot = currentAnalysisOperationSnapshot();
+    const override =
+      snapshot === undefined
+        ? this.#read?.().overrides["bridge.max_reply_bytes"]
+        : snapshot.overrides["bridge.max_reply_bytes"];
+    if (override !== undefined)
+      return { maximumBytes: override, source: "runtime" };
+    if (this.#launchReplyBytes === undefined)
+      throw (
+        this.#launchReplyError ??
+        new ConfigurationError("Invalid REA environment configuration")
+      );
+    return this.#launchReplyBytes;
   }
 
   async retryDescriptorCleanup(): Promise<void> {
@@ -1083,7 +1115,7 @@ export class CutterBridgeClient {
         host: descriptor.host,
         port: descriptor.port,
       });
-      const frames = new CutterBridgeResponseFrames(this.#requestLimit());
+      const frames = new CutterBridgeResponseFrames(this.#replyLimit());
       let settled = false;
       const settle = (
         outcome:
@@ -1162,7 +1194,7 @@ export class CutterBridgeClient {
         host: descriptor.host,
         port: descriptor.port,
       });
-      const frames = new CutterBridgeResponseFrames(this.#requestLimit());
+      const frames = new CutterBridgeResponseFrames(this.#replyLimit());
       let completion: (() => void) | undefined;
       let requestSent = false;
       let authenticated = false;

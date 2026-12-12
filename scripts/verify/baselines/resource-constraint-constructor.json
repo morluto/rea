@@ -42,7 +42,7 @@
   "src/cli/jsonLinesOutput.ts": 1,
   "src/composition/javascriptAnalysisWorkerProcess.ts": 2,
   "src/config/bridgeMaxReplyBytes.ts": 1,
-  "src/config/bridgeMaxRequestBytes.ts": 3,
+  "src/config/bridgeMaxRequestBytes.ts": 2,
   "src/config/capturePacketJsonExpansion.ts": 1,
   "src/cutter/CutterBridgeClient.ts": 1,
   "src/desktop/AgentEnvComputer.ts": 1,

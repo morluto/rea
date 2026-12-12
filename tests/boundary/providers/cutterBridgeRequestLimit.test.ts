@@ -146,6 +146,49 @@ it("retains the runtime limit when an authenticated status response is oversized
   });
 });
 
+it("binds the reply frame to its own ceiling, not the request ceiling", async () => {
+  const directory = await privateDirectory();
+  const server = authenticatedServer(
+    TOKEN,
+    SESSION,
+    (_request, respond) => respond({ ok: true, padding: "x".repeat(8192) }),
+    true,
+  );
+  const port = await listen(server);
+  // The request ceiling is wide enough for this frame; only the reply ceiling
+  // is exceeded, so a reply refusal here proves the two are independent.
+  await writeDescriptor(directory, SESSION, port, TOKEN, {
+    maxRequestBytes: 65536,
+  });
+  const client = clientFor(directory, "65536");
+  await expect(
+    runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "bridge.max_reply_bytes": 8192 } },
+      () => client.listSessions(),
+    ),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(error instanceof AnalysisResourceConstraintError)) return false;
+    expect(error.operation).toBe("cutter_bridge_reply");
+    expect(error.requestSent).toBe(true);
+    expect(error.limit).toMatchObject({
+      setting: "bridge.max_reply_bytes",
+      effective_value: 8192,
+      source: "runtime",
+    });
+    return true;
+  });
+});
+
+it("refuses a malformed launch reply ceiling instead of using the default", async () => {
+  const client = new CutterBridgeClient({
+    REA_BRIDGE_MAX_REPLY_BYTES: "1024",
+  });
+  await expect(client.listSessions()).rejects.toBeInstanceOf(
+    ConfigurationError,
+  );
+});
+
 it("rejects a bridge ceiling below the floor when the call has no override", async () => {
   const client = new CutterBridgeClient({
     REA_BRIDGE_MAX_REQUEST_BYTES: "7463",
