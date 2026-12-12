@@ -374,6 +374,35 @@ const NO_ROOT_NATIVE_FACTS: ArtifactInventoryRootNativeFacts = {
   malformedPe: false,
 };
 
+const readRootHeaderEvidence = async (
+  handle: FileHandle,
+  evidence: ArtifactClassificationEvidence,
+  archiveBytes: number,
+  signal?: AbortSignal,
+): Promise<ArtifactClassificationEvidence> => {
+  const fatEvidence = await readRootFatSliceHeaders(handle, evidence, signal);
+  const mzWindowsHeaderRecord = await readRootMzWindowsHeaderRecord(
+    handle,
+    fatEvidence,
+    archiveBytes,
+    signal,
+  );
+  const mzWindowsHeaderSignature =
+    mzWindowsHeaderRecord === undefined
+      ? fatEvidence.mzWindowsHeaderSignature
+      : {
+          offset: mzWindowsHeaderRecord.offset,
+          bytes: mzWindowsHeaderRecord.bytes.subarray(0, 4),
+        };
+  return {
+    ...fatEvidence,
+    ...(mzWindowsHeaderSignature === undefined
+      ? {}
+      : { mzWindowsHeaderSignature }),
+    ...(mzWindowsHeaderRecord === undefined ? {} : { mzWindowsHeaderRecord }),
+  };
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -484,9 +513,15 @@ const classifyRootFormat = async (
     return { admission: "uefi", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const pck = await embeddedProbes.godotPck(evidence.prefix);
   if (pck !== undefined) {
+    const pckHeaderEvidence = await readRootHeaderEvidence(
+      handle,
+      evidence,
+      archiveBytes,
+      signal,
+    );
     const pckContent = classifyArtifactContent(
       classificationPath,
-      evidence,
+      pckHeaderEvidence,
       archiveBytes,
     );
     return {
@@ -505,42 +540,30 @@ const classifyRootFormat = async (
       admission: { kind: "esp-flash-image", source, location: flash.value },
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
-  const fatEvidence = await readRootFatSliceHeaders(handle, evidence, signal);
-  const mzWindowsHeaderRecord = await readRootMzWindowsHeaderRecord(
+  const headerEvidence = await readRootHeaderEvidence(
     handle,
-    fatEvidence,
+    evidence,
     archiveBytes,
     signal,
   );
-  const mzWindowsHeaderSignature =
-    mzWindowsHeaderRecord === undefined
-      ? fatEvidence.mzWindowsHeaderSignature
-      : {
-          offset: mzWindowsHeaderRecord.offset,
-          bytes: mzWindowsHeaderRecord.bytes.subarray(0, 4),
-        };
   // The probe stops at its bounded prefix, so a DfuSe trailer is read from
   // the file's own end unless the probe already observed every byte.
   const suffix =
-    fatEvidence.suffix === undefined &&
+    headerEvidence.suffix === undefined &&
     archiveBytes >= DFUSE_SUFFIX_BYTES &&
     hasDfuSePrefix(evidence.prefix)
       ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
-      : fatEvidence.suffix;
+      : headerEvidence.suffix;
   // Likewise the ISO 9660 descriptor signature lies past the bounded prefix.
   const iso9660Descriptor =
-    fatEvidence.iso9660Descriptor === undefined &&
+    headerEvidence.iso9660Descriptor === undefined &&
     archiveBytes >= ISO9660_RECOGNITION_BYTES
       ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
-      : fatEvidence.iso9660Descriptor;
+      : headerEvidence.iso9660Descriptor;
   const classificationEvidence = {
-    ...fatEvidence,
+    ...headerEvidence,
     ...(suffix === undefined ? {} : { suffix }),
     ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
-    ...(mzWindowsHeaderSignature === undefined
-      ? {}
-      : { mzWindowsHeaderSignature }),
-    ...(mzWindowsHeaderRecord === undefined ? {} : { mzWindowsHeaderRecord }),
   };
   const content = classifyArtifactContent(
     classificationPath,
