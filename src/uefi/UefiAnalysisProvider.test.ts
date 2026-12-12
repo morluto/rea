@@ -615,7 +615,7 @@ it("publishes repeated raw GUIDs under distinct portable paths and exposes unusa
       kind: "unsupported-compression",
       detail: expect.stringContaining("efi-standard"),
     },
-    { kind: "size-truncated", detail: expect.stringContaining("4095") },
+    { kind: "malformed-length", detail: expect.stringContaining("4095") },
   ]);
 });
 
@@ -1588,7 +1588,7 @@ const verifyOutputLimitCoverage = async (
     expect(extracted.files).toEqual([]);
     expect(extracted.extraction_gaps).toMatchObject([
       {
-        kind: "size-truncated",
+        kind: "decode-output-limit",
         source_stream: null,
         detail: expect.stringMatching(/exceeds.*bytes/u),
       },
