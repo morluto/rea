@@ -9,7 +9,7 @@ import {
   artifactReadBudgetConstraint,
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   stagedArtifactFileFailure,
   withStableArtifactHandle,
@@ -96,8 +96,8 @@ export class DelphiBinaryProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       DELPHI_BINARY_PROVIDER,
       OPERATION,
     );
