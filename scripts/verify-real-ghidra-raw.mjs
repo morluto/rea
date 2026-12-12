@@ -15,6 +15,7 @@ import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
 } from "../dist/process/ProviderProcess.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import {
   requireMcpLifecycleResult,
@@ -33,6 +34,7 @@ import {
   closeVerifierResources,
 } from "./lib/verifier-cleanup.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -663,34 +665,14 @@ await withVerifierFixture(workspaceFixture, async () => {
     if (stderr.trim()) process.stderr.write(stderr);
     primaryFailure = error;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await workspaceFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw workspaceFixture.retainedError(
-      `Raw-binary verification failed; retained workspace: ${workspace}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Raw-binary verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw workspaceFixture.retainedError(
-      `Raw-binary verification interrupted; retained diagnostic workspace: ${workspace}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Raw-binary",
+    failureWorkspace: "workspace",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -775,7 +757,10 @@ async function verifyCrossBlockProject(target, targetSha256) {
       "-postScript",
       "ReaCrossBlockFixture.java",
     ],
-    env,
+    env: {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "fixture-home"))),
+    },
     runId: run.run_id,
     expectedCommand: null,
     signal: commandInterruption.signal,

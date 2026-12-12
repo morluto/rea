@@ -2,6 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { abortIfNeeded, ArtifactReaderFailure } from "../resources/index.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 interface ArtifactRangeCarrier {
   readonly handle: FileHandle;
@@ -42,10 +43,7 @@ export const readArtifactRange = async (
 ): Promise<Buffer | undefined> => {
   abortIfNeeded(carrier.signal);
   if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
+    !isSafeByteRange(offset, length) ||
     offset > carrier.fileSize ||
     length > carrier.fileSize - offset
   )

@@ -263,7 +263,6 @@ const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
     "execution_failure",
     "never",
   ),
-  limit: classified("partial", "execution_failure", "change_first"),
   constraint: classified("invalid_request", "invalid_input", "change_first"),
 } as const satisfies Readonly<
   Record<UnknownRegistryError["reason"], AnalysisErrorClassification>

@@ -8,6 +8,10 @@ For a pinned, noninteractive workflow with retained reports, see
 
 ## Run a command
 
+Use the flag spellings shown by `rea COMMAND --help`. For example,
+`inspect-desktop-application` shows `--max-entries`. Older scripts can still
+use `--max_entries`. Evidence export uses `--evidence_output`.
+
 After [installing REA](installation.md), use `rea`. You can also run a command
 without a global installation:
 
@@ -15,8 +19,9 @@ without a global installation:
 npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
 ```
 
-Use an extracted application directory or an ASAR as the target. Static
-JavaScript analysis returns the application graph and Evidence directly.
+Use an extracted application directory or an ASAR as the target. The CLI applies the
+agent result budget by default. A large graph can produce a summary with a
+reference to the complete Evidence.
 Generic `rea analyze PATH` selects this workflow for directories and `.asar`
 files when neither `--provider` nor `--snapshot` is supplied. See
 [JavaScript artifact reconstruction](../guides/javascript/javascript-artifact-reconstruction.md)
@@ -27,17 +32,13 @@ application. When an agent or a person reads the result, save it to a file and
 project a summary, a module page or one module from the saved Evidence:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > app-evidence.json
-jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
-rea inspect-analysis-view app-view.json
+rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
-The request can also name the saved file instead of embedding it:
-`{"source": {"kind": "evidence-file", "path": "app-evidence.json"}, "view": {"kind": "summary"}}`.
-The CLI resolves a relative path against the working directory; MCP clients
-pass an absolute path. REA reads and authenticates the file, then projects it
-like retained Evidence, so a large file is bounded by the file reader rather
-than charged as inline input.
+The CLI resolves the Evidence file path against the working directory. MCP
+clients pass an absolute path. REA reads and validates the saved record, then
+projects the requested view. The request stays small even for a large graph.
 
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
@@ -61,6 +62,11 @@ lists, such as `--max-rows`. The camelCase spelling of an option, such as
 `Unknown flag: --maxRows. Did you mean --max-rows?` Other unknown flags,
 missing flag values and surplus positional arguments also fail with
 `PARSE_ERROR` before the command runs.
+
+An option shown as `<array>` in help takes one value per flag: repeat the
+flag for each value, as in `--allowed-origins https://example.com
+--allowed-origins https://example.org`. A JSON array string counts as one
+value, not several.
 
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
@@ -269,6 +275,47 @@ names in a Unity `global-metadata.dat`, use
 analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
 for supported deployment forms, selection semantics, and coverage limits.
 
+A managed assembly that embeds resources inventories them as
+`dotnet-assembly` members. A `.resources` file extracted from it, such as a
+WPF assembly's `.g.resources` with its BAML documents, is an artifact too:
+inventory its named resources and extract them.
+
+```bash
+rea extract-artifact /absolute/path/App.exe --output-root /absolute/path/assembly --json
+rea inspect-artifact /absolute/path/App.g.resources --json
+rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
+```
+
+Serialized objects are listed by type and never deserialized. See
+[.NET resource sets](../guides/managed/dotnet-resources.md).
+
+Decode an extracted `.baml` view's element tree, names, bindings and resource
+references without loading WPF:
+
+```bash
+rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
+```
+
+See [WPF BAML documents](../guides/managed/baml.md).
+
+Recover the protobuf descriptors a managed assembly embeds, and a
+FileDescriptorSet for decoding captured payloads:
+
+```bash
+rea recover-protobuf-descriptors /absolute/path/App.Client.dll --json
+```
+
+See [protobuf descriptors](../guides/managed/protobuf-descriptors.md).
+
+List a managed assembly's enums, the enum constants its calls pass, and its
+GUID literals:
+
+```bash
+rea inventory-managed-features /absolute/path/App.exe --json
+```
+
+See [feature inventory](../guides/managed/feature-inventory.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.
@@ -345,7 +392,15 @@ rea extract-artifact firmware.bin --json
 
 The inventory lists each segment with its ESP-IDF load classification, the
 checksum and SHA-256 results, the descriptor and any Secure Boot v2 signature
-blocks. See [ESP images](../esp-image.md) for recognition, coverage and refusals.
+blocks. An ESP8266 image shares the ESP32 magic and is never detected; name
+the chip to read its header, segments and checksum:
+
+```sh
+rea inspect-artifact 0x00000.bin --target-format esp8266-image --json
+rea extract-artifact 0x00000.bin --target-format esp8266-image --json
+```
+
+See [ESP images](../esp-image.md) for recognition, coverage and refusals.
 
 Inspect an ESP flash dump, or one read from a flash address other than 0:
 
@@ -524,6 +579,17 @@ rea extract-artifact ./busybox.bflt --json
 See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
 segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 
+Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
+
+```sh
+rea inspect-artifact ./game.gb --detail summary --json
+rea extract-artifact ./game.gba --json
+```
+
+See [Game Boy ROMs](../guides/firmware/game-boy-roms.md) and
+[Game Boy Advance ROMs](../guides/firmware/gba-roms.md) for the header facts,
+checksums, logo match, and the limitations kept beside them.
+
 Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
 
 ```sh
@@ -554,6 +620,27 @@ rea extract-artifact ./game.z64 --json
 See [Nintendo 64 ROMs](../guides/firmware/n64-roms.md) for byte order, the
 cartridge header, the CIC variant, the CRC pair and the fixed 64 MiB ceiling.
 
+Inventory and extract a Lua precompiled chunk (`luac` output for Lua 5.1 to
+5.4). Each function prototype's instruction array is one member:
+
+```sh
+rea inspect-artifact ./game.luac --detail summary --json
+rea extract-artifact ./game.luac --json
+```
+
+See [Lua precompiled chunks](../guides/artifacts/lua-bytecode.md) for header
+facts, member paths, limitations and the fixed ceilings.
+
+Inventory and extract a PlayStation executable (PS-X EXE):
+
+```sh
+rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea extract-artifact ./SLUS_000.01 --json
+```
+
+See [PlayStation executables](../guides/firmware/psx-exe.md) for the header
+fields, the region marker, and the size check against the declared text.
+
 Inventory and extract a Qualcomm MBN boot image or an ELF image with a hash segment:
 
 ```sh
@@ -573,6 +660,27 @@ rea extract-artifact ./kernelcache.im4p --json
 
 See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
 and IMG4 facts, keybag reporting, and what is not decrypted.
+
+Inventory a MetaTrader 4 or 5 compiled program and extract its stored ranges:
+
+```sh
+rea inspect-artifact ./Expert.ex5 --json
+rea extract-artifact ./Indicator.ex4 --json
+```
+
+See [MetaTrader compiled programs](../guides/artifacts/mql-programs.md) for
+header facts, properties, resources and what is not decoded.
+
+Inventory and extract an MCUboot (`0x96f3b83d`) firmware image:
+
+```sh
+rea inspect-artifact ./zephyr.signed.bin --json
+rea extract-artifact ./zephyr.signed.bin --json
+```
+
+See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
+fields, plaintext digest checks, encrypted payload handling and raw-binary
+hand-off.
 
 Inspect local model declarations without loading weights:
 
@@ -609,6 +717,7 @@ Rust or configuring a disassembler:
 
 ```bash
 rea inspect-rust-binary /absolute/path/to/program --json
+rea inspect-uniffi-library /absolute/path/to/engine.dll --json
 ```
 
 The same workflow reports package names, versions, sources, the root package,
@@ -675,6 +784,20 @@ the source file, compilation directory, producer, language, and `dwo_name`.
 only, and a declared section that could not be decoded is partial coverage. Pass `--architecture` for a universal Mach-O. A `.dSYM` bundle is not
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
+
+Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+
+```bash
+rea identify-native-toolchain /absolute/path/to/program --json
+```
+
+The workflow lists each observed runtime symbol, message, mangled name, path
+and producer marker with its file offset and section, and derives the verdict
+from those markers only. Conflicting, too few or no markers are unknown. A
+version is reported only when a marker states it. `--max-scan-bytes` bounds
+the bytes searched, `--max-version-bytes` bounds the stated versions kept, and
+`coverage` reports what was examined and which limit stopped it. See
+[native toolchain identification](../guides/native/native-toolchain.md).
 
 Inspect ELF separate debug-file linkage without executing the image:
 
@@ -869,7 +992,7 @@ command:
 
 ```bash
 rea inspect-yara-matches /absolute/path/to/sample.bin \
-  --rule_paths /absolute/path/to/packers.yar --json
+  --rule-paths /absolute/path/to/packers.yar --json
 ```
 
 The workflow reports matching rules with tags, metadata and string match
@@ -1175,7 +1298,7 @@ canonical form, or compare two supplied bundles:
 rea evidence-import /absolute/path/to/evidence/bundle.json
 rea evidence-export /absolute/path/to/evidence/bundle.json /absolute/path/to/evidence/canonical.json
 rea compare /absolute/path/to/evidence/left.json /absolute/path/to/evidence/right.json
-rea compare left.json right.json --record_pairs '[{"left_evidence_id":"ev_<left-sha256>","right_evidence_id":"ev_<right-sha256>"}]' --json
+rea compare left.json right.json --record-pairs '[{"left_evidence_id":"ev_<left-sha256>","right_evidence_id":"ev_<right-sha256>"}]' --json
 ```
 
 `rea compare` is the CLI form of the MCP `compare_bundles` tool.
@@ -1195,9 +1318,9 @@ If a selected file looks like an analysis snapshot, comparison reports the
 wrong artifact kind. Follow the [snapshot Evidence workflow](#use-snapshot-evidence-in-file-based-workflows)
 to export its Evidence for comparison.
 
-`--record_pairs` accepts an inline JSON array or the path to a local JSON
+`--record-pairs` accepts an inline JSON array or the path to a local JSON
 file containing that array, matching MCP `compare_bundles.record_pairs`. For a
-file, use `rea compare left.json right.json --record_pairs pairs.json --json`.
+file, use `rea compare left.json right.json --record-pairs pairs.json --json`.
 Pair IDs must exist on their named sides and be one-to-one. Without pairs,
 one-sided membership remains unknown; REA does not infer correspondence from
 position or display names.
@@ -1290,6 +1413,29 @@ from a saved bundle instead.
 For an artifact summary selected from a bundle, include its complete parent
 inventory in the same bundle. The command resolves that parent from the
 authenticated file records; a summary-only file cannot supply missing facts.
+
+`rea cluster-artifacts` reads two or more complete inventory or inspection
+Evidence files and partitions them by exact root content digest. It indexes
+byte-identified content as shared, partially shared, unique or unresolved.
+`--shared-member-minimum` sets how many members establish sharing;
+`--offset` and `--limit` page family rows only.
+
+The JSON output is Evidence: `parameters.members` preserves each caller path
+and its source Evidence ID, and `normalized_result` carries the clustering.
+Use `--max-members`, `--max-index-nodes` and `--max-working-bytes` to adjust
+processing budgets. A refusal reports the exhausted limit and recovery.
+Incomplete inventories cannot establish uniqueness; unresolved singleton
+groups remain distinct from proven unique content.
+
+```bash
+rea cluster-artifacts --member old.json --member new.json \
+  --detail summary --evidence_output clusters.json --json
+```
+
+`clusters.json` contains the complete result and source Evidence bundle.
+CLI inputs are complete Evidence files; live retained references belong to MCP.
+See [MCP tool results](../reference/mcp-contracts.md#tool-results) for shared
+Evidence and delivery fields.
 
 ## Import historical source
 
@@ -1863,7 +2009,7 @@ the CLI result should use JSON; either argument order is accepted.
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `0`       | The operation completed. Its result may include partial evidence, warnings or unresolved questions.                                                                                                                                                                                                                                                                                    |
 | `1`       | The operation could not complete. Structured output identifies invalid input, permissions, cancellation, timeouts or another failure when available.                                                                                                                                                                                                                                   |
-| `3`       | `audit-release-exposure` completed with `--fail_on` and an exposed check meets that severity. Unknown and unassessed checks do not change this status.                                                                                                                                                                                                                                 |
+| `3`       | `audit-release-exposure` completed with `--fail-on` and an exposed check meets that severity. Unknown and unassessed checks do not change this status.                                                                                                                                                                                                                                 |
 | `128 + N` | Signal-derived status. An unhandled signal may have ended the process, with the shell or runtime preserving the conventional status; a command may instead have handled the signal, waited for its operation and cleanup to settle, and assigned the same status (`130` for SIGINT, `143` for SIGTERM). In the handled case, it may also have printed a structured `cancelled` result. |
 
 `rea mcp --http` is long-running and prints no structured result. It exits
@@ -2011,11 +2157,11 @@ sourcemaps and bytecode without running the executable. See
 
 ```sh
 rea audit-release-exposure /absolute/path/to/MyApp.app --json
-rea audit-release-exposure ./dist/MyApp.app --fail_on high --json
+rea audit-release-exposure ./dist/MyApp.app --fail-on high --json
 ```
 
 Reports what static analysis of a shipped `.app`, install directory, ASAR, or
-executable recovers. `--fail_on high|medium|low` exits `3` when a completed
+executable recovers. `--fail-on high|medium|low` exits `3` when a completed
 audit has an exposed check at that severity. Unknown and unassessed checks stay
 in the report and do not change the exit status. See
 [Release exposure](../release-exposure.md).

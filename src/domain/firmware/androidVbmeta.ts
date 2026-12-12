@@ -1,5 +1,6 @@
 import { constants as bufferConstants } from "node:buffer";
 
+import { flagNames as knownFlagNames } from "../../kernel/flagNames.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type {
   AndroidVbmetaDescriptor,
@@ -310,12 +311,9 @@ const flagNames = (
   flags: number,
   table: readonly (readonly [number, string])[],
 ): string[] => {
-  const bits = flags >>> 0;
-  const names = table
-    .filter(([bit]) => (bits & bit) !== 0)
-    .map(([, name]) => name);
+  const names = knownFlagNames(flags, table);
   const known = table.reduce((mask, [bit]) => mask | bit, 0);
-  const unknown = (bits & ~known) >>> 0;
+  const unknown = (flags & ~known) >>> 0;
   if (unknown !== 0) names.push(`0x${unknown.toString(16)}`);
   return names;
 };

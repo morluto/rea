@@ -1,13 +1,22 @@
-import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { toolContract } from "./toolContracts.js";
 import { toolOutputSchemaWithMetadata } from "./toolSchemaMetadata.js";
 import { RAW_ONLY_ARCHITECTURES } from "../domain/binaryTargetTypes.js";
 import { createEvidence } from "../domain/evidence.js";
+
+const projectedMetadata = (
+  metadata: z.GlobalMeta,
+  target: "draft-2020-12" | "draft-07" = "draft-2020-12",
+) =>
+  toolOutputSchemaWithMetadata({
+    ...toolContract("binary_session"),
+    outputSchema: z.looseObject({}).meta(metadata),
+  })["~standard"].jsonSchema.output({ target });
 
 it.each(
   (["draft-2020-12", "draft-07"] as const).flatMap((target) =>
@@ -115,10 +124,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       ...toolContract("open_binary"),
       outputSchema: canonical,
     })["~standard"].jsonSchema.output({ target });
-    const ajv =
-      target === "draft-2020-12"
-        ? new Ajv2020({ strict: false })
-        : new Ajv({ strict: false });
+    const ajv = validatorFor(target);
     const validate = ajv.compile(advertised);
     const valid = {
       before: { offset: 0, length: 1, exclusive: 1 },
@@ -160,10 +166,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       ...toolContract("open_binary"),
       outputSchema: canonical,
     })["~standard"].jsonSchema.output({ target });
-    const ajv =
-      target === "draft-2020-12"
-        ? new Ajv2020({ strict: false })
-        : new Ajv({ strict: false });
+    const ajv = validatorFor(target);
     const validate = ajv.compile(advertised);
     for (const value of [
       "setFoo:",
@@ -221,19 +224,15 @@ it.each(
 it.each(["draft-2020-12", "draft-07"] as const)(
   "preserves relative references reached through literal values in %s",
   (target) => {
-    const canonical = z.looseObject({}).meta({
-      $ref: "#/default/a~1b~0c%20value/0",
-      default: { "a/b~c value": [{ $ref: "child.json" }] },
-    });
-    const projected = toolOutputSchemaWithMetadata({
-      ...toolContract("binary_session"),
-      outputSchema: canonical,
-    })["~standard"].jsonSchema.output({ target });
+    const projected = projectedMetadata(
+      {
+        $ref: "#/default/a~1b~0c%20value/0",
+        default: { "a/b~c value": [{ $ref: "child.json" }] },
+      },
+      target,
+    );
     expect(projected).not.toHaveProperty("$id");
-    const ajv =
-      target === "draft-2020-12"
-        ? new Ajv2020({ strict: false })
-        : new Ajv({ strict: false });
+    const ajv = validatorFor(target);
     ajv.addSchema({
       $id: "child.json",
       type: "object",
@@ -249,14 +248,10 @@ it.each(["draft-2020-12", "draft-07"] as const)(
 it.each(["const", "enum", "default", "examples", "$ref", "$id"])(
   "examines real schemas whose property name is %s",
   (name) => {
-    const canonical = z.looseObject({}).meta({
+    const projected = projectedMetadata({
       type: "object",
       properties: { [name]: { $ref: "child.json" } },
     });
-    const projected = toolOutputSchemaWithMetadata({
-      ...toolContract("binary_session"),
-      outputSchema: canonical,
-    })["~standard"].jsonSchema.output({ target: "draft-2020-12" });
     expect(projected).not.toHaveProperty("$id");
     const ajv = new Ajv2020({ strict: false });
     ajv.addSchema({ $id: "child.json", type: "string", minLength: 3 });
@@ -288,72 +283,52 @@ it("resolves local pointers against the containing identified resource", () => {
 it.each(["#/missing", "#/%XX", "#/default/bad~2key"])(
   "keeps the existing base when a local pointer cannot be resolved: %s",
   ($ref) => {
-    const canonical = z
-      .looseObject({})
-      .meta({ $ref, default: { "bad~2key": {} } });
-    const projected = toolOutputSchemaWithMetadata({
-      ...toolContract("binary_session"),
-      outputSchema: canonical,
-    })["~standard"].jsonSchema.output({ target: "draft-2020-12" });
+    const projected = projectedMetadata({ $ref, default: { "bad~2key": {} } });
     expect(projected).not.toHaveProperty("$id");
   },
 );
 
 it("keeps reference discovery conservative for unknown schema vocabulary", () => {
-  const canonical = z
-    .looseObject({})
-    .meta({ "x-schema": { $ref: "child.json" } });
-  const projected = toolOutputSchemaWithMetadata({
-    ...toolContract("binary_session"),
-    outputSchema: canonical,
-  })["~standard"].jsonSchema.output({ target: "draft-2020-12" });
+  const projected = projectedMetadata({ "x-schema": { $ref: "child.json" } });
   expect(projected).not.toHaveProperty("$id");
 });
 
 it.each(["relative/", "https://example.test/nested.json"])(
   "preserves the base when a pointer crosses an intermediate $id: %s",
   ($id) => {
-    const canonical = z.looseObject({}).meta({
+    const projected = projectedMetadata({
       $ref: "#/default/inner/target",
       default: {
-        inner: { $id, target: { $ref: "#/other" }, other: { type: "object" } },
+        inner: {
+          $id,
+          target: { $ref: "#/other" },
+          other: { type: "object" },
+        },
       },
       other: {},
     });
-    const projected = toolOutputSchemaWithMetadata({
-      ...toolContract("binary_session"),
-      outputSchema: canonical,
-    })["~standard"].jsonSchema.output({ target: "draft-2020-12" });
     expect(projected).not.toHaveProperty("$id");
   },
 );
 
 it("does not synthesize an output base for duplicate embedded resource identifiers", () => {
-  const canonical = z.looseObject({}).meta({
+  const projected = projectedMetadata({
     type: "object",
     properties: {
       before: { $id: "https://example.test/repeated", type: "string" },
       after: { $id: "https://example.test/repeated", type: "number" },
     },
   });
-  const projected = toolOutputSchemaWithMetadata({
-    ...toolContract("binary_session"),
-    outputSchema: canonical,
-  })["~standard"].jsonSchema.output({ target: "draft-2020-12" });
   expect(projected).not.toHaveProperty("$id");
 });
 
 it.each(["$dynamicRef", "$recursiveRef"])(
   "preserves the output base for %s",
   (keyword) => {
-    const canonical = z.looseObject({}).meta({
+    const projected = projectedMetadata({
       type: "object",
       properties: { next: { [keyword]: "#" } },
     });
-    const projected = toolOutputSchemaWithMetadata({
-      ...toolContract("binary_session"),
-      outputSchema: canonical,
-    })["~standard"].jsonSchema.output({ target: "draft-2020-12" });
     expect(projected).not.toHaveProperty("$id");
   },
 );

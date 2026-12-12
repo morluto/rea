@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import { inspectModelArtifactInputSchema } from "../../domain/model/modelArtifactQuery.js";
 import type { ModelArtifactPort } from "../../ports/model/ModelArtifactPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -7,22 +8,16 @@ import type { Evidence } from "../../domain/evidence.js";
 import { createModelArtifactEvidence } from "../../domain/model/modelArtifactEvidence.js";
 import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 /** Shared input, Evidence and retained delivery boundary for CLI, MCP and SDK callers. */
-export class ModelArtifactService {
-  constructor(readonly provider: ModelArtifactPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class ModelArtifactService extends ArtifactProviderService<ModelArtifactPort> {
   inspect(
     raw: unknown,
     options?: ExecutionOptions,
     retention?: AnalysisViewRetention,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return executeMappedArtifactInspection(
       {
         operation: "inspect_model_artifact",
         inputSchema: inspectModelArtifactInputSchema,

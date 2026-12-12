@@ -1,5 +1,4 @@
 import {
-  isMissing,
   item,
   type UninstallFileSystem,
   type UninstallItem,
@@ -69,7 +68,8 @@ import {
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
 import { dshDocument } from "./DshCordisPatch.js";
-import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import {
   preserveCurrentRecoveryBackup,
   type RecoveryBackupPreservationOptions,
@@ -391,7 +391,7 @@ const discoveryApplicability = async (
     } catch (cause: unknown) {
       // Absence keeps scanning until one discovery path exists; any
       // other probe failure leaves applicability unresolved.
-      if (!isMissing(cause)) unresolved = true;
+      if (!isEnoentError(cause)) unresolved = true;
     }
   }
   return { applicable, unresolved };
@@ -1033,7 +1033,7 @@ const readClientConfigurationText = async (
       if (typeof completed !== "string") return io.configurationFailure(detail);
       return completed;
     }
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? itemRead(item(client.name, "skipped", "Configuration does not exist."))
       : io.configurationFailure(
           cause instanceof InvalidUtf8FileError
@@ -1204,7 +1204,7 @@ const resolveProjectUninstallClients = async (
           await lstat(path);
           return true;
         } catch (cause: unknown) {
-          return !isAbsentClientConfigPath(cause);
+          return !isMissingPathError(cause);
         }
       }),
     );
@@ -1361,7 +1361,7 @@ const verifyProjectWriteTarget = async (
           `The selected project configuration aliases the user configuration at ${path}. No change was made.`,
         );
     } catch (cause: unknown) {
-      if (!isMissing(cause))
+      if (!isEnoentError(cause))
         return failed(
           `Could not verify the user configuration at ${path}. No change was made.`,
         );

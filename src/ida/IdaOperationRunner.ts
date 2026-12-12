@@ -250,8 +250,22 @@ export class IdaOperationRunner {
         userMessage: message,
         conformsToInputContract: true,
         related: { operations: ["list_procedures", "search_procedures"] },
-        remediationAction:
-          "Choose an observed name or address from the current IDA inventory; search_procedures or list_procedures reports them. An inventory miss leaves the function's presence in the artifact unknown.",
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Choose an observed name or address from the current IDA inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text: "An inventory miss leaves the function's presence in the artifact unknown.",
+          },
+        ],
       },
       [
         {
@@ -606,17 +620,17 @@ export class IdaOperationRunner {
       operation === "search_procedures" || operation === "search_strings"
         ? analysisSearchQuerySchema.parse(parameters)
         : undefined;
+    const candidateLiteral =
+      query === undefined
+        ? undefined
+        : query.mode === "literal"
+          ? query.pattern
+          : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
+    const candidatePattern =
+      candidateLiteral === undefined || query === undefined
+        ? undefined
+        : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
     if (operation === "list_procedures" || operation === "search_procedures") {
-      const candidateLiteral =
-        query === undefined
-          ? undefined
-          : query.mode === "literal"
-            ? query.pattern
-            : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
-      const candidatePattern =
-        candidateLiteral === undefined || query === undefined
-          ? undefined
-          : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
       const items = (await this.functions(candidatePattern)).map((fn) => ({
         address: fn.address,
         value: fn.name,
@@ -630,16 +644,6 @@ export class IdaOperationRunner {
           : undefined;
       if (selectedAddress !== undefined && this.isHexRaysBridge)
         return this.stringAt(selectedAddress);
-      const candidateLiteral =
-        query === undefined
-          ? undefined
-          : query.mode === "literal"
-            ? query.pattern
-            : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
-      const candidatePattern =
-        candidateLiteral === undefined || query === undefined
-          ? undefined
-          : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
       const items = await this.strings(candidatePattern);
       return query !== undefined
         ? this.searchItems(operation, items, query)

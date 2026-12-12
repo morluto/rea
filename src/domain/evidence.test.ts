@@ -21,6 +21,7 @@ import {
   evidenceFileTarget,
   evidenceSubjectDisplay,
   evidenceSubject,
+  type EvidenceSubjectInput,
 } from "./evidence.js";
 import {
   MAX_JSON_DEPTH,
@@ -43,6 +44,12 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 const PROFILE = createAnalysisProfile(PROVIDER, { loader: "default" });
+const inspectEvidence = (target: EvidenceSubjectInput) =>
+  createEvidence(target, PROVIDER, {
+    operation: "inspect",
+    parameters: {},
+    result: null,
+  });
 /** Matches a ZodError whose only issue has this path and code. */
 const issueAt = (path: readonly (string | number)[], code: string) =>
   expect.objectContaining({
@@ -72,16 +79,10 @@ describe("subject target identity", () => {
     availableArchitectures: ["arm"],
     rawLoad: rawLoadAtEntry(entryPoint),
   });
-  const observe = (target: BinaryTarget) =>
-    createEvidence(target, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
-    });
 
   it("commits to the selection, so entry points of the same bytes are different subjects", () => {
-    const first = observe(raw("0x0"));
-    const second = observe(raw("0x100"));
+    const first = inspectEvidence(raw("0x0"));
+    const second = inspectEvidence(raw("0x100"));
     expect(evidenceFileTarget(first)).toEqual({
       kind: "file",
       sha256: "b".repeat(64),
@@ -94,7 +95,7 @@ describe("subject target identity", () => {
   });
 
   it("keeps the ID when only the display path changes", () => {
-    const original = observe(raw("0x0"));
+    const original = inspectEvidence(raw("0x0"));
     const rebound = rebindEvidenceToTargetPath(original, {
       ...raw("0x0"),
       path: "/elsewhere/firmware.bin",
@@ -117,7 +118,7 @@ describe("subject target identity", () => {
   });
 
   it("names the subject only by its identity and display facts", () => {
-    const record = observe(raw("0x0"));
+    const record = inspectEvidence(raw("0x0"));
     expect(Object.keys(record.subject ?? {}).sort()).toEqual([
       "identity",
       "local_path",
@@ -139,7 +140,7 @@ describe("subject target identity", () => {
   });
 
   it("refuses a subject identity that its format does not admit", () => {
-    const record = JSON.parse(JSON.stringify(observe(raw("0x0"))));
+    const record = JSON.parse(JSON.stringify(inspectEvidence(raw("0x0"))));
     const forged = (identity: Record<string, unknown>) => ({
       ...record,
       subject: {
@@ -196,24 +197,16 @@ it.each(RAW_ONLY_ARCHITECTURES)(
       format: "raw-binary" as const,
       architecture,
     };
-    expect(
-      createEvidence(selected, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }).subject,
-    ).toMatchObject({ identity: { format: "raw-binary", architecture } });
+    expect(inspectEvidence(selected).subject).toMatchObject({
+      identity: { format: "raw-binary", architecture },
+    });
     const malformed = {
       ...selected,
       format: "pe" as const,
     };
-    expect(() =>
-      createEvidence(malformed, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow(unionBranchAt(["identity", "architecture"], "invalid_value"));
+    expect(() => inspectEvidence(malformed)).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value"),
+    );
   },
 );
 
@@ -224,32 +217,20 @@ it("keeps 6502 confined to explicit raw Evidence subjects alongside iNES", () =>
     format: "raw-binary" as const,
     architecture: "6502" as const,
   };
+  expect(inspectEvidence(selected).subject).toMatchObject({
+    identity: { format: "raw-binary", architecture: "6502" },
+  });
   expect(
-    createEvidence(selected, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
+    inspectEvidence({
+      path: selected.path,
+      sha256: selected.sha256,
+      format: "ines",
     }).subject,
-  ).toMatchObject({ identity: { format: "raw-binary", architecture: "6502" } });
-  expect(
-    createEvidence(
-      {
-        path: selected.path,
-        sha256: selected.sha256,
-        format: "ines",
-      },
-      PROVIDER,
-      { operation: "inspect", parameters: {}, result: null },
-    ).subject,
   ).toMatchObject({ identity: { format: "ines", architecture: null } });
   for (const format of ["pe", "ines"] as const) {
-    expect(() =>
-      createEvidence({ ...selected, format }, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow(unionBranchAt(["identity", "architecture"], "invalid_value"));
+    expect(() => inspectEvidence({ ...selected, format })).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value"),
+    );
   }
 });
 
@@ -1260,11 +1241,7 @@ it("borrows variable-size collections for admission", () => {
 });
 
 it("retains safe auxiliary paths when the direct caller path is unavailable", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
-    operation: "inspect",
-    parameters: {},
-    result: null,
-  });
+  const original = inspectEvidence(TARGET);
   const rebound = withEvidenceCallerInputPath(original, undefined, {
     descriptor_set_path: "./schema.pb",
   });

@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import type { DownloadInstall } from "./appDownloadInstall.js";
 import {
   desktopViewPolicy,
@@ -46,7 +47,7 @@ import {
   type TraversingSeedPath,
 } from "./seedDocument.js";
 import { posix } from "node:path";
-import { roleFacts, stateDirectoryOf } from "./stateRoles.js";
+import { relativeHomePath, roleFacts, stateDirectoryOf } from "./stateRoles.js";
 import { shellQuote } from "./shellQuote.js";
 
 /** agentenv-framework release targeted by the exported class. */
@@ -193,12 +194,11 @@ export const ownedPaths = (
   const folders = new Set<string>();
   const owner = (file: string, folder: string) =>
     SHARED_FOLDERS.has(folder) ? file : folder;
-  const folderOf = (file: string) => file.split("/").slice(0, -1).join("/");
   for (const file of stateFiles)
     folders.add(
-      owner(file, stateDirectoryOf(file, stateDirectories) ?? folderOf(file)),
+      owner(file, stateDirectoryOf(file, stateDirectories) ?? parentPath(file)),
     );
-  for (const file of documents) folders.add(owner(file, folderOf(file)));
+  for (const file of documents) folders.add(owner(file, parentPath(file)));
   const sorted = [...folders].filter((folder) => folder.length > 0).sort();
   return sorted.filter(
     (folder) =>
@@ -219,11 +219,7 @@ const portableRelative = (path: string): string | null => {
 export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   const { home } = capture.host;
   const relative = (path: string) =>
-    path === home
-      ? ""
-      : path.startsWith(`${home}/`)
-        ? path.slice(home.length + 1)
-        : null;
+    path === home ? "" : relativeHomePath(path, home);
   const portable = (path: string) => {
     const name = relative(path);
     return name === null ? null : portableRelative(name);
@@ -425,20 +421,20 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   return { homePath, launchPath, stateAliases };
 };
 
+type CapturedStateAlias = NonNullable<
+  DesktopAppExportPlan["stateAliases"]
+>[number];
+
 /** Selected links to an app state root must keep both the app's name and the selected name. */
 const capturedStateAliases = (
   selections: NonNullable<DesktopApplicationCapture["state"]["selected_paths"]>,
   stateTargets: ReadonlyMap<string, string>,
   portable: (path: string) => string | null,
-): {
-  readonly alias: string;
-  readonly target: string;
-  readonly kind: "file" | "directory" | "unknown";
-}[] => {
+) => {
   const aliases = selections.flatMap(({ path, physical, kind }) => {
     const alias = portable(path);
     const target = stateTargets.get(physical) ?? null;
-    const recorded: "file" | "directory" | "unknown" =
+    const recorded: CapturedStateAlias["kind"] =
       kind === "directory" ? "directory" : kind === "file" ? "file" : "unknown";
     return alias === null ||
       alias === "" ||
@@ -448,11 +444,7 @@ const capturedStateAliases = (
       ? []
       : [{ alias, target, kind: recorded }];
   });
-  const retained: {
-    alias: string;
-    target: string;
-    kind: "file" | "directory" | "unknown";
-  }[] = [];
+  const retained: CapturedStateAlias[] = [];
   for (const entry of aliases.toSorted(
     (left, right) => left.alias.length - right.alias.length,
   )) {
@@ -541,10 +533,7 @@ export const exportedStateFiles = (
   const selected = homePaths(roleFacts(capture).selectedRoots);
   const isLeftOut = leftOutFiles(files, stateDirectories, selected);
   // A lock directly in the home or a shared folder must not own that path, as Poedit's `~/poedit.lock` would. One inside the app's own folder still marks the folder, so settings beside the lock stay seeded.
-  const marksFolder = (home: string) => {
-    const folder = home.split("/").slice(0, -1).join("/");
-    return !SHARED_FOLDERS.has(folder);
-  };
+  const marksFolder = (home: string) => !SHARED_FOLDERS.has(parentPath(home));
   const paths = ownedPaths(
     withRole("application_state").filter(
       (home) => !isLeftOut(home) || marksFolder(home),
@@ -793,7 +782,7 @@ ${
   plan.paths.length === 0
     ? ""
     : `
-Its files live under ${plan.paths.map((path) => `\`~/${path}\``).join(", ")}. Work through the application's own
+Its files live under ${markdownPathList(plan.paths, "~/")}. Work through the application's own
 window and dialogs; the result is read from those files.
 `
 }`;
@@ -833,11 +822,8 @@ export interface SeedScrubReport {
   readonly recovered?: readonly string[];
 }
 
-const homeList = (paths: readonly string[]) =>
-  paths.map((path) => `\`~/${path}\``).join(", ");
-
-const bundleList = (paths: readonly string[]) =>
-  paths.map((path) => `\`${path}\``).join(", ");
+const markdownPathList = (paths: readonly string[], prefix = "") =>
+  paths.map((path) => `\`${prefix}${path}\``).join(", ");
 
 const scrubNotes = ({
   scrubbed,
@@ -846,26 +832,20 @@ const scrubNotes = ({
   recovered = [],
 }: SeedScrubReport): string =>
   [
-    ...(scrubbed.length === 0
-      ? []
-      : [`\n  Rewritten: ${bundleList(scrubbed)}.`]),
-    ...(recompressed.length === 0
-      ? []
-      : [
-          `\n  ${String(recompressed.length)} gzip file(s) were compressed again only to clear their headers, their content unchanged.`,
-        ]),
-    ...(recovered.length === 0
-      ? []
-      : [
-          `\n- LibreOffice's list of the documents it had open, which would start it into document recovery instead of
-  its window, is left out of ${bundleList(recovered)}.`,
-        ]),
-    ...(unscrubbed.length === 0
-      ? []
-      : [
-          `\n- Still holding the capture host's name, user@host or home, in their name or in content REA does not rewrite:
-  ${bundleList(unscrubbed)}. Read them before sharing the bundle.`,
-        ]),
+    scrubbed.length === 0
+      ? ""
+      : `\n  Rewritten: ${markdownPathList(scrubbed)}.`,
+    recompressed.length === 0
+      ? ""
+      : `\n  ${String(recompressed.length)} gzip file(s) were compressed again only to clear their headers, their content unchanged.`,
+    recovered.length === 0
+      ? ""
+      : `\n- LibreOffice's list of the documents it had open, which would start it into document recovery instead of
+  its window, is left out of ${markdownPathList(recovered)}.`,
+    unscrubbed.length === 0
+      ? ""
+      : `\n- Still holding the capture host's name, user@host or home, in their name or in content REA does not rewrite:
+  ${markdownPathList(unscrubbed)}. Read them before sharing the bundle.`,
   ].join("");
 
 /** The bundle README: what was exported, how to run it, and what to keep in mind; a task's section follows. */
@@ -883,7 +863,7 @@ ${DESKTOP_EXPORT_FRAMEWORK_VERSION}.
 - \`envs/${plan.name}/\` is a computer app on the \`ubuntu-24.04\` base with the \`reference\` driver, for
   ${plan.architectures.map((architecture) => `\`${architecture}\``).join(" and ")}. It installs ${installs(plan)}, launches \`${plan.command.join(" ")}\` at boot and is ready
   when a window of class \`${plan.windowClass}\` appears.${installNotes(plan)}${launchDocumentNote(plan)}
-- Owned paths: ${plan.paths.length === 0 ? "none" : plan.paths.map((path) => `\`~/${path}\``).join(", ")}.
+- Owned paths: ${plan.paths.length === 0 ? "none" : markdownPathList(plan.paths, "~/")}.
   \`data/get\` returns their files and a typed JSON view of each; \`data/reset\` restores the seed.
 - Seed: ${plan.seedFiles.length} file(s) ${seedWording(plan).origin}${plan.dconf.length === 0 ? "" : ", and the application's dconf keys"}.
   Text files and dconf keys spell the capture host's name as \`localhost\`, \`user@host\` as \`user@localhost\`
@@ -891,7 +871,7 @@ ${DESKTOP_EXPORT_FRAMEWORK_VERSION}.
     plan.unseededFiles.length === 0
       ? ""
       : `
-- Not seeded, because the capture did not retain their bytes at the seed: ${homeList(plan.unseededFiles)}.
+- Not seeded, because the capture did not retain their bytes at the seed: ${markdownPathList(plan.unseededFiles, "~/")}.
   Capture again with \`--state-path\` naming them, or a larger \`--max-file-bytes\`, to include them.`
   }${withheldNotes(plan)}${unownedReadmeNotes(plan.unownedFolders, plan.runtimeSeeds, plan.leftOutLocks)}
 - \`tasks/smoke.json\` deploys the app.

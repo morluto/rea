@@ -22,6 +22,7 @@ import {
 import {
   completeProviderEvidence,
   keepIncompleteObservation,
+  parseProviderJsonReport,
 } from "../ProviderOperationExecution.js";
 
 /** List local file pages exposed by the explicitly selected endpoint. */
@@ -36,29 +37,19 @@ export const listElectronTargets = async (
     return err(cancelledBy("list_electron_targets", options.signal));
   const result = await ready.value.listTargets(input, options);
   if (!result.ok) return result;
-  const json = jsonValueSchema.safeParse(result.value);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        "list_electron_targets",
-        "Electron provider returned non-JSON target data.",
-        { cause: json.error },
-      ),
-    );
-  const report = electronTargetListSchema.safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        "list_electron_targets",
-        "Electron provider returned a malformed target list.",
-        { cause: report.error },
-      ),
-    );
+  const report = parseProviderJsonReport(
+    "list_electron_targets",
+    result.value,
+    electronTargetListSchema,
+    "Electron provider returned non-JSON target data.",
+    "Electron provider returned a malformed target list.",
+  );
+  if (!report.ok) return report;
   return completeProviderEvidence(
     createElectronEvidence(
       "list_electron_targets",
       input,
-      { source: json.data, facts: report.data },
+      report.value,
       ready.value.identity(),
     ),
     options.signal,
@@ -84,35 +75,28 @@ export const inspectElectronPage = async (
       );
       if (report.success) {
         const mismatch = pageSelectionFailure(input, report.data);
-        if (mismatch !== undefined) {
-          result.error.retainSecondaryFailure(mismatch);
-          return err(
-            keepIncompleteObservation(
-              result.error,
-              "inspect_electron_page",
-              "Electron provider retained a non-JSON incomplete observation.",
-            ),
+        if (mismatch === undefined) {
+          const inspection = {
+            ...report.data,
+            limitations: [
+              ...report.data.limitations,
+              partial.data.cleanup === "transport-closed"
+                ? "REA closed its CDP transport; this does not imply target shutdown."
+                : "CDP transport cleanup remains incomplete.",
+            ],
+          } satisfies ElectronPageInspection;
+          result.error.partialObservation = createElectronEvidence(
+            "inspect_electron_page",
+            input,
+            {
+              source: jsonValueSchema.parse(partial.data.inspection),
+              facts: inspection,
+            },
+            ready.value.identity(),
           );
+          return result;
         }
-        const inspection = {
-          ...report.data,
-          limitations: [
-            ...report.data.limitations,
-            partial.data.cleanup === "transport-closed"
-              ? "REA closed its CDP transport; this does not imply target shutdown."
-              : "CDP transport cleanup remains incomplete.",
-          ],
-        } satisfies ElectronPageInspection;
-        result.error.partialObservation = createElectronEvidence(
-          "inspect_electron_page",
-          input,
-          {
-            source: jsonValueSchema.parse(partial.data.inspection),
-            facts: inspection,
-          },
-          ready.value.identity(),
-        );
-        return result;
+        result.error.retainSecondaryFailure(mismatch);
       }
     }
     return err(
@@ -123,32 +107,22 @@ export const inspectElectronPage = async (
       ),
     );
   }
-  const json = jsonValueSchema.safeParse(result.value);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        "inspect_electron_page",
-        "Electron provider returned non-JSON page data.",
-        { cause: json.error },
-      ),
-    );
-  const report = electronPageInspectionSchema.safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        "inspect_electron_page",
-        "Electron provider returned a malformed page inspection.",
-        { cause: report.error },
-      ),
-    );
-  const mismatch = pageSelectionFailure(input, report.data);
+  const report = parseProviderJsonReport(
+    "inspect_electron_page",
+    result.value,
+    electronPageInspectionSchema,
+    "Electron provider returned non-JSON page data.",
+    "Electron provider returned a malformed page inspection.",
+  );
+  if (!report.ok) return report;
+  const mismatch = pageSelectionFailure(input, report.value.facts);
   if (mismatch !== undefined)
-    return err(mismatch.retainPartialObservation(report.data));
+    return err(mismatch.retainPartialObservation(report.value.facts));
   return completeProviderEvidence(
     createElectronEvidence(
       "inspect_electron_page",
       input,
-      { source: json.data, facts: report.data },
+      report.value,
       ready.value.identity(),
     ),
     options.signal,

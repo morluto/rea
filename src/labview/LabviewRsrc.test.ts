@@ -23,6 +23,12 @@ import {
 } from "../../tests/fixtures/labview/rsrc.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
+const singleBlockRsrc = (
+  ident: string,
+  sections: readonly Buffer[],
+  names?: readonly string[],
+): Buffer => buildLabviewRsrc([{ ident, sections }], names);
+
 describe("parseLabviewRsrc", () => {
   it("inventories blocks and section codings from one container", () => {
     const parsed = parseLabviewRsrc(labviewContainer());
@@ -64,9 +70,7 @@ describe("parseLabviewRsrc", () => {
   it("reads the version from a zlib-coded vers section", () => {
     const record = labviewVersionSection("11.0");
     const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([
-        { ident: "vers", sections: [labviewZlibSection(record)] },
-      ]),
+      singleBlockRsrc("vers", [labviewZlibSection(record)]),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.blocks[0]?.sections[0]).toMatchObject({
@@ -116,10 +120,7 @@ describe("parseLabviewRsrc", () => {
     ]);
     const root = await createTestTempDirectory("rea-labview-allowance-");
     const path = join(root, "fixture.vi");
-    await writeFile(
-      path,
-      buildLabviewRsrc([{ ident: "DFDS", sections: [stored] }]),
-    );
+    await writeFile(path, singleBlockRsrc("DFDS", [stored]));
     const provider = new LabviewArtifactProvider();
     const result = await provider.inspect({ path });
     await provider.close();
@@ -282,10 +283,7 @@ describe("parseLabviewRsrc", () => {
     // LabVIEW counts the extent from the info header, so it ends where the
     // name list begins and the names run to the end of the info section.
     const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
-    const container = buildLabviewRsrc(
-      [{ ident: "LVSR", sections: [Buffer.from("x")] }],
-      [name],
-    );
+    const container = singleBlockRsrc("LVSR", [Buffer.from("x")], [name]);
     const infoOffset = container.readUInt32BE(16);
     const infoBytes = container.readUInt32BE(20);
     container.writeUInt32BE(infoBytes - 1 - name.length, infoOffset + 48);
@@ -298,10 +296,7 @@ describe("parseLabviewRsrc", () => {
     // The declared extent stops one byte before the start tables end, while
     // the trailing name keeps the info section past that table.
     const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
-    const container = buildLabviewRsrc(
-      [{ ident: "LVSR", sections: [Buffer.from("x")] }],
-      [name],
-    );
+    const container = singleBlockRsrc("LVSR", [Buffer.from("x")], [name]);
     const infoOffset = container.readUInt32BE(16);
     const infoEnd = infoOffset + container.readUInt32BE(20);
     const blockInfo = infoOffset + container.readUInt32BE(infoOffset + 44);
@@ -357,27 +352,51 @@ describe("parseLabviewRsrc", () => {
     });
   });
 
+  it("reads plain blocks whose first bytes happen to form a zlib header as stored", () => {
+    // From LabVIEW 2026 vi.lib: a LIBN name count of 2, then a 24-character
+    // name starting with "W" (18 57 is a valid zlib header), an RTSG GUID,
+    // and a PICC section.
+    const libraries = Buffer.concat([
+      Buffer.from([0, 0, 0, 2, 24]),
+      Buffer.from("WebServiceImporter.lvlib"),
+      Buffer.from([20]),
+      Buffer.from("Error Handling.lvlib"),
+    ]);
+    const guid = Buffer.from("1757b6b4787dea17f771dc396a8a2c70", "hex");
+    const picc = Buffer.from("00920902085b03a7087d038f", "hex");
+    const parsed = parseLabviewRsrc(
+      buildLabviewRsrc([
+        { ident: "LIBN", sections: [libraries] },
+        { ident: "RTSG", sections: [guid] },
+        { ident: "PICC", sections: [picc] },
+      ]),
+    );
+    if (!parsed.ok) throw new Error(parsed.failure.message);
+    expect(
+      parsed.value.blocks.map((block) => block.sections[0]?.coding),
+    ).toEqual(["none", "none", "none"]);
+    expect(parsed.value.decodeOmissions).toEqual({});
+  });
+
   it("reports an undecodable vers record as unknown rather than absent", () => {
     const corrupted = labviewZlibSection(labviewVersionSection("11.0"));
     // Inflating to one byte less than declared fails the classification.
     corrupted.writeUInt32BE(corrupted.readUInt32BE(0) + 1, 0);
-    const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [corrupted] }]),
-    );
+    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [corrupted]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe("unknown");
     expect(parsed.value.labviewVersion).toBeNull();
     expect(parsed.value.versionCoverage).toBe("unknown");
   });
 
-  it("rejects a packed version whose digits are not decimal", () => {
+  it("selects the first valid version after a damaged record", () => {
     const damaged = Buffer.alloc(8, 0xff);
     const valid = labviewVersionSection("11.0");
     const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [damaged, valid] }]),
+      singleBlockRsrc("vers", [damaged, valid, labviewVersionSection("12.3")]),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
-    // The damaged record is not a version; the next record still is.
+    // The damaged record is skipped and the later valid record does not replace the first.
     expect(parsed.value.labviewVersion).toBe("11.0");
     expect(parsed.value.versionCoverage).toBe("observed");
   });
@@ -386,9 +405,7 @@ describe("parseLabviewRsrc", () => {
     // LabVIEW 11.0, release stage (4), build 10 written as a binary count:
     // 0x11 major digits, minor 0, bugfix 0, 0x800a stage and build bits.
     const record = Buffer.from([0x11, 0x00, 0x80, 0x0a, 0, 0, 0, 0]);
-    const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [record] }]),
-    );
+    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [record]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.labviewVersion).toBe("11.0");
     expect(parsed.value.versionCoverage).toBe("observed");
@@ -396,9 +413,7 @@ describe("parseLabviewRsrc", () => {
 
   it("reports a minor nibble above 9 as an unknown version", () => {
     const record = Buffer.from([0x11, 0xa0, 0x80, 0x00, 0, 0, 0, 0]);
-    const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [record] }]),
-    );
+    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [record]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.labviewVersion).toBeNull();
     expect(parsed.value.versionCoverage).toBe("unknown");
@@ -410,9 +425,7 @@ describe("parseLabviewRsrc", () => {
     const stored = Buffer.from([
       0, 0, 0, 8, 0x78, 0xbb, 0x12, 0x34, 0x56, 0x78, 0x03, 0x00,
     ]);
-    const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [stored] }]),
-    );
+    const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [stored]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe("unknown");
     expect(parsed.value.labviewVersion).toBeNull();
@@ -427,9 +440,7 @@ describe("parseLabviewRsrc", () => {
       Buffer.from([0x04, 0x00, 0x00, 0x01]),
       deflateSync(Buffer.from("x")),
     ]);
-    const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "DFDS", sections: [stored] }]),
-    );
+    const parsed = parseLabviewRsrc(singleBlockRsrc("DFDS", [stored]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.blocks[0]?.sections[0]?.coding).toBe("unknown");
     expect(parsed.value.decodeOmissions).toEqual({ decoded_allowance: 1 });
@@ -437,7 +448,7 @@ describe("parseLabviewRsrc", () => {
 
   it("reports a damaged-only vers record as unknown", () => {
     const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [Buffer.alloc(8, 0xff)] }]),
+      singleBlockRsrc("vers", [Buffer.alloc(8, 0xff)]),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.labviewVersion).toBeNull();
@@ -446,7 +457,7 @@ describe("parseLabviewRsrc", () => {
 
   it("reports version coverage absent when the container has no vers record", () => {
     const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "DFDS", sections: [Buffer.from("x")] }]),
+      singleBlockRsrc("DFDS", [Buffer.from("x")]),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
     expect(parsed.value.labviewVersion).toBeNull();
@@ -577,9 +588,7 @@ describe("LabviewArtifactProvider", () => {
   });
 
   it("rejects a section-start table that overlaps the block headers", () => {
-    const container = buildLabviewRsrc([
-      { ident: "vers", sections: [labviewVersionSection()] },
-    ]);
+    const container = singleBlockRsrc("vers", [labviewVersionSection()]);
     // RSRC header +16 locates the info section; info +44 holds the
     // block-info offset, and its first block header's +8 the table offset.
     const info = container.readUInt32BE(16);
@@ -636,9 +645,7 @@ describe("LabviewArtifactProvider", () => {
   };
 
   it("reports an impossible block count as truncated, not as capacity", () => {
-    const container = buildLabviewRsrc([
-      { ident: "vers", sections: [labviewVersionSection()] },
-    ]);
+    const container = singleBlockRsrc("vers", [labviewVersionSection()]);
     // 5000 declared blocks need 60,000 header bytes the list cannot hold.
     container.writeUInt32BE(4999, blockInfoOf(container));
     const parsed = parseLabviewRsrc(container);
@@ -665,9 +672,7 @@ describe("LabviewArtifactProvider", () => {
   });
 
   it("reports an impossible section count as truncated, not as capacity", () => {
-    const container = buildLabviewRsrc([
-      { ident: "vers", sections: [labviewVersionSection()] },
-    ]);
+    const container = singleBlockRsrc("vers", [labviewVersionSection()]);
     // The first block header's +4 holds its section count minus one.
     container.writeUInt32BE(4999, blockInfoOf(container) + 4 + 4);
     const parsed = parseLabviewRsrc(container);
@@ -678,12 +683,10 @@ describe("LabviewArtifactProvider", () => {
 
   it("keeps a fully framed section count over its allowance a capacity refusal", () => {
     const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([
-        {
-          ident: "DFDS",
-          sections: Array.from({ length: 4097 }, () => Buffer.from("x")),
-        },
-      ]),
+      singleBlockRsrc(
+        "DFDS",
+        Array.from({ length: 4097 }, () => Buffer.from("x")),
+      ),
     );
     expect(parsed.ok).toBe(false);
     if (parsed.ok) return;
@@ -698,9 +701,7 @@ describe("LabviewArtifactProvider", () => {
   });
 
   it("rejects a data section that starts inside the fixed header", () => {
-    const container = buildLabviewRsrc([
-      { ident: "DFDS", sections: [Buffer.from("123456789")] },
-    ]);
+    const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
     // Header +24 is the data offset, +28 the data length.
     container.writeUInt32BE(0, 24);
     container.writeUInt32BE(32 + container.readUInt32BE(28), 28);
@@ -714,9 +715,7 @@ describe("LabviewArtifactProvider", () => {
   });
 
   it("rejects data and info sections that overlap", () => {
-    const container = buildLabviewRsrc([
-      { ident: "DFDS", sections: [Buffer.from("123456789")] },
-    ]);
+    const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
     // Point the data range at the info range, as the review probe did.
     container.writeUInt32BE(container.readUInt32BE(16), 24);
     container.writeUInt32BE(container.readUInt32BE(20), 28);

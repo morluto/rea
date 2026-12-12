@@ -1,6 +1,9 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+const leavesRelativeRoot = (path) =>
+  path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
+
 const repoRelative = (root, from, target) => {
   const index = target.search(/[#?]/u);
   const pathPart = index === -1 ? target : target.slice(0, index);
@@ -9,12 +12,7 @@ const repoRelative = (root, from, target) => {
     return target;
   const absolute = resolve(root, dirname(from), pathPart);
   const withinRepo = relative(root, absolute);
-  if (
-    withinRepo === ".." ||
-    withinRepo.startsWith(`..${sep}`) ||
-    isAbsolute(withinRepo)
-  )
-    return target;
+  if (leavesRelativeRoot(withinRepo)) return target;
   return `${withinRepo.split(sep).join("/")}${suffix}`;
 };
 
@@ -71,11 +69,7 @@ export const skillReferenceIssues = async (skillRoot) => {
         destination.split("#")[0],
       );
       const withinBundle = relative(resolve(skillRoot), target);
-      if (
-        withinBundle === ".." ||
-        withinBundle.startsWith(`..${sep}`) ||
-        isAbsolute(withinBundle)
-      ) {
+      if (leavesRelativeRoot(withinBundle)) {
         issues.push(
           `${path}: reference escapes installed skill bundle: ${destination}`,
         );
@@ -171,60 +165,45 @@ export const readmeFactIssues = async (root) => {
   } catch (cause) {
     if (cause?.code !== "ENOENT") throw cause;
   }
-  const readmePaths = [
-    "README.md",
-    ...translatedNames
-      .filter((name) => /^README_[A-Za-z0-9-]+\.md$/u.test(name))
-      .map((name) => `docs/readme/${name}`),
-  ].sort();
-  const readmes = new Map();
-  for (const path of readmePaths) {
-    const content = await readFile(join(root, path), "utf8");
-    readmes.set(path, content);
-    if (path === "README.md") {
-      requireText(
-        issues,
-        path,
-        content,
-        "(docs/getting-started/installation.md#supported-agents)",
-      );
-      requireText(
-        issues,
-        path,
-        content,
-        "(docs/getting-started/installation.md#mcp-registry)",
-      );
-      requireText(
-        issues,
-        path,
-        content,
-        "(docs/reference/mcp-contracts.md#generated-catalog)",
-      );
-    }
+  const canonicalPath = "README.md";
+  const canonical = await readFile(join(root, canonicalPath), "utf8");
+  for (const link of [
+    "(docs/getting-started/installation.md#supported-agents)",
+    "(docs/getting-started/installation.md#mcp-registry)",
+    "(docs/reference/mcp-contracts.md#generated-catalog)",
+  ])
+    requireText(issues, canonicalPath, canonical, link);
+
+  const translations = [];
+  for (const name of translatedNames
+    .filter((name) => /^README_[A-Za-z0-9-]+\.md$/u.test(name))
+    .sort()) {
+    const path = `docs/readme/${name}`;
+    translations.push({
+      path,
+      content: await readFile(join(root, path), "utf8"),
+    });
   }
-  const canonicalLinks = readmeLinkTargets(
-    root,
-    "README.md",
-    readmes.get("README.md") ?? "",
-  );
+  const canonicalLinks = readmeLinkTargets(root, canonicalPath, canonical);
   const languageInventory = JSON.parse(
     await readFile(join(root, "website/locales/languages.json"), "utf8"),
   );
   const readmeLanguages = new Map(
     languageInventory.map(({ readme, code }) => [readme, code]),
   );
-  for (const path of readmePaths.filter((path) => path !== "README.md"))
+  for (const { path, content } of translations) {
+    const links = readmeLinkTargets(
+      root,
+      path,
+      content,
+      readmeLanguages.get(path),
+    );
     if (
-      JSON.stringify(
-        readmeLinkTargets(
-          root,
-          path,
-          readmes.get(path) ?? "",
-          readmeLanguages.get(path),
-        ),
-      ) !== JSON.stringify(canonicalLinks)
+      links.length !== canonicalLinks.length ||
+      links.some((link, index) => link !== canonicalLinks[index])
     )
       issues.push(`${path}: documentation links differ from README.md`);
+  }
   return issues;
 };
 
@@ -250,17 +229,10 @@ export const documentationFactIssues = async (root, catalog) => {
   for (const client of catalog.setup_clients)
     requireText(issues, repairPath, repair, `\`${client.id}\``);
 
-  const agents = await readFile(join(root, "AGENTS.md"), "utf8");
-  requireText(issues, "AGENTS.md", agents, "docs/public/product-catalog.json");
-
-  const templatePath = ".github/pull_request_template.md";
-  const template = await readFile(join(root, templatePath), "utf8");
-  requireText(
-    issues,
-    templatePath,
-    template,
-    "docs/public/product-catalog.json",
-  );
+  for (const path of ["AGENTS.md", ".github/pull_request_template.md"]) {
+    const content = await readFile(join(root, path), "utf8");
+    requireText(issues, path, content, "docs/public/product-catalog.json");
+  }
 
   return issues;
 };

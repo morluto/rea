@@ -30,23 +30,19 @@ const registry = () => {
     ok(createAnalysisExecution({}, identity)),
   );
   const runDirectAnalysis = vi.fn(async () => failure);
+  const inspectAvailability = async () => ({
+    status: "available" as const,
+    code: null,
+    reason: null,
+    diagnostics: {},
+  });
   const adbProvider: RequestAnalysisPort<AdbRequest> = {
-    inspectAvailability: async () => ({
-      status: "available",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+    inspectAvailability,
     close: async () => {},
     execute: adbExecute,
   };
   const apktoolProvider: RequestAnalysisPort<ApktoolRequest> = {
-    inspectAvailability: async () => ({
-      status: "available",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+    inspectAvailability,
     close: async () => {},
     execute: apktoolExecute,
   };

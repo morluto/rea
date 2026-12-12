@@ -1,10 +1,8 @@
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "./ErlangBeamProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../resources/index.js";
 import type { BeamPort } from "../ports/erlang/BeamPort.js";
@@ -20,8 +18,7 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import { parseErlangBeamFromHandle } from "./BeamParser.js";
 
 const OPERATION = "inspect_erlang_beam";
@@ -32,8 +29,8 @@ export class BeamProvider implements BeamPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ERLANG_BEAM_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -88,16 +85,15 @@ const beamFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: ErlangBeam | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
   const reportedLimits = {
     max_file_bytes: input.max_file_bytes,
     max_chunks: input.max_chunks,
     max_atoms: input.max_atoms,
     max_table_rows: input.max_table_rows,
   };
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ERLANG_BEAM_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path: input.path,
@@ -150,15 +146,8 @@ const beamFailure = (
           );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ERLANG_BEAM_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

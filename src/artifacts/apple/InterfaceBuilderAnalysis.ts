@@ -76,7 +76,7 @@ import {
   hasBinaryPlistSignature,
   hasNibArchiveSignature,
 } from "../../domain/apple/appleArchiveFormat.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const MAX_AGGREGATE_INPUT_BYTES = 32 * 1024 * 1024;
@@ -526,7 +526,17 @@ const finalizeHierarchyCoverage = (
     )
       ? "serialized_archive_content_unexamined"
       : null);
-  const archiveDecodePartial = archiveDecodeReason !== null;
+  const perPath = (
+    counts: ReadonlyMap<string, number>,
+    describe: (count: number) => string,
+  ) => Array.from(counts, ([path, count]) => `${path}: ${describe(count)}`);
+  const decodeCoverage = (facet: string, reason: string | null) => ({
+    facet,
+    status: reason === null ? ("complete" as const) : ("partial" as const),
+    reason,
+    examined: counts.attempted,
+    omitted: counts.omitted,
+  });
   return {
     ...result,
     documents: result.documents.map((document) => ({
@@ -568,31 +578,13 @@ const finalizeHierarchyCoverage = (
                 : facet.omitted + (omittedConnections ?? 0),
           };
         }),
-        {
-          facet: "archive_decode",
-          status:
-            archiveDecodeReason === null
-              ? ("complete" as const)
-              : ("partial" as const),
-          reason: archiveDecodeReason,
-          examined: counts.attempted,
-          omitted: counts.omitted,
-        },
-        {
-          facet: "archive_object_decode",
-          status:
-            archiveObjectDecodeReason === null
-              ? ("complete" as const)
-              : ("partial" as const),
-          reason: archiveObjectDecodeReason,
-          examined: counts.attempted,
-          omitted: counts.omitted,
-        },
+        decodeCoverage("archive_decode", archiveDecodeReason),
+        decodeCoverage("archive_object_decode", archiveObjectDecodeReason),
       ],
       truncated:
         result.graph.truncated ||
         counts.omitted > 0 ||
-        archiveDecodePartial ||
+        archiveDecodeReason !== null ||
         unresolvedConnections.size > 0,
     },
     limitations: [
@@ -622,26 +614,16 @@ const finalizeHierarchyCoverage = (
         : [
             `${unreportedInvalidArchives} additional archive decode failure diagnostic(s) were not retained; reporting is bounded to ${MAX_REPORTED_INVALID_ARCHIVES} paths.`,
           ]),
-      ...[...unknownDates].map(
-        ([path, count]) => `${path}: ${unknownDateLimitation(count)}`,
-      ),
-      ...[...datePrecisionOverlaps].map(([path, count]) => {
-        return `${path}: ${binaryDatePrecisionOverlapLimitation(count)}`;
-      }),
-      ...[...unknownScalars].map(
-        ([path, count]) => `${path}: ${unknownScalarLimitation(count)}`,
-      ),
+      ...perPath(unknownDates, unknownDateLimitation),
+      ...perPath(datePrecisionOverlaps, binaryDatePrecisionOverlapLimitation),
+      ...perPath(unknownScalars, unknownScalarLimitation),
       ...[...duplicateKeys].flatMap(([path, repeated]) =>
         plistDuplicateKeyLimitations(repeated).map(
           (limitation) => `${path}: ${limitation}`,
         ),
       ),
-      ...[...nonFiniteReals].map(
-        ([path, count]) => `${path}: ${nonFiniteRealLimitation(count)}`,
-      ),
-      ...[...negativeZeroReals].map(
-        ([path, count]) => `${path}: ${negativeZeroRealLimitation(count)}`,
-      ),
+      ...perPath(nonFiniteReals, nonFiniteRealLimitation),
+      ...perPath(negativeZeroReals, negativeZeroRealLimitation),
       ...[...counts.omissionCounts]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(
@@ -729,9 +711,7 @@ const projectNibArchive = (
     try {
       // NSString's NS.bytes representation is UTF-8. A failed conversion
       // does not establish a replacement-character class, title or selector.
-      value = strictUtf8Decoder("preserve").decode(
-        Buffer.from(encoded, "base64"),
-      );
+      value = decodeStrictUtf8(Buffer.from(encoded, "base64"), "preserve");
     } catch {
       unavailableStringIds.add(objectId);
       decodedStrings.set(objectId, null);

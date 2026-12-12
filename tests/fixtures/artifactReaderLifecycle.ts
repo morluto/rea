@@ -325,6 +325,21 @@ export const artifactReaderLifecycleCases = (setup: LifecycleFixture): void => {
   });
 };
 
+export const expectPreAdmissionCancellation = async (
+  reader: ArtifactReader,
+): Promise<void> => {
+  const controller = new AbortController();
+  const reason = { stage: "before admission" };
+  controller.abort(reason);
+  try {
+    await expect(
+      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+  } finally {
+    await reader.close();
+  }
+};
+
 /** An interrupted preparation belongs to its caller, not concurrent readers. */
 export const artifactPreparationRecoveryCases = ({
   image,

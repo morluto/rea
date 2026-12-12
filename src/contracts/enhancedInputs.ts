@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { nativeDispatchMetadataInputSchema } from "../domain/native/objcSwiftMetadata.js";
 import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
+import { inspectProcedureHardwareInstructionsInputSchema } from "../domain/firmware/hardwareInstructionChannels.js";
 import { decompileDirectoryInputSchema } from "./decompileDirectory.js";
 import { nativeValueTraceInputSchema } from "../domain/native/nativeValueTrace.js";
 import { nativeInvestigationTraceLimitsSchema } from "../domain/native/nativeInvestigationGraph.js";
@@ -29,8 +30,8 @@ export const enhancedInputSchemas = {
       .array(
         z.string().min(1).describe("A provider-normalized procedure address"),
       )
-      .max(MAX_ENHANCED_RECORDS)
-      .default([]),
+      .min(1)
+      .max(MAX_ENHANCED_RECORDS),
   }),
   decompile_all: decompileDirectoryInputSchema,
   get_call_graph: z.strictObject({
@@ -96,6 +97,8 @@ export const enhancedInputSchemas = {
   // Provider input excludes delivery detail, which belongs to the MCP tool contract.
   analyze_function: nativeProcedureInputSchema,
   inspect_native_api: nativeProcedureInputSchema,
+  inspect_procedure_hardware_instructions:
+    inspectProcedureHardwareInstructionsInputSchema,
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z.strictObject({
     start: z.string().min(1).describe("A starting procedure symbol or address"),

@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 import { appendToMapList } from "../appendToMapList.js";
 import { isSuccessfulHttpStatus } from "../httpResponseStatus.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -8,6 +10,7 @@ import {
 } from "../recordedTransportUrl.js";
 import type { OffsetDateTimeInstant } from "../offsetDateTime.js";
 import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type * as reportRows from "./environmentStateReportRows.js";
 import type { ListQuery } from "./environmentStateListQuery.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { equalJsonValues as same, type JsonValue } from "../jsonValue.js";
@@ -19,8 +22,12 @@ import {
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { counterAt, withCounter } from "./environmentStateCounters.js";
 
+type StateFields = typeof reportRows.stateReportRows;
+type RecordedView = Readonly<z.output<typeof reportRows.recordedViewSchema>>;
+type DocumentView = Readonly<z.output<typeof reportRows.documentViewSchema>>;
+
 /** How records are ordered: by recorded start time, or by record order when any start time is missing. */
-export type StateTimeline = "recorded-start-time" | "record-order";
+export type StateTimeline = z.output<StateFields["timeline"]>;
 
 /** What extraction reads of one primary-origin record; times are timeline coordinates. */
 export interface StateRecordFacts {
@@ -79,18 +86,7 @@ export interface StateBudget {
   readonly release: () => void;
 }
 
-export type RecordedViewReason =
-  | "query-body"
-  | "method-replay"
-  | "no-init-recording"
-  | "body-unusable"
-  | "no-identity"
-  | "path-varies"
-  | "query-varies"
-  | "fields-differ"
-  | "envelope-varies"
-  | "list-differs"
-  | "rendered-oversize";
+export type RecordedViewReason = RecordedView["reason"];
 
 /**
  * Recorded response text, and a document value rendered back to JSON, stay within this many UTF-8
@@ -99,13 +95,7 @@ export type RecordedViewReason =
  */
 export const STATE_BODY_LIMIT_BYTES = 256 * 1024;
 
-export interface StateType {
-  readonly collection_template: string;
-  readonly id_field: string;
-  readonly id_basis: "path-parameter" | "field-name";
-  readonly init_before_ordinal: number | null;
-  readonly volatile_fields: string[];
-}
+export type StateType = Readonly<z.output<StateFields["types"]>[number]>;
 
 export type JsonObject = Record<string, JsonValue>;
 
@@ -121,12 +111,9 @@ export interface StateEntity {
   readonly record_ordinals: number[];
 }
 
-export interface StateDocument {
-  readonly tool: string;
-  readonly path: string;
-  readonly value: JsonValue;
-  readonly record_ordinal: number;
-}
+export type StateDocument = Readonly<
+  z.output<StateFields["documents"]>[number]
+>;
 
 interface EntityViewPlan {
   readonly tool: string;
@@ -254,17 +241,8 @@ export const allLines = (view: StateListView): readonly number[] =>
 export type StateView =
   | StateItemView
   | StateListView
-  | {
-      readonly tool: string;
-      readonly shape: "document";
-      readonly checked_record_ordinals: number[];
-      readonly per_response_members?: string[] | undefined;
-    }
-  | {
-      readonly tool: string;
-      readonly shape: "recorded";
-      readonly reason: RecordedViewReason;
-    };
+  | DocumentView
+  | RecordedView;
 
 export interface ExtractedState {
   readonly types: StateType[];
@@ -831,30 +809,28 @@ export const renderStateList = (
   whole = true,
 ): JsonValue => {
   const shown = listItems(base, view.pointer);
-  const listed = shown?.length;
-  const counted = view.counters.reduce(
-    (body, name) => {
-      const observed = counterAt(base, name);
-      if (listed === undefined || recordedItemCount(observed) !== listed)
-        return body;
-      return withCounter(body, name, formatItemCount(items.length, observed!));
-    },
-    replaceAt(base, view.pointer, [...items]),
-  );
-  if (!whole || shown === undefined || !isObject(counted)) return counted;
-  const lists = (view.listed_ids ?? []).filter(
-    ({ member, field }) =>
-      isObject(base) &&
-      listsIds(ownMember(base, member), shown, field) &&
-      items.every((item) => ownMember(item, field) !== undefined),
-  );
-  if (lists.length === 0) return counted;
-  const body: JsonObject = { ...counted };
-  for (const { member, field } of lists)
+  const replaced = replaceAt(base, view.pointer, [...items]);
+  if (shown === undefined) return replaced;
+  const counted = view.counters.reduce((body, name) => {
+    const observed = counterAt(base, name);
+    return recordedItemCount(observed) === shown.length
+      ? withCounter(body, name, formatItemCount(items.length, observed!))
+      : body;
+  }, replaced);
+  if (!whole || !isObject(base) || !isObject(counted)) return counted;
+  let body: JsonObject | undefined;
+  for (const { member, field } of view.listed_ids ?? []) {
+    if (
+      !listsIds(ownMember(base, member), shown, field) ||
+      !items.every((item) => ownMember(item, field) !== undefined)
+    )
+      continue;
+    body ??= { ...counted };
     setOwnMember(
       body,
       member,
       items.map((item) => ownMember(item, field)!),
     );
-  return body;
+  }
+  return body ?? counted;
 };

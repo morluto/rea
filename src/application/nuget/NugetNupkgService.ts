@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NugetNupkgPort } from "../../ports/nuget/NugetNupkgPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -9,25 +10,19 @@ import {
 } from "../../domain/nuget/nupkg.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_nuget_nupkg";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NugetNupkgService {
-  constructor(readonly provider: NugetNupkgPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class NugetNupkgService extends ArtifactProviderService<NugetNupkgPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectNugetNupkgInputSchema,
@@ -35,17 +30,8 @@ export class NugetNupkgService {
         provider: this.provider,
         invalidOutputMessage:
           "NuGet nupkg provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            selectedParameters(parameters),
-          ),
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: observedFileEvidenceFor(OPERATION, selectedParameters),
       },
       rawInput,
       options,
@@ -64,14 +50,8 @@ const validReport = (
   if (
     report.artifact.bytes > input.max_file_bytes ||
     report.coverage.entries > input.max_entries ||
-    report.contents.length > input.max_entries ||
-    report.coverage.examined_nuspec_bytes > input.max_nuspec_bytes
-  )
-    return false;
-  if (
-    report.nuspec?.bytes !== null &&
-    report.nuspec !== null &&
-    report.nuspec.bytes > input.max_nuspec_bytes
+    report.coverage.examined_nuspec_bytes > input.max_nuspec_bytes ||
+    (report.nuspec?.bytes ?? 0) > input.max_nuspec_bytes
   )
     return false;
   return report.coverage.entries === report.contents.length;

@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+const armMProfile = <Label extends string>(label: Label) =>
+  ({ architecture: "arm", label, isaMode: "thumb" }) as const;
+
 /**
  * Profile variants a caller may name for a headerless image. A raw dump does
  * not record its profile, so the caller states it; REA never infers it.
@@ -12,36 +15,12 @@ import { z } from "zod";
  * language ids never enter this table. Tests, schemas and docs derive from it.
  */
 export const ARCHITECTURE_VARIANTS = {
-  "armv6-m": {
-    architecture: "arm",
-    label: "ARMv6-M",
-    isaMode: "thumb",
-  },
-  "armv7-m": {
-    architecture: "arm",
-    label: "ARMv7-M",
-    isaMode: "thumb",
-  },
-  "armv7e-m": {
-    architecture: "arm",
-    label: "ARMv7E-M",
-    isaMode: "thumb",
-  },
-  "armv8-m.base": {
-    architecture: "arm",
-    label: "ARMv8-M Baseline",
-    isaMode: "thumb",
-  },
-  "armv8-m.main": {
-    architecture: "arm",
-    label: "ARMv8-M Mainline",
-    isaMode: "thumb",
-  },
-  "armv8.1-m.main": {
-    architecture: "arm",
-    label: "ARMv8.1-M Mainline",
-    isaMode: "thumb",
-  },
+  "armv6-m": armMProfile("ARMv6-M"),
+  "armv7-m": armMProfile("ARMv7-M"),
+  "armv7e-m": armMProfile("ARMv7E-M"),
+  "armv8-m.base": armMProfile("ARMv8-M Baseline"),
+  "armv8-m.main": armMProfile("ARMv8-M Mainline"),
+  "armv8.1-m.main": armMProfile("ARMv8.1-M Mainline"),
 } as const satisfies Record<
   string,
   {

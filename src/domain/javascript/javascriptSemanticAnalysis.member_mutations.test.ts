@@ -5,13 +5,8 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import {
   onlyBinding,
   onlyCallable,
+  resultValue,
 } from "./javascriptSemanticAnalysis.fixture.js";
-
-const resultValue = (body: string) =>
-  onlyCallable(
-    analyzeJavaScriptSemantics(`export function result() { ${body} }`),
-    "result",
-  ).returnSites[0]?.value;
 
 it.each([
   [

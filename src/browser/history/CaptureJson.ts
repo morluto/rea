@@ -1,4 +1,5 @@
 import { hexDigitValue } from "../../kernel/hexDigitValue.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 import { Budget } from "../../domain/budget.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import { captureBudgets } from "./CaptureBudgets.js";
@@ -32,30 +33,6 @@ const detachSlice = (
   if (length < 13) return text.slice(start, end);
   const encoding = latin1 ? "latin1" : "utf16le";
   return Buffer.from(text.slice(start, end), encoding).toString(encoding);
-};
-
-const detachAsciiSlice = (text: string, start: number, end: number): string => {
-  const length = end - start;
-  if (length === 0) return "";
-  if (length < 13) return text.slice(start, end);
-  return Buffer.from(text.slice(start, end), "latin1").toString("latin1");
-};
-
-const setOwnProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  if (key === "__proto__") {
-    Object.defineProperty(target, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  } else {
-    target[key] = value;
-  }
 };
 
 class StrictCaptureJsonParser {
@@ -228,6 +205,17 @@ class StrictCaptureJsonParser {
     this.malformed();
   }
 
+  #readDigits(): void {
+    const start = this.#pos;
+    const text = this.text;
+    let digit = text.charCodeAt(this.#pos);
+    while (digit >= 0x30 && digit <= 0x39) {
+      this.#pos++;
+      digit = text.charCodeAt(this.#pos);
+    }
+    if (this.#pos === start) this.malformed();
+  }
+
   readNumber(skip: boolean): LosslessNumber | void {
     const text = this.text;
     const len = this.#length;
@@ -244,30 +232,13 @@ class StrictCaptureJsonParser {
       )
         this.malformed();
     } else if (first >= 0x31 && first <= 0x39) {
-      this.#pos++;
-      while (
-        this.#pos < len &&
-        text.charCodeAt(this.#pos) >= 0x30 &&
-        text.charCodeAt(this.#pos) <= 0x39
-      )
-        this.#pos++;
+      this.#readDigits();
     } else {
       this.malformed();
     }
     if (this.#pos < len && text.charCodeAt(this.#pos) === 0x2e) {
       this.#pos++;
-      if (
-        this.#pos >= len ||
-        text.charCodeAt(this.#pos) < 0x30 ||
-        text.charCodeAt(this.#pos) > 0x39
-      )
-        this.malformed();
-      while (
-        this.#pos < len &&
-        text.charCodeAt(this.#pos) >= 0x30 &&
-        text.charCodeAt(this.#pos) <= 0x39
-      )
-        this.#pos++;
+      this.#readDigits();
     }
     if (
       this.#pos < len &&
@@ -281,21 +252,10 @@ class StrictCaptureJsonParser {
           text.charCodeAt(this.#pos) === 0x2d)
       )
         this.#pos++;
-      if (
-        this.#pos >= len ||
-        text.charCodeAt(this.#pos) < 0x30 ||
-        text.charCodeAt(this.#pos) > 0x39
-      )
-        this.malformed();
-      while (
-        this.#pos < len &&
-        text.charCodeAt(this.#pos) >= 0x30 &&
-        text.charCodeAt(this.#pos) <= 0x39
-      )
-        this.#pos++;
+      this.#readDigits();
     }
     if (skip) return;
-    return new LosslessNumber(detachAsciiSlice(text, start, this.#pos));
+    return new LosslessNumber(detachSlice(text, start, this.#pos, true));
   }
 
   expectKeyword(word: "true" | "false" | "null"): void {
@@ -368,7 +328,7 @@ class StrictCaptureJsonParser {
       this.#pos++;
       this.#path[depth] = key;
       const value = this.readValue(childDepth);
-      setOwnProperty(result, key, value);
+      setJsonProperty(result, key, value);
       if (this.consumeContainerDelimiter(0x7d)) return result;
     }
   }
@@ -499,7 +459,7 @@ class StrictCaptureJsonParser {
           const typeValue = this.readString(false);
           if (retainedTypes.has(typeValue)) {
             admitMaterialization();
-            setOwnProperty(retainedRoot!, key, typeValue);
+            setJsonProperty(retainedRoot!, key, typeValue);
           } else {
             seenKeys = new Set(Object.keys(retainedRoot!));
             seenKeys.add(key);
@@ -508,11 +468,11 @@ class StrictCaptureJsonParser {
           }
         } else {
           admitMaterialization();
-          setOwnProperty(retainedRoot!, key, this.readValue(1));
+          setJsonProperty(retainedRoot!, key, this.readValue(1));
         }
       } else {
         admitMaterialization();
-        setOwnProperty(retainedRoot!, key, this.readValue(1));
+        setJsonProperty(retainedRoot!, key, this.readValue(1));
       }
       if (this.consumeContainerDelimiter(0x7d)) {
         this.expectEnd();

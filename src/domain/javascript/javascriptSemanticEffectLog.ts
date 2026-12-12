@@ -4,6 +4,7 @@
  * whether a read may observe an effect; the timing, capture and path proofs
  * stay here. Recorded opaque sites live in javascriptSemanticEffectRecord.ts.
  */
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { javaScriptProgramStrictness } from "./javascriptSourceParser.js";
 import {
@@ -60,9 +61,7 @@ export const indexSemanticOpaqueEffects = (
     if (!isUnshadowedGlobal(callee, state, "eval")) continue;
     state.opaqueEffects.sites.add(node);
     if (!strictEval(node, state)) state.opaqueEffects.sloppySites.add(node);
-    const sites = state.opaqueEffects.byScope.get(scopeId) ?? [];
-    sites.push(node);
-    state.opaqueEffects.byScope.set(scopeId, sites);
+    appendToMapList(state.opaqueEffects.byScope, scopeId, node);
     let scope = state.scopesById.get(scopeId);
     while (scope?.parentScopeId != null) {
       const children =

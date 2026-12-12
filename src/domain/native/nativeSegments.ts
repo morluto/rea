@@ -5,13 +5,16 @@ import type { JsonValue } from "../jsonValue.js";
 import { invalidNativeOutput } from "./nativeProviderOutput.js";
 import { addressDistance } from "./addressCoordinate.js";
 
-export interface SegmentSummary {
-  readonly name: string;
-  readonly start: string;
-  readonly end: string;
-  readonly readable: boolean | null;
-  readonly writable: boolean | null;
-  readonly executable: boolean | null;
+const baseSegment = z.object({
+  name: z.string(),
+  start: z.string(),
+  end: z.string(),
+  readable: z.boolean().nullable(),
+  writable: z.boolean().nullable(),
+  executable: z.boolean().nullable(),
+});
+
+export interface SegmentSummary extends Readonly<z.infer<typeof baseSegment>> {
   readonly image_base?: string;
   readonly address_space?: string;
 }
@@ -22,13 +25,7 @@ const availableMemoryPermissions = z.object({
 });
 
 /** One reported memory region with its permission availability and provenance. */
-const nativeMemoryRegionSchema = z.object({
-  name: z.string(),
-  start: z.string(),
-  end: z.string(),
-  readable: z.boolean().nullable(),
-  writable: z.boolean().nullable(),
-  executable: z.boolean().nullable(),
+const nativeMemoryRegionSchema = baseSegment.extend({
   permissions: z.discriminatedUnion("available", [
     z.object({ available: z.literal(false), reason: z.string() }),
     availableMemoryPermissions,
@@ -47,13 +44,7 @@ export const nativeSegmentListSchema = z.array(
   }),
 );
 
-const segmentSchema = z.object({
-  name: z.string(),
-  start: z.string(),
-  end: z.string(),
-  readable: z.boolean().nullable(),
-  writable: z.boolean().nullable(),
-  executable: z.boolean().nullable(),
+const segmentSchema = baseSegment.extend({
   image_base: z.string().min(1).exactOptional(),
   address_space: z.string().min(1).exactOptional(),
 });

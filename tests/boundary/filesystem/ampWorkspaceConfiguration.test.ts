@@ -8,13 +8,12 @@ import {
   readProjectRegistration,
   projectServer as serverNamed,
   writeProjectConfiguration,
+  stdioServer as server,
 } from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const writeSettings = (path: string, servers: unknown) =>
   writeProjectConfiguration(path, { "amp.mcpServers": servers });
-
-const server = (command: string) => ({ command, args: ["mcp"] });
 
 const fixture = async ({ repository = true } = {}) => {
   const root = await createTestTempDirectory("rea-amp-workspace-");

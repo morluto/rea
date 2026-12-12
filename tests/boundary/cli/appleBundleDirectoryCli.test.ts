@@ -10,7 +10,42 @@ import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+
+const projectArchive = async (
+  cli: TestCli,
+  path: string,
+  resource: string,
+  plist?: string,
+) => {
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add(resource, new TextReader("ordinary resource"));
+  if (plist !== undefined) await writer.add(plist, new TextReader("<plist/>"));
+  await writeFile(path, await writer.close());
+  const inspected = await cli.run({
+    arguments: ["inspect-artifact", path, "--json"],
+  });
+  expect(inspected.exitCode, inspected.stderr).toBe(0);
+  const evidence = parseEvidence(inspected.json);
+  const inventory = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  ).substeps[0]?.evidence;
+  expect(inventory?.normalized_result.occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: resource,
+      entry_kind: "file",
+    }),
+  );
+  const input = join(dirname(path), "projection.json");
+  await writeFile(input, JSON.stringify({ inventory_evidence: [evidence] }));
+  const output = await cli.run({
+    arguments: ["project-apple-application-graph", input, "--json"],
+  });
+  expect(output.exitCode, output.stderr).toBe(0);
+  return appleApplicationProjectionResultSchema.parse(
+    parseEvidence(output.json).normalized_result,
+  );
+};
 
 const rootPath = "Payload/Fixture.app";
 cliTest.for([
@@ -47,38 +82,11 @@ cliTest.for([
   async (fixture, { cli }) => {
     const root = await createTestTempDirectory("rea-apple-directory-cli-");
     const path = join(root, "Fixture.ipa");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add(
+    const projection = await projectArchive(
+      cli,
+      path,
       `${rootPath}/${fixture.resource}`,
-      new TextReader("ordinary resource"),
-    );
-    await writer.add(
       `${rootPath}/${fixture.plist}`,
-      new TextReader("<plist/>"),
-    );
-    await writeFile(path, await writer.close());
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", path, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stderr).toBe(0);
-    const evidence = parseEvidence(inspected.json);
-    const inventory = artifactInspectionResultSchema.parse(
-      evidence.normalized_result,
-    ).substeps[0]?.evidence;
-    expect(inventory?.normalized_result.occurrences).toContainEqual(
-      expect.objectContaining({
-        logical_path: `${rootPath}/${fixture.resource}`,
-        entry_kind: "file",
-      }),
-    );
-    const input = join(root, "projection.json");
-    await writeFile(input, JSON.stringify({ inventory_evidence: [evidence] }));
-    const output = await cli.run({
-      arguments: ["project-apple-application-graph", input, "--json"],
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const projection = appleApplicationProjectionResultSchema.parse(
-      parseEvidence(output.json).normalized_result,
     );
     expect(projection.bundles).toEqual([
       expect.objectContaining({
@@ -168,32 +176,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apple-false-root-cli-");
     const path = join(root, "Fixture.zip");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("Fake.app/Contents", new TextReader("ordinary resource"));
-    await writeFile(path, await writer.close());
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", path, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stderr).toBe(0);
-    const source = parseEvidence(inspected.json);
-    const inventory = artifactInspectionResultSchema.parse(
-      source.normalized_result,
-    ).substeps[0]?.evidence;
-    expect(inventory?.normalized_result.occurrences).toContainEqual(
-      expect.objectContaining({
-        logical_path: "Fake.app/Contents",
-        entry_kind: "file",
-      }),
-    );
-    const input = join(root, "projection.json");
-    await writeFile(input, JSON.stringify({ inventory_evidence: [source] }));
-    const output = await cli.run({
-      arguments: ["project-apple-application-graph", input, "--json"],
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const projection = appleApplicationProjectionResultSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
+    const projection = await projectArchive(cli, path, "Fake.app/Contents");
     expect(projection.application_roots).toEqual([]);
     expect(projection.bundles).toEqual([]);
     expect(projection.platforms).toEqual([]);

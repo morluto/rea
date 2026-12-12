@@ -19,6 +19,7 @@ import {
 } from "./ClientConfigurationDocument.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import {
+  throwCleanupFailure,
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
@@ -44,7 +45,7 @@ const registrationLocation = (client: McpRegistrationClient) => ({
 const configurationLayerFailure = (
   error: ClientConfigurationFileError,
 ): Result<never, ConfigurationError> => {
-  if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
+  throwCleanupFailure(error);
   return err(new ConfigurationError(error.detail));
 };
 

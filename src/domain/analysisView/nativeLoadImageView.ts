@@ -1,9 +1,11 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  PLACEHOLDER_COVERAGE,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -20,20 +22,11 @@ import {
   nativeDolLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 
@@ -122,48 +115,27 @@ export const nativeLoadImageViewItemsSchema = z.discriminatedUnion(
   ],
 );
 
+const verificationDetails = { observations: true, limitations: true } as const;
+const verificationWithChecks = {
+  ...verificationDetails,
+  checks: true,
+} as const;
+
 // Keep the format owner's verification states and small identity facts. A
 // measured unsupported format must never become a verified empty check set.
 export const nativeLoadImageSummarySchema = z.strictObject({
   verification: z.union([
-    nativeUnsupportedLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-    }),
-    nativeDosMzLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComVerifiedComLoaderLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComVerifiedBinaryLoaderLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComMismatchLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeRawLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeSegmentsLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
+    nativeUnsupportedLoadImageSchema.omit(verificationDetails),
+    nativeDosMzLoadImageSchema.omit(verificationWithChecks),
+    nativeDosComVerifiedComLoaderLoadImageSchema.omit(verificationWithChecks),
+    nativeDosComVerifiedBinaryLoaderLoadImageSchema.omit(
+      verificationWithChecks,
+    ),
+    nativeDosComMismatchLoadImageSchema.omit(verificationWithChecks),
+    nativeRawLoadImageSchema.omit(verificationWithChecks),
+    nativeSegmentsLoadImageSchema.omit(verificationWithChecks),
     nativeDolLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
+      ...verificationWithChecks,
       sections: true,
     }),
   ]),
@@ -186,15 +158,18 @@ export const nativeLoadImageSummarySchema = z.strictObject({
   }),
 });
 
-const readReport = createAnalysisViewResultReader(nativeLoadImageSchema);
-
 type Row = z.output<(typeof rows)[keyof typeof rows]>;
 type PageRequest = z.output<typeof nativeLoadImageViewRequestSchema>;
 
 /** Exact source indices need no inventory scan or persistent lookup index. */
-const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
-  const selectedFields = view.fields ?? defaultFields[view.collection];
-  const fields = filterSet<string>(selectedFields);
+const selectRows = (
+  source: readonly (Row | string)[],
+  view: PageRequest,
+  context: { readonly parent_evidence_id: string },
+) => {
+  const fields = filterSet<string>(
+    view.fields ?? defaultFields[view.collection],
+  );
   const project = (value: Row | string, source_index: number) => {
     const record = typeof value === "string" ? { address: value } : value;
     return {
@@ -203,69 +178,61 @@ const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
         fields === undefined ? record : pickSourceOrderedFields(record, fields),
     };
   };
-  return selectViewRows(
+  return selectViewPageWithSingleRowFallback(
     source,
     view,
-    undefined,
-    project,
-    filterSet(view.indices),
+    { matches: undefined, project, candidateIndices: filterSet(view.indices) },
+    context,
+    `native load image ${view.collection}`,
+    {
+      envelope: {
+        ...context,
+        items: { collection: view.collection, rows: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+    },
   );
 };
 
 /** Query the owner's parsed observations without reopening the target. */
-export const projectNativeLoadImageView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof nativeLoadImageViewRequestSchema>
-  >(admitted, "summary", "native-load-image");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Native load-image Evidence supports summary and native-load-image views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const observed = report.observations;
-  const { observations: _, limitations, ...verification } = report;
-  const {
-    checks: __,
-    sections: ___,
-    ...smallVerification
-  } = {
-    checks: undefined,
-    sections: undefined,
-    ...verification,
-  };
-  const {
-    source_files,
-    mappings,
-    relocations,
-    entry_points,
-    entry_context,
-    metadata_recovery,
-    ...identity
-  } = observed;
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_native_load_image"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewLimitations(parent, limitations),
-    unknowns: [
-      "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",
-      "Null collection counts or rows mean not recorded or not applicable, not observed absence.",
-      ...(report.status === "unsupported" ? [report.reason] : []),
-    ],
-  };
-  if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: {
+export const projectNativeLoadImageView = createReportProjector(
+  nativeLoadImageSchema,
+  ["summary", "native-load-image"],
+  "Native load-image Evidence supports summary and native-load-image views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof nativeLoadImageViewRequestSchema>,
+    report,
+  ) => {
+    const observed = report.observations;
+    const { observations: _, limitations, ...verification } = report;
+    const { checks, sections, ...smallVerification } = {
+      checks: undefined,
+      sections: undefined,
+      ...verification,
+    };
+    const {
+      source_files,
+      mappings,
+      relocations,
+      entry_points,
+      entry_context,
+      metadata_recovery,
+      ...identity
+    } = observed;
+    const shared = {
+      ...nativeViewParentContext(parent, "inspect_native_load_image"),
+      limitations: boundedViewLimitations(parent, limitations),
+      unknowns: [
+        "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",
+        "Null collection counts or rows mean not recorded or not applicable, not observed absence.",
+        ...(report.status === "unsupported" ? [report.reason] : []),
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, {
         verification: smallVerification,
         observation: identity,
         counts: {
@@ -275,36 +242,34 @@ export const projectNativeLoadImageView = (
           entry_points: entry_points.length,
           entry_context: entry_context.length,
           metadata_recovery: metadata_recovery?.length ?? null,
-          checks: "checks" in report ? report.checks.length : null,
-          sections: "sections" in report ? report.sections.length : null,
+          checks: checks?.length ?? null,
+          sections: sections?.length ?? null,
         },
-      },
-      coverage: completeWithinViewCoverage(1),
-    });
+      });
 
-  const selected =
-    view.collection === "checks"
-      ? "checks" in report
-        ? report.checks
-        : undefined
-      : view.collection === "sections"
-        ? "sections" in report
-          ? report.sections
-          : undefined
-        : observed[view.collection];
-  const page = selected === undefined ? undefined : selectRows(selected, view);
-  return ok({
-    ...shared,
-    kind: "native-load-image" as const,
-    verification_status: report.status,
-    view,
-    items: nativeLoadImageViewItemsSchema.parse({
-      collection: view.collection,
-      rows: page?.rows ?? null,
-    }),
-    coverage:
-      page === undefined
-        ? unavailableViewCoverage()
-        : pageViewCoverage(view.offset, page.rows.length, page.total),
-  });
-};
+    const selected =
+      view.collection === "checks"
+        ? checks
+        : view.collection === "sections"
+          ? sections
+          : observed[view.collection];
+    const context = {
+      ...shared,
+      kind: "native-load-image" as const,
+      verification_status: report.status,
+      view,
+    };
+    const { items: pageRows, coverage } =
+      selected === undefined
+        ? { items: null, coverage: unavailableViewCoverage() }
+        : selectRows(selected, view, context);
+    return ok({
+      ...context,
+      items: nativeLoadImageViewItemsSchema.parse({
+        collection: view.collection,
+        rows: pageRows,
+      }),
+      coverage,
+    });
+  },
+);

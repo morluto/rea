@@ -125,29 +125,18 @@ try {
   const sha256 = createHash("sha256")
     .update(await readFile(jar))
     .digest("hex");
+  const manifest = {
+    jar,
+    sha256,
+    upstream_revision: revision,
+    ghidra_version: ghidraVersion,
+    integration_api: 1,
+  };
   await writeFile(
     join(output, "build.json"),
-    JSON.stringify(
-      {
-        jar,
-        sha256,
-        upstream_revision: revision,
-        ghidra_version: ghidraVersion,
-        integration_api: 1,
-      },
-      null,
-      2,
-    ) + "\n",
+    JSON.stringify(manifest, null, 2) + "\n",
   );
-  console.log(
-    JSON.stringify({
-      jar,
-      sha256,
-      upstream_revision: revision,
-      ghidra_version: ghidraVersion,
-      integration_api: 1,
-    }),
-  );
+  console.log(JSON.stringify(manifest));
 } finally {
   await rm(classes, { recursive: true, force: true });
 }

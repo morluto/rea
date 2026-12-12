@@ -22,7 +22,6 @@ import { PYTHON_PYC_FORMAT, pythonPycLimit } from "./PythonPyc.errors.js";
 import { pythonPycBytecodeIdentity } from "./PythonPycBytecodeEquality.js";
 import {
   asBytes,
-  asString,
   asStringWithRaw,
   asTuple,
   emptyPythonPycWork,
@@ -93,7 +92,9 @@ type KeyFrame = {
   failed: boolean;
 };
 
-const isContainer = (value: MarshalValue): boolean =>
+type MarshalContainer = Extract<MarshalValue, { readonly items: unknown }>;
+
+const isContainer = (value: MarshalValue): value is MarshalContainer =>
   value.kind === "tuple" ||
   value.kind === "list" ||
   value.kind === "set" ||
@@ -101,21 +102,13 @@ const isContainer = (value: MarshalValue): boolean =>
   value.kind === "dict" ||
   value.kind === "slice";
 
-const containerChildren = (value: MarshalValue): readonly MarshalValue[] => {
-  if (value.kind === "dict") {
-    const children: MarshalValue[] = [];
-    for (const [key, mapped] of value.items) children.push(key, mapped);
-    return children;
-  }
-  if (
-    value.kind === "tuple" ||
-    value.kind === "list" ||
-    value.kind === "set" ||
-    value.kind === "frozenset" ||
-    value.kind === "slice"
-  )
-    return value.items;
-  return [];
+const containerChildren = (
+  value: MarshalContainer,
+): readonly MarshalValue[] => {
+  if (value.kind !== "dict") return value.items;
+  const children: MarshalValue[] = [];
+  for (const [key, mapped] of value.items) children.push(key, mapped);
+  return children;
 };
 
 /**
@@ -531,13 +524,16 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         varnames.display.length,
       );
     }
-    const filename = asString(this.readObject(depth + 1), "co_filename");
+    const filename = asStringWithRaw(
+      this.readObject(depth + 1),
+      "co_filename",
+    ).value;
     const nameObject = this.readObject(depth + 1);
     const codeName = asStringWithRaw(nameObject, "co_name");
     const name = codeName.value;
     const qualname =
       this.layout === "py311"
-        ? asString(this.readObject(depth + 1), "co_qualname")
+        ? asStringWithRaw(this.readObject(depth + 1), "co_qualname").value
         : null;
     const firstlineno = this.i32();
     const linetable = asBytes(this.readObject(depth + 1), "co_linetable");
@@ -743,7 +739,7 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
    * any cyclic container is cached; the caller then scans that component once.
    */
   #memoizeNested(
-    root: MarshalValue,
+    root: MarshalContainer,
     added: { value: MarshalValue; retained: number }[],
   ): boolean {
     const gray = new Set<MarshalValue>();
@@ -864,7 +860,7 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     this.work.nestedSteps += 1;
   }
 
-  #children(value: MarshalValue): readonly MarshalValue[] {
+  #children(value: MarshalContainer): readonly MarshalValue[] {
     const children = containerChildren(value);
     this.work.listedChildren += children.length;
     return children;

@@ -1,7 +1,7 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { byteEntropySchema, type ByteEntropy } from "../native/byteEntropy.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -10,10 +10,9 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 /** Runs the summary lists in offset order before the byte-entropy view pages the rest. */
 export const SUMMARY_RUN_LIMIT = 64;
@@ -119,32 +118,32 @@ export const projectByteEntropyView = (
     unknowns: [] as string[],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...context,
-        // The first page of the runs view; run_count tells whether more follow.
-        runs: selectViewRows(
-          report.runs,
-          { offset: 0, limit: SUMMARY_RUN_LIMIT },
-          undefined,
-          (row) => row,
-        ).rows,
+        // sample-cap: run_count reports the full total and the retained view pages the rest.
+        runs: report.runs.slice(0, SUMMARY_RUN_LIMIT),
         top_runs: topRuns(report.runs),
       },
-      coverage: completeWithinViewCoverage(report.blocks.length),
-    });
+      report.blocks.length,
+    );
+  const details = { entropy: context };
+  const owner = itemsPageOwner(
+    shared.parent_evidence_id,
+    `byte entropy ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
+  );
+  const select = <Row>(rows: readonly Row[]) =>
+    selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project: (row) => row },
+      owner,
+    );
   const selected =
-    view.collection === "blocks"
-      ? selectViewRows(report.blocks, view, undefined, (row) => row)
-      : selectViewRows(report.runs, view, undefined, (row) => row);
-  return ok({
-    ...shared,
-    kind: "byte-entropy" as const,
-    view,
-    entropy: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+    view.collection === "blocks" ? select(report.blocks) : select(report.runs);
+  if (!selected.ok) return selected;
+  return selectedReportView(shared, view, details, selected.value);
 };

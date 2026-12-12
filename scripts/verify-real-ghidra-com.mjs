@@ -2,12 +2,13 @@
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpLifecycleResult,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -304,16 +305,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       unlisted,
     );
     const cliImage = await cli("inspect-native-load-image");
-    const stable = (x) => ({
-      ...x,
-      observations: {
-        ...x.observations,
-        source_files: x.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(stable(cliImage.normalized_result), stable(image));
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     assert.deepEqual(
       (
         await cli("read-bytes", fixture.entry, [
@@ -635,9 +627,6 @@ async function verifyRejectedCom() {
       .catch(() => undefined);
     await fallbackOwner.closeConnection(connection);
   }
-}
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 async function call(name, args = {}) {
   const value = await client.callTool(

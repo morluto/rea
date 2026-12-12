@@ -20,6 +20,12 @@ import {
   byteSearchResultSchema,
 } from "../domain/native/bytePattern.js";
 import {
+  MAX_INSTRUCTION_SEARCH_MATCHES,
+  instructionQueryFields,
+  instructionSearchResultSchema,
+  validateInstructionSearch,
+} from "../domain/native/nativeInstructionSearch.js";
+import {
   normalizeNativeLoadImageObservation,
   nativeLoadImageObservationSchema,
   type NativeLoadImageObservation,
@@ -89,6 +95,17 @@ const inputSchemas = {
       cursor: z.string().min(1).optional(),
     })
     .superRefine(validateBytePattern),
+  search_instructions: z
+    .strictObject({
+      ...instructionQueryFields,
+      document,
+      procedure: identifier.optional(),
+      start: explicitAddress.optional(),
+      end: explicitAddress.optional(),
+      limit: z.int().min(1).max(MAX_INSTRUCTION_SEARCH_MATCHES).default(100),
+      cursor: z.string().min(1).optional(),
+    })
+    .superRefine(validateInstructionSearch),
   inspect_native_load_image: z.strictObject({}),
   read_bytes: z.strictObject({
     document,
@@ -334,6 +351,13 @@ const canonicalByteCoverage = byteCoverage.blocks.element.safeExtend({
   end: nativeAddressObservationSchema,
 });
 
+const instructionMatch = instructionSearchResultSchema.shape.matches.element;
+const canonicalInstructionRange = z.strictObject({
+  start: nativeAddressObservationSchema,
+  end: nativeAddressObservationSchema,
+});
+const instructionSearched = instructionSearchResultSchema.shape.searched;
+
 const resultSchemas = {
   read_binary_inventory_summary: z
     .strictObject({
@@ -350,6 +374,24 @@ const resultSchemas = {
       skipped_uninitialized: z.array(canonicalByteCoverage),
       skipped_not_loaded: z.array(canonicalByteCoverage),
       skipped_overlays: z.array(canonicalByteCoverage),
+    }),
+  }),
+  search_instructions: instructionSearchResultSchema.safeExtend({
+    matches: z
+      .array(
+        instructionMatch.safeExtend({
+          address: nativeAddressObservationSchema,
+          procedure: instructionMatch.shape.procedure
+            .unwrap()
+            .safeExtend({ address: nativeAddressObservationSchema })
+            .nullable(),
+        }),
+      )
+      .max(MAX_INSTRUCTION_SEARCH_MATCHES),
+    searched: instructionSearched.safeExtend({
+      ranges: z.array(canonicalInstructionRange),
+      first: nativeAddressObservationSchema.nullable(),
+      last: nativeAddressObservationSchema.nullable(),
     }),
   }),
   inspect_native_load_image: nativeLoadImageObservationSchema,

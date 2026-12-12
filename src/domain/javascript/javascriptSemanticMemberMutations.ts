@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { builtinResourceReleases } from "./javascriptBuiltinResourceMethods.js";
 import * as t from "@babel/types";
 import { semanticKnownSymbolKey } from "./javascriptSemanticPropertyKeys.js";
@@ -757,14 +758,12 @@ export function* collectSemanticMemberMutationsSteps(
     if (recordedRequiredEffects.has(key)) return;
     recordedRequiredEffects.add(key);
     recordedEffectCount += 1;
-    const effects = state.requiredModuleEffects.get(identity.specifier) ?? [];
-    effects.push({
+    appendToMapList(state.requiredModuleEffects, identity.specifier, {
       path: effectPath,
       node,
       kind: effect,
       ...(loaderAuthority === undefined ? {} : { loaderAuthority }),
     });
-    state.requiredModuleEffects.set(identity.specifier, effects);
   };
   // Traversal states that differ only in coverage fields a record never
   // stores, such as the origin, owner initializer or getter widening, reach the
@@ -2179,9 +2178,7 @@ export function* collectSemanticMemberMutationsSteps(
     for (const source of sources) {
       if (source.kind !== "reference-store" || source.target === undefined)
         continue;
-      const selected = sourcesByTarget.get(source.target) ?? [];
-      selected.push(source);
-      sourcesByTarget.set(source.target, selected);
+      appendToMapList(sourcesByTarget, source.target, source);
     }
     for (const target of semanticWriteTargets(node))
       if (!t.isIdentifier(target))
@@ -2595,42 +2592,23 @@ export function* collectSemanticMemberMutationsSteps(
     for (const [index, reference] of pendingReferences.splice(0).entries()) {
       if (index % 64 === 0) yield;
       const { initializer } = reference;
-      if (semanticReferenceSourcesInactive(initializer, state))
+      if (semanticReferenceSourcesInactive(initializer, state)) {
         pendingReferences.push(reference);
-      else if (t.isForOfStatement(initializer.node))
+        continue;
+      }
+      const { node } = initializer;
+      const forOf = t.isForOfStatement(node);
+      const offset =
+        !forOf && initializer.copyKind === "array-rest"
+          ? initializer.copyProjectionOffset
+          : undefined;
+      if (forOf || offset !== undefined) {
+        const projection = forOf ? [] : initializer.projection.slice(0, offset);
         deferIterable({
-          node: initializer.node.right,
-          projection: [],
-          path: [null, ...reference.path],
-          fallbackPath: [],
-          bindings: reference.bindings,
-          definiteReceiver: false,
-          ...(reference.assignedSources === undefined
-            ? {}
-            : { assignedSources: reference.assignedSources }),
-          effect: reference.effect,
-          ...(reference.widenedGetterResult
-            ? { widenedGetterResult: true }
-            : {}),
-          originAt: initializer.node,
-          memberReadAt: reference.memberReadAt,
-          awaitDepths: reference.awaitDepths,
-          capturedSelections: reference.capturedSelections,
-          ...(reference.mutation === undefined
-            ? {}
-            : { mutation: reference.mutation }),
-        });
-      else if (
-        initializer.copyKind === "array-rest" &&
-        initializer.copyProjectionOffset !== undefined
-      ) {
-        const offset = initializer.copyProjectionOffset;
-        const projection = initializer.projection.slice(0, offset);
-        deferIterable({
-          node: initializer.node,
+          node: forOf ? node.right : node,
           projection,
-          path: reference.path,
-          fallbackPath: projection,
+          path: forOf ? [null, ...reference.path] : reference.path,
+          fallbackPath: forOf ? [] : projection,
           bindings: reference.bindings,
           definiteReceiver: false,
           ...(reference.assignedSources === undefined
@@ -2640,7 +2618,7 @@ export function* collectSemanticMemberMutationsSteps(
           ...(reference.widenedGetterResult
             ? { widenedGetterResult: true }
             : {}),
-          originAt: reference.originAt,
+          originAt: forOf ? node : reference.originAt,
           memberReadAt: reference.memberReadAt,
           awaitDepths: reference.awaitDepths,
           capturedSelections: reference.capturedSelections,
@@ -2899,13 +2877,16 @@ const branchReferenceValues = (
   node: t.Node,
   path: PropertyPath,
 ): readonly ReferencedValue[] => {
-  if (t.isAssignmentExpression(node))
-    return node.operator === "||=" || node.operator === "??="
-      ? [
-          { node: node.left, path },
-          { node: node.right, path },
-        ]
-      : [{ node: node.right, path }];
+  if (
+    t.isLogicalExpression(node) ||
+    (t.isAssignmentExpression(node) &&
+      (node.operator === "||=" || node.operator === "??="))
+  )
+    return [
+      { node: node.left, path },
+      { node: node.right, path },
+    ];
+  if (t.isAssignmentExpression(node)) return [{ node: node.right, path }];
   if (t.isAwaitExpression(node)) return [{ node: node.argument, path }];
   if (t.isSequenceExpression(node)) {
     const last = node.expressions.at(-1);
@@ -2915,11 +2896,6 @@ const branchReferenceValues = (
     return [
       { node: node.consequent, path },
       { node: node.alternate, path },
-    ];
-  if (t.isLogicalExpression(node))
-    return [
-      { node: node.left, path },
-      { node: node.right, path },
     ];
   return [];
 };

@@ -2,7 +2,7 @@ import {
   DEFAULT_ANDROID_DTBO_READER_LIMITS,
   type AndroidDtboReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   ANDROID_DTBO_FORMAT,
@@ -24,7 +24,7 @@ import {
   artifactParseFailure,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
@@ -88,27 +88,21 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     this.#expandedBytes = expandedBytes;
   }
 
-  formatMetadata(): AndroidDtboMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : { ...metadata };
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<AndroidDtboMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
+    const readBytes = createExactArtifactRead(
+      ANDROID_DTBO_FORMAT,
+      handle,
+      initial.size,
+      signal,
+    );
     const headerSliceSize = Math.min(
       initial.size,
       ANDROID_DTBO_HEADER_MIN_SIZE,
     );
-    const headerBytes = await readArtifactFileBytes(
-      ANDROID_DTBO_FORMAT,
-      handle,
-      0,
-      headerSliceSize,
-      initial.size,
-      signal,
-    );
+    const headerBytes = await readBytes(0, headerSliceSize);
     this.assertOpen(signal);
 
     const headerResult = parseAndroidDtboHeader(
@@ -121,14 +115,7 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
 
     const tableBuffer =
       header.dtEntryCount > 0
-        ? await readArtifactFileBytes(
-            ANDROID_DTBO_FORMAT,
-            handle,
-            header.dtEntriesOffset,
-            header.tableSize,
-            initial.size,
-            signal,
-          )
+        ? await readBytes(header.dtEntriesOffset, header.tableSize)
         : Buffer.alloc(0);
     if (header.dtEntryCount > 0) this.assertOpen(signal);
 
@@ -139,20 +126,11 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     // Shared payloads are valid, but every row is hashed and can be copied
     // separately, so admit the whole table's declared bytes before reading
     // any payload: 4096 rows naming one large payload multiply the work.
-    const expansionBudget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(header.totalSize);
-    const declaredBytes = parsedTable.entries.reduce(
-      (total, row) => total + row.dtSize,
-      0,
+    admitRepeatedStoredRanges(
+      parsedTable.entries.map((row) => row.dtSize),
+      header.totalSize,
+      this.#expandedBytes,
     );
-    if (declaredBytes > expansionBudget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
 
     const entries: DtboEntry[] = [];
     const childLimitations: string[] = [];
@@ -160,14 +138,7 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     for (const row of parsedTable.entries) {
       this.assertOpen(signal);
       const magicProbeLength = Math.min(row.dtSize, FDT_MAGIC_PREFIX_BYTES);
-      const magicBytes = await readArtifactFileBytes(
-        ANDROID_DTBO_FORMAT,
-        handle,
-        row.dtOffset,
-        magicProbeLength,
-        initial.size,
-        signal,
-      );
+      const magicBytes = await readBytes(row.dtOffset, magicProbeLength);
 
       const isCompressed =
         row.compression !== null && row.compression !== "none";

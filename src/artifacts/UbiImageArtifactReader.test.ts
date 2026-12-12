@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../tests/support/sha256.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -81,6 +81,27 @@ it("classifies UBI images as containers by UBI# magic, not by suffix", async () 
   });
 });
 
+it("reports unknown inventory coverage when valid layout copies name different volumes", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 },
+  ];
+  const slots = ubiVolumeTableSlots();
+  const bytes = ubiImage([
+    ...ubiLayoutPebs(records, {}, [
+      ubiVolumeTable(records, slots),
+      ubiVolumeTable([], slots),
+    ]),
+    { kind: "free" },
+  ]);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("conflicting-layout.ubi", bytes),
+  );
+  expect(snapshot.limitations).toContain(
+    UBI_IMAGE_LIMITATIONS.volumeTableDisagreement,
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+});
+
 it("inventories the volume table and reassembled volumes", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("nand.ubi", twoVolumeUbiImage()),
@@ -124,11 +145,8 @@ it("inventories the volume table and reassembled volumes", async () => {
   expect(
     members.map((row) => [row.logical_path, sha256(row.artifact_id)]),
   ).toEqual([
-    [
-      "volumes/kernel",
-      createHash("sha256").update(UBI_FIXTURE_KERNEL).digest("hex"),
-    ],
-    ["volumes/rootfs", createHash("sha256").update(ROOTFS).digest("hex")],
+    ["volumes/kernel", digest(UBI_FIXTURE_KERNEL)],
+    ["volumes/rootfs", digest(ROOTFS)],
   ]);
   expect(members[0]?.format_metadata).toMatchObject({
     kind: "ubi-volume",
