@@ -95,6 +95,7 @@ const fitCoverage = async (
 /** Inventory U-Boot FIT /images nodes as stored byte ranges without loading them. */
 export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   override readonly format = "fit" as const;
+  protected override readonly malformedEntryLabel = "FIT image";
   readonly #path: string;
   readonly #integrity: ArtifactIntegrityPolicyName;
   readonly #expandedBytes: number | undefined;
@@ -110,12 +111,6 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     this.#path = path;
     this.#integrity = integrity;
     this.#expandedBytes = expandedBytes;
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact("fit", `FIT image ended early: ${entry.path}`);
   }
 
   protected override async prepareEntries(

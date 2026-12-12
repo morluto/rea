@@ -48,6 +48,7 @@ type McubootEntry = PositionalArtifactEntry & {
  */
 export class McubootArtifactReader extends PositionalArtifactReader<McubootMetadata> {
   override readonly format = "mcuboot" as const;
+  protected override readonly malformedEntryLabel = "MCUboot image";
   readonly #integrity: ArtifactIntegrityPolicyName;
 
   constructor(
@@ -57,15 +58,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
   ) {
     super(path, "MCUboot", admitted, "MCUboot image");
     this.#integrity = integrity;
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "mcuboot",
-      `MCUboot image ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(

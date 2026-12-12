@@ -15,15 +15,12 @@ import {
   artifactFixedLimitFailure,
   artifactParseFailure,
   artifactReaderLimitFailure,
-  malformedArtifact,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
 /** Stored bytes of the body or a resource, whose encoding REA does not decode. */
@@ -37,6 +34,7 @@ const OPAQUE_ENTRY =
  */
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
+  protected override readonly malformedEntryLabel = "MQL program region";
 
   readonly #expandedBytes: number | undefined;
 
@@ -48,15 +46,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ) {
     super(path, "MQL program", admitted);
     this.#expandedBytes = expandedBytes;
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "mql-program",
-      `MQL program region ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(
