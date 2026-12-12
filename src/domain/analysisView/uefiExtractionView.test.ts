@@ -4,6 +4,7 @@ import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { uefiExtractionSummarySchema } from "./uefiExtractionView.js";
 import { uefiFirmwareSummarySchema } from "./uefiFirmwareView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 
 it("shares count references between UEFI summary scalars and named rows", () => {
   for (const { schema, fields } of [
@@ -110,4 +111,71 @@ it("accepts owner filters longer than 64 values", () => {
       ffs_ui_names: [...names, "DemoDxe"],
     }),
   ).toMatchObject({ items: [{ source_index: 0 }], coverage: { total: 1 } });
+});
+
+it("keeps extraction pages usable when retained diagnostics exceed the page budget", () => {
+  const diagnostics = "d".repeat(ANALYSIS_VIEW_PAGE_BYTES + 1);
+  const report = { ...extraction([file(0), file(1)]), diagnostics };
+  const view = { kind: "uefi-extraction", collection: "files", limit: 1 };
+  const first = project(report, view);
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(first).toMatchObject({
+    items: [{ source_index: 0 }],
+    coverage: { total: 2, next_offset: 1 },
+    uefi_extraction: { diagnostics: "" },
+    limitations: [expect.stringContaining("Read the parent Evidence")],
+  });
+  expect(project(report, { ...view, offset: 1 })).toMatchObject({
+    items: [{ source_index: 1 }],
+    coverage: { total: 2, next_offset: null },
+  });
+  expect(project(report, { kind: "summary" })).toMatchObject({
+    summary: { diagnostics },
+  });
+});
+
+it("drops repeated diagnostics when the first row pushes the page over budget", () => {
+  const diagnostics = "d".repeat(1_040_000);
+  const owner = {
+    guid: "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2",
+    ui_string: "x".repeat(12_000),
+    type_name: "driver",
+    logical_path: "flash/driver",
+  };
+  const report = { ...extraction([file(0, owner), file(1)]), diagnostics };
+  const view = { kind: "uefi-extraction", collection: "files", limit: 1 };
+  const first = project(report, view);
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(first).toMatchObject({
+    items: [{ source_index: 0, ffs_file: owner }],
+    coverage: { total: 2, next_offset: 1 },
+    uefi_extraction: { diagnostics: "" },
+    limitations: [expect.stringContaining("Read the parent Evidence")],
+  });
+  expect(project(report, { ...view, offset: 1 })).toMatchObject({
+    items: [{ source_index: 1 }],
+    coverage: { total: 2, next_offset: null },
+    uefi_extraction: { diagnostics },
+  });
+  expect(project(report, { kind: "summary" })).toMatchObject({
+    summary: { diagnostics },
+  });
+});
+
+it("returns a single oversized extraction row and preserves the next offset", () => {
+  const path = "/out/" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const report = extraction([{ ...file(0), path }, file(1)]);
+  const view = { kind: "uefi-extraction", collection: "files", limit: 2 };
+  expect(project(report, view)).toMatchObject({
+    items: [{ source_index: 0, path }],
+    coverage: { total: 2, next_offset: 1 },
+  });
+  expect(project(report, { ...view, offset: 1 })).toMatchObject({
+    items: [{ source_index: 1 }],
+    coverage: { total: 2, next_offset: null },
+  });
 });
