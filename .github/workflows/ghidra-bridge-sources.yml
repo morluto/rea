@@ -51,7 +51,7 @@ jobs:
         uses: ./.github/actions/npm-cache
       - name: Validate the SDK pin against the provider's verified release
         run: node scripts/verify-ghidra-bridge-sources.mjs --check-sdk-pin >> "$GITHUB_ENV"
-      # The bridge probe imports only source-owned ARM, Thumb and MIPS bytes and never
+      # The probes import source-owned ARM, Thumb, MIPS and SPARC fixtures and never
       # executes target code. All SDK/project state stays in runner storage.
       - name: Acquire checksum-verified Ghidra SDK in isolated runner storage
         shell: bash
@@ -78,6 +78,8 @@ jobs:
         with:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
       - uses: ./.github/actions/ubuntu-archive
+        with:
+          noble-azure-fallback: "true"
       - name: Install ARM cross-compilation prerequisites
         uses: ./.github/actions/host-apt-packages
         with:
@@ -87,6 +89,17 @@ jobs:
         run: |
           export JAVA_HOME="$(printenv "JAVA_HOME_$GHIDRA_JAVA_MAJOR"_X64)"
           npm run verify:ghidra:arm
+      - name: Install SPARC fixture toolchain
+        uses: ./.github/actions/host-apt-packages
+        with:
+          packages: gcc-sparc64-linux-gnu binutils-sparc64-linux-gnu
+          install-recommends: "false"
+      - name: Verify SPARC V9 through real Ghidra CLI and MCP
+        shell: bash
+        run: |
+          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
+          export JAVA_HOME="${!java_home_variable}"
+          npm run verify:ghidra:sparc
       - name: Verify loader relocation handling with the native decompiler
         shell: bash
         run: |

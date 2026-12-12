@@ -157,3 +157,13 @@ it("keeps framing failures ahead of version and declared-size admission", () => 
     error: "invalid ELF header size",
   });
 });
+
+it("requires explicit ELF64 big-endian facts for EM_SPARCV9", () => {
+  expect(elfArchitecture(43, 64, "big")).toBe("sparc");
+  expect(elfArchitecture(43, 64, "little")).toBeUndefined();
+  expect(elfArchitecture(43, 32, "big")).toBeUndefined();
+  expect(elfArchitecture(43, 64)).toBeUndefined();
+  expect(elfArchitecture(43)).toBeUndefined();
+  expect(elfArchitecture(2, 64, "big")).toBeUndefined();
+  expect(elfArchitecture(18, 64, "big")).toBeUndefined();
+});
