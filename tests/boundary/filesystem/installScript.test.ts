@@ -177,11 +177,32 @@ describe("curl installer scenarios", () => {
     },
   );
 
-  it("reports exact recovery when curl is missing", async () => {
+  it.each([
+    ["--version", ["--version", "0.3.0", "--dry-run"], ""],
+    ["REA_VERSION", ["--dry-run"], "0.3.0"],
+  ] as const)(
+    "plans a version selected by %s without curl",
+    async (_, args, version) => {
+      const fixture = await createFixture();
+      await rm(join(fixture.bin, "curl"));
+      const result = await runInstaller(fixture, args, {
+        PATH: fixture.bin,
+        REA_VERSION: version,
+      });
+      expect(result.stdout).toContain("Version: 0.3.0");
+      expect(result.stdout).toContain("rea-agents@0.3.0");
+      expect(result.stderr).toBe("");
+      await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
+  it("reports exact recovery when the latest lookup needs missing curl", async () => {
     const fixture = await createFixture();
     await rm(join(fixture.bin, "curl"));
     await expect(
-      runInstaller(fixture, ["--version", "0.3.0"], {
+      runInstaller(fixture, ["--dry-run"], {
         PATH: fixture.bin,
       }),
     ).rejects.toMatchObject({
