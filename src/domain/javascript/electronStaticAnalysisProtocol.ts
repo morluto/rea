@@ -14,6 +14,7 @@ import {
 import {
   isNullishJavaScriptSyntax,
   staticObjectProperty,
+  stringValue,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { addLocatedFinding } from "./javascriptStaticAnalysisFindings.js";
@@ -37,7 +38,6 @@ const PRIVILEGE_NAMES = [
 ] as const;
 
 const HANDLERS = new Set([
-  "handle",
   "registerFileProtocol",
   "registerHttpProtocol",
   "registerStringProtocol",
@@ -51,6 +51,13 @@ const INTERCEPTORS = new Set([
   "interceptBufferProtocol",
   "interceptStreamProtocol",
 ]);
+
+/**
+ * Schemes that `protocol.handle` intercepts instead of registering:
+ * `isBuiltInScheme` in Electron's lib/browser/api/protocol.ts, an exact,
+ * case-sensitive match (`file` since Electron 25.3.0).
+ */
+const HANDLE_INTERCEPTED_SCHEMES = new Set(["http", "https", "file"]);
 
 /**
  * Inspect custom URL scheme registrations: `app.setAsDefaultProtocolClient`,
@@ -83,11 +90,14 @@ export const inspectElectronProtocolNode = (
       inspectPrivilegedSchemes(node, target.session, context);
     return;
   }
-  const role: Role | undefined = HANDLERS.has(target.api)
-    ? "handler"
-    : INTERCEPTORS.has(target.api)
-      ? "interceptor"
-      : undefined;
+  const role: Role | undefined =
+    target.api === "handle"
+      ? handleRole(node)
+      : HANDLERS.has(target.api)
+        ? "handler"
+        : INTERCEPTORS.has(target.api)
+          ? "interceptor"
+          : undefined;
   // handle installs its own native callback and invokes the supplied handler
   // only when a request arrives; a missing handler does not prevent registration.
   if (
@@ -102,6 +112,14 @@ export const inspectElectronProtocolNode = (
       scheme: argumentNode(node.arguments[0]),
     });
 };
+
+/** A dynamic scheme stays a handler: only a literal proves interception. */
+const handleRole = (node: t.CallExpression | t.OptionalCallExpression): Role =>
+  HANDLE_INTERCEPTED_SCHEMES.has(
+    stringValue(argumentNode(node.arguments[0])) ?? "",
+  )
+    ? "interceptor"
+    : "handler";
 
 /** Legacy native registration APIs require a callback before installing it. */
 const handlerKnownMissing = (

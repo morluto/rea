@@ -341,3 +341,27 @@ describe("Electron protocol calls that register nothing", () => {
     ]);
   });
 });
+
+describe("Electron protocol.handle on built-in schemes", () => {
+  it("records http, https and file as interception", () => {
+    // Electron's Protocol.handle intercepts these schemes instead of
+    // registering them; its isBuiltInScheme check is case-sensitive.
+    const protocols = protocolsOf(`
+      const { net, protocol, session } = require("electron");
+      protocol.handle("https", (request) => net.fetch(request, { bypassCustomProtocolHandlers: true }));
+      session.defaultSession.protocol.handle("file", serve);
+      protocol.handle("http", serve);
+      protocol.handle("app", serve);
+      protocol.handle("HTTPS", serve);
+    `);
+    expect(
+      protocols.map(({ api, role, scheme }) => [api, role, scheme]),
+    ).toEqual([
+      ["handle", "interceptor", literal("https")],
+      ["handle", "interceptor", literal("file")],
+      ["handle", "interceptor", literal("http")],
+      ["handle", "handler", literal("app")],
+      ["handle", "handler", literal("HTTPS")],
+    ]);
+  });
+});
