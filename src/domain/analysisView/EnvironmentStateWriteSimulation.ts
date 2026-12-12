@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { CapturedWriteCompletion } from "./environmentStateWriteCompletion.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -17,7 +18,6 @@ import {
   type JsonObject,
   type ParsedRequestBody,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateType,
   type StateView,

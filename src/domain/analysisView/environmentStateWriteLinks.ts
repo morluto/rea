@@ -1,4 +1,7 @@
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   succeeded,
@@ -17,7 +20,6 @@ import {
   scalarText,
   segmentsOf,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateView,
 } from "./environmentStateRules.js";

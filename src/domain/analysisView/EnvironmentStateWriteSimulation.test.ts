@@ -1,4 +1,4 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import { StateRecordChronology } from "../environment/StateRecordChronology.js";
 import { OmittedFields } from "./environmentStateWriteOmitted.js";
 import { checkedLines, servedLine } from "./environmentStateCheckedLines.js";
 import { describe, expect, it, vi } from "vitest";
