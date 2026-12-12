@@ -35,6 +35,13 @@ interface ActiveExecutionBinding {
   readonly route: SessionProviderRoute;
 }
 
+/** Return the selected profile only for a capability of its provider. */
+export const profileForCapability = (
+  profile: AnalysisProfileCommitment | null,
+  capability: CapabilityDescriptor,
+): AnalysisProfileCommitment | undefined =>
+  profile?.provider.id === capability.provider.id ? profile : undefined;
+
 export interface PreparedSessionExecution {
   readonly active: ActiveExecutionBinding;
   readonly capability: CapabilityDescriptor;
@@ -200,11 +207,7 @@ export const prepareSessionExecution = (
         ),
       );
   }
-  const profile =
-    active.profile !== null &&
-    capability.provider.id === active.profile.provider.id
-      ? active.profile
-      : undefined;
+  const profile = profileForCapability(active.profile, capability);
   const cacheable =
     profile !== undefined &&
     isSnapshotCacheable(
