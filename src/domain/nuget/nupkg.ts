@@ -97,9 +97,8 @@ export const nugetNupkgEntryRole = (name: string): NugetNupkgEntryRole => {
     return "opc";
   const slash = lower.indexOf("/");
   // NuGet reads only a root .nuspec as the manifest (PackageHelper.IsManifest).
-  if (slash === -1 && lower.endsWith(".nuspec")) return "nuspec";
-  const head = slash === -1 ? lower : lower.slice(0, slash);
-  return FOLDER_ROLES.get(head) ?? "unknown";
+  if (slash === -1) return lower.endsWith(".nuspec") ? "nuspec" : "unknown";
+  return FOLDER_ROLES.get(lower.slice(0, slash)) ?? "unknown";
 };
 
 /** Complete bounded inspection of one NuGet .nupkg ZIP. */
