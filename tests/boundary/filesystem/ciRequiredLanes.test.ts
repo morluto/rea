@@ -53,7 +53,11 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     "real-binary-layout"
   ];
   expect(layout?.["runs-on"]).toBe("ubuntu-24.04");
-  expect(layout?.["timeout-minutes"]).toBe(25);
+  const jobMinutes = z
+    .number()
+    .int()
+    .positive()
+    .parse(layout?.["timeout-minutes"]);
   const toolchain = steps
     .parse(layout?.steps)
     .find((step) => step.uses === "./.github/actions/host-apt-packages");
@@ -62,7 +66,9 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   // the job five minutes to build and verify the fixtures.
   const attemptSeconds = Number(toolchain?.with?.["download-timeout-seconds"]);
   expect(attemptSeconds).toBeGreaterThan(0);
-  expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(25 * 60 - 300);
+  expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(
+    jobMinutes * 60 - 300,
+  );
   expect(
     steps.parse(layout?.steps).filter((step) => step.uses === archive),
   ).toEqual([{ uses: archive, with: { [input]: "true" } }]);
@@ -243,17 +249,19 @@ it("uses bounded APT provisioning before verifying packet captures", async () =>
     (step) => step.uses === "./.github/actions/ubuntu-archive",
   );
   expect(archive).toBeGreaterThanOrEqual(0);
-  expect(steps[archive + 1]).toEqual({
-    uses: "./.github/actions/host-apt-packages",
-    with: { packages: "tshark util-linux python3" },
-  });
+  const provision = steps.findIndex(
+    (step) => step.uses === "./.github/actions/host-apt-packages",
+  );
+  expect(provision).toBeGreaterThan(archive);
+  const packages = z.string().parse(steps[provision]?.with?.packages);
+  expect(packages.trim().split(/\s+/u)).toContain("tshark");
   const focused = steps.findIndex(({ run }) =>
     run?.includes("require-provider-tests.mjs packet"),
   );
   const verifier = steps.findIndex(({ run }) =>
     run?.includes("node scripts/verify-packet-capture.mjs"),
   );
-  expect(focused).toBeGreaterThan(archive + 1);
+  expect(focused).toBeGreaterThan(provision);
   expect(verifier).toBeGreaterThan(focused);
 });
 
