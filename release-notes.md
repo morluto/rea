@@ -645,6 +645,7 @@
 * **artifacts:** compare root digest schemes directly ([#17299](https://github.com/morluto/rea/issues/17299)) ([9391464](https://github.com/morluto/rea/commit/93914646899e3fdd2c96aa7c45b43cf53a9c19bb))
 * **artifact:** share one-sided comparison result construction ([#18900](https://github.com/morluto/rea/issues/18900)) ([c4a6bfa](https://github.com/morluto/rea/commit/c4a6bfa829c5c83f088073358a0e50425f969c8a))
 * **artifact:** simplify comparison exclusion reasons ([#16458](https://github.com/morluto/rea/issues/16458)) ([8ed9546](https://github.com/morluto/rea/commit/8ed9546809e288066cba9a4d65b728d3d1f98b72))
+* **artifacts:** register shared preparation operations once ([#19193](https://github.com/morluto/rea/issues/19193)) ([1d28834](https://github.com/morluto/rea/commit/1d288341e74769c13d55d5e879fe0ed3f2612959))
 * **artifacts:** reuse canonical clustering limitation order ([#18662](https://github.com/morluto/rea/issues/18662)) ([a9289b8](https://github.com/morluto/rea/commit/a9289b852f3232f3aae4f8caeb6791cd9ce7f12e))
 * **artifacts:** reuse canonical comparison path order ([#18869](https://github.com/morluto/rea/issues/18869)) ([8ea8976](https://github.com/morluto/rea/commit/8ea89761d442762f893d45f2bf3731bf0dcbdde7))
 * **artifacts:** reuse canonical occurrence type ([#16644](https://github.com/morluto/rea/issues/16644)) ([2ac3716](https://github.com/morluto/rea/commit/2ac3716899c5fbab0856ca1864eeda5137206585))
