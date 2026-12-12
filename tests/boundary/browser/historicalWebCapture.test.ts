@@ -413,7 +413,12 @@ cliTest(
     expect(missing.ok).toBe(false);
     expect(JSON.parse(missing.stdout)).toMatchObject({
       category: "unsupported_provider",
-      message: expect.stringContaining("REA_MITMDUMP_COMMAND"),
+      // Native mitmproxy decoding is refused off Linux before its setting.
+      message: expect.stringContaining(
+        process.platform === "linux"
+          ? "REA_MITMDUMP_COMMAND"
+          : "runs only on Linux",
+      ),
     });
   },
 );

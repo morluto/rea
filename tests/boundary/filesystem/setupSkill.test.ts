@@ -18,6 +18,7 @@ import { constants as fsConstants } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFileWithMode } from "../../fixtures/fileMode.js";
 
 import {
   canonicalSkillNeedsInstall,
@@ -285,8 +286,8 @@ describe("canonical skill transaction", () => {
     const original = "operator-owned manifest bytes\n";
     const secondOriginal = "operator-owned reference bytes\n";
     await mkdir(dirname(connection), { recursive: true });
-    await writeFile(manifest, original, { mode: 0o640 });
-    await writeFile(connection, secondOriginal, { mode: 0o644 });
+    await writeFileWithMode(manifest, original, 0o640);
+    await writeFileWithMode(connection, secondOriginal, 0o644);
     const writes: string[] = [];
     let backups = 0;
     const operations: SkillInstallFileOperations = {
@@ -341,9 +342,9 @@ describe("canonical skill transaction", () => {
     const firstBackup = `${native}.rea.backup`;
     const recovery = `${firstBackup}.${createHash("sha256").update(originalNative).digest("hex")}.recovery`;
     await mkdir(dirname(native), { recursive: true });
-    await writeFile(manifest, "old manifest\n", { mode: 0o640 });
-    await writeFile(connection, "old connection\n", { mode: 0o644 });
-    await writeFile(native, originalNative, { mode: 0o600 });
+    await writeFileWithMode(manifest, "old manifest\n", 0o640);
+    await writeFileWithMode(connection, "old connection\n", 0o644);
+    await writeFileWithMode(native, originalNative, 0o600);
     await writeFile(firstBackup, historical);
     const operations: SkillInstallFileOperations = {
       mkdir: async (path) => {
@@ -562,7 +563,7 @@ describe("canonical skill transaction", () => {
     await mkdir(dirname(destination), { recursive: true });
     await mkdir(dirname(nativeGuide), { recursive: true });
     await mkdir(dirname(sibling), { recursive: true });
-    await writeFile(destination, "stale managed skill\n", { mode: 0o640 });
+    await writeFileWithMode(destination, "stale managed skill\n", 0o640);
     await writeFile(nativeGuide, "stale filesystem-write permission grant\n");
     await writeFile(sibling, "unrelated skill\n");
 

@@ -253,8 +253,12 @@ it("stops a detached capture when the computer closes", async () => {
   const { rea, client, computer } = await fakes();
   const id = await startBuildComputer(client, BUILD_REQUEST);
   await callOk(client, "start_build_capture", { computer_id: id });
+  // A busy host's full process table exceeds execFileSync's 1 MiB default.
   const running = () =>
-    execFileSync("ps", ["-eo", "args="], { encoding: "utf8" })
+    execFileSync("ps", ["-eo", "args="], {
+      encoding: "utf8",
+      maxBuffer: Number.POSITIVE_INFINITY,
+    })
       .split("\n")
       .filter(
         (line) =>

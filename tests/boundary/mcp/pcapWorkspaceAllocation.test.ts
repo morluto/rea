@@ -34,7 +34,8 @@ const inspectWith = async (allocate: Allocate, path: string) => {
       ? allocate(options, create)
       : create(options),
   );
-  // macOS has no native capture bound; admit it so allocation is reached.
+  // macOS has no native capture bound; admit it, and describe a supported
+  // capture host to the provider, so allocation is reached.
   vi.spyOn(nativeBound, "preparePcapNativeBound").mockResolvedValue({
     nativeBound: {},
     limitations: ["Native resource admission simulated by this test"],
@@ -43,6 +44,7 @@ const inspectWith = async (allocate: Allocate, path: string) => {
     vi.restoreAllMocks();
   });
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: join(stubs, "tshark-stub.sh"),
       REA_CAPINFOS_COMMAND: join(stubs, "capinfos-stub.sh"),
