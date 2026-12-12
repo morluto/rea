@@ -3484,6 +3484,7 @@
 * **website:** share temporary project setup ([#17572](https://github.com/morluto/rea/issues/17572)) ([5073b68](https://github.com/morluto/rea/commit/5073b68b56ebc4c8341188bb21cc10c087fea0df))
 * **website:** share worker asset request fixtures ([#16380](https://github.com/morluto/rea/issues/16380)) ([8b7d81e](https://github.com/morluto/rea/commit/8b7d81ecdb65d90ff6a3c55ead84491bffaf5765))
 * **web:** verify oversized bundle rows over MCP ([d478089](https://github.com/morluto/rea/commit/d4780891f0926867b73ad6227de69ded82795f17))
+* **windows:** share native observation fixtures ([b5311aa](https://github.com/morluto/rea/commit/b5311aa5ee24cdce84fb93364bb07abd719fcc31))
 * **workflow:** reuse limitation provider fixtures ([#16048](https://github.com/morluto/rea/issues/16048)) ([cc137e6](https://github.com/morluto/rea/commit/cc137e61aa273363db16118aaeea0588b15aadad))
 * **xml:** share element-depth refusal assertions ([#15759](https://github.com/morluto/rea/issues/15759)) ([f31076d](https://github.com/morluto/rea/commit/f31076d3ca11ab3a22bea43667f3c34451027d5e))
 * **zcode:** share registration status fixture reads ([#16629](https://github.com/morluto/rea/issues/16629)) ([2cb23ab](https://github.com/morluto/rea/commit/2cb23ab6fc204f9d991e7cc6e4dcabfd9c17448e))
