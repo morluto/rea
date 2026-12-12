@@ -1,11 +1,10 @@
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptAnalyzedSource } from "../../domain/javascript/javascriptSourceAnalysis.js";
-import { ok } from "../../domain/result.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
@@ -130,7 +129,7 @@ describe("JavaScriptSourceAnalysisCache", () => {
     await expect(lstat(dir!)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("skips worker execution on repeated scope checkouts and remaps revokedStaticProjections indices", async () => {
+  it("skips worker execution on repeated scope checkouts and routes cache hits through worker admission", async () => {
     const scope = new ArtifactResourceScope();
     const fileA = makeSourceFile(
       "src/first.mjs",
@@ -143,6 +142,10 @@ describe("JavaScriptSourceAnalysisCache", () => {
       "2".repeat(64),
     );
     const analyzeSpy = vi.spyOn(JavaScriptAnalysisWorker.prototype, "analyze");
+    const admitSpy = vi.spyOn(
+      JavaScriptAnalysisWorker.prototype,
+      "admitCachedSource",
+    );
     try {
       const limits = { heapMb: 256, timeoutMs: 30_000 };
       const capacity = { nodes: 20_000, unknowns: 20_000 };
@@ -159,28 +162,12 @@ describe("JavaScriptSourceAnalysisCache", () => {
       }
       expect(analyzeSpy).toHaveBeenCalledTimes(2);
       analyzeSpy.mockClear();
+      admitSpy.mockClear();
 
-      // fileA hits disk cache; fileC misses at caller index 1 (worker index 0), and worker
-      // reports a revokedStaticProjection against worker sourceIndex 0 -> must remap to caller index 1.
       const fileC = makeSourceFile(
         "src/third.mjs",
         "export const c = 3;",
         "3".repeat(64),
-      );
-      const revocationError = new AnalysisResourceConstraintError(
-        "analyze_javascript_application",
-        "memory",
-        "revoked",
-        {},
-        {},
-      );
-      analyzeSpy.mockResolvedValueOnce(
-        ok({
-          ...sampleResult("export const c = 3;"),
-          revokedStaticProjections: [
-            { sourceIndex: 0, error: revocationError },
-          ],
-        }),
       );
       const secondPort = await createJavaScriptSourceAnalysis(limits, 2, {
         scope,
@@ -188,19 +175,145 @@ describe("JavaScriptSourceAnalysisCache", () => {
       try {
         const hitA = await secondPort.analyze(fileA, capacity);
         const missC = await secondPort.analyze(fileC, capacity);
-        expect(hitA.ok).toBe(true);
+        expect(hitA.ok && missC.ok).toBe(true);
+        expect(admitSpy).toHaveBeenCalledTimes(1);
         expect(analyzeSpy).toHaveBeenCalledTimes(1);
-        expect(missC.ok).toBe(true);
-        if (missC.ok) {
-          expect(missC.value.revokedStaticProjections).toEqual([
-            { sourceIndex: 1, error: revocationError },
-          ]);
-        }
       } finally {
         await secondPort.close();
       }
     } finally {
       analyzeSpy.mockRestore();
+      admitSpy.mockRestore();
+      await scope.close();
+    }
+  });
+
+  it("serializes concurrent set writes within maxTotalBytes and ignores writes after close", async () => {
+    const entry = sampleResult("export const value = 123;");
+    const payloadBytes = Buffer.byteLength(
+      JSON.stringify({ version: 1, key: "0".repeat(64), result: entry }),
+      "utf8",
+    );
+    const cache = new JavaScriptSourceAnalysisCache({
+      maxEntryBytes: payloadBytes + 64,
+      maxTotalBytes: payloadBytes * 2 + 32,
+    });
+    const keys = ["1", "2", "3", "4", "5"].map((ch) => ch.repeat(64));
+    await Promise.all(keys.map((key) => cache.set(key, entry)));
+    const dir = cache.directory!;
+    const diskEntries = (await readdir(dir)).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(diskEntries.length).toBeLessThanOrEqual(2);
+    const retainedCount = keys.filter(
+      (key) => cache.peek(key) !== undefined,
+    ).length;
+    expect(retainedCount).toBeLessThanOrEqual(2);
+
+    await cache.close();
+    await cache.set("6".repeat(64), entry);
+    expect(cache.directory).toBeUndefined();
+    expect(cache.peek("6".repeat(64))).toBeUndefined();
+    await expect(lstat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("enforces pre-decode heap guard and result budgets in admitCachedSource", async () => {
+    const worker = new JavaScriptAnalysisWorker(
+      { heapMb: 256, timeoutMs: 30_000 },
+      undefined,
+      2,
+    );
+    try {
+      const file = makeSourceFile(
+        "src/huge.mjs",
+        "export const h = 1;",
+        "9".repeat(64),
+      );
+      const cachedValue = sampleResult("export const h = 1;");
+      const loadSpy = vi.fn(async () => cachedValue);
+
+      const staticHeapRejected = await worker.admitCachedSource(
+        file,
+        "analysis",
+        {
+          path: "/tmp/huge.json",
+          sha256: "e".repeat(64),
+          bytes: 1_000_000_000,
+          staticBytes: 1_000_000_000,
+          moduleBytes: 0,
+          moduleRecords: 0,
+          graphBytes: 0,
+          graphRecords: 0,
+        },
+        loadSpy,
+      );
+      expect(staticHeapRejected?.ok).toBe(false);
+      if (staticHeapRejected !== undefined && !staticHeapRejected.ok) {
+        expect(staticHeapRejected.error.error).toBeInstanceOf(
+          AnalysisResourceConstraintError,
+        );
+      }
+      expect(loadSpy).not.toHaveBeenCalled();
+
+      const fallbackMiss = await worker.admitCachedSource(
+        file,
+        "analysis",
+        {
+          path: "/tmp/huge-payload.json",
+          sha256: "f".repeat(64),
+          bytes: 1_000_000_000,
+          staticBytes: 128,
+          moduleBytes: 0,
+          moduleRecords: 0,
+          graphBytes: 0,
+          graphRecords: 0,
+        },
+        loadSpy,
+      );
+      expect(fallbackMiss).toBeUndefined();
+      expect(loadSpy).not.toHaveBeenCalled();
+    } finally {
+      await worker.close();
+    }
+  });
+
+  it("aggregates both worker and cache close failures when closing the scope", async () => {
+    const scope = new ArtifactResourceScope();
+    const file = makeSourceFile(
+      "src/close-fail.mjs",
+      "export const closeFail = 1;",
+      "4".repeat(64),
+    );
+    const port = await createJavaScriptSourceAnalysis(
+      { heapMb: 256, timeoutMs: 30_000 },
+      1,
+      { scope },
+    );
+    const analyzed = await port.analyze(file, {
+      nodes: 20_000,
+      unknowns: 20_000,
+    });
+    expect(analyzed.ok).toBe(true);
+    await port.close();
+
+    const workerError = new Error("worker close exploded");
+    const cacheError = new Error("cache close exploded");
+    const workerCloseSpy = vi
+      .spyOn(JavaScriptAnalysisWorker.prototype, "close")
+      .mockRejectedValueOnce(workerError);
+    const cacheCloseSpy = vi
+      .spyOn(JavaScriptSourceAnalysisCache.prototype, "close")
+      .mockRejectedValueOnce(cacheError);
+    try {
+      await expect(scope.close()).rejects.toMatchObject({
+        cleanupRejections: expect.arrayContaining([
+          expect.objectContaining({ cause: workerError }),
+          expect.objectContaining({ cause: cacheError }),
+        ]),
+      });
+    } finally {
+      workerCloseSpy.mockRestore();
+      cacheCloseSpy.mockRestore();
       await scope.close();
     }
   });

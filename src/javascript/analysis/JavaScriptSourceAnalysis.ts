@@ -3,7 +3,6 @@ import { resolveJavaScriptSemanticPrecision } from "../../domain/javascript/java
 import { cancelledBy } from "../../domain/analysisErrorCore.js";
 import { err, ok } from "../../domain/result.js";
 import type {
-  JavaScriptRevokedStaticProjection,
   JavaScriptSourceAnalysisLimits,
   JavaScriptSourceAnalysisPort,
 } from "../../domain/javascript/javascriptSourceAnalysis.js";
@@ -20,8 +19,6 @@ import { WorkerCleanupRegistry } from "../../process/OwnedWorkerRuntime.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
 
 const OPERATION = "analyze_javascript_application";
-const isAborted = (signal: AbortSignal | undefined): signal is AbortSignal =>
-  signal?.aborted === true;
 
 interface RetainedJavaScriptSourceAnalysis {
   readonly worker: JavaScriptAnalysisWorker;
@@ -161,23 +158,15 @@ const registerJavaScriptSourceAnalysisClose = (
   closeHookRegistered.add(scope);
   scope.addCloseHook(async () => {
     const current = retained.get(scope);
+    if (current === undefined) return;
+    await current.worker.close();
+    if (retained.get(scope) === current) retained.delete(scope);
+  });
+  scope.addCloseHook(async () => {
     const cache = scopeCaches.get(scope);
-    let workerError: unknown;
-    let workerThrew = false;
-    if (current !== undefined) {
-      try {
-        await current.worker.close();
-        if (retained.get(scope) === current) retained.delete(scope);
-      } catch (cause) {
-        workerError = cause;
-        workerThrew = true;
-      }
-    }
-    if (cache !== undefined) {
-      await cache.close();
-      scopeCaches.delete(scope);
-    }
-    if (workerThrew) throw workerError;
+    if (cache === undefined) return;
+    await cache.close();
+    if (scopeCaches.get(scope) === cache) scopeCaches.delete(scope);
   });
 };
 
@@ -224,8 +213,6 @@ const sameLimits = (
 class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
   #failed = false;
   #closed = false;
-  #callerIndex = 0;
-  readonly #workerToCallerIndex: number[] = [];
 
   constructor(
     private readonly scope: ArtifactResourceScope,
@@ -239,7 +226,6 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
   ): ReturnType<JavaScriptSourceAnalysisPort["analyze"]> {
     const [file, capacity, signal, _onPhase, packageType, purpose] = args;
     const resolvedPurpose = purpose ?? "analysis";
-    const callerIndex = this.#callerIndex++;
     const cacheable =
       this.cache !== undefined &&
       (resolvedPurpose === "analysis" ||
@@ -263,18 +249,28 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
         packageType,
         purpose: resolvedPurpose,
       });
-      const cached = await this.cache.get(cacheKey, signal);
-      if (isAborted(signal))
-        return err({
-          error: cancelledBy(OPERATION, signal),
-          javascript: null,
-          module: null,
-          projection: null,
-        });
-      if (cached !== undefined) return ok(cached);
+      const meta = this.cache.peek(cacheKey);
+      if (meta !== undefined) {
+        const cache = this.cache;
+        const key = cacheKey;
+        const admitted = await this.worker.admitCachedSource(
+          file,
+          resolvedPurpose,
+          meta,
+          () => cache.get(key, signal),
+          signal,
+        );
+        if (admitted !== undefined) {
+          if (
+            !admitted.ok &&
+            !isRecoverableJavaScriptWorkerFailure(resolvedPurpose, admitted)
+          )
+            this.#failed = true;
+          return admitted;
+        }
+      }
     }
 
-    this.#workerToCallerIndex.push(callerIndex);
     const result = await this.worker.analyze(...args);
     // canReuse still checks the process before parking.
     if (
@@ -283,40 +279,16 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
     )
       this.#failed = true;
 
-    const remapRevoked = (
-      revoked: readonly JavaScriptRevokedStaticProjection[] | undefined,
-    ): readonly JavaScriptRevokedStaticProjection[] | undefined =>
-      revoked?.map((entry) => ({
-        ...entry,
-        sourceIndex:
-          this.#workerToCallerIndex[entry.sourceIndex] ?? entry.sourceIndex,
-      }));
-
-    if (result.ok) {
-      const remappedRevoked = remapRevoked(
-        result.value.revokedStaticProjections,
-      );
-      if (
-        cacheable &&
-        cacheKey !== undefined &&
-        this.cache !== undefined &&
-        result.value.applicationProjectionFailure === undefined &&
-        (remappedRevoked?.length ?? 0) === 0
-      )
-        await this.cache.set(cacheKey, result.value);
-      return remappedRevoked === undefined
-        ? result
-        : ok({ ...result.value, revokedStaticProjections: remappedRevoked });
-    }
-    const remappedErrorRevoked = remapRevoked(
-      result.error.revokedStaticProjections,
-    );
-    return remappedErrorRevoked === undefined
-      ? result
-      : err({
-          ...result.error,
-          revokedStaticProjections: remappedErrorRevoked,
-        });
+    if (
+      result.ok &&
+      cacheable &&
+      cacheKey !== undefined &&
+      this.cache !== undefined &&
+      result.value.applicationProjectionFailure === undefined &&
+      (result.value.revokedStaticProjections?.length ?? 0) === 0
+    )
+      await this.cache.set(cacheKey, result.value);
+    return result;
   }
 
   async close(): Promise<void> {

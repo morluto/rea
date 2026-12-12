@@ -2,12 +2,14 @@ import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
   createJavaScriptSemanticGraph,
+  rebindJavaScriptSemanticGraphUnknown,
   sealTransferredJavaScriptSemanticGraphSteps,
   type JavaScriptSemanticGraph,
 } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type {
   JavaScriptSemanticFingerprint,
   JavaScriptSemanticGraphNode,
+  JavaScriptSemanticGraphUnknown,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
@@ -571,11 +573,21 @@ export const createJavaScriptSemanticGraphProjection = (
       );
       for (const fingerprint of keptFingerprints)
         fingerprints.push(fingerprint);
-      const eligibleUnknowns = newUnknowns.filter(
-        (unknown) =>
-          (unknown.node_id === null || state.nodes.has(unknown.node_id)) &&
-          unknown.candidate_node_ids.every((nodeId) => state.nodes.has(nodeId)),
-      );
+      const eligibleUnknowns: JavaScriptSemanticGraphUnknown[] = [];
+      const seenUnknownIds = new Set<string>();
+      for (const unknown of projection.unknowns) {
+        const rebound = rebindJavaScriptSemanticGraphUnknown(
+          unknown,
+          state.nodes,
+        );
+        if (
+          state.unknowns.has(rebound.unknown_id) ||
+          seenUnknownIds.has(rebound.unknown_id)
+        )
+          continue;
+        seenUnknownIds.add(rebound.unknown_id);
+        eligibleUnknowns.push(rebound);
+      }
       const keptUnknowns = eligibleUnknowns.slice(0, remainingUnknowns);
       const unknownsDroppedByApp =
         keptUnknowns.length < eligibleUnknowns.length;

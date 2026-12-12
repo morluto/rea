@@ -26,10 +26,15 @@ import { PRODUCT_IDENTITY } from "../../identity.js";
 const DEFAULT_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 
-interface CachedEntryMetadata {
+export interface JavaScriptSourceCacheEntryMetadata {
   readonly path: string;
   readonly sha256: string;
   readonly bytes: number;
+  readonly staticBytes: number;
+  readonly moduleBytes: number;
+  readonly moduleRecords: number;
+  readonly graphBytes: number;
+  readonly graphRecords: number;
 }
 
 interface SerializedCacheRecord {
@@ -112,11 +117,13 @@ export interface JavaScriptSourceAnalysisCacheOptions {
  * Retains only compact SHA-256 metadata in memory and revalidates digests on every read.
  */
 export class JavaScriptSourceAnalysisCache {
-  readonly #entries = new Map<string, CachedEntryMetadata>();
+  readonly #entries = new Map<string, JavaScriptSourceCacheEntryMetadata>();
   readonly #maxEntryBytes: number;
   readonly #maxTotalBytes: number;
   #dir: string | undefined;
   #dirCreation: Promise<string> | undefined;
+  #closed = false;
+  #mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(options: JavaScriptSourceAnalysisCacheOptions = {}) {
     this.#maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
@@ -126,6 +133,11 @@ export class JavaScriptSourceAnalysisCache {
   /** Temp cache directory path once created; undefined before first write or after close. */
   get directory(): string | undefined {
     return this.#dir;
+  }
+
+  /** Return compact retained metadata for an indexed entry without decoding its file. */
+  peek(key: string): JavaScriptSourceCacheEntryMetadata | undefined {
+    return this.#entries.get(key);
   }
 
   /** Retrieve and digest-verify a cached per-source result; corrupted or missing entries miss safely. */
@@ -182,9 +194,43 @@ export class JavaScriptSourceAnalysisCache {
   /** Persist an analysis result atomically on disk under bounded capacity; failures are non-fatal. */
   async set(key: string, result: JavaScriptAnalyzedSource): Promise<void> {
     let encoded: Buffer;
+    let staticBytes: number;
+    let moduleBytes: number;
+    let moduleRecords: number;
+    let graphBytes: number;
+    let graphRecords: number;
     try {
       const record: SerializedCacheRecord = { version: 1, key, result };
       encoded = Buffer.from(JSON.stringify(record), "utf8");
+      staticBytes = Buffer.byteLength(
+        JSON.stringify(result.javascript),
+        "utf8",
+      );
+      moduleBytes =
+        result.module === null
+          ? 0
+          : Buffer.byteLength(JSON.stringify(result.module), "utf8");
+      moduleRecords =
+        result.module === null
+          ? 0
+          : 1 +
+            result.module.scopes.length +
+            result.module.bindings.length +
+            result.module.callables.length +
+            result.module.moduleLinks.length;
+      graphBytes =
+        result.projection === null
+          ? 0
+          : Buffer.byteLength(JSON.stringify(result.projection), "utf8");
+      graphRecords =
+        result.projection === null
+          ? 0
+          : 1 +
+            result.projection.evidenceContexts.length +
+            result.projection.nodes.length +
+            result.projection.relations.length +
+            result.projection.unknowns.length +
+            result.projection.fingerprints.length;
     } catch {
       return;
     }
@@ -193,51 +239,71 @@ export class JavaScriptSourceAnalysisCache {
       encoded.length > this.#maxTotalBytes
     )
       return;
-    let dir: string;
-    try {
-      dir = await this.#ensureDir();
-    } catch {
-      return;
-    }
-    const existing = this.#entries.get(key);
-    if (existing !== undefined) await this.#evict(key, existing);
-    while (this.#retainedBytes() + encoded.length > this.#maxTotalBytes) {
-      const oldest = this.#entries.entries().next();
-      if (oldest.done) break;
-      const [oldestKey, oldestMeta] = oldest.value;
-      await this.#evict(oldestKey, oldestMeta);
-    }
-    const targetPath = join(dir, `${key}.json`);
-    const tempPath = join(dir, `${key}.${randomUUID()}.tmp`);
-    try {
-      await writeFile(tempPath, encoded, { mode: 0o600 });
-      await rename(tempPath, targetPath);
-      const sha256 = sha256Hex(encoded);
-      this.#entries.set(key, {
-        path: targetPath,
-        sha256,
-        bytes: encoded.length,
-      });
-    } catch {
-      await unlink(tempPath).catch(() => undefined);
-    }
+    await this.#enqueue(async () => {
+      if (this.#closed) return;
+      let dir: string;
+      try {
+        dir = await this.#ensureDir();
+      } catch {
+        return;
+      }
+      const existing = this.#entries.get(key);
+      if (existing !== undefined) await this.#evictNow(key, existing);
+      while (this.#retainedBytes() + encoded.length > this.#maxTotalBytes) {
+        const oldest = this.#entries.entries().next();
+        if (oldest.done) break;
+        const [oldestKey, oldestMeta] = oldest.value;
+        await this.#evictNow(oldestKey, oldestMeta);
+      }
+      const targetPath = join(dir, `${key}.json`);
+      const tempPath = join(dir, `${key}.${randomUUID()}.tmp`);
+      try {
+        await writeFile(tempPath, encoded, { mode: 0o600 });
+        await rename(tempPath, targetPath);
+        const sha256 = sha256Hex(encoded);
+        this.#entries.set(key, {
+          path: targetPath,
+          sha256,
+          bytes: encoded.length,
+          staticBytes,
+          moduleBytes,
+          moduleRecords,
+          graphBytes,
+          graphRecords,
+        });
+      } catch {
+        await unlink(tempPath).catch(() => undefined);
+      }
+    });
   }
 
   /** Delete the backing directory and clear the index; preserves directory reference on failure for retry. */
   async close(): Promise<void> {
-    if (this.#dirCreation !== undefined) {
-      try {
-        await this.#dirCreation;
-      } catch {
-        // Ignore directory creation failure on close.
+    await this.#enqueue(async () => {
+      this.#closed = true;
+      if (this.#dirCreation !== undefined) {
+        try {
+          await this.#dirCreation;
+        } catch {
+          // Ignore directory creation failure on close.
+        }
       }
-    }
-    this.#entries.clear();
-    const dir = this.#dir;
-    if (dir === undefined) return;
-    await rm(dir, { recursive: true, force: true });
-    this.#dir = undefined;
-    this.#dirCreation = undefined;
+      this.#entries.clear();
+      const dir = this.#dir;
+      if (dir === undefined) return;
+      await rm(dir, { recursive: true, force: true });
+      this.#dir = undefined;
+      this.#dirCreation = undefined;
+    });
+  }
+
+  #enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.#mutationQueue.then(operation, operation);
+    this.#mutationQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   #retainedBytes(): number {
@@ -259,8 +325,18 @@ export class JavaScriptSourceAnalysisCache {
     return this.#dirCreation;
   }
 
-  async #evict(key: string, meta: CachedEntryMetadata): Promise<void> {
+  async #evictNow(
+    key: string,
+    meta: JavaScriptSourceCacheEntryMetadata,
+  ): Promise<void> {
     if (this.#entries.get(key) === meta) this.#entries.delete(key);
     await unlink(meta.path).catch(() => undefined);
+  }
+
+  async #evict(
+    key: string,
+    meta: JavaScriptSourceCacheEntryMetadata,
+  ): Promise<void> {
+    await this.#enqueue(() => this.#evictNow(key, meta));
   }
 }

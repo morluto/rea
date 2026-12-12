@@ -1756,4 +1756,61 @@ describe("fitAndAdoptFileProjection", () => {
       RangeError,
     );
   });
+
+  it("preserves unknown frontiers with rebound null node_id when max_semantic_nodes trims referenced expression nodes", () => {
+    const code = [
+      "export function readMissing(input) {",
+      "  const candidate = input ?? globalThis.dynamicHost;",
+      "  return candidate.missingProperty;",
+      "}",
+    ].join("\n");
+    const file = makeSource("frontier.mjs", SHA256, code);
+    const ir = analyzeJavaScriptSemantics(code);
+
+    const legacy = createJavaScriptSemanticGraphProjection({
+      totalNodes: 1,
+      fileNodes: 1,
+      totalUnknowns: 50,
+      fileUnknowns: 50,
+    });
+    const legacyPerFile = completeSteps(
+      projectJavaScriptSemanticFileSteps(file, ir, legacy.perFileCapacity()),
+    );
+    legacy.fitAndAdoptFileProjection(legacyPerFile);
+    const legacyGraph = legacy.finish(SHA256, APPLICATION);
+
+    const decoupled = createJavaScriptSemanticGraphProjection({
+      totalNodes: 1,
+      fileNodes: 100,
+      totalUnknowns: 50,
+      fileUnknowns: 50,
+    });
+    const decoupledPerFile = completeSteps(
+      projectJavaScriptSemanticFileSteps(file, ir, decoupled.perFileCapacity()),
+    );
+    expect(decoupledPerFile.unknowns.length).toBeGreaterThan(0);
+    decoupled.fitAndAdoptFileProjection(decoupledPerFile);
+    const decoupledGraph = decoupled.finish(SHA256, APPLICATION);
+
+    const retainedNodeIds = new Set(
+      decoupledGraph.nodes.map((node) => node.node_id),
+    );
+    expect(decoupledGraph.nodes.length).toBeLessThanOrEqual(1);
+    expect(decoupledGraph.unknowns.length).toBeGreaterThanOrEqual(
+      legacyGraph.unknowns.length,
+    );
+    expect(decoupledGraph.unknowns.length).toBeLessThanOrEqual(
+      decoupledPerFile.unknowns.length,
+    );
+    expect(decoupledGraph.unknowns.some((u) => u.node_id === null)).toBe(true);
+    for (const unknown of decoupledGraph.unknowns) {
+      expect(
+        unknown.node_id === null || retainedNodeIds.has(unknown.node_id),
+      ).toBe(true);
+      expect(
+        unknown.candidate_node_ids.every((id) => retainedNodeIds.has(id)),
+      ).toBe(true);
+    }
+    expect(decoupledGraph.coverage.omitted_unknown_occurrences).toBeUndefined();
+  });
 });
