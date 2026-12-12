@@ -9,7 +9,7 @@ import {
   artifactReadBudgetConstraint,
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   withStableArtifactHandle,
 } from "../../resources/index.js";
@@ -111,8 +111,8 @@ export class VisualBasicProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       VISUAL_BASIC_PROVIDER,
       OPERATION,
     );
