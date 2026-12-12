@@ -11,6 +11,7 @@ export function fakeGhidraSessionInfo(options: {
   readonly targetSha256: string;
   readonly transport: "unix-socket" | "authenticated-loopback-tcp";
   readonly timedOut: boolean;
+  readonly existingProject?: boolean;
 }): JsonValue;
 export const FAKE_GHIDRA_SHUTDOWN_ACK: JsonValue;
 export function fakeGhidraAddressNameReply(params?: Params): JsonValue;

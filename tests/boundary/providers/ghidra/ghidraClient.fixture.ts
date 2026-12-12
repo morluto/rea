@@ -80,7 +80,10 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
   /** The fixture child holds its checkpoint request open (an IPC event). */
   readonly checkpointHold = phaseArrival();
 
-  constructor(readonly mode: FixtureMode = "success") {}
+  constructor(
+    readonly mode: FixtureMode = "success",
+    readonly existingProject = false,
+  ) {}
 
   async launch(session: GhidraLaunchSession) {
     this.packedPrograms.push(session.packedProgram);
@@ -102,6 +105,7 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
           targetSha256: session.targetSha256,
           transport: session.transport,
           mode: this.mode,
+          existingProject: this.existingProject,
         }),
       },
     });

@@ -101,7 +101,10 @@ import {
   parseGhidraSessionInfo,
   type GhidraSessionInfo,
 } from "./GhidraSessionValues.js";
-import { createGhidraTargetSnapshot } from "./GhidraTargetSnapshot.js";
+import {
+  createGhidraTargetSnapshot,
+  type GhidraTargetSnapshot as GhidraStagedTarget,
+} from "./GhidraTargetSnapshot.js";
 import { attestGhidraDosSnapshot } from "./GhidraDosSnapshot.js";
 import {
   nativeLoadImagePartialObservationSchema,
@@ -153,6 +156,7 @@ import {
   GhidraCheckpoint,
   GhidraCheckpointBusyError,
   GhidraCheckpointSupersededError,
+  ghidraCheckpointKey,
   type GhidraPackedProgram,
 } from "./GhidraCheckpoint.js";
 import {
@@ -1356,8 +1360,9 @@ export class GhidraClient {
       );
       return this.#startupFailure(failure, deadline);
     }
+    let snapshot: GhidraStagedTarget;
     try {
-      const snapshot = await createGhidraTargetSnapshot(
+      snapshot = await createGhidraTargetSnapshot(
         this.#options.targetPath,
         this.#runtimeRoot.path,
         this.#options.targetSha256,
@@ -1365,10 +1370,11 @@ export class GhidraClient {
           signal: deadline.signal,
           platform: this.#options.platform,
           resourceScope: this.#fileResources,
+          ...(this.#options.existingProject === true
+            ? { skipCompanionDsym: true }
+            : {}),
         },
       );
-      this.#snapshotPath = snapshot.path;
-      this.#targetAdmission = snapshot.admission;
     } catch (cause: unknown) {
       const failure =
         cause instanceof ArtifactReaderFailure && cause.reason === "cancelled"
@@ -1385,6 +1391,38 @@ export class GhidraClient {
       // its producer outcome rather than reclassifying from a later deadline.
       return this.#startupFailure(failure);
     }
+    this.#snapshotPath = snapshot.path;
+    this.#targetAdmission = snapshot.admission;
+    // An existing-project session opens its saved Program with -process and
+    // never imports the snapshot, so its profile commits no companion digest;
+    // admitting a staged one would refuse every start of the same unchanged
+    // target with no reopen able to resolve it.
+    if (
+      this.#options.existingProject !== true &&
+      snapshot.companionDsymSha256 !==
+        (this.#options.companionDsymSha256 ?? null)
+    )
+      return this.#startupFailure(
+        this.#failure(
+          this.#checkpoint === undefined ? "start" : "checkpoint",
+          "The sibling dSYM changed after analysis profile selection; reopen the target to resolve its analysis profile",
+        ),
+        deadline,
+      );
+    if (
+      this.#checkpoint !== undefined &&
+      ghidraCheckpointKey(
+        this.#options.targetSha256,
+        this.#checkpoint.selection.base_profile_digest,
+      ) !== this.#checkpoint.selection.key
+    )
+      return this.#startupFailure(
+        this.#failure(
+          "checkpoint",
+          "The checkpoint selection does not match the committed analysis profile; reopen the target to select its checkpoint",
+        ),
+        deadline,
+      );
     if (deadline.signal.aborted) return this.#startupInterrupted(deadline);
     this.#token = randomBytes(32).toString("hex");
     this.#authenticationTokens.add(this.#token);
