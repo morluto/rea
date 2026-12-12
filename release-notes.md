@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **nuget:** dependency_groups[].dependencies[].development_dependency is removed. Read identity.development_dependency instead.
 * **sqlite:** inspect_sqlite_database with detail omitted now returns its retained summary when complete Evidence exceeds the agent result budget in a session that can page it. Pass detail "complete" (CLI --detail complete) for complete inline delivery.
 * **rizin:** restrict asm_bits to 4, 8, 16, 32 or 64 ([#10005](https://github.com/morluto/rea/issues/10005))
 * **ghidra:** Ghidra now refuses Xtensa ELF files whose .xtensa.info section declares absolute literals (USE_ABSOLUTE_LITERALS=1), declares a literal or ABI value other than 0 or 1, cannot be read, or is missing. Main opened them and decoded every L32R as PC-relative. No setting restores the old behavior.
@@ -356,6 +357,8 @@
 * **nds:** bind file names to disjoint FNT subtables ([#15178](https://github.com/morluto/rea/issues/15178)) ([6053481](https://github.com/morluto/rea/commit/6053481d47c518af7de8e6a88a3579f1f95e7851))
 * **nds:** report unreachable file name directories ([#15192](https://github.com/morluto/rea/issues/15192)) ([c73940a](https://github.com/morluto/rea/commit/c73940aa722d9532f018f226c67cad49d38fab67))
 * **nro:** exclude ASET header bytes from asset ranges ([#15185](https://github.com/morluto/rea/issues/15185)) ([c91c504](https://github.com/morluto/rea/commit/c91c504089557f048b72989c632f504954757d46))
+* **nuget:** keep a nested .nuspec in its folder role ([#19157](https://github.com/morluto/rea/issues/19157)) ([e8d0ff2](https://github.com/morluto/rea/commit/e8d0ff27e14c2dd8f3ce687265c9addc279a04d5))
+* **nuget:** read developmentDependency from package metadata ([#19155](https://github.com/morluto/rea/issues/19155)) ([23a2fbe](https://github.com/morluto/rea/commit/23a2fbe144b724ac258093e3da1b084f071e9cc2))
 * **oci:** keep unobserved directory identity unknown ([#15164](https://github.com/morluto/rea/issues/15164)) ([e98a1e6](https://github.com/morluto/rea/commit/e98a1e66ef231743144911e4dfd136bd7ad65f3f))
 * **oci:** recognize Docker foreign layers ([#15676](https://github.com/morluto/rea/issues/15676)) ([abada9b](https://github.com/morluto/rea/commit/abada9bc76d4fef2bdb9ca90d2ad203b861bc22f))
 * **ogg:** accept compatible OpusHead minor versions ([#16009](https://github.com/morluto/rea/issues/16009)) ([2a96f92](https://github.com/morluto/rea/commit/2a96f92293bb0916c994bf0a24a44686419cbae2))
@@ -2497,6 +2500,7 @@
 * keep onboarding text understandable for everyone ([#15253](https://github.com/morluto/rea/issues/15253)) ([9e32fae](https://github.com/morluto/rea/commit/9e32fae01dda0e0aec6d50971172fd3596996739))
 * **kuna:** document WSL2 for Windows users ([#18346](https://github.com/morluto/rea/issues/18346)) ([e99ed6f](https://github.com/morluto/rea/commit/e99ed6fb8e5947ef905011e54fa4cab584dba71a))
 * **limits:** correct Rust and SQLite producer input defaults ([#15255](https://github.com/morluto/rea/issues/15255)) ([927aefb](https://github.com/morluto/rea/commit/927aefbca26edadd1b002c44011ebd8e78641b03))
+* **mcp:** fix stale Claude Code measurements link in mcp-contracts ([#19172](https://github.com/morluto/rea/issues/19172)) ([1b5c77f](https://github.com/morluto/rea/commit/1b5c77f9e72382c8701f76db77f0cd0c5210ca4a))
 * **mcuboot:** describe SHA-384 and SHA-512 key hashes ([980ad0f](https://github.com/morluto/rea/commit/980ad0f8de7fb44b8f8c0e9bf4527c6e6d1af4cc))
 * **mcuboot:** describe the sig-pure flag ([eebcf45](https://github.com/morluto/rea/commit/eebcf45ece981df102c1ff4468e36bfc8b38824c))
 * **native:** differential verification with an external oracle ([#10290](https://github.com/morluto/rea/issues/10290)) ([69df0cf](https://github.com/morluto/rea/commit/69df0cf968a52c6606f62f03ed2e65c78e544800))
