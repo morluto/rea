@@ -379,6 +379,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "iso9660" ||
     inventory.manifest.root_format === "tar" ||
     inventory.manifest.root_format === "ar" ||
+    inventory.manifest.root_format === "cpio" ||
     inventory.manifest.root_format === "dotnet-resources" ||
     inventory.manifest.root_format === "nso" ||
     inventory.manifest.root_format === "nro" ||

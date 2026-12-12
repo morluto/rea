@@ -84,6 +84,7 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { CpioArtifactReader } from "./CpioArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
 import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
@@ -485,6 +486,18 @@ const NON_ZIP_FORMATS = {
       "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
     createReader: (path, options) =>
       new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
+  }),
+  cpio: container("cpio", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "cpio inventory lists the members of SVR4 newc and crc archives, including the concatenated archives of a Linux initramfs image. Device nodes, FIFOs and sockets are reported as omissions; data after the last trailer, such as a compressed archive, is not read.",
+    createReader: (path, options) =>
+      new CpioArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.cpio,
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "dotnet-resources": container("dotnet-resources", {
     ...EXTRACTABLE_ROLE_CONTAINER,

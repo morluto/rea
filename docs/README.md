@@ -172,6 +172,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)
 - [Unix ar archives](guides/artifacts/ar-archives.md)
+- [cpio archives and Linux initramfs images](guides/artifacts/cpio-archives.md)
 - [MetaTrader compiled programs (EX4 and EX5)](guides/artifacts/mql-programs.md)
 - [Nintendo Switch NSO and NRO executables](guides/firmware/switch-executables.md)
 - [GPU asset headers: DDS, GLB, KTX and KTX2](gpu-asset-headers.md)

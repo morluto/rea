@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  cpioEntryMetadataSchema,
+  cpioMetadataSchema,
+} from "./formatMetadata/cpioMetadata.js";
+import {
   dotnetAssemblyMetadataSchema,
   dotnetAssemblyResourceMetadataSchema,
 } from "./formatMetadata/dotnetAssemblyMetadata.js";
@@ -135,6 +139,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  cpioMetadataSchema,
+  cpioEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -311,6 +317,13 @@ const declarationsByKind: {
    * times vary between otherwise equal builds.
    */
   "tar-entry": declaredFields("typeflag", "mode", "link_name"),
+  cpio: "Its fields come from the archive's own bytes, which content comparison covers.",
+  /**
+   * What a header declares about a member beyond its bytes: its file type and
+   * permission bits. Offsets, inode numbers and link counts are layout;
+   * owners and times vary between otherwise equal builds.
+   */
+  "cpio-entry": declaredFields("file_type", "mode"),
   pyinstaller:
     "Its fields come from the archive's own bytes, which content comparison covers.",
   /** Declaration identity that is stable across archive layout changes. */
