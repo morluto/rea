@@ -1,5 +1,6 @@
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
@@ -14,7 +15,6 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
@@ -94,14 +94,7 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
       (total, region) => total + region.length,
       0,
     );
-    if (declaredBytes > expansionBudget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
+    admitArtifactExpansion(declaredBytes, expansionBudget);
     return {
       entries: layout.regions.map((region) =>
         positionalRegionEntry(region, "mql-program", region.metadata, [
