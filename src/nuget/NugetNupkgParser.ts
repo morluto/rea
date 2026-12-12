@@ -15,6 +15,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -485,7 +486,7 @@ export const parseNugetNupkg = async (
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
   const reader = new ZipReader(
-    new RandomAccessZipReader(source, artifact.path),
+    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,
   );
   const readLocalRange = (at: number, length: number): Promise<Uint8Array> =>

@@ -22,6 +22,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
   zipListingCoverage,
@@ -802,7 +803,10 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
-  const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
+  const reader = new ZipReader(
+    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    ZIP_READER_OPTIONS,
+  );
   const limitations: string[] = [...BASE_LIMITATIONS];
   try {
     const entries: Entry[] = [];
