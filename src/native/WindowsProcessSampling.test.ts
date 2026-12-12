@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import {
+  windowsObservationAuthority as authorityWith,
+  windowsObservationPeTarget,
+} from "../../tests/fixtures/windowsNativeObservation.js";
 
 import { currentRouteCapability } from "../application/binary/BinarySessionStatus.js";
 import {
@@ -29,16 +33,7 @@ import {
   type NativeWindowsProcessSampleSnapshot,
 } from "./WindowsProcessSampling.js";
 
-const peTarget: BinaryTarget = {
-  path: "C:\\Program Files\\Demo\\Demo.exe",
-  sha256: "c".repeat(64),
-  kind: "executable",
-  format: "pe",
-  architecture: "x86_64",
-  availableArchitectures: ["x86_64"],
-  executableRole: "application",
-  managed: false,
-};
+const peTarget = windowsObservationPeTarget("c".repeat(64));
 
 const machOTarget: BinaryTarget = {
   path: "/Applications/Demo.app/Contents/MacOS/Demo",
@@ -48,36 +43,6 @@ const machOTarget: BinaryTarget = {
   architecture: "arm64",
   availableArchitectures: ["arm64"],
 };
-
-const authorityWith = (
-  options: {
-    readonly processSample?: true;
-    readonly protocolStdin?: true;
-  } = {},
-  call = vi.fn(),
-): WindowsNativeAuthority => ({
-  call,
-  inspection: {
-    abiVersion: 1,
-    nodeApiVersion: 8,
-    architecture: "x64",
-    filesystem: {
-      requestedPath: "C:\\Temp\\probe",
-      finalPath: "\\\\?\\C:\\Temp\\probe",
-      filesystem: "NTFS",
-      volumeSerial: "0123456789abcdef",
-      fileId: "0123456789abcdef0123456789abcdef",
-      size: 0,
-      directory: true,
-    },
-    privateDacl: true,
-    privateBridgeDescriptorAccess: true,
-    atomicJobAssignment: true,
-    killOnOwnerClose: true,
-    ...(options.protocolStdin === true ? { protocolStdin: true } : {}),
-    ...(options.processSample === true ? { processSample: true } : {}),
-  },
-});
 
 const makeSnapshot = (
   overrides: Partial<NativeWindowsProcessSampleSnapshot> = {},
@@ -725,7 +690,11 @@ describe("Windows read-only process sampling", () => {
     });
     const runtime = createWindowsProcessSampleRuntime(
       {},
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       launcher,
     );
     const pending = runtime.probe({ pid: 4242 }, controller.signal);
@@ -743,7 +712,10 @@ describe("Windows read-only process sampling", () => {
     let terminated = false;
     let closed = false;
     const authority: WindowsNativeAuthority = {
-      ...authorityWith({ processSample: true, protocolStdin: true }),
+      ...authorityWith({
+        processSample: true,
+        protocolStdin: true,
+      }),
       call: vi.fn((operation: string) => {
         if (operation === "process_spawn")
           return {
@@ -801,7 +773,11 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       () => worker,
     );
     const client = provider.createClient(peTarget);
@@ -980,7 +956,11 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       launcher,
     );
     const client = provider.createClient(peTarget);
@@ -1143,7 +1123,11 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () => authorityWith({ processSample: true, protocolStdin: true }),
+      () =>
+        authorityWith({
+          processSample: true,
+          protocolStdin: true,
+        }),
       launcher,
     );
     const client = provider.createClient(peTarget);
