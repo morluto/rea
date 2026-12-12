@@ -10,7 +10,7 @@ import {
 } from "../../../tests/fixtures/javascriptPrimitiveExpansion.js";
 import { graphForJavaScript as graphFor } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 import * as t from "@babel/types";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { aliasSelectionBudgetSource } from "../../../tests/fixtures/javascriptAliasSelectionBudget.js";
 
 import {
@@ -1596,4 +1596,164 @@ it("projects conditional, side-effectful, and member sequence call targets accur
   expect(
     member.unknowns.filter(({ detail }) => detail.includes("operator operand")),
   ).toEqual([]);
+});
+
+describe("fitAndAdoptFileProjection", () => {
+  const SHA256 = "c".repeat(64);
+  const SHA256_B = "d".repeat(64);
+  const APPLICATION = {
+    graph_id: `jag_${"e".repeat(64)}`,
+    nodes: [],
+  };
+  const makeSource = (path: string, sha256: string, text: string) => ({
+    path,
+    container_sha256: "f".repeat(64),
+    sha256,
+    bytes: Buffer.byteLength(text),
+    inventory_artifact_id: `art_${sha256}`,
+    kind: "javascript" as const,
+    unpacked: false,
+    text: { included: true as const, value: text },
+  });
+
+  it("matches adoptFileProjection bit-for-bit when the projection fits in remaining application capacity", () => {
+    const code = [
+      "export function alpha(v) { return beta(v); }",
+      "export function beta(x) { return eval(x); }",
+    ].join("\n");
+    const file = makeSource("fit.mjs", SHA256, code);
+    const ir = analyzeJavaScriptSemantics(code);
+
+    const legacy = createJavaScriptSemanticGraphProjection({
+      totalNodes: 200,
+      fileNodes: 100,
+      totalUnknowns: 200,
+      fileUnknowns: 100,
+    });
+    const perFileLegacy = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        file,
+        ir,
+        legacy.remainingFileCapacity(),
+      ),
+    );
+    legacy.adoptFileProjection(perFileLegacy);
+    const legacyGraph = legacy.finish(SHA256, APPLICATION);
+
+    const decoupled = createJavaScriptSemanticGraphProjection({
+      totalNodes: 200,
+      fileNodes: 100,
+      totalUnknowns: 200,
+      fileUnknowns: 100,
+    });
+    const perFile = completeSteps(
+      projectJavaScriptSemanticFileSteps(file, ir, decoupled.perFileCapacity()),
+    );
+    decoupled.fitAndAdoptFileProjection(perFile);
+    const decoupledGraph = decoupled.finish(SHA256, APPLICATION);
+
+    expect(decoupledGraph.graph_id).toBe(legacyGraph.graph_id);
+    expect(decoupledGraph.nodes).toHaveLength(legacyGraph.nodes.length);
+    expect(decoupledGraph.relations).toHaveLength(legacyGraph.relations.length);
+    expect(decoupledGraph.unknowns).toHaveLength(legacyGraph.unknowns.length);
+    expect(decoupledGraph.coverage).toEqual(legacyGraph.coverage);
+  });
+
+  it("deterministically trims nodes, unknowns, dangling edges, and unreferenced contexts at the application ceiling", () => {
+    const codeA = Array.from(
+      { length: 8 },
+      (_, idx) =>
+        `export function a${String(idx)}(x) { return x + ${String(idx)}; }`,
+    ).join("\n");
+    const codeB = Array.from(
+      { length: 8 },
+      (_, idx) =>
+        `export function b${String(idx)}(x) { return eval(x) + ${String(idx)}; }`,
+    ).join("\n");
+    const fileA = makeSource("a.mjs", SHA256, codeA);
+    const fileB = makeSource("b.mjs", SHA256_B, codeB);
+    const projA = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        fileA,
+        analyzeJavaScriptSemantics(codeA),
+        {
+          nodes: 100,
+          unknowns: 100,
+        },
+      ),
+    );
+    const projB = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        fileB,
+        analyzeJavaScriptSemantics(codeB),
+        {
+          nodes: 100,
+          unknowns: 100,
+        },
+      ),
+    );
+
+    const builder = createJavaScriptSemanticGraphProjection({
+      totalNodes: projA.nodes.length + 3,
+      fileNodes: 100,
+      totalUnknowns: projA.unknowns.length + 1,
+      fileUnknowns: 100,
+    });
+    builder.fitAndAdoptFileProjection(projA);
+    builder.fitAndAdoptFileProjection(projB);
+    const graph = builder.finish(SHA256, APPLICATION);
+
+    expect(graph.nodes.length).toBeLessThanOrEqual(projA.nodes.length + 3);
+    expect(graph.unknowns.length).toBeLessThanOrEqual(
+      projA.unknowns.length + 1,
+    );
+    expect(graph.coverage.truncated).toBe(true);
+    expect(
+      graph.coverage.limits.some(
+        (limit) => limit.name === "max_semantic_nodes",
+      ),
+    ).toBe(true);
+    const nodeIds = new Set(graph.nodes.map((node) => node.node_id));
+    for (const rel of graph.relations) {
+      expect(nodeIds.has(rel.source_node_id)).toBe(true);
+      expect(nodeIds.has(rel.target_node_id)).toBe(true);
+    }
+    for (const fp of graph.fingerprints)
+      expect(
+        graph.nodes.find((node) => node.node_id === fp.function_node_id)?.kind,
+      ).toBe("function");
+    const contextIds = new Set<string>([
+      ...graph.nodes.map((node) => node.evidence.context_id),
+      ...graph.relations.map((rel) => rel.evidence.context_id),
+      ...graph.unknowns.map((unk) => unk.evidence.context_id),
+      ...graph.fingerprints.map((fp) => fp.evidence.context_id),
+    ]);
+    expect(
+      graph.evidence_contexts.every((ctx) => contextIds.has(ctx.context_id)),
+    ).toBe(true);
+  });
+
+  it("still throws RangeError when a projection exceeds per-file capacity", () => {
+    const code = "export function solo(x) { return x + 1; }";
+    const file = makeSource("over.mjs", SHA256, code);
+    const perFile = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        file,
+        analyzeJavaScriptSemantics(code),
+        {
+          nodes: 50,
+          unknowns: 50,
+        },
+      ),
+    );
+    const builder = createJavaScriptSemanticGraphProjection({
+      totalNodes: 50,
+      fileNodes: 1,
+      totalUnknowns: 50,
+      fileUnknowns: 50,
+    });
+    expect(() => builder.fitAndAdoptFileProjection(perFile)).toThrow(
+      RangeError,
+    );
+  });
 });

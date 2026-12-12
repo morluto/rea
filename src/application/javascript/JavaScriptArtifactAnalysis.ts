@@ -125,7 +125,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       }
       const result = await worker.analyze(
         file,
-        projection.remainingFileCapacity(),
+        projection.perFileCapacity(),
         signal,
         onPhase === undefined ? undefined : (phase) => onPhase(file, phase),
         preloadPaths.has(`${file.container_sha256}:${file.path}`) &&
@@ -153,7 +153,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       }
       const applicationProjectionFailure = facts.applicationProjectionFailure;
       if (facts.projection !== null)
-        projection.adoptFileProjection(facts.projection);
+        projection.fitAndAdoptFileProjection(facts.projection);
       const error = result.ok ? null : result.error.error;
       const limits =
         error instanceof AnalysisResourceConstraintError
