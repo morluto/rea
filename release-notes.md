@@ -2333,6 +2333,7 @@
 * **verification:** collect numeric limit assignments once ([#16037](https://github.com/morluto/rea/issues/16037)) ([a05c260](https://github.com/morluto/rea/commit/a05c2605590ff49e45bbf23639b4403e89060716))
 * **verification:** reuse validated CycloneDX document bytes ([#16054](https://github.com/morluto/rea/issues/16054)) ([995f124](https://github.com/morluto/rea/commit/995f1243e33ab74ede4b94b6d361a3b6f73e1925))
 * **verification:** scan arrow return types in one pass ([#16040](https://github.com/morluto/rea/issues/16040)) ([07bbaee](https://github.com/morluto/rea/commit/07bbaee8940135b2ed6309635d8858ec1ec36cca))
+* **verify:** reuse browser verifier MCP constructors ([0e824bd](https://github.com/morluto/rea/commit/0e824bdff111c3cf4b425967e98130cf82f45459))
 * **verify:** share Android and Harmony MCP lifecycle ([bf3c548](https://github.com/morluto/rea/commit/bf3c548f43bb5b42b64302833fe442e1baf45bf9))
 * **vibe:** share TOML edit context typing ([#16990](https://github.com/morluto/rea/issues/16990)) ([1610a52](https://github.com/morluto/rea/commit/1610a52985c14b53786ca70ebd537195dea6eef0))
 * **views:** build GraphQL filters in the row selector ([#16760](https://github.com/morluto/rea/issues/16760)) ([18715b4](https://github.com/morluto/rea/commit/18715b45acc6b2386538b81e2c5de307ddb6964d))
