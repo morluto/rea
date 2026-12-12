@@ -7,6 +7,7 @@ import { z } from "zod";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { isLowSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import {
   guestFileAnswerBytes,
   guestFileAnswerCeiling,
@@ -54,11 +55,6 @@ const argumentVectorBytes = (argv: readonly string[]): number =>
 
 let source: Promise<string> | undefined;
 
-const isLowSurrogate = (text: string, index: number): boolean => {
-  const code = text.charCodeAt(index);
-  return code >= 0xdc00 && code <= 0xdfff;
-};
-
 /** Pieces of `text` that each fit in one Linux argument and join back to it. */
 const controllerArgumentPieces = (text: string): readonly string[] => {
   const pieces: string[] = [];
@@ -73,7 +69,7 @@ const controllerArgumentPieces = (text: string): readonly string[] => {
       else high = mid - 1;
     }
     let end = low;
-    if (end < text.length && isLowSurrogate(text, end)) end -= 1;
+    if (end < text.length && isLowSurrogate(text.charCodeAt(end))) end -= 1;
     if (end <= start) end = Math.min(text.length, start + 1);
     pieces.push(text.slice(start, end));
     start = end;
