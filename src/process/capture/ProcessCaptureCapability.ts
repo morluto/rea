@@ -20,15 +20,17 @@ export const processCaptureOwnershipUnavailableReason = (
     : undefined;
 
 /** Refuse captures and dry runs with the same host ownership diagnostic. */
-export const processCaptureOwnershipRefusal = (platform: NodeJS.Platform) => {
+export const processCaptureOwnershipRefusal = (
+  platform: NodeJS.Platform,
+): AnalysisCapabilityUnavailableError | undefined => {
   const reason = processCaptureOwnershipUnavailableReason(platform);
-  if (reason !== undefined)
-    return new AnalysisCapabilityUnavailableError(
-      "rea-process",
-      "capture_process_scenario",
-      reason,
-      { userMessage: reason },
-    );
+  if (reason === undefined) return undefined;
+  return new AnalysisCapabilityUnavailableError(
+    "rea-process",
+    "capture_process_scenario",
+    reason,
+    { userMessage: reason },
+  );
 };
 
 /** Dependencies that make the native PTY probe's host boundary testable. */
