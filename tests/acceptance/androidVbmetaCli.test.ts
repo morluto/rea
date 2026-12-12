@@ -42,9 +42,11 @@ cliTest(
       parseEvidence(extracted.json).normalized_result,
     );
     expect(result.output_root).toBe(outputRoot);
-    expect(await readFile(join(outputRoot, "public_key_metadata"))).toEqual(
-      SAMPLE_PUBLIC_KEY_METADATA,
-    );
+    expect(
+      (await readFile(join(outputRoot, "public_key_metadata"))).equals(
+        SAMPLE_PUBLIC_KEY_METADATA,
+      ),
+    ).toBe(true);
   },
 );
 
