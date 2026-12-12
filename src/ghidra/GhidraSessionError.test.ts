@@ -248,7 +248,9 @@ it.each([null, undefined, new Error("original cause")])(
       },
     });
     expect(refreshed.cleanupFailure).toBe(cleanup);
+    expect(refreshed.cleanupIncomplete).toBe(true);
     releaseOwnedCleanup(cleanup);
+    expect(refreshed.cleanupIncomplete).toBe(false);
     expect(refreshed.cleanupFailure?.cleanupIncomplete).toBe(false);
     expect(
       Object.hasOwn(

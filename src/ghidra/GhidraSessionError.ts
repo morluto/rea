@@ -100,6 +100,8 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
     this.configurationFailure = options.configurationFailure;
     this.partialObservation = options.partialObservation;
     this.concurrentCancellation = options.concurrentCancellation;
+    if (options.cleanupFailure !== undefined)
+      this.bindCleanupDependencies([options.cleanupFailure]);
   }
 
   /** Fallback presentation for callers that receive the provider error directly. */
