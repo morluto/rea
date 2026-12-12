@@ -4,6 +4,7 @@ import {
   mbnElfImage,
   mbnElfWithHashSegment,
   mbnLegacyImage,
+  mbnV7HashSegment,
 } from "./qualcommMbnImage.fixture.js";
 import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
 import {
@@ -142,6 +143,13 @@ describe("legacy MBN headers", () => {
     withHeader.writeUInt32LE(552 + 40, 16);
     expect(hasQualcommMbnHeader(withHeader)).toBe(false);
     expect(inspectQualcommMbnImage(withHeader).kind).toBe("unrecognized");
+  });
+
+  it("does not claim a v7 header outside an ELF hash segment", () => {
+    // V7 declares no image size to check a header without magic against.
+    const bytes = mbnV7HashSegment();
+    expect(hasQualcommMbnHeader(bytes)).toBe(false);
+    expect(inspectQualcommMbnImage(bytes).kind).toBe("unrecognized");
   });
 
   it("does not claim a header whose code region is not in the file", () => {

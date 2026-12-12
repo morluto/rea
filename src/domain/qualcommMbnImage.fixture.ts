@@ -167,3 +167,36 @@ export const mbnElfWithHashSegment = ({
     })),
   ]);
 };
+
+/**
+ * The MBN v7 hash segment words of linux-firmware `qcom/sm8550/a740_zap.mbn`,
+ * an ELF with 3 program headers, followed by filler bytes for each region.
+ */
+export const mbnV7HashSegment = (): Buffer => {
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(7, 4); // version
+  header.writeUInt32LE(24, 8); // common metadata size
+  header.writeUInt32LE(0, 12); // QTI metadata size
+  header.writeUInt32LE(224, 16); // OEM metadata size
+  header.writeUInt32LE(144, 20); // hash table size: 3 program headers x 48
+  header.writeUInt32LE(0, 24); // QTI signature size
+  header.writeUInt32LE(0, 28); // QTI certificate chain size
+  header.writeUInt32LE(104, 32); // signature size
+  header.writeUInt32LE(3360, 36); // certificate chain size
+  return Buffer.concat([
+    header,
+    Buffer.alloc(24, 0xc0),
+    Buffer.alloc(224, 0x0e),
+    Buffer.alloc(144, 0x11),
+    Buffer.alloc(104, 0x5a),
+    Buffer.alloc(3360, 0xc3),
+  ]);
+};
+
+/** An ELF-header segment, the v7 hash segment, and one PT_LOAD segment. */
+export const mbnElfWithV7HashSegment = (): Buffer =>
+  mbnElfImage([
+    { type: 0, flags: ELF_HEADER_SEGMENT_FLAGS, data: Buffer.alloc(0) },
+    { type: 0, flags: HASH_SEGMENT_FLAGS, data: mbnV7HashSegment() },
+    { type: 1, flags: 5, data: Buffer.alloc(64, 1) },
+  ]);
