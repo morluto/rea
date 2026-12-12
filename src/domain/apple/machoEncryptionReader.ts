@@ -1,4 +1,5 @@
 import { decodeMachoFixedName } from "./appleMachoNames.js";
+import { hexLiteral } from "../hexLiteral.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { machoWordReader } from "./machoLoadCommands.js";
 import type {
@@ -520,4 +521,4 @@ const decodeSegment = (
   };
 };
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;

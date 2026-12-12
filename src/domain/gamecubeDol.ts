@@ -1,3 +1,4 @@
+import { hexLiteral } from "./hexLiteral.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -52,7 +53,7 @@ interface SlotTables {
   readonly size: number;
 }
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 const readSlots = (
   reader: BinaryReader,
