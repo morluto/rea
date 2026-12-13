@@ -391,24 +391,93 @@ describe("bounded command abandoned output", () => {
 
 describe("bounded command descendant stop", () => {
   const limit = 64 * 1024;
+  const deadlineMs = 200;
+  const realSetTimeout = globalThis.setTimeout;
+  const readySentinel = "setInterval(()=>{},1e9);";
+
+  const waitForReadyFile = async (path: string): Promise<boolean> => {
+    const deadline = performance.now() + 10_000;
+    while (performance.now() < deadline) {
+      try {
+        readFileSync(path);
+        return true;
+      } catch {
+        await new Promise((resolve) => realSetTimeout(resolve, 10));
+      }
+    }
+    try {
+      readFileSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * The completion window starts at spawn. Hold that timer until the child
+   * has installed its handler and written this file, then start it. A busy
+   * runner can take longer than the window to reach that line.
+   */
+  const execAfterReady = async (
+    script: string,
+  ): Promise<{
+    readonly output: BoundedCommandOutput;
+    readonly stopMs: number;
+  }> => {
+    const directory = await createTestTempDirectory("rea-descendant-ready-");
+    const ready = join(directory, "ready");
+    const at = script.lastIndexOf(readySentinel);
+    if (at < 0) throw new Error("descendant script has no ready point");
+    const marked =
+      script.slice(0, at) +
+      "require('node:fs').writeFileSync(process.env.REA_DESCENDANT_READY,'');" +
+      script.slice(at);
+    let signaledAt = 0;
+    let sawReady = false;
+    const schedule = realSetTimeout as unknown as (
+      handler: () => void,
+      timeout?: number,
+    ) => ReturnType<typeof realSetTimeout>;
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    timers.mockImplementation(((handler: () => void, timeout?: number) => {
+      if (timeout !== deadlineMs || typeof handler !== "function")
+        return schedule(handler, timeout);
+      return schedule(() => {
+        void waitForReadyFile(ready).then((seen) => {
+          sawReady = seen;
+          signaledAt = performance.now();
+          handler();
+        });
+      }, 0);
+    }) as unknown as typeof setTimeout);
+    try {
+      const output = await execFileBoundedOutput(
+        process.execPath,
+        ["-e", marked],
+        {
+          env: { ...process.env, REA_DESCENDANT_READY: ready },
+          limit,
+          timeoutMs: deadlineMs,
+        },
+      );
+      expect(sawReady).toBe(true);
+      return { output, stopMs: performance.now() - signaledAt };
+    } finally {
+      timers.mockRestore();
+    }
+  };
 
   it.skipIf(process.platform !== "linux")(
     "settles when a descendant keeps the pipe after the leader exits",
     async () => {
-      const started = performance.now();
       let grandchild: number | undefined;
       try {
-        const output = await execFileBoundedOutput(
-          process.execPath,
-          [
-            "-e",
-            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
-          ],
-          { env: process.env, limit, timeoutMs: 200 },
+        const { output, stopMs } = await execAfterReady(
+          "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
         );
         grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
-        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(stopMs).toBeGreaterThanOrEqual(4_500);
+        expect(stopMs).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable()) {
@@ -424,26 +493,20 @@ describe("bounded command descendant stop", () => {
           }
       }
     },
-    15_000,
+    30_000,
   );
 
   it.skipIf(process.platform !== "linux")(
     "stops a group member that starts while the leader is stopping",
     async () => {
-      const started = performance.now();
       let grandchild: number | undefined;
       try {
-        const output = await execFileBoundedOutput(
-          process.execPath,
-          [
-            "-e",
-            "const {spawn}=require('node:child_process'); process.on('SIGTERM',()=>{ const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.exit(0); }); setInterval(()=>{},1e9);",
-          ],
-          { env: process.env, limit, timeoutMs: 200 },
+        const { output, stopMs } = await execAfterReady(
+          "const {spawn}=require('node:child_process'); process.on('SIGTERM',()=>{ const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{stdio:'inherit'}); process.stderr.write(String(child.pid)+'\\n'); process.exit(0); }); setInterval(()=>{},1e9);",
         );
         grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
-        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(stopMs).toBeGreaterThanOrEqual(4_500);
+        expect(stopMs).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable()) {
@@ -459,26 +522,20 @@ describe("bounded command descendant stop", () => {
           }
       }
     },
-    15_000,
+    30_000,
   );
 
   it.skipIf(process.platform !== "linux")(
     "stops a detached worker forked by the leader signal handler",
     async () => {
-      const started = performance.now();
       let grandchild: number | undefined;
       try {
-        const output = await execFileBoundedOutput(
-          process.execPath,
-          [
-            "-e",
-            "const {spawn}=require('node:child_process'); process.on('SIGTERM',()=>{ const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'ignore'}); child.unref(); const until=Date.now()+250; while(Date.now()<until){} process.stderr.write(String(child.pid)+'\\n'); process.exit(0); }); setInterval(()=>{},1e9);",
-          ],
-          { env: process.env, limit, timeoutMs: 200 },
+        const { output, stopMs } = await execAfterReady(
+          "const {spawn}=require('node:child_process'); process.on('SIGTERM',()=>{ const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'ignore'}); child.unref(); const until=Date.now()+250; while(Date.now()<until){} process.stderr.write(String(child.pid)+'\\n'); process.exit(0); }); setInterval(()=>{},1e9);",
         );
         grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
-        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(stopMs).toBeGreaterThanOrEqual(4_500);
+        expect(stopMs).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable()) {
@@ -494,7 +551,7 @@ describe("bounded command descendant stop", () => {
           }
       }
     },
-    15_000,
+    30_000,
   );
 
   it
@@ -502,7 +559,6 @@ describe("bounded command descendant stop", () => {
     .each(linuxChildListAvailable() ? [false, true] : [false])(
     "records a descendant still running after stop delivery reports %s",
     async (delivered) => {
-      const started = performance.now();
       const originalProcessKill = process.kill.bind(process);
       const groupKill = vi.spyOn(process, "kill").mockImplementation(((
         pid: number,
@@ -519,17 +575,12 @@ describe("bounded command descendant stop", () => {
       }) as typeof process.kill);
       let grandchild: number | undefined;
       try {
-        const output = await execFileBoundedOutput(
-          process.execPath,
-          [
-            "-e",
-            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); setInterval(()=>{},1e9);",
-          ],
-          { env: process.env, limit, timeoutMs: 200 },
+        const { output, stopMs } = await execAfterReady(
+          "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); setInterval(()=>{},1e9);",
         );
         grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
-        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(stopMs).toBeGreaterThanOrEqual(4_500);
+        expect(stopMs).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(output.signalDelivered).toBe(delivered);
         expect(Number.isInteger(grandchild)).toBe(true);
@@ -550,13 +601,12 @@ describe("bounded command descendant stop", () => {
           }
       }
     },
-    15_000,
+    30_000,
   );
 
   it.skipIf(process.platform !== "linux")(
     "keeps a live task after SIGKILL is accepted",
     async () => {
-      const started = performance.now();
       const originalProcessKill = process.kill.bind(process);
       const groupKill = vi.spyOn(process, "kill").mockImplementation(((
         pid: number,
@@ -567,17 +617,12 @@ describe("bounded command descendant stop", () => {
       }) as typeof process.kill);
       let leader: number | undefined;
       try {
-        const output = await execFileBoundedOutput(
-          process.execPath,
-          [
-            "-e",
-            "process.on('SIGTERM',()=>{}); process.stderr.write(String(process.pid)+'\\n'); setInterval(()=>{},1e9);",
-          ],
-          { env: process.env, limit, timeoutMs: 200 },
+        const { output, stopMs } = await execAfterReady(
+          "process.on('SIGTERM',()=>{}); process.stderr.write(String(process.pid)+'\\n'); setInterval(()=>{},1e9);",
         );
         leader = Number(output.stderr.trim());
-        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(stopMs).toBeGreaterThanOrEqual(4_500);
+        expect(stopMs).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(Number.isInteger(leader)).toBe(true);
         if (linuxChildListAvailable()) {
@@ -601,26 +646,20 @@ describe("bounded command descendant stop", () => {
           }
       }
     },
-    15_000,
+    30_000,
   );
 
   it.skipIf(process.platform !== "linux")(
     "stops a detached descendant that does not hold the leader pipes",
     async () => {
-      const started = performance.now();
       let grandchild: number | undefined;
       try {
-        const output = await execFileBoundedOutput(
-          process.execPath,
-          [
-            "-e",
-            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'ignore'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
-          ],
-          { env: process.env, limit, timeoutMs: 200 },
+        const { output, stopMs } = await execAfterReady(
+          "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'ignore'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); process.on('SIGTERM',()=>process.exit(0)); setInterval(()=>{},1e9);",
         );
         grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
-        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
-        expect(performance.now() - started).toBeLessThan(12_000);
+        expect(stopMs).toBeGreaterThanOrEqual(4_500);
+        expect(stopMs).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable()) {
@@ -639,6 +678,6 @@ describe("bounded command descendant stop", () => {
           }
       }
     },
-    15_000,
+    30_000,
   );
 });
