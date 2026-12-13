@@ -23,7 +23,6 @@ import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
@@ -277,13 +276,10 @@ const deliverRetainedSummary = async (
     input,
     overBudget({ kind: "not-retained" }).complete_bytes,
   );
-  // Either the file committed before a later failure, or cleanup stayed
-  // incomplete: report that failure and cleanup owner, with the completed
-  // Evidence preserved as the partial observation instead of dropped.
+  // Either the file committed before a later failure, or staging cleanup
+  // stayed incomplete before commit: report that failure and cleanup owner.
   if (retained?.ok === false && retained.error.reportError !== undefined)
-    return projectFailure(
-      retained.error.reportError.retainPartialObservation(complete),
-    );
+    return projectFailure(retained.error.reportError);
   if (retained?.ok !== true && input.rerunRecoversResult === false)
     return complete;
   return retained?.ok === true
@@ -400,7 +396,6 @@ const retainOverBudgetEvidence = async (
     return err({ reason: sensitiveCachePathReason });
   const {
     retainCliEvidence,
-    retainedCleanupError,
     retainedEvidenceDigest,
     retainedEvidenceBundleDigest,
   } = await import("./cliEvidenceRetention.js");
@@ -434,7 +429,6 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
-    signal: input.signal,
     inputPath: input.callerInputPath,
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
@@ -466,7 +460,7 @@ const retainOverBudgetEvidence = async (
       });
     },
   });
-  const cacheReceipt = (path: string | undefined, bytes: number) => ({
+  const cacheReceipt = (path: string, bytes: number) => ({
     ...bundleReceipt(path, bytes, input),
     // The parent record digest is independent of the complete bundle's cache key.
     record_sha256: recordSha256,
@@ -476,72 +470,16 @@ const retainOverBudgetEvidence = async (
       kept.error.reason,
       input.sensitiveValues ?? [],
     );
-    const remaining =
-      kept.error.fileRemains === true ? kept.error.remainingFile : undefined;
-    // Only this attempt's discarded publication can withdraw its receipt.
-    if (
-      kept.error.committed === undefined &&
-      remaining === undefined &&
-      publishedReceipt !== undefined
-    )
-      clearCliEvidencePublication(publishedReceipt);
-    // Cleanup that could not be confirmed keeps its leases; report it
-    // instead of a plain retention failure, preserving any record that
-    // remains on disk and any primary committed/cleanup failure.
-    if (kept.error.cleanupFailures !== undefined) {
-      const cleanupError = retainedCleanupError(
-        kept.error.cleanupFailures,
-        remaining === undefined
-          ? undefined
-          : { path: remaining.path, bytes: remaining.bytes },
-      );
-      const primary = kept.error.committed ?? kept.error.cleanupIncomplete;
-      // A bundle committed before cancellation carries its receipt on the
-      // primary; composing nests that under primary_error, where delivery
-      // readers do not look. Keep the receipt at the contract field.
-      const primaryReceipt = primary?.diagnostics?.evidence_bundle;
-      const savedReceipt =
-        remaining !== undefined
-          ? cacheReceipt(remaining.path, remaining.bytes)
-          : isRecord(primaryReceipt) && typeof primaryReceipt.bytes === "number"
-            ? cacheReceipt(
-                typeof primaryReceipt.path === "string"
-                  ? primaryReceipt.path
-                  : undefined,
-                primaryReceipt.bytes,
-              )
-            : primary instanceof EvidenceFileError &&
-                primary.published !== undefined
-              ? cacheReceipt(primary.published.path, primary.published.bytes)
-              : undefined;
-      if (savedReceipt !== undefined)
-        recordCliEvidencePublication(savedReceipt);
-      const reportError =
-        primary === undefined
-          ? cleanupError
-          : analysisErrorWithCleanupDependencies(
-              primary,
-              cleanupError,
-              input.operation,
-            );
-      if (savedReceipt !== undefined)
-        reportError.retainDiagnostics({
-          evidence_bundle: savedReceipt as unknown as JsonValue,
-        });
-      const committedPath = remaining?.path ?? attemptedPath;
-      return err({
-        reason: redactedReason,
-        reportError,
-        committed:
-          savedReceipt !== undefined || kept.error.committed !== undefined,
-        ...(committedPath === undefined ? {} : { committedPath }),
-        recordSha256,
-      });
-    }
     // An oversized bundle whose post-write removal failed still survives on
     // disk: report its receipt, paging cursor, and the removal failure.
-    if (remaining !== undefined) {
-      const receipt = cacheReceipt(remaining.path, remaining.bytes);
+    if (
+      kept.error.fileRemains === true &&
+      kept.error.remainingFile !== undefined
+    ) {
+      const receipt = cacheReceipt(
+        kept.error.remainingFile.path,
+        kept.error.remainingFile.bytes,
+      );
       recordCliEvidencePublication(receipt);
       return ok({
         path: receipt.path,
@@ -549,6 +487,13 @@ const retainOverBudgetEvidence = async (
         retentionFailure: redactedReason,
       });
     }
+    // Only this attempt's discarded publication can withdraw its receipt.
+    if (
+      kept.error.committed === undefined &&
+      kept.error.fileRemains !== true &&
+      publishedReceipt !== undefined
+    )
+      clearCliEvidencePublication(publishedReceipt);
     if (kept.error.committed !== undefined)
       return err({
         reason: redactedReason,
@@ -569,24 +514,6 @@ const retainOverBudgetEvidence = async (
   }
   const receipt = cacheReceipt(kept.value.path, kept.value.bytes);
   recordCliEvidencePublication(receipt);
-  // The record was kept, but cleanup after it could not be confirmed:
-  // report the unfinished cleanup with the published receipt preserved.
-  if (kept.value.cleanupFailures !== undefined)
-    return err({
-      reason: redactExplicitText(
-        `Retained-Evidence cleanup could not be confirmed: ${kept.value.cleanupFailures.map((failure) => errorMessage(failure.cleanupCause)).join("; ")}`,
-        input.sensitiveValues ?? [],
-      ),
-      reportError: retainedCleanupError(kept.value.cleanupFailures, {
-        path: kept.value.path,
-        bytes: kept.value.bytes,
-      }).retainDiagnostics({
-        evidence_bundle: receipt as unknown as JsonValue,
-      }),
-      committed: true,
-      committedPath: kept.value.path,
-      recordSha256,
-    });
   return ok({ path: receipt.path, receipt });
 };
 

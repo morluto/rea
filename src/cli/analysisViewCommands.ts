@@ -19,19 +19,13 @@ import type { CliInstance } from "./types.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
-import type { Evidence } from "../domain/evidence.js";
-import {
-  renewRetainedEvidence,
-  retainedCleanupError,
-  type RetainedCleanupFailure,
-} from "./cliEvidenceRetention.js";
+import { renewRetainedEvidence } from "./cliEvidenceRetention.js";
 
 /** The Evidence files a successful view read: its file source and bundle. */
 const renewReadRetainedEvidence = async (
   document: unknown,
   bundlePath: string | undefined,
-  signal: AbortSignal,
-) => {
+): Promise<void> => {
   const { retention } = cliPublicationInvocation();
   const source =
     typeof document === "object" && document !== null
@@ -43,45 +37,8 @@ const renewReadRetainedEvidence = async (
     (source as { readonly kind?: unknown }).kind === "evidence-file"
       ? (source as { readonly path?: unknown }).path
       : undefined;
-  const failures: RetainedCleanupFailure[] = [];
-  for (const path of [sourcePath, bundlePath]) {
-    if (typeof path !== "string") continue;
-    const cleanupFailures = await renewRetainedEvidence(
-      path,
-      retention,
-      Date.now(),
-      signal,
-    );
-    if (cleanupFailures !== undefined) failures.push(...cleanupFailures);
-  }
-  return failures.length === 0 ? undefined : failures;
-};
-/**
- * Renewal is best-effort, except cleanup that could not be confirmed: its
- * owners are reported with the completed view preserved as the partial
- * observation, not discarded or replaced by the error alone.
- */
-const renewalCleanupFailure = async (
-  document: unknown,
-  bundlePath: string | undefined,
-  signal: AbortSignal,
-  completed: Evidence,
-) => {
-  const cleanupFailures = await renewReadRetainedEvidence(
-    document,
-    bundlePath,
-    signal,
-  );
-  return cleanupFailures === undefined
-    ? undefined
-    : {
-        error: "Application workflow failed",
-        ...projectAnalysisError(
-          retainedCleanupError(cleanupFailures).retainPartialObservation(
-            completed,
-          ),
-        ),
-      };
+  for (const path of [sourcePath, bundlePath])
+    if (typeof path === "string") await renewRetainedEvidence(path, retention);
 };
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
@@ -188,15 +145,7 @@ export const registerAnalysisViewCommands = (
         signal,
       );
       // Reading a retained record renews its age in the private cache.
-      const renewalFailure = result.ok
-        ? await renewalCleanupFailure(
-            document,
-            bundlePath,
-            signal,
-            result.value,
-          )
-        : undefined;
-      if (renewalFailure !== undefined) return renewalFailure;
+      if (result.ok) await renewReadRetainedEvidence(document, bundlePath);
       // Preserve the inline command's existing error label without copying
       // the authenticated completed Evidence or its partial observation.
       return result.ok
