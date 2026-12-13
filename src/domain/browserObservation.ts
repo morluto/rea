@@ -132,23 +132,25 @@ const browserSocketAuthority = (
 };
 
 const httpLoopbackEndpointSchema = (message: string) =>
-  declaredCheckedPattern(z.string().min(1), EXPLICIT_PORT_ENDPOINT_PATTERN)
-    .transform((value, context) => {
-      const url = URL.parse(value);
-      const origin =
-        url === null ? undefined : httpDiscoveryOrigin(value, url);
-      if (origin !== undefined) return origin;
-      context.addIssue({
-        code: "custom",
-        // The rule names the one accepted form, whether or not the value parsed.
-        message,
-      });
-      return z.NEVER;
+  declaredCheckedPattern(
+    z.string().min(1),
+    EXPLICIT_PORT_ENDPOINT_PATTERN,
+  ).transform((value, context) => {
+    const url = URL.parse(value);
+    const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
+    if (origin !== undefined) return origin;
+    context.addIssue({
+      code: "custom",
+      // The rule names the one accepted form, whether or not the value parsed.
+      message,
     });
+    return z.NEVER;
+  });
 
 /** Loopback-only HTTP endpoint accepted for a user-owned CDP browser. */
-export const browserEndpointSchema =
-  httpLoopbackEndpointSchema(HTTP_ENDPOINT_MESSAGE);
+export const browserEndpointSchema = httpLoopbackEndpointSchema(
+  HTTP_ENDPOINT_MESSAGE,
+);
 
 /** Loopback-only HTTP discovery endpoint of a Node.js inspector. */
 export const inspectorEndpointSchema = httpLoopbackEndpointSchema(
