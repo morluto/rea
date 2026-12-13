@@ -994,14 +994,15 @@ it("keeps a caller-selected short timeout healthy and reports its advisory as in
 
 describe("Apple Events attribution advisory", () => {
   const hopper = "/Applications/Hopper Disassembler.app/Contents/MacOS/hopper";
-  const registration = (client: string): ClientRegistrationStatus => ({
-    client,
-    config_path: `/fixture/home/${client}.json`,
-    command_identity: "owned",
-    command: ["/current/rea", "mcp"],
-    state: "aligned",
-    remediation: null,
-  });
+  const registration = (client: string) =>
+    ({
+      client,
+      config_path: `/fixture/home/${client}.json`,
+      command_identity: "owned",
+      command: ["/current/rea", "mcp"],
+      state: "aligned",
+      remediation: null,
+    }) satisfies ClientRegistrationStatus;
   const appleEventsChecks = (checks: readonly { readonly name: string }[]) =>
     checks.filter(({ name }) => name.startsWith("registration_apple_events:"));
 
@@ -1119,7 +1120,7 @@ describe("Apple Events attribution advisory", () => {
       host({
         configuredHopperPath: hopper,
         clientRegistrations: () =>
-          Promise.resolve([
+          Promise.resolve<ClientRegistrationStatus[]>([
             {
               ...registration("claude_desktop"),
               state: "stale",

@@ -416,7 +416,7 @@ const collectDoctorFacts = async (
       ...registrationAppleEventsChecks(
         identity.value.registrations,
         host.platform,
-        providers.hopperConfigured || providers.hopperDiscovered,
+        providers.hopperConfigured || providers.hopperDiscovered === true,
       ),
       ...registrationEnvironmentChecks(
         identity.value.registrations,
