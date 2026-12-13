@@ -11,8 +11,5 @@
   "src/javascript/analysis/JavaScriptAnalysisWorker.ts": 6,
   "src/javascript/recovery/RecoveryFiles.ts": 1,
   "src/jeb/JebProvider.ts": 1,
-  "src/kuna/KunaSessionClient.ts": 1,
-  "src/server/ErrorEvidenceTransport.ts": 2,
-  "src/server/ProgressiveToolCatalog.ts": 1,
-  "src/server/ToolResultDelivery.ts": 1
+  "src/kuna/KunaSessionClient.ts": 1
 }
