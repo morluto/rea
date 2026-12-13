@@ -290,7 +290,6 @@ export class LldbCallTracer implements NativeCallTracer {
       targetStopped: true,
       identityInspections: [],
     };
-    let primaryFailure: AnalysisError | undefined;
     const finalized = await runOwned(
       async (): Promise<Result<NativeCallTrace, AnalysisError>> => {
         try {
@@ -332,10 +331,8 @@ export class LldbCallTracer implements NativeCallTracer {
         providerId: PROVIDER,
         operation: OPERATION,
         signal,
-        inspectPrimary: (primary) => {
-          if (!primary.ok) primaryFailure = primary.error;
-        },
-        close: async () => {
+        close: async (primary) => {
+          const primaryFailure = primary.ok ? undefined : primary.error;
           if (owner.files.hasPending) this.#pendingCleanup = owner;
           if (this.#pendingCleanup === owner) {
             // A primary that already reports this cleanup keeps owning it;

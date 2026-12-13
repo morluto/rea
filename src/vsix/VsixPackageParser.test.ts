@@ -1,3 +1,4 @@
+import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
@@ -298,6 +299,67 @@ it.each([
     ]);
   },
 );
+
+it.each([
+  [
+    "with comments",
+    '{/* translators */ "demo.run.title":"Run // Demo"}',
+    "Run // Demo",
+  ],
+  [
+    "with trailing commas",
+    '{"demo.run.title":{"message":"Run","comment":["Hint",],},}',
+    "Run",
+  ],
+  [
+    "with a syntax error after a title",
+    '{"demo.run.title":"Run",,}',
+    undefined,
+  ],
+])("handles a default catalog %s", async (_label, catalog, title) => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: {
+        commands: [{ command: "demo.run", title: "%demo.run.title%" }],
+      },
+    }),
+    extraMembers: { "extension/package.nls.json": catalog },
+  });
+  const result = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  expect(result.contributes.commands).toEqual([
+    {
+      command: "demo.run",
+      title: "%demo.run.title%",
+      ...(title === undefined ? {} : { default_title: title }),
+    },
+  ]);
+  if (title === undefined)
+    expect(result.limitations).toContain(
+      "Could not parse default command titles from extension/package.nls.json: invalid JSONC.",
+    );
+});
+
+it("enforces the catalog value budget when a comment contains a quote", async () => {
+  const values = "0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: {
+        commands: [{ command: "demo.run", title: "%demo.run.title%" }],
+      },
+    }),
+    extraMembers: {
+      "extension/package.nls.json": `{/* " */ "demo.run.title":"Run","padding":[${values}0]}`,
+    },
+  });
+  const result = await parseVsixPackage(bytes, artifactOf(bytes), {
+    ...defaults,
+    max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+  });
+  expect(result.contributes.commands).toEqual([
+    { command: "demo.run", title: "%demo.run.title%" },
+  ]);
+  expect(result.limitations.join(" ")).toContain("manifest JSON allowance");
+});
 
 it.each([null, {}, { message: 42 }, { message: "   " }])(
   "preserves the raw title when a translation has no usable message (%j)",
@@ -779,40 +841,12 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
       ]),
     ),
   });
-  // The end-of-central-directory record declares the archive's entry total.
-  const packed = Buffer.from(bytes);
-  const declared = packed.readUInt16LE(
-    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  await expectZipEnumerationEntryLimit(bytes, (maximum) =>
+    parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_entries: maximum,
+    }),
   );
-  expect(declared).toBeGreaterThan(20);
-  const original = ZipReader.prototype.getEntriesGenerator;
-  let yielded = 0;
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-      for await (const entry of original.call(this, options)) {
-        yielded += 1;
-        yield entry;
-      }
-      return true;
-    });
-  try {
-    await expect(
-      parseVsixPackage(bytes, artifactOf(bytes), {
-        ...defaults,
-        max_entries: 2,
-      }),
-    ).rejects.toMatchObject({
-      constructor: ParseFailureError,
-      failure: {
-        kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: declared },
-      },
-    });
-    expect(yielded).toBe(3);
-  } finally {
-    enumeration.mockRestore();
-  }
 });
 
 it("refuses a vsixmanifest larger than the metadata budget before reading it", async () => {

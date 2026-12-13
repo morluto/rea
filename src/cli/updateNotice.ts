@@ -289,6 +289,7 @@ export const availableUpdate = (
   const checkedAt = Date.now();
   if (
     cached === undefined ||
+    checkedAt < cached.checkedAt ||
     checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS
   )
     scheduleRefresh(file, checkedAt, cached?.latest, environment);

@@ -1,6 +1,7 @@
 import type { Readable } from "node:stream";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   N64_CHECKSUM_END,
   N64_FORMAT,
@@ -20,7 +21,6 @@ import {
   artifactFixedLimitFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
 import {
   createExactArtifactRead,
@@ -130,14 +130,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     const expansionBudget =
       this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     const required = n64RomMemberBytes(fileSize, order);
-    if (required > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        required,
-        "memory",
-      );
+    admitArtifactExpansion(required, expansionBudget);
   }
 
   /**

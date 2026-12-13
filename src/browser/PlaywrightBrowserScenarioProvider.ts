@@ -260,7 +260,6 @@ const runScenario = async (
   const steps: BrowserScenarioStep[] = [];
   let cleanup: BrowserScenarioPartialObservation["capture"]["browser"]["cleanup"] =
     "incomplete";
-  let primary: AnalysisError | undefined;
   let incompleteCleanup:
     | {
         readonly reason: string;
@@ -331,10 +330,8 @@ const runScenario = async (
       providerId: PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       signal: options.signal,
-      inspectPrimary: (result) => {
-        if (!result.ok) primary = result.error;
-      },
-      close: async () => {
+      close: async (result) => {
+        const primary = result.ok ? undefined : result.error;
         try {
           cleanup = await session.close();
         } catch (cause: unknown) {

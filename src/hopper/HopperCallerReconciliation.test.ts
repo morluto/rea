@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { err, ok } from "../domain/result.js";
 import type { HopperClient } from "./HopperClient.js";
+import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { reconcileHopperCallers } from "./HopperCallerReconciliation.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import {
@@ -16,13 +17,6 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 
-const identity = (address: string) => ({
-  address,
-  name: address,
-  symbol: null,
-  classification: null,
-  body: { available: false as const, reason: "unknown" },
-});
 const target = identity("0x2000");
 const caller = identity("0x3000");
 const edge = {
