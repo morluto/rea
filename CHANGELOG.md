@@ -68,6 +68,8 @@
 
 - Bound model-artifact pages by their serialized size while preserving every selected row, including isolated oversized rows and subsequent pages. [#18523](https://github.com/morluto/rea/pull/18523). Thanks @xu91102.
 
+- Point JavaScript recovery refusals on unsupported hosts to the manual workflow for analyzing recovered modules. [#11750](https://github.com/morluto/rea/pull/11750). Thanks @ID-VerNe.
+
 - Bound retained Interface Builder pages by serialized size while preserving document filters, decoder truncation, oversized rows and continuation. [#18601](https://github.com/morluto/rea/pull/18601). Thanks @ShuaixinHuang01.
 
 - Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong.

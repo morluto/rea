@@ -10,14 +10,9 @@ the workflow based on host support:
   directory together. Each input retains its own snapshot, digest and byte-range
   provenance; inputs and recovered code are never executed. Recovery requires a
   caller-supplied Wakaru on Linux x64 and `prlimit`; see [the recovery guide](https://github.com/morluto/rea/blob/main/docs/guides/javascript/javascript-recovery.md).
-- **Unsupported host (e.g. Windows) or integrated recovery unavailable:** run
-  Wakaru (or an equivalent recovery process) externally to produce a recovered
-  modules directory, then analyze that directory with
-  `analyze_javascript_application`. Do not claim integrated
-  `recover_javascript_sources` availability or REA-managed guarantees for this
-  manual path (no REA `analysis_input`/`manifest.json`/`reports` binding and no
-  REA snapshot/publication/rollback/provenance contract unless separately
-  produced and verified). See [manual recovery on unsupported hosts](https://github.com/morluto/rea/blob/main/docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows).
+- **Unsupported host (for example, Windows):** when a recovery tool has
+  produced a modules directory, use `analyze_javascript_application` on that
+  directory. See [manual recovery on unsupported hosts](https://github.com/morluto/rea/blob/main/docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows).
 
 Use `analyze_javascript_application` directly on the operator-supplied ASAR or
 extracted tree. When the question concerns known source paths and the connected
