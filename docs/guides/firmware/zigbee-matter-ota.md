@@ -63,7 +63,8 @@ Root `format_metadata` has kind `matter-ota`:
 | `software_version`, `software_version_string`                        | Version number and its display string                                                           |
 | `payload_size`                                                       | Payload length from the header                                                                  |
 | `min_applicable_software_version`, `max_applicable_software_version` | Optional range of installed versions the update applies to                                      |
-| `release_notes_url`                                                  | Optional URL, recorded as text and never fetched                                                |
+| `release_notes_url`                                                  | Optional URL text, with transport userinfo removed; never fetched                               |
+| `release_notes_url_credentials_redacted`                             | Whether URL credentials were removed                                                            |
 | `image_digest_type`, `image_digest_algorithm`                        | IANA hash algorithm ID and its name when REA knows it                                           |
 | `image_digest`, `computed_digest`, `digest_status`                   | Declared digest, REA's digest of the payload, and `valid`, `invalid` or `unsupported-algorithm` |
 | `unknown_header_tags`                                                | Header context tags beyond the ten the format defines                                           |
@@ -71,7 +72,7 @@ Root `format_metadata` has kind `matter-ota`:
 
 The header is Matter TLV. REA requires an anonymous structure with the required
 fields at their expected types, and refuses repeated tags, truncated elements,
-UTF-8 strings that are not valid UTF-8, and bytes after the structure. The
+UTF-8 strings that are not valid UTF-8 (including unknown and nested fields), and bytes after the structure. The
 prefix, header and `payload_size` must add up to `total_size`.
 
 REA reads the whole header before parsing it, so

@@ -199,6 +199,27 @@ it("inventories a Matter OTA image, verifies its digest and extracts the payload
   ).toBe(true);
 });
 
+it("preserves release-note spelling without retaining authentication", async () => {
+  const image = buildMatterOtaImage({
+    releaseNotesUrl:
+      "https://fixture-user:fixture-password@EXAMPLE.invalid/a/../notes?password=keep#part",
+  });
+  const path = await writeOta("release-notes.ota", image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      release_notes_url:
+        "https://EXAMPLE.invalid/a/../notes?password=keep#part",
+      release_notes_url_credentials_redacted: true,
+    },
+  });
+  expect(JSON.stringify(snapshot)).not.toContain(
+    "fixture-user:fixture-password",
+  );
+});
+
 it("checks truncated SHA-256 digests by their leading bytes", async () => {
   const payload = Buffer.from("short digest payload");
   const file = buildMatterOtaImage({

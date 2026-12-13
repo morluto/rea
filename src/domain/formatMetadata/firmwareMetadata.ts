@@ -1064,6 +1064,7 @@ export const matterOtaMetadataSchema = z.strictObject({
   min_applicable_software_version: uint32.nullable(),
   max_applicable_software_version: uint32.nullable(),
   release_notes_url: z.string().nullable(),
+  release_notes_url_credentials_redacted: z.boolean(),
   image_digest_type: uint8,
   /** IANA Named Information name of the digest type; null when REA does not know it. */
   image_digest_algorithm: z.string().nullable(),

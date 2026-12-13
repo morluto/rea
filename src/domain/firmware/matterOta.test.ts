@@ -71,6 +71,64 @@ describe("Matter OTA domain parser", () => {
     });
   });
 
+  it.each([
+    {
+      input:
+        "https://fixture-user:fixture-password@EXAMPLE.invalid/a/../notes?password=keep#part",
+      expected: "https://EXAMPLE.invalid/a/../notes?password=keep#part",
+      redacted: true,
+    },
+    {
+      input: "https://EXAMPLE.invalid/a/../notes?password=keep#part",
+      expected: "https://EXAMPLE.invalid/a/../notes?password=keep#part",
+      redacted: false,
+    },
+    {
+      input: "//fixture-user:fixture-password@EXAMPLE.invalid/notes",
+      expected: "//EXAMPLE.invalid/notes",
+      redacted: true,
+    },
+  ])(
+    "excludes only release-note URL userinfo: $input",
+    ({ input, expected, redacted }) => {
+      expect(
+        headerOf(buildMatterOtaImage({ releaseNotesUrl: input })),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          releaseNotesUrl: expected,
+          releaseNotesUrlCredentialsRedacted: redacted,
+        },
+      });
+    },
+  );
+
+  it.each([
+    { label: "unknown top-level", raw: Buffer.from([0x2c, 12, 2, 0xc3, 0x28]) },
+    {
+      label: "unknown nested",
+      raw: Buffer.from([0x35, 12, 0x2c, 0, 2, 0xc3, 0x28, 0x18]),
+    },
+  ])("validates UTF-8 in $label fields", ({ raw }) => {
+    const header = encodeMatterOtaHeaderTlv([...required, { tag: 12, raw }]);
+    const offset =
+      MATTER_OTA_PREFIX_BYTES + header.indexOf(Buffer.from([0xc3, 0x28]));
+    expect(parseMatterOtaHeader(header)).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "malformed", field: "header_tlv", offset } },
+    });
+    const valid = Buffer.from(raw);
+    valid[valid.indexOf(0x28)] = 0xa9;
+    expect(
+      parseMatterOtaHeader(
+        encodeMatterOtaHeaderTlv([...required, { tag: 12, raw: valid }]),
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { unknownTags: [12] },
+    });
+  });
+
   it("accepts any integer width, skips unknown nested containers and reports unknown tags", () => {
     const header = encodeMatterOtaHeaderTlv([
       { tag: 0, uint: 0xfff1, width: 8 },

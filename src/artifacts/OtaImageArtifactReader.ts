@@ -425,6 +425,8 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
       min_applicable_software_version: header.minApplicableSoftwareVersion,
       max_applicable_software_version: header.maxApplicableSoftwareVersion,
       release_notes_url: header.releaseNotesUrl,
+      release_notes_url_credentials_redacted:
+        header.releaseNotesUrlCredentialsRedacted,
       image_digest_type: header.imageDigestType,
       image_digest_algorithm: algorithm?.name ?? null,
       image_digest: declaredDigest,

@@ -7,6 +7,7 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+import { redactRecordedTransportUrl } from "../recordedTransportUrl.js";
 
 /**
  * Matter OTA image file (Matter Core Specification, OTA Software Update file
@@ -68,6 +69,7 @@ export interface MatterOtaHeader {
   readonly minApplicableSoftwareVersion: number | null;
   readonly maxApplicableSoftwareVersion: number | null;
   readonly releaseNotesUrl: string | null;
+  readonly releaseNotesUrlCredentialsRedacted: boolean;
   readonly imageDigestType: number;
   readonly imageDigest: Buffer;
   /** Context tags the header carries beyond the ones defined for it. */
@@ -136,12 +138,7 @@ export const parseMatterOtaPrefix = (
 type TlvValue =
   | { readonly kind: "uint"; readonly value: bigint }
   | { readonly kind: "int"; readonly value: bigint }
-  | {
-      readonly kind: "utf8";
-      readonly value: Buffer;
-      /** File offset of the string's first byte. */
-      readonly offset: number;
-    }
+  | { readonly kind: "utf8"; readonly value: string }
   | { readonly kind: "bytes"; readonly value: Buffer }
   | { readonly kind: "other" };
 
@@ -185,12 +182,12 @@ const readTlvStructure = (
   header: Buffer,
   base: number,
 ): Result<Map<number, TlvValue>, MatterOtaParseError> => {
-  const fail = (offset: number, detail: string) =>
+  const fail = (offset: number, detail: string, field = "header_tlv") =>
     err(
       malformedInput(
         "matter-ota",
         `byte offset ${String(base + offset)}: ${detail}`,
-        { offset: base + offset, field: "header_tlv" },
+        { offset: base + offset, field },
       ),
     );
   const view = BinaryReader.fromView(header, true, "matter-ota");
@@ -253,11 +250,27 @@ const readTlvStructure = (
           `TLV string of ${declared.toString()} bytes runs past the header`,
         );
       const length = Number(declared);
-      const bytes = Buffer.from(view.range(cursor, length, "TLV string"));
-      value =
-        type <= 0x0f
-          ? { kind: "utf8", value: bytes, offset: base + cursor }
-          : { kind: "bytes", value: bytes };
+      const bytes = view.range(cursor, length, "TLV string");
+      if (type <= 0x0f) {
+        // Validate even strings in unknown fields before their values are discarded.
+        const text = decodeUtf8PreservingBomOrNull(bytes);
+        if (text === null) {
+          const field =
+            contextTag === 3
+              ? "SoftwareVersionString"
+              : contextTag === 7
+                ? "ReleaseNotesURL"
+                : "header_tlv";
+          return fail(
+            cursor,
+            "Matter OTA TLV string is not valid UTF-8",
+            field,
+          );
+        }
+        value = { kind: "utf8", value: text };
+      } else {
+        value = { kind: "bytes", value: Buffer.from(bytes) };
+      }
       cursor += length;
     } else if (type >= 0x15 && type <= 0x17) {
       depth += 1;
@@ -308,24 +321,9 @@ export const parseMatterOtaHeader = (
       ? value.value
       : undefined;
   };
-  // Matter TLV UTF-8 strings must be valid UTF-8; a lossy decode would
-  // replace the source bytes, so invalid text refuses the header.
-  const utf8 = (
-    tag: number,
-    name: string,
-  ): Result<string | undefined, MatterOtaParseError> => {
+  const textField = (tag: number): string | undefined => {
     const value = fields.get(tag);
-    if (value?.kind !== "utf8") return ok(undefined);
-    const text = decodeUtf8PreservingBomOrNull(value.value);
-    return text === null
-      ? err(
-          malformedInput(
-            "matter-ota",
-            `byte offset ${String(value.offset)}: Matter OTA ${name} (context tag ${String(tag)}) is not valid UTF-8`,
-            { offset: value.offset, field: name },
-          ),
-        )
-      : ok(text);
+    return value?.kind === "utf8" ? value.value : undefined;
   };
   const optional = (tag: number) => fields.has(tag);
 
@@ -335,9 +333,7 @@ export const parseMatterOtaHeader = (
   if (productId === undefined) return missing(1, "ProductID");
   const softwareVersion = uint(2, 0xffff_ffffn);
   if (softwareVersion === undefined) return missing(2, "SoftwareVersion");
-  const softwareVersionStringText = utf8(3, "SoftwareVersionString");
-  if (!softwareVersionStringText.ok) return softwareVersionStringText;
-  const softwareVersionString = softwareVersionStringText.value;
+  const softwareVersionString = textField(3);
   if (softwareVersionString === undefined)
     return missing(3, "SoftwareVersionString");
   const payloadSize = uint(4, BigInt(Number.MAX_SAFE_INTEGER));
@@ -348,11 +344,10 @@ export const parseMatterOtaHeader = (
   const maxApplicable = uint(6, 0xffff_ffffn);
   if (optional(6) && maxApplicable === undefined)
     return missing(6, "MaxApplicableSoftwareVersion");
-  const releaseNotesUrlText = utf8(7, "ReleaseNotesURL");
-  if (!releaseNotesUrlText.ok) return releaseNotesUrlText;
-  const releaseNotesUrl = releaseNotesUrlText.value;
+  const releaseNotesUrl = textField(7);
   if (optional(7) && releaseNotesUrl === undefined)
     return missing(7, "ReleaseNotesURL");
+  const releaseNotes = redactRecordedTransportUrl(releaseNotesUrl ?? null);
   const imageDigestType = uint(8, 0xffn);
   if (imageDigestType === undefined) return missing(8, "ImageDigestType");
   const digest = fields.get(9);
@@ -376,7 +371,8 @@ export const parseMatterOtaHeader = (
       minApplicable === undefined ? null : Number(minApplicable),
     maxApplicableSoftwareVersion:
       maxApplicable === undefined ? null : Number(maxApplicable),
-    releaseNotesUrl: releaseNotesUrl ?? null,
+    releaseNotesUrl: releaseNotes.url,
+    releaseNotesUrlCredentialsRedacted: releaseNotes.url_credentials_redacted,
     imageDigestType: Number(imageDigestType),
     imageDigest: digest.value,
     unknownTags: [...fields.keys()]
