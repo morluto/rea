@@ -10,7 +10,7 @@ import {
   AnalysisCleanupLeaseGroup,
   AnalysisCleanupLease,
 } from "../resources/index.js";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,8 +63,48 @@ export interface OpenedScenarioBrowser {
   readonly page: Page;
   readonly browser: Pick<Browser, "contexts" | "close" | "version">;
   readonly profilePath: string | undefined;
+  readonly storageCdpEndpoint?: string | undefined;
   readonly cleanup: PlaywrightScenarioBrowserCleanupOwner;
 }
+
+const parseDevToolsActivePort = (content: string): string => {
+  const lines = content.replace(/(?:\r?\n)+$/u, "").split(/\r?\n/u);
+  if (lines.length !== 2)
+    throw new Error("DevToolsActivePort must contain a port line and path line.");
+  const [portLine, pathLine] = lines as [string, string];
+  if (!/^[1-9][0-9]*$/u.test(portLine))
+    throw new Error("DevToolsActivePort port is invalid.");
+  const port = Number(portLine);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
+    throw new Error("DevToolsActivePort port is out of range.");
+  if (
+    !pathLine.startsWith("/devtools/browser/") ||
+    pathLine.length <= "/devtools/browser/".length ||
+    /\s/u.test(pathLine) ||
+    [...pathLine].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })
+  )
+    throw new Error("DevToolsActivePort browser path is invalid.");
+  return new URL(`ws://127.0.0.1:${portLine}${pathLine}`).toString();
+};
+
+const readLaunchedStorageCdpEndpoint = async (
+  profilePath: string,
+): Promise<string> => {
+  try {
+    return parseDevToolsActivePort(
+      await readFile(join(profilePath, "DevToolsActivePort"), "utf8"),
+    );
+  } catch (cause: unknown) {
+    throw new BrowserObservationError(OPERATION, "protocol_error", {
+      cause,
+      detail:
+        "Launched Chromium did not expose a valid DevToolsActivePort browser socket.",
+    });
+  }
+};
 
 /** A retryable obligation that must hold before the browser transport closes. */
 export interface PlaywrightScenarioBrowserReleaseGate {
@@ -1026,6 +1066,9 @@ export const openPlaywrightScenarioBrowser = async (
   const executablePath = scenario.browser.executable_path;
   const headless = scenario.browser.headless;
   const chromiumSandbox = chromiumSandboxEnabled(environment, platform);
+  const needsStorageCdp =
+    scenario.storage.local_storage.length > 0 ||
+    scenario.storage.session_storage.length > 0;
   let launchStarted = false;
   try {
     await chmod(profilePath, 0o700);
@@ -1057,10 +1100,12 @@ export const openPlaywrightScenarioBrowser = async (
           chromiumSandbox,
           // Termux's Chromium cannot create its renderer process through Android's
           // executable boundary and Android lacks a writable /dev/shm.
-          args:
-            platform === "android"
+          args: [
+            ...(platform === "android"
               ? ["--single-process", "--disable-dev-shm-usage"]
-              : [],
+              : []),
+            ...(needsStorageCdp ? ["--remote-debugging-port=0"] : []),
+          ],
         }),
       commandTimeoutMs,
       "launch",
@@ -1105,12 +1150,16 @@ export const openPlaywrightScenarioBrowser = async (
     if (browser === null)
       throw new BrowserObservationError(OPERATION, "protocol_error");
     const page = context.pages()[0] ?? (await context.newPage());
+    const storageCdpEndpoint = needsStorageCdp
+      ? await readLaunchedStorageCdpEndpoint(profilePath)
+      : undefined;
     throwIfScenarioCancelled(options.signal);
     return {
       context,
       page,
       browser,
       profilePath,
+      ...(storageCdpEndpoint === undefined ? {} : { storageCdpEndpoint }),
       cleanup,
     };
   } catch (cause: unknown) {

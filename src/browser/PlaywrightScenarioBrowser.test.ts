@@ -1828,3 +1828,134 @@ it("keeps discovered transport credentials out of projected handshake timeouts",
   expect(projected).not.toContain("fixture-user");
   expect(projected).not.toContain("fixture-password");
 });
+
+it("enables and validates DevToolsActivePort in launch mode only when non-cookie storage seeds exist", async () => {
+  const createContext = (activePortContent: string | undefined) => {
+    const close = vi.fn(async () => undefined);
+    const page = {} as Page;
+    const browser = {
+      contexts: () => [],
+      close: async () => undefined,
+      version: () => "153.0.0.0",
+    } as unknown as Browser;
+    const context = {
+      browser: () => browser,
+      pages: () => [page],
+      newPage: async () => page,
+      close,
+    } as unknown as BrowserContext;
+    const launch = vi.fn(
+      async (dir: string, _options?: { readonly args?: readonly string[] }) => {
+        if (activePortContent !== undefined)
+          await writeFile(join(dir, "DevToolsActivePort"), activePortContent);
+        return context;
+      },
+    );
+    return { close, launch };
+  };
+
+  const seededScenario = browserScenarioSchema.parse({
+    ...launchScenario,
+    storage: {
+      local_storage: [
+        {
+          origin: "https://example.test",
+          entries: [
+            { name: "probe", value: { source: "literal", value: "v" } },
+          ],
+        },
+      ],
+    },
+  });
+  const seededStub = createContext("42424\n/devtools/browser/abc-123\n");
+  const openedSeeded = await openPlaywrightScenarioBrowser(
+    seededScenario,
+    {},
+    {
+      launcher: {
+        launchPersistentContext: seededStub.launch as never,
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connection");
+        },
+      },
+    },
+  );
+  expect(seededStub.launch.mock.calls[0]?.[1]?.args).toEqual([
+    "--remote-debugging-port=0",
+  ]);
+  expect(openedSeeded.storageCdpEndpoint).toBe(
+    "ws://127.0.0.1:42424/devtools/browser/abc-123",
+  );
+  await openedSeeded.cleanup.close();
+  expect(seededStub.close).toHaveBeenCalledOnce();
+  await expect(access(openedSeeded.profilePath!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  const cookiesOnlyScenario = browserScenarioSchema.parse({
+    ...launchScenario,
+    storage: {
+      cookies: [
+        {
+          name: "c",
+          value: { source: "literal", value: "v" },
+          destination: { url: "https://example.test/" },
+          http_only: false,
+          secure: false,
+          same_site: "Lax",
+        },
+      ],
+    },
+  });
+  const cookieStub = createContext(undefined);
+  const openedCookies = await openPlaywrightScenarioBrowser(
+    cookiesOnlyScenario,
+    {},
+    {
+      launcher: {
+        launchPersistentContext: cookieStub.launch as never,
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connection");
+        },
+      },
+    },
+  );
+  expect(cookieStub.launch.mock.calls[0]?.[1]?.args).toEqual([]);
+  expect(openedCookies.storageCdpEndpoint).toBeUndefined();
+  await openedCookies.cleanup.close();
+
+  for (const invalidContent of [
+    undefined,
+    "not-a-port\n/devtools/browser/abc\n",
+    "70000\n/devtools/browser/abc\n",
+    "42424\n/devtools/page/abc\n",
+    "42424\n/devtools/browser/\n",
+    "42424\n/devtools/browser/abc\nextra\n",
+  ]) {
+    const invalidStub = createContext(invalidContent);
+    const failure = await openPlaywrightScenarioBrowser(
+      seededScenario,
+      {},
+      {
+        launcher: {
+          launchPersistentContext: invalidStub.launch as never,
+          connectOverCDP: async () => {
+            throw new Error("Unexpected connection");
+          },
+        },
+      },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      _tag: "BrowserObservationError",
+      reason: "protocol_error",
+    });
+    expect(invalidStub.close).toHaveBeenCalledOnce();
+    const launchedProfile = invalidStub.launch.mock.calls[0]?.[0] as string;
+    await expect(access(launchedProfile)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }
+});
