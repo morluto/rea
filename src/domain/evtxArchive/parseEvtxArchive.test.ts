@@ -423,7 +423,6 @@ describe("parseEvtxArchive chunk headers", () => {
     const end = padded.readUInt32LE(0x30);
     const hidden = record(8);
     hidden.copy(padded, end);
-    padded.writeBigUInt64LE(8n, 0x20);
     padded.writeUInt32LE(end + hidden.length, 0x30);
     padded.writeUInt32LE(chunkCrc(padded), 0x7c);
     const archive = parsed(evtx([padded]));
