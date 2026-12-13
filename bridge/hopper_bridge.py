@@ -34,14 +34,11 @@ MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536870887
 # opens every connection with a health request carrying a 64-character hex
 # token, so 4 KiB leaves ample room while keeping an unauthenticated peer
 # from making the bridge buffer or parse a full-size request. This mirrors
-# the Cutter bridge hello ceiling.
+# the Cutter bridge hello ceiling. The request envelope itself is unchanged:
+# the token is read from the parsed frame, so field order and spacing stay
+# whatever the client sent, and parsing is bounded by this ceiling until
+# authentication succeeds.
 PREAUTH_FRAME_MAX_BYTES = 4 * 1024
-# The client serializes requests as {"id":...,"token":...,"method":...}, so
-# the token can be verified from the frame prefix before the payload is
-# parsed as JSON. Anything that does not match this shape is refused.
-_REQUEST_TOKEN_PREFIX = re.compile(
-    rb'\{"id":([0-9]{1,19}),"token":"([^"\\]{0,128})","method":"'
-)
 
 
 def _bridge_max_request_bytes_constraint():
@@ -1711,16 +1708,9 @@ def _serve_connection(connection):
             authenticated = False
             should_stop = False
             try:
-                # Verify the token from the frame prefix before parsing the
-                # payload, so an unauthenticated peer cannot choose how much
-                # JSON work the bridge does.
-                prefix = _REQUEST_TOKEN_PREFIX.match(line)
-                if prefix is not None:
-                    request_id = int(prefix.group(1))
-                if prefix is None or not hmac.compare_digest(
-                    prefix.group(2), REA_TOKEN.encode("utf-8")
-                ):
-                    raise PermissionError("Invalid bridge capability")
+                # The frame ceiling above bounds this parse until the token
+                # check below succeeds, so an unauthenticated peer cannot
+                # choose how much JSON work the bridge does.
                 try:
                     request = json.loads(line.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -1785,10 +1775,6 @@ def _serve_connection(connection):
                 response = {"id": response_id, "error": diagnostic}
             _write_message(file, response)
             if should_stop:
-                break
-            if not connection_authenticated:
-                # A peer that cannot prove the token does not get to keep
-                # the single-client slot or probe further frames.
                 break
     except (ConnectionError, OSError):
         # A lost client cannot confirm document closure or revoke this run.
