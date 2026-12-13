@@ -332,6 +332,7 @@
 * **guidance:** report an oversized guide file as over its allowance ([#15568](https://github.com/morluto/rea/issues/15568)) ([a1a0f42](https://github.com/morluto/rea/commit/a1a0f4287cc8e9ee8e4d0f8b3f23269f3696dc3e))
 * **har:** accept captures from pinned Playwright 1.65.1 ([#18771](https://github.com/morluto/rea/issues/18771)) ([b9f157a](https://github.com/morluto/rea/commit/b9f157af17725e31f7f045ebbfcc069e94fd7a17))
 * **hopper-verifier:** restore npm run verify:hopper on current main ([#11800](https://github.com/morluto/rea/issues/11800)) ([25970da](https://github.com/morluto/rea/commit/25970da814db999d207396c2849e83397af6bca6))
+* **hopper:** cap bridge frames until authentication ([#19333](https://github.com/morluto/rea/issues/19333)) ([d6c0530](https://github.com/morluto/rea/commit/d6c0530d1cfbfd59a510ceb80df100edaaafed92))
 * **hopper:** clarify publisher verification failures ([aeea7c2](https://github.com/morluto/rea/commit/aeea7c25ede5c5e6b16198e60c0eb0475ff6f5d8))
 * **hopper:** derive cancel and timeout outcomes from one request stage ([#15354](https://github.com/morluto/rea/issues/15354)) ([9258370](https://github.com/morluto/rea/commit/9258370c14e8dd5ea11b4c9aa57843e65bd72dd9))
 * **hopper:** name list_documents for unknown document refusals ([#17130](https://github.com/morluto/rea/issues/17130)) ([35b0c40](https://github.com/morluto/rea/commit/35b0c40a7f564ab5f68a838cf439f83ac0822958))
