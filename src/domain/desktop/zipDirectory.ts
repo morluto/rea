@@ -15,8 +15,12 @@ import {
   zipEndUsesSingleVolume,
 } from "../zipEndOfCentralDirectory.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
-import { readZipCentralExtent } from "../zip/zipCentralHeader.js";
+import {
+  ZIP_CENTRAL_HEADER,
+  readZipCentralExtent,
+} from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "../zip/zipExtraFields.js";
+import type { ZipLocalRecord } from "../zip/zipMemberRegion.js";
 
 const UTF8_NAME = 0x800;
 const UNIX_TYPE = 0o170000;
@@ -32,6 +36,10 @@ export interface ZipDirectory {
   readonly records: readonly Uint8Array[];
   /** Entries the caller keeps. An empty directory is left out, and a directory that carries bytes counts only when requested. */
   readonly count: number;
+  /** Every central record's claim on the bytes before the directory, including entries the caller does not keep. */
+  readonly locals: readonly ZipLocalRecord[];
+  /** A record uses a Zip64 size or offset this scan does not expand, so those claims cannot account for the member region. */
+  readonly zip64: boolean;
 }
 
 /** Where the directory ends, how long it is and the offset it declares, from the end record and any Zip64 one. */
@@ -155,8 +163,11 @@ export const scanZipDirectory = (
   const start = located.end - located.size;
   if (start < 0) return undefined;
   const records: Uint8Array[] = [];
+  const locals: ZipLocalRecord[] = [];
+  let zip64 = false;
   let count = 0;
   let seen = 0;
+  const zip64Sentinel = 0xffffffff;
   for (let at = start; at < located.end;) {
     const extent = readZipCentralExtent(reader, at, located.end);
     if (!extent.ok) return undefined;
@@ -176,7 +187,28 @@ export const scanZipDirectory = (
     // A directory mark does not mean the record is empty. The state view
     // still skips those records. A scan that must see their bytes asks to keep
     // one whose compressed or uncompressed size is not zero.
-    const carriesBytes = reader.u32(at + 20) !== 0 || reader.u32(at + 24) !== 0;
+    const compressedSize = reader.u32(
+      at + ZIP_CENTRAL_HEADER.compressedSizeOffset,
+    );
+    const uncompressedSize = reader.u32(
+      at + ZIP_CENTRAL_HEADER.uncompressedSizeOffset,
+    );
+    const localOffset = reader.u32(at + ZIP_CENTRAL_HEADER.localHeaderOffset);
+    if (
+      compressedSize === zip64Sentinel ||
+      uncompressedSize === zip64Sentinel ||
+      localOffset === zip64Sentinel
+    )
+      zip64 = true;
+    locals.push({
+      offset: localOffset,
+      compressedSize,
+      uncompressedSize,
+      crc32: reader.u32(at + 16),
+      zip64: false,
+      dataDescriptor: (reader.u16(at + 8) & 0x8) !== 0,
+    });
+    const carriesBytes = compressedSize !== 0 || uncompressedSize !== 0;
     if (!directory || (payloadDirectories && carriesBytes)) {
       count += 1;
       if (records.length < keep) records.push(bytes.subarray(at, next));
@@ -185,7 +217,14 @@ export const scanZipDirectory = (
     at = next;
   }
   if (BigInt(seen) !== located.entries) return undefined;
-  return { start, declaredOffset: located.declaredOffset, records, count };
+  return {
+    start,
+    declaredOffset: located.declaredOffset,
+    records,
+    count,
+    locals,
+    zip64,
+  };
 };
 
 /** The kept records and an end record for them alone, which follow the entries in the archive a reader is given. */

@@ -27,6 +27,19 @@ it("returns a deflate member marked with the MS-DOS directory bit", async () => 
   expect(Buffer.from(read.value[0]?.bytes ?? []).toString()).toBe(text);
 });
 
+it("refuses a local member the central directory does not list", async () => {
+  const read = await readZipMemberBytes(
+    zipArchive([
+      { name: "hidden.txt", data: "secret", listed: false },
+      { name: "profile.txt", data: "hello" },
+    ]),
+  );
+  expect(read).toEqual({
+    ok: false,
+    error: "not a readable zip archive",
+  });
+});
+
 it("refuses a listing past the file budget instead of skipping the rest", async () => {
   const read = await readZipMemberBytes(
     zipArchive([

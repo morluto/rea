@@ -85,6 +85,25 @@ it("finds a secret in a zip after a prepended stub", async () => {
   ).toEqual({ handles: ["master"] });
 });
 
+it("refuses a deflated member the central directory does not list", async () => {
+  const filler = "0123456789".repeat(200);
+  const zip = zipArchive([
+    {
+      name: "hidden.txt",
+      data: `${filler}${VALUE}${filler}`,
+      listed: false,
+    },
+    { name: "profile.txt", data: "hello" },
+  ]);
+  expect(zip.includes(VALUE)).toBe(false);
+  expect(secretsIn(zip, [...SECRETS])).toEqual([]);
+  const scan = await scanSeedFile({ path: "seed/profile.zip", bytes: zip }, [
+    ...SECRETS,
+  ]);
+  expect(closedReason(scan)).toBe("not a readable zip archive");
+  expect(JSON.stringify(scan)).not.toContain(VALUE);
+});
+
 it("publishes a zip that does not hold the secret", async () => {
   const zip = zipArchive([{ name: "profile.txt", data: "hello" }]);
   expect(

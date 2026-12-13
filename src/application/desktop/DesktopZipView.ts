@@ -30,6 +30,11 @@ import {
   boundedDirectoryTail,
   scanZipDirectory,
 } from "../../domain/desktop/zipDirectory.js";
+import {
+  accountZipMemberRegion,
+  type ZipLocalRecord,
+  type ZipMemberRegionAccount,
+} from "../../domain/zip/zipMemberRegion.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
@@ -137,6 +142,45 @@ export interface ZipMemberBytes {
 const carriesMemberData = (entry: Entry): entry is FileEntry =>
   "getData" in entry;
 
+const LOCAL_HEADER_SIGNATURE = [0x50, 0x4b, 0x03, 0x04] as const;
+
+/**
+ * The central directory's local claims cover the bytes before it, aside from
+ * a leading stub that holds no local file header. A gap elsewhere can hide a
+ * deflated member the directory does not list.
+ */
+const listedMembersCover = (
+  bytes: Uint8Array,
+  locals: readonly ZipLocalRecord[],
+  account: ZipMemberRegionAccount,
+  directoryStart: number,
+): boolean => {
+  if (account.unlocatedHeaders > 0 || account.unverifiedExtents > 0)
+    return false;
+  if (account.unaccountedRanges === 0) return true;
+  const prefix =
+    locals.length === 0
+      ? directoryStart
+      : locals.reduce(
+          (least, record) => Math.min(least, record.offset),
+          directoryStart,
+        );
+  if (
+    account.unaccountedRanges !== 1 ||
+    account.firstUnaccountedOffset !== 0 ||
+    account.unaccountedBytes !== prefix
+  )
+    return false;
+  const head = bytes.subarray(0, Math.min(prefix, bytes.length));
+  for (let at = 0; at + LOCAL_HEADER_SIGNATURE.length <= head.length; at += 1) {
+    if (
+      LOCAL_HEADER_SIGNATURE.every((byte, index) => head[at + index] === byte)
+    )
+      return false;
+  }
+  return true;
+};
+
 /** An entry's bytes, or why this archive's budgets refuse the read. */
 const readMember = async (
   entry: FileEntry,
@@ -220,6 +264,24 @@ export const readZipMemberBytes = async (
   const members: ZipMemberBytes[] = [];
   let spent = 0;
   try {
+    if (opened.directory.zip64) return err(UNREADABLE_ZIP);
+    const account = await accountZipMemberRegion(
+      opened.directory.locals,
+      opened.directory.start,
+      (offset, length) =>
+        Promise.resolve(
+          bytes.subarray(offset, Math.min(bytes.length, offset + length)),
+        ),
+    );
+    if (
+      !listedMembersCover(
+        bytes,
+        opened.directory.locals,
+        account,
+        opened.directory.start,
+      )
+    )
+      return err(UNREADABLE_ZIP);
     if (opened.directory.count > opened.directory.records.length)
       return err(
         `lists ${String(opened.directory.count)} files, and the scan reads ${String(policy.zip_entries)}`,
