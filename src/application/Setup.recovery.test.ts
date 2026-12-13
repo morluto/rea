@@ -23,19 +23,16 @@ import { setupCleanupError, SetupCleanupOwner } from "./SetupCleanupOwner.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok } from "../domain/result.js";
 import { SetupSkillInstallError } from "./SetupSkill.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  setupClientAt,
+  supportedClientRegistrationProfile,
+} from "../../tests/fixtures/clientRegistrationProfile.js";
 
 describe("setup workflow", () => {
   it("rejects Node 25 before applying setup actions", async () => {
     const host = new FakeSetupHost();
     host.nodeVersion = "25.1.0";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
 
     const result = await runSetup(
       { ...options(true, true), installSkill: true, clientIds: ["codex"] },
@@ -99,13 +96,7 @@ describe("setup workflow", () => {
   it("reports a failed config rollback with its destination and recovery backup", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/fixture/codex.json",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/fixture/codex.json")];
     host.clientResults.set("codex", {
       status: "failed",
       reason: "rollback",
@@ -186,13 +177,7 @@ describe("setup recovery and readiness guidance", () => {
     host.hopper = "/Applications/Hopper";
     host.doctorHealthy = false;
     host.scopedDoctorHealthy = true;
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     const readinessScope = {
       clients: ["codex"],
       providers: [] as string[],
@@ -469,13 +454,7 @@ describe("setup scoped readiness", () => {
     const platformHost = new FakeSetupHost("win32");
     platformHost.hopper = "/Applications/Hopper";
     platformHost.skill = "unchanged";
-    platformHost.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    platformHost.clients = [setupClientAt("codex", "/codex.toml")];
     const windowsAgent = await runSetup(
       { ...options(true), clientIds: ["codex"] },
       platformHost,
@@ -501,13 +480,7 @@ describe("setup scoped readiness", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     host.productRegistrations = [
       {
         client: "codex",
@@ -537,13 +510,7 @@ describe("setup scoped readiness", () => {
     const host = new FakeSetupHost("win32");
     host.hopper = "C:\\Hopper\\Hopper.exe";
     host.unsupportedHopperVersion = true;
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "C:\\codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "C:\\codex.toml")];
     host.scopedDoctorHealthy = true;
 
     const result = await runSetup(
@@ -590,13 +557,7 @@ describe("setup scoped readiness", () => {
     host.javaHome = "/usr/lib/jvm/jdk-21";
     host.doctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
 
     const result = await runSetup(
       { ...options(true), clientIds: ["codex"] },
@@ -919,13 +880,7 @@ describe("setup cancellation", () => {
     async (completed) => {
       const host = new FakeSetupHost();
       host.hopper = "/Applications/Hopper";
-      host.clients = [
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath: "/fixture/codex.toml",
-        },
-      ];
+      host.clients = [setupClientAt("codex", "/fixture/codex.toml")];
       const controller = new AbortController();
       const reason = new Error("cancel after client write");
       host.configureClient = async () => {
@@ -1011,13 +966,7 @@ describe("setup cancellation", () => {
 describe("setup cancellation during installation and cleanup", () => {
   it("carries the caller's cancellation into the Hopper install", async () => {
     const host = new FakeSetupHost("darwin");
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     const controller = new AbortController();
     const reason = new Error("stop setup");
     let received: AbortSignal | undefined;
@@ -1068,16 +1017,8 @@ describe("setup cancellation during final cleanup", () => {
       const host = new FakeSetupHost();
       host.hopper = "/Applications/Hopper";
       host.clients = [
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath: "/fixture/codex.toml",
-        },
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: "/fixture/cursor.json",
-        },
+        setupClientAt("codex", "/fixture/codex.toml"),
+        setupClientAt("cursor", "/fixture/cursor.json"),
       ];
       for (const [name, result] of Object.entries(clients))
         host.clientResults.set(name, result);
@@ -1128,13 +1069,7 @@ describe("setup cancellation during final cleanup", () => {
     const reason = new Error("cancel during final cleanup");
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/fixture/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/fixture/codex.toml")];
     host.clientResults.set("codex", {
       status: "configured",
       backupPath: "/fixture/codex.bak",
