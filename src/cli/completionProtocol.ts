@@ -4,6 +4,7 @@ import {
   declaredOptionType,
   isCountOption,
   optionFlagName,
+  optionKeysByFlag,
 } from "./optionFields.js";
 
 /**
@@ -204,11 +205,8 @@ const optionKey = (
   options: z.ZodObject,
   alias: Readonly<Record<string, string>> | undefined,
 ): string | undefined => {
-  const keys = Object.keys(options.shape);
-  if (token.startsWith("--")) {
-    const raw = token.slice(2);
-    return keys.find((key) => optionFlagName(key) === raw);
-  }
+  if (token.startsWith("--"))
+    return optionKeysByFlag(Object.keys(options.shape)).get(token.slice(2));
   if (token.length === 2 && alias !== undefined)
     return Object.entries(alias).find(([, short]) => short === token[1])?.[0];
   return undefined;

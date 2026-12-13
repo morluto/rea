@@ -3,6 +3,7 @@ import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 
 import { uniqueSorted } from "../canonicalOrdering.js";
+import { incrementCount } from "../valueCounts.js";
 import type { JavaScriptSemanticCallAnalysis } from "./javascriptSemanticCalls.js";
 import type {
   JavaScriptSemanticCallable,
@@ -55,10 +56,9 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
     calls.callSites,
     ({ callerCallableId }) => callerCallableId,
   );
-  const captureCountByCallable = countByOwner(
-    calls.closureCaptures,
-    ({ callableId }) => callableId,
-  );
+  const captureCountByCallable = new Map<string, number>();
+  for (const { callableId } of calls.closureCaptures)
+    incrementCount(captureCountByCallable, callableId);
   const promiseEffectsByOwner = groupByOwner(promises, ownerId);
   const eventEffectsByOwner = groupByOwner(events, ownerId);
   const timerEffectsByOwner = groupByOwner(timers, ownerId);
@@ -159,18 +159,6 @@ const groupByOwner = <T, K extends string | null>(
     appendToMapList(grouped, owner, value);
   }
   return grouped;
-};
-
-const countByOwner = <T, K extends string | null>(
-  values: readonly T[],
-  getOwner: (value: T) => K,
-): Map<K, number> => {
-  const counts = new Map<K, number>();
-  for (const value of values) {
-    const owner = getOwner(value);
-    counts.set(owner, (counts.get(owner) ?? 0) + 1);
-  }
-  return counts;
 };
 
 interface FingerprintSyntax {

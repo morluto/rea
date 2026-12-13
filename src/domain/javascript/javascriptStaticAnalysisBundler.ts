@@ -285,10 +285,11 @@ const recoverBundlerModule = (
       : (identifierBindingId(bindings, loader) ?? null);
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
-  const asyncChunks = collectBundlerAsyncChunkKeys(
+  const asyncChunks = collectBundlerCallArgumentValues(
     factory,
     requireBindingId,
     bindings,
+    "e",
     roles.unusedDefaults,
   );
   if (typeof factory.start === "number" && typeof factory.end === "number") {
@@ -382,22 +383,6 @@ const runtimeMetadata = (
     unknownAsyncChunkKeys: asyncChunks.unknown,
   };
 };
-
-const collectBundlerAsyncChunkKeys = (
-  factory: BundlerFunction,
-  requireBindingId: string | null,
-  bindings: JavaScriptSemanticAnalysisState,
-  unusedDefaults: ReadonlySet<t.Node>,
-): StaticValues =>
-  requireBindingId === null
-    ? { values: [], unknown: 0 }
-    : collectBundlerCallArgumentValues(
-        factory,
-        requireBindingId,
-        bindings,
-        "e",
-        unusedDefaults,
-      );
 
 const collectBundlerCallArgumentValues = (
   factory: BundlerFunction,

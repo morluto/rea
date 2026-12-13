@@ -356,7 +356,8 @@ functions have an LSDA, or which ranges have no exact symbol. No
 `open_binary` or target execution is required. The CLI equivalent is
 `inspect-elf-unwind-ranges PATH`. Preserve artifact SHA-256, FDE start and
 end, containing section, exact symbol name, CIE index, LSDA, and personality.
-Page later ranges with `offset` and `limit`. A missing `.eh_frame` is
+The default page holds up to 64 ranges. Pass `page.next_offset` as `offset`
+when present, or set `limit` explicitly. A missing `.eh_frame` is
 observed absence of that declaration and of `PT_GNU_EH_FRAME`, not proof the
 image has no functions. Header disagreement is a limitation and does not drop
 decoded ranges. `.debug_frame` is reported present or absent and is not
@@ -507,7 +508,7 @@ which rules match one explicit local file. It runs the installed `yara` command
 (`REA_YARA_COMMAND` or `yara` on `PATH`) with an argument list, never a shell,
 and needs no `open_binary`. REA ships no rules and downloads nothing; do not
 write or fetch rules unless asked. The CLI equivalent is
-`inspect-yara-matches PATH --rule_paths RULE`. Cite the file SHA-256 and each
+`inspect-yara-matches PATH --rule-paths RULE`. Cite the file SHA-256 and each
 rule file SHA-256 with the matched rules, tags, meta, and string offsets.
 `data` is yara's display text; read `length` bytes at `file_offset` for exact
 bytes. `coverage.status: "partial"` means string matches beyond `max_matches`
@@ -1275,6 +1276,20 @@ offset 0. The MIPS lane admits ELF, and `raw-binary` does not admit
 big-endian MIPS, so REA does not open this image as MIPS. See
 [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md).
 
+Lua precompiled chunks (`lua-bytecode`, `luac` output for Lua 5.1 to 5.4) are
+detected from the `\x1bLua` signature and use the same inspection and
+extraction workflows. `root_format_metadata` holds the version, byte order,
+declared sizes, conversion checks and prototype count. Each function
+prototype is a member `prototypes/<index>/code.bin` holding its instruction
+array, with its line range, declared counts and nesting in the entry metadata.
+Constant values and debug names are not decoded, and nothing is disassembled
+or run; a Lua-aware disassembler for the reported version reads the extracted
+bytes. `raw-binary` does not admit them. A declared width REA does not decode,
+a truncated chunk or a tree past the prototype, nesting or path ceilings is
+refused with the field and offset. LuaJIT chunks (`\x1bLJ`) are not
+recognized. See
+[Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md).
+
 PlayStation executables (`psx-exe`) are detected from the `PS-X EXE` magic,
 not the filename (`SLUS_000.01`, `PSX.EXE`), and use the same inspection and
 extraction workflows. `root_format_metadata` holds the initial PC and GP,
@@ -1377,6 +1392,26 @@ LZ4-decoded within `artifact_limits.expanded_bytes` and their SHA-256 compared
 with the header (`hash_status`). Truncated or over-budget segments stay listed
 with unavailable content. See
 [Switch executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/switch-executables.md).
+
+## UEFI firmware and NVRAM
+
+Use `inspect_uefi_firmware` for a volume, file and section map and
+`inspect_uefi_nvram` for variable store headers, names and byte ranges.
+`extract_uefi_firmware` writes selected files to a new absolute
+`output_directory` whose parent already exists.
+
+MCP returns summaries for map inspection and extraction. To page either result,
+call `inspect_analysis_view` with `source.kind` set to `"retained-evidence"`,
+`source.evidence_id` set to the summary's `normalized_result.parent_evidence_id`,
+and one of these views.
+
+- For firmware volumes, use `{"kind":"uefi-firmware","collection":"volumes"}`.
+  Use `files` or `sections` to page those collections instead.
+- For published files, use `{"kind":"uefi-extraction","collection":"files"}`.
+  Use `derivations` or `gaps` to inspect coverage without repeating extraction.
+
+Request `detail: "complete"` for full inline Evidence over MCP. The one-shot
+CLI returns complete Evidence. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvram-variable-stores).
 
 ## ESP images
 

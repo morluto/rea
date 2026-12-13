@@ -209,6 +209,8 @@ const nodePaths = (node: ApplicationNode): string[] => {
       paths.push(observation.properties.path);
     const applicationPath = ownedApplicationPath(observation);
     if (applicationPath !== undefined) paths.push(applicationPath);
+    const workerPath = anchoredWorkerPath(node, observation);
+    if (workerPath !== undefined) paths.push(workerPath);
     if (rawApplicationFile) continue;
     if (typeof observation.properties.resolved_path === "string")
       paths.push(observation.properties.resolved_path);
@@ -268,6 +270,22 @@ const ownedApplicationPath = (
   return undefined;
 };
 
+// A Node Worker filename anchored at the source directory names one exact
+// file even when the artifact lacks it; the runtime may still load that path.
+const anchoredWorkerPath = (
+  node: ApplicationNode,
+  observation: ApplicationNode["observations"][number],
+): string | undefined => {
+  const properties = observation.properties;
+  return node.kind === "worker" &&
+    properties.path_base === "source-directory" &&
+    (properties.resolution_status === "not-found" ||
+      properties.resolution_status === "unavailable") &&
+    typeof properties.candidate_path === "string"
+    ? properties.candidate_path
+    : undefined;
+};
+
 // Native declaration matching is needed only without an owned logical path.
 const isRawApplicationFileObservation = (
   observation: ApplicationNode["observations"][number],
@@ -304,21 +322,18 @@ const nativeDeclarationPaths = (
       : [];
   });
   const normalized = (windows: boolean) => {
-    const values = declarations.flatMap(({ path, sourcePath }) => {
+    const values = new Map<string, (typeof declarations)[number]>();
+    for (const { path, sourcePath } of declarations) {
       if (windows && (win32.isAbsolute(path) || /^[a-z]:/iu.test(path)))
-        return [];
+        continue;
       const normalizedPath = relativeLogicalPath(
         windows ? path.replaceAll("\\", "/") : path,
       );
-      return normalizedPath === null
-        ? []
-        : [{ path: normalizedPath, sourcePath }];
-    });
-    return [
-      ...new Map(
-        values.map((value) => [JSON.stringify(value), value]),
-      ).values(),
-    ].sort(
+      if (normalizedPath === null) continue;
+      const value = { path: normalizedPath, sourcePath };
+      values.set(JSON.stringify(value), value);
+    }
+    return [...values.values()].sort(
       (left, right) =>
         compareUnicodeCodePoints(left.path, right.path) ||
         compareUnicodeCodePoints(left.sourcePath ?? "", right.sourcePath ?? ""),
@@ -531,21 +546,20 @@ const relativeLogicalPath = (value: string): string | null => {
 
 const uniqueMappedPaths = (
   values: readonly MappedRuntimePath[],
-): MappedRuntimePath[] =>
-  [
-    ...new Map(
-      values.map((value) => [
-        JSON.stringify([
-          value.basis,
-          value.path,
-          value.fileStyle,
-          value.nativeRelativePath,
-          value.artifactPrefix,
-        ]),
-        value,
+): MappedRuntimePath[] => {
+  const paths = new Map<string, MappedRuntimePath>();
+  for (const value of values)
+    paths.set(
+      JSON.stringify([
+        value.basis,
+        value.path,
+        value.fileStyle,
+        value.nativeRelativePath,
+        value.artifactPrefix,
       ]),
-    ).values(),
-  ].sort(
+      value,
+    );
+  return [...paths.values()].sort(
     (left, right) =>
       compareUnicodeCodePoints(left.path, right.path) ||
       compareUnicodeCodePoints(left.basis, right.basis) ||
@@ -555,3 +569,4 @@ const uniqueMappedPaths = (
       ) ||
       compareUnicodeCodePoints(left.artifactPrefix, right.artifactPrefix),
   );
+};

@@ -40,7 +40,7 @@ import {
 } from "../../domain/desktop/hostIdentity.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import { analysisErrorWithCloseRejection } from "../../domain/analysisErrorCleanup.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 import { err } from "../../domain/result.js";
@@ -117,18 +117,13 @@ const taskFileFailure = (path: string, error: AnalysisError): AnalysisError => {
   const userMessage = json
     ? `The task file ${path} is not valid UTF-8 JSON (${detail}).`
     : `The task file ${path} could not be read (${detail}).`;
-  return new AnalysisInputError(
-    OPERATION,
-    {
-      userMessage,
-      remediationAction: json
-        ? "Repair the task file, then export again."
-        : "Pass a regular JSON file, such as the task describe-desktop-application-task drafts.",
-      conformsToInputContract: true,
-      cause: error,
-    },
-    [{ path: ["task"], reason: "invalid_value", message: userMessage }],
-  );
+  return invalidAnalysisInputValue(OPERATION, ["task"], userMessage, {
+    remediationAction: json
+      ? "Repair the task file, then export again."
+      : "Pass a regular JSON file, such as the task describe-desktop-application-task drafts.",
+    conformsToInputContract: true,
+    cause: error,
+  });
 };
 
 /** The task file's JSON; a failed cleanup is reported with the read failure, if any, as its primary. */

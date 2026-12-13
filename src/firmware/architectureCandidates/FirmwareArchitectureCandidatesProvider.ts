@@ -4,7 +4,7 @@ import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   withStableArtifactHandle,
 } from "../../resources/index.js";
@@ -29,8 +29,8 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
       OPERATION,
     );

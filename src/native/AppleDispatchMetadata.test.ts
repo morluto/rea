@@ -1502,6 +1502,286 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
   });
 });
 
+/** A 4,803-byte C++ struct encoding, longer than one 4 KiB page. */
+const longTypeEncoding = `{Wide=${'"m"i'.repeat(1199)}}`;
+
+/**
+ * Fixture whose `state` ivar type is `longTypeEncoding` at the start of the
+ * mapping's second page. Without the terminator, the string runs to the end
+ * of the only mapping.
+ */
+const longStringFixture = (terminated: boolean) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longTypeEncoding.length + 1);
+  page.copy(bytes);
+  // __DATA vmsize and filesize cover the appended string.
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  // Root class and metaclass, so superclass bindings add no coverage reasons.
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x518);
+  bytes.write(
+    terminated ? `${longTypeEncoding}\0` : `${longTypeEncoding}i`,
+    page.length,
+  );
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C metadata strings longer than a page", () => {
+  it("decodes a type encoding of any length that ends inside its mapping", () => {
+    const result = longStringFixture(true);
+    expect(longTypeEncoding).toHaveLength(4803);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      "Fixture",
+      "Fixture",
+    ]);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: longTypeEncoding,
+        offset: 8,
+        size: 0,
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("reports a string without a terminator before its mapping ends", () => {
+    const result = longStringFixture(false);
+    expect(result.objc_classes).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Unterminated or unmapped metadata string 0x100001000",
+    });
+  });
+});
+
+/** 163,847 characters: two copies fit 100 records × 4,096, three do not. */
+const sharedTypeEncoding = `{Wide=${'"m"i'.repeat(40_960)}}`;
+
+/**
+ * Fixture whose ivars `state`, `tail` and `registrar` take their types from
+ * `sharedTypeEncoding`, each starting `starts[index]` characters into it.
+ */
+const sharedStringFixture = (
+  maxRecords: number,
+  starts: readonly [number, number, number] = [0, 0, 0],
+) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + sharedTypeEncoding.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeUInt32LE(3, 0x504);
+  for (const [index, [entry, offset, name]] of (
+    [
+      [0x508, 0x580, 0x5a0],
+      [0x528, 0x6a0, 0x6c0],
+      [0x548, 0x6a8, 0x6d0],
+    ] as const
+  ).entries()) {
+    bytes.writeBigUInt64LE(base + BigInt(offset), entry);
+    bytes.writeBigUInt64LE(base + BigInt(name), entry + 8);
+    bytes.writeBigUInt64LE(
+      base + BigInt(page.length + (starts[index] ?? 0)),
+      entry + 16,
+    );
+    bytes.writeUInt32LE(3, entry + 24);
+    bytes.writeUInt32LE(8, entry + 28);
+  }
+  bytes.write("tail\0", 0x6c0);
+  bytes.write("registrar\0", 0x6d0);
+  bytes.write(`${sharedTypeEncoding}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+/** 150,000 characters: one class name copied into three rows passes 409,600. */
+const longClassName = "N".repeat(150_000);
+
+/** Fixture whose class and metaclass are named `longClassName`. */
+const longClassNameFixture = (maxRecords: number) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longClassName.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.write(`${longClassName}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+/** A class name and a selector shorter than 4,096 bytes, which the earlier reader accepted. */
+const pageSizedClassName = `Class${"A".repeat(2195)}`;
+const pageSizedSelector = `method${"b".repeat(3394)}`;
+
+/**
+ * Fixture whose class and metaclass are named `pageSizedClassName` and whose
+ * method is `pageSizedSelector`. The class, its ivar and the method's
+ * implementation take three records.
+ */
+const pageSizedNamesFixture = (maxRecords: number) => {
+  const page = fixture();
+  const names = `${pageSizedClassName}\0${pageSizedSelector}\0`;
+  const bytes = Buffer.alloc(page.length + names.length);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.writeBigUInt64LE(
+    base + BigInt(page.length + pageSizedClassName.length + 1),
+    0x488,
+  );
+  bytes.write(names, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+describe("Metadata text that rows repeat", () => {
+  it("keeps a low max_records result whose strings the earlier reader accepted", () => {
+    // Its rows repeat the names past 3 × 4,096 characters, but strings
+    // shorter than 4,096 bytes are not charged.
+    const result = pageSizedNamesFixture(3);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      pageSizedClassName,
+    ]);
+    expect(
+      result.objc_dispatch_implementations.map(({ class_name, selector }) => ({
+        class_name,
+        selector,
+      })),
+    ).toEqual([
+      { class_name: pageSizedClassName, selector: pageSizedSelector },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringMatching(/; max_records_reached$/u),
+    });
+  });
+
+  it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
+    const result = sharedStringFixture(100);
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+
+  it("counts a class name once for each row that copies it", () => {
+    const withheld = longClassNameFixture(100);
+    expect(withheld.objc_classes).toEqual([]);
+    expect(
+      withheld.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      )?.reason,
+    ).toMatch(/rows that copy strings that long would pass 409600/u);
+    expect(
+      longClassNameFixture(1000).objc_classes.map(
+        ({ name }) => name === longClassName,
+      ),
+    ).toEqual([true, true]);
+  });
+
+  it("represents every repeat when max_records allows the text", () => {
+    const result = sharedStringFixture(200);
+    expect(
+      result.objc_ivars.map(({ name, type_encoding }) => ({
+        name,
+        shared: type_encoding === sharedTypeEncoding,
+      })),
+    ).toEqual([
+      { name: "state", shared: true },
+      { name: "tail", shared: true },
+      { name: "registrar", shared: true },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("keeps later long strings that fit after refusing a larger one", () => {
+    const page = fixture();
+    const laterName = `Later${"N".repeat(4800)}`;
+    const names = `${sharedTypeEncoding}\0${laterName}\0`;
+    const bytes = Buffer.alloc(page.length + names.length);
+    page.copy(bytes);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+    bytes.writeBigUInt64LE(16n, 144);
+    bytes.writeBigUInt64LE(base + 0xc00n, 0x188);
+    bytes.writeBigUInt64LE(base + 0xc80n, 0xc20);
+    bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+    bytes.writeBigUInt64LE(
+      base + BigInt(page.length + sharedTypeEncoding.length + 1),
+      0xc98,
+    );
+    bytes.write(names, page.length);
+    const result = decodeAppleDispatchMetadata(bytes, 25, provenance);
+    expect(result.objc_classes.map(({ name }) => name === laterName)).toEqual([
+      true,
+    ]);
+  });
+
+  it("fails the record whose distinct strings pass the allowance", () => {
+    // Three suffixes of one run are three decoded strings.
+    const result = sharedStringFixture(100, [0, 1, 2]);
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars.map(({ name }) => name)).toEqual([
+      "state",
+      "tail",
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+});
+
 describe("Apple dispatch coverage ownership", () => {
   it("keeps unsupported pointers and record truncation explicit", () => {
     const bytes = fixture();
@@ -2986,6 +3266,140 @@ describe("Objective-C adopted protocol-list count limit", () => {
   );
 });
 
+describe("Objective-C adopted protocol lists continue past an unreadable entry", () => {
+  // FixtureProtocol adopts through the adopted-protocol list at 0xa00. Each
+  // adopted protocol is a 72-byte record with its name at +8 and no method
+  // lists, so only the list reader decides whether it is reached.
+  const adoptedListBytes = (entries: readonly bigint[]) => {
+    const bytes = withProtocolListSection(fixture());
+    bytes.writeBigUInt64LE(base + 0xa00n, 0x750);
+    bytes.writeBigUInt64LE(BigInt(entries.length), 0xa00);
+    for (const [index, entry] of entries.entries())
+      bytes.writeBigUInt64LE(entry, 0xa08 + index * 8);
+    for (const [record, nameOffset, name] of [
+      [0xa40, 0xd00, "AdoptedQ"],
+      [0xc00, 0xd10, "AdoptedR"],
+    ] as const) {
+      bytes.writeBigUInt64LE(base + BigInt(nameOffset), record + 8);
+      bytes.writeUInt32LE(72, record + 64);
+      bytes.write(`${name}\0`, nameOffset);
+    }
+    return bytes;
+  };
+  const bad = 0xffffffffffffffffn;
+  const protocolRecord = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+    name: string,
+  ) => result.objc_protocol_records.find((record) => record.name === name);
+  const listCoverage = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+  ) =>
+    result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+
+  it("reads entries after an unreadable adopted-protocol entry", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptedListBytes([base + 0xa40n, bad, base + 0xc00n]),
+      100,
+      provenance,
+    );
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      adopted_protocols: ["AdoptedQ", "AdoptedR"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(protocolRecord(result, "AdoptedQ")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(protocolRecord(result, "AdoptedR")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol 0x100000740 adopted protocol list: protocol list entry at 0x100000a10:",
+    );
+  });
+
+  it("reads entries after a leading unreadable adopted-protocol entry", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptedListBytes([bad, base + 0xa40n, base + 0xc00n]),
+      100,
+      provenance,
+    );
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      adopted_protocols: ["AdoptedQ", "AdoptedR"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(protocolRecord(result, "AdoptedQ")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(protocolRecord(result, "AdoptedR")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol 0x100000740 adopted protocol list: protocol list entry at 0x100000a08:",
+    );
+  });
+
+  it("reads a class protocol listed after an unreadable entry", () => {
+    // Same root-class preamble as the count-limit tests, so the decode
+    // reason names only the protocol list.
+    const bytes = fixture();
+    bytes.writeUInt32LE(2, 12);
+    bytes.writeUInt32LE(5, 88);
+    bytes.writeUInt32LE(2, 0x300);
+    bytes.writeUInt32LE(3, 0x380);
+    bytes.writeBigUInt64LE(2n, 0x700);
+    bytes.writeBigUInt64LE(bad, 0x708);
+    bytes.writeBigUInt64LE(base + 0x740n, 0x710);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_classes).toMatchObject([
+      {
+        name: "Fixture",
+        protocols: ["FixtureProtocol"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+      { name: "Fixture", is_meta_class: true },
+    ]);
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol list of Fixture: protocol list entry at 0x100000708:",
+    );
+  });
+
+  it("reads a category protocol listed after an unreadable entry", () => {
+    // Categories read through the same list reader (Facets:513). The
+    // category's protocol-list field is at 0xb60; its own methods and
+    // properties must survive the list failure.
+    const bytes = fixture(false, "partial-method");
+    bytes.writeUInt32LE(2, 12);
+    bytes.writeUInt32LE(5, 88);
+    bytes.writeUInt32LE(2, 0x300);
+    bytes.writeUInt32LE(3, 0x380);
+    bytes.writeBigUInt64LE(0n, 0x700);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0xb60);
+    bytes.writeBigUInt64LE(base + 0x600n, 0xb68);
+    bytes.writeBigUInt64LE(2n, 0xa00);
+    bytes.writeBigUInt64LE(bad, 0xa08);
+    bytes.writeBigUInt64LE(base + 0x740n, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        class_name: "Fixture",
+        instance_methods: ["performAction:"],
+        protocols: ["FixtureProtocol"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(result.objc_categories[0]?.properties).toHaveLength(3);
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+  });
+});
+
 describe("Swift type record sections", () => {
   it("lists a noncopyable type recorded in __swift5_types2 beside __swift5_types", () => {
     const bytes = Buffer.alloc(4096);
@@ -3600,8 +4014,8 @@ describe("Objective-C protocol class properties", () => {
   });
 });
 
-describe("Objective-C class method owner index parity", () => {
-  it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
+describe("Objective-C class method ownership", () => {
+  it("attaches methods to the class object that lists them, also when two classes share a name", () => {
     const result = emptyObjcDispatchResult();
     const classNames = ["Alpha", "Beta", "Alpha"]; // includes duplicate class name edge case
     const segments = [
@@ -3700,10 +4114,11 @@ describe("Objective-C class method owner index parity", () => {
     expect(result.objc_classes[3]!.methods.map((m) => m.selector)).toEqual([
       "Beta_cls_1",
     ]);
-    // Duplicate class name sees prior entries for same (class_name, method_type), matching filter parity.
     expect(result.objc_classes[4]!.methods.map((m) => m.selector)).toEqual([
-      "Alpha_inst_0",
       "Alpha_inst_2",
+    ]);
+    expect(result.objc_classes[5]!.methods.map((m) => m.selector)).toEqual([
+      "Alpha_cls_2",
     ]);
   });
 });
