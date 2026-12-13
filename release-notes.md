@@ -68,6 +68,7 @@
 * **firmware:** replace the literal-pool and split-immediate MMIO tools with inspect_firmware_mmio ([766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a))
 * **ghidra:** add a pre-analysis script that sets analyzer sub-options ([e493bf1](https://github.com/morluto/rea/commit/e493bf1a87674aa5e3b7fa23980f3a9f76d0a2df))
 * **ghidra:** set Ghidra analyzer sub-options with REA_GHIDRA_ANALYZER_OPTIONS ([89a2063](https://github.com/morluto/rea/commit/89a2063950d7f15ee7925c8f938c8f9fe36e8265)), refs [#18239](https://github.com/morluto/rea/issues/18239)
+* **ghidra:** use GNU floating-point ABI attributes for recordless MIPS32 o32 ([#18760](https://github.com/morluto/rea/issues/18760)) ([b5d4402](https://github.com/morluto/rea/commit/b5d44023294f135540c5c4028af2d5cb6681567e))
 * **ghidra:** verify and pin the 32-bit ARM (armhf) lane ([#1922](https://github.com/morluto/rea/issues/1922)) ([b3cdd39](https://github.com/morluto/rea/commit/b3cdd39b52bfec81d7b72247a6c0efef57b23a42))
 * **gradle:** retain the component metadata location ([#16859](https://github.com/morluto/rea/issues/16859)) ([83c2929](https://github.com/morluto/rea/commit/83c2929662e419ef6b4d3c7ce2410204ed5e124f))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
