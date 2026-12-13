@@ -26,7 +26,7 @@ export type PostgrestFilter =
     }
   | {
       readonly operator: "like" | "ilike";
-      readonly pattern: string;
+      readonly tokens: readonly LikeToken[];
       readonly negated: boolean;
     };
 
@@ -113,42 +113,76 @@ export const parsePostgrestFilter = (
     if (rest.length === 0) return undefined;
     return { operator: op, value: rest, negated };
   }
-  if (op === "like" || op === "ilike")
-    return { operator: op, pattern: rest, negated };
+  if (op === "like" || op === "ilike") {
+    const tokens = parseLikePattern(rest, op === "ilike");
+    return tokens === undefined ? undefined : { operator: op, tokens, negated };
+  }
   return undefined;
 };
 
-/** Linear-time glob match for PostgREST `like`/`ilike` (`*` or `%` matches any sequence, `_` matches one code unit). */
-const matchesLikePattern = (
-  text: string,
+type LikeToken =
+  | { readonly kind: "literal"; readonly value: string }
+  | { readonly kind: "one" | "many" };
+
+/** Interpret PostgREST aliases and SQL escapes once at the filter boundary. */
+const parseLikePattern = (
   pattern: string,
   caseInsensitive: boolean,
+): readonly LikeToken[] | undefined => {
+  // PostgREST replaces every star with percent before passing the SQL pattern.
+  const normalized = pattern.replaceAll("*", "%");
+  const characters = Array.from(
+    caseInsensitive ? normalized.toLowerCase() : normalized,
+  );
+  const tokens: LikeToken[] = [];
+  for (let i = 0; i < characters.length; i += 1) {
+    const character = characters[i]!;
+    if (character === "\\") {
+      const escaped = characters[++i];
+      if (escaped === undefined) return undefined;
+      tokens.push({ kind: "literal", value: escaped });
+    } else if (character === "%") {
+      if (tokens.at(-1)?.kind !== "many") tokens.push({ kind: "many" });
+    } else if (character === "_") {
+      tokens.push({ kind: "one" });
+    } else {
+      tokens.push({ kind: "literal", value: character });
+    }
+  }
+  return tokens;
+};
+
+/** Match parsed SQL LIKE tokens against Unicode characters, including SQL escapes. */
+const matchesLikePattern = (
+  text: string,
+  tokens: readonly LikeToken[],
+  caseInsensitive: boolean,
 ): boolean => {
-  const source = caseInsensitive ? text.toLowerCase() : text;
-  const pat = caseInsensitive ? pattern.toLowerCase() : pattern;
+  const source = Array.from(caseInsensitive ? text.toLowerCase() : text);
   let si = 0;
   let pi = 0;
   let starPi = -1;
   let starSi = 0;
   while (si < source.length) {
-    const pc = pat[pi];
-    if (pc === "*" || pc === "%") {
-      starPi = pi;
-      pi += 1;
+    const token = tokens[pi];
+    if (token?.kind === "many") {
+      starPi = pi++;
       starSi = si;
-    } else if (pc === "_" || pc === source[si]) {
+    } else if (
+      token?.kind === "one" ||
+      (token?.kind === "literal" && token.value === source[si])
+    ) {
       si += 1;
       pi += 1;
     } else if (starPi !== -1) {
       pi = starPi + 1;
-      starSi += 1;
-      si = starSi;
+      si = ++starSi;
     } else {
       return false;
     }
   }
-  while (pi < pat.length && (pat[pi] === "*" || pat[pi] === "%")) pi += 1;
-  return pi === pat.length;
+  while (tokens[pi]?.kind === "many") pi += 1;
+  return pi === tokens.length;
 };
 
 interface CanonicalDecimal {
@@ -281,7 +315,7 @@ export const evaluatePostgrestFilter = (
         typeof field === "string"
           ? matchesLikePattern(
               field,
-              filter.pattern,
+              filter.tokens,
               filter.operator === "ilike",
             )
           : undefined;

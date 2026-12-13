@@ -567,3 +567,72 @@ describe("PostgREST RPC and edge-function write linking in environment export", 
     );
   });
 });
+
+it.each([
+  ["like.a\\_b", "a_b", true],
+  ["like.a\\_b", "axb", false],
+  ["like.a\\%b", "a%b", true],
+  ["like.a\\%b", "axxb", false],
+  ["like.a\\\\b", "a\\b", true],
+  ["like.a\\*b", "a%b", true],
+  ["like._", "😀", true],
+  ["like._", "ab", false],
+  ["ilike.A\\_B", "a_b", true],
+  ["not.like._", "ab", true],
+] as const)(
+  "preserves SQL wildcard meaning for %s on %s",
+  (pattern, value, expected) => {
+    const filter = parsePostgrestFilter(pattern);
+    expect(filter).toBeDefined();
+    expect(evaluatePostgrestFilter(filter!, value)).toBe(expected);
+  },
+);
+
+it("refuses a terminal LIKE escape before evaluating a learned query", () => {
+  expect(parsePostgrestFilter("like.a\\")).toBeUndefined();
+  const fields = [
+    { id: "underscore", name: "a_b" },
+    { id: "unicode", name: "😀" },
+    { id: "ordinary", name: "axb" },
+  ];
+  const entities = fields.map((fields) => ({
+    type: "items",
+    collection: "/rest/v1/items",
+    id: fields.id,
+    fields,
+    view_fields: [],
+    record_ordinals: [0],
+  }));
+  const values = new Map([["name", "like.*"]]);
+  const learned = learnQuery([
+    {
+      ordinal: 1,
+      values,
+      listed: fields.map((value) => value.id),
+      choices: lineChoices(values, fields, true),
+      entities,
+    },
+  ]);
+  expect(learned?.parameters.name).toMatchObject({ syntax: "postgrest" });
+  expect(
+    evaluateQuery(
+      learned!.parameters,
+      new Map([["name", "like.a\\_b"]]),
+      entities,
+    )?.page.map((row) => row.id),
+  ).toEqual(["underscore"]);
+  expect(
+    evaluateQuery(
+      learned!.parameters,
+      new Map([["name", "like._"]]),
+      entities,
+    )?.page.map((row) => row.id),
+  ).toEqual(["unicode"]);
+  expect(
+    evaluateQuery(
+      learned!.parameters,
+      new Map([["name", "like.a\\"]]),
+      entities,
+    ),
+  ).toBeUndefined();
+});
