@@ -86,6 +86,7 @@ const expected = !verifyInventory
         .split("\0")
         .filter((path) => path.endsWith(".test.ts"));
 let macosOnlySelection = false;
+let windowsTestFiles = [];
 if (passed && verifyInventory) {
   const actual = files.map(({ name }) => name);
   if (actual.length === 0)
@@ -106,12 +107,23 @@ if (passed && verifyInventory) {
         isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
       ),
     );
-    macosOnlySelection =
-      selected &&
-      process.env.CI_APPLE_SELECTED === "true" &&
-      gated.every(Boolean);
-    if (!macosOnlySelection)
-      throw new Error("Every portable test module was skipped");
+    const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
+    macosOnlySelection = appleSelected && gated.every(Boolean);
+    if (!macosOnlySelection) {
+      if (
+        !selected ||
+        process.env.CI_WINDOWS_SELECTED !== "true" ||
+        !process.env.GITHUB_OUTPUT
+      )
+        throw new Error("Every portable test module was skipped");
+      windowsTestFiles = actual.filter(
+        (_, index) => !appleSelected || !gated[index],
+      );
+      await appendFile(
+        process.env.GITHUB_OUTPUT,
+        "windows_test_files=" + JSON.stringify(windowsTestFiles) + "\n",
+      );
+    }
   }
 }
 // A selected subset is not a timing baseline for the complete suite.
@@ -193,6 +205,13 @@ const summary = [
   ...(macosOnlySelection
     ? [
         "Every selected module is gated to macOS; the selected macOS lane runs them.",
+      ]
+    : []),
+  ...(windowsTestFiles.length
+    ? [
+        "The required gate will verify Windows execution for " +
+          windowsTestFiles.length +
+          " selected modules skipped here.",
       ]
     : []),
   ...(skippedFiles.length ? [""] : []),
