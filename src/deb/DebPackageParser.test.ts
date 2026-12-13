@@ -209,6 +209,34 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
   ]);
 });
 
+it("reports partial coverage when non-zero bytes follow the data tar end marker", async () => {
+  const visible = tarMember({ name: "./usr/bin/visible", content: "x" });
+  const hidden = tarMember({ name: "./usr/bin/hidden", content: "y" });
+  const report = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024), hidden, Buffer.alloc(1024)]),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual([
+    "usr/bin/visible",
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  const trailing = [...hidden].filter((byte) => byte !== 0).length;
+  expect(report.limitations).toContain(
+    `${String(trailing)} non-zero byte(s) follow the tar end-of-archive marker in data.tar.gz; they were not inventoried.`,
+  );
+
+  const secondBlock = Buffer.alloc(512);
+  secondBlock[0] = 1;
+  const nonzeroSecond = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(512), secondBlock]),
+  );
+  expect(nonzeroSecond.coverage.status).toBe("partial");
+
+  const padded = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024 + 5120)]),
+  );
+  expect(padded.coverage.status).toBe("complete");
+});
+
 it.each(["gzip", "zstd", "xz", "none"] as const)(
   "decodes %s control and data members",
   async (compression) => {
@@ -456,15 +484,30 @@ it("aligns BSD extended-name members by their stored size", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
-it("keeps parsed control when the data tar checksum fails", async () => {
+it("keeps the control report and its trailing-byte limitation when the data tar checksum fails", async () => {
+  const controlTar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
   const error = await expectFailure(
-    () => parse(debPackageFixture({ corruptDataChecksum: true })),
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(
+            Buffer.concat([controlTar, Buffer.from([1, 0, 2])]),
+          ),
+          corruptDataChecksum: true,
+        }),
+      ),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("malformed");
   expect(error.message).toMatch(/checksum/u);
   expect(error.partial?.control?.package).toBe("hello");
   expect(error.partial?.data_entries).toEqual([]);
+  expect(error.partial?.coverage.status).toBe("partial");
+  expect(error.partial?.limitations).toContain(
+    "2 non-zero byte(s) follow the tar end-of-archive marker in control.tar.gz; they were not inventoried.",
+  );
 });
 
 it("keeps inventoried data entries when the selected count is exceeded", async () => {
