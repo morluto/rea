@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-12)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-13)
 
 
 ### ⚠ BREAKING CHANGES
@@ -2911,6 +2911,7 @@
 * **firmware:** share the short positional read fixture ([#16953](https://github.com/morluto/rea/issues/16953)) ([2ddfb36](https://github.com/morluto/rea/commit/2ddfb362ff3652eaab88f73f112bca3674933b19))
 * **firmware:** share Thumb literal classification fixtures ([#17141](https://github.com/morluto/rea/issues/17141)) ([ee20f0f](https://github.com/morluto/rea/commit/ee20f0f6958b451af55176337a394f17ec752212))
 * **firmware:** share two-volume UBI fixture block setup ([#17561](https://github.com/morluto/rea/issues/17561)) ([6d3a798](https://github.com/morluto/rea/commit/6d3a798876d95dd2ba1d453b81da79046d7b46cd))
+* **firmware:** verify exact SVD names after vector page continuation ([#19305](https://github.com/morluto/rea/issues/19305)) ([0fa2847](https://github.com/morluto/rea/commit/0fa284734038104e279811da0cdd678fa51fc7d2))
 * **fit:** share incomplete zero padding fixtures ([#17013](https://github.com/morluto/rea/issues/17013)) ([50f9b9d](https://github.com/morluto/rea/commit/50f9b9dc39ec057c02fc96f602eab808bb160a7b))
 * fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **fixtures:** reuse shared record guard ([#17609](https://github.com/morluto/rea/issues/17609)) ([1c55572](https://github.com/morluto/rea/commit/1c55572d4808bb0a2892520bcdcf2b799ce1d83e))
