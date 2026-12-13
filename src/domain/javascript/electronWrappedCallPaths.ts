@@ -59,6 +59,7 @@ import {
   type ElectronStatementFallthrough,
 } from "./electronCallPathBlockPrefixes.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { javascriptSourceRangeKey } from "./javascriptSourceCoordinates.js";
 
 const callLabel = (node: t.Node): string =>
@@ -252,9 +253,7 @@ const mergeBridgeExposures = (
     JSON.stringify(left.world_id) === JSON.stringify(right.world_id)
       ? left.world_id
       : { status: "dynamic", value: null, expression: worldExpression },
-  members: [...new Set([...left.members, ...right.members])].sort(
-    compareUnicodeCodePoints,
-  ),
+  members: uniqueSorted([...left.members, ...right.members]),
   unknown_members: Math.max(left.unknown_members, right.unknown_members),
 });
 

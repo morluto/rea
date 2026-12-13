@@ -2,9 +2,8 @@ import { coverageStatusSchema } from "../coverage.js";
 import { z } from "zod";
 import { bundleResourceBoundResultSchema } from "./bundleResourceRoot.js";
 
-import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
+import { jsonObjectSchema } from "../jsonValue.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
   artifactInventoryCoverageSchema,
   type ArtifactInventoryCoverage,
@@ -42,20 +41,6 @@ export const DEFAULT_ASSETUTIL_OUTPUT_BYTES = 64 * 1024 * 1024;
  * this bounds that decode; raising it needs a streaming decoder.
  */
 export const MAX_ASSETUTIL_OUTPUT_BYTES = 128 * 1024 * 1024;
-
-/** The assetutil output control, as the per-call parameter that raises it. */
-export const assetUtilOutputLimit = (
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "producer_limits.output_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: MAX_ASSETUTIL_OUTPUT_BYTES,
-  default_value: DEFAULT_ASSETUTIL_OUTPUT_BYTES,
-  applies_at: "next_call",
-});
 
 /** Caller-controlled page bounds and producer budget for compiled Apple asset metadata. */
 export const appleAssetCatalogInputSchema = z.strictObject({
@@ -147,9 +132,7 @@ type AssetRenditionMatch = z.infer<
 /** Parse assetutil JSON records without discarding format-specific metadata. */
 export const parseAppleAssetCatalogRecords = (
   value: unknown,
-): readonly Readonly<
-  Record<string, ReturnType<typeof jsonValueSchema.parse>>
->[] => {
+): readonly Readonly<z.output<typeof jsonObjectSchema>>[] => {
   if (!Array.isArray(value))
     throw new AnalysisOutputError(
       "inspect_asset_catalog",
@@ -180,9 +163,7 @@ export const projectAppleAssetCatalogPage = (input: {
   readonly catalogs: readonly {
     readonly path: string;
     readonly sha256: string;
-    readonly records: readonly Readonly<
-      Record<string, ReturnType<typeof jsonValueSchema.parse>>
-    >[];
+    readonly records: ReturnType<typeof parseAppleAssetCatalogRecords>;
   }[];
   readonly offset: number;
   readonly limit: number;

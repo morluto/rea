@@ -4,8 +4,7 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
   createHistoricalSourceGraph,
   historicalSourceInventoryHasPartialFacts,
-  historicalSourceLanguages,
-  historicalSourceManifests,
+  historicalSourceIndexes,
   historicalSourceParseFailureKey,
   historicalSourceRelationshipKey,
   type HistoricalSourceGraph,
@@ -184,10 +183,14 @@ export const importReferenceSource = async (
   );
   const uniqueFailures = normalizeHistoricalSourceParseFailures(parseFailures);
 
-  const sortedEntries = [...entries].sort((left, right) =>
-    compareUnicodeCodePoints(left.path, right.path),
-  );
-  const sortedExclusions = sortExclusions(exclusions);
+  const inventory = {
+    entries: [...entries].sort((left, right) =>
+      compareUnicodeCodePoints(left.path, right.path),
+    ),
+    relationships: uniqueRelationships,
+    parse_failures: uniqueFailures,
+    exclusions: sortExclusions(exclusions),
+  };
   const sortedLimitations = [...limitations].sort(compareUnicodeCodePoints);
 
   const input: HistoricalSourceGraphInput = {
@@ -195,20 +198,13 @@ export const importReferenceSource = async (
     authority: "historical-reference",
     root_alias: "$REFERENCE_ROOT",
     inventory_state: historicalSourceInventoryHasPartialFacts({
-      entries: sortedEntries,
-      relationships: uniqueRelationships,
-      parse_failures: uniqueFailures,
-      exclusions: sortedExclusions,
+      ...inventory,
       limitations: sortedLimitations,
     })
       ? "partial"
       : "complete",
-    entries: sortedEntries,
-    relationships: uniqueRelationships,
-    parse_failures: uniqueFailures,
-    exclusions: sortedExclusions,
-    languages: historicalSourceLanguages(sortedEntries),
-    manifests: historicalSourceManifests(sortedEntries),
+    ...inventory,
+    ...historicalSourceIndexes(inventory.entries),
     vcs,
     provenance: buildProvenance(options),
     limitations: sortedLimitations,

@@ -15,3 +15,15 @@ export const javaScriptWorkerSource = (
   unpacked: false,
   text: { included: true, value },
 });
+
+/** Build the fixed inventory row used by artifact ordering and revocation tests. */
+export const inventorySource = (path: string): JavaScriptArtifactFile => ({
+  path,
+  container_sha256: "a".repeat(64),
+  sha256: "b".repeat(64),
+  bytes: 20,
+  inventory_artifact_id: path,
+  kind: "javascript",
+  unpacked: false,
+  text: { included: true, value: "export const x = 1;" },
+});

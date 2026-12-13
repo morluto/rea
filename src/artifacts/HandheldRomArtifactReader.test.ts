@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -15,15 +14,13 @@ import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
+import { sha256 } from "../../tests/support/sha256.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { gameBoyRom, gbaRom } from "../domain/handheldRom.fixture.js";
 import {
   GameBoyRomArtifactReader,
   GbaRomArtifactReader,
 } from "./HandheldRomArtifactReader.js";
-
-const digest = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const write = (bytes: Buffer, name: string): Promise<string> =>
   createTestTempFile("rea-handheld-", name, bytes);
@@ -71,7 +68,7 @@ describe("Game Boy ROM reader", () => {
     const rom = gameBoyRom({ badGlobalChecksum: true });
     const graph = await inventoryArtifact(await write(rom, "game.gbc"));
     expect(graph.manifest.root_format).toBe("game-boy-rom");
-    expect(graph.manifest.root_sha256).toBe(digest(rom));
+    expect(graph.manifest.root_sha256).toBe(sha256(rom));
     expect(graph.coverage.status).toBe("unknown");
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")

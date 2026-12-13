@@ -3,6 +3,7 @@ import type {
   DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
 import {
+  IDA_NOT_CONFIGURED_REMEDIATION,
   readIdaConfiguration,
   type IdaConfiguration,
 } from "./IdaConfiguration.js";
@@ -70,7 +71,7 @@ export const inspectIdaRegistration = async (
             remediation:
               parsed !== undefined && !parsed.ok
                 ? projectAnalysisError(parsed.error).remediation.action
-                : "Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.",
+                : IDA_NOT_CONFIGURED_REMEDIATION,
             classification:
               path === undefined ? "missing_analysis_engine" : "config_drift",
           },

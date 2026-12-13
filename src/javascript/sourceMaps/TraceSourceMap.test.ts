@@ -385,18 +385,16 @@ describe("binary search on dense single-line source maps", () => {
       names: [],
       mappings: denseMappings,
     };
-    expect(trace(denseMap, { line: 1, column: 2469 }).matches[0]).toMatchObject(
-      {
-        reported_source: "dense.ts",
-        original_position: { line: 1, column: 2468 },
-      },
-    );
-    expect(trace(denseMap, { line: 1, column: 5000 }).matches[0]).toMatchObject(
-      {
-        original_position: { line: 1, column: 3998 },
-      },
-    );
-    expect(trace(denseMap, { line: 2, column: 1 }).matches[0]).toMatchObject({
+    const firstMatchAt = (line: number, column: number) =>
+      trace(denseMap, { line, column }).matches[0];
+    expect(firstMatchAt(1, 2469)).toMatchObject({
+      reported_source: "dense.ts",
+      original_position: { line: 1, column: 2468 },
+    });
+    expect(firstMatchAt(1, 5000)).toMatchObject({
+      original_position: { line: 1, column: 3998 },
+    });
+    expect(firstMatchAt(2, 1)).toMatchObject({
       original_position: { line: 1, column: 3998 },
     });
     const duplicateColumnMap = {
