@@ -16,6 +16,7 @@ import {
   XILINX7_FRAME_BYTES,
   XILINX7_RAMB18_DATA_BYTES,
   XILINX7_RAMB18_PARITY_BYTES,
+  XILINX7_TAGGED_FRAME_BYTES,
   decodeXilinx7Far,
   decodeXilinx7Ramb18,
   encodeXilinx7Far,
@@ -200,7 +201,7 @@ describe("Xilinx 7-Series bitstream decoder", () => {
     });
     expect(lookupXilinx7Device(0x0399_9093)).toEqual({
       name: null,
-      family: "7-series",
+      family: "unknown",
     });
     expect(lookupXilinx7Device(0x1234_5678)).toEqual({
       name: null,
@@ -270,7 +271,11 @@ describe("Xilinx 7-Series bitstream decoder", () => {
     const clbEntry = parsed.value.regions.find(
       (r) => r.path === "frames/clb_logic.bin",
     );
-    expect(Buffer.from(clbEntry!.bytes).equals(clb0Patched)).toBe(true);
+    expect(clbEntry!.bytes.length).toBe(XILINX7_TAGGED_FRAME_BYTES);
+    expect(Buffer.from(clbEntry!.bytes.subarray(0, 4)).readUInt32BE(0)).toBe(0);
+    expect(Buffer.from(clbEntry!.bytes.subarray(4)).equals(clb0Patched)).toBe(
+      true,
+    );
     expect(clbEntry!.formatMetadata.overwrite_count).toBe(1);
 
     const trailingEntry = parsed.value.regions.find(
@@ -485,5 +490,462 @@ describe("Lattice iCE40 bitstream decoder", () => {
     );
     expect(slot2).toBeDefined();
     expect(Buffer.from(slot2!.bytes).equals(img1)).toBe(true);
+  });
+
+  it("enforces shared expanded_bytes on repeated iCE40 register writes and preserves header-only MultiBoot trailing data", () => {
+    // Repeated 0x51 0x00 FREQRANGE commands must trip expanded_bytes before unbounded growth.
+    const freqFlood: number[] = [0x7e, 0xaa, 0x99, 0x7e];
+    for (let i = 0; i < 200; i++) freqFlood.push(0x51, 0x00);
+    freqFlood.push(0x01, 0x06, 0x00);
+    const over = parseFpgaBitstream(Buffer.from(freqFlood), 4096);
+    expect(over.ok).toBe(false);
+    if (!over.ok) {
+      expect(over.error.kind).toBe("limit");
+      expect(over.error.readerLimit?.parameter).toBe(
+        "artifact_limits.expanded_bytes",
+      );
+    }
+
+    // Header-only MultiBoot table pointing past EOF with non-padding trailing bytes exposes trailing/payload.bin.
+    const trailing = Buffer.from("STUB_HIDDEN_PAYLOAD");
+    const stub = Buffer.concat([
+      buildLatticeIce40MultibootBitstream([], {
+        externalSlotAddress: 0x080000,
+      }),
+      Buffer.from([0x00, 0xff]),
+      trailing,
+    ]);
+    // Point every slot outside the file so inFileOffsets is empty.
+    for (let slot = 0; slot < 5; slot++) {
+      const addrOff = slot * 32 + 9;
+      stub[addrOff] = 0x08;
+      stub[addrOff + 1] = 0x00;
+      stub[addrOff + 2] = 0x00;
+    }
+    const stubParsed = parseFpgaBitstream(stub);
+    expect(stubParsed.ok).toBe(true);
+    if (!stubParsed.ok) return;
+    expect(stubParsed.value.complete).toBe(false);
+    expect(stubParsed.value.metadata.trailing_padding_only).toBe(false);
+    expect(stubParsed.value.metadata.trailing_bytes).toBe(trailing.length);
+    const trailingEntry = stubParsed.value.regions.find(
+      (r) => r.path === "trailing/payload.bin",
+    );
+    expect(trailingEntry).toBeDefined();
+    expect(Buffer.from(trailingEntry!.bytes).equals(trailing)).toBe(true);
+  });
+
+  it("omits fabricated zero-filled EBR extraction when iCE40 BRAM rows are incomplete", () => {
+    // Only write 64 rows (< 256) of BRAM bank 0 width 16.
+    const bytes: number[] = [
+      0x7e,
+      0xaa,
+      0x99,
+      0x7e,
+      0x51,
+      0x00,
+      0x01,
+      0x05,
+      0x62,
+      0x00,
+      0x0f, // width = 16
+      0x72,
+      0x00,
+      0x40, // height = 64 (< 256!)
+      0x82,
+      0x00,
+      0x00, // offset = 0
+      0x11,
+      0x00, // bank = 0
+      0x01,
+      0x03, // BRAM chunk (128 bytes)
+    ];
+    for (let i = 0; i < 64; i++) bytes.push(0xaa, 0x55);
+    bytes.push(0x00, 0x00, 0x01, 0x06, 0x00);
+
+    const parsed = parseFpgaBitstream(Buffer.from(bytes));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.complete).toBe(false);
+    expect(parsed.value.metadata.frames.bram_regions_extracted).toBe(0);
+    expect(parsed.value.regions.some((r) => r.path.startsWith("bram/"))).toBe(
+      false,
+    );
+    const partial = parsed.value.regions.find(
+      (r) => r.path === "frames/bram_bank_0_partial.bin",
+    );
+    expect(partial).toBeDefined();
+    expect(partial!.limitations.length).toBeGreaterThan(0);
+  });
+});
+
+describe("FPGA bitstream review regressions and independent golden fixtures", () => {
+  const pushU32BE = (out: number[], value: number): void => {
+    const u = value >>> 0;
+    out.push((u >>> 24) & 0xff, (u >>> 16) & 0xff, (u >>> 8) & 0xff, u & 0xff);
+  };
+  const type1Write = (reg: number, wc: number): number =>
+    ((1 << 29) | (2 << 27) | ((reg & 0x3fff) << 13) | (wc & 0x7ff)) >>> 0;
+  const type2Write = (wc: number): number =>
+    ((2 << 29) | (2 << 27) | (wc & 0x07ff_ffff)) >>> 0;
+
+  it("verifies independent Xilinx 7-Series and Lattice iCE40 literal golden fixtures without production encoders or CRCs", () => {
+    // 1) Independent Xilinx 7-Series raw .bin with documented Project X-Ray RAMB18_Y0 bits
+    //    and hardcoded UG470 37-bit Castagnoli CRC-32C = 0xF7989A73.
+    const xWords: number[] = [
+      0xffff_ffff,
+      0xaa99_5566,
+      0x2000_0000,
+      type1Write(0x04, 1),
+      0x0000_0007, // RCRC
+      type1Write(0x0c, 1),
+      0x0362_d093, // XC7A35T IDCODE
+      type1Write(0x01, 1),
+      0x0080_0000, // FAR = blockType 1, half 0, row 0, col 0, minor 0
+      type1Write(0x04, 1),
+      0x0000_0001, // WCFG
+      type1Write(0x02, 0),
+      type2Write(128 * 101),
+    ];
+    for (let f = 0; f < 128; f++) {
+      for (let w = 0; w < 101; w++) {
+        let word = 0;
+        if (f === 0 && w === 0) word = 0x0001_0101; // INIT_00[0]=00_00, INIT_00[1]=00_16, INIT_00[8]=00_08
+        else if (f === 0 && w === 2) word = 0x0001_0001; // INITP_00[0]=00_64, INIT_00[4]=00_80
+        else if (f === 0 && w === 3) word = 0x0001_0000; // INIT_00[6]=00_112
+        else if (f === 1 && w === 0) word = 0x0000_0001; // INIT_00[128]=01_00
+        xWords.push(word);
+      }
+    }
+    xWords.push(
+      type1Write(0x00, 1),
+      0xf798_9a73, // Independent UG470 golden CRC-32C
+      type1Write(0x04, 1),
+      0x0000_000d, // DESYNC
+      0x2000_0000,
+    );
+    const xBuf: number[] = [];
+    for (const w of xWords) pushU32BE(xBuf, w);
+
+    const xParsed = parseFpgaBitstream(Buffer.from(xBuf));
+    expect(xParsed.ok).toBe(true);
+    if (!xParsed.ok) return;
+    expect(xParsed.value.complete).toBe(true);
+    expect(xParsed.value.metadata.security.crc_status).toBe("valid");
+    expect(xParsed.value.metadata.device_name).toBe("XC7A35T");
+    const xBram = xParsed.value.regions.find(
+      (r) => r.path === "bram/bt1_top_r00_c000_t00_y0.bin",
+    );
+    expect(xBram).toBeDefined();
+    expect(xBram!.bytes[0]).toBe(0x53); // bits 0,1,4,6
+    expect(xBram!.bytes[1]).toBe(0x01); // bit 8
+    expect(xBram!.bytes[16]).toBe(0x01); // bit 128
+    expect(xBram!.formatMetadata.has_parity_bits).toBe(true);
+    expect(xBram!.formatMetadata.parity_sha256).toBe(
+      "d577b6dfa736657f93c3223b466c256c988d5eb5f02cc27ad47f92c1406f7dd2",
+    );
+
+    // 2) Independent Lattice iCE40 raw .bin with hardcoded CRC-16-CCITT = 0xB09F.
+    const rawBram = new Uint8Array(512);
+    rawBram[0] = 0x34;
+    rawBram[1] = 0x12; // row 0 -> LE [0x12, 0x34]
+    rawBram[2] = 0x78;
+    rawBram[3] = 0x56; // row 1 -> LE [0x56, 0x78]
+    rawBram[510] = 0xef;
+    rawBram[511] = 0xbe; // row 255 -> LE [0xBE, 0xEF]
+    const iBytes = Buffer.from([
+      0x7e,
+      0xaa,
+      0x99,
+      0x7e,
+      0x51,
+      0x00,
+      0x01,
+      0x05,
+      0x92,
+      0x00,
+      0x20,
+      0x62,
+      0x00,
+      0x0f,
+      0x72,
+      0x01,
+      0x00,
+      0x82,
+      0x00,
+      0x00,
+      0x11,
+      0x00,
+      0x01,
+      0x03,
+      ...rawBram,
+      0x00,
+      0x00,
+      0x22,
+      0xb0,
+      0x9f, // Independent CRC-16-CCITT
+      0x01,
+      0x06,
+      0x00,
+    ]);
+    const iParsed = parseFpgaBitstream(iBytes);
+    expect(iParsed.ok).toBe(true);
+    if (!iParsed.ok) return;
+    expect(iParsed.value.complete).toBe(true);
+    expect(iParsed.value.metadata.security.crc_status).toBe("valid");
+    const iBram = iParsed.value.regions.find(
+      (r) => r.path === "bram/bank0_ebr00.bin",
+    );
+    expect(iBram).toBeDefined();
+    expect(Array.from(iBram!.bytes.subarray(0, 4))).toEqual([
+      0x12, 0x34, 0x56, 0x78,
+    ]);
+    expect(Array.from(iBram!.bytes.subarray(510, 512))).toEqual([0xbe, 0xef]);
+  });
+
+  it("handles Xilinx BRAM DEBUGBITSTREAM LOUT, MFWR after flush frame, FAR relocation, CFG_CLB/other frames, partial BRAM, unknown IDCODE, and .bit/.bin config parity", () => {
+    // 1) BRAM DEBUGBITSTREAM LOUT preserves all 128 minor frames without overwriting minor 0.
+    const bramFrames = Array.from(
+      { length: XILINX7_BRAM_MINOR_FRAMES },
+      () => new Uint8Array(XILINX7_FRAME_BYTES),
+    );
+    const expectedBram = Buffer.alloc(XILINX7_RAMB18_DATA_BYTES);
+    for (let i = 0; i < expectedBram.length; i++)
+      expectedBram[i] = (i * 19 + 5) & 0xff;
+    encodeXilinx7Ramb18IntoFrames(bramFrames, 0, 0, expectedBram);
+    const dbgBramWords: number[] = [
+      0xffff_ffff,
+      0xaa99_5566,
+      type1Write(0x0c, 1),
+      0x0362_d093,
+      type1Write(0x01, 1),
+      encodeXilinx7Far({ blockType: 1, half: 0, row: 0, column: 0, minor: 0 }),
+      type1Write(0x04, 1),
+      0x0000_0001, // WCFG
+    ];
+    for (let m = 0; m < XILINX7_BRAM_MINOR_FRAMES; m++) {
+      dbgBramWords.push(type1Write(0x02, 101));
+      for (let w = 0; w < 101; w++) {
+        dbgBramWords.push(Buffer.from(bramFrames[m]!).readUInt32BE(w * 4));
+      }
+      dbgBramWords.push(
+        type1Write(0x08, 1),
+        encodeXilinx7Far({
+          blockType: 1,
+          half: 0,
+          row: 0,
+          column: 0,
+          minor: m,
+        }),
+      );
+    }
+    dbgBramWords.push(type1Write(0x04, 1), 0x0000_000d, 0x2000_0000);
+    const dbgBramBuf: number[] = [];
+    for (const w of dbgBramWords) pushU32BE(dbgBramBuf, w);
+    const dbgBramParsed = parseFpgaBitstream(Buffer.from(dbgBramBuf));
+    expect(dbgBramParsed.ok).toBe(true);
+    if (!dbgBramParsed.ok) return;
+    expect(dbgBramParsed.value.metadata.frames.duplicate_far_overwrites).toBe(
+      0,
+    );
+    const dbgBramEntry = dbgBramParsed.value.regions.find(
+      (r) => r.path === "bram/bt1_top_r00_c000_t00_y0.bin",
+    );
+    expect(dbgBramEntry).toBeDefined();
+    expect(Buffer.from(dbgBramEntry!.bytes).equals(expectedBram)).toBe(true);
+
+    // 2) MFWR after multi-frame FDRI ending with an all-zero flush frame replicates the real data frame, not zeros.
+    const realFrame = Buffer.alloc(XILINX7_FRAME_BYTES, 0x5a);
+    const zeroFlush = Buffer.alloc(XILINX7_FRAME_BYTES, 0x00);
+    const targetFar = encodeXilinx7Far({
+      blockType: 0,
+      half: 0,
+      row: 0,
+      column: 3,
+      minor: 0,
+    });
+    const mfwFlushParsed = parseFpgaBitstream(
+      buildXilinx7Bitstream({
+        clbFrames: [realFrame, zeroFlush],
+        mfwCopyToFar: targetFar,
+      }),
+    );
+    expect(mfwFlushParsed.ok).toBe(true);
+    if (!mfwFlushParsed.ok) return;
+    const mfwClb = mfwFlushParsed.value.regions.find(
+      (r) => r.path === "frames/clb_logic.bin",
+    );
+    expect(mfwClb!.bytes.length).toBe(2 * XILINX7_TAGGED_FRAME_BYTES);
+    expect(
+      Buffer.from(
+        mfwClb!.bytes.subarray(
+          XILINX7_TAGGED_FRAME_BYTES,
+          XILINX7_TAGGED_FRAME_BYTES + 4,
+        ),
+      ).readUInt32BE(0),
+    ).toBe(targetFar);
+    expect(
+      Buffer.from(
+        mfwClb!.bytes.subarray(XILINX7_TAGGED_FRAME_BYTES + 4),
+      ).equals(realFrame),
+    ).toBe(true);
+
+    // 3) Moving identical CLB bytes to another FAR changes frames/clb_logic.bin.
+    const makeSingleClbAt = (farWord: number): Buffer => {
+      const ws: number[] = [
+        0xffff_ffff,
+        0xaa99_5566,
+        type1Write(0x0c, 1),
+        0x0362_d093,
+        type1Write(0x01, 1),
+        farWord,
+        type1Write(0x04, 1),
+        0x0000_0001,
+        type1Write(0x02, 101),
+      ];
+      for (let w = 0; w < 101; w++) ws.push(0x1234_5678);
+      ws.push(type1Write(0x04, 1), 0x0000_000d, 0x2000_0000);
+      const out: number[] = [];
+      for (const w of ws) pushU32BE(out, w);
+      return Buffer.from(out);
+    };
+    const clbAt0 = parseFpgaBitstream(
+      makeSingleClbAt(
+        encodeXilinx7Far({
+          blockType: 0,
+          half: 0,
+          row: 0,
+          column: 0,
+          minor: 0,
+        }),
+      ),
+    );
+    const clbAt5 = parseFpgaBitstream(
+      makeSingleClbAt(
+        encodeXilinx7Far({
+          blockType: 0,
+          half: 0,
+          row: 0,
+          column: 5,
+          minor: 0,
+        }),
+      ),
+    );
+    expect(clbAt0.ok && clbAt5.ok).toBe(true);
+    if (clbAt0.ok && clbAt5.ok) {
+      const b0 = clbAt0.value.regions.find(
+        (r) => r.path === "frames/clb_logic.bin",
+      )!.bytes;
+      const b5 = clbAt5.value.regions.find(
+        (r) => r.path === "frames/clb_logic.bin",
+      )!.bytes;
+      expect(Buffer.from(b0).equals(Buffer.from(b5))).toBe(false);
+    }
+
+    // 4) CFG_CLB (blockType 2) and other blockType (3) frames are preserved as address-tagged entries.
+    const cfgAndOtherWords: number[] = [
+      0xffff_ffff,
+      0xaa99_5566,
+      type1Write(0x0c, 1),
+      0x0362_d093,
+      type1Write(0x01, 1),
+      encodeXilinx7Far({ blockType: 2, half: 0, row: 0, column: 1, minor: 0 }),
+      type1Write(0x04, 1),
+      0x0000_0001,
+      type1Write(0x02, 101),
+      ...Array<number>(101).fill(0xaaaa_bbbb),
+      type1Write(0x01, 1),
+      encodeXilinx7Far({ blockType: 3, half: 0, row: 0, column: 2, minor: 0 }),
+      type1Write(0x02, 101),
+      ...Array<number>(101).fill(0xcccc_dddd),
+      type1Write(0x04, 1),
+      0x0000_000d,
+      0x2000_0000,
+    ];
+    const cfgOtherBuf: number[] = [];
+    for (const w of cfgAndOtherWords) pushU32BE(cfgOtherBuf, w);
+    const cfgOtherParsed = parseFpgaBitstream(Buffer.from(cfgOtherBuf));
+    expect(cfgOtherParsed.ok).toBe(true);
+    if (!cfgOtherParsed.ok) return;
+    expect(
+      cfgOtherParsed.value.regions.find((r) => r.path === "frames/cfg_clb.bin")
+        ?.bytes.length,
+    ).toBe(XILINX7_TAGGED_FRAME_BYTES);
+    expect(
+      cfgOtherParsed.value.regions.find(
+        (r) => r.path === "frames/other_frames.bin",
+      )?.bytes.length,
+    ).toBe(XILINX7_TAGGED_FRAME_BYTES);
+
+    // 5) Partial Xilinx BRAM column (only 64/128 minors) omits fabricated RAMB18 extraction and keeps raw frames.
+    const partialBramWords: number[] = [
+      0xffff_ffff,
+      0xaa99_5566,
+      type1Write(0x0c, 1),
+      0x0362_d093,
+      type1Write(0x01, 1),
+      encodeXilinx7Far({ blockType: 1, half: 0, row: 0, column: 0, minor: 0 }),
+      type1Write(0x04, 1),
+      0x0000_0001,
+      type1Write(0x02, 0),
+      type2Write(64 * 101),
+      ...Array<number>(64 * 101).fill(0x1111_2222),
+      type1Write(0x04, 1),
+      0x0000_000d,
+      0x2000_0000,
+    ];
+    const partialBramBuf: number[] = [];
+    for (const w of partialBramWords) pushU32BE(partialBramBuf, w);
+    const partialBramParsed = parseFpgaBitstream(Buffer.from(partialBramBuf));
+    expect(partialBramParsed.ok).toBe(true);
+    if (!partialBramParsed.ok) return;
+    expect(partialBramParsed.value.complete).toBe(false);
+    expect(partialBramParsed.value.metadata.frames.bram_regions_extracted).toBe(
+      0,
+    );
+    expect(
+      partialBramParsed.value.regions.some((r) => r.path.startsWith("bram/")),
+    ).toBe(false);
+    const partialEntry = partialBramParsed.value.regions.find(
+      (r) => r.path === "frames/bram_partial_bt1_top_r00_c000.bin",
+    );
+    expect(partialEntry?.bytes.length).toBe(64 * XILINX7_TAGGED_FRAME_BYTES);
+
+    // 6) Unlisted Xilinx IDCODE (e.g. UltraScale 0x04A62093) stays unknown and skips 7-Series frame/BRAM decoding.
+    const unknownChip = parseFpgaBitstream(
+      buildXilinx7Bitstream({
+        idcode: 0x04a6_2093,
+        clbFrames: [realFrame],
+        brams: [{ tileIndex: 0, yIndex: 0, data: expectedBram }],
+      }),
+    );
+    expect(unknownChip.ok).toBe(true);
+    if (!unknownChip.ok) return;
+    expect(unknownChip.value.complete).toBe(false);
+    expect(unknownChip.value.metadata.family).toBe("unknown");
+    expect(unknownChip.value.metadata.device_name).toBeNull();
+    expect(unknownChip.value.metadata.frames.frame_bytes).toBeNull();
+    expect(unknownChip.value.metadata.frames.bram_regions_extracted).toBe(0);
+    expect(unknownChip.value.regions.map((r) => r.path)).toEqual([
+      "config/registers.json",
+    ]);
+
+    // 7) Wrapping identical packets in .bit vs raw .bin produces byte-identical config/registers.json.
+    const bitImg = parseFpgaBitstream(
+      buildXilinx7Bitstream({ container: "bit", cor0: 0x0000_3fe5 }),
+    );
+    const binImg = parseFpgaBitstream(
+      buildXilinx7Bitstream({ container: "bin", cor0: 0x0000_3fe5 }),
+    );
+    expect(bitImg.ok && binImg.ok).toBe(true);
+    if (bitImg.ok && binImg.ok) {
+      const bitCfg = bitImg.value.regions.find(
+        (r) => r.path === "config/registers.json",
+      )!.bytes;
+      const binCfg = binImg.value.regions.find(
+        (r) => r.path === "config/registers.json",
+      )!.bytes;
+      expect(Buffer.from(bitCfg).equals(Buffer.from(binCfg))).toBe(true);
+    }
   });
 });

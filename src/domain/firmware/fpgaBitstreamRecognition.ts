@@ -1,8 +1,5 @@
 import { readUint32At } from "../binaryContainer.js";
 
-/** Supported FPGA bitstream vendor families in P0. */
-export type FpgaBitstreamVendor = "xilinx" | "lattice";
-
 /** Concrete bitstream container and encoding variants recognized from prefix bytes. */
 export type FpgaBitstreamVariant =
   | "xilinx-7series-bit"

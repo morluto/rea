@@ -12,6 +12,7 @@ import {
 import {
   parseXilinx7Bitstream,
   type FpgaDecodedRegion,
+  type FpgaExpansionBudget,
 } from "./xilinx7Bitstream.js";
 
 /**
@@ -21,7 +22,7 @@ import {
 export const FPGA_BITSTREAM_MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 export const FPGA_BITSTREAM_INVENTORY_SCOPE =
-  "FPGA bitstream inventory decodes Xilinx 7-Series (.bit/.bin) and Lattice iCE40 (.bin) configuration packet streams, security/MultiBoot registers, fabric frame sets, and initialized BRAM regions (RAMB18 de-swizzled data with parity stripped, and iCE40 512-byte EBR blocks). Encrypted bitstreams are reported as opaque encrypted entries and are never decrypted. Gate-level LUT/PIP routing netlists and RAMB36 multi-tile address mapping are not reconstructed.";
+  "FPGA bitstream inventory decodes Xilinx 7-Series (.bit/.bin) and Lattice iCE40 (.bin) configuration packet streams, security/MultiBoot registers, address-tagged fabric frame sets, and completely observed BRAM regions (RAMB18 de-swizzled data with parity stripped, and iCE40 512-byte EBR blocks). Encrypted bitstreams are reported as opaque encrypted entries and are never decrypted; partial BRAM regions and unrecognized Xilinx device IDs preserve observed raw frames without fabricating unwritten bytes. Gate-level LUT/PIP routing netlists and RAMB36 multi-tile address mapping are not reconstructed.";
 
 /** Complete decoded FPGA bitstream image ready for artifact inventory and extraction. */
 export interface FpgaBitstreamImage {
@@ -30,6 +31,50 @@ export interface FpgaBitstreamImage {
   readonly limitations: readonly string[];
   readonly complete: boolean;
 }
+
+const CONFIG_JSON_ENVELOPE_RESERVE_BYTES = 512;
+
+const createFpgaExpansionBudget = (
+  limit: number,
+  vendorLabel: string,
+): FpgaExpansionBudget => {
+  let used = 0;
+  let reservedConfigBytes = 0;
+  const charge = (delta: number): Result<void, RegionDecodeFailure> => {
+    if (delta <= 0) return ok(undefined);
+    const next = used + delta;
+    if (next > limit) {
+      return err({
+        kind: "limit",
+        boundary: "memory",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: limit,
+          required: next,
+          unit: "bytes",
+        },
+        message: `decoded ${vendorLabel} regions require ${String(next)} bytes, exceeding artifact_limits.expanded_bytes (${String(limit)})`,
+      });
+    }
+    used = next;
+    return ok(undefined);
+  };
+  return {
+    limit,
+    get used() {
+      return used;
+    },
+    get reservedConfigBytes() {
+      return reservedConfigBytes;
+    },
+    charge,
+    chargeConfig: (delta: number): Result<void, RegionDecodeFailure> => {
+      const res = charge(delta);
+      if (res.ok && delta > 0) reservedConfigBytes += delta;
+      return res;
+    },
+  };
+};
 
 const textEncoder = new TextEncoder();
 
@@ -46,19 +91,34 @@ export const parseFpgaBitstream = (
         "bytes do not match a supported Xilinx 7-Series (.bit/.bin) or Lattice iCE40 (.bin) FPGA bitstream signature",
     });
   }
-  const expansionBudget =
+  const expansionLimit =
     expandedBytes ?? artifactExpansionBudgetBytes(bytes.length);
+  const budget = createFpgaExpansionBudget(
+    expansionLimit,
+    variant === "lattice-ice40-bin" ? "Lattice iCE40" : "FPGA bitstream",
+  );
+  const baseReserve = budget.chargeConfig(CONFIG_JSON_ENVELOPE_RESERVE_BYTES);
+  if (!baseReserve.ok) return baseReserve;
 
   const parsed =
     variant === "lattice-ice40-bin"
-      ? parseLatticeIce40Bitstream(bytes, expansionBudget)
-      : parseXilinx7Bitstream(bytes, variant, expansionBudget);
+      ? parseLatticeIce40Bitstream(bytes, budget)
+      : parseXilinx7Bitstream(bytes, variant, budget);
   if (!parsed.ok) return parsed;
 
-  // Serialize canonical register/boot/security snapshot (excluding .bit timestamps, NOPs, and CRC values).
+  // Serialize canonical register/boot/security snapshot (excluding container variant, .bit timestamps, NOPs, and CRC values).
   const configBytes = textEncoder.encode(
     `${canonicalJson(parsed.value.normalizedConfig)}\n`,
   );
+  const configDelta = Math.max(
+    0,
+    configBytes.length - budget.reservedConfigBytes,
+  );
+  if (configDelta > 0) {
+    const extraCharge = budget.charge(configDelta);
+    if (!extraCharge.ok) return extraCharge;
+  }
+
   const configRegion: FpgaDecodedRegion = {
     path: "config/registers.json",
     byteOffset: null,

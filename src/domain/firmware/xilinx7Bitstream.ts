@@ -22,6 +22,8 @@ import type { RegionDecodeFailure } from "./regionDecoder.js";
 /** Every Xilinx 7-Series configuration frame is 101 32-bit words (404 bytes). */
 export const XILINX7_FRAME_WORDS = 101;
 export const XILINX7_FRAME_BYTES = XILINX7_FRAME_WORDS * 4;
+/** Canonical address-tagged frame record: 4-byte big-endian FAR + 404-byte frame payload. */
+export const XILINX7_TAGGED_FRAME_BYTES = 4 + XILINX7_FRAME_BYTES;
 /** Every Xilinx 7-Series Block Type 1 BRAM column spans 128 minor frames. */
 export const XILINX7_BRAM_MINOR_FRAMES = 128;
 /** Ten RAMB36 tiles per clock-region column (5 below HCLK word 50, 5 above). */
@@ -203,8 +205,6 @@ export const lookupXilinx7Device = (
   const masked = idcode & 0x0fff_ffff;
   const known = XILINX7_IDCODES[masked];
   if (known !== undefined) return known;
-  // IEEE 1149.1 Xilinx manufacturer id: bits [11:1] = 0x049, bit [0] = 1 -> 0x093.
-  if ((masked & 0x0fff) === 0x0093) return { name: null, family: "7-series" };
   return { name: null, family: "unknown" };
 };
 
@@ -298,6 +298,36 @@ export interface DecodedXilinx7Ramb18 {
   readonly dataNonZeroBytes: number;
   readonly parityNonZeroBytes: number;
 }
+
+/** Zero-allocation check for whether a RAMB18 half contains any non-zero data or parity bit. */
+const hasNonZeroXilinx7Ramb18 = (
+  columnFrames: ReadonlyMap<number, Uint8Array>,
+  tileIndex: number,
+  yIndex: 0 | 1,
+): boolean => {
+  const wordBase = tileWordBaseInFrame(tileIndex);
+  for (let row = 0; row < 64; row++) {
+    for (let bit = 0; bit < 256; bit++) {
+      const { frame, tileBit } = ramb18DataBitLocation(yIndex, row, bit);
+      const frameBytes = columnFrames.get(frame);
+      if (frameBytes === undefined) continue;
+      const wordOffset = (wordBase + (tileBit >>> 5)) * 4;
+      const word = readUint32At(frameBytes, wordOffset, false);
+      if (((word >>> (tileBit & 31)) & 1) !== 0) return true;
+    }
+  }
+  for (let row = 0; row < 8; row++) {
+    for (let bit = 0; bit < 256; bit++) {
+      const { frame, tileBit } = ramb18ParityBitLocation(yIndex, row, bit);
+      const frameBytes = columnFrames.get(frame);
+      if (frameBytes === undefined) continue;
+      const wordOffset = (wordBase + (tileBit >>> 5)) * 4;
+      const word = readUint32At(frameBytes, wordOffset, false);
+      if (((word >>> (tileBit & 31)) & 1) !== 0) return true;
+    }
+  }
+  return false;
+};
 
 /**
  * De-swizzle one RAMB18 half (`yIndex` 0 or 1) at `tileIndex` (0..9) from up to
@@ -419,6 +449,19 @@ export const interleaveXilinx7Ramb36Data = (
   return out;
 };
 
+/**
+ * Single shared expansion budget enforced before allocation across vendor
+ * parsing (comments, register histories, frames, BRAMs, trailing payloads)
+ * and canonical `config/registers.json` serialization.
+ */
+export interface FpgaExpansionBudget {
+  readonly limit: number;
+  readonly used: number;
+  readonly reservedConfigBytes: number;
+  readonly charge: (delta: number) => Result<void, RegionDecodeFailure>;
+  readonly chargeConfig: (delta: number) => Result<void, RegionDecodeFailure>;
+}
+
 /** One decoded region emitted by a vendor FPGA bitstream parser. */
 export interface FpgaDecodedRegion {
   readonly path: string;
@@ -430,10 +473,9 @@ export interface FpgaDecodedRegion {
   readonly bytes: Uint8Array;
 }
 
-/** Normalized config snapshot serialized into `config/registers.json` for semantic diffing. */
+/** Normalized config snapshot serialized into `config/registers.json` for semantic diffing (excludes container variant). */
 export interface FpgaNormalizedConfig {
   readonly vendor: "xilinx" | "lattice";
-  readonly variant: FpgaBitstreamMetadata["variant"];
   readonly family: FpgaBitstreamMetadata["family"];
   readonly device_name: string | null;
   readonly idcode: number | null;
@@ -585,20 +627,55 @@ const isAllZero = (bytes: Uint8Array): boolean => {
   return true;
 };
 
-const budgetExceeded = (
-  effective: number,
-  required: number,
-): RegionDecodeFailure => ({
-  kind: "limit",
-  boundary: "memory",
-  readerLimit: {
-    parameter: "artifact_limits.expanded_bytes",
-    effective,
-    required,
-    unit: "bytes",
-  },
-  message: `decoded FPGA bitstream regions require ${String(required)} bytes, exceeding artifact_limits.expanded_bytes (${String(effective)})`,
-});
+/** Zero-allocation check over a byte slice (bit-reversal of 0x00 is still 0x00). */
+const isSliceAllZero = (
+  bytes: Uint8Array,
+  start: number,
+  length: number,
+): boolean => {
+  const end = start + length;
+  for (let i = start; i < end; i++) if (bytes[i] !== 0) return false;
+  return true;
+};
+
+const registerWriteBudgetBytes = (
+  register: string,
+  decoded: string | null,
+): number => 64 + register.length * 2 + (decoded?.length ?? 4) * 2;
+
+interface TaggedFrameRecord {
+  readonly sortFar: number;
+  readonly sortSeq: number;
+  readonly bytes: Uint8Array;
+}
+
+/**
+ * Serialize sorted address-tagged frames (`[uint32be FAR, frame[404]]`),
+ * charging the shared expansion budget before allocation.
+ */
+const serializeTaggedFrames = (
+  entries: Iterable<TaggedFrameRecord>,
+  budget: FpgaExpansionBudget,
+): Result<Uint8Array, RegionDecodeFailure> => {
+  const sorted = [...entries].sort((a, b) =>
+    a.sortFar !== b.sortFar ? a.sortFar - b.sortFar : a.sortSeq - b.sortSeq,
+  );
+  const totalBytes = sorted.length * XILINX7_TAGGED_FRAME_BYTES;
+  const charged = budget.charge(totalBytes);
+  if (!charged.ok) return charged;
+  const out = new Uint8Array(totalBytes);
+  for (let i = 0; i < sorted.length; i++) {
+    const rec = sorted[i]!;
+    const base = i * XILINX7_TAGGED_FRAME_BYTES;
+    const far = rec.sortFar >>> 0;
+    out[base] = (far >>> 24) & 0xff;
+    out[base + 1] = (far >>> 16) & 0xff;
+    out[base + 2] = (far >>> 8) & 0xff;
+    out[base + 3] = far & 0xff;
+    out.set(rec.bytes, base + 4);
+  }
+  return ok(out);
+};
 
 const decodeSbits = (
   sbits: number,
@@ -615,7 +692,7 @@ const hex32 = (value: number): string =>
 export const parseXilinx7Bitstream = (
   bytes: Uint8Array,
   variant: "xilinx-7series-bit" | "xilinx-7series-bin",
-  expansionBudget: number,
+  budget: FpgaExpansionBudget,
 ): Result<VendorParsedFpgaBitstream, RegionDecodeFailure> => {
   let header: ParsedXilinxBitHeader | null = null;
   let streamStart = 0;
@@ -679,6 +756,8 @@ export const parseXilinx7Bitstream = (
   let autoIncrementSeq = 0;
   let activeCmd = 0;
   let idcode: number | null = null;
+  let established7Series = false;
+  let unestablishedFamilySkippedFrames = false;
   let maskRaw: number | null = null;
   let ctl0Raw: number | null = null;
   let ctl0Effective: number | null = null;
@@ -719,16 +798,13 @@ export const parseXilinx7Bitstream = (
   }[] = [];
   const limitations: string[] = [];
 
-  // Tracked plaintext frames:
-  const clbFrames = new Map<
-    string,
-    {
-      readonly sortFar: number;
-      readonly sortSeq: number;
-      readonly bytes: Uint8Array;
-    }
-  >();
+  // Tracked plaintext frames (Block Types 0, 1, 2, and 3..7):
+  const clbFrames = new Map<string, TaggedFrameRecord>();
   let clbOverwriteCount = 0;
+  const cfgClbFrames = new Map<string, TaggedFrameRecord>();
+  let cfgClbOverwriteCount = 0;
+  const otherFrames = new Map<string, TaggedFrameRecord>();
+  let otherOverwriteCount = 0;
   const bramColumns = new Map<
     string,
     {
@@ -740,32 +816,37 @@ export const parseXilinx7Bitstream = (
     }
   >();
 
-  // Last frame written via FDRI (replicated by MFWR in COMPRESS=TRUE bitstreams),
-  // and last single unlabeled frame (re-keyed when Vivado DEBUGBITSTREAM follows with LOUT).
+  // Last real data frame written via FDRI (replicated by MFWR in COMPRESS=TRUE bitstreams),
+  // and last single-frame FDRI buffered until LOUT supplies its exact FAR (or flushed on next non-NOP packet).
   let lastFdriFrame: Uint8Array | null = null;
   let pendingDebugFrame: {
-    readonly clbKey: string | null;
+    readonly tentativeFar: number;
+    readonly checkOverwrite: boolean;
     readonly bytes: Uint8Array;
   } | null = null;
-
-  let allocatedExpandedBytes = 0;
-  const chargeExpansion = (
-    delta: number,
-  ): Result<void, RegionDecodeFailure> => {
-    if (allocatedExpandedBytes + delta > expansionBudget) {
-      return err(
-        budgetExceeded(expansionBudget, allocatedExpandedBytes + delta),
-      );
-    }
-    allocatedExpandedBytes += delta;
-    return ok(undefined);
-  };
 
   let unalignedFdriLimitationAdded = false;
   let nonSequentialBramLimitationAdded = false;
   let crcMismatchLimitationAdded = false;
 
-  const extractFrameBytes = (frameStartOffset: number): Uint8Array => {
+  const pushRegisterWrite = (
+    register: string,
+    value: number,
+    decoded: string | null,
+  ): Result<void, RegionDecodeFailure> => {
+    const charged = budget.chargeConfig(
+      registerWriteBudgetBytes(register, decoded),
+    );
+    if (!charged.ok) return charged;
+    registerWrites.push({ register, value, decoded });
+    return ok(undefined);
+  };
+
+  const extractFrameBytes = (
+    frameStartOffset: number,
+  ): Result<Uint8Array, RegionDecodeFailure> => {
+    const preflight = budget.charge(XILINX7_FRAME_BYTES);
+    if (!preflight.ok) return preflight;
     const out = new Uint8Array(XILINX7_FRAME_BYTES);
     if (!bitSwapped) {
       out.set(
@@ -774,7 +855,7 @@ export const parseXilinx7Bitstream = (
           frameStartOffset + XILINX7_FRAME_BYTES,
         ),
       );
-      return out;
+      return ok(out);
     }
     for (let w = 0; w < XILINX7_FRAME_WORDS; w++) {
       const word = readXilinxWordAt(bytes, frameStartOffset + w * 4, true);
@@ -783,7 +864,52 @@ export const parseXilinx7Bitstream = (
       out[w * 4 + 2] = (word >>> 8) & 0xff;
       out[w * 4 + 3] = word & 0xff;
     }
-    return out;
+    return ok(out);
+  };
+
+  const recordOverwrittenFar = (
+    farWord: number,
+  ): Result<void, RegionDecodeFailure> => {
+    if (!overwrittenFarSet.has(farWord)) {
+      const charged = budget.charge(16);
+      if (!charged.ok) return charged;
+      overwrittenFarSet.add(farWord);
+      overwrittenFarList.push(farWord);
+    }
+    return ok(undefined);
+  };
+
+  const storeTaggedMapFrame = (
+    map: Map<string, TaggedFrameRecord>,
+    farWord: number,
+    frameBytes: Uint8Array,
+    checkOverwrite: boolean,
+    seqIndex: number,
+    onOverwrite: () => void,
+  ): Result<void, RegionDecodeFailure> => {
+    const key =
+      seqIndex === 0
+        ? `far:${String(farWord)}`
+        : `bulk:${String(farWord)}:${String(seqIndex)}`;
+    const existing = map.get(key);
+    if (existing !== undefined) {
+      // Ignore duplicate zero pipeline flush frames (e.g. per-frame CRC row boundaries).
+      if (
+        checkOverwrite &&
+        !(isAllZero(existing.bytes) && isAllZero(frameBytes))
+      ) {
+        duplicateFarOverwrites += 1;
+        onOverwrite();
+        const ovRes = recordOverwrittenFar(farWord);
+        if (!ovRes.ok) return ovRes;
+      }
+    }
+    map.set(key, {
+      sortFar: farWord,
+      sortSeq: seqIndex,
+      bytes: frameBytes,
+    });
+    return ok(undefined);
   };
 
   const storeFrameAtFar = (
@@ -791,40 +917,22 @@ export const parseXilinx7Bitstream = (
     frameBytes: Uint8Array,
     checkOverwrite: boolean,
     seqIndex: number,
-  ): Result<{ readonly clbKey: string | null }, RegionDecodeFailure> => {
+  ): Result<void, RegionDecodeFailure> => {
     const far = decodeXilinx7Far(farWord);
     totalFrames += 1;
 
     if (far.blockType === 0) {
       clbFramesCount += 1;
-      const key =
-        seqIndex === 0
-          ? `far:${String(farWord)}`
-          : `bulk:${String(farWord)}:${String(seqIndex)}`;
-      const existing = clbFrames.get(key);
-      if (existing !== undefined) {
-        // Ignore duplicate zero pipeline flush frames (e.g. per-frame CRC row boundaries).
-        if (
-          checkOverwrite &&
-          !(isAllZero(existing.bytes) && isAllZero(frameBytes))
-        ) {
-          duplicateFarOverwrites += 1;
+      return storeTaggedMapFrame(
+        clbFrames,
+        farWord,
+        frameBytes,
+        checkOverwrite,
+        seqIndex,
+        () => {
           clbOverwriteCount += 1;
-          if (!overwrittenFarSet.has(farWord)) {
-            overwrittenFarSet.add(farWord);
-            overwrittenFarList.push(farWord);
-          }
-        }
-      } else {
-        const charged = chargeExpansion(XILINX7_FRAME_BYTES);
-        if (!charged.ok) return charged;
-      }
-      clbFrames.set(key, {
-        sortFar: farWord,
-        sortSeq: seqIndex,
-        bytes: frameBytes,
-      });
-      return ok({ clbKey: key });
+        },
+      );
     }
 
     if (far.blockType === 1) {
@@ -846,25 +954,51 @@ export const parseXilinx7Bitstream = (
         if (checkOverwrite && !(isAllZero(existing) && isAllZero(frameBytes))) {
           duplicateFarOverwrites += 1;
           colEntry.overwrites += 1;
-          if (!overwrittenFarSet.has(farWord)) {
-            overwrittenFarSet.add(farWord);
-            overwrittenFarList.push(farWord);
-          }
+          const ovRes = recordOverwrittenFar(farWord);
+          if (!ovRes.ok) return ovRes;
         }
-      } else {
-        const charged = chargeExpansion(XILINX7_FRAME_BYTES);
-        if (!charged.ok) return charged;
       }
       colEntry.frames.set(far.minor, frameBytes);
-      return ok({ clbKey: null });
+      return ok(undefined);
     }
 
     if (far.blockType === 2) {
       cfgClbFramesCount += 1;
-    } else {
-      otherFramesCount += 1;
+      return storeTaggedMapFrame(
+        cfgClbFrames,
+        farWord,
+        frameBytes,
+        checkOverwrite,
+        seqIndex,
+        () => {
+          cfgClbOverwriteCount += 1;
+        },
+      );
     }
-    return ok({ clbKey: null });
+
+    otherFramesCount += 1;
+    return storeTaggedMapFrame(
+      otherFrames,
+      farWord,
+      frameBytes,
+      checkOverwrite,
+      seqIndex,
+      () => {
+        otherOverwriteCount += 1;
+      },
+    );
+  };
+
+  const flushPendingDebugFrame = (): Result<void, RegionDecodeFailure> => {
+    if (pendingDebugFrame === null) return ok(undefined);
+    const pending = pendingDebugFrame;
+    pendingDebugFrame = null;
+    return storeFrameAtFar(
+      pending.tentativeFar,
+      pending.bytes,
+      pending.checkOverwrite,
+      0,
+    );
   };
 
   while (pos + 4 <= streamEnd && !terminated) {
@@ -955,6 +1089,8 @@ export const parseXilinx7Bitstream = (
     }
 
     if (regAddr === REG_CRC) {
+      const flushed = flushPendingDebugFrame();
+      if (!flushed.ok) return flushed;
       crcPacketsSeen += 1;
       if (!encrypted) {
         const declaredCrc = readXilinxWordAt(bytes, dataStart, bitSwapped);
@@ -972,41 +1108,39 @@ export const parseXilinx7Bitstream = (
         // Reset running CRC after checking so subsequent CRC blocks verify independently.
         runningCrc = 0;
       }
-      pendingDebugFrame = null;
       continue;
     }
 
     if (regAddr === REG_LOUT) {
       const loutFar = readXilinxWordAt(bytes, dataStart, bitSwapped);
-      // In Vivado DEBUGBITSTREAM mode, LOUT immediately follows each 1-frame FDRI with its exact FAR.
-      if (!encrypted && pendingDebugFrame !== null) {
-        if (pendingDebugFrame.clbKey !== null) {
-          clbFrames.delete(pendingDebugFrame.clbKey);
-          clbFramesCount = Math.max(0, clbFramesCount - 1);
-          totalFrames = Math.max(0, totalFrames - 1);
-        }
-        const stored = storeFrameAtFar(
-          loutFar,
-          pendingDebugFrame.bytes,
-          true,
-          0,
-        );
-        if (!stored.ok) return stored;
+      // In Vivado DEBUGBITSTREAM mode, LOUT immediately follows each 1-frame FDRI
+      // (CLB, BRAM, CFG_CLB, or other block type) with its exact hardware FAR.
+      if (!encrypted && established7Series && pendingDebugFrame !== null) {
+        const pending = pendingDebugFrame;
         pendingDebugFrame = null;
+        const stored = storeFrameAtFar(loutFar, pending.bytes, true, 0);
+        if (!stored.ok) return stored;
       }
       continue;
     }
 
     if (regAddr === REG_MFWR) {
-      pendingDebugFrame = null;
+      const flushed = flushPendingDebugFrame();
+      if (!flushed.ok) return flushed;
       if (encrypted) {
         encryptedPayloadBytes += payloadBytes;
+        continue;
+      }
+      if (!established7Series) {
+        unestablishedFamilySkippedFrames = true;
         continue;
       }
       // UG470 COMPRESS=TRUE: the initial MFWR (wc=8) right after FDRI+CMD=MFW
       // without a new FAR commits the frame already buffered at FDRI's final FAR;
       // subsequent FAR+MFWR (wc=4) pairs replicate lastFdriFrame into currentFar.
       if (lastFdriFrame !== null && farExplicitlySetSinceLastFrame) {
+        const copyCharge = budget.charge(XILINX7_FRAME_BYTES);
+        if (!copyCharge.ok) return copyCharge;
         const copy = new Uint8Array(lastFdriFrame);
         const stored = storeFrameAtFar(currentFar, copy, true, 0);
         if (!stored.ok) return stored;
@@ -1016,7 +1150,8 @@ export const parseXilinx7Bitstream = (
     }
 
     if (regAddr === REG_FDRI) {
-      pendingDebugFrame = null;
+      const flushed = flushPendingDebugFrame();
+      if (!flushed.ok) return flushed;
       if (encrypted) {
         if (encryptedPayloadFirstOffset === null) {
           encryptedPayloadFirstOffset = dataStart;
@@ -1027,6 +1162,12 @@ export const parseXilinx7Bitstream = (
           encryptedPayloadExpectedNext = dataStart + payloadBytes;
         }
         encryptedPayloadBytes += payloadBytes;
+        continue;
+      }
+      if (!established7Series) {
+        unestablishedFamilySkippedFrames = true;
+        lastFdriFrame = null;
+        farExplicitlySetSinceLastFrame = false;
         continue;
       }
       if (activeCmd !== CMD_WCFG && activeCmd !== CMD_MFW) {
@@ -1050,40 +1191,51 @@ export const parseXilinx7Bitstream = (
 
       for (let f = 0; f < frameCount; f++) {
         const frameOffset = dataStart + f * XILINX7_FRAME_BYTES;
-        const frameBytes = extractFrameBytes(frameOffset);
-        lastFdriFrame = frameBytes;
 
         if (startFar.blockType === 0) {
           // UG470 FDRI pipeline: multi-frame WCFG writes end with 1 trailing all-zero
           // flush frame that pushes the preceding frame into SRAM without writing FAR+f.
-          if (frameCount > 1 && f === frameCount - 1 && isAllZero(frameBytes)) {
+          if (
+            frameCount > 1 &&
+            f === frameCount - 1 &&
+            isSliceAllZero(bytes, frameOffset, XILINX7_FRAME_BYTES)
+          ) {
             continue;
           }
+          const extracted = extractFrameBytes(frameOffset);
+          if (!extracted.ok) return extracted;
+          const frameBytes = extracted.value;
+          lastFdriFrame = frameBytes;
           const isExplicitFirst = farExplicitlySetSinceLastFrame && f === 0;
           const withinSingleColumn =
             farExplicitlySetSinceLastFrame && startFar.minor + f < 128;
           const exactFar = withinSingleColumn
             ? encodeXilinx7Far({ ...startFar, minor: startFar.minor + f })
             : currentFar;
-          const seq = withinSingleColumn ? 0 : ++autoIncrementSeq;
-          const stored = storeFrameAtFar(
-            exactFar,
-            frameBytes,
-            isExplicitFirst || withinSingleColumn,
-            seq,
-          );
-          if (!stored.ok) return stored;
           if (frameCount === 1) {
             pendingDebugFrame = {
-              clbKey: stored.value.clbKey,
+              tentativeFar: exactFar,
+              checkOverwrite: isExplicitFirst || withinSingleColumn,
               bytes: frameBytes,
             };
+          } else {
+            const seq = withinSingleColumn ? 0 : ++autoIncrementSeq;
+            const stored = storeFrameAtFar(
+              exactFar,
+              frameBytes,
+              isExplicitFirst || withinSingleColumn,
+              seq,
+            );
+            if (!stored.ok) return stored;
           }
         } else if (startFar.blockType === 1) {
           // Trailing 1-2 all-zero hardware pipeline flush frames past minor 127 are normal in 7-Series WCFG.
           if (activeMinor >= XILINX7_BRAM_MINOR_FRAMES) {
             const remainingFrames = frameCount - f;
-            if (remainingFrames <= 2 && isAllZero(frameBytes)) {
+            if (
+              remainingFrames <= 2 &&
+              isSliceAllZero(bytes, frameOffset, XILINX7_FRAME_BYTES)
+            ) {
               continue;
             }
             if (activeCol + 1 <= 0x3ff) {
@@ -1100,6 +1252,10 @@ export const parseXilinx7Bitstream = (
               continue;
             }
           }
+          const extracted = extractFrameBytes(frameOffset);
+          if (!extracted.ok) return extracted;
+          const frameBytes = extracted.value;
+          lastFdriFrame = frameBytes;
           const exactFar = encodeXilinx7Far({
             blockType: 1,
             half: startFar.half,
@@ -1107,24 +1263,63 @@ export const parseXilinx7Bitstream = (
             column: activeCol,
             minor: activeMinor,
           });
-          const stored = storeFrameAtFar(
-            exactFar,
-            frameBytes,
-            farExplicitlySetSinceLastFrame || f > 0,
-            0,
-          );
-          if (!stored.ok) return stored;
+          if (frameCount === 1) {
+            pendingDebugFrame = {
+              tentativeFar: exactFar,
+              checkOverwrite: farExplicitlySetSinceLastFrame,
+              bytes: frameBytes,
+            };
+          } else {
+            const stored = storeFrameAtFar(
+              exactFar,
+              frameBytes,
+              farExplicitlySetSinceLastFrame || f > 0,
+              0,
+            );
+            if (!stored.ok) return stored;
+          }
           activeMinor += 1;
         } else {
-          const stored = storeFrameAtFar(currentFar, frameBytes, false, f);
-          if (!stored.ok) return stored;
+          if (
+            frameCount > 1 &&
+            f === frameCount - 1 &&
+            isSliceAllZero(bytes, frameOffset, XILINX7_FRAME_BYTES)
+          ) {
+            continue;
+          }
+          const extracted = extractFrameBytes(frameOffset);
+          if (!extracted.ok) return extracted;
+          const frameBytes = extracted.value;
+          lastFdriFrame = frameBytes;
+          const withinSingleColumn =
+            farExplicitlySetSinceLastFrame && startFar.minor + f < 128;
+          const exactFar = withinSingleColumn
+            ? encodeXilinx7Far({ ...startFar, minor: startFar.minor + f })
+            : currentFar;
+          if (frameCount === 1) {
+            pendingDebugFrame = {
+              tentativeFar: exactFar,
+              checkOverwrite: farExplicitlySetSinceLastFrame,
+              bytes: frameBytes,
+            };
+          } else {
+            const seq = withinSingleColumn ? 0 : ++autoIncrementSeq;
+            const stored = storeFrameAtFar(
+              exactFar,
+              frameBytes,
+              farExplicitlySetSinceLastFrame && f === 0,
+              seq,
+            );
+            if (!stored.ok) return stored;
+          }
         }
       }
       farExplicitlySetSinceLastFrame = false;
       continue;
     }
 
-    pendingDebugFrame = null;
+    const flushedOther = flushPendingDebugFrame();
+    if (!flushedOther.ok) return flushedOther;
 
     if (regAddr === REG_FAR) {
       currentFar = readXilinxWordAt(bytes, dataStart, bitSwapped);
@@ -1133,7 +1328,10 @@ export const parseXilinx7Bitstream = (
     }
 
     if (regAddr === REG_CBC) {
-      const ivBytes = new Uint8Array(wordCount * 4);
+      const ivByteLen = wordCount * 4;
+      const cbcCharge = budget.charge(ivByteLen * 3);
+      if (!cbcCharge.ok) return cbcCharge;
+      const ivBytes = new Uint8Array(ivByteLen);
       for (let i = 0; i < wordCount; i++) {
         const w = readXilinxWordAt(bytes, dataStart + i * 4, bitSwapped);
         ivBytes[i * 4] = (w >>> 24) & 0xff;
@@ -1142,11 +1340,12 @@ export const parseXilinx7Bitstream = (
         ivBytes[i * 4 + 3] = w & 0xff;
       }
       cbcIvHex = Buffer.from(ivBytes).toString("hex");
-      registerWrites.push({
-        register: "CBC",
-        value: readXilinxWordAt(bytes, dataStart, bitSwapped),
-        decoded: `iv_bytes=${String(ivBytes.length)}`,
-      });
+      const pushed = pushRegisterWrite(
+        "CBC",
+        readXilinxWordAt(bytes, dataStart, bitSwapped),
+        `iv_bytes=${String(ivBytes.length)}`,
+      );
+      if (!pushed.ok) return pushed;
       continue;
     }
 
@@ -1165,6 +1364,7 @@ export const parseXilinx7Bitstream = (
     } else if (regAddr === REG_IDCODE) {
       idcode = word0;
       const dev = lookupXilinx7Device(word0);
+      established7Series = dev.family !== "unknown";
       decodedNote = dev.name ?? dev.family;
     } else if (regAddr === REG_MASK) {
       maskRaw = word0;
@@ -1188,6 +1388,8 @@ export const parseXilinx7Bitstream = (
       const startAddress = word0 & 0x1fff_ffff;
       const rsBits = (word0 >>> 30) & 0x3;
       const rsTsB = ((word0 >>> 29) & 1) === 1;
+      const mbCharge = budget.chargeConfig(64);
+      if (!mbCharge.ok) return mbCharge;
       multibootTargets.push({
         start_address: startAddress,
         rs_bits: rsBits,
@@ -1196,12 +1398,12 @@ export const parseXilinx7Bitstream = (
       decodedNote = `start=${hex32(startAddress)} rs=${String(rsBits)} rs_ts_b=${String(rsTsB)}`;
     }
 
-    registerWrites.push({
-      register: regName,
-      value: word0,
-      decoded: decodedNote,
-    });
+    const pushedReg = pushRegisterWrite(regName, word0, decodedNote);
+    if (!pushedReg.ok) return pushedReg;
   }
+
+  const finalFlush = flushPendingDebugFrame();
+  if (!finalFlush.ok) return finalFlush;
 
   // Inspect trailing bytes after DESYNC (within 'e' payload and appended after 'e').
   let trailingStart = pos;
@@ -1237,7 +1439,9 @@ export const parseXilinx7Bitstream = (
   const deviceInfo =
     idcode !== null
       ? lookupXilinx7Device(idcode)
-      : { name: null, family: "7-series" as Xilinx7Family };
+      : { name: null, family: "unknown" as Xilinx7Family };
+  const familyEstablished = deviceInfo.family !== "unknown";
+  let hasIncompleteBram = false;
 
   const crcStatus: FpgaBitstreamMetadata["security"]["crc_status"] =
     crcPacketsSeen === 0
@@ -1286,6 +1490,14 @@ export const parseXilinx7Bitstream = (
   const regions: FpgaDecodedRegion[] = [];
   let bramRegionsExtracted = 0;
 
+  if (!familyEstablished) {
+    limitations.push(
+      idcode !== null
+        ? `Xilinx IDCODE ${hex32(idcode)} is not in the recognized 7-Series device table; family remains unknown and 7-Series 101-word frame and RAMB18 BRAM decoding were skipped.`
+        : "Xilinx bitstream did not declare a recognized 7-Series IDCODE; family remains unknown and 7-Series 101-word frame and RAMB18 BRAM decoding were skipped.",
+    );
+  }
+
   if (encrypted) {
     limitations.push(
       "Xilinx 7-Series bitstream sets CTL0.DEC (AES decryption enabled); encrypted configuration payload is marked encrypted and is not decrypted or decoded into fabric or BRAM regions.",
@@ -1319,22 +1531,14 @@ export const parseXilinx7Bitstream = (
         bytes: new Uint8Array(0),
       });
     }
-  } else {
+  } else if (familyEstablished) {
     if (clbFrames.size > 0) {
-      const sortedClb = [...clbFrames.values()].sort((a, b) =>
-        a.sortFar !== b.sortFar ? a.sortFar - b.sortFar : a.sortSeq - b.sortSeq,
-      );
-      const clbTotalBytes = sortedClb.length * XILINX7_FRAME_BYTES;
-      const charged = chargeExpansion(clbTotalBytes);
-      if (!charged.ok) return charged;
-      const clbConcat = new Uint8Array(clbTotalBytes);
-      for (let i = 0; i < sortedClb.length; i++) {
-        clbConcat.set(sortedClb[i]!.bytes, i * XILINX7_FRAME_BYTES);
-      }
+      const clbConcat = serializeTaggedFrames(clbFrames.values(), budget);
+      if (!clbConcat.ok) return clbConcat;
       regions.push({
         path: "frames/clb_logic.bin",
         byteOffset: null,
-        declaredSize: clbConcat.length,
+        declaredSize: clbConcat.value.length,
         encrypted: false,
         limitations: [],
         formatMetadata: {
@@ -1346,7 +1550,51 @@ export const parseXilinx7Bitstream = (
           parity_sha256: null,
           overwrite_count: clbOverwriteCount,
         },
-        bytes: clbConcat,
+        bytes: clbConcat.value,
+      });
+    }
+
+    if (cfgClbFrames.size > 0) {
+      const cfgConcat = serializeTaggedFrames(cfgClbFrames.values(), budget);
+      if (!cfgConcat.ok) return cfgConcat;
+      regions.push({
+        path: "frames/cfg_clb.bin",
+        byteOffset: null,
+        declaredSize: cfgConcat.value.length,
+        encrypted: false,
+        limitations: [],
+        formatMetadata: {
+          kind: "fpga-bitstream-entry",
+          role: "fabric-frames",
+          vendor: "xilinx",
+          bram: null,
+          has_parity_bits: false,
+          parity_sha256: null,
+          overwrite_count: cfgClbOverwriteCount,
+        },
+        bytes: cfgConcat.value,
+      });
+    }
+
+    if (otherFrames.size > 0) {
+      const otherConcat = serializeTaggedFrames(otherFrames.values(), budget);
+      if (!otherConcat.ok) return otherConcat;
+      regions.push({
+        path: "frames/other_frames.bin",
+        byteOffset: null,
+        declaredSize: otherConcat.value.length,
+        encrypted: false,
+        limitations: [],
+        formatMetadata: {
+          kind: "fpga-bitstream-entry",
+          role: "fabric-frames",
+          vendor: "xilinx",
+          bram: null,
+          has_parity_bits: false,
+          parity_sha256: null,
+          overwrite_count: otherOverwriteCount,
+        },
+        bytes: otherConcat.value,
       });
     }
 
@@ -1357,6 +1605,8 @@ export const parseXilinx7Bitstream = (
     });
     for (const col of sortedCols) {
       const halfName = col.half === 0 ? "top" : "bottom";
+      const rowStr = String(col.row).padStart(2, "0");
+      const colStr = String(col.column).padStart(3, "0");
       const farBase = encodeXilinx7Far({
         blockType: 1,
         half: col.half,
@@ -1364,18 +1614,61 @@ export const parseXilinx7Bitstream = (
         column: col.column,
         minor: 0,
       });
+
+      let presentMinors = 0;
+      for (let m = 0; m < XILINX7_BRAM_MINOR_FRAMES; m++) {
+        if (col.frames.has(m)) presentMinors += 1;
+      }
+
+      if (presentMinors < XILINX7_BRAM_MINOR_FRAMES) {
+        hasIncompleteBram = true;
+        const partialPath = `frames/bram_partial_bt1_${halfName}_r${rowStr}_c${colStr}.bin`;
+        const partialNotice = `Block Type 1 BRAM column bt1_${halfName}_r${rowStr}_c${colStr} observed only ${String(presentMinors)}/${String(XILINX7_BRAM_MINOR_FRAMES)} minor frame(s); RAMB18 de-swizzling was omitted so unwritten frames are not filled with zeros (observed frames preserved in ${partialPath}).`;
+        limitations.push(partialNotice);
+        const partialRecords: TaggedFrameRecord[] = [];
+        for (const [minor, frameBytes] of col.frames) {
+          partialRecords.push({
+            sortFar: encodeXilinx7Far({
+              blockType: 1,
+              half: col.half,
+              row: col.row,
+              column: col.column,
+              minor,
+            }),
+            sortSeq: 0,
+            bytes: frameBytes,
+          });
+        }
+        const partialConcat = serializeTaggedFrames(partialRecords, budget);
+        if (!partialConcat.ok) return partialConcat;
+        regions.push({
+          path: partialPath,
+          byteOffset: null,
+          declaredSize: partialConcat.value.length,
+          encrypted: false,
+          limitations: [partialNotice],
+          formatMetadata: {
+            kind: "fpga-bitstream-entry",
+            role: "fabric-frames",
+            vendor: "xilinx",
+            bram: null,
+            has_parity_bits: false,
+            parity_sha256: null,
+            overwrite_count: col.overwrites,
+          },
+          bytes: partialConcat.value,
+        });
+        continue;
+      }
+
       for (let tile = 0; tile < XILINX7_BRAM_TILES_PER_FRAME; tile++) {
         for (const yIndex of [0, 1] as const) {
-          const decoded = decodeXilinx7Ramb18(col.frames, tile, yIndex);
-          if (
-            decoded.dataNonZeroBytes === 0 &&
-            decoded.parityNonZeroBytes === 0
-          )
-            continue;
-          const charged = chargeExpansion(decoded.data.length);
+          if (!hasNonZeroXilinx7Ramb18(col.frames, tile, yIndex)) continue;
+          const charged = budget.charge(
+            XILINX7_RAMB18_DATA_BYTES + XILINX7_RAMB18_PARITY_BYTES,
+          );
           if (!charged.ok) return charged;
-          const rowStr = String(col.row).padStart(2, "0");
-          const colStr = String(col.column).padStart(3, "0");
+          const decoded = decodeXilinx7Ramb18(col.frames, tile, yIndex);
           const tileStr = String(tile).padStart(2, "0");
           const hasParity = decoded.parityNonZeroBytes > 0;
           bramRegionsExtracted += 1;
@@ -1413,7 +1706,7 @@ export const parseXilinx7Bitstream = (
   }
 
   if (trailingBytes > 0 && !trailingPaddingOnly) {
-    const charged = chargeExpansion(trailingBytes);
+    const charged = budget.charge(trailingBytes);
     if (!charged.ok) return charged;
     const trailingCopy = new Uint8Array(trailingBytes);
     trailingCopy.set(trailingSlice);
@@ -1493,7 +1786,7 @@ export const parseXilinx7Bitstream = (
       omitted_register_writes: registerWindow.omitted,
     },
     frames: {
-      frame_bytes: XILINX7_FRAME_BYTES,
+      frame_bytes: familyEstablished ? XILINX7_FRAME_BYTES : null,
       total_frames: totalFrames,
       clb_frames: clbFramesCount,
       bram_frames: bramFramesCount,
@@ -1515,7 +1808,6 @@ export const parseXilinx7Bitstream = (
 
   const normalizedConfig: FpgaNormalizedConfig = {
     vendor: "xilinx",
-    variant,
     family: deviceInfo.family,
     device_name: deviceInfo.name,
     idcode,
@@ -1529,6 +1821,9 @@ export const parseXilinx7Bitstream = (
   const complete =
     terminated &&
     !encrypted &&
+    familyEstablished &&
+    !unestablishedFamilySkippedFrames &&
+    !hasIncompleteBram &&
     crcInvalidCount === 0 &&
     (trailingBytes === 0 || trailingPaddingOnly) &&
     !unalignedFdriLimitationAdded &&

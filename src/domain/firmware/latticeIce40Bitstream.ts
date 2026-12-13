@@ -12,6 +12,7 @@ import { ICE40_SYNC_WORD } from "./fpgaBitstreamRecognition.js";
 import type { RegionDecodeFailure } from "./regionDecoder.js";
 import type {
   FpgaDecodedRegion,
+  FpgaExpansionBudget,
   FpgaNormalizedConfig,
   VendorParsedFpgaBitstream,
 } from "./xilinx7Bitstream.js";
@@ -52,20 +53,56 @@ const lookupIce40Device = (width: number, height: number): string | null =>
     (entry) => entry.cramWidth === width && entry.cramHeight === height,
   )?.name ?? null;
 
-const budgetExceeded = (
-  effective: number,
-  required: number,
-): RegionDecodeFailure => ({
-  kind: "limit",
-  boundary: "memory",
-  readerLimit: {
-    parameter: "artifact_limits.expanded_bytes",
-    effective,
-    required,
-    unit: "bytes",
-  },
-  message: `decoded Lattice iCE40 regions require ${String(required)} bytes, exceeding artifact_limits.expanded_bytes (${String(effective)})`,
-});
+const registerWriteBudgetBytes = (
+  register: string,
+  decoded: string | null,
+): number => 64 + register.length * 2 + (decoded?.length ?? 4) * 2;
+
+const inspectTrailingBytes = (
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+): {
+  readonly trailingRawLength: number;
+  readonly trailingStart: number;
+  readonly trailingNonPadSlice: Uint8Array;
+  readonly trailingPaddingOnly: boolean;
+} => {
+  const safeStart = Math.min(start, end);
+  let trailingStart = safeStart;
+  while (
+    trailingStart < end &&
+    (bytes[trailingStart] === 0x00 || bytes[trailingStart] === 0xff)
+  ) {
+    trailingStart += 1;
+  }
+  const trailingRawLength = end - safeStart;
+  const trailingNonPadSlice = bytes.subarray(trailingStart, end);
+  return {
+    trailingRawLength,
+    trailingStart,
+    trailingNonPadSlice,
+    trailingPaddingOnly: trailingNonPadSlice.length === 0,
+  };
+};
+
+/** Zero-allocation check for whether one iCE40 EBR slot holds any non-zero byte. */
+const hasNonZeroIce40EbrSlot = (
+  bankData: Uint8Array,
+  bankWidthBytes: number,
+  bankHeight: number,
+  slot: number,
+): boolean => {
+  const rows = Math.min(ICE40_EBR_ROWS, bankHeight);
+  const slotByteOffset = slot * 2;
+  for (let y = 0; y < rows; y++) {
+    const rowBase = y * bankWidthBytes + slotByteOffset;
+    if ((bankData[rowBase] ?? 0) !== 0 || (bankData[rowBase + 1] ?? 0) !== 0) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /**
  * Unpack one 512-byte EBR block (`slot`, 16 bits wide x 256 rows tall) from a
@@ -121,6 +158,8 @@ interface Ice40BankBuffer {
   widthBits: number;
   height: number;
   data: Uint8Array;
+  /** Maximum bit width explicitly written to each row by configuration chunks. */
+  rowObservedWidth: Uint16Array;
 }
 
 const ensureBankBuffer = (
@@ -128,7 +167,7 @@ const ensureBankBuffer = (
   bank: number,
   widthBits: number,
   requiredHeight: number,
-  chargeExpansion: (delta: number) => Result<void, RegionDecodeFailure>,
+  budget: FpgaExpansionBudget,
 ): Result<Ice40BankBuffer, RegionDecodeFailure> => {
   const existing = banks[bank];
   if (
@@ -143,11 +182,16 @@ const ensureBankBuffer = (
   const nextRowBytes = Math.ceil(nextWidthBits / 8);
   const nextTotalBytes = nextRowBytes * nextHeight;
   const oldTotalBytes = existing?.data.length ?? 0;
-  const delta = Math.max(0, nextTotalBytes - oldTotalBytes);
-  const charged = chargeExpansion(delta);
+  const nextMaskBytes = nextHeight * 2;
+  const oldMaskBytes = existing?.rowObservedWidth.byteLength ?? 0;
+  const delta =
+    Math.max(0, nextTotalBytes - oldTotalBytes) +
+    Math.max(0, nextMaskBytes - oldMaskBytes);
+  const charged = budget.charge(delta);
   if (!charged.ok) return charged;
 
   const nextData = new Uint8Array(nextTotalBytes);
+  const nextObservedWidth = new Uint16Array(nextHeight);
   if (existing !== undefined) {
     const oldRowBytes = Math.ceil(existing.widthBits / 8);
     for (let y = 0; y < existing.height; y++) {
@@ -156,11 +200,13 @@ const ensureBankBuffer = (
         y * nextRowBytes,
       );
     }
+    nextObservedWidth.set(existing.rowObservedWidth);
   }
   const updated: Ice40BankBuffer = {
     widthBits: nextWidthBits,
     height: nextHeight,
     data: nextData,
+    rowObservedWidth: nextObservedWidth,
   };
   banks[bank] = updated;
   return ok(updated);
@@ -223,7 +269,7 @@ const tryParseMultibootSlot = (
 /** Parse a Lattice iCE40 binary bitstream (single image or `icemulti` MultiBoot container). */
 export const parseLatticeIce40Bitstream = (
   bytes: Uint8Array,
-  expansionBudget: number,
+  budget: FpgaExpansionBudget,
 ): Result<VendorParsedFpgaBitstream, RegionDecodeFailure> => {
   // Check for an `icemulti` MultiBoot header table (1..5 x 32-byte jump slots starting at offset 0).
   const multibootSlots: Ice40MultibootSlot[] = [];
@@ -261,10 +307,47 @@ export const parseLatticeIce40Bitstream = (
         rs_bits: s.slotIndex & 0x3,
         rs_ts_b: s.coldboot,
       }));
+      const mbCharge = budget.chargeConfig(targets.length * 64);
+      if (!mbCharge.ok) return mbCharge;
       const mbWindow = boundedList(
         targets,
         FPGA_INLINE_MULTIBOOT_TARGETS_LIMIT,
       );
+      const trailingInfo = inspectTrailingBytes(bytes, tableEnd, bytes.length);
+      const stubRegions: FpgaDecodedRegion[] = [];
+      const stubLimitations: string[] = [
+        "Lattice iCE40 MultiBoot header table contains no in-file sub-bitstream payloads.",
+      ];
+      if (!trailingInfo.trailingPaddingOnly) {
+        const trailingCharge = budget.charge(
+          trailingInfo.trailingNonPadSlice.length,
+        );
+        if (!trailingCharge.ok) return trailingCharge;
+        const trailingCopy = new Uint8Array(
+          trailingInfo.trailingNonPadSlice.length,
+        );
+        trailingCopy.set(trailingInfo.trailingNonPadSlice);
+        stubLimitations.push(
+          `${String(trailingCopy.length)} non-padding trailing byte(s) follow the Lattice iCE40 MultiBoot table at offset ${String(trailingInfo.trailingStart)} and are exposed as trailing/payload.bin.`,
+        );
+        stubRegions.push({
+          path: "trailing/payload.bin",
+          byteOffset: trailingInfo.trailingStart,
+          declaredSize: trailingCopy.length,
+          encrypted: false,
+          limitations: [],
+          formatMetadata: {
+            kind: "fpga-bitstream-entry",
+            role: "trailing-payload",
+            vendor: "lattice",
+            bram: null,
+            has_parity_bits: false,
+            parity_sha256: null,
+            overwrite_count: 0,
+          },
+          bytes: trailingCopy,
+        });
+      }
       const security: FpgaBitstreamMetadata["security"] = {
         encrypted: false,
         key_source: "none",
@@ -325,14 +408,15 @@ export const parseLatticeIce40Bitstream = (
         security,
         boot,
         terminated: true,
-        trailing_bytes: Math.max(0, bytes.length - tableEnd),
-        trailing_padding_only: true,
+        trailing_bytes: trailingInfo.trailingPaddingOnly
+          ? trailingInfo.trailingRawLength
+          : trailingInfo.trailingNonPadSlice.length,
+        trailing_padding_only: trailingInfo.trailingPaddingOnly,
       };
       return ok({
         metadata,
         normalizedConfig: {
           vendor: "lattice",
-          variant: "lattice-ice40-bin",
           family: "ice40",
           device_name: null,
           idcode: null,
@@ -342,10 +426,8 @@ export const parseLatticeIce40Bitstream = (
           cram_geometry: null,
           bram_geometry: null,
         },
-        regions: [],
-        limitations: [
-          "Lattice iCE40 MultiBoot header table contains no in-file sub-bitstream payloads.",
-        ],
+        regions: stubRegions,
+        limitations: stubLimitations,
         complete: false,
       });
     }
@@ -390,6 +472,8 @@ export const parseLatticeIce40Bitstream = (
                 message: `byte offset ${String(lineStart)}: Lattice iCE40 comment is not valid UTF-8`,
               });
             }
+            const commentCharge = budget.charge(pos - lineStart + 4);
+            if (!commentCharge.ok) return commentCharge;
             comments.push(decoded);
           }
           pos += 2;
@@ -407,6 +491,8 @@ export const parseLatticeIce40Bitstream = (
                 message: `byte offset ${String(lineStart)}: Lattice iCE40 comment is not valid UTF-8`,
               });
             }
+            const commentCharge = budget.charge(pos - lineStart + 4);
+            if (!commentCharge.ok) return commentCharge;
             comments.push(decoded);
           }
           lineStart = pos + 1;
@@ -502,26 +588,31 @@ export const parseLatticeIce40Bitstream = (
   }[] = [];
   const limitations: string[] = [];
 
-  for (const s of multibootSlots) {
-    registerWrites.push({
-      register: `MULTIBOOT_SLOT_${String(s.slotIndex)}`,
-      value: s.bootAddress,
-      decoded: `start=0x${s.bootAddress.toString(16).padStart(6, "0")} coldboot=${String(s.coldboot)}`,
-    });
-  }
-
-  let allocatedExpandedBytes = 0;
-  const chargeExpansion = (
-    delta: number,
+  const pushRegisterWrite = (
+    register: string,
+    value: number,
+    decoded: string | null,
   ): Result<void, RegionDecodeFailure> => {
-    if (allocatedExpandedBytes + delta > expansionBudget) {
-      return err(
-        budgetExceeded(expansionBudget, allocatedExpandedBytes + delta),
-      );
-    }
-    allocatedExpandedBytes += delta;
+    const charged = budget.chargeConfig(
+      registerWriteBudgetBytes(register, decoded),
+    );
+    if (!charged.ok) return charged;
+    registerWrites.push({ register, value, decoded });
     return ok(undefined);
   };
+
+  if (multibootSlots.length > 0) {
+    const mbCharge = budget.chargeConfig(multibootSlots.length * 64);
+    if (!mbCharge.ok) return mbCharge;
+  }
+  for (const s of multibootSlots) {
+    const pushed = pushRegisterWrite(
+      `MULTIBOOT_SLOT_${String(s.slotIndex)}`,
+      s.bootAddress,
+      `start=0x${s.bootAddress.toString(16).padStart(6, "0")} coldboot=${String(s.coldboot)}`,
+    );
+    if (!pushed.ok) return pushed;
+  }
 
   const readBankPayload = (
     kind: "CRAM" | "BRAM",
@@ -562,11 +653,18 @@ export const parseLatticeIce40Bitstream = (
       currentBank,
       currentWidth,
       currentOffset + currentHeight,
-      chargeExpansion,
+      budget,
     );
     if (!bankBufResult.ok) return bankBufResult;
     const bankBuf = bankBufResult.value;
     const dstRowBytes = Math.ceil(bankBuf.widthBits / 8);
+
+    for (let y = 0; y < currentHeight; y++) {
+      const rowIdx = currentOffset + y;
+      if (bankBuf.rowObservedWidth[rowIdx]! < currentWidth) {
+        bankBuf.rowObservedWidth[rowIdx] = Math.min(0xffff, currentWidth);
+      }
+    }
 
     if (currentWidth % 8 === 0) {
       const srcRowBytes = currentWidth / 8;
@@ -653,14 +751,12 @@ export const parseLatticeIce40Bitstream = (
           case 0x05:
             crc = 0xffff;
             break;
-          case 0x06:
+          case 0x06: {
             wakeup = true;
-            registerWrites.push({
-              register: "WAKEUP",
-              value: 0x06,
-              decoded: "wakeup",
-            });
+            const pushed = pushRegisterWrite("WAKEUP", 0x06, "wakeup");
+            if (!pushed.ok) return pushed;
             break;
+          }
           default:
             return err({
               kind: "malformed",
@@ -684,7 +780,7 @@ export const parseLatticeIce40Bitstream = (
         }
         break;
 
-      case 0x50:
+      case 0x50: {
         if (payload === 0) freqrange = "low";
         else if (payload === 1) freqrange = "medium";
         else if (payload === 2) freqrange = "high";
@@ -694,12 +790,10 @@ export const parseLatticeIce40Bitstream = (
             message: `byte offset ${String(cmdStart)}: unknown Lattice iCE40 freqrange 0x${payload.toString(16)}`,
           });
         }
-        registerWrites.push({
-          register: "FREQRANGE",
-          value: payload,
-          decoded: freqrange,
-        });
+        const pushed = pushRegisterWrite("FREQRANGE", payload, freqrange);
+        if (!pushed.ok) return pushed;
         break;
+      }
 
       case 0x60:
         currentWidth = payload + 1;
@@ -723,11 +817,12 @@ export const parseLatticeIce40Bitstream = (
         }
         warmboot = (payload & 0x20) !== 0 ? "enabled" : "disabled";
         nosleep = (payload & 0x01) !== 0 ? "enabled" : "disabled";
-        registerWrites.push({
-          register: "WARMBOOT_NOSLEEP",
-          value: payload,
-          decoded: `warmboot=${warmboot} nosleep=${nosleep}`,
-        });
+        const pushed = pushRegisterWrite(
+          "WARMBOOT_NOSLEEP",
+          payload,
+          `warmboot=${warmboot} nosleep=${nosleep}`,
+        );
+        if (!pushed.ok) return pushed;
         break;
       }
 
@@ -740,16 +835,12 @@ export const parseLatticeIce40Bitstream = (
   }
 
   // Trailing bytes after Wakeup inside the primary image bound.
-  let trailingStart = pos;
-  while (
-    trailingStart < primaryEndBound &&
-    (bytes[trailingStart] === 0x00 || bytes[trailingStart] === 0xff)
-  ) {
-    trailingStart += 1;
-  }
-  const trailingRawLength = primaryEndBound - pos;
-  const trailingNonPadSlice = bytes.subarray(trailingStart, primaryEndBound);
-  const trailingPaddingOnly = trailingNonPadSlice.length === 0;
+  const {
+    trailingRawLength,
+    trailingStart,
+    trailingNonPadSlice,
+    trailingPaddingOnly,
+  } = inspectTrailingBytes(bytes, pos, primaryEndBound);
 
   const regions: FpgaDecodedRegion[] = [];
   let cramBanksPopulated = 0;
@@ -777,23 +868,37 @@ export const parseLatticeIce40Bitstream = (
     });
   }
 
-  // Unpack non-zero 512-byte EBR blocks from BRAM banks.
+  // Unpack non-zero 512-byte EBR blocks only when all 256 rows for that slot were observed.
   let bramRegionsExtracted = 0;
+  let hasIncompleteBram = false;
   for (let bank = 0; bank < ICE40_BANK_COUNT; bank++) {
     const bram = bramBanks[bank];
     if (bram === undefined) continue;
     const bankWidthBytes = Math.ceil(bram.widthBits / 8);
     const slotCount = Math.floor(bram.widthBits / ICE40_EBR_WIDTH_BITS);
+    let incompleteSlotsInBank = 0;
+
     for (let slot = 0; slot < slotCount; slot++) {
+      const requiredBits = (slot + 1) * ICE40_EBR_WIDTH_BITS;
+      let observedSlotRows = 0;
+      const limitRows = Math.min(ICE40_EBR_ROWS, bram.height);
+      for (let y = 0; y < limitRows; y++) {
+        if (bram.rowObservedWidth[y]! >= requiredBits) observedSlotRows += 1;
+      }
+      if (observedSlotRows < ICE40_EBR_ROWS) {
+        if (observedSlotRows > 0) incompleteSlotsInBank += 1;
+        continue;
+      }
+      if (!hasNonZeroIce40EbrSlot(bram.data, bankWidthBytes, bram.height, slot))
+        continue;
+      const charged = budget.charge(ICE40_EBR_BYTES);
+      if (!charged.ok) return charged;
       const unpacked = unpackIce40EbrSlot(
         bram.data,
         bankWidthBytes,
         bram.height,
         slot,
       );
-      if (unpacked.nonZeroBytes === 0) continue;
-      const charged = chargeExpansion(unpacked.bytes.length);
-      if (!charged.ok) return charged;
       bramRegionsExtracted += 1;
       const slotStr = String(slot).padStart(2, "0");
       regions.push({
@@ -825,6 +930,61 @@ export const parseLatticeIce40Bitstream = (
         bytes: unpacked.bytes,
       });
     }
+
+    if (incompleteSlotsInBank > 0 || slotCount === 0) {
+      hasIncompleteBram = true;
+      let observedRowCount = 0;
+      let partialBytes = 0;
+      for (let y = 0; y < bram.height; y++) {
+        const obsBits = bram.rowObservedWidth[y]!;
+        if (obsBits > 0) {
+          observedRowCount += 1;
+          partialBytes += 4 + Math.ceil(obsBits / 8);
+        }
+      }
+      const partialPath = `frames/bram_bank_${String(bank)}_partial.bin`;
+      const partialNotice = `Lattice iCE40 BRAM bank ${String(bank)} has incomplete EBR coverage (${String(observedRowCount)}/${String(ICE40_EBR_ROWS)} row(s) observed across ${String(bram.widthBits)}-bit width); full 512-byte EBR extraction was omitted for incomplete slot(s) so unwritten rows are not filled with zeros (observed rows preserved in ${partialPath}).`;
+      limitations.push(partialNotice);
+      if (partialBytes > 0) {
+        const partialCharge = budget.charge(partialBytes);
+        if (!partialCharge.ok) return partialCharge;
+        const partialOut = new Uint8Array(partialBytes);
+        let cursor = 0;
+        for (let y = 0; y < bram.height; y++) {
+          const obsBits = bram.rowObservedWidth[y]!;
+          if (obsBits === 0) continue;
+          const obsRowBytes = Math.ceil(obsBits / 8);
+          partialOut[cursor] = (y >>> 8) & 0xff;
+          partialOut[cursor + 1] = y & 0xff;
+          partialOut[cursor + 2] = (obsRowBytes >>> 8) & 0xff;
+          partialOut[cursor + 3] = obsRowBytes & 0xff;
+          cursor += 4;
+          const srcStart = y * bankWidthBytes;
+          partialOut.set(
+            bram.data.subarray(srcStart, srcStart + obsRowBytes),
+            cursor,
+          );
+          cursor += obsRowBytes;
+        }
+        regions.push({
+          path: partialPath,
+          byteOffset: null,
+          declaredSize: partialOut.length,
+          encrypted: false,
+          limitations: [partialNotice],
+          formatMetadata: {
+            kind: "fpga-bitstream-entry",
+            role: "fabric-frames",
+            vendor: "lattice",
+            bram: null,
+            has_parity_bits: false,
+            parity_sha256: null,
+            overwrite_count: 0,
+          },
+          bytes: partialOut,
+        });
+      }
+    }
   }
 
   // Expose secondary in-file MultiBoot sub-bitstreams cleanly by slot and flash offset.
@@ -835,7 +995,7 @@ export const parseLatticeIce40Bitstream = (
         ? secondarySlotTargets[i + 1]!.offset
         : bytes.length;
     const slice = bytes.subarray(target.offset, end);
-    const charged = chargeExpansion(slice.length);
+    const charged = budget.charge(slice.length);
     if (!charged.ok) return charged;
     const copy = new Uint8Array(slice.length);
     copy.set(slice);
@@ -860,7 +1020,7 @@ export const parseLatticeIce40Bitstream = (
   }
 
   if (!trailingPaddingOnly) {
-    const charged = chargeExpansion(trailingNonPadSlice.length);
+    const charged = budget.charge(trailingNonPadSlice.length);
     if (!charged.ok) return charged;
     const trailingCopy = new Uint8Array(trailingNonPadSlice.length);
     trailingCopy.set(trailingNonPadSlice);
@@ -993,7 +1153,6 @@ export const parseLatticeIce40Bitstream = (
 
   const normalizedConfig: FpgaNormalizedConfig = {
     vendor: "lattice",
-    variant: "lattice-ice40-bin",
     family: "ice40",
     device_name: deviceName,
     idcode: null,
@@ -1004,7 +1163,11 @@ export const parseLatticeIce40Bitstream = (
     bram_geometry: bramGeometry,
   };
 
-  const complete = wakeup && crcStatus !== "invalid" && trailingPaddingOnly;
+  const complete =
+    wakeup &&
+    crcStatus !== "invalid" &&
+    trailingPaddingOnly &&
+    !hasIncompleteBram;
 
   return ok({
     metadata,
