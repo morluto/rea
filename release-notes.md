@@ -350,6 +350,7 @@
 * **javascript:** name callables assigned to static properties ([#15297](https://github.com/morluto/rea/issues/15297)) ([4489924](https://github.com/morluto/rea/commit/44899242654699f2f0f7a7f85f2fc1a9a37efc4e))
 * **javascript:** name static checkpoint ceiling as fixed allowance ([#19345](https://github.com/morluto/rea/issues/19345)) ([84ba0eb](https://github.com/morluto/rea/commit/84ba0ebd98da4cbe575f39d095407445394f4eba))
 * **javascript:** name the worker request frame allowance as fixed ([#19366](https://github.com/morluto/rea/issues/19366)) ([d223150](https://github.com/morluto/rea/commit/d223150cf101d18786778ad12a33b9a7e6f2cf86))
+* **javascript:** observe proven Electron net.fetch and net.request targets ([#9534](https://github.com/morluto/rea/issues/9534)) ([1441280](https://github.com/morluto/rea/commit/144128070069f55cea808d2fa08b753ec47f8e95))
 * **javascript:** recover webpack chunks with array module tables ([#13829](https://github.com/morluto/rea/issues/13829)) ([aeca62b](https://github.com/morluto/rea/commit/aeca62b117abc3b9677ad3f9384749e2339994a3))
 * **javascript:** report React Native bundles, including Hermes bytecode, as application JavaScript ([#15135](https://github.com/morluto/rea/issues/15135)) ([cfd989e](https://github.com/morluto/rea/commit/cfd989e7ad02c0c1826eae2bd1d6d34b2cdd4fe0))
 * **javascript:** resolve Electron paths held in definite constants ([#9540](https://github.com/morluto/rea/issues/9540)) ([fafde7b](https://github.com/morluto/rea/commit/fafde7b243fae4ef808d6cbe13780420536721d5))
