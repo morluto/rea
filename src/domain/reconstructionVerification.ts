@@ -436,7 +436,7 @@ const assessScreenshotComparison = (
         region_cell_pixels:
           parsed.value.region_cell_pixels ?? DEFAULT_REGION_CELL_PIXELS,
         max_regions: parsed.value.max_regions ?? DEFAULT_MAX_REGIONS,
-        include_diff_image: false,
+        include_diff_image: parsed.value.include_diff_image === true,
         ...(parsed.value.regions === undefined
           ? {}
           : { regions: parsed.value.regions }),
@@ -464,6 +464,37 @@ const assessScreenshotComparison = (
       )
         ? null
         : "Retained screenshot pixels do not corroborate the recorded comparison.";
+      if (replayBlocker === null) {
+        const recordedImage =
+          saved.value.result.status === "different"
+            ? saved.value.result.diff_image
+            : undefined;
+        const expectedImage =
+          replayedResult.status === "different"
+            ? replayedResult.diff_image
+            : undefined;
+        if ((recordedImage === undefined) !== (expectedImage === undefined)) {
+          replayBlocker =
+            "Recorded diff image does not match the comparison's include_diff_image setting.";
+        } else if (
+          recordedImage !== undefined &&
+          expectedImage !== undefined &&
+          recordedImage.sha256 !== expectedImage.sha256
+        ) {
+          // PNG encodings can differ across zlib versions; compare their pixels.
+          const imageReplay = comparePngScreenshots({
+            before: expectedImage,
+            after: recordedImage,
+            channel_threshold: 0,
+            region_cell_pixels: 256,
+            max_regions: 1,
+            include_diff_image: false,
+          });
+          if (imageReplay.status !== "identical")
+            replayBlocker =
+              "Recorded diff image pixels do not match the replayed screenshot difference.";
+        }
+      }
     } catch (cause) {
       if (
         !(cause instanceof TypeError) &&

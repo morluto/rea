@@ -499,7 +499,7 @@ describe("visual reconstruction coverage and corroboration", () => {
       verify(comparison(before, after, "identical", 1), [before, after]).status,
     ).toBe("pass");
   });
-  it("replays recorded changed regions and ignores the diff image bytes", () => {
+  it("replays recorded changed regions and diff pixels across PNG encodings", () => {
     const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
     const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
     const recorded = comparePngScreenshots(
@@ -510,7 +510,7 @@ describe("visual reconstruction coverage and corroboration", () => {
       }),
     );
     if (recorded.status !== "different") throw new Error("Expected a change");
-    const withRegions = (result: object) => {
+    const withRegions = (result: object, includeDiffImage = true) => {
       const base = comparison(before, after, "different");
       return createEvidence(unknownTarget("not-observed"), browserProvider, {
         predicateType: "rea.web-screenshot-diff",
@@ -519,7 +519,7 @@ describe("visual reconstruction coverage and corroboration", () => {
           ...(base.parameters as object),
           region_cell_pixels: 16,
           max_regions: 32,
-          include_diff_image: true,
+          include_diff_image: includeDiffImage,
         },
         result,
         confidence: "derived",
@@ -527,6 +527,33 @@ describe("visual reconstruction coverage and corroboration", () => {
       });
     };
     expect(verify(withRegions(recorded), [before, after]).status).toBe("fail");
+    const reencoded = createWebScreenshotArtifact(
+      pngFromIdat(1, 1, 6, deflateSync(Buffer.from([0, 255, 0, 0, 255]))),
+    );
+    expect(
+      verify(withRegions({ ...recorded, diff_image: reencoded }), [
+        before,
+        after,
+      ]).status,
+    ).toBe("fail");
+    const wrongImage = webScreenshotSchema.parse(
+      before.normalized_result,
+    ).artifact;
+    expect(
+      verify(withRegions({ ...recorded, diff_image: wrongImage }), [
+        before,
+        after,
+      ]).claims.items[0]?.status,
+    ).toBe("unknown");
+    expect(
+      verify(withRegions(recorded, false), [before, after]).claims.items[0]
+        ?.status,
+    ).toBe("unknown");
+    const { diff_image: _image, ...missingImage } = recorded;
+    expect(
+      verify(withRegions(missingImage), [before, after]).claims.items[0]
+        ?.status,
+    ).toBe("unknown");
     const moved = {
       ...recorded,
       changed_regions: {
