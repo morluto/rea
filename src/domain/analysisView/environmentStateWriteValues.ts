@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 import type { JsonValue } from "../jsonValue.js";
 import { readRecordedDateTime } from "../offsetDateTime.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -141,26 +142,16 @@ export const respellClock = (
   const clock = readClock(value);
   if (clock === undefined) return value;
   if (format.kind === "epoch") return formatClock(clock.ms, format) ?? value;
-  const millis = ((clock.ms % 1000) + 1000) % 1000;
   // An epoch value's fraction is its milliseconds, without trailing zeros.
-  const digits =
-    clock.format.kind === "epoch"
-      ? pad(millis, 3).replace(/0+$/u, "")
-      : `${pad(millis, 3)}${pad(clock.subMillisecond, 6)}`.slice(
-          0,
-          clock.format.fraction,
-        );
-  const at = new Date(
-    clock.ms - millis + zoneMinutesForFormat(format.zone) * MINUTE_MS,
-  );
+  const sourceFraction =
+    clock.format.kind === "iso"
+      ? clock.format.fraction
+      : pad(clock.ms % 1000, 3).replace(/0+$/u, "").length;
   return (
-    isoText(
-      at,
-      format.separator,
-      format.trimmed === true
-        ? digits.replace(/0+$/u, "")
-        : digits.padEnd(format.fraction, "0"),
-      format.zone,
+    formatClock(
+      clock.ms,
+      { ...format, fraction: Math.max(format.fraction, sourceFraction) },
+      clock.subMillisecond,
     ) ?? value
   );
 };
@@ -332,11 +323,7 @@ const isAlphanumeric = (character: string | undefined): boolean =>
 /** Source offsets stay UTF-16, while delimiter classification reads complete code points. */
 const previousCharacter = (text: string, at: number): string | undefined => {
   if (at === 0) return undefined;
-  const last = text.charCodeAt(at - 1);
-  if (last >= 0xdc00 && last <= 0xdfff && at > 1) {
-    const first = text.charCodeAt(at - 2);
-    if (first >= 0xd800 && first <= 0xdbff) return text.slice(at - 2, at);
-  }
+  if (splitsSurrogatePair(text, at - 1)) return text.slice(at - 2, at);
   return text[at - 1];
 };
 

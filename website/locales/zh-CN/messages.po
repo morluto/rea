@@ -31,31 +31,31 @@ msgctxt "page:blog/index.html"
 msgid "Thoughts on reverse engineering."
 msgstr "逆向工程的思考。"
 
-#: website/public/blog/index.html:280
+#: website/public/blog/index.html:276
 msgctxt "page:blog/index.html"
 msgid "The industrial revolution in reverse engineering"
 msgstr "逆向工程的工业革命"
 
-#: website/public/blog/index.html:281
+#: website/public/blog/index.html:277
 msgctxt "page:blog/index.html"
 msgid ""
 "What manual RE and reconstructing TH08, TH095 and TH04 taught me about "
 "agents, verification and knowledge that compounds across projects."
 msgstr "手工逆向，以及重建 TH08、TH095 和 TH04 的经历，让我理解了编程助手、验证，以及如何在项目之间积累知识。"
 
-#: website/public/blog/index.html:259 website/public/blog/index.html:286
+#: website/public/blog/index.html:257 website/public/blog/index.html:282
 msgctxt "page:blog/index.html"
 msgid "Read the article"
 msgstr "阅读文章"
 
-#: website/public/blog/index.html:289
+#: website/public/blog/index.html:285
 msgctxt "page:blog/index.html"
 msgid "By N0zoM1z0 · 10 October 2026"
 msgstr "作者 N0zoM1z0 · 2026 年 10 月 10 日"
 
 #. {ph0}: <span aria-hidden="true">
 #. {ph1}: </span>
-#: website/public/blog/index.html:330
+#: website/public/blog/index.html:326
 #: website/public/blog/reverse-engineering-models/index.html:977
 #: website/public/blog/touhou-reconstruction/index.html:1141
 #: website/public/contributors/index.html:2538
@@ -72,10 +72,10 @@ msgstr "作者 N0zoM1z0 · 2026 年 10 月 10 日"
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
 #: website/public/guides/rl-environments/index.html:581
 #: website/public/guides/what-is-reverse-engineering/index.html:473
-#: website/public/index.html:1598 website/public/showcase/aegis/index.html:876
+#: website/public/index.html:1606 website/public/showcase/aegis/index.html:876
 #: website/public/showcase/ctf/index.html:839
 #: website/public/showcase/dx-ball/index.html:846
-#: website/public/showcase/index.html:455
+#: website/public/showcase/index.html:443
 #: website/public/showcase/notion/index.html:694
 #: website/public/showcase/th04/index.html:864
 #, python-brace-format
@@ -230,7 +230,7 @@ msgctxt "shared"
 msgid "Follow REA on X"
 msgstr "在 X 上关注 REA"
 
-#: website/public/blog/index.html:330
+#: website/public/blog/index.html:326
 msgctxt "page:blog/index.html"
 msgid "Back to top"
 msgstr "回到顶部"
@@ -4796,20 +4796,20 @@ msgctxt "page:index.html"
 msgid "Skip to content"
 msgstr "跳到主要内容"
 
-#: website/public/index.html:572 website/public/index.html:585
-#: website/public/index.html:583
+#: website/public/index.html:580 website/public/index.html:593
+#: website/public/index.html:591
 msgctxt "page:index.html"
 msgid "On this page"
 msgstr "本页内容"
 
-#: website/public/index.html:293 website/public/index.html:573
+#: website/public/index.html:301 website/public/index.html:581
 msgctxt "page:index.html"
 msgid "Set up REA"
 msgstr "安装与配置 REA"
 
 #. {ph0}: <a href="#setup" aria-current="location">
 #. {ph1}: </a>
-#: website/public/index.html:587
+#: website/public/index.html:595
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Set up REA{ph1}"
@@ -4817,7 +4817,7 @@ msgstr "{ph0}安装与配置 REA{ph1}"
 
 #. {ph0}: <a href="#dinosaur">
 #. {ph1}: </a>
-#: website/public/index.html:589
+#: website/public/index.html:597
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Dinosaur game{ph1}"
@@ -4825,7 +4825,7 @@ msgstr "{ph0}恐龙游戏{ph1}"
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:590
+#: website/public/index.html:598
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Calculator{ph1}"
@@ -4833,7 +4833,7 @@ msgstr "{ph0}计算器{ph1}"
 
 #. {ph0}: <a href="#try-rea">
 #. {ph1}: </a>
-#: website/public/index.html:593
+#: website/public/index.html:601
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Try REA{ph1}"
@@ -4841,13 +4841,13 @@ msgstr "{ph0}试试 REA{ph1}"
 
 #. {ph0}: <a href="#analyze">
 #. {ph1}: </a>
-#: website/public/index.html:594
+#: website/public/index.html:602
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Go deeper{ph1}"
 msgstr "{ph0}深入了解{ph1}"
 
-#: website/public/index.html:300
+#: website/public/index.html:308
 msgctxt "page:index.html"
 msgid "Copy this into your coding agent:"
 msgstr "把这段话复制给编程助手："
@@ -4860,26 +4860,26 @@ msgstr "把这段话复制给编程助手："
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:303 website/public/index.html:1394
+#: website/public/index.html:311 website/public/index.html:1402
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}你的编程助手"
 
-#: website/public/index.html:308 website/public/index.html:332
-#: website/public/index.html:811 website/public/index.html:891
-#: website/public/index.html:1114 website/public/index.html:1398
-#: website/public/index.html:1484 website/public/index.html:1512
+#: website/public/index.html:316 website/public/index.html:340
+#: website/public/index.html:819 website/public/index.html:899
+#: website/public/index.html:1122 website/public/index.html:1406
+#: website/public/index.html:1492 website/public/index.html:1520
 msgctxt "page:index.html"
 msgid "Copy"
 msgstr "复制"
 
-#: website/public/index.html:329
+#: website/public/index.html:337
 msgctxt "page:index.html"
 msgid "Or run this in your terminal:"
 msgstr "也可以在终端运行："
 
-#: website/public/index.html:341
+#: website/public/index.html:349
 msgctxt "page:index.html"
 msgid "Approve the setup plan, then restart your agent."
 msgstr "确认安装计划后，重启编程助手。"
@@ -4888,7 +4888,7 @@ msgstr "确认安装计划后，重启编程助手。"
 #. {ph1}: </span>
 #. {ph2}: <span class="assembly-disclosure" aria-hidden="true" >
 #. {ph3}: </span>
-#: website/public/index.html:685
+#: website/public/index.html:693
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Original x64 · selected instructions{ph1} {ph2}{ph3}"
@@ -4896,7 +4896,7 @@ msgstr "{ph0}原始 x64 指令节选{ph1} {ph2}{ph3}"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:728
+#: website/public/index.html:736
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -4904,24 +4904,24 @@ msgid ""
 "these?”"
 msgstr "“{ph0}0x5b? 0x5c?{ph1} 两处跳转到同一个目标。它们对应哪些运算符？”"
 
-#: website/public/index.html:732
+#: website/public/index.html:740
 msgctxt "page:index.html"
 msgid "Look up the command IDs, then label the branch."
 msgstr "查找命令 ID，再标明分支含义。"
 
-#: website/public/index.html:738
+#: website/public/index.html:746
 msgctxt "page:index.html"
 msgid "Divide ÷"
 msgstr "除 ÷"
 
-#: website/public/index.html:742
+#: website/public/index.html:750
 msgctxt "page:index.html"
 msgid "Multiply ×"
 msgstr "乘 ×"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:748
+#: website/public/index.html:756
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -4929,19 +4929,19 @@ msgid ""
 "value goes in?{ph1}”"
 msgstr "“100 很明确，但函数调用只有地址。{ph0}哪个负责除法？传进去的是哪个值？{ph1}”"
 
-#: website/public/index.html:754
+#: website/public/index.html:762
 msgctxt "page:index.html"
 msgid "Inspect the helpers and trace the stored values."
 msgstr "检查辅助函数，追踪存储的数值。"
 
-#: website/public/index.html:764
+#: website/public/index.html:772
 msgctxt "page:index.html"
 msgid "Divide"
 msgstr "除法"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:770
+#: website/public/index.html:778
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -4949,25 +4949,25 @@ msgid ""
 "after +.”"
 msgstr "“这个分支乘上了另一个输入。所以在 + 之后，{ph0}10% 表示 200 的 10%{ph1}。”"
 
-#: website/public/index.html:774
+#: website/public/index.html:782
 msgctxt "page:index.html"
 msgid "Name the operands and check both operator paths."
 msgstr "确定操作数的含义，并检查两条运算路径。"
 
-#: website/public/index.html:783
+#: website/public/index.html:791
 msgctxt "page:index.html"
 msgid "An analyst thinking at a computer"
 msgstr "在电脑前思考的分析师"
 
-#: website/public/index.html:792 website/public/index.html:717
-#: website/public/index.html:783
+#: website/public/index.html:800 website/public/index.html:725
+#: website/public/index.html:791
 msgctxt "page:index.html"
 msgid "Illustrative expert reasoning"
 msgstr "专家思考过程示意"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:795
+#: website/public/index.html:803
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -4983,82 +4983,82 @@ msgstr "{ph0}你需要读懂指令、追踪调用，再还原计算过程。{ph1
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:806
+#: website/public/index.html:814
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例提示词 · 计算器"
 
-#: website/public/index.html:828
+#: website/public/index.html:836
 msgctxt "page:index.html"
 msgid "Example answer · based on the findings"
 msgstr "示例回答 · 根据分析结果"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:831
+#: website/public/index.html:839
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "After +, the % button takes {ph0}a percentage of the first number.{ph1}"
 msgstr "在 + 之后，% 按钮计算的是{ph0}第一个数的百分比。{ph1}"
 
-#: website/public/index.html:844
+#: website/public/index.html:852
 msgctxt "page:index.html"
 msgid "REA supplies"
 msgstr "REA 提供"
 
-#: website/public/index.html:845
+#: website/public/index.html:853
 msgctxt "page:index.html"
 msgid "The handler’s instructions, decompiled code and calls."
 msgstr "处理函数的指令、反编译代码和调用关系。"
 
-#: website/public/index.html:850
+#: website/public/index.html:858
 msgctxt "page:index.html"
 msgid "Your agent explains"
 msgstr "编程助手解释"
 
-#: website/public/index.html:851
+#: website/public/index.html:859
 msgctxt "page:index.html"
 msgid "Which branch applies, what it calculates and how to rebuild it."
 msgstr "走哪个分支、怎样计算，以及如何重新实现。"
 
-#: website/public/index.html:875
+#: website/public/index.html:883
 msgctxt "page:index.html"
 msgid "Why does the dinosaur get faster?"
 msgstr "恐龙为什么越跑越快？"
 
-#: website/public/index.html:954
+#: website/public/index.html:962
 msgctxt "page:index.html"
 msgid "Play"
 msgstr "开始"
 
-#: website/public/index.html:957
+#: website/public/index.html:965
 msgctxt "page:index.html"
 msgid "Jump ↑"
 msgstr "跳跃 ↑"
 
-#: website/public/index.html:958
+#: website/public/index.html:966
 msgctxt "page:index.html"
 msgid "Restart"
 msgstr "重新开始"
 
-#: website/public/index.html:961
+#: website/public/index.html:969
 msgctxt "page:index.html"
 msgid "Speed"
 msgstr "速度"
 
-#: website/public/index.html:971
+#: website/public/index.html:979
 msgctxt "page:index.html"
 msgid "Use the recovered acceleration rule"
 msgstr "使用还原的加速规则"
 
-#: website/public/index.html:975
+#: website/public/index.html:983
 msgctxt "page:index.html"
 msgid "Original rule: start at 6, then increase toward 13."
 msgstr "原版规则：速度从 6 开始，逐渐增加到 13。"
 
-#: website/public/index.html:978
+#: website/public/index.html:986
 msgctxt "page:index.html"
 msgid "Move the slider to set your own speed. Space or Jump clears a cactus."
 msgstr "拖动滑块，选择自己的速度。按空格键或“跳跃”越过仙人掌。"
@@ -5069,7 +5069,7 @@ msgstr "拖动滑块，选择自己的速度。按空格键或“跳跃”越过
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:900
+#: website/public/index.html:908
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5082,18 +5082,18 @@ msgstr ""
 
 #. {ph0}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph1}: </a >
-#: website/public/index.html:998
+#: website/public/index.html:1006
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Inspected target: {ph0}wayou’s Chromium-derived browser edition{ph1}."
 msgstr "分析目标：{ph0}wayou 基于 Chromium 制作的浏览器版本{ph1}。"
 
-#: website/public/index.html:989
+#: website/public/index.html:997
 msgctxt "page:index.html"
 msgid "Open the speed lab →"
 msgstr "打开速度实验室 →"
 
-#: website/public/index.html:1020
+#: website/public/index.html:1028
 msgctxt "page:index.html"
 msgid "What each part does"
 msgstr "各部分负责什么"
@@ -5104,7 +5104,7 @@ msgstr "各部分负责什么"
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1022
+#: website/public/index.html:1030
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5118,7 +5118,7 @@ msgstr "{ph0}01 · REA{ph1}{ph2}读取正在运行的游戏脚本{ph3}{ph4}把�
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1029
+#: website/public/index.html:1037
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5132,7 +5132,7 @@ msgstr "{ph0}02 · 编程助手{ph1}{ph2}重建规则，加入控制{ph3}{ph4}�
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1037
+#: website/public/index.html:1045
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5140,13 +5140,13 @@ msgid ""
 "acceleration, then choose your own pace.{ph5}"
 msgstr "{ph0}03 · 你{ph1}{ph2}调整速度，亲自试玩{ph3}{ph4}先体验原版加速，再选择自己的节奏。{ph5}"
 
-#: website/public/index.html:995
+#: website/public/index.html:1003
 msgctxt "page:index.html"
 msgid "See the script, checks and how to try the analysis"
 msgstr "查看脚本、验证过程和分析步骤"
 
 #. {ph0}: <code>index.js</code>
-#: website/public/index.html:1047
+#: website/public/index.html:1055
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5154,7 +5154,7 @@ msgid ""
 "and returned the loaded {ph0}, including its source and digest."
 msgstr "REA 通过本地调试连接检查 HTTP 浏览器版本，返回了已加载的 {ph0}，包含源码和摘要。"
 
-#: website/public/index.html:1060
+#: website/public/index.html:1068
 msgctxt "page:index.html"
 msgid ""
 "We called the original game’s update function in a controlled browser check,"
@@ -5166,7 +5166,7 @@ msgstr ""
 
 #. {ph0}: <a href="examples/dino-lab/">
 #. {ph1}: </a>
-#: website/public/index.html:1066
+#: website/public/index.html:1074
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5179,7 +5179,7 @@ msgstr "新小游戏保留了这条速度规则。绘图、跳跃和碰撞代码
 #. {ph1}: </a>
 #. {ph2}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph3}: </a >
-#: website/public/index.html:1072
+#: website/public/index.html:1080
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5194,31 +5194,31 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="assets/licenses/dinosaur.txt" >
 #. {ph3}: </a >
-#: website/public/index.html:1081
+#: website/public/index.html:1089
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "{ph0}Inspected speed code{ph1} · {ph2}Chromium Authors · BSD license{ph3}"
 msgstr "{ph0}分析的速度代码{ph1} · {ph2}Chromium Authors · BSD 许可证{ph3}"
 
-#: website/public/index.html:1098
+#: website/public/index.html:1106
 msgctxt "page:index.html"
 msgid "Rebuild Calculator’s % button."
 msgstr "重新实现计算器的 % 按钮。"
 
-#: website/public/index.html:1217
+#: website/public/index.html:1225
 msgctxt "page:index.html"
 msgid "Reset"
 msgstr "重置"
 
-#: website/public/index.html:1225
+#: website/public/index.html:1233
 msgctxt "page:index.html"
 msgid "10% of 200 = 20. Then 200 + 20 = 220."
 msgstr "200 的 10% = 20，所以 200 + 20 = 220。"
 
 #. {ph0}: <code>previous = 200</code>
 #. {ph1}: <code>current = 10</code>
-#: website/public/index.html:1147
+#: website/public/index.html:1155
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "For this example, {ph0} and {ph1}."
@@ -5230,7 +5230,7 @@ msgstr "在这个例子中，{ph0}，{ph1}。"
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1123
+#: website/public/index.html:1131
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5241,7 +5241,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}用 REA 检查 Windows 计算器的 % 按钮。还原 + 和 × "
 "后的规则，再做一个同时采用这两条规则的小计算器。{ph3}{ph4}{ph5}"
 
-#: website/public/index.html:1153
+#: website/public/index.html:1161
 msgctxt "page:index.html"
 msgid "With +"
 msgstr "在 + 之后"
@@ -5249,13 +5249,13 @@ msgstr "在 + 之后"
 #. {ph0}: <span>
 #. {ph1}: </span >
 #. {ph2}: <code>10% of 200 = 20 → 200 + 20 = 220</code>
-#: website/public/index.html:1154
+#: website/public/index.html:1162
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Take 10% of the first number.{ph1}{ph2}"
 msgstr "{ph0}取第一个数的 10%。{ph1}{ph2}"
 
-#: website/public/index.html:1160
+#: website/public/index.html:1168
 msgctxt "page:index.html"
 msgid "With ×"
 msgstr "在 × 之后"
@@ -5263,13 +5263,13 @@ msgstr "在 × 之后"
 #. {ph0}: <span>
 #. {ph1}: </span>
 #. {ph2}: <code>200 × 0.1 = 20</code>
-#: website/public/index.html:1161
+#: website/public/index.html:1169
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Turn 10% into 0.1.{ph1}{ph2}"
 msgstr "{ph0}把 10% 变成 0.1。{ph1}{ph2}"
 
-#: website/public/index.html:1234
+#: website/public/index.html:1242
 msgctxt "page:index.html"
 msgid "From the installed app to a working % button"
 msgstr "从已安装的应用，到能运行的 % 按钮"
@@ -5281,7 +5281,7 @@ msgstr "从已安装的应用，到能运行的 % 按钮"
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: <code>100</code>
 #. {ph6}: </span >
-#: website/public/index.html:1247
+#: website/public/index.html:1255
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5297,7 +5297,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1255
+#: website/public/index.html:1263
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5308,7 +5308,7 @@ msgstr ""
 "{ph0}03 · 编程助手解释{ph1}{ph2}解释并复现规则{ph3}{ph4}对照 Microsoft 的源码核实分支，再试试上面的 + 和 "
 "×。{ph5}"
 
-#: website/public/index.html:1290
+#: website/public/index.html:1298
 msgctxt "page:index.html"
 msgid ""
 "Inspected with REA 4.1.0: Windows Calculator 11.2508.4.0, x64. The readable "
@@ -5328,7 +5328,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="guides/native/">
 #. {ph5}: </a>
-#: website/public/index.html:1295
+#: website/public/index.html:1303
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5336,115 +5336,115 @@ msgid ""
 "{ph4}Native setup guide{ph5}"
 msgstr "{ph0}百分比实现代码{ph1} · {ph2}Microsoft 测试用例{ph3} · {ph4}原生分析配置指南{ph5}"
 
-#: website/public/index.html:1429
+#: website/public/index.html:1437
 msgctxt "page:index.html"
 msgid "Try REA on a small app."
 msgstr "用一个小应用试试 REA。"
 
-#: website/public/index.html:1430
+#: website/public/index.html:1438
 msgctxt "page:index.html"
 msgid ""
 "Download our Notes example, trace its CSV export, and check one changed "
 "input."
 msgstr "下载 Notes 示例，追踪 CSV 导出，再修改一个输入来验证。"
 
-#: website/public/index.html:1435
+#: website/public/index.html:1443
 msgctxt "page:index.html"
 msgid "Try the guided example"
 msgstr "跟着引导示例做一遍"
 
-#: website/public/index.html:1452
+#: website/public/index.html:1460
 msgctxt "page:index.html"
 msgid "Native binaries"
 msgstr "原生二进制"
 
-#: website/public/index.html:1453
+#: website/public/index.html:1461
 msgctxt "page:index.html"
 msgid ""
 "Inspect functions, strings, references and call relationships in executables"
 " and libraries."
 msgstr "检查可执行文件和库中的函数、字符串、引用和函数调用关系。"
 
-#: website/public/index.html:1457
+#: website/public/index.html:1465
 msgctxt "page:index.html"
 msgid "Native analysis guide"
 msgstr "原生分析指南"
 
-#: website/public/index.html:1460
+#: website/public/index.html:1468
 msgctxt "page:index.html"
 msgid "JavaScript & Electron"
 msgstr "JavaScript 与 Electron"
 
-#: website/public/index.html:1462
+#: website/public/index.html:1470
 msgctxt "page:index.html"
 msgid "Application workflows"
 msgstr "应用分析流程"
 
-#: website/public/index.html:1465
+#: website/public/index.html:1473
 msgctxt "page:index.html"
 msgid "Browser & runtime activity"
 msgstr "浏览器与运行时活动"
 
-#: website/public/index.html:1466
+#: website/public/index.html:1474
 msgctxt "page:index.html"
 msgid ""
 "Capture selected browser or process activity, then compare the results "
 "across runs."
 msgstr "记录指定的浏览器或进程活动，再比较不同运行的结果。"
 
-#: website/public/index.html:1470
+#: website/public/index.html:1478
 msgctxt "page:index.html"
 msgid "Browser observation guide"
 msgstr "浏览器观察指南"
 
-#: website/public/index.html:1541
+#: website/public/index.html:1549
 msgctxt "page:index.html"
 msgid "Any questions?"
 msgstr "有什么问题吗？"
 
-#: website/public/index.html:308
+#: website/public/index.html:316
 msgctxt "page:index.html"
 msgid "Copy REA installation prompt"
 msgstr "复制 REA 安装提示词"
 
-#: website/public/index.html:332
+#: website/public/index.html:340
 msgctxt "page:index.html"
 msgid "Copy setup command"
 msgstr "复制安装命令"
 
-#: website/public/index.html:653
+#: website/public/index.html:661
 msgctxt "page:index.html"
 msgid "Follow the manual Calculator analysis"
 msgstr "查看人工分析计算器的过程"
 
-#: website/public/index.html:811
+#: website/public/index.html:819
 msgctxt "page:index.html"
 msgid "Copy Calculator percentage question"
 msgstr "复制计算器百分比问题"
 
-#: website/public/index.html:944
+#: website/public/index.html:952
 msgctxt "page:index.html"
 msgid ""
 "Dinosaur mini-game. Use the Jump button or press Space while the game is "
 "focused."
 msgstr "小恐龙游戏。点击“跳跃”，或在游戏获得焦点后按空格键。"
 
-#: website/public/index.html:891
+#: website/public/index.html:899
 msgctxt "page:index.html"
 msgid "Copy dinosaur analysis prompt"
 msgstr "复制恐龙游戏分析提示词"
 
-#: website/public/index.html:1174
+#: website/public/index.html:1182
 msgctxt "page:index.html"
 msgid "Choose the calculation"
 msgstr "选择计算"
 
-#: website/public/index.html:1114
+#: website/public/index.html:1122
 msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "复制计算器分析提示词"
 
-#: website/public/index.html:1598
+#: website/public/index.html:1606
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "回到顶部"
@@ -7564,12 +7564,12 @@ msgid ""
 " results."
 msgstr "Android、游戏、Electron 和一道 CTF 题，附代码、图示和经过验证的结果。"
 
-#: website/public/showcase/index.html:253
+#: website/public/showcase/index.html:251
 msgctxt "page:showcase/index.html"
 msgid "How an authenticator generates a login code"
 msgstr "身份验证器如何生成登录验证码"
 
-#: website/public/showcase/index.html:254
+#: website/public/showcase/index.html:252
 msgctxt "page:showcase/index.html"
 msgid ""
 "Find Aegis's six-digit code calculation in its released APK. Trace the "
@@ -7578,17 +7578,17 @@ msgid ""
 msgstr ""
 "在 Aegis 发布的 APK 中找到六位验证码的计算方法。用 REA 追踪生成方法，再拖动演示时钟，看看验证码为什么每 30 秒变化一次。"
 
-#: website/public/showcase/index.html:265
+#: website/public/showcase/index.html:263
 msgctxt "page:showcase/index.html"
 msgid "Read the Android case study"
 msgstr "阅读 Android 案例研究"
 
-#: website/public/showcase/index.html:279
+#: website/public/showcase/index.html:275
 msgctxt "page:showcase/index.html"
 msgid "Solve a CTF flag checker"
 msgstr "分析 CTF flag 检查器"
 
-#: website/public/showcase/index.html:280
+#: website/public/showcase/index.html:276
 msgctxt "page:showcase/index.html"
 msgid ""
 "Inspect an easy DownUnderCTF challenge with REA. Find its checking "
@@ -7596,17 +7596,17 @@ msgid ""
 "with the original program."
 msgstr "用 REA 检查一个简单的 DownUnderCTF 挑战。找出它的检查函数，把掩码和总和转成方程，再用原始程序验证求得的 flag。"
 
-#: website/public/showcase/index.html:291
+#: website/public/showcase/index.html:287
 msgctxt "page:showcase/index.html"
 msgid "Read the CTF case study"
 msgstr "阅读 CTF 案例研究"
 
-#: website/public/showcase/index.html:309
+#: website/public/showcase/index.html:303
 msgctxt "page:showcase/index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "DX-Ball 的声像计算"
 
-#: website/public/showcase/index.html:310
+#: website/public/showcase/index.html:304
 msgctxt "page:showcase/index.html"
 msgid ""
 "Recover a sound-pan calculation from a 1996 Windows game. REA's "
@@ -7616,17 +7616,17 @@ msgstr ""
 "从 1996 年的一款 Windows 游戏中还原声像计算。REA 的指令、调用方引用和数值常量共同指向一个很小的 C 函数，并与原始行为以及全部 63"
 " 个已编译字节逐一核对。"
 
-#: website/public/showcase/index.html:322
+#: website/public/showcase/index.html:316
 msgctxt "page:showcase/index.html"
 msgid "Read the DX-Ball case study"
 msgstr "阅读 DX-Ball 案例研究"
 
-#: website/public/showcase/index.html:336
+#: website/public/showcase/index.html:328
 msgctxt "page:showcase/index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Notion 如何复制文本和 HTML"
 
-#: website/public/showcase/index.html:337
+#: website/public/showcase/index.html:329
 msgctxt "page:showcase/index.html"
 msgid ""
 "Trace a page-facing API through Notion's packaged JavaScript. Follow its IPC"
@@ -7636,17 +7636,17 @@ msgstr ""
 "在 Notion 打包后的 JavaScript 中追踪一个面向页面的 API。顺着它的 IPC 包装函数追到系统剪贴板，再看一个小的 HTML "
 "标记如何让富内容块数据与这次复制关联起来。"
 
-#: website/public/showcase/index.html:348
+#: website/public/showcase/index.html:340
 msgctxt "page:showcase/index.html"
 msgid "Read the Notion case study"
 msgstr "阅读 Notion 案例研究"
 
-#: website/public/showcase/index.html:362
+#: website/public/showcase/index.html:352
 msgctxt "page:showcase/index.html"
 msgid "How TH04 aims a ring of bullets"
 msgstr "TH04 如何把环形弹幕对准玩家"
 
-#: website/public/showcase/index.html:363
+#: website/public/showcase/index.html:353
 msgctxt "page:showcase/index.html"
 msgid ""
 "Inspect the original 16-bit angle helper with REA. Match its multiply, "
@@ -7655,29 +7655,29 @@ msgid ""
 msgstr ""
 "用 REA 检查原始的 16 位角度辅助函数，把其中的乘法、除法和坐标运算对应到可读的 C++ 代码，然后看看它们如何生成一个朝向玩家的环形弹幕。"
 
-#: website/public/showcase/index.html:374
+#: website/public/showcase/index.html:364
 msgctxt "page:showcase/index.html"
 msgid "Read the TH04 case study"
 msgstr "阅读 TH04 案例研究"
 
-#: website/public/showcase/index.html:411
+#: website/public/showcase/index.html:399
 msgctxt "page:showcase/index.html"
 msgid "Step-by-step guides"
 msgstr "分步指南"
 
-#: website/public/showcase/index.html:412
+#: website/public/showcase/index.html:400
 msgctxt "page:showcase/index.html"
 msgid ""
 "The guides walk through a native calculation, an Electron export and a "
 "browser request. Each starts with a prompt and a concrete target."
 msgstr "这些指南分别讲解一次原生计算、一次 Electron 导出和一次浏览器请求，每篇都从一段提示词和一个具体目标开始。"
 
-#: website/public/showcase/index.html:416
+#: website/public/showcase/index.html:404
 msgctxt "page:showcase/index.html"
 msgid "Read the guides"
 msgstr "阅读指南"
 
-#: website/public/showcase/index.html:455
+#: website/public/showcase/index.html:443
 msgctxt "page:showcase/index.html"
 msgid "Back to top"
 msgstr "回到顶部"
@@ -9675,27 +9675,27 @@ msgctxt "page:guides/native/index.html"
 msgid "Recovered C · excerpt"
 msgstr "还原的 C 代码 · 节选"
 
-#: website/public/index.html:560 website/public/index.html:1321
+#: website/public/index.html:568 website/public/index.html:1329
 msgctxt "page:index.html"
 msgid "Showcases →"
 msgstr "查看案例 →"
 
-#: website/public/index.html:1054
+#: website/public/index.html:1062
 msgctxt "page:index.html"
 msgid "Selected settings from the inspected script"
 msgstr "实际脚本中的设置节选"
 
-#: website/public/index.html:1139
+#: website/public/index.html:1147
 msgctxt "page:index.html"
 msgid "Readable summary of the % handler"
 msgstr "% 处理函数的可读摘要"
 
-#: website/public/index.html:1269
+#: website/public/index.html:1277
 msgctxt "page:index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · 原始指令节选"
 
-#: website/public/index.html:1280
+#: website/public/index.html:1288
 msgctxt "page:index.html"
 msgid "Operator IDs · Microsoft’s source"
 msgstr "运算符 ID · Microsoft 源码"
@@ -9823,102 +9823,102 @@ msgctxt "page:showcase/dx-ball/index.html"
 msgid "Start with your own target"
 msgstr "从你自己的目标开始"
 
-#: website/public/showcase/index.html:260
+#: website/public/showcase/index.html:258
 msgctxt "page:showcase/index.html"
 msgid "APK"
 msgstr "APK"
 
-#: website/public/showcase/index.html:261
+#: website/public/showcase/index.html:259
 msgctxt "page:showcase/index.html"
 msgid "Generating code"
 msgstr "生成验证码"
 
-#: website/public/showcase/index.html:262
+#: website/public/showcase/index.html:260
 msgctxt "page:showcase/index.html"
 msgid "Recovered rule"
 msgstr "还原的规则"
 
-#: website/public/showcase/index.html:263
+#: website/public/showcase/index.html:261
 msgctxt "page:showcase/index.html"
 msgid "Adjustable clock"
 msgstr "可调时钟"
 
-#: website/public/showcase/index.html:286
+#: website/public/showcase/index.html:282
 msgctxt "page:showcase/index.html"
 msgid "Binary"
 msgstr "二进制"
 
-#: website/public/showcase/index.html:287
+#: website/public/showcase/index.html:283
 msgctxt "page:showcase/index.html"
 msgid "Checking code"
 msgstr "校验 flag 的代码"
 
-#: website/public/showcase/index.html:288
+#: website/public/showcase/index.html:284
 msgctxt "page:showcase/index.html"
 msgid "Equations"
 msgstr "方程"
 
-#: website/public/showcase/index.html:289
+#: website/public/showcase/index.html:285
 msgctxt "page:showcase/index.html"
 msgid "Correct!"
 msgstr "正确！"
 
-#: website/public/showcase/index.html:317
+#: website/public/showcase/index.html:311
 msgctxt "page:showcase/index.html"
 msgid "Executable"
 msgstr "可执行文件"
 
-#: website/public/showcase/index.html:318
+#: website/public/showcase/index.html:312
 msgctxt "page:showcase/index.html"
 msgid "REA findings"
 msgstr "REA 分析结论"
 
-#: website/public/showcase/index.html:319
+#: website/public/showcase/index.html:313
 msgctxt "page:showcase/index.html"
 msgid "Recovered C"
 msgstr "还原的 C 代码"
 
-#: website/public/showcase/index.html:320
+#: website/public/showcase/index.html:314
 msgctxt "page:showcase/index.html"
 msgid "Validation"
 msgstr "验证"
 
-#: website/public/showcase/index.html:343
+#: website/public/showcase/index.html:335
 msgctxt "page:showcase/index.html"
 msgid "Packaged app"
 msgstr "打包的应用"
 
-#: website/public/showcase/index.html:344
+#: website/public/showcase/index.html:336
 msgctxt "page:showcase/index.html"
 msgid "Exposed API"
 msgstr "暴露的 API"
 
-#: website/public/showcase/index.html:345
+#: website/public/showcase/index.html:337
 msgctxt "page:showcase/index.html"
 msgid "IPC wrappers"
 msgstr "IPC 包装函数"
 
-#: website/public/showcase/index.html:346
+#: website/public/showcase/index.html:338
 msgctxt "page:showcase/index.html"
 msgid "Clipboard"
 msgstr "剪贴板"
 
-#: website/public/showcase/index.html:369
+#: website/public/showcase/index.html:359
 msgctxt "page:showcase/index.html"
 msgid "Original DOS code"
 msgstr "原始 DOS 代码"
 
-#: website/public/showcase/index.html:370
+#: website/public/showcase/index.html:360
 msgctxt "page:showcase/index.html"
 msgid "REA instructions"
 msgstr "REA 指令"
 
-#: website/public/showcase/index.html:371
+#: website/public/showcase/index.html:361
 msgctxt "page:showcase/index.html"
 msgid "Angle calculation"
 msgstr "角度计算"
 
-#: website/public/showcase/index.html:372
+#: website/public/showcase/index.html:362
 msgctxt "page:showcase/index.html"
 msgid "Bullet ring"
 msgstr "环形弹幕"
@@ -10081,7 +10081,7 @@ msgstr ""
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:317
+#: website/public/index.html:325
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -10291,7 +10291,7 @@ msgstr "下载示例并解压。压缩包内含完整的 {ph0} 文件夹。用 {
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:820
+#: website/public/index.html:828
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -10301,7 +10301,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}用 REA 检查 Windows 计算器。为什么 {ph3} 会得到 220？{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span translate="no">index.js</span>
-#: website/public/index.html:1006
+#: website/public/index.html:1014
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "REA · loaded {ph0} · selected lines"
@@ -10315,7 +10315,7 @@ msgstr "REA · 已加载的 {ph0} · 节选"
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>ms-calculator:</code>
 #. {ph7}: </span >
-#: website/public/index.html:1238
+#: website/public/index.html:1246
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -10398,19 +10398,19 @@ msgstr ""
 "要检查 HTTP 请求和响应正文，请使用{ph0}Fiddler Everywhere：SAZ 捕获、MCP 和公开技能{ph1}。导出 SAZ 或 "
 "HAR 1.2，即可离线获取捕获 Evidence 交给 REA；也可以连接 Everywhere 的 MCP 服务器，让编程助手检查已捕获的流量。"
 
-#: website/public/blog/index.html:254
+#: website/public/blog/index.html:252
 msgctxt "page:blog/index.html"
 msgid "Does reverse engineering need a bigger model?"
 msgstr "逆向工程需要更大的模型吗？"
 
-#: website/public/blog/index.html:255
+#: website/public/blog/index.html:253
 msgctxt "page:blog/index.html"
 msgid ""
 "What Touhou reconstruction suggests about general models, specialist models "
 "and learning from compiler feedback."
 msgstr "从东方系列重建的经验，探讨通用模型、专用模型，以及如何从编译器反馈中学习。"
 
-#: website/public/blog/index.html:262
+#: website/public/blog/index.html:260
 msgctxt "page:blog/index.html"
 msgid "By N0zoM1z0 · 13 October 2026"
 msgstr "作者 N0zoM1z0 · 2026 年 10 月 13 日"
@@ -11513,63 +11513,63 @@ msgstr "{ph0}详细证据记录{ph1}包含历史比较结果与实验背景。"
 
 #. {ph0}: <a href="#showcases">
 #. {ph1}: </a>
-#: website/public/index.html:591
+#: website/public/index.html:599
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Showcases{ph1}"
 msgstr "{ph0}案例展示{ph1}"
 
-#: website/public/index.html:1315
+#: website/public/index.html:1323
 msgctxt "page:index.html"
 msgid "REA case studies."
 msgstr "REA 案例研究。"
 
-#: website/public/index.html:1325
+#: website/public/index.html:1333
 msgctxt "page:index.html"
 msgid "Android · APK analysis"
 msgstr "Android · APK 分析"
 
-#: website/public/index.html:1326
+#: website/public/index.html:1334
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
 msgstr "身份验证器如何生成登录验证码"
 
-#: website/public/index.html:1331
+#: website/public/index.html:1339
 msgctxt "page:index.html"
 msgid "Read the Android case study"
 msgstr "阅读 Android 案例研究"
 
-#: website/public/index.html:1336
+#: website/public/index.html:1344
 msgctxt "page:index.html"
 msgid "Electron · Feature tracing"
 msgstr "Electron · 功能追踪"
 
-#: website/public/index.html:1337
+#: website/public/index.html:1345
 msgctxt "page:index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Notion 如何复制文本和 HTML"
 
-#: website/public/index.html:1342
+#: website/public/index.html:1350
 msgctxt "page:index.html"
 msgid "Read the Notion case study"
 msgstr "阅读 Notion 案例研究"
 
-#: website/public/index.html:1347
+#: website/public/index.html:1355
 msgctxt "page:index.html"
 msgid "Native · Reconstruction"
 msgstr "原生程序 · 重建"
 
-#: website/public/index.html:1348
+#: website/public/index.html:1356
 msgctxt "page:index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "DX-Ball 的声像计算"
 
-#: website/public/index.html:1353
+#: website/public/index.html:1361
 msgctxt "page:index.html"
 msgid "Read the DX-Ball case study"
 msgstr "阅读 DX-Ball 案例研究"
 
-#: website/public/index.html:346 website/public/index.html:347
+#: website/public/index.html:354 website/public/index.html:355
 msgctxt "page:index.html"
 msgid "Setup options"
 msgstr "配置方式"
@@ -12645,7 +12645,7 @@ msgid "Then check Ghidra and save its paths for your client:"
 msgstr "然后检查 Ghidra，并为客户端保存这些路径："
 
 #. {ph0}: <span translate="no">200 + 10%</span>
-#: website/public/index.html:641
+#: website/public/index.html:649
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Why does Calculator give 220 for {ph0}?"
@@ -12653,28 +12653,28 @@ msgstr "为什么计算器算 {ph0} 会得到 220？"
 
 #. {ph0}: <a href="#what-is-re">
 #. {ph1}: </a>
-#: website/public/index.html:588
+#: website/public/index.html:596
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}How it works{ph1}"
 msgstr "{ph0}工作原理{ph1}"
 
-#: website/public/index.html:257
+#: website/public/index.html:265
 msgctxt "page:index.html"
 msgid "Get started"
 msgstr "开始使用"
 
-#: website/public/index.html:258
+#: website/public/index.html:266
 msgctxt "page:index.html"
 msgid "See an example ↓"
 msgstr "看一个例子 ↓"
 
-#: website/public/index.html:603
+#: website/public/index.html:611
 msgctxt "page:index.html"
 msgid "How it works"
 msgstr "工作原理"
 
-#: website/public/index.html:605
+#: website/public/index.html:613
 msgctxt "page:index.html"
 msgid ""
 "Reverse engineering means learning how software works by inspecting the "
@@ -12682,81 +12682,81 @@ msgid ""
 "and help you rebuild it."
 msgstr "逆向工程就是通过检查程序本身，了解软件如何工作。有了 REA，你的助手可以追踪代码、解释一个功能，并帮你重新实现它。"
 
-#: website/public/index.html:622
+#: website/public/index.html:630
 msgctxt "page:index.html"
 msgid "Ask about one feature"
 msgstr "问一个具体功能"
 
-#: website/public/index.html:623
+#: website/public/index.html:631
 msgctxt "page:index.html"
 msgid "Give your agent a program or page and a question."
 msgstr "给助手一个程序或页面，再提一个问题。"
 
-#: website/public/index.html:626
+#: website/public/index.html:634
 msgctxt "page:index.html"
 msgid "Inspect the program"
 msgstr "检查程序"
 
-#: website/public/index.html:633
+#: website/public/index.html:641
 msgctxt "page:index.html"
 msgid "Explain it, then try a change"
 msgstr "理解它，再试着修改"
 
-#: website/public/index.html:634
+#: website/public/index.html:642
 msgctxt "page:index.html"
 msgid "Your agent uses the findings to explain or rebuild the feature."
 msgstr "助手根据这些发现解释或重新实现这个功能。"
 
-#: website/public/index.html:650
+#: website/public/index.html:658
 msgctxt "page:index.html"
 msgid "Follow the instructions step by step"
 msgstr "一步步阅读指令"
 
-#: website/public/index.html:803
+#: website/public/index.html:811
 msgctxt "page:index.html"
 msgid "Ask your agent the same question"
 msgstr "向助手提同一个问题"
 
-#: website/public/index.html:1015
+#: website/public/index.html:1023
 msgctxt "page:index.html"
 msgid ""
 "Start at 6. Add 0.001 each update without a collision, while speed is below "
 "13."
 msgstr "起始速度为 6。速度低于 13 时，每次没有发生碰撞的更新增加 0.001。"
 
-#: website/public/index.html:1316
+#: website/public/index.html:1324
 msgctxt "page:index.html"
 msgid ""
 "Explore a feature in a released app or game, with code and checked results."
 msgstr "查看已发布应用或游戏中的一个功能，以及相关代码和验证结果。"
 
-#: website/public/index.html:1327
+#: website/public/index.html:1335
 msgctxt "page:index.html"
 msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
 "demo clock to see why it changes every 30 seconds."
 msgstr "在 Aegis 已发布的 APK 中追踪六位登录验证码，再移动演示时钟，看看它为什么每 30 秒变化一次。"
 
-#: website/public/index.html:1338
+#: website/public/index.html:1346
 msgctxt "page:index.html"
 msgid ""
 "Follow Notion's packaged JavaScript to the system clipboard and see how a "
 "copy preserves rich block data."
 msgstr "从 Notion 打包的 JavaScript 追踪到系统剪贴板，看看复制操作如何保留富文本区块数据。"
 
-#: website/public/index.html:1349
+#: website/public/index.html:1357
 msgctxt "page:index.html"
 msgid ""
 "Recover how a ball's position becomes left/right sound in a 1996 Windows "
 "game."
 msgstr "还原一款 1996 年 Windows 游戏如何把球的位置转成左右声道的声音。"
 
-#: website/public/index.html:1444
+#: website/public/index.html:1452
 msgctxt "page:index.html"
 msgid "Choose your target."
 msgstr "选择你的目标。"
 
-#: website/public/index.html:1445
+#: website/public/index.html:1453
 msgctxt "page:index.html"
 msgid ""
 "These guides cover setup and a first investigation for each kind of "
@@ -12765,7 +12765,7 @@ msgstr "这些指南介绍各类软件的安装配置和第一次调查。"
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:858
+#: website/public/index.html:866
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -12781,13 +12781,13 @@ msgstr "汇编节选自已安装的计算器 DLL。思考过程和回答用于�
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1479
+#: website/public/index.html:1487
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Website"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例提示词 · 网站"
 
-#: website/public/index.html:1502
+#: website/public/index.html:1510
 msgctxt "page:index.html"
 msgid "Yes, this one."
 msgstr "对，就是这个网站。"
@@ -12800,7 +12800,7 @@ msgstr "对，就是这个网站。"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1507
+#: website/public/index.html:1515
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -12813,7 +12813,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例提示词 · 游戏重建"
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1521
+#: website/public/index.html:1529
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -12825,18 +12825,18 @@ msgstr ""
 
 #. {ph0}: <a href="showcase/dx-ball/">
 #. {ph1}: </a>
-#: website/public/index.html:1530
+#: website/public/index.html:1538
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}See the DX-Ball case study →{ph1}"
 msgstr "{ph0}查看 DX-Ball 案例 →{ph1}"
 
-#: website/public/index.html:1484
+#: website/public/index.html:1492
 msgctxt "page:index.html"
 msgid "Copy website project prompt"
 msgstr "复制网站项目提示词"
 
-#: website/public/index.html:1512
+#: website/public/index.html:1520
 msgctxt "page:index.html"
 msgid "Copy game reconstruction prompt"
 msgstr "复制游戏重建提示词"
@@ -12848,7 +12848,7 @@ msgstr "复制游戏重建提示词"
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:1493
+#: website/public/index.html:1501
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -12856,26 +12856,26 @@ msgid ""
 "me.{ph4}{ph5}{ph6}"
 msgstr "{ph0}›{ph1}{ph2}用 REA 检查 {ph3}。帮我克隆这个网站。{ph4}{ph5}{ph6}"
 
-#: website/public/index.html:1474
+#: website/public/index.html:1482
 msgctxt "page:index.html"
 msgid "Try a larger project"
 msgstr "试一个更大的项目"
 
-#: website/public/index.html:870
+#: website/public/index.html:878
 msgctxt "page:index.html"
 msgid ""
 "Let’s try two examples: change a game’s speed, then rebuild Calculator’s % "
 "button."
 msgstr "试两个例子吧：先改变游戏速度，再重新实现计算器的 % 按钮。"
 
-#: website/public/index.html:877
+#: website/public/index.html:885
 msgctxt "page:index.html"
 msgid ""
 "The game gets faster as you run. To rebuild it with a speed control, we "
 "first need to find out how the speed changes."
 msgstr "游戏会随着奔跑越来越快。要重新实现它并加上速度控制，我们先得弄清速度怎么变化。"
 
-#: website/public/index.html:883
+#: website/public/index.html:891
 msgctxt "page:index.html"
 msgid "1. Ask about the speed"
 msgstr "1. 问一问速度"
@@ -12888,52 +12888,52 @@ msgstr "1. 问一问速度"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:886
+#: website/public/index.html:894
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example question · Dinosaur game"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例问题 · 恐龙游戏"
 
-#: website/public/index.html:909
+#: website/public/index.html:917
 msgctxt "page:index.html"
 msgid "2. Find the speed rule"
 msgstr "2. 找到速度规则"
 
-#: website/public/index.html:910
+#: website/public/index.html:918
 msgctxt "page:index.html"
 msgid ""
 "REA lets the agent read the game’s running code. The speed starts at 6 and "
 "increases a little each update while it is below 13."
 msgstr "REA 让助手读到游戏正在运行的代码。速度从 6 开始，低于 13 时，每次更新都会增加一点。"
 
-#: website/public/index.html:917
+#: website/public/index.html:925
 msgctxt "page:index.html"
 msgid "3. Play the result"
 msgstr "3. 玩一玩结果"
 
-#: website/public/index.html:918
+#: website/public/index.html:926
 msgctxt "page:index.html"
 msgid ""
 "We rebuilt that rule in the mini-game below and added a speed slider. Press "
 "Play, then choose your own speed."
 msgstr "我们把这条规则用在下面的小游戏里，加上了速度滑块。点击开始，再选一个自己的速度。"
 
-#: website/public/index.html:983
+#: website/public/index.html:991
 msgctxt "page:index.html"
 msgid ""
 "Enable JavaScript to play. You can still read the rule and open the source "
 "code below."
 msgstr "开启 JavaScript 就能玩。你仍然可以阅读规则，并展开下方的源代码。"
 
-#: website/public/index.html:1100
+#: website/public/index.html:1108
 msgctxt "page:index.html"
 msgid ""
 "The % button does different things after + and ×. Let’s find both rules and "
 "try them in a small calculator."
 msgstr "% 按钮在 + 和 × 之后做的事情不同。我们来找出两条规则，在一个小计算器里试试。"
 
-#: website/public/index.html:1106
+#: website/public/index.html:1114
 msgctxt "page:index.html"
 msgid "1. Ask about the % button"
 msgstr "1. 问一问 % 按钮"
@@ -12946,35 +12946,35 @@ msgstr "1. 问一问 % 按钮"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1109
+#: website/public/index.html:1117
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example question · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}示例问题 · 计算器"
 
-#: website/public/index.html:1132
+#: website/public/index.html:1140
 msgctxt "page:index.html"
 msgid "2. Find both rules"
 msgstr "2. 找到两条规则"
 
-#: website/public/index.html:1133
+#: website/public/index.html:1141
 msgctxt "page:index.html"
 msgid ""
 "REA helps the agent read the code behind the % button. It applies two "
 "different rules:"
 msgstr "REA 帮助助手读到 % 按钮背后的代码。它使用两条不同的规则："
 
-#: website/public/index.html:1168
+#: website/public/index.html:1176
 msgctxt "page:index.html"
 msgid "3. Try the % button"
 msgstr "3. 试试 % 按钮"
 
-#: website/public/index.html:1169
+#: website/public/index.html:1177
 msgctxt "page:index.html"
 msgid "We recreated both rules below. Choose + or ×, press %, then press =."
 msgstr "我们在下面重新实现了两条规则。选 + 或 ×，按 %，再按 =。"
 
-#: website/public/index.html:348
+#: website/public/index.html:356
 msgctxt "page:index.html"
 msgid "Setup for your platform:"
 msgstr "选择适合你的平台的安装方式："
@@ -12982,7 +12982,7 @@ msgstr "选择适合你的平台的安装方式："
 #. {ph0}: <a href="get-started/#curl-installation" >
 #. {ph1}: <span translate="no">curl</span>
 #. {ph2}: </a >
-#: website/public/index.html:359
+#: website/public/index.html:367
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Other install options: {ph0}{ph1} →{ph2}"
@@ -13650,18 +13650,18 @@ msgstr "回到顶部"
 
 #. {ph0}: <a href="#rl-environments">
 #. {ph1}: </a>
-#: website/public/index.html:592
+#: website/public/index.html:600
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}RL environments{ph1}"
 msgstr "{ph0}RL 环境{ph1}"
 
-#: website/public/index.html:1365
+#: website/public/index.html:1373
 msgctxt "page:index.html"
 msgid "Build RL environments."
 msgstr "构建 RL 环境。"
 
-#: website/public/index.html:1366
+#: website/public/index.html:1374
 msgctxt "page:index.html"
 msgid ""
 "Turn a recorded web app session into a runnable environment for training and"
@@ -13672,7 +13672,7 @@ msgstr "将录制的 Web 应用会话转为可运行的环境，用于训练和�
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/index.html:1380
+#: website/public/index.html:1388
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Build an RL environment{ph1} · {ph2}Watch the demo on X{ph3}"
@@ -13734,12 +13734,12 @@ msgctxt "page:guides/rl-environments/index.html"
 msgid "{ph0}Check what works{ph1}"
 msgstr "{ph0}检查可用功能{ph1}"
 
-#: website/public/showcase/index.html:392
+#: website/public/showcase/index.html:380
 msgctxt "page:showcase/index.html"
 msgid "Build RL environments with REA"
 msgstr "用 REA 构建 RL 环境"
 
-#: website/public/showcase/index.html:393
+#: website/public/showcase/index.html:381
 msgctxt "page:showcase/index.html"
 msgid ""
 "Record a web app session, turn its API into tools, and export an environment"
@@ -13753,13 +13753,13 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/showcase/index.html:398
+#: website/public/showcase/index.html:386
 #, python-brace-format
 msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
 msgstr "{ph0}阅读指南{ph1} · {ph2}观看视频{ph3}"
 
-#: website/public/index.html:1391
+#: website/public/index.html:1399
 msgctxt "page:index.html"
 msgid "With REA set up in your agent, give it a task like this:"
 msgstr "在编程助手中配置好 REA 后，给它布置这样一个任务："
@@ -13772,7 +13772,7 @@ msgstr "在编程助手中配置好 REA 后，给它布置这样一个任务："
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:1407
+#: website/public/index.html:1415
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13786,37 +13786,37 @@ msgstr ""
 "环境。覆盖列出、创建、重命名和删除文件夹。可以创建和删除测试文件夹，但不要修改已有数据。将环境保存到名为 {ph4} "
 "的文件夹。检查哪些操作可用，并告诉我如何运行。{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:1419
+#: website/public/index.html:1427
 msgctxt "page:index.html"
 msgid "Example prompt. Replace the URL and folder tasks with your own."
 msgstr "示例提示词。请替换为你的应用网址和任务。"
 
-#: website/public/index.html:1398
+#: website/public/index.html:1406
 msgctxt "page:index.html"
 msgid "Copy example prompt"
 msgstr "复制示例提示词"
 
-#: website/public/index.html:554
+#: website/public/index.html:562
 msgctxt "page:index.html"
 msgid "Build RL environments →"
 msgstr "构建 RL 环境 →"
 
-#: website/public/index.html:557
+#: website/public/index.html:565
 msgctxt "page:index.html"
 msgid "Record a web app for training and testing agents."
 msgstr "录制 Web 应用，用于训练和测试智能体。"
 
-#: website/public/index.html:561
+#: website/public/index.html:569
 msgctxt "page:index.html"
 msgid "Investigations and interactive demos."
 msgstr "调查过程与互动演示。"
 
-#: website/public/index.html:564
+#: website/public/index.html:572
 msgctxt "page:index.html"
 msgid "Blog →"
 msgstr "博客 →"
 
-#: website/public/index.html:565
+#: website/public/index.html:573
 msgctxt "page:index.html"
 msgid "Methods and reconstruction notes."
 msgstr "方法与软件重建笔记。"
@@ -13846,14 +13846,14 @@ msgctxt "shared"
 msgid "Blue REA lettering beside disassembly, hex data and an agent workflow."
 msgstr "蓝色 REA 字样旁展示着反汇编代码、十六进制数据和智能体工作流程。"
 
-#: website/public/index.html:627
+#: website/public/index.html:635
 msgctxt "page:index.html"
 msgid ""
 "REA helps your agent read the code and see what the program does while it "
 "runs."
 msgstr "REA 帮助你的编程助手阅读代码，了解程序运行时的行为。"
 
-#: website/public/index.html:1371
+#: website/public/index.html:1379
 msgctxt "page:index.html"
 msgid ""
 "Your agent records the browser's requests and the app's responses. REA uses "
@@ -13861,21 +13861,21 @@ msgid ""
 "running the original app."
 msgstr "你的编程助手会记录浏览器发出的请求和应用返回的响应。REA 利用这些数据构建本地环境，让智能体无需运行原应用就能练习任务。"
 
-#: website/public/index.html:1376
+#: website/public/index.html:1384
 msgctxt "page:index.html"
 msgid ""
 "To support folder deletion, the recording must show the folder before "
 "deletion and confirm it is gone afterward."
 msgstr "要支持删除文件夹，记录必须包含删除前的文件夹，并确认它在删除后已不存在。"
 
-#: website/public/index.html:1461
+#: website/public/index.html:1469
 msgctxt "page:index.html"
 msgid "Follow the code inside a JavaScript desktop app."
 msgstr "追踪 JavaScript 桌面应用内部的代码。"
 
 #. {ph0}: <a href="faq/">
 #. {ph1}: </a>
-#: website/public/index.html:1543
+#: website/public/index.html:1551
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Read the FAQ{ph1} for setup help and common questions."
@@ -13883,7 +13883,7 @@ msgstr "{ph0}阅读常见问题{ph1}，获取安装帮助和常见问题解答�
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/index.html:1547
+#: website/public/index.html:1555
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Join Discord{ph1} to get help and discuss your investigations."
@@ -13891,13 +13891,13 @@ msgstr "{ph0}加入 Discord{ph1}，获取帮助并讨论你的分析。"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/index.html:1551
+#: website/public/index.html:1559
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Report a bug or request a feature in {ph0}GitHub issues{ph1}."
 msgstr "在 {ph0}GitHub Issues{ph1} 中报告错误或提出功能请求。"
 
-#: website/public/index.html:640
+#: website/public/index.html:648
 msgctxt "page:index.html"
 msgid "See the full Calculator investigation"
 msgstr "展开完整的计算器调查"
@@ -14041,7 +14041,7 @@ msgid ""
 " for you."
 msgstr "要更新编程助手的连接，重新运行最新版 setup，查看并确认计划，然后重启客户端。你也可以直接让助手帮你更新 REA。"
 
-#: website/public/blog/index.html:304
+#: website/public/blog/index.html:300
 #: website/public/blog/reverse-engineering-models/index.html:951
 #: website/public/blog/touhou-reconstruction/index.html:1115
 #: website/public/contributors/index.html:2512
@@ -14058,10 +14058,10 @@ msgstr "要更新编程助手的连接，重新运行最新版 setup，查看并
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
 #: website/public/guides/rl-environments/index.html:555
 #: website/public/guides/what-is-reverse-engineering/index.html:447
-#: website/public/index.html:1572 website/public/showcase/aegis/index.html:850
+#: website/public/index.html:1580 website/public/showcase/aegis/index.html:850
 #: website/public/showcase/ctf/index.html:813
 #: website/public/showcase/dx-ball/index.html:820
-#: website/public/showcase/index.html:429
+#: website/public/showcase/index.html:417
 #: website/public/showcase/notion/index.html:668
 #: website/public/showcase/th04/index.html:838
 msgctxt "shared"
@@ -14070,7 +14070,7 @@ msgid ""
 "for macOS, Windows and Linux."
 msgstr "借助你的编程助手，弄懂任何应用的工作原理。免费开源，支持 macOS、Windows 和 Linux。"
 
-#: website/public/blog/index.html:307
+#: website/public/blog/index.html:303
 #: website/public/blog/reverse-engineering-models/index.html:954
 #: website/public/blog/touhou-reconstruction/index.html:1118
 #: website/public/contributors/index.html:2515
@@ -14087,10 +14087,10 @@ msgstr "借助你的编程助手，弄懂任何应用的工作原理。免费开
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
 #: website/public/guides/rl-environments/index.html:558
 #: website/public/guides/what-is-reverse-engineering/index.html:450
-#: website/public/index.html:1575 website/public/showcase/aegis/index.html:853
+#: website/public/index.html:1583 website/public/showcase/aegis/index.html:853
 #: website/public/showcase/ctf/index.html:816
 #: website/public/showcase/dx-ball/index.html:823
-#: website/public/showcase/index.html:432
+#: website/public/showcase/index.html:420
 #: website/public/showcase/notion/index.html:671
 #: website/public/showcase/th04/index.html:841
 msgctxt "shared"
@@ -14099,7 +14099,7 @@ msgstr "产品"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:309
+#: website/public/blog/index.html:305
 #: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
 #: website/public/contributors/index.html:2517
@@ -14116,10 +14116,10 @@ msgstr "产品"
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
 #: website/public/guides/rl-environments/index.html:560
 #: website/public/guides/what-is-reverse-engineering/index.html:452
-#: website/public/index.html:1577 website/public/showcase/aegis/index.html:855
+#: website/public/index.html:1585 website/public/showcase/aegis/index.html:855
 #: website/public/showcase/ctf/index.html:818
 #: website/public/showcase/dx-ball/index.html:825
-#: website/public/showcase/index.html:434
+#: website/public/showcase/index.html:422
 #: website/public/showcase/notion/index.html:673
 #: website/public/showcase/th04/index.html:843
 #, python-brace-format
@@ -14129,7 +14129,7 @@ msgstr "{ph0}开始使用{ph1}"
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:310
+#: website/public/blog/index.html:306
 #: website/public/blog/reverse-engineering-models/index.html:957
 #: website/public/blog/touhou-reconstruction/index.html:1121
 #: website/public/contributors/index.html:2518
@@ -14146,10 +14146,10 @@ msgstr "{ph0}开始使用{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
 #: website/public/guides/rl-environments/index.html:561
 #: website/public/guides/what-is-reverse-engineering/index.html:453
-#: website/public/index.html:1578 website/public/showcase/aegis/index.html:856
+#: website/public/index.html:1586 website/public/showcase/aegis/index.html:856
 #: website/public/showcase/ctf/index.html:819
 #: website/public/showcase/dx-ball/index.html:826
-#: website/public/showcase/index.html:435
+#: website/public/showcase/index.html:423
 #: website/public/showcase/notion/index.html:674
 #: website/public/showcase/th04/index.html:844
 #, python-brace-format
@@ -14159,7 +14159,7 @@ msgstr "{ph0}指南{ph1}"
 
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:311
+#: website/public/blog/index.html:307
 #: website/public/blog/reverse-engineering-models/index.html:958
 #: website/public/blog/touhou-reconstruction/index.html:1122
 #: website/public/contributors/index.html:2519
@@ -14176,10 +14176,10 @@ msgstr "{ph0}指南{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
 #: website/public/guides/rl-environments/index.html:562
 #: website/public/guides/what-is-reverse-engineering/index.html:454
-#: website/public/index.html:1579 website/public/showcase/aegis/index.html:857
+#: website/public/index.html:1587 website/public/showcase/aegis/index.html:857
 #: website/public/showcase/ctf/index.html:820
 #: website/public/showcase/dx-ball/index.html:827
-#: website/public/showcase/index.html:436
+#: website/public/showcase/index.html:424
 #: website/public/showcase/notion/index.html:675
 #: website/public/showcase/th04/index.html:845
 #, python-brace-format
@@ -14189,7 +14189,7 @@ msgstr "{ph0}案例展示{ph1}"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/tree/main/docs">
 #. {ph1}: </a>
-#: website/public/blog/index.html:313
+#: website/public/blog/index.html:309
 #: website/public/blog/reverse-engineering-models/index.html:960
 #: website/public/blog/touhou-reconstruction/index.html:1124
 #: website/public/contributors/index.html:2521
@@ -14206,10 +14206,10 @@ msgstr "{ph0}案例展示{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
 #: website/public/guides/rl-environments/index.html:564
 #: website/public/guides/what-is-reverse-engineering/index.html:456
-#: website/public/index.html:1581 website/public/showcase/aegis/index.html:859
+#: website/public/index.html:1589 website/public/showcase/aegis/index.html:859
 #: website/public/showcase/ctf/index.html:822
 #: website/public/showcase/dx-ball/index.html:829
-#: website/public/showcase/index.html:438
+#: website/public/showcase/index.html:426
 #: website/public/showcase/notion/index.html:677
 #: website/public/showcase/th04/index.html:847
 #, python-brace-format
@@ -14217,7 +14217,7 @@ msgctxt "shared"
 msgid "{ph0}Docs{ph1}"
 msgstr "{ph0}文档{ph1}"
 
-#: website/public/blog/index.html:317
+#: website/public/blog/index.html:313
 #: website/public/blog/reverse-engineering-models/index.html:964
 #: website/public/blog/touhou-reconstruction/index.html:1128
 #: website/public/contributors/index.html:2525
@@ -14234,10 +14234,10 @@ msgstr "{ph0}文档{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
 #: website/public/guides/rl-environments/index.html:568
 #: website/public/guides/what-is-reverse-engineering/index.html:460
-#: website/public/index.html:1585 website/public/showcase/aegis/index.html:863
+#: website/public/index.html:1593 website/public/showcase/aegis/index.html:863
 #: website/public/showcase/ctf/index.html:826
 #: website/public/showcase/dx-ball/index.html:833
-#: website/public/showcase/index.html:442
+#: website/public/showcase/index.html:430
 #: website/public/showcase/notion/index.html:681
 #: website/public/showcase/th04/index.html:851
 msgctxt "shared"
@@ -14246,7 +14246,7 @@ msgstr "社区"
 
 #. {ph0}: <a href="https://x.com/intent/follow?screen_name=reatools">
 #. {ph1}: </a>
-#: website/public/blog/index.html:321
+#: website/public/blog/index.html:317
 #: website/public/blog/reverse-engineering-models/index.html:968
 #: website/public/blog/touhou-reconstruction/index.html:1132
 #: website/public/contributors/index.html:2529
@@ -14263,10 +14263,10 @@ msgstr "社区"
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
 #: website/public/guides/rl-environments/index.html:572
 #: website/public/guides/what-is-reverse-engineering/index.html:464
-#: website/public/index.html:1589 website/public/showcase/aegis/index.html:867
+#: website/public/index.html:1597 website/public/showcase/aegis/index.html:867
 #: website/public/showcase/ctf/index.html:830
 #: website/public/showcase/dx-ball/index.html:837
-#: website/public/showcase/index.html:446
+#: website/public/showcase/index.html:434
 #: website/public/showcase/notion/index.html:685
 #: website/public/showcase/th04/index.html:855
 #, python-brace-format
@@ -14276,7 +14276,7 @@ msgstr "{ph0}X{ph1}"
 
 #. {ph0}: <a href="../contributors/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:322
+#: website/public/blog/index.html:318
 #: website/public/blog/reverse-engineering-models/index.html:969
 #: website/public/blog/touhou-reconstruction/index.html:1133
 #: website/public/contributors/index.html:2530
@@ -14293,10 +14293,10 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
 #: website/public/guides/rl-environments/index.html:573
 #: website/public/guides/what-is-reverse-engineering/index.html:465
-#: website/public/index.html:1590 website/public/showcase/aegis/index.html:868
+#: website/public/index.html:1598 website/public/showcase/aegis/index.html:868
 #: website/public/showcase/ctf/index.html:831
 #: website/public/showcase/dx-ball/index.html:838
-#: website/public/showcase/index.html:447
+#: website/public/showcase/index.html:435
 #: website/public/showcase/notion/index.html:686
 #: website/public/showcase/th04/index.html:856
 #, python-brace-format
@@ -14306,7 +14306,7 @@ msgstr "{ph0}贡献者{ph1}"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/LICENSE">
 #. {ph1}: </a>
-#: website/public/blog/index.html:326
+#: website/public/blog/index.html:322
 #: website/public/blog/reverse-engineering-models/index.html:973
 #: website/public/blog/touhou-reconstruction/index.html:1137
 #: website/public/contributors/index.html:2534
@@ -14323,10 +14323,10 @@ msgstr "{ph0}贡献者{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
 #: website/public/guides/rl-environments/index.html:577
 #: website/public/guides/what-is-reverse-engineering/index.html:469
-#: website/public/index.html:1594 website/public/showcase/aegis/index.html:872
+#: website/public/index.html:1602 website/public/showcase/aegis/index.html:872
 #: website/public/showcase/ctf/index.html:835
 #: website/public/showcase/dx-ball/index.html:842
-#: website/public/showcase/index.html:451
+#: website/public/showcase/index.html:439
 #: website/public/showcase/notion/index.html:690
 #: website/public/showcase/th04/index.html:860
 #, python-brace-format
@@ -15572,7 +15572,7 @@ msgstr "返回顶部"
 #. {ph1}: </a >
 #. {ph2}: <a href="guides/reverse-engineering-with-ai/" >
 #. {ph3}: </a >
-#: website/public/index.html:610
+#: website/public/index.html:618
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -15784,42 +15784,42 @@ msgctxt "shared"
 msgid "Contributors"
 msgstr "贡献者"
 
-#: website/public/index.html:273
+#: website/public/index.html:281
 msgctxt "page:index.html"
 msgid "Follow REA on X"
 msgstr "在 X 上关注 REA"
 
-#: website/public/index.html:287
+#: website/public/index.html:295
 msgctxt "page:index.html"
 msgid "Join REA on Discord"
 msgstr "加入 REA 的 Discord 社区"
 
-#: website/public/index.html:658
+#: website/public/index.html:666
 msgctxt "page:index.html"
 msgid "Decode branches"
 msgstr "分析分支"
 
-#: website/public/index.html:666
+#: website/public/index.html:674
 msgctxt "page:index.html"
 msgid "Trace calls"
 msgstr "追踪函数调用"
 
-#: website/public/index.html:674
+#: website/public/index.html:682
 msgctxt "page:index.html"
 msgid "Recover the rule"
 msgstr "还原计算规则"
 
-#: website/public/index.html:727
+#: website/public/index.html:735
 msgctxt "page:index.html"
 msgid "Which branch?"
 msgstr "走哪个分支？"
 
-#: website/public/index.html:747
+#: website/public/index.html:755
 msgctxt "page:index.html"
 msgid "What do the calls do?"
 msgstr "这些函数调用做什么？"
 
-#: website/public/index.html:769
+#: website/public/index.html:777
 msgctxt "page:index.html"
 msgid "What is the rule?"
 msgstr "规则是什么？"
@@ -16155,7 +16155,7 @@ msgstr "回到顶部"
 
 #. {ph0}: <a href="guides/new-to-ai-agents/" >
 #. {ph1}: </a >
-#: website/public/index.html:294
+#: website/public/index.html:302
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -16654,31 +16654,31 @@ msgid ""
 "so you can check it.{ph5}"
 msgstr "{ph0}你的智能体{ph1}{ph2}回答你{ph3}{ph4}附上 REA 找到的证据，方便你核对。{ph5}"
 
-#: website/public/index.html:1232
+#: website/public/index.html:1240
 msgctxt "page:index.html"
 msgid "See how the answer was checked"
 msgstr "查看答案是如何核对的"
 
 #. {ph0}: <br />
-#: website/public/index.html:246
+#: website/public/index.html:254
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Reverse engineer anything.{ph0}Reimagine everything."
 msgstr "逆向工程一切。{ph0}重塑一切。"
 
-#: website/public/index.html:255
+#: website/public/index.html:263
 msgctxt "page:index.html"
 msgid "So, what will you build?"
 msgstr "那么，你会做出什么？"
 
-#: website/public/index.html:247
+#: website/public/index.html:255
 msgctxt "page:index.html"
 msgid ""
 "Understand how software works, from what an app does on screen down to its "
 "machine code."
 msgstr "了解软件如何运作：从应用在屏幕上的行为，一直到它的机器码。"
 
-#: website/public/index.html:251
+#: website/public/index.html:259
 msgctxt "page:index.html"
 msgid ""
 "Ask your agent about an app, a game or a website, and REA gives it the tools"
@@ -16765,6 +16765,24 @@ msgid ""
 "If it says no AI agent is connected yet, run setup again, make sure your "
 "agent is selected, then press Enter."
 msgstr "如果提示还没有连接任何 AI 助手，请重新运行设置，确认你的助手已选中，然后按 Enter。"
+
+#. {ph0}: <a href="https://remachines.ai/" target="_blank" rel="noopener" >
+#. {ph1}: <span class="home-announcement-teaser" >
+#. {ph2}: </span >
+#. {ph3}: <span class="home-announcement-more">
+#. {ph4}: </span>
+#. {ph5}: </a >
+#: website/public/index.html:246
+#, python-brace-format
+msgctxt "page:index.html"
+msgid ""
+"{ph0}{ph1}we've been training something new{ph2} {ph3}learn more{ph4}{ph5}"
+msgstr "{ph0}{ph1}我们一直在训练一样新东西{ph2} {ph3}了解更多{ph4}{ph5}"
+
+#, python-brace-format
+#~ msgctxt "page:index.html"
+#~ msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"
+#~ msgstr "{ph0}{ph1}我们一直在做 {ph2}{ph3} {ph4}了解更多{ph5}{ph6}"
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""

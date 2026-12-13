@@ -11,6 +11,10 @@ export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
         boundary: "file-size",
       });
 
+/** Refuse a completed audit log with no records of its declared format. */
+export const malformedAuditLog = (message: string) =>
+  err<RegionDecodeFailure>({ kind: "malformed", message });
+
 /** Frame LF-delimited records without decoding or retaining an oversized line. */
 export abstract class AuditLogLines {
   readonly #segments: Buffer[] = [];

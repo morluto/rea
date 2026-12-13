@@ -420,9 +420,10 @@ const validateRecordedCrashSegmentsAndNotes = (
       fail("Invalid original note identity or segment reference.");
       continue;
     }
+    const coreOwner = note.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64;
     let ownerLen: number;
     let ownerDisplay: string | null;
-    if (note.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64) {
+    if (coreOwner) {
       ownerLen = 5;
       ownerDisplay = "CORE";
       if (note.type_id === 1) threadNotes += 1;
@@ -442,10 +443,7 @@ const validateRecordedCrashSegmentsAndNotes = (
       fail("Note owner display differs from its retained bytes.");
     if (typeof note.type === "number" && note.type !== note.type_id)
       fail("Numeric note type differs from its source identity.");
-    if (
-      note.owner_bytes_base64 !== LINUX_CORE_OWNER_BASE64 &&
-      note.type !== note.type_id
-    )
+    if (!coreOwner && note.type !== note.type_id)
       fail(
         "Uninterpreted note owners must retain their numeric type identity.",
       );

@@ -75,7 +75,10 @@ export class RequestTrackingMcpServer extends McpServer {
   /** Wait for running handlers, including their finally blocks; a timeout retains ownership. */
   async drainRequests(timeoutMs?: number): Promise<boolean> {
     if (this.#calls.size === 0) return true;
-    const settled = Promise.allSettled(this.#calls).then(() => true);
+    const settled = (async (): Promise<true> => {
+      while (this.#calls.size > 0) await Promise.allSettled(this.#calls);
+      return true;
+    })();
     if (timeoutMs === undefined) return settled;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

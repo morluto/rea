@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeOverlayPort } from "../../ports/binaryDiagnostics/PeOverlayPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -15,13 +16,7 @@ import { artifactRangeLocation } from "./artifactRange.js";
 const OPERATION = "inspect_pe_overlay";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeOverlayService {
-  constructor(readonly provider: PeOverlayPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeOverlayService extends BinaryDiagnosticService<PeOverlayPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
