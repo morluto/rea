@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { analyzeJavaScriptApplication } from "../../../../src/application/javascript/JavaScriptApplicationService.js";
 import { javascriptSourceAnalysis } from "../../../../src/composition/javascriptSourceAnalysis.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { JavaScriptAnalysisWorker } from "../../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { ArtifactResourceScope } from "../../../../src/resources/index.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -58,6 +59,57 @@ describe("JavaScript application per-source reuse across calls", () => {
       if (!warmFull.ok) throw warmFull.error;
       expect(analyzeSpy).not.toHaveBeenCalled();
       expect(warmFull.value.evidence_id).toBe(coldFull.value.evidence_id);
+    } finally {
+      analyzeSpy.mockRestore();
+      await scope.close();
+    }
+  });
+
+  it("counts repeated omitted frontiers in both fresh and cached source projections", async () => {
+    const root = await createTestTempDirectory("rea-js-omission-reuse-");
+    await writeFile(join(root, "a.js"), "globalThis.seed;");
+    await writeFile(
+      join(root, "b.js"),
+      "async function one() { return 1; } async function two() { return 2; }\n(globalThis.choose ? one : two)();\n",
+    );
+    const parameters = {
+      input_path: root,
+      max_heap_mb: 256,
+      max_semantic_unknowns: 1,
+      max_semantic_unknowns_per_file: 20,
+    };
+    const scope = new ArtifactResourceScope();
+    const analyzeSpy = vi.spyOn(JavaScriptAnalysisWorker.prototype, "analyze");
+    try {
+      const cold = await analyzeJavaScriptApplication(parameters, scope, {
+        sourceAnalysis: javascriptSourceAnalysis,
+      });
+      if (!cold.ok) throw cold.error;
+      const { semantic_graph: graph } =
+        javascriptApplicationAnalysisResultSchema.parse(
+          cold.value.normalized_result,
+        );
+      expect(graph.unknowns).toHaveLength(1);
+      expect(graph.unknowns[0]).toMatchObject({
+        family: "object-flow",
+        reason: "ambiguous-target",
+      });
+      expect(graph.coverage.omitted_unknown_occurrences).toContainEqual({
+        family: "call-flow",
+        reason: "dynamic-call",
+        occurrences: 3,
+      });
+      analyzeSpy.mockClear();
+
+      const warm = await analyzeJavaScriptApplication(parameters, scope, {
+        sourceAnalysis: javascriptSourceAnalysis,
+      });
+      if (!warm.ok) throw warm.error;
+      expect(analyzeSpy).not.toHaveBeenCalled();
+      expect(warm.value.normalized_result).toEqual(
+        cold.value.normalized_result,
+      );
+      expect(warm.value.evidence_id).toBe(cold.value.evidence_id);
     } finally {
       analyzeSpy.mockRestore();
       await scope.close();

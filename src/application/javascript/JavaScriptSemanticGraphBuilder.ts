@@ -2,14 +2,12 @@ import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
   createJavaScriptSemanticGraph,
-  rebindJavaScriptSemanticGraphUnknown,
   sealTransferredJavaScriptSemanticGraphSteps,
   type JavaScriptSemanticGraph,
 } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type {
   JavaScriptSemanticFingerprint,
   JavaScriptSemanticGraphNode,
-  JavaScriptSemanticGraphUnknown,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
@@ -83,6 +81,7 @@ import {
   addSemanticFallbackRoot as addFallbackRoot,
   addSemanticGraphUnknown,
   recordSemanticUnknownOmission,
+  retainFittedSemanticUnknowns,
   retainSemanticGraphNode as retainNode,
   addSemanticGraphRelation as addRelation,
   createSemanticGraphProjectionState as emptyState,
@@ -580,33 +579,8 @@ export const createJavaScriptSemanticGraphProjection = (
       );
       for (const fingerprint of keptFingerprints)
         fingerprints.push(fingerprint);
-      const eligibleUnknowns: JavaScriptSemanticGraphUnknown[] = [];
-      const seenUnknownIds = new Set<string>();
-      for (const unknown of projection.unknowns) {
-        const rebound = rebindJavaScriptSemanticGraphUnknown(
-          unknown,
-          state.nodes,
-        );
-        if (
-          state.unknowns.has(rebound.unknown_id) ||
-          seenUnknownIds.has(rebound.unknown_id)
-        )
-          continue;
-        seenUnknownIds.add(rebound.unknown_id);
-        eligibleUnknowns.push(rebound);
-      }
-      const keptUnknowns = eligibleUnknowns.slice(0, remainingUnknowns);
-      const unknownsDroppedByApp =
-        keptUnknowns.length < eligibleUnknowns.length;
-      for (const unknown of keptUnknowns)
-        state.unknowns.set(unknown.unknown_id, unknown);
-      for (const dropped of eligibleUnknowns.slice(remainingUnknowns)) {
-        recordSemanticUnknownOmission(state, {
-          family: dropped.family,
-          reason: dropped.reason,
-          occurrences: 1,
-        });
-      }
+      const { retained: keptUnknowns, dropped: unknownsDroppedByApp } =
+        retainFittedSemanticUnknowns(state, projection, remainingUnknowns);
       for (const omission of projection.omittedUnknownOccurrences ?? [])
         recordSemanticUnknownOmission(state, omission);
       const referencedContextIds = new Set<string>();
@@ -775,7 +749,10 @@ export function* projectJavaScriptSemanticFileSteps(
     throw new RangeError(
       "File semantic projection requires valid offered retained capacities",
     );
-  const state = emptyState();
+  const state = {
+    ...emptyState(),
+    unknownEmissionCounts: new Map<string, number>(),
+  };
   state.fileNodeBudget = capacity.nodes;
   state.unknownCapacity = capacity.unknowns;
   state.fileNodesDropped = false;
@@ -786,6 +763,13 @@ export function* projectJavaScriptSemanticFileSteps(
     nodes: [...state.nodes.values()],
     relations: [...state.relations.values()],
     unknowns: [...state.unknowns.values()],
+    ...(state.unknownEmissionCounts.size > 0
+      ? {
+          unknownEmissionCounts: Object.fromEntries(
+            state.unknownEmissionCounts,
+          ),
+        }
+      : {}),
     fingerprints,
     ...(state.unknownOmissions.size > 0
       ? { omittedUnknownOccurrences: [...state.unknownOmissions.values()] }

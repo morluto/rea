@@ -8,6 +8,7 @@ import {
   createOwnedJavaScriptSemanticGraphUnknown,
   createOwnedJavaScriptSemanticGraphRelation,
   JavaScriptSemanticEvidenceContextRegistry,
+  rebindJavaScriptSemanticGraphUnknown,
   withJavaScriptSemanticNodeApplicationIds,
 } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type {
@@ -20,6 +21,7 @@ import type {
 import type { ApplicationGraphEvidence } from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import type { JavaScriptSemanticFileProjection } from "../../domain/javascript/javascriptSemanticFileProjection.js";
 import {
   inferredSemanticEvidence,
   observedSemanticEvidence,
@@ -32,6 +34,7 @@ export interface SemanticGraphProjectionState {
   readonly nodesByLookupKey: Map<string, JavaScriptSemanticGraphNode>;
   readonly relations: Map<string, JavaScriptSemanticGraphRelation>;
   readonly unknowns: Map<string, JavaScriptSemanticGraphUnknown>;
+  readonly unknownEmissionCounts?: Map<string, number>;
   /** Absolute retained unknown count allowed during this file; null outside admission. */
   unknownCapacity: number | null;
   readonly unknownOmissions: Map<string, JavaScriptSemanticUnknownOmission>;
@@ -303,8 +306,55 @@ export const addSemanticGraphUnknown = (
     input,
     state.evidenceContexts,
   );
-  if (state.unknowns.has(unknown.unknown_id)) return;
+  if (state.unknowns.has(unknown.unknown_id)) {
+    const counts = state.unknownEmissionCounts;
+    if (counts !== undefined)
+      counts.set(unknown.unknown_id, (counts.get(unknown.unknown_id) ?? 1) + 1);
+    return;
+  }
   state.unknowns.set(unknown.unknown_id, unknown);
+};
+
+/** Count all emissions of file-local frontiers dropped at the application ceiling. */
+export const retainFittedSemanticUnknowns = (
+  state: SemanticGraphProjectionState,
+  projection: Pick<
+    JavaScriptSemanticFileProjection,
+    "unknowns" | "unknownEmissionCounts"
+  >,
+  capacity: number,
+): {
+  readonly retained: JavaScriptSemanticGraphUnknown[];
+  readonly dropped: boolean;
+} => {
+  const eligible = new Map<
+    string,
+    { readonly unknown: JavaScriptSemanticGraphUnknown; occurrences: number }
+  >();
+  for (const unknown of projection.unknowns) {
+    const rebound = rebindJavaScriptSemanticGraphUnknown(unknown, state.nodes);
+    if (state.unknowns.has(rebound.unknown_id)) continue;
+    const occurrences =
+      projection.unknownEmissionCounts?.[unknown.unknown_id] ?? 1;
+    const existing = eligible.get(rebound.unknown_id);
+    if (existing === undefined)
+      eligible.set(rebound.unknown_id, { unknown: rebound, occurrences });
+    else existing.occurrences += occurrences;
+  }
+  const retained: JavaScriptSemanticGraphUnknown[] = [];
+  for (const { unknown, occurrences } of eligible.values()) {
+    if (retained.length < capacity) {
+      state.unknowns.set(unknown.unknown_id, unknown);
+      retained.push(unknown);
+    } else {
+      recordSemanticUnknownOmission(state, {
+        family: unknown.family,
+        reason: unknown.reason,
+        occurrences,
+      });
+    }
+  }
+  return { retained, dropped: retained.length < eligible.size };
 };
 
 /** Add a truthful root when no source file could produce semantic IR. */

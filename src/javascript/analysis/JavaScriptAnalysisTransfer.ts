@@ -189,7 +189,14 @@ function* projectionTransferRecords(
     yield { kind: "evidence-context", value };
   for (const value of projection.nodes) yield { kind: "node", value };
   for (const value of projection.relations) yield { kind: "relation", value };
-  for (const value of projection.unknowns) yield { kind: "unknown", value };
+  for (const value of projection.unknowns) {
+    const occurrences = projection.unknownEmissionCounts?.[value.unknown_id];
+    yield {
+      kind: "unknown",
+      value,
+      ...(occurrences === undefined ? {} : { occurrences }),
+    };
+  }
   for (const value of projection.fingerprints)
     yield { kind: "fingerprint", value };
 }
@@ -385,6 +392,7 @@ export async function readJavaScriptAnalysisTransfer(
   const nodes: JavaScriptSemanticFileProjection["nodes"][number][] = [];
   const relations: JavaScriptSemanticFileProjection["relations"][number][] = [];
   const unknowns: JavaScriptSemanticFileProjection["unknowns"][number][] = [];
+  const unknownEmissionCounts = new Map<string, number>();
   const fingerprints: JavaScriptSemanticFileProjection["fingerprints"][number][] =
     [];
   let projectionHeader:
@@ -405,6 +413,19 @@ export async function readJavaScriptAnalysisTransfer(
         `Duplicate JavaScript transfer ${kind} identity: ${identifier}`,
       );
     seen.add(identifier);
+  };
+  const retainUnknown = (
+    unknown: JavaScriptSemanticFileProjection["unknowns"][number],
+    occurrences: number | undefined,
+  ): void => {
+    retainIdentity("unknown", unknown.unknown_id);
+    if (capacity !== null && unknowns.length >= capacity.unknowns)
+      throw new TypeError(
+        "JavaScript transfer unknowns exceed the offered capacity",
+      );
+    unknowns.push(unknown);
+    if (occurrences !== undefined)
+      unknownEmissionCounts.set(unknown.unknown_id, occurrences);
   };
   let records = 0;
   let moduleBytes = 0;
@@ -541,12 +562,7 @@ export async function readJavaScriptAnalysisTransfer(
               relations.push(record.value);
               break;
             case "unknown":
-              retainIdentity(record.kind, record.value.unknown_id);
-              if (capacity !== null && unknowns.length >= capacity.unknowns)
-                throw new TypeError(
-                  "JavaScript transfer unknowns exceed the offered capacity",
-                );
-              unknowns.push(record.value);
+              retainUnknown(record.value, record.occurrences);
               break;
             case "fingerprint":
               retainIdentity(record.kind, record.value.fingerprint_id);
@@ -592,6 +608,13 @@ export async function readJavaScriptAnalysisTransfer(
             nodes,
             relations,
             unknowns,
+            ...(unknownEmissionCounts.size > 0
+              ? {
+                  unknownEmissionCounts: Object.fromEntries(
+                    unknownEmissionCounts,
+                  ),
+                }
+              : {}),
             fingerprints,
           }
         : null,
