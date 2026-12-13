@@ -16,6 +16,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
 const target = identity("0x2000");
 const caller = identity("0x3000");
@@ -519,6 +520,20 @@ it("refuses expanded reference copies that exceed the retained scan budget", asy
           code: "retention_budget",
           allowance_bytes: HOPPER_CALLER_SCAN_RETENTION_BYTES,
         },
+      },
+    },
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: "procedure_references",
+        allowance: "The Hopper caller reconciliation retention allowance",
+        allowance_kind: "report",
+        limit: HOPPER_CALLER_SCAN_RETENTION_BYTES,
+        unit: "bytes",
       },
     },
   });

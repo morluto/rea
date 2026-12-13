@@ -10,12 +10,13 @@ it("continues large firmware vector label pages in slot order", () => {
   tableBytes.writeUInt32LE(0x08000081, 4);
   for (let slot = 16; slot < 56; slot++)
     tableBytes.writeUInt32LE(0x08000101, slot * 4);
+  const label = (irq: number) => `IRQ_${irq}_${"x".repeat(32_000)}`;
   const svd = parseSvdInterruptMap(
     "<device><peripherals><peripheral><name>IO</name>" +
       Array.from(
         { length: 40 },
         (_, irq) =>
-          `<interrupt><name>IRQ_${irq}_${"x".repeat(32_000)}</name><value>${irq}</value></interrupt>`,
+          `<interrupt><name>${label(irq)}</name><value>${irq}</value></interrupt>`,
       ).join("") +
       "</peripheral></peripherals></device>",
     { maxExpandedChars: 4 * 1024 * 1024 },
@@ -71,7 +72,15 @@ it("continues large firmware vector label pages in slot order", () => {
     total: expected.length,
     next_offset: null,
   });
-  expect(
-    [...first.items, ...second.items].map((row) => row.source_index),
-  ).toEqual(expected);
+  const delivered = [...first.items, ...second.items];
+  for (let irq = 0; irq < 40; irq++) {
+    expect(delivered[16 + irq]).toMatchObject({
+      slot_index: 16 + irq,
+      irq_number: irq,
+      name: label(irq),
+      name_basis: "explicit_profile",
+      peripheral_name: "IO",
+    });
+  }
+  expect(delivered.map((row) => row.source_index)).toEqual(expected);
 });

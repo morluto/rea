@@ -241,6 +241,7 @@
     "verify:ghidra:m68k": "npm run build:cached && node scripts/verify-real-ghidra-m68k.mjs",
     "verify:ghidra:mips-shared": "npm run build:cached && node scripts/verify-real-ghidra-mips-shared.mjs",
     "verify:ghidra:mips32-shared": "npm run build:cached && node scripts/verify-real-ghidra-mips32-shared.mjs",
+    "verify:ghidra:thunk-calls": "npm run build:cached && node scripts/verify-real-ghidra-thunk-calls.mjs",
     "verify:ghidra:mips-relocatable": "npm run build:cached && node scripts/verify-real-ghidra-mips-relocatable.mjs",
     "verify:ghidra:swift": "npm run build:cached && node scripts/verify-real-ghidra-swift.mjs",
     "verify:ida": "npm run build:cached && node scripts/verify-real-ida.mjs",
@@ -249,6 +250,7 @@
     "verify:ghidra:dos": "npm run build:cached && node scripts/verify-real-ghidra-dos.mjs",
     "verify:ghidra:loader-relocation": "npm run build:cached && node scripts/verify-ghidra-loader-relocation.mjs",
     "verify:ghidra:com": "npm run build:cached && node scripts/verify-real-ghidra-com.mjs",
+    "verify:ghidra:universal": "npm run build:cached && node scripts/verify-real-ghidra-universal.mjs",
     "verify:ghidra:raw": "npm run build:cached && node scripts/verify-real-ghidra-raw.mjs",
     "verify:ghidra:cortex-m": "npm run build:cached && node scripts/verify-real-ghidra-cortex-m.mjs",
     "verify:ghidra:address-context": "npm run build:cached && node scripts/verify-real-ghidra-address-context.mjs",
@@ -432,7 +434,7 @@
     "stream-json": "3.9.0",
     "tokenx": "2.2.2",
     "write-file-atomic": "8.0.0",
-    "ws": "8.23.0",
+    "ws": "8.23.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
@@ -441,7 +443,7 @@
       "glob": "14.0.6"
     },
     "@stryker-mutator/core": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.10"
     },
     "typed-rest-client": {
       "qs": "6.17.1"
@@ -464,7 +466,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "husky": "9.1.7",
     "jscpd": "5.4.3",
-    "knip": "6.48.0",
+    "knip": "6.49.0",
     "lint-staged": "17.6.2",
     "markdown-it": "15.0.3",
     "oxfmt": "0.80.0",
@@ -482,9 +484,9 @@
     "vitest": "5.1.2"
   },
   "optionalDependencies": {
-    "frida": "17.23.2"
+    "frida": "17.31.1"
   },
   "allowScripts": {
-    "frida@17.23.2": true
+    "frida@17.31.1": true
   }
 }
