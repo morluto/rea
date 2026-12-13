@@ -510,6 +510,7 @@
 * **ci:** skip budget exemption scans when the marker is absent ([#17903](https://github.com/morluto/rea/issues/17903)) ([3a5e1b4](https://github.com/morluto/rea/commit/3a5e1b4986194e281c724d85d71859654d265dda))
 * **ci:** summarize coverage on qualification shards ([#15145](https://github.com/morluto/rea/issues/15145)) ([4446a71](https://github.com/morluto/rea/commit/4446a71d705d840c4d4cf2a1a864e200d02ff520))
 * **ci:** upload Windows test fixtures only for their consumer ([#18448](https://github.com/morluto/rea/issues/18448)) ([bf3bc6d](https://github.com/morluto/rea/commit/bf3bc6d6c82f453ac22105372a67becbb946508b))
+* **cli:** isolate artifact comparison registration ([#17915](https://github.com/morluto/rea/issues/17915)) ([efdd2c1](https://github.com/morluto/rea/commit/efdd2c10379bcd08fa94dce650b3a9d80a3eb038))
 * **cli:** isolate JavaScript application command startup ([#15209](https://github.com/morluto/rea/issues/15209)) ([bb3bf13](https://github.com/morluto/rea/commit/bb3bf139ea211b074550b7fa0f37346990541102))
 * **cli:** reuse encoded Markdown table cells ([#16326](https://github.com/morluto/rea/issues/16326)) ([3132c9a](https://github.com/morluto/rea/commit/3132c9a88b648a1d3246552142ea3e94dfcfffdd))
 * **cli:** reuse the summary when retaining Evidence ([#17898](https://github.com/morluto/rea/issues/17898)) ([a57e168](https://github.com/morluto/rea/commit/a57e168892b09b6bb41bbf797223c7353bf55922))
