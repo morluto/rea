@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { knownCoverage } from "../coverageAccumulator.js";
 import { rejectsSemanticEventListener } from "./javascriptSemanticAsyncEffects.js";
@@ -50,6 +51,7 @@ import {
   requiredModuleChanged,
   traverseDataEffects,
   type DataEffectTraversalContext,
+  createDataEffectTraversalContext,
 } from "./javascriptSemanticDataEffectHelpers.js";
 import {
   BUFFER_ENCODINGS,
@@ -77,12 +79,7 @@ export const collectJavaScriptSemanticResources = (
   state: JavaScriptSemanticAnalysisState,
   callables: readonly JavaScriptSemanticCallable[],
 ): JavaScriptSemanticResourceOperation[] => {
-  const context: DataEffectTraversalContext = {
-    state,
-    callableIds: new Set(callables.map(({ callableId }) => callableId)),
-    callableStack: [],
-    ancestors: [],
-  };
+  const context = createDataEffectTraversalContext(state, callables);
   const acquisitions = collectAcquisitions(program, context)
     .map((candidate): ResourceCandidate =>
       streamOptionsInSecondArgument(candidate) &&
@@ -1021,9 +1018,7 @@ const collectReleases = (
   const byBinding = new Map<string, ResourceCandidate[]>();
   for (const acquisition of acquisitions) {
     if (acquisition.resultBindingId === null) continue;
-    const existing = byBinding.get(acquisition.resultBindingId) ?? [];
-    existing.push(acquisition);
-    byBinding.set(acquisition.resultBindingId, existing);
+    appendToMapList(byBinding, acquisition.resultBindingId, acquisition);
   }
   const output: JavaScriptSemanticResourceOperation[] = [];
   const isolatedFileHandles = new Map<string, boolean>();

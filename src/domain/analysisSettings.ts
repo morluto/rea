@@ -6,6 +6,7 @@ export interface AnalysisSettingValues {
   readonly "ghidra.value_flow_max_operations": number;
   readonly "ghidra.value_flow_max_inputs_per_operation": number;
   readonly "ghidra.value_flow_max_edges": number;
+  readonly "ghidra.instruction_search_max_instructions": number;
   readonly "ghidra.startup_timeout_ms": number;
   readonly "hopper.startup_timeout_ms": number;
   readonly "ghidra.decompile_timeout_seconds": number | null;

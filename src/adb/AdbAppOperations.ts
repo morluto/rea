@@ -1,5 +1,7 @@
-import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisCapturedOutput,
+  AnalysisError,
+} from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
   unsupportedTarget,
@@ -134,8 +136,11 @@ export const startAdbAppOperation = async (
     signal,
   );
   if (!resolved.ok) return resolved;
-  const component = parseResolveActivityOutput(resolved.value.stdout);
-  if (component === null)
+  const launcher = parseResolveActivityOutput(
+    resolved.value.stdout,
+    input.package,
+  );
+  if (launcher.status === "not_found")
     return err(
       unsupportedTarget(
         operation,
@@ -144,6 +149,21 @@ export const startAdbAppOperation = async (
         `No launcher activity is declared for ${input.package}`,
       ),
     );
+  if (launcher.status === "unknown")
+    return err(
+      new AnalysisOutputError(
+        operation,
+        `ADB returned no valid launcher component for ${input.package}`,
+        {
+          capturedOutput: {
+            stdout: resolved.value.stdout,
+            stderr: resolved.value.stderr,
+            truncated: false,
+          },
+        },
+      ),
+    );
+  const { component } = launcher;
   return runAmStart(
     operation,
     selection,
@@ -249,16 +269,16 @@ const runAmStart = async (
       result,
       partialObservation:
         operation === "start_adb_app"
-          ? {
+          ? ({
               provider_id: "adb",
               operation,
               result: adbResultSchemas.start_adb_app.parse(result),
-            }
-          : {
+            } satisfies AdbActivityStartPartialObservation)
+          : ({
               provider_id: "adb",
               operation,
               result: adbResultSchemas.start_adb_activity.parse(result),
-            },
+            } satisfies AdbActivityStartPartialObservation),
     };
   };
   const started = await runAdb(

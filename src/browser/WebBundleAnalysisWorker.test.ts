@@ -1127,7 +1127,7 @@ it("contains child heap exhaustion and reuses the host for a later script", asyn
     expect(roots[0]).toBe(roots[1]);
     await access(roots[0]!);
     await worker.close();
-    await expect(access(roots[0]!)).rejects.toThrow();
+    await expect(access(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await worker.close();
   }
@@ -1329,7 +1329,7 @@ it("retries independent browser workers once while an earlier exact owner remain
     expect(errors.every((error) => error.cleanupIncomplete)).toBe(true);
     expect(attempts).toEqual([1, 1]);
     failures[1] = false;
-    await expect(cleanup.retry()).rejects.toThrow();
+    await expect(cleanup.retry()).rejects.toThrow(ProviderCleanupError);
     expect(attempts).toEqual([2, 2]);
     expect(errors[0]?.cleanupIncomplete).toBe(true);
     expect(errors[1]?.cleanupIncomplete).toBe(false);

@@ -94,31 +94,17 @@ describe("explaining a recorded line", () => {
   });
 
   it("sorts by the field a value names, with a direction parameter, prefix or suffix", () => {
+    const sortedIds = (query: string) => ids(query, { sort: { role: "sort" } });
     expect(
       explainLine(line("?orderBy=name&orderDirection=desc", [3, 1, 2, 4])),
     ).toEqual({
       orderBy: { role: "sort" },
       orderDirection: { role: "direction" },
     });
-    expect(ids("?sort=-name", { sort: { role: "sort" } })).toEqual([
-      "3",
-      "1",
-      "2",
-      "4",
-    ]);
-    expect(ids("?sort=NAME-asc", { sort: { role: "sort" } })).toEqual([
-      "4",
-      "2",
-      "1",
-      "3",
-    ]);
+    expect(sortedIds("?sort=-name")).toEqual(["3", "1", "2", "4"]);
+    expect(sortedIds("?sort=NAME-asc")).toEqual(["4", "2", "1", "3"]);
     // Null values sort last ascending.
-    expect(ids("?sort=shelf", { sort: { role: "sort" } })).toEqual([
-      "1",
-      "3",
-      "2",
-      "4",
-    ]);
+    expect(sortedIds("?sort=shelf")).toEqual(["1", "3", "2", "4"]);
     // The collection has the sort field even when none of the matches do.
     expect(
       ids("?sort=url&shelf=b", {

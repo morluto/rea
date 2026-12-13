@@ -21,9 +21,24 @@ preserve that exact selection:
 }
 ```
 
+## Delivery
+
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+A larger import table, such as a stock `kernel32.dll` or `shell32.dll`, returns
+the retained summary instead: artifact identity, format, machine, bits,
+architecture, `imphash`, `coverage` with its DLL and function counts, issue and
+limitation counts, and `dlls`, one row per DLL in table order with its `name`,
+`function_count` and `delay_load` flag. `dlls` keeps at most 16,384 serialized
+bytes of rows; `dlls.omitted` counts the rest. `detail: "complete"` always
+returns everything. The CLI accepts
+`--detail summary --evidence_output /absolute/path/imports.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without reopening the image.
+
 ## Observations
 
-The inline Evidence result contains the artifact path, SHA-256, byte length and
+The complete Evidence contains the artifact path, SHA-256, byte length and
 the optional-header `image_base`. Each function row gives its import address
 table slot as `iat_rva` and as `iat_va` (`image_base` plus `iat_rva`). `iat_va`
 is relative to the `ImageBase` the file declares, which is where a provider

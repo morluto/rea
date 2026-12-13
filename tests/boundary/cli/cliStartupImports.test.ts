@@ -422,6 +422,66 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("does not load artifact comparison for inventory discovery", async () => {
+    const imports = [
+      {
+        name: "artifact-comparison",
+        path: "/dist/cli/artifactComparisonCommand.js",
+        bundledSource: true,
+      },
+    ];
+    await expect(
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--schema", "--json"],
+        imports,
+      ),
+    ).resolves.toEqual(new Set());
+    await expect(
+      resolvedPackages(
+        ["scripts/rea.mjs", "compare-artifacts", "--schema", "--json"],
+        imports,
+      ),
+    ).resolves.toEqual(new Set(["artifact-comparison"]));
+  });
+
+  it("loads static JavaScript discovery without registering Electron runtime commands", async () => {
+    const entries = [
+      {
+        name: "javascript-application-contract",
+        path: "/dist/contracts/javascript/javascriptApplicationContract.js",
+      },
+      {
+        name: "electron-commands",
+        path: "/dist/cli/electronCommands.js",
+      },
+      {
+        name: "electron-contracts",
+        path: "/dist/contracts/javascript/electronToolContracts.js",
+      },
+      {
+        name: "javascript-application",
+        path: "/dist/application/javascript/JavaScriptApplicationService.js",
+      },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "analyze-javascript-application",
+          "--schema",
+          "--json",
+        ],
+        entries,
+      ),
+    ).resolves.toEqual(new Set(["javascript-application-contract"]));
+    const electron = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-electron-fuses", "--schema", "--json"],
+      entries,
+    );
+    expect(electron).toContain("electron-commands");
+    expect(electron).toContain("electron-contracts");
+  });
+
   it("loads only the selected diagnostic factory for a standalone command", async () => {
     const directory = await createTestTempDirectory(
       "rea-cli-diagnostics-imports-",

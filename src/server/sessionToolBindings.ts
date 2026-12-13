@@ -1,3 +1,7 @@
+import {
+  artifactFamilyClusteringExecution,
+  resolveArtifactFamilyClusteringSources,
+} from "../application/artifacts/ArtifactFamilyClusteringEvidence.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { AnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -57,7 +61,7 @@ import { exportEnvironmentBundleTool } from "../application/environment/environm
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
 import {
-  evidenceBundleExportReceipt,
+  evidenceBundleExportResult,
   readImmutableEvidenceBundle,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
@@ -80,6 +84,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { DeclaredValue } from "./contractToolHandler.js";
 import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
+import { overwriteExceptOpenTarget } from "../application/binary/openTargetOverwrite.js";
 
 /**
  * The session that admits and records derived Evidence, and the artifact
@@ -231,6 +236,23 @@ export const bindSessionDerivedTools = ({
   },
   // Comparisons of caller-named files read them under the server's
   // artifact resource scope before deriving.
+  cluster_artifacts: {
+    admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
+    workflow: async (input, { signal }) => {
+      const sources = await resolveArtifactFamilyClusteringSources(
+        input,
+        session.evidenceForAnalysis.bind(session),
+        signal,
+      );
+      return sources.ok
+        ? artifactFamilyClusteringExecution(sources.value)
+        : sources;
+    },
+  },
   compare_artifacts: {
     admission: "application",
     session,
@@ -569,6 +591,16 @@ export const bindEnhancedWorkflowTools = ({
         request,
       ),
   },
+  inspect_procedure_hardware_instructions: {
+    admission: "sdk",
+    analyze: (input, analysis, request) =>
+      executeSessionWorkflowEvidence(
+        { name: "inspect_procedure_hardware_instructions", input },
+        analysis,
+        session,
+        request,
+      ),
+  },
   trace_feature: {
     admission: "sdk",
     detail: "delivery",
@@ -620,13 +652,11 @@ export const bindSessionRecordTools = ({
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
-        input.overwrite,
+        overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
       );
-      return written.ok
-        ? ok(evidenceBundleExportReceipt(bundle, written.value))
-        : written;
+      return evidenceBundleExportResult(bundle, written);
     },
   },
   import_evidence_bundle: {

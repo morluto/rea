@@ -67,36 +67,6 @@ export const checkedLine = (
   });
 };
 
-/** For a list of a whole collection, a call that supplies no query argument answers from a checked line of the collection its path arguments name that only pages it, chosen as replay chooses; a requested page answers from its recording. */
-export const unfilteredLine = (
-  source: EnvironmentSource,
-  tool: EnvironmentManifestTool,
-  checked: readonly number[],
-  args: ReplayArguments,
-  observedQuery?: ObservedQuery,
-): RecordedExchange | undefined => {
-  const query = environmentToolArguments(tool).query;
-  const segments = callSegments(tool, args);
-  if (
-    segments === undefined ||
-    [...query.values()].some(
-      (argument) => ownMember(args, argument) !== undefined,
-    )
-  )
-    return undefined;
-  const lines = new Map<number, RecordedExchange>();
-  for (const ordinal of checked) {
-    const exchange = source.exchanges.get(ordinal);
-    if (
-      exchange !== undefined &&
-      pagesOnly(exchange.query ?? undefined) &&
-      collectionMatch(collectionPathOf(exchange, false), segments) !== undefined
-    )
-      lines.set(ordinal, exchange);
-  }
-  return selectReplayExchange(tool, lines, args, { observedQuery })?.exchange;
-};
-
 /** A call's query arguments by parameter name. */
 export const callQuery = (
   tool: EnvironmentManifestTool,
@@ -111,32 +81,43 @@ export const callQuery = (
     ),
   );
 
-/** For a list with a query, a call whose every query argument has a role answers on a query or whole line of the collection its path arguments name. */
-export const queryLine = (
+/** Choose a checked line from the named collection, preferring a paging-only line for unfiltered calls. */
+export const fallbackListLine = (
   source: EnvironmentSource,
   tool: EnvironmentManifestTool,
   view: StateListView,
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): RecordedExchange | undefined => {
-  const query = view.query;
   const segments = callSegments(tool, args);
+  if (segments === undefined) return undefined;
+  const wholeLines = allLines(view);
+  const selectLine = (ordinals: readonly number[], pagingOnly: boolean) => {
+    const lines = new Map<number, RecordedExchange>();
+    for (const ordinal of ordinals) {
+      const exchange = source.exchanges.get(ordinal);
+      if (
+        exchange !== undefined &&
+        (!pagingOnly || pagesOnly(exchange.query ?? undefined)) &&
+        collectionMatch(collectionPathOf(exchange, false), segments) !==
+          undefined
+      )
+        lines.set(ordinal, exchange);
+    }
+    return selectReplayExchange(tool, lines, args, { observedQuery })?.exchange;
+  };
+  const suppliedQuery = callQuery(tool, args);
+  if (suppliedQuery.size === 0) {
+    const unfiltered = selectLine(wholeLines, true);
+    if (unfiltered !== undefined) return unfiltered;
+  }
+  const query = view.query;
   if (
     query === undefined ||
-    segments === undefined ||
-    [...callQuery(tool, args).keys()].some(
+    [...suppliedQuery.keys()].some(
       (name) => !Object.hasOwn(query.parameters, name),
     )
   )
     return undefined;
-  const lines = new Map<number, RecordedExchange>();
-  for (const ordinal of [...query.record_ordinals, ...allLines(view)]) {
-    const exchange = source.exchanges.get(ordinal);
-    if (
-      exchange !== undefined &&
-      collectionMatch(collectionPathOf(exchange, false), segments) !== undefined
-    )
-      lines.set(ordinal, exchange);
-  }
-  return selectReplayExchange(tool, lines, args, { observedQuery })?.exchange;
+  return selectLine([...query.record_ordinals, ...wholeLines], false);
 };

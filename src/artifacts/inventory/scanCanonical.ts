@@ -1,3 +1,4 @@
+import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
   artifactInventorySubject,
@@ -5,13 +6,12 @@ import {
 } from "../../domain/artifactInventoryEvidence.js";
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
-import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
   InesArtifactReader,
   inesInventoryLimitation,
-  type InesRegionScan,
 } from "../InesArtifactReader.js";
 
 import { lstat } from "node:fs/promises";
@@ -22,8 +22,8 @@ import { isZipPackageFormat } from "../../domain/zipPackageFormat.js";
 
 import {
   ArtifactReaderFailure,
+  type ArtifactCleanupAttempt,
   type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactResourceOwner,
   hashStableRootArtifact,
   hashStableRootArtifactHandle,
@@ -42,8 +42,6 @@ import {
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
-  type ArtifactParentResolution,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import {
   artifactContradictionId,
@@ -58,7 +56,6 @@ import {
   type PendingIntegrityContradiction,
 } from "./scanReader.js";
 import type { ArtifactInventoryOptions } from "./types.js";
-import type { ArtifactContainerIntegrityPair } from "../../domain/artifactIntegrity.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 
@@ -90,10 +87,7 @@ export const scanCanonicalArtifactInventoryForExtractionInScope = async (
   options: ArtifactInventoryOptions,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
   selectedPath: string = path,
-): Promise<{
-  readonly snapshot: ArtifactInventorySnapshot;
-  readonly transferredSource: TransferredArtifactInventorySource | undefined;
-}> =>
+) =>
   scanCanonical(
     path,
     options,
@@ -162,16 +156,9 @@ const scanCanonical = async (
     if (reader instanceof AsarArtifactReader)
       await reader.prepareContainer(rootDigest?.sha256, options.signal);
     const {
-      nodes,
-      occurrences,
-      pendingContradictions,
-      caseCollisionLimitation,
-      inesRegionScan,
-      parentResolution,
-      traversal,
-      rootContradiction,
       rootDigest: treeDigest,
       terminalLimit,
+      ...scan
     } = await scanReader(
       reader,
       ownedReaders,
@@ -182,6 +169,7 @@ const scanCanonical = async (
     );
     const snapshot = await buildInventorySnapshot(
       {
+        ...scan,
         path,
         metadata,
         rootFormat,
@@ -190,14 +178,6 @@ const scanCanonical = async (
         resourceScope: options.resourceScope,
         reader,
         signal: options.signal,
-        nodes,
-        occurrences,
-        pendingContradictions,
-        caseCollisionLimitation,
-        inesRegionScan,
-        parentResolution,
-        traversal,
-        rootContradiction,
         recognitionLimitations,
         treeDigest,
       },
@@ -295,7 +275,7 @@ const scanCanonical = async (
                   partialObservation: {
                     kind: "artifact-inventory",
                     inventory: retained,
-                  },
+                  } satisfies ArtifactInventoryPartialObservation,
                 }),
           },
           cause.details,
@@ -378,10 +358,23 @@ const cleanupInventoryOwners = async ({
             partialObservation: {
               kind: "artifact-inventory",
               inventory: finalOutcome.snapshot,
-            },
+            } satisfies ArtifactInventoryPartialObservation,
           },
         ),
       };
+  };
+  const observeRelease = (attempt: ArtifactCleanupAttempt): void => {
+    observeCancellation();
+    if (attempt.kind === "failed")
+      cleanupFailure = options.resourceScope.cleanupFailure(
+        cleanupFailure === undefined
+          ? finalOutcome
+          : { kind: "failed", cause: cleanupFailure },
+        [attempt],
+        outcome.kind === "completed"
+          ? { kind: "artifact-inventory", inventory: outcome.snapshot }
+          : undefined,
+      );
   };
   observeCancellation();
   const readerOwners: ArtifactResourceOwner[] = [...ownedReaders]
@@ -399,20 +392,8 @@ const cleanupInventoryOwners = async ({
           handle: rootSource.owner,
           resource: `root artifact descriptor for ${path}`,
         };
-  for (const owner of readerOwners) {
-    const attempt = await options.resourceScope.release(owner);
-    observeCancellation();
-    if (attempt.kind === "released") continue;
-    cleanupFailure = options.resourceScope.cleanupFailure(
-      cleanupFailure === undefined
-        ? finalOutcome
-        : { kind: "failed", cause: cleanupFailure },
-      [attempt],
-      outcome.kind === "completed"
-        ? { kind: "artifact-inventory", inventory: outcome.snapshot }
-        : undefined,
-    );
-  }
+  for (const owner of readerOwners)
+    observeRelease(await options.resourceScope.release(owner));
   if (
     rootDisposition === "transfer" &&
     finalOutcome.kind === "completed" &&
@@ -426,20 +407,8 @@ const cleanupInventoryOwners = async ({
       transferred: { owner: rootOwner, admission: readerAdmission },
       outcome: finalOutcome,
     };
-  if (rootOwner !== undefined) {
-    const attempt = await options.resourceScope.release(rootOwner);
-    observeCancellation();
-    if (attempt.kind === "failed")
-      cleanupFailure = options.resourceScope.cleanupFailure(
-        cleanupFailure === undefined
-          ? finalOutcome
-          : { kind: "failed", cause: cleanupFailure },
-        [attempt],
-        outcome.kind === "completed"
-          ? { kind: "artifact-inventory", inventory: outcome.snapshot }
-          : undefined,
-      );
-  }
+  if (rootOwner !== undefined)
+    observeRelease(await options.resourceScope.release(rootOwner));
   return {
     failure: cleanupFailure,
     transferred: undefined,
@@ -447,7 +416,10 @@ const cleanupInventoryOwners = async ({
   };
 };
 
-interface SnapshotBuildInput {
+interface SnapshotBuildInput extends Omit<
+  Awaited<ReturnType<typeof scanReader>>,
+  "rootDigest" | "terminalLimit"
+> {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
@@ -457,14 +429,6 @@ interface SnapshotBuildInput {
   readonly rootSource: RootInventorySource | undefined;
   readonly reader: ArtifactReader | undefined;
   readonly signal: AbortSignal | undefined;
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly caseCollisionLimitation: string | undefined;
-  readonly inesRegionScan: InesRegionScan | undefined;
-  readonly parentResolution: ArtifactParentResolution;
-  readonly traversal: ArtifactReaderTraversal;
-  readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
   /** A directory root's tree digest; absent for every other root. */
   readonly treeDigest: DirectoryRootDigest | undefined;
 }
@@ -529,12 +493,17 @@ const buildInventorySnapshot = async (
     reader?.provenance()[0],
   );
   const { edges } = edgeResult;
-  const orderedNodes = sortNodes([...input.nodes.values()]);
-  const orderedOccurrences = sortOccurrences(input.occurrences);
-  const orderedEdges = sortEdges(edges).map((edge, ordinal) => ({
-    ...edge,
-    ordinal,
-  }));
+  const orderedNodes = sortByStringKey(
+    [...input.nodes.values()],
+    "artifact_id",
+  );
+  const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
+  const orderedEdges = sortByStringKey(edges, "edge_id").map(
+    (edge, ordinal) => ({
+      ...edge,
+      ordinal,
+    }),
+  );
 
   try {
     await verifyRootDigest(
@@ -618,7 +587,7 @@ const buildInventorySnapshot = async (
 
 const buildIntegrityContradictions = (
   pending: readonly PendingIntegrityContradiction[],
-  occurrenceById: ReadonlyMap<string, MutableOccurrence>,
+  occurrenceById: ReadonlyMap<string, ArtifactOccurrence>,
   rootNode: ArtifactNode,
 ): IntegrityContradiction[] =>
   pending.map((contradiction): IntegrityContradiction => {
@@ -680,23 +649,6 @@ const verifyRootDigest = async (
       { integrityCheck: "container-identity" },
     );
 };
-
-const sortNodes = (nodes: ArtifactNode[]): ArtifactNode[] =>
-  nodes.sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
-
-const sortOccurrences = (
-  occurrences: MutableOccurrence[],
-): MutableOccurrence[] =>
-  occurrences.sort((left, right) =>
-    compareUnicodeCodePoints(left.logical_path, right.logical_path),
-  );
-
-const sortEdges = <T extends { edge_id: string }>(edges: T[]): T[] =>
-  edges.sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
 
 const buildManifest = ({
   rootNode,

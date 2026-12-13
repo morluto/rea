@@ -5,8 +5,8 @@
 import { win32 } from "node:path";
 
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { unpairedSurrogateIndex } from "../../kernel/hasUnpairedSurrogate.js";
 import { logicalPathNfc } from "../artifactIdentity.js";
-import { BinaryReader } from "../binaryContainer.js";
 import { admitsCanonicalPathSyntax } from "../artifactPathSyntax.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import {
@@ -14,7 +14,6 @@ import {
   ISO9660_DIRECTORY_RECORD_HEADER_BYTES,
   ISO9660_FLAG_DIRECTORY,
   ISO9660_FLAG_MULTI_EXTENT,
-  ISO9660_FORMAT,
   ISO9660_MANDATORY_RECORDS,
   ISO9660_SECTOR_BYTES,
   iso9660Malformed,
@@ -77,11 +76,6 @@ export interface Iso9660Member {
   readonly identifierCharset: "ascii" | "ucs-2" | "undeclared";
 }
 
-const isHighSurrogate = (unit: number): boolean =>
-  unit >= 0xd800 && unit <= 0xdbff;
-const isLowSurrogate = (unit: number): boolean =>
-  unit >= 0xdc00 && unit <= 0xdfff;
-
 /**
  * Joliet names are big-endian UCS-2. A well-formed surrogate pair is read as
  * the UTF-16 character mastering tools write for it; an unpaired surrogate
@@ -95,42 +89,15 @@ const decodeJolietIdentifier = (record: Iso9660DirectoryRecord): string => {
       record.offset + 32,
       "identifier_length",
     );
-  const units = new BinaryReader(identifier, false, ISO9660_FORMAT);
-  for (let at = 0; at < identifier.length; at += 2) {
-    const unit = units.u16(at);
-    if (
-      isHighSurrogate(unit) &&
-      at + 2 < identifier.length &&
-      isLowSurrogate(units.u16(at + 2))
-    ) {
-      at += 2;
-      continue;
-    }
-    if (isHighSurrogate(unit) || isLowSurrogate(unit))
-      throw iso9660Malformed(
-        "Joliet identifier contains an unpaired surrogate code unit",
-        record.offset + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + at,
-        "file_identifier",
-      );
-  }
-  return Buffer.from(identifier).swap16().toString("utf16le");
-};
-
-const decodeIdentifier = (
-  record: Iso9660DirectoryRecord,
-  joliet: boolean,
-): Pick<Iso9660Member, "identifier" | "identifierCharset"> => {
-  if (joliet)
-    return {
-      identifier: decodeJolietIdentifier(record),
-      identifierCharset: "ucs-2",
-    };
-  return {
-    identifier: record.identifier.toString("latin1"),
-    identifierCharset: record.identifier.some((byte) => byte > 0x7f)
-      ? "undeclared"
-      : "ascii",
-  };
+  const name = Buffer.from(identifier).swap16().toString("utf16le");
+  const invalidUnit = unpairedSurrogateIndex(name);
+  if (invalidUnit !== -1)
+    throw iso9660Malformed(
+      "Joliet identifier contains an unpaired surrogate code unit",
+      record.offset + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + 2 * invalidUnit,
+      "file_identifier",
+    );
+  return name;
 };
 
 const memberName = (identifier: string, directory: boolean): string => {
@@ -171,12 +138,20 @@ const memberOf = (
   layout: Iso9660ExtentLayout,
   dataLengthDisagreements: readonly Iso9660DataLengthDisagreement[],
 ): Iso9660Member => {
-  const decoded = decodeIdentifier(first, joliet);
+  const identifier = joliet
+    ? decodeJolietIdentifier(first)
+    : first.identifier.toString("latin1");
+  const identifierCharset = joliet
+    ? "ucs-2"
+    : first.identifier.some((byte) => byte > 0x7f)
+      ? "undeclared"
+      : "ascii";
   const directory = (first.flags & ISO9660_FLAG_DIRECTORY) !== 0;
   return {
     recordOffset: first.offset,
-    ...decoded,
-    name: memberName(decoded.identifier, directory),
+    identifier,
+    identifierCharset,
+    name: memberName(identifier, directory),
     directory,
     flags: first.flags,
     recordingDate: first.recordingDate,

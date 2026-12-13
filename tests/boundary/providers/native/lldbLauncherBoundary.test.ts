@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, type TestContext } from "vitest";
 import { z } from "zod";
 import { nativeCallObservationInputSchema } from "../../../../src/domain/native/nativeCallObservation.js";
 import {
@@ -41,7 +41,41 @@ const xcrunSelection = async (
   return stdout.slice(0, -1);
 };
 
-const externalToolchain = async (root: string, tool: string) => {
+const commandLineToolsDirectory = "/Library/Developer/CommandLineTools";
+
+/**
+ * Command Line Tools ignore TOOLCHAINS, so xcrun would select the installed
+ * tool and these cases would run the host's real nm or LLDB instead. The skip
+ * depends on that host fact rather than on the probe's outcome, so a broken
+ * fixture or an Xcode that stops honoring external toolchains fails before
+ * any case launches the installed tool.
+ */
+const requireExternalToolchainSelection = async (
+  context: Pick<TestContext, "skip">,
+  bin: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<void> => {
+  const { stdout } = await exec("/usr/bin/xcode-select", ["--print-path"], {
+    env: environment,
+  });
+  if ((await realpath(stdout.trim())) === commandLineToolsDirectory)
+    context.skip(
+      "xcrun ignores external toolchains when Command Line Tools is the active developer directory; xcrun-selected tool coverage is unverified until Xcode is selected",
+    );
+  const probe = "rea-external-toolchain-probe";
+  await writeFile(join(bin, probe), "#!/bin/sh\n", { mode: 0o755 });
+  const selected = await xcrunSelection(probe, environment);
+  expect(
+    await realpath(dirname(selected)),
+    "xcrun must select the synthetic external toolchain",
+  ).toBe(await realpath(bin));
+};
+
+const externalToolchain = async (
+  context: Pick<TestContext, "skip">,
+  root: string,
+  tool: string,
+) => {
   const toolchains = join(root, "Toolchains");
   const toolchain = join(toolchains, "Audit.xctoolchain");
   const invocationPath = join(toolchain, "usr/bin", tool);
@@ -58,25 +92,27 @@ const externalToolchain = async (root: string, tool: string) => {
 </dict></plist>`,
   );
   await symlink(resolvedPath, invocationPath);
-  return {
-    invocationPath,
-    resolvedPath,
-    environment: {
-      ...process.env,
-      DEVELOPER_DIR: undefined,
-      SDKROOT: undefined,
-      EXTERNAL_TOOLCHAINS_DIR: toolchains,
-      TOOLCHAINS: "org.rea.audit.selected",
-      xcrun_nocache: "1",
-    },
+  const environment = {
+    ...process.env,
+    DEVELOPER_DIR: undefined,
+    SDKROOT: undefined,
+    EXTERNAL_TOOLCHAINS_DIR: toolchains,
+    TOOLCHAINS: "org.rea.audit.selected",
+    xcrun_nocache: "1",
   };
+  await requireExternalToolchainSelection(
+    context,
+    dirname(invocationPath),
+    environment,
+  );
+  return { invocationPath, resolvedPath, environment };
 };
 
 it.skipIf(process.platform !== "darwin")(
   "invokes the xcrun-selected native tool spelling and its sibling resources",
-  async () => {
+  async (context) => {
     const root = await createTestTempDirectory("rea-native-selection-");
-    const tool = await externalToolchain(root, "nm");
+    const tool = await externalToolchain(context, root, "nm");
     const source = `#!/bin/sh\nprintf '%s\\n' "$0"\ncat "$(dirname "$0")/selected-resource"\n`;
     await writeFile(tool.resolvedPath, source, { mode: 0o755 });
     await writeFile(
@@ -105,9 +141,9 @@ it.skipIf(process.platform !== "darwin")(
 
 it.skipIf(process.platform !== "darwin")(
   "cleans an xcrun-selected LLDB wrapper after cancellation without requiring its pre-exec argv",
-  async () => {
+  async (context) => {
     const root = await createTestTempDirectory("rea-lldb-wrapper-");
-    const tool = await externalToolchain(root, "lldb");
+    const tool = await externalToolchain(context, root, "lldb");
     const child = join(dirname(tool.invocationPath), "safe-child.mjs");
     const readyPath = join(root, "ready.json");
     // This producer launches no debugger or target. Its delayed self-exit also
@@ -206,9 +242,9 @@ setTimeout(() => process.exit(0), 10000);
 
 it.skipIf(process.platform !== "darwin")(
   "reports why the host could not establish the launched target's identity",
-  async () => {
+  async (context) => {
     const root = await createTestTempDirectory("rea-lldb-identity-");
-    const tool = await externalToolchain(root, "lldb");
+    const tool = await externalToolchain(context, root, "lldb");
     const child = join(dirname(tool.invocationPath), "identity-child.mjs");
     // The fixture publishes the PID of a process that has already exited, as
     // a bridge would if its target vanished before the host read its identity.

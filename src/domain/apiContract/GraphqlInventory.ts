@@ -1,6 +1,6 @@
 import { contractFactAllowance } from "./contractFactAllowance.js";
 import type { ASTNode } from "graphql";
-import { digestCanonicalValue } from "../canonicalDigest.js";
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
   API_CONTRACT_FACT_BYTES,
@@ -12,9 +12,6 @@ import {
   type GraphqlContract,
   type GraphqlSource,
 } from "./graphqlContract.js";
-
-export const graphqlIdentity = (prefix: string, value: unknown): string =>
-  prefix + "_" + digestCanonicalValue(value);
 
 /** Positions come from the parser's tokens; do not rescan the source per fact. */
 export const graphqlSource = (
@@ -64,7 +61,7 @@ export class GraphqlInventory {
     this.operations = requestedOperations ? "unavailable" : "not-supplied";
   }
 
-  retain(value: unknown): void {
+  retain<T>(rows: T[], value: T): void {
     this.#bytes += 512 + Buffer.byteLength(JSON.stringify(value)) * 4;
     if (this.#bytes > API_CONTRACT_FACT_BYTES)
       throw new AnalysisResourceConstraintError(
@@ -74,6 +71,7 @@ export class GraphqlInventory {
         { retained_fact_allowance: API_CONTRACT_FACT_BYTES },
         contractFactAllowance,
       );
+    rows.push(value);
   }
 
   diagnostic(
@@ -83,7 +81,7 @@ export class GraphqlInventory {
     source: GraphqlSource | null = null,
   ): void {
     const row = {
-      diagnostic_id: graphqlIdentity("graphql_diagnostic", [
+      diagnostic_id: prefixedCanonicalId("graphql_diagnostic", [
         this.artifact.sha256,
         this.operationArtifact?.sha256 ?? null,
         source,
@@ -96,8 +94,7 @@ export class GraphqlInventory {
       source_role: role,
       source,
     };
-    this.retain(row);
-    this.diagnostics.push(row);
+    this.retain(this.diagnostics, row);
   }
 
   finish(incomplete = false): GraphqlContract {
@@ -121,7 +118,7 @@ export class GraphqlInventory {
     return {
       kind: "graphql-contract",
       format: "graphql-sdl",
-      contract_id: graphqlIdentity("graphql_contract", [
+      contract_id: prefixedCanonicalId("graphql_contract", [
         this.artifact.sha256,
         this.operationArtifact?.sha256 ?? null,
         GRAPHQL_CONTRACT_PROFILE,

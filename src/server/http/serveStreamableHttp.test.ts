@@ -261,7 +261,9 @@ it("announces the bound URL and serves one session at a time on one live instanc
   const second = await connect(served.url);
   expect(second.transport.sessionId).toEqual(expect.any(String));
   expect(second.transport.sessionId).not.toBe(sessionId);
-  await expect(echo(first.client, "stale")).rejects.toThrow();
+  await expect(echo(first.client, "stale")).rejects.toThrow(
+    "Session not found",
+  );
   await expect(echo(second.client, "live")).resolves.toEqual([
     { type: "text", text: "live" },
   ]);

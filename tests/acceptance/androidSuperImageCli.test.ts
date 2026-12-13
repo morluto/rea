@@ -86,7 +86,7 @@ cliTest(
     });
     expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(1);
     expect(inspected.json).toMatchObject({
-      code: "partial",
+      code: "resource_constraint",
       retryable: false,
       details: {
         reader_limit: { effective_value: 11, required_value: 12 },

@@ -16,7 +16,10 @@ import {
   evidenceEffects,
   toolEffects,
 } from "./toolEffects.js";
-import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
+import {
+  FRIDA_REMOTE_ADDRESS_CHARSET,
+  isValidFridaRemoteAddress,
+} from "../domain/fridaRemoteAddress.js";
 import {
   fridaSessionObservationSchema,
   fridaSessionStatusInputSchema,
@@ -31,10 +34,16 @@ import {
 export const FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION =
   "Remote keepalive interval in seconds";
 
+const remoteAddressMessage =
+  "Expected a Frida host address, optionally followed by a port";
+
 const remoteConnection = z.strictObject({
-  address: z.string().min(1).max(2048).refine(isValidFridaRemoteAddress, {
-    message: "Expected a Frida host address, optionally followed by a port",
-  }),
+  address: z
+    .string()
+    .min(1)
+    .max(2048)
+    .regex(FRIDA_REMOTE_ADDRESS_CHARSET, remoteAddressMessage)
+    .refine(isValidFridaRemoteAddress, { message: remoteAddressMessage }),
   token: z.string().min(1).optional(),
   certificate: z.string().min(1).optional(),
   origin: z.string().min(1).optional(),
