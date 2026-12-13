@@ -378,6 +378,12 @@
       "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
     }
   },
+  "src/javascript/analysis/JavaScriptAnalysisWorkerProtocol.ts": {
+    "\"The JavaScript static checkpoint allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the serialized complete static facts one worker checkpoint hands to the parent for decoding and retention; this release has no runtime override."
+    }
+  },
   "src/kuna/KunaProjectReader.ts": {
     "`Kuna's buffered function-text allowance of ${String(KUNA_FUNCTION_TEXT_BYTES)} bytes`": {
       "class": "pending",

@@ -53,6 +53,17 @@ cliTest(
         },
         details: expect.objectContaining({
           resource: "transport",
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "analyze_javascript_application",
+            allowance: "The JavaScript static checkpoint allowance",
+            allowance_kind: "bytes",
+            limit: JAVASCRIPT_STATIC_FACT_BYTES,
+            unit: "bytes",
+            narrowing: expect.stringContaining(
+              "raising max_heap_mb, paging, or exporting session Evidence",
+            ),
+          },
           reported_limits: expect.objectContaining({
             checkpoint_bytes: expect.any(Number),
             checkpoint_limit_bytes: JAVASCRIPT_STATIC_FACT_BYTES,
