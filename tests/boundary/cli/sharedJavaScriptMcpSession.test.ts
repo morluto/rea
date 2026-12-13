@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
 
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   cliTest,
   createSharedMcpSession,
@@ -10,8 +9,8 @@ import {
 import {
   analyzeJavaScriptDirectory,
   resolveJavaScriptApplicationMcpCall,
+  writeSessionApp,
 } from "../../support/cli/javascriptApplication.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const unusedCli = {
   run: async () => {
@@ -49,17 +48,6 @@ test("uses the file session when the case does not own a server", async () => {
   );
   expect(resolved).toBe(shared);
 });
-
-const writeApplication = async (prefix: string): Promise<string> => {
-  const root = await createTestTempDirectory(prefix);
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.cjs" }),
-    "main.cjs":
-      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
-    "index.html": "page",
-  });
-  return root;
-};
 
 let fileSession: SharedMcpCall | undefined;
 
@@ -104,6 +92,29 @@ test("does not open a shared MCP server after file cleanup starts", async () => 
   await expect(session.session.call()).rejects.toThrow(
     "Shared MCP session is closed",
   );
+});
+
+test("retries pending cleanup on later calls after a transient drain failure", async () => {
+  let connectAttempts = 0;
+  let cleanupFails = true;
+  const session = createSharedMcpSession(async (registerCleanup) => {
+    connectAttempts += 1;
+    registerCleanup(async () => {
+      if (cleanupFails) throw new Error("transient cleanup failure");
+    });
+    if (connectAttempts === 1) throw new Error("first handshake failed");
+    return fakeCall;
+  });
+  await expect(session.session.call()).rejects.toThrow(
+    "first handshake failed",
+  );
+  await expect(session.session.call()).rejects.toThrow(
+    "transient cleanup failure",
+  );
+  cleanupFails = false;
+  await expect(session.session.call()).resolves.toBe(fakeCall);
+  expect(connectAttempts).toBe(2);
+  await session.close();
 });
 
 test("keeps a failed MCP handshake when its cleanup also fails", async () => {
@@ -243,7 +254,7 @@ cliTest(
   async ({ cli }) => {
     const first = await useFileSession(cli);
     expect(await useFileSession(cli)).toBe(first);
-    const root = await writeApplication("rea-shared-mcp-");
+    const root = await writeSessionApp("rea-shared-mcp-");
     const analyzed = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(
       analyzed.graph.nodes.some(({ kind }) => kind === "electron-renderer"),
@@ -255,7 +266,7 @@ cliTest(
   "reuses that stdio MCP session for a later case in the file",
   async ({ cli }) => {
     await useFileSession(cli);
-    const root = await writeApplication("rea-shared-mcp-later-");
+    const root = await writeSessionApp("rea-shared-mcp-later-");
     const analyzed = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(
       analyzed.graph.nodes.some(({ kind }) => kind === "electron-renderer"),

@@ -19,6 +19,7 @@ export class AnalysisCleanupLease {
   readonly #resources: readonly string[] | undefined;
 
   get cleanupResources(): readonly string[] | undefined {
+    if (this.#released) return [];
     return this.#resourceOwner === undefined
       ? this.#resources
       : this.#resourceOwner.cleanupResources;
@@ -55,6 +56,17 @@ export class AnalysisCleanupLease {
       this.#resourceOwner = undefined;
       this.#resources = resources === undefined ? undefined : [...resources];
     }
+  }
+
+  /** Expose close authority with labels that follow this exact lease. */
+  asCloseOwner(): AnalysisCleanupResourceOwner & { close(): Promise<void> } {
+    const lease = this;
+    return {
+      close: () => this.release(),
+      get cleanupResources() {
+        return lease.cleanupResources;
+      },
+    };
   }
 
   release(): Promise<void> {

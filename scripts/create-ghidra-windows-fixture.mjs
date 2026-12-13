@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeWindowsGhidraByteSearchFixture } from "./lib/ghidra-windows-byte-search.mjs";
 
 import {
@@ -8,7 +8,7 @@ import {
   windowsGhidraFixtureOptions,
 } from "./lib/ghidra-windows-fixture-options.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const fixtures = [];
 // Source-owned static fixtures: no compiler, target loading or execution.
 for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
   for (const dll of [false, true]) {
@@ -20,7 +20,6 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       ...(dll ? ["--dll"] : []),
     ]);
     const pe32 = fixture.pe32;
-    const output = resolve(root, "build", "fixtures", fixture.filename);
     const bytes = Buffer.alloc(dll ? 1024 : 1536);
     const peOffset = 0x80;
     const optionalHeader = peOffset + 24;
@@ -120,7 +119,7 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       );
       bytes.set(
         x86 && !dll
-          ? [0xb8, 0x2a, 0, 0, 0, 0xe8, 0x66, 0, 0, 0, 0xc3]
+          ? [0xe8, 0x6b, 0, 0, 0, 0xb8, 0x2a, 0, 0, 0, 0xc3]
           : [0xb8, 0x2a, 0, 0, 0, 0xc3],
         0x210,
       );
@@ -245,8 +244,28 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
 
     writeWindowsGhidraByteSearchFixture(bytes);
 
+    fixtures.push({ filename: fixture.filename, bytes });
+  }
+}
+
+/** Return independent copies of the source-owned PE fixture bytes. */
+export function createWindowsGhidraFixtures() {
+  return fixtures.map(({ filename, bytes }) => ({
+    filename,
+    bytes: Buffer.from(bytes),
+  }));
+}
+
+if (
+  process.argv[1] !== undefined &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+) {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const primaryFilename = windowsGhidraFixtureOptions([]).filename;
+  for (const { filename, bytes } of fixtures) {
+    const output = resolve(root, "build", "fixtures", filename);
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, bytes);
-    if (architecture === "x86_64" && !dll) process.stdout.write(`${output}\n`);
+    if (filename === primaryFilename) process.stdout.write(`${output}\n`);
   }
 }

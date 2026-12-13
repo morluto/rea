@@ -1,4 +1,5 @@
 import { decodeBinaryPropertyList } from "../../domain/apple/binaryPlistMaterializer.js";
+import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import {
   plistDuplicateKeyLimitations,
   type PlistDuplicateKeys,
@@ -6,31 +7,36 @@ import {
 
 import {
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  type AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
+import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   binaryDatePrecisionOverlapLimitation,
   negativeZeroReal,
   negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
   projectPlistValue,
+  projectedScalarLimitations,
   MAX_NATIVE_PLIST_NESTING_DEPTH,
-  unknownDateLimitation,
-  unknownScalarLimitation,
   type ProjectedPlistValue,
   PlistNestingLimitError,
 } from "../../domain/apple/plistValue.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
-import { malformedInput } from "../../domain/parseFailure.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
+import {
+  malformedInput,
+  type ParseFailureError,
+} from "../../domain/parseFailure.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 import {
   incompletePlistNumberLimitation,
   createPlistNumberProjection,
   resolvePlistNumberSource,
+  withoutDecodedPlistIntegers,
   type PlistNumberLiterals,
 } from "../../domain/apple/plistNumbers.js";
 import { UnsupportedBinaryPlistUidError } from "../../domain/apple/plistScalars.js";
@@ -100,38 +106,32 @@ export interface PlistJsonParseAttempt {
 
 type PlistParseError = AnalysisOutputError | AnalysisResourceConstraintError;
 
-const plistNestingError = (cause: unknown): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
+const plistNestingError = (
+  cause: PlistNestingLimitError,
+): AnalysisResourceConstraintError =>
+  parseLimitConstraint(
     "inspect_plist",
     "memory",
-    errorMessage(cause),
-    { maximum_nesting_depth: MAX_NATIVE_PLIST_NESTING_DEPTH },
-    {
-      cause,
-      ...fixedAllowanceOptions("The native plist nesting allowance", "parser", {
-        limit: MAX_NATIVE_PLIST_NESTING_DEPTH,
-        unit: "levels",
-      }),
-    },
+    cause,
+    fixedAllowanceOptions("The native plist nesting allowance", "parser", {
+      limit: MAX_NATIVE_PLIST_NESTING_DEPTH,
+      unit: "levels",
+    }),
   );
 
 const plistDecodeBudgetError = (
-  cause: Error,
+  cause: ParseFailureError<"limit">,
   encoding: "XML" | "binary",
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
+  parseLimitConstraint(
     "inspect_plist",
     "memory",
-    cause.message,
-    { maximum_decoded_bytes: MAX_NATIVE_PLIST_DECODE_BYTES },
-    {
-      cause,
-      ...fixedAllowanceOptions(
-        `The native ${encoding} plist decode allowance`,
-        "parser",
-        { limit: MAX_NATIVE_PLIST_DECODE_BYTES, unit: "bytes" },
-      ),
-    },
+    cause,
+    fixedAllowanceOptions(
+      `The native ${encoding} plist decode allowance`,
+      "parser",
+      { limit: MAX_NATIVE_PLIST_DECODE_BYTES, unit: "bytes" },
+    ),
   );
 
 /**
@@ -140,11 +140,16 @@ const plistDecodeBudgetError = (
  */
 const plistOutputError = (cause: unknown, reason?: string): PlistParseError => {
   if (cause instanceof InternalInvariantError) throw cause;
-  return cause instanceof PlistNestingLimitError
-    ? plistNestingError(cause)
-    : new AnalysisOutputError("inspect_plist", reason ?? errorMessage(cause), {
-        cause,
-      });
+  if (cause instanceof PlistNestingLimitError) return plistNestingError(cause);
+  const xmlDepth = xmlElementDepthConstraint("inspect_plist", undefined, cause);
+  if (xmlDepth !== undefined) return xmlDepth;
+  return new AnalysisOutputError(
+    "inspect_plist",
+    reason ?? errorMessage(cause),
+    {
+      cause,
+    },
+  );
 };
 
 /**
@@ -159,7 +164,7 @@ export const readPlistJson = (output: string): PlistJsonParseAttempt => {
     // plutil output can carry a UTF-8 BOM, which JSON.parse rejects outright.
     const text = output.replace(/^\uFEFF/u, "");
     decoded = ok(
-      JSON.parse(
+      parseLastWinsJson(
         text,
         (
           _key: string,
@@ -214,9 +219,7 @@ const projectPlistJsonAttempt = (
   attempt: Result<unknown, unknown>,
   xmlConversion: string | undefined,
 ): Result<ParsedPlist, PlistParseError> => {
-  let literals: PlistNumberLiterals | undefined;
-  let exactIntegerCount = 0;
-  let ambiguousNumberCount = 0;
+  let numbers: ReturnType<typeof nativePlistNumbers>;
   let negativeZeroRealCount = 0;
   const project = (item: unknown, depth: number): unknown => {
     if (depth > MAX_NATIVE_PLIST_NESTING_DEPTH)
@@ -226,21 +229,8 @@ const projectPlistJsonAttempt = (
       negativeZeroRealCount += 1;
       return negativeZeroReal();
     }
-    if (item instanceof PlistJsonIntegerLiteral) {
-      const source = resolvePlistNumberSource(
-        item.value,
-        literals,
-        item.digits,
-      );
-      if (source.kind === "integer") {
-        exactIntegerCount += 1;
-        return { $plist_type: "integer", decimal: source.decimal };
-      }
-      // An integral <real> decodes exactly; only its JSON spelling is integral.
-      if (source.kind === "real") return item.value;
-      ambiguousNumberCount += 1;
-      return item.value;
-    }
+    if (item instanceof PlistJsonIntegerLiteral)
+      return numbers.project(item.value, item.digits);
     if (Array.isArray(item))
       return item.map((child) => project(child, depth + 1));
     if (item !== null && typeof item === "object")
@@ -255,11 +245,12 @@ const projectPlistJsonAttempt = (
   let value: unknown;
   try {
     // Preserve XML-before-JSON failure precedence during final projection.
-    literals =
+    numbers = nativePlistNumbers(
       xmlConversion === undefined
         ? undefined
         : parseXmlPropertyList(xmlConversion, MAX_NATIVE_PLIST_NESTING_DEPTH)
-            .numberLiterals;
+            .numberLiterals,
+    );
     if (!attempt.ok) return err(plistOutputError(attempt.error));
     value = project(attempt.value, 0);
   } catch (cause: unknown) {
@@ -270,10 +261,7 @@ const projectPlistJsonAttempt = (
     bundle: projectPlistBundle(value),
     limitations: [
       ...negativeZeroLimitations(negativeZeroRealCount),
-      ...(literals?.incomplete === true
-        ? [incompletePlistNumberLimitation]
-        : []),
-      ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
+      ...numbers.limitations(),
     ],
   });
 };
@@ -343,25 +331,16 @@ const projectPlistXml = (
   }
   // The XML decoder turns <integer> and <real> into numbers before REA sees
   // them, rounding integers beyond the exact range.
-  let exactIntegerCount = 0;
-  let ambiguousNumberCount = 0;
-  const value = mapJsonNumbers(projected.value, (item) => {
-    if (!literals.integers.has(item)) return item;
-    const source = resolvePlistNumberSource(item, literals);
-    if (source.kind !== "integer") {
-      ambiguousNumberCount += 1;
-      return item;
-    }
-    exactIntegerCount += 1;
-    return { $plist_type: "integer", decimal: source.decimal };
-  });
+  const numbers = nativePlistNumbers(literals);
+  const value = mapJsonNumbers(projected.value, (item) =>
+    literals.integers.has(item) ? numbers.project(item) : item,
+  );
   return ok({
     value,
     bundle: projectPlistBundle(value),
     limitations: [
       ...projectedScalarLimitations(projected),
-      ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
-      ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
+      ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(duplicateKeys),
     ],
   });
@@ -392,13 +371,24 @@ export const parsePlistBinary = (
         maximumDepth: MAX_NATIVE_PLIST_NESTING_DEPTH,
       },
     );
-    const decoded = decodeBinaryPropertyList(bytes, expansion);
+    const decoded = decodeBinaryPropertyList(bytes, expansion, undefined, {
+      exactIntegers: true,
+    });
+    const decodedIntegers: string[] = [];
     const projected = projectPlistValue(
       decoded.value,
-      undefined,
+      (wrapped) => {
+        if (
+          wrapped.$plist_type === "integer" &&
+          typeof wrapped.decimal === "string"
+        )
+          decodedIntegers.push(wrapped.decimal);
+      },
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
-    const numbers = createPlistNumberProjection(decoded.numberLiterals);
+    const numbers = createPlistNumberProjection(
+      withoutDecodedPlistIntegers(decoded.numberLiterals, decodedIntegers),
+    );
     const value = numbers.project(projected.value);
     return ok({
       value,
@@ -412,7 +402,7 @@ export const parsePlistBinary = (
                 expansion.datePrecisionOverlapCount,
               ),
             ]),
-        ...numbers.limitations(),
+        ...numbers.limitations(decodedIntegers.length),
         ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
       ],
     });
@@ -424,39 +414,37 @@ export const parsePlistBinary = (
   }
 };
 
-const projectedScalarLimitations = (
-  projected: ProjectedPlistValue,
-): string[] => [
-  ...(projected.nonFiniteRealCount === 0
-    ? []
-    : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-  ...negativeZeroLimitations(projected.negativeZeroRealCount),
-  ...(projected.unknownDateCount === 0
-    ? []
-    : [unknownDateLimitation(projected.unknownDateCount)]),
-  ...(projected.unknownScalarCount === 0
-    ? []
-    : [unknownScalarLimitation(projected.unknownScalarCount)]),
-];
-
 const negativeZeroLimitations = (count: number): string[] =>
   count === 0 ? [] : [negativeZeroRealLimitation(count)];
 
-const numberLimitations = (
-  exactIntegerCount: number,
-  ambiguousNumberCount: number,
-): string[] => [
-  ...(exactIntegerCount === 0
-    ? []
-    : [
-        `${String(exactIntegerCount)} integer value(s) exceed the exact range of a JSON number and are reported as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
-      ]),
-  ...(ambiguousNumberCount === 0
-    ? []
-    : [
-        `${String(ambiguousNumberCount)} number(s) beyond the exact range of a JSON number are reported as decoded because the XML literal they came from, a rounded <integer> or a <real>, cannot be identified.`,
-      ]),
-];
+const nativePlistNumbers = (literals: PlistNumberLiterals | undefined) => {
+  let exactIntegerCount = 0;
+  let ambiguousNumberCount = 0;
+  return {
+    project(value: number, digits?: string): JsonValue {
+      const source = resolvePlistNumberSource(value, literals, digits);
+      if (source.kind === "integer") {
+        exactIntegerCount++;
+        return { $plist_type: "integer", decimal: source.decimal };
+      }
+      if (source.kind === "unknown") ambiguousNumberCount++;
+      return value;
+    },
+    limitations: () => [
+      ...(literals?.incomplete ? [incompletePlistNumberLimitation] : []),
+      ...(exactIntegerCount === 0
+        ? []
+        : [
+            `${String(exactIntegerCount)} integer value(s) exceed the exact range of a JSON number and are reported as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
+          ]),
+      ...(ambiguousNumberCount === 0
+        ? []
+        : [
+            `${String(ambiguousNumberCount)} number(s) beyond the exact range of a JSON number are reported as decoded because the XML literal they came from, a rounded <integer> or a <real>, cannot be identified.`,
+          ]),
+    ],
+  };
+};
 
 const mapJsonNumbers = (
   value: JsonValue,
@@ -476,10 +464,7 @@ const mapJsonNumbers = (
 };
 
 const projectPlistBundle = (value: unknown): PlistBundleMetadata => {
-  const object =
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
+  const object = asRecord(value);
   const field = (name: string): string | null => {
     if (object === undefined || !Object.hasOwn(object, name)) return null;
     const candidate = object[name];

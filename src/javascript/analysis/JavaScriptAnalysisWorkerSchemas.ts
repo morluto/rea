@@ -77,6 +77,7 @@ const locatedHandler = {
     "dynamic-expression",
   ]),
   handler_location: range,
+  handler_source_sha256: digestSchema.exactOptional(),
 };
 const ipcReceiver = z
   .strictObject({
@@ -94,6 +95,7 @@ const ipcChannel = <Shape extends z.ZodRawShape>(shape: Shape) =>
       ...shape,
       channel: z.string(),
       channel_expression: z.null(),
+      channel_basis: z.literal("static-value").exactOptional(),
     }),
     z.strictObject({
       ...electronFindingContext,
@@ -477,6 +479,7 @@ export const javaScriptWorkerStaticAnalysisSchema = z
     ),
     vendors: strings,
     electron,
+    loaderCondition: z.string().min(1).exactOptional(),
     limitations: strings,
   })
   .transform((analysis) => ({

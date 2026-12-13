@@ -270,37 +270,33 @@ export const applicationGraphEvidenceContextSchema =
   applicationGraphEvidenceBaseSchema.omit({ location: true });
 
 type EvidenceValue = z.infer<typeof applicationGraphEvidenceBaseSchema>;
+type EvidenceIssueSink = {
+  addIssue(issue: {
+    readonly code: "custom";
+    readonly path?: PropertyKey[];
+    readonly message: string;
+  }): void;
+};
+
+const inferredAuthorityLabels = new Map<
+  ApplicationGraphEvidenceContext["authority"],
+  string
+>([
+  ["static-relationship-inference", "Static relationship"],
+  ["cross-layer-reconciliation", "Cross-layer reconciliation"],
+  ["cross-version-comparison", "Cross-version comparison"],
+]);
 
 const checkAuthorityState = (
-  evidence: EvidenceValue,
-  context: z.RefinementCtx,
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
-  if (
-    evidence.authority === "static-relationship-inference" &&
-    evidence.state !== "inferred"
-  )
+  const label = inferredAuthorityLabels.get(evidence.authority);
+  if (label !== undefined && evidence.state !== "inferred")
     context.addIssue({
       code: "custom",
       path: ["state"],
-      message: "Static relationship authority must remain inferred",
-    });
-  if (
-    evidence.authority === "cross-layer-reconciliation" &&
-    evidence.state !== "inferred"
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["state"],
-      message: "Cross-layer reconciliation authority must remain inferred",
-    });
-  if (
-    evidence.authority === "cross-version-comparison" &&
-    evidence.state !== "inferred"
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["state"],
-      message: "Cross-version comparison authority must remain inferred",
+      message: `${label} authority must remain inferred`,
     });
   if (
     evidence.authority === "unknown" &&
@@ -314,8 +310,8 @@ const checkAuthorityState = (
 };
 
 const checkStateConfidence = (
-  evidence: EvidenceValue,
-  context: z.RefinementCtx,
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
   if (
     ["unknown", "unavailable"].includes(evidence.state) &&
@@ -349,16 +345,10 @@ const checkStateConfidence = (
     });
 };
 
-const checkTraceability = (
-  evidence: EvidenceValue,
-  context: z.RefinementCtx,
+const checkContextTraceability = (
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
-  if (evidence.state === "observed" && !evidence.location.available)
-    context.addIssue({
-      code: "custom",
-      path: ["location"],
-      message: "Observed facts require an actionable location",
-    });
   if (evidence.state === "inferred" && evidence.limitations.length === 0)
     context.addIssue({
       code: "custom",
@@ -376,9 +366,30 @@ const checkTraceability = (
     });
 };
 
-const checkArtifactBacking = (
+/** Whether a validated evidence context permits the fact's source location. */
+export const isCompatibleApplicationGraphEvidenceLocation = (
+  evidence: Pick<ApplicationGraphEvidenceContext, "state">,
+  location: z.infer<typeof applicationGraphEvidenceLocationSchema>,
+): boolean => evidence.state !== "observed" || location.available;
+
+const checkTraceability = (
   evidence: EvidenceValue,
-  context: z.RefinementCtx,
+  context: EvidenceIssueSink,
+): void => {
+  if (
+    !isCompatibleApplicationGraphEvidenceLocation(evidence, evidence.location)
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["location"],
+      message: "Observed facts require an actionable location",
+    });
+  checkContextTraceability(evidence, context);
+};
+
+const checkArtifactBacking = (
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
   const artifactBacked = [
     "artifact-bytes",
@@ -397,6 +408,23 @@ const checkArtifactBacking = (
       path: ["artifact"],
       message: "Artifact-backed facts require a content digest",
     });
+};
+
+/** Whether shared non-location provenance satisfies all context-level invariants. */
+export const isValidApplicationGraphEvidenceContext = (
+  evidence: ApplicationGraphEvidenceContext,
+): boolean => {
+  let valid = true;
+  const sink: EvidenceIssueSink = {
+    addIssue: () => {
+      valid = false;
+    },
+  };
+  checkAuthorityState(evidence, sink);
+  checkStateConfidence(evidence, sink);
+  checkContextTraceability(evidence, sink);
+  checkArtifactBacking(evidence, sink);
+  return valid;
 };
 
 /** Provenance, authority, uncertainty, and bounds for one graph fact. */
@@ -486,3 +514,20 @@ export type ApplicationGraphEvidenceContext = z.infer<
 export type ApplicationNodeIdentity = z.infer<
   typeof applicationNodeIdentitySchema
 >;
+
+/** Qualify a source interpretation while preserving its location and artifact identity. */
+export const qualifyJavaScriptLoaderEvidence = (
+  evidence: ApplicationGraphEvidence,
+  condition: string,
+): ApplicationGraphEvidence => ({
+  ...evidence,
+  confidence:
+    evidence.confidence === "exact" || evidence.confidence === "high"
+      ? "medium"
+      : evidence.confidence,
+  coverage:
+    evidence.coverage.status === "complete"
+      ? { ...evidence.coverage, status: "partial" }
+      : evidence.coverage,
+  limitations: [...evidence.limitations, condition],
+});

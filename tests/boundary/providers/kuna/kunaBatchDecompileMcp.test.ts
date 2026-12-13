@@ -1,6 +1,5 @@
 import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
 import { batchDecompileResultSchema } from "../../../../src/domain/native/batchDecompile.js";
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -13,12 +12,11 @@ import { SESSION_TOOL_CONTRACTS } from "../../../../src/contracts/sessionToolCon
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../../src/domain/evidenceBundle.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createServer } from "../../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../../support/mcp/mcpFixture.js";
 import { writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const test = mcpTest.skipIf(process.platform === "win32");
 
@@ -78,8 +76,7 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
 }) => {
   const root = await createTestTempDirectory("rea-kuna-batch-mcp-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const session = composeBinarySession(
     new AnalysisProviderRegistry(
       [
@@ -108,6 +105,7 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
 
     const direct = async (procedure: string) =>
       parseEvidence(
+        // One small observation fits the agent result budget unchanged.
         (await call("procedure_pseudo_code", { procedure })).structuredContent,
       );
     const mainDirect = await direct("main");
@@ -136,7 +134,7 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
     // profile commits only analysis inputs. Composed and retained views must
     // preserve the same warning for agents reading those results.
     const verificationWarning =
-      "Kuna 1.833 is not REA's verified 1.990 release";
+      "Kuna 1.833 is not REA's verified 1.1000 release";
     expect(batch.limitations).toContainEqual(
       expect.stringContaining(verificationWarning),
     );

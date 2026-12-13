@@ -25,10 +25,16 @@ export {
   ArtifactFileSource,
   assertArtifactFileSelectedSource,
 } from "./ArtifactFileSource.js";
-export { translateArtifactFailure } from "./ArtifactOperationFailure.js";
+export {
+  artifactOperationReason,
+  artifactReaderTargetFailure,
+  translateArtifactFailure,
+  translateArtifactOperationFailure,
+} from "./ArtifactOperationFailure.js";
 export {
   ArtifactFileCancelled,
   ArtifactFileCleanupFailure,
+  ArtifactFileFailureGroup,
   artifactFileCancellationCause,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -37,6 +43,7 @@ export {
   artifactReadCancelledBy,
   artifactSelectedPathErrno,
   assertArtifactReadActive,
+  yieldArtifactRead,
   bindArtifactFileCleanup,
   mapArtifactFileFailure,
   withArtifactFileHandle,
@@ -47,6 +54,12 @@ export {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
+  artifactFormatFailure,
+  malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifact,
+  unsupportedArtifact,
+  readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
   copyArtifactEntry,
@@ -58,7 +71,6 @@ export type {
   ArtifactEntry,
   ArtifactFixedLimit,
   ArtifactReader,
-  ArtifactReaderFailureOptions,
   ArtifactReaderTraversal,
   ArtifactTraversalOmission,
   ArtifactTraversalOptions,
@@ -84,21 +96,28 @@ export {
 export type {
   ArtifactCleanupAttempt,
   ArtifactResourceOwner,
+  RetainedResourceScope,
 } from "./ArtifactResourceScope.js";
 export {
-  imageFileSizeRemediation,
-  projectArtifactCloseFailure,
+  selectedFileRequirement,
+  closeArtifactScope,
+  artifactFileCleanupError,
+  withArtifactCleanupFailure,
+  artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,
+  projectOwnedArtifactInputFailure,
   projectSelectedArtifactFileFailure,
   projectStableArtifactFailure,
   readerIntegrityFailure,
-  regularFileSymlinkRecovery,
   stableArtifactInputFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { selectedFileTargetError } from "./RegularFileErrorProjection.js";
-export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
+export {
+  completedStableArtifactObservation,
+  type CompletedStableArtifact,
+} from "./StableArtifactObservation.js";
+export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
   fileAccessFailureReason,
   writeTextFile,
@@ -107,20 +126,41 @@ export {
 export {
   assertStableArtifactState,
   completedStableArtifact,
+  completedStableArtifactStream,
+  readAdmittedRange,
   readStableArtifact,
+  streamStableArtifact,
+  withStableArtifactHandle,
 } from "./readStableArtifact.js";
+export {
+  artifactFileCeilingConstraint,
+  artifactReadBudgetConstraint,
+} from "./artifactReadBudget.js";
 export type {
   StableArtifactFileSystem,
+  StableArtifactHandle,
+  StableArtifactHandleOptions,
   StableArtifactSnapshot,
+  StableArtifactStream,
+  StableArtifactStreamOptions,
 } from "./readStableArtifact.js";
 export {
   ArtifactPathRegistry,
   DestinationCaseCollisionFailure,
   DestinationPathUnrepresentableFailure,
+  absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
+  currentDirectoryPrefixLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
+  withoutCurrentDirectoryPrefix,
 } from "./ArtifactPaths.js";
+export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
+export {
+  MachoTargetSourceVerificationFailure,
+  withMachoTargetSource,
+} from "./MachoTargetSource.js";
+export type { MachoTargetSource } from "./MachoTargetSource.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -130,7 +170,7 @@ export { SafeOutputTreeCreationFailure } from "./SafeOutputTreeCreationFailure.j
 export { streamChunkToBuffer } from "./StreamBytes.js";
 export { readArtifactFileChunks } from "./readArtifactFileChunks.js";
 export { abortIfNeeded, digestReadableToCompletion } from "./StreamDigest.js";
-export type { StreamDigest, StreamDigestObserver } from "./StreamDigest.js";
+export type { StreamDigest } from "./StreamDigest.js";
 export {
   hashStableRootArtifact,
   hashStableRootArtifactHandle,
@@ -142,8 +182,20 @@ export {
   withArtifactTargetIdentity,
 } from "./withArtifactTargetIdentity.js";
 export {
+  isZipFileEntry,
+  readBoundedZipMember,
+  zipMemberSize,
+} from "./boundedZipMember.js";
+export { Zip64TailReader } from "./Zip64TailReader.js";
+export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,
   decodeZipEntryText,
+  zipEntryNameLimitations,
   zipEntryPath,
+  zipDirectoryRecords,
+  zipListingCoverage,
+  zipLocalRecord,
+  throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

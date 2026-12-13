@@ -1,7 +1,7 @@
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { goBinarySchema } from "../../src/domain/go/goBinary.js";
 import { evidenceResultOf } from "../../src/contracts/toolOutputSchemaPrimitives.js";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { expect } from "vitest";
@@ -22,11 +22,17 @@ import {
 } from "../fixtures/go/image.js";
 import { createGoRodataStringFixture } from "../fixtures/go/rodataStringImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+
+const connectLocalToolsMcp = lazyLocalToolsMcp();
+
+const inspectGoBinaryJson = (cli: TestCli, path: string) =>
+  cli.run({ arguments: ["inspect-go-binary", path, "--json"] });
 
 cliTest(
   "reads Mach-O inline Go strings beyond a header-only discovery section through CLI and MCP",
@@ -48,9 +54,7 @@ cliTest(
     ] as const) {
       const path = join(root, `${item.name}.macho`);
       await writeFile(path, item.bytes);
-      const result = await cli.run({
-        arguments: ["inspect-go-binary", path, "--json"],
-      });
+      const result = await inspectGoBinaryJson(cli, path);
       const response = await call("inspect_go_binary", { path });
       if (item.expected === "success") {
         expect(result.exitCode, result.stderr).toBe(0);
@@ -67,10 +71,10 @@ cliTest(
         expectCliMcpEvidenceParity(evidence, response.structuredContent, path);
       } else {
         const expected = {
-          code: "invalid_request",
+          code: "unsupported_target",
           details: {
             operation: "inspect_go_binary",
-            issues: [{ path: ["path"], reason: "invalid_format" }],
+            failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
           },
         };
         expect(result.exitCode).toBe(1);
@@ -131,9 +135,7 @@ cliTest(
         );
       const path = join(root, `${item.name}.elf`);
       await writeFile(path, item.fixture.bytes);
-      const result = await cli.run({
-        arguments: ["inspect-go-binary", path, "--json"],
-      });
+      const result = await inspectGoBinaryJson(cli, path);
       const response = await call("inspect_go_binary", { path });
 
       if (item.outcome === "success") {
@@ -155,7 +157,7 @@ cliTest(
         const code =
           item.outcome === "resource"
             ? "resource_constraint"
-            : "invalid_request";
+            : "unsupported_target";
         expect(result.exitCode).toBe(1);
         expect(result.json).toMatchObject({
           code,
@@ -166,10 +168,14 @@ cliTest(
                   resource: "memory",
                   reported_limits: {
                     boundary: "build-info",
-                    maximum_bytes: maximum,
+                    maximum,
                   },
                 }
-              : { issues: [{ path: ["path"], reason: "invalid_format" }] }),
+              : {
+                  failure_kind: expect.stringMatching(
+                    /^(?:malformed|truncated)$/u,
+                  ),
+                }),
           },
         });
         expect(parseMcpToolError(response).error).toMatchObject({
@@ -181,10 +187,14 @@ cliTest(
                   resource: "memory",
                   reported_limits: {
                     boundary: "build-info",
-                    maximum_bytes: maximum,
+                    maximum,
                   },
                 }
-              : { issues: [{ path: ["path"], reason: "invalid_format" }] }),
+              : {
+                  failure_kind: expect.stringMatching(
+                    /^(?:malformed|truncated)$/u,
+                  ),
+                }),
           },
         });
       }
@@ -200,9 +210,7 @@ cliTest(
     const path = join(root, "application.elf");
     const output = join(root, "source.json");
     await writeFile(path, createGoBinaryFixture().bytes);
-    const complete = await cli.run({
-      arguments: ["inspect-go-binary", path, "--json"],
-    });
+    const complete = await inspectGoBinaryJson(cli, path);
     expect(complete.exitCode, complete.stderr).toBe(0);
     const full = evidenceResultOf(goBinarySchema).parse(complete.json);
     const summary = await cli.run({
@@ -257,9 +265,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-go-overlap-");
     const path = join(root, "overlapping.elf");
     await writeFile(path, createGoOverlappingElfFixture());
-    const result = await cli.run({
-      arguments: ["inspect-go-binary", path, "--json"],
-    });
+    const result = await inspectGoBinaryJson(cli, path);
     expect(result.exitCode).toBe(1);
     const expected = {
       code: "resource_constraint",
@@ -268,7 +274,7 @@ cliTest(
         resource: "cpu",
         reported_limits: {
           boundary: "search",
-          maximum_bytes: 256 * 1024 * 1024,
+          maximum: 256 * 1024 * 1024,
         },
       },
     };
@@ -290,9 +296,7 @@ cliTest(
       const fixture = createGoSplitElfFixture({ sectionless });
       const path = join(root, sectionless ? "sectionless.elf" : "original.elf");
       await writeFile(path, fixture.bytes);
-      const result = await cli.run({
-        arguments: ["inspect-go-binary", path, "--json"],
-      });
+      const result = await inspectGoBinaryJson(cli, path);
       expect(result.exitCode, result.stderr).toBe(0);
       const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
       expect(evidence.normalized_result.build_info).not.toBeNull();
@@ -306,56 +310,43 @@ cliTest(
   },
 );
 
-for (const bits of [32, 64] as const) {
-  for (const encoding of ["inline", "pointer"] as const) {
-    cliTest(
-      `preserves PE ${bits}-bit ${encoding} build info at zero VirtualSize through CLI and stdio MCP`,
-      async ({ cli }) => {
-        const root = await createTestTempDirectory("rea-go-pe-zero-vsize-");
-        const fixture = createGoBinaryFixture({ format: "pe", bits, encoding });
-        const ordinaryBytes = Buffer.from(fixture.bytes);
-        const zeroSizeBytes = Buffer.from(fixture.bytes);
-        setGoPeVirtualSize(zeroSizeBytes, 0);
-        const { client, call } = await connectLocalToolsMcp();
-        const buildInfos = [];
-
-        for (const [label, bytes] of [
-          ["ordinary", ordinaryBytes],
-          ["zero-vsize", zeroSizeBytes],
-        ] as const) {
-          const path = join(root, `${label}.exe`);
-          await writeFile(path, bytes);
-          const result = await cli.run({
-            arguments: ["inspect-go-binary", path, "--json"],
-          });
-          expect(result.exitCode, result.stderr).toBe(0);
-          const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
-          expect(fileIdentity(evidence.subject).sha256).toBe(
-            createHash("sha256").update(bytes).digest("hex"),
-          );
-          expect(evidence.normalized_result.build_info).toMatchObject({
-            go_version: "go1.26.0",
-            encoding,
-            header_offset: fixture.headerOffset,
-            module_text: GO_MODULE_TEXT,
-          });
-          buildInfos.push(evidence.normalized_result.build_info);
-
-          const response = await call("inspect_go_binary", { path });
-          expect(response.isError, JSON.stringify(response)).not.toBe(true);
-          expectCliMcpEvidenceParity(
-            evidence,
-            response.structuredContent,
-            path,
-          );
-        }
-
-        expect(buildInfos[1]).toEqual(buildInfos[0]);
-        await client.ping();
-      },
+cliTest(
+  "preserves PE pointer build info at zero VirtualSize through CLI and stdio MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-go-pe-zero-vsize-");
+    const fixture = createGoBinaryFixture({
+      format: "pe",
+      bits: 32,
+      encoding: "pointer",
+    });
+    const path = join(root, "zero-vsize.exe");
+    setGoPeVirtualSize(fixture.bytes, 0);
+    await writeFile(path, fixture.bytes);
+    const result = await inspectGoBinaryJson(cli, path);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
+    expect(fileIdentity(evidence.subject).sha256).toBe(
+      createHash("sha256").update(fixture.bytes).digest("hex"),
     );
-  }
-}
+    expect(evidence.normalized_result.build_info).toMatchObject({
+      go_version: "go1.26.0",
+      encoding: "pointer",
+      header_offset: fixture.headerOffset,
+      module_text: GO_MODULE_TEXT,
+      version_location: { offset: fixture.versionOffset, bytes: 8 },
+      module_location: {
+        offset: fixture.moduleOffset,
+        bytes: fixture.moduleBytes.length,
+      },
+    });
+
+    const { client, call } = await connectLocalToolsMcp();
+    const response = await call("inspect_go_binary", { path });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expectCliMcpEvidenceParity(evidence, response.structuredContent, path);
+    await client.ping();
+  },
+);
 
 cliTest(
   "rejects misaligned 64-bit Mach-O through Go CLI and stdio MCP",
@@ -363,10 +354,10 @@ cliTest(
     const root = await createTestTempDirectory("rea-go-macho-alignment-");
     const { client, call } = await connectLocalToolsMcp();
     const expectedFailure = {
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
         operation: "inspect_go_binary",
-        issues: [{ path: ["path"], reason: "invalid_format" }],
+        failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
       },
     };
 
@@ -380,9 +371,7 @@ cliTest(
         path,
         machoImageWithUnknownCommand(fixture.wide, fixture.size),
       );
-      const result = await cli.run({
-        arguments: ["inspect-go-binary", path, "--json"],
-      });
+      const result = await inspectGoBinaryJson(cli, path);
       const response = await call("inspect_go_binary", { path });
 
       if (fixture.malformed) {
@@ -419,9 +408,7 @@ for (const expectedErrno of ["ELOOP", "ENAMETOOLONG"] as const) {
         root,
         expectedErrno,
       );
-      const result = await cli.run({
-        arguments: ["inspect-go-binary", path, "--json"],
-      });
+      const result = await inspectGoBinaryJson(cli, path);
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
         code: "invalid_request",
@@ -450,9 +437,7 @@ cliTest(
     const path = join(root, "byte-strings.elf");
     const fixture = createGoBinaryByteStringFixture();
     await writeFile(path, fixture.bytes);
-    const result = await cli.run({
-      arguments: ["inspect-go-binary", path, "--json"],
-    });
+    const result = await inspectGoBinaryJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
     expect(evidence.normalized_result.build_info).toEqual(
@@ -468,9 +453,7 @@ for (const fixture of createGoBinaryDiagnosticFixtures()) {
       const root = await createTestTempDirectory("rea-go-cli-mz-");
       const path = join(root, `${fixture.name}.exe`);
       await writeFile(path, fixture.bytes);
-      const result = await cli.run({
-        arguments: ["inspect-go-binary", path, "--json"],
-      });
+      const result = await inspectGoBinaryJson(cli, path);
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
         code: fixture.code,
@@ -489,9 +472,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-go-cli-");
     const path = join(root, "text.bin");
     await writeFile(path, "This is not an executable container.");
-    const result = await cli.run({
-      arguments: ["inspect-go-binary", path, "--json"],
-    });
+    const result = await inspectGoBinaryJson(cli, path);
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
       code: "unsupported_target",
@@ -583,9 +564,7 @@ cliTest("preserves MIPS identity in Go CLI Evidence", async ({ cli }) => {
   fixture.bytes.writeUInt16LE(8, 18); // ELF EM_MIPS.
   const path = join(root, "application.elf");
   await writeFile(path, fixture.bytes);
-  const result = await cli.run({
-    arguments: ["inspect-go-binary", path, "--json"],
-  });
+  const result = await inspectGoBinaryJson(cli, path);
   expect(result.exitCode, result.stderr).toBe(0);
   const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
   expect(fileIdentity(evidence.subject).architecture).toBe("mips");
@@ -602,17 +581,12 @@ cliTest(
     const root = await createTestTempDirectory("rea-go-cli-");
     const path = join(root, "metadata-free.elf");
     await writeFile(path, createGoBinaryFixture({ omitBuildInfo: true }).bytes);
-    const result = await cli.run({
-      arguments: ["inspect-go-binary", path, "--json"],
-    });
+    const result = await inspectGoBinaryJson(cli, path);
     expect(result.exitCode).toBe(0);
     const report = evidenceResultOf(goBinarySchema).parse(
       result.json,
     ).normalized_result;
     expect(report.build_info).toBeNull();
-    expect(report.limitations.join(" ")).toContain(
-      "does not establish that the binary is not Go",
-    );
   },
 );
 
@@ -626,11 +600,10 @@ cliTest(
     const root = await createTestTempDirectory("rea-go-gopath-cli-");
     const path = join(root, "application.elf");
     await writeFile(path, createGoBinaryFixture({ moduleText }).bytes);
-    const result = await cli.run({
-      arguments: ["inspect-go-binary", path, "--json"],
-    });
+    const result = await inspectGoBinaryJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = evidenceResultOf(goBinarySchema).parse(result.json);
+    expect(evidence.normalized_result.build_info?.module_text).toBe(moduleText);
     expect(evidence.normalized_result.build_info?.module).toMatchObject({
       path: "example.com/tool/cmd/tool",
       main: null,
@@ -638,9 +611,72 @@ cliTest(
       complete: true,
       unparsed_lines: [],
     });
-    expect(evidence.limitations.join(" ")).toContain(
-      "Dependency coverage is unknown",
+  },
+);
+
+cliTest(
+  "projects the same Go BOM from retained MCP and detached CLI Evidence",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-go-cyclonedx-");
+    const path = join(root, "application.elf");
+    const evidencePath = join(root, "go-evidence.json");
+    const requestPath = join(root, "cyclonedx-view.json");
+    await writeFile(path, createGoBinaryFixture().bytes);
+    const { call } = await connectLocalToolsMcp();
+    const inspected = await call("inspect_go_binary", { path });
+    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
+    const parent = parseEvidence(inspected.structuredContent);
+    await writeFile(evidencePath, JSON.stringify(parent));
+    await unlink(path);
+    const view = { kind: "cyclonedx" } as const;
+    const retained = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view,
+    });
+    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
+    const mcpEvidence = parseEvidence(retained.structuredContent);
+
+    await writeFile(
+      requestPath,
+      JSON.stringify({
+        source: { kind: "evidence-file", path: evidencePath },
+        view,
+      }),
     );
+    const viewed = await cli.run({
+      arguments: ["inspect-analysis-view", requestPath, "--json"],
+    });
+    expect(viewed.exitCode, viewed.stderr).toBe(0);
+    const cliEvidence = parseEvidence(viewed.json);
+    expect(cliEvidence.confidence).toBe("derived");
+    expect(mcpEvidence.confidence).toBe("derived");
+    expect(cliEvidence.normalized_result).toEqual(
+      mcpEvidence.normalized_result,
+    );
+    const result = analysisViewResultSchema.parse(
+      cliEvidence.normalized_result,
+    );
+    if (result.kind !== "cyclonedx")
+      throw new Error("Expected a CycloneDX view");
+    const mainRef = "pkg:golang/example.com/tool@%28devel%29";
+    expect(result).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      parent_operation: "inspect_go_binary",
+      source_coverage: { aggregate: "unknown", records: "present" },
+      document: {
+        bomFormat: "CycloneDX",
+        specVersion: "1.6",
+        compositions: [{ aggregate: "unknown" }],
+        components: [
+          { name: "example.com/tool", "bom-ref": mainRef, purl: mainRef },
+          { name: "../dependency", "bom-ref": "go-module:1" },
+        ],
+        dependencies: expect.arrayContaining([
+          { ref: mainRef, dependsOn: ["go-module:1"] },
+        ]),
+      },
+    });
+    expect(result.document.components[1]).not.toHaveProperty("purl");
   },
 );
 

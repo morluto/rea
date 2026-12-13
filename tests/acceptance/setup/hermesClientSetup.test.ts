@@ -1,18 +1,49 @@
 import {
   access,
+  chmod,
   mkdir,
+  readdir,
   readFile,
   realpath,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { userInfo } from "node:os";
 import { parse } from "yaml";
-import { expect } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 
+import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../../support/workspace/workspaceFixture.js";
+
+const ownedPackageArgsLine = `    args: [-y, ${PRODUCT_IDENTITY.packageName}, mcp]`;
+const hermesSetupArgs = (mode: "--dry-run" | "--yes") => [
+  "setup",
+  "--client",
+  "hermes",
+  mode,
+  "--json",
+];
+let sharedHome = "";
+
+beforeAll(async () => {
+  sharedHome = (await createTestWorkspace("rea-hermes-suite-")).root;
+});
+
+beforeEach(async () => {
+  for (const entry of await readdir(sharedHome))
+    await rm(join(sharedHome, entry), { recursive: true, force: true });
+});
+
+afterAll(async () => {
+  if (sharedHome !== "") await removeTestWorkspace(sharedHome);
+});
 
 for (const [version, keyStyle] of [
   ["1.1", "quoted"],
@@ -22,7 +53,7 @@ for (const [version, keyStyle] of [
   cliTest(
     `Hermes setup preserves string environment values under YAML ${version} with ${keyStyle} keys`,
     async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-hermes-yaml-strings-");
+      const home = sharedHome;
       const profile = join(home, "hermes");
       const config = join(profile, "config.yaml");
       const environment = {
@@ -46,7 +77,7 @@ for (const [version, keyStyle] of [
         "timestamp: 2026-10-14T00:00:00.123456+08:00\n";
       const original =
         settings +
-        "mcp_servers:\n  rea:\n    command: rea\n    args: [mcp]\n    env:\n" +
+        `mcp_servers:\n  rea:\n    command: npx\n${ownedPackageArgsLine}\n    env:\n` +
         Object.entries(environment)
           .map(
             ([key, value]) =>
@@ -112,15 +143,15 @@ for (const [version, keyStyle] of [
 cliTest(
   "Hermes setup preserves an existing tool allowlist and client-owned policy",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-hermes-tool-policy-");
+    const home = sharedHome;
     const profile = join(home, "hermes");
     const config = join(profile, "config.yaml");
     const original = [
       "# Caller configuration",
       "mcp_servers:",
       "  rea: # Registration explanation",
-      "    command: rea # Launcher explanation",
-      "    args: [mcp]",
+      "    command: npx # Launcher explanation",
+      ownedPackageArgsLine,
       "    env:",
       "      CALLER_SETTING: keep exactly",
       "    # Curated for this client.",
@@ -203,7 +234,7 @@ cliTest(
 cliTest(
   "Hermes setup, doctor and uninstall use the expanded profile and its personal skill",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-hermes-cli-");
+    const home = sharedHome;
     const profile = join(home, "profile");
     const config = join(profile, "config.yaml");
     const skill = join(profile, "skills/reverse-engineer-anything/SKILL.md");
@@ -221,13 +252,7 @@ cliTest(
           HERMES_HOME: " ${REA_CLIENT_PROFILE_HOME}/profile ",
         },
       });
-    const planned = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--dry-run",
-      "--json",
-    ]);
+    const planned = await run(hermesSetupArgs("--dry-run"));
     expect(planned.exitCode, planned.stdout).toBe(0);
     expect(planned.json).toMatchObject({
       status: "planned",
@@ -240,13 +265,7 @@ cliTest(
     });
     expect(await readFile(config, "utf8")).toBe(original);
     await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    const applied = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--yes",
-      "--json",
-    ]);
+    const applied = await run(hermesSetupArgs("--yes"));
     expect(applied.exitCode, applied.stdout).toBe(0);
     expect(applied.json).toMatchObject({ status: "ready" });
     expect(parse(await readFile(config, "utf8"))).toMatchObject({
@@ -275,13 +294,7 @@ cliTest(
       healthy: true,
       identity: { skill: { state: "aligned" } },
     });
-    const repeat = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--yes",
-      "--json",
-    ]);
+    const repeat = await run(hermesSetupArgs("--yes"));
     expect(repeat.json).toMatchObject({ status: "ready", appliedActions: [] });
     const uninstall = await run(["uninstall", "--json"]);
     expect(uninstall.exitCode, uninstall.stdout).toBe(0);
@@ -294,7 +307,7 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
   cliTest(
     `Hermes ${selection} sticky-profile selection preserves the root configuration`,
     async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-hermes-sticky-");
+      const home = sharedHome;
       const suffix = selection === "suffix" ? "-dev" : "";
       const native =
         process.platform === "win32"
@@ -330,13 +343,7 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
                   : undefined,
           },
         });
-      const plan = await run([
-        "setup",
-        "--client",
-        "hermes",
-        "--dry-run",
-        "--json",
-      ]);
+      const plan = await run(hermesSetupArgs("--dry-run"));
       expect(plan.exitCode, plan.stdout).toBe(0);
       expect(plan.json).toMatchObject({
         status: "planned",
@@ -347,13 +354,7 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
           }),
         ]),
       });
-      const applied = await run([
-        "setup",
-        "--client",
-        "hermes",
-        "--yes",
-        "--json",
-      ]);
+      const applied = await run(hermesSetupArgs("--yes"));
       expect(applied.exitCode, applied.stdout).toBe(0);
       expect(parse(await readFile(config, "utf8"))).toMatchObject({
         mcp_servers: {
@@ -393,9 +394,9 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
             ]),
           },
         });
-        expect(
-          (await run(["setup", "--client", "hermes", "--yes", "--json"])).json,
-        ).toMatchObject({ appliedActions: [] });
+        expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+          appliedActions: [],
+        });
         expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
         expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
         await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
@@ -411,16 +412,18 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
   );
 }
 for (const selection of [
-  "missing",
+  "missing-native",
   "selected",
   "nested-selected",
-  "default",
+  "default-native",
   "symlink",
+  "unselected",
+  "missing-nested",
 ] as const) {
   cliTest(
-    `Hermes nested homes use the native profile root: ${selection}`,
+    `Hermes nested homes resolve selection from the override root: ${selection}`,
     async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-hermes-nested-");
+      const home = sharedHome;
       const native =
         process.platform === "win32"
           ? join(home, "AppData", "Local", "hermes")
@@ -439,11 +442,17 @@ for (const selection of [
       const otherConfig = join(root, "profiles", "other", "config.yaml");
       await mkdir(join(root, "profiles", "other"), { recursive: true });
       await writeFile(otherConfig, "model: other\n");
-      await writeFile(join(root, "active_profile"), "other");
+      if (selection === "unselected") {
+        // No selection file: the override root itself is the home.
+      } else if (selection === "missing-nested") {
+        await writeFile(join(root, "active_profile"), "ghost");
+      } else {
+        await writeFile(join(root, "active_profile"), "other");
+      }
       await writeFile(join(root, "config.yaml"), "model: nested-root\n");
-      if (selection !== "default")
+      if (selection !== "default-native")
         await writeFile(join(native, "active_profile"), "coder");
-      if (selection === "missing" || selection === "nested-selected") {
+      if (selection === "missing-native" || selection === "nested-selected") {
         await mkdir(join(root, "profiles", "coder"), { recursive: true });
         await writeFile(
           join(root, "profiles", "coder", "config.yaml"),
@@ -451,12 +460,12 @@ for (const selection of [
         );
       }
       const profile = join(native, "profiles", "coder");
-      if (selection !== "missing" && selection !== "default") {
+      if (selection !== "missing-native" && selection !== "default-native") {
         await mkdir(profile, { recursive: true });
         await writeFile(join(profile, "config.yaml"), "model: native-coder\n");
       }
       const plan = await cli.run({
-        arguments: ["setup", "--client", "hermes", "--dry-run", "--json"],
+        arguments: hermesSetupArgs("--dry-run"),
         cwd: home,
         environment: {
           USERPROFILE: home,
@@ -464,16 +473,17 @@ for (const selection of [
           HERMES_HOME: root,
         },
       });
-      if (selection === "missing") {
+      if (selection === "missing-nested") {
         expect(plan.exitCode).toBe(1);
         expect(plan.json).toMatchObject({
           status: "needs_human",
           plannedActions: [],
           appliedActions: [],
-          remediation: expect.stringContaining('Hermes profile "coder"'),
+          remediation: expect.stringContaining('Hermes profile "ghost"'),
         });
       } else {
-        const selected = selection === "default" ? root : profile;
+        const selected =
+          selection === "unselected" ? root : join(root, "profiles", "other");
         expect(plan.exitCode, plan.stdout).toBe(0);
         expect(plan.json).toMatchObject({
           status: "planned",
@@ -490,18 +500,23 @@ for (const selection of [
       expect(await readFile(join(root, "config.yaml"), "utf8")).toBe(
         "model: nested-root\n",
       );
-      expect(await readFile(join(root, "active_profile"), "utf8")).toBe(
-        "other",
-      );
-      if (selection !== "default")
+      if (selection === "missing-nested")
+        expect(await readFile(join(root, "active_profile"), "utf8")).toBe(
+          "ghost",
+        );
+      else if (selection !== "unselected")
+        expect(await readFile(join(root, "active_profile"), "utf8")).toBe(
+          "other",
+        );
+      if (selection !== "default-native")
         expect(await readFile(join(native, "active_profile"), "utf8")).toBe(
           "coder",
         );
-      if (selection !== "missing" && selection !== "default")
+      if (selection !== "missing-native" && selection !== "default-native")
         expect(await readFile(join(profile, "config.yaml"), "utf8")).toBe(
           "model: native-coder\n",
         );
-      if (selection === "missing" || selection === "nested-selected")
+      if (selection === "missing-native" || selection === "nested-selected")
         expect(
           await readFile(
             join(root, "profiles", "coder", "config.yaml"),
@@ -530,9 +545,7 @@ for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
   cliTest(
     `Hermes preview resolves existing ancestors for missing and existing overrides: ${layout}`,
     async ({ cli }) => {
-      const home = await createTestTempDirectory(
-        "rea-hermes-missing-override-",
-      );
+      const home = sharedHome;
       const native =
         process.platform === "win32"
           ? join(home, "AppData", "Local", "hermes")
@@ -557,10 +570,11 @@ for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
       await writeFile(join(native, "active_profile"), "coder");
       for (const exists of [false, true]) {
         if (exists) await mkdir(root);
-        const usesNative = layout === "symlinked-default";
-        const selected = usesNative ? profile : root;
+        // Model C: the override root owns its selection, so a symlinked
+        // default home no longer redirects the plan to the native profile.
+        const selected = root;
         const plan = await cli.run({
-          arguments: ["setup", "--client", "hermes", "--dry-run", "--json"],
+          arguments: hermesSetupArgs("--dry-run"),
           cwd: home,
           environment: {
             USERPROFILE: home,
@@ -576,8 +590,7 @@ for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
               id: "configure_client:hermes",
               kind: "configure_client",
               target: join(selected, "config.yaml"),
-              operation: usesNative ? "update" : "create",
-              ...(usesNative ? { backupPath: `${config}.rea.backup` } : {}),
+              operation: "create",
             }),
             expect.objectContaining({
               id: "install_skill:hermes",
@@ -588,12 +601,11 @@ for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
           ]),
           appliedActions: [],
         });
-        if (!usesNative)
-          expect(plan.json).not.toMatchObject({
-            plannedActions: expect.arrayContaining([
-              expect.objectContaining({ backupPath: expect.any(String) }),
-            ]),
-          });
+        expect(plan.json).not.toMatchObject({
+          plannedActions: expect.arrayContaining([
+            expect.objectContaining({ backupPath: expect.any(String) }),
+          ]),
+        });
         if (!exists)
           await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
         for (const directory of [native, root, profile]) {
@@ -620,22 +632,21 @@ for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
   cliTest(
     `Hermes rejects unusable sticky profile ${name} without writing a fallback home`,
     async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-hermes-invalid-profile-");
+      const home = sharedHome;
       const root = join(home, "hermes root");
       await mkdir(root);
       await writeFile(join(root, "active_profile"), name);
+      const config = join(root, "profiles", name, "config.yaml");
+      const deletionDirectory = join(root, "profiles", ".deleted");
+      const tombstone = join(deletionDirectory, name);
+      const original =
+        "model: custom\nmcp_servers: {rea: {command: rea, args: [mcp]}}\n";
       if (name === "deleted" || name === "ghost") {
         await mkdir(join(root, "profiles", name), { recursive: true });
         if (name === "deleted") {
-          await writeFile(
-            join(root, "profiles", name, "config.yaml"),
-            "model: custom\n",
-          );
-          await mkdir(join(root, "profiles", ".deleted"));
-          await writeFile(
-            join(root, "profiles", ".deleted", name),
-            "deleted\n",
-          );
+          await writeFile(config, original);
+          await mkdir(deletionDirectory);
+          await writeFile(tombstone, "deleted\n");
         }
       }
       const run = (args: readonly string[]) =>
@@ -644,13 +655,8 @@ for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
           cwd: home,
           environment: { USERPROFILE: home, HERMES_HOME: root },
         });
-      const rejected = await run([
-        "setup",
-        "--client",
-        "hermes",
-        "--yes",
-        "--json",
-      ]);
+      const setup = hermesSetupArgs("--yes");
+      const rejected = await run(setup);
       expect(rejected.exitCode).not.toBe(0);
       expect(rejected.json).toMatchObject({
         status: "needs_human",
@@ -664,6 +670,49 @@ for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
       await expect(access(join(root, "skills"))).rejects.toMatchObject({
         code: "ENOENT",
       });
+      if (
+        name === "deleted" &&
+        process.platform !== "win32" &&
+        process.getuid?.() !== 0
+      ) {
+        await chmod(deletionDirectory, 0o000);
+        try {
+          await expect(access(tombstone)).rejects.toMatchObject({
+            code: "EACCES",
+          });
+          const unavailable = await run(setup);
+          expect(await readFile(config, "utf8")).toBe(original);
+          await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          expect(unavailable.exitCode).not.toBe(0);
+          expect(unavailable.json).toMatchObject({
+            status: "needs_human",
+            plannedActions: [],
+            appliedActions: [],
+            remediation: expect.stringContaining(tombstone),
+          });
+
+          const removal = await run(["uninstall", "--json"]);
+          expect(await readFile(config, "utf8")).toBe(original);
+          await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          expect(removal.exitCode).not.toBe(0);
+          expect(removal.json).toMatchObject({
+            status: "failed",
+            items: expect.arrayContaining([
+              expect.objectContaining({
+                name: "hermes",
+                status: "failed",
+                configuration_path: tombstone,
+              }),
+            ]),
+          });
+        } finally {
+          await chmod(deletionDirectory, 0o700);
+        }
+      }
       if (name !== "missing") return;
       const doctor = await run(["doctor", "--client", "hermes", "--json"]);
       expect(doctor.exitCode).not.toBe(0);
@@ -695,17 +744,22 @@ for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
 cliTest.skipIf(process.platform === "win32")(
   "Hermes named-user home aligns setup, doctor, skill and uninstall despite an isolated HOME",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-hermes-named-caller-");
     const account = userInfo();
+    const accountHome = await realpath(account.homedir);
+    // Keep the unexpanded tilde path inside the fixture even after its ".." segments.
+    const home = join(sharedHome, relative("/", accountHome));
+    await mkdir(home, { recursive: true });
     const temporary = await createTestTempDirectory(
       "rea-hermes-named-profile-",
     );
-    const suffix = relative(await realpath(account.homedir), temporary);
+    const suffix = relative(accountHome, temporary);
     // Exercise the real named-account lookup without requiring a writable
     // account home. Resolve parent traversal from its physical directory while
     // keeping the named home's expanded spelling, including parent segments.
     const profile = `${account.homedir.replace(/\/+$/u, "")}/${suffix}`;
     const override = `~${account.username}//${suffix}`;
+    const literalProfile = join(home, override);
+    expect(literalProfile).not.toBe(temporary);
     const config = `${profile}/config.yaml`;
     const skill = `${profile}/skills/reverse-engineer-anything/SKILL.md`;
     const original =
@@ -721,13 +775,7 @@ cliTest.skipIf(process.platform === "win32")(
           REA_HERMES_PROFILE: override,
         },
       });
-    const planned = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--dry-run",
-      "--json",
-    ]);
+    const planned = await run(hermesSetupArgs("--dry-run"));
     expect(planned.exitCode, planned.stdout).toBe(0);
     expect(planned.json).toMatchObject({
       status: "planned",
@@ -740,9 +788,9 @@ cliTest.skipIf(process.platform === "win32")(
     });
     expect(await readFile(config, "utf8")).toBe(original);
     await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(
-      (await run(["setup", "--client", "hermes", "--yes", "--json"])).json,
-    ).toMatchObject({ status: "ready" });
+    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+      status: "ready",
+    });
     expect(parse(await readFile(config, "utf8"))).toMatchObject({
       model: "custom",
       mcp_servers: {
@@ -760,13 +808,14 @@ cliTest.skipIf(process.platform === "win32")(
       healthy: true,
       identity: { skill: { state: "aligned" } },
     });
-    expect(
-      (await run(["setup", "--client", "hermes", "--yes", "--json"])).json,
-    ).toMatchObject({ status: "ready", appliedActions: [] });
+    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+      status: "ready",
+      appliedActions: [],
+    });
     expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
     expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
     await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(access(join(home, override))).rejects.toMatchObject({
+    await expect(access(literalProfile)).rejects.toMatchObject({
       code: "ENOENT",
     });
   },
@@ -775,7 +824,7 @@ cliTest.skipIf(process.platform === "win32")(
 cliTest(
   "Hermes unresolved named home refuses setup before writes and remains diagnostic in doctor",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-hermes-named-refusal-");
+    const home = sharedHome;
     const override = `~${userInfo().username}-other/profile`;
     const run = (arguments_: readonly string[]) =>
       cli.run({
@@ -783,7 +832,7 @@ cliTest(
         cwd: home,
         environment: { USERPROFILE: home, HERMES_HOME: override },
       });
-    const setup = await run(["setup", "--client", "hermes", "--yes", "--json"]);
+    const setup = await run(hermesSetupArgs("--yes"));
     expect(setup.exitCode).not.toBe(0);
     expect(setup.json).toMatchObject({
       status: "needs_human",

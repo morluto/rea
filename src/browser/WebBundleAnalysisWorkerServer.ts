@@ -1,3 +1,4 @@
+import { writeWorkerControlFrame } from "../process/writeWorkerControlFrame.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   javaScriptMemberMutationAllowanceFromField,
@@ -18,7 +19,7 @@ import {
   ArtifactResourceScope,
   readStableArtifact,
 } from "../resources/index.js";
-import { jsonParts } from "../domain/jsonSerialization.js";
+import { bufferedJsonParts, jsonParts } from "../domain/jsonSerialization.js";
 import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
 import {
   webBundleScriptAnalysisSchema,
@@ -34,7 +35,10 @@ import {
 } from "./WebBundleAnalysisWorkerProtocol.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { decodeLimit, isHostLimitFailure } from "../domain/parseFailure.js";
+import { isParseLimit } from "../domain/parseFailureAnalysisError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 
 export interface WebBundleScriptAnalyzer {
   (
@@ -46,19 +50,14 @@ export interface WebBundleScriptAnalyzer {
 
 class WebBundleWorkerInputError extends Error {}
 class WebBundleWorkerOutputError extends Error {}
+const WEB_BUNDLE_RESULT_FORMAT = "web-bundle-worker-result";
 
 const send = async (input: WebBundleWorkerMessage): Promise<void> => {
-  const value = webBundleWorkerMessageSchema.parse(input);
-  const frame = `${JSON.stringify(value)}\n`;
-  if (Buffer.byteLength(frame) > LIMITS.protocolBytes)
-    throw new RangeError(
-      "Web bundle worker control frame exceeds its byte budget",
-    );
-  await new Promise<void>((resolve, reject) => {
-    process.stdout.write(frame, (error) =>
-      error === null || error === undefined ? resolve() : reject(error),
-    );
-  });
+  await writeWorkerControlFrame(
+    webBundleWorkerMessageSchema.parse(input),
+    LIMITS.protocolBytes,
+    "Web bundle worker control frame exceeds its byte budget",
+  );
 };
 
 /** Serve sequential script jobs from the private root owned by the worker runtime. */
@@ -82,10 +81,13 @@ export const serveWebBundleAnalysisWorker = async (
     for (;;) {
       const next = await requests.next();
       if (next.done) break;
-      if (!next.value.ok)
+      if (!next.value.ok) {
+        if (next.value.error._tag === "ControlLineMalformedUtf8")
+          throw new TypeError("Web bundle worker request is not valid UTF-8");
         throw new RangeError(
           "Web bundle worker request exceeds its byte budget",
         );
+      }
       const raw: unknown = JSON.parse(next.value.value);
       const request = webBundleWorkerRequestSchema.parse(raw);
       const continueServing = await analyzeJob(
@@ -188,27 +190,25 @@ const analyzeJob = async (
       resources,
       undefined,
       async (handle) => {
-        for (const part of jsonParts(result)) {
+        for (const part of bufferedJsonParts(jsonParts(result))) {
           const chunk = Buffer.from(part);
           bytes += chunk.length;
           if (bytes > request.result_budget_bytes)
-            throw new RangeError(
+            throw decodeLimit(
+              WEB_BUNDLE_RESULT_FORMAT,
               "Web bundle worker result exceeds its admitted byte budget",
+              {
+                name: "result_budget_bytes",
+                maximum: request.result_budget_bytes,
+                required: bytes,
+              },
             );
           hash.update(chunk);
-          let offset = 0;
-          while (offset < chunk.length) {
-            const written = await handle.write(
-              chunk,
-              offset,
-              chunk.length - offset,
-            );
-            if (written.bytesWritten === 0)
-              throw new Error(
-                "Web bundle worker result write made no progress",
-              );
-            offset += written.bytesWritten;
-          }
+          await writeFileHandleChunk(
+            handle,
+            chunk,
+            () => new Error("Web bundle worker result write made no progress"),
+          );
         }
       },
     );
@@ -221,7 +221,10 @@ const analyzeJob = async (
   } catch (cause: unknown) {
     const refusal =
       cause instanceof AnalysisResourceConstraintError ? cause : undefined;
-    const resource = cause instanceof RangeError || refusal !== undefined;
+    const resource =
+      isHostLimitFailure(cause) ||
+      isParseLimit(cause, WEB_BUNDLE_RESULT_FORMAT) ||
+      refusal !== undefined;
     const input = cause instanceof WebBundleWorkerInputError;
     const fatalCleanupFailure =
       cause instanceof ArtifactReaderFailure &&

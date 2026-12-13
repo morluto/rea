@@ -1,68 +1,15 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
+import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
+import {
+  alignTo,
+  elfNote,
+  notePadding,
+} from "../../domain/elfRecords.fixture.js";
 
 const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
-const alignTo = (value: number, alignment: number): number =>
-  Math.ceil(value / alignment) * alignment;
-
-/** Effective namesz/descsz padding: 8 stays 8; 0, 1, 4, and other values use 4. */
-const notePadding = (declared: number): number => (declared === 8 ? 8 : 4);
-
-const writeWord = (
-  bytes: Buffer,
-  offset: number,
-  value: bigint | number,
-  bits: 32 | 64,
-  little: boolean,
-): void => {
-  if (bits === 64) {
-    if (little) bytes.writeBigUInt64LE(BigInt(value), offset);
-    else bytes.writeBigUInt64BE(BigInt(value), offset);
-    return;
-  }
-  if (little) bytes.writeUInt32LE(Number(value), offset);
-  else bytes.writeUInt32BE(Number(value), offset);
-};
-
-const write16 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt16LE(value, offset);
-  else bytes.writeUInt16BE(value, offset);
-};
-
-const write32 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt32LE(Number(value), offset);
-  else bytes.writeUInt32BE(Number(value), offset);
-};
-
-/** Encode one ELF note, padding name/descriptor to the table alignment. */
-export const elfNote = (
-  owner: string,
-  type: number,
-  descriptor: Buffer,
-  little = true,
-  alignment = 4,
-): Buffer => {
-  const name = Buffer.from(`${owner}\0`, "latin1");
-  const pad = notePadding(alignment);
-  const descOff = alignTo(12 + name.length, pad);
-  const bytes = Buffer.alloc(alignTo(descOff + descriptor.length, pad));
-  write32(bytes, 0, name.length, little);
-  write32(bytes, 4, descriptor.length, little);
-  write32(bytes, 8, type, little);
-  name.copy(bytes, 12);
-  descriptor.copy(bytes, descOff);
-  return bytes;
-};
+export { elfNote } from "../../domain/elfRecords.fixture.js";
 
 /** GNU NT_GNU_BUILD_ID note with a 20-byte descriptor. */
 export const gnuBuildIdNote = (
@@ -127,13 +74,8 @@ export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   const noteOff = alignTo(shoff + shnum * shent, pad);
   const strOff = noteOff + notes.length;
   const bytes = Buffer.alloc(strOff + (section ? shstrtab.length : 0));
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 0x10, options.type ?? 3, little);
-  write16(bytes, 0x12, options.machine ?? 62, little);
-  write32(bytes, 0x14, 1, little);
+  const machine = options.machine ?? 62;
+  writeElfFixturePrefix(bytes, bits, little, options.type ?? 3, machine);
   write16(bytes, bits === 64 ? 0x34 : 0x28, header, little);
   writeWord(
     bytes,
@@ -226,31 +168,62 @@ export const elfNoteWithUnreadableSectionNameFixture = (
   return bytes;
 };
 
+export const elfCompressedNoteStorage = (
+  notes: Buffer,
+  bits: 32 | 64,
+  little: boolean,
+  alignment: number,
+): Buffer => {
+  const header = Buffer.alloc(bits === 64 ? 24 : 12);
+  write32(header, 0, 1, little); // ELFCOMPRESS_ZLIB
+  writeWord(header, bits === 64 ? 8 : 4, notes.length, bits, little);
+  writeWord(header, bits === 64 ? 16 : 8, alignment, bits, little);
+  return concat(header, deflateSync(notes));
+};
+
 /** A non-allocated SHT_NOTE whose stored bytes include an ELF compression header. */
 export const compressedElfNoteSectionFixture = (
   bits: 32 | 64 = 64,
   little = true,
+  ownership: "section" | "both" = "section",
 ): Buffer => {
   const notes = concat(
     gnuBuildIdNote(undefined, little),
     gnuAbiTagNote(little),
   );
-  const header = Buffer.alloc(bits === 64 ? 24 : 12);
-  write32(header, 0, 1, little); // ELFCOMPRESS_ZLIB
-  writeWord(header, bits === 64 ? 8 : 4, notes.length, bits, little);
-  writeWord(header, bits === 64 ? 16 : 8, 4, bits, little);
   const bytes = elfNoteFixture({
     bits,
     little,
     type: 1,
-    ownership: "section",
+    ownership,
     sectionName: ".debug.notes",
     alignment: bits === 64 ? 8 : 4,
-    notes: concat(header, deflateSync(notes)),
+    notes: elfCompressedNoteStorage(notes, bits, little, 4),
   });
-  const noteSection = (bits === 64 ? 64 : 52) + (bits === 64 ? 64 : 40);
+  const headerSize = bits === 64 ? 64 : 52;
+  const programSize = bits === 64 ? 56 : 32;
+  const sectionSize = bits === 64 ? 64 : 40;
+  const noteSection =
+    headerSize + (ownership === "both" ? programSize : 0) + sectionSize;
   writeWord(bytes, noteSection + 8, 0x800, bits, little);
   return bytes;
+};
+
+/** Move an ELF64 little-endian fixture's existing section rows to a backed direct-count table. */
+export const withElf64DirectSectionCount = (
+  image: Buffer,
+  count: number,
+): Buffer => {
+  const offset = Number(image.readBigUInt64LE(40));
+  const priorCount = image.readUInt16LE(60);
+  const table = Math.ceil(image.length / 8) * 8;
+  const result = Buffer.alloc(table + count * 64);
+  image.copy(result);
+  image.copy(result, table, offset, offset + priorCount * 64);
+  result.writeBigUInt64LE(BigInt(table), 40);
+  result.writeUInt16LE(64, 58);
+  result.writeUInt16LE(count, 60);
+  return result;
 };
 
 /** Valid ELF64 section count stored in section header zero per the gABI. */
@@ -299,6 +272,7 @@ export const compressedElfNoteFixture = (
   little = true,
   compressionType = 1,
   sectionName = ".note.gnu.build-id",
+  compressedPayload?: Buffer,
 ): Buffer => {
   const image = elfNoteFixture({
     bits,
@@ -327,48 +301,29 @@ export const compressedElfNoteFixture = (
   const namesSize = word(namesHeader + (wide ? 32 : 20));
   const names = image.subarray(namesOffset, namesOffset + namesSize);
   const compressed =
-    compressionType === 2 ? zstdCompressSync(names) : deflateSync(names);
+    compressedPayload ??
+    (compressionType === 2 ? zstdCompressSync(names) : deflateSync(names));
   const compressionHeaderBytes = wide ? 24 : 12;
   const replacement = Buffer.alloc(compressionHeaderBytes);
-  if (little) replacement.writeUInt32LE(compressionType, 0);
-  else replacement.writeUInt32BE(compressionType, 0);
-  if (wide) {
-    if (little) {
-      replacement.writeBigUInt64LE(BigInt(names.length), 8);
-      replacement.writeBigUInt64LE(1n, 16);
-    } else {
-      replacement.writeBigUInt64BE(BigInt(names.length), 8);
-      replacement.writeBigUInt64BE(1n, 16);
-    }
-  } else {
-    if (little) {
-      replacement.writeUInt32LE(names.length, 4);
-      replacement.writeUInt32LE(1, 8);
-    } else {
-      replacement.writeUInt32BE(names.length, 4);
-      replacement.writeUInt32BE(1, 8);
-    }
-  }
+  write32(replacement, 0, compressionType, little);
+  writeWord(replacement, wide ? 8 : 4, names.length, bits, little);
+  writeWord(replacement, wide ? 16 : 8, 1, bits, little);
   const result = concat(
     image.subarray(0, namesOffset),
     replacement,
     compressed,
     image.subarray(namesOffset + namesSize),
   );
-  const writeWord = (offset: number, value: number) => {
-    if (wide) {
-      if (little) result.writeBigUInt64LE(BigInt(value), offset);
-      else result.writeBigUInt64BE(BigInt(value), offset);
-    } else if (little) result.writeUInt32LE(value, offset);
-    else result.writeUInt32BE(value, offset);
-  };
   const flagsAt = namesHeader + 8;
-  writeWord(flagsAt, word(flagsAt) | 0x800);
+  writeWord(result, flagsAt, word(flagsAt) | 0x800, bits, little);
   writeWord(
+    result,
     namesHeader + (wide ? 32 : 20),
     compressionHeaderBytes + compressed.length,
+    bits,
+    little,
   );
-  writeWord(namesHeader + (wide ? 48 : 32), 1);
+  writeWord(result, namesHeader + (wide ? 48 : 32), 1, bits, little);
   return result;
 };
 
@@ -384,13 +339,7 @@ export const elfNoteTablePastEnd = (): Buffer => {
   note.write("GNU\0", 12, "latin1");
   note[16] = 0x2a;
   const header = Buffer.alloc(64);
-  header.writeUInt32LE(0x464c457f, 0);
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  write16(header, 0x10, 3, true);
-  write16(header, 0x12, 62, true);
-  write32(header, 0x14, 1, true);
+  writeElfFixturePrefix(header, 64, true, 3, 62);
   write16(header, 0x34, 64, true);
   writeWord(header, 0x20, 64, 64, true);
   write16(header, 0x36, 56, true);
@@ -419,13 +368,59 @@ export interface CorePrpsinfoOptions {
   readonly sid?: number;
   readonly fname?: string;
   readonly psargs?: string;
+  /** UID/GID byte width in the ELF32 descriptor. ELF64 always uses four bytes. */
+  readonly idWidth?: 2 | 4;
 }
 
-/** Linux CORE NT_PRPSINFO note (type 3). */
-export const corePrpsinfoNote = (options: CorePrpsinfoOptions = {}): Buffer => {
+/** Encode a full ELF32 Linux process record and a shortened record under the same ABI. */
+export const elf32ProcessIdentityFixture = (
+  machine: number,
+  little: boolean,
+  idWidth: 2 | 4,
+  flags = 0,
+) => {
+  const expected = {
+    state: 1,
+    uid: idWidth === 4 ? 70001 : 500,
+    gid: idWidth === 4 ? 90002 : 600,
+    pid: 1234,
+    ppid: 12,
+    pgrp: 4321,
+    sid: 5678,
+    filename: "core-probe",
+    psargs: "core-probe --flag",
+  };
+  const descriptor = corePrpsinfoDescriptor({
+    ...expected,
+    bits: 32,
+    idWidth,
+    little,
+    fname: expected.filename,
+  });
+  const shortened = descriptor.subarray(0, descriptor.length - 4);
+  const bytes = elfNoteFixture({
+    bits: 32,
+    little,
+    machine,
+    type: 4,
+    ownership: "program",
+    notes: concat(
+      elfNote("CORE", 3, descriptor, little),
+      elfNote("CORE", 3, shortened, little),
+    ),
+  });
+  write32(bytes, 36, flags, little);
+  return { bytes, shortened, expected };
+};
+
+/** Descriptor bytes for a Linux NT_PRPSINFO note. */
+export const corePrpsinfoDescriptor = (
+  options: CorePrpsinfoOptions = {},
+): Buffer => {
   const bits = options.bits ?? 64;
   const little = options.little ?? true;
-  const desc = Buffer.alloc(bits === 64 ? 136 : 124);
+  const idWidth = bits === 64 ? 4 : (options.idWidth ?? 2);
+  const desc = Buffer.alloc(bits === 64 ? 136 : idWidth === 4 ? 128 : 124);
   desc[0] = options.state ?? 0;
   desc[1] = (options.sname ?? "R").charCodeAt(0);
   desc[2] = options.zomb ?? 0;
@@ -455,29 +450,39 @@ export const corePrpsinfoNote = (options: CorePrpsinfoOptions = {}): Buffer => {
     psargs.copy(desc, 56, 0, Math.min(psargs.length, 80));
   } else {
     write32(desc, 4, options.flag ?? 0, little);
-    write16(desc, 8, options.uid ?? 1000, little);
-    write16(desc, 10, options.gid ?? 1000, little);
-    if (little) {
-      desc.writeInt32LE(options.pid ?? 1234, 12);
-      desc.writeInt32LE(options.ppid ?? 1, 16);
-      desc.writeInt32LE(options.pgrp ?? 1234, 20);
-      desc.writeInt32LE(options.sid ?? 1234, 24);
+    if (idWidth === 4) {
+      write32(desc, 8, options.uid ?? 1000, little);
+      write32(desc, 12, options.gid ?? 1000, little);
     } else {
-      desc.writeInt32BE(options.pid ?? 1234, 12);
-      desc.writeInt32BE(options.ppid ?? 1, 16);
-      desc.writeInt32BE(options.pgrp ?? 1234, 20);
-      desc.writeInt32BE(options.sid ?? 1234, 24);
+      write16(desc, 8, options.uid ?? 1000, little);
+      write16(desc, 10, options.gid ?? 1000, little);
+    }
+    const pidAt = 8 + idWidth * 2;
+    if (little) {
+      desc.writeInt32LE(options.pid ?? 1234, pidAt);
+      desc.writeInt32LE(options.ppid ?? 1, pidAt + 4);
+      desc.writeInt32LE(options.pgrp ?? 1234, pidAt + 8);
+      desc.writeInt32LE(options.sid ?? 1234, pidAt + 12);
+    } else {
+      desc.writeInt32BE(options.pid ?? 1234, pidAt);
+      desc.writeInt32BE(options.ppid ?? 1, pidAt + 4);
+      desc.writeInt32BE(options.pgrp ?? 1234, pidAt + 8);
+      desc.writeInt32BE(options.sid ?? 1234, pidAt + 12);
     }
     const fname = Buffer.from(`${options.fname ?? "app"}\0`, "latin1");
-    fname.copy(desc, 28, 0, Math.min(fname.length, 16));
+    fname.copy(desc, pidAt + 16, 0, Math.min(fname.length, 16));
     const psargs = Buffer.from(
       `${options.psargs ?? "./app --flag"}\0`,
       "latin1",
     );
-    psargs.copy(desc, 44, 0, Math.min(psargs.length, 80));
+    psargs.copy(desc, pidAt + 32, 0, Math.min(psargs.length, 80));
   }
-  return elfNote("CORE", 3, desc, little);
+  return desc;
 };
+
+/** Linux CORE NT_PRPSINFO note (type 3). */
+export const corePrpsinfoNote = (options: CorePrpsinfoOptions = {}): Buffer =>
+  elfNote("CORE", 3, corePrpsinfoDescriptor(options), options.little ?? true);
 
 export interface CoreFileMapping {
   readonly start: bigint | number;

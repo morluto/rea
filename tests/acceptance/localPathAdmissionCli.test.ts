@@ -11,14 +11,19 @@ import { cliTest } from "../support/cli/cliFixture.js";
 const fileCommands = [
   "inspect-sqlite-database",
   "inspect-python-pyc",
+  "inspect-deb-package",
   "inspect-apk-signature",
   "inspect-packet-capture",
   "decode-signal-recording",
   "inspect-model-artifact",
   "inspect-elf-notes",
+  "inspect-dwarf-units",
+  "identify-native-toolchain",
+  "inspect-elf-debug-link",
   "inspect-native-initializers",
   "inspect-elf-unwind-ranges",
   "inspect-kernel-module",
+  "inspect-elf-dependencies",
   "inspect-kernel-build-config",
   "inspect-byte-entropy",
   "inspect-pe-resources",
@@ -75,6 +80,10 @@ cliTest(
   async ({ cli }) => {
     const cwd = await createTestTempDirectory("rea-empty-auxiliary-path-");
     const selections = [
+      {
+        arguments: ["inspect-elf-debug-link", "unread", "--candidate-path", ""],
+        field: "candidatePath",
+      },
       {
         arguments: ["inspect-il2cpp-metadata", "unread", "--binary", ""],
         field: "binary",

@@ -2,14 +2,14 @@ import {
   processInspectionCancellationError,
   processInspectionFailure,
 } from "../providers/OwnedCommandCleanup.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { capturedApktoolFailureOutput } from "./ApktoolCommandOutput.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
+import { ownershipPreparationError } from "../providers/ownedProcessAvailability.js";
 import { launcherFailureOf } from "../process/launchFailure.js";
 import { classifyLaunchFailure } from "../process/classifyProviderOutcome.js";
 import {
@@ -18,7 +18,7 @@ import {
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { isAbsolute, win32 } from "node:path";
+import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { findWindowsExecutable } from "../process/WindowsExecutable.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
@@ -26,6 +26,7 @@ import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import { randomUUID } from "node:crypto";
 import {
   OwnedCommandFailure,
+  preparationHostCapacityFailure,
   runOwnedCommand,
   prepareOwnedCommand,
 } from "../process/OwnedCommand.js";
@@ -55,7 +56,10 @@ const apktoolVersionProbeTimeoutGuidance = (): {
 
 const APKTOOL_VERSION_REMEDIATION = `Set ${APKTOOL_COMMAND_ENV} to an Apktool 2.7.0 or newer launcher whose --version prints its version, or put one on PATH.`;
 /** Repair when the selected apktool launcher does not exist. */
-const APKTOOL_MISSING_REMEDIATION = `Set ${APKTOOL_COMMAND_ENV} to an absolute apktool launcher (the upstream wrapper or a java -jar script).`;
+const APKTOOL_MISSING_REMEDIATION = toolSetupRemediation(
+  "apktool",
+  `Set ${APKTOOL_COMMAND_ENV} to an absolute apktool launcher (the upstream wrapper or a java -jar script).`,
+);
 /** Repair when execution of the selected apktool launcher is denied. */
 const APKTOOL_NOT_EXECUTABLE_REMEDIATION = `Check file type and execute permission for ${APKTOOL_COMMAND_ENV} or select an executable apktool launcher.`;
 
@@ -80,11 +84,7 @@ export const resolveApktoolCommand = async (
   const selectedEnvironment = snapshotEnvironment(environment, platform);
   const configured = selectedEnvironment[APKTOOL_COMMAND_ENV];
   if (configured !== undefined && configured.trim() !== "") {
-    if (
-      !(platform === "win32"
-        ? win32.isAbsolute(configured)
-        : isAbsolute(configured))
-    )
+    if (!isQualifiedCallerPath(configured, platform))
       throw new ApktoolConfigurationFailure(
         "not_absolute",
         `${APKTOOL_COMMAND_ENV} must be an absolute path to the apktool launcher`,
@@ -297,7 +297,7 @@ export const inspectApktoolClient = async (
     throw new ApktoolConfigurationFailure(
       "launcher_unsupported",
       `The selected apktool launcher cannot be run through cmd.exe: ${cause.message}`,
-      `Set ${APKTOOL_COMMAND_ENV} to a launcher path without cmd.exe metacharacters (" % ^ ! & | < >), or to a native apktool executable.`,
+      `Set ${APKTOOL_COMMAND_ENV} to a native apktool executable, or to a launcher path whose arguments do not contain quotes, line breaks, or percent expansions.`,
       {
         selected_command: selection.command,
         command_source: selection.commandSource,
@@ -488,28 +488,6 @@ const versionProbeFailure = (
       )
     );
   if (inspectionCancellation !== undefined) return inspectionCancellation;
-  if (
-    preparation !== undefined &&
-    !(cause instanceof OwnedCommandFailure && cause.reason === "timeout")
-  )
-    return new ProviderAdapterError("apktool", "inspect_apktool_client", {
-      cause,
-      diagnostics: {
-        stage: "ownership_preparation",
-        ...(!(preparation instanceof DarwinProcessOwnershipInspectionError) ||
-        preparation.compilerOutcome === undefined
-          ? {}
-          : {
-              compiler_outcome: jsonValueSchema.parse(
-                preparation.compilerOutcome,
-              ),
-            }),
-      },
-      ...(!(preparation instanceof DarwinProcessOwnershipInspectionError) ||
-      preparation.capturedOutput === undefined
-        ? {}
-        : { capturedOutput: preparation.capturedOutput }),
-    });
   if (cause instanceof OwnedCommandFailure && cause.reason === "timeout")
     return new AnalysisTimeoutError(
       "inspect_apktool_client",
@@ -520,7 +498,8 @@ const versionProbeFailure = (
         ...apktoolVersionProbeTimeoutGuidance(),
       },
     );
-  const launch = launcherFailureOf(cause);
+  const launch =
+    preparationHostCapacityFailure(cause) ?? launcherFailureOf(cause);
   // The host, not the selected launcher, refused this launch.
   if (launch?.kind === "host-exhausted" || launch?.kind === "argument-list")
     return classifyLaunchFailure(launch, {
@@ -537,6 +516,12 @@ const versionProbeFailure = (
         },
       },
     });
+  if (preparation !== undefined)
+    return ownershipPreparationError(
+      "apktool",
+      "inspect_apktool_client",
+      cause,
+    );
   if (launch?.kind === "missing" || launch?.kind === "not_executable") {
     const execDenied = launch.kind === "not_executable";
     return new ApktoolConfigurationFailure(

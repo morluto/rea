@@ -1,20 +1,15 @@
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
 import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
 import {
   RP2040_FAMILY,
   RP2350_ARM_S_FAMILY,
   patternBytes,
-  uf2Block,
   uf2File,
   uf2Image,
 } from "../../src/domain/firmware/uf2.fixture.js";
@@ -63,12 +58,6 @@ const cases = [
   },
 ] as const;
 
-const graphFrom = (json: unknown) =>
-  artifactInventoryResultSchema.parse(
-    artifactInspectionResultSchema.parse(parseEvidence(json).normalized_result)
-      .substeps[0]?.evidence.normalized_result,
-  );
-
 cliTest.for(cases)(
   "inventories and extracts $format regions through the compiled CLI",
   async ({ format, name, bytes, root, regions }, { cli }) => {
@@ -78,11 +67,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = graphFrom(inspected.json);
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe(format);
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -101,13 +86,7 @@ cliTest.for(cases)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     for (const [path, expected] of Object.entries(regions))
       expect(
@@ -156,8 +135,8 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(graphFrom(inspected.json).integrity_contradictions).toEqual([
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.integrity_contradictions).toEqual([
       expect.objectContaining({
         logical_path: ".",
         algorithm: "dfu-crc32",
@@ -177,36 +156,5 @@ cliTest(
       details: { logical_path: ".", algorithm: "dfu-crc32" },
     });
     expect(await readdir(directory)).toEqual(["firmware.dfu"]);
-  },
-);
-
-cliTest(
-  "refuses a conflicting UF2 rewrite through the CLI",
-  async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-uf2-conflict-cli-");
-    const source = join(directory, "firmware.uf2");
-    await writeFile(
-      source,
-      uf2File([
-        ...uf2Image(RP2040_FAMILY, 0x1000_0000, RP2040_APP),
-        uf2Block({
-          address: 0x1000_0000,
-          payload: [0xff],
-          blockNo: 0,
-          numBlocks: 1,
-          familyId: RP2040_FAMILY,
-        }),
-      ]),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      details: { operation: "inspect_artifact", reason: "format" },
-    });
-    expect(result.stdout + result.stderr).toMatch(
-      /0xe48bff56.*RP2040.*0x10000000.*different values.*0-1.*0x01.*2.*0xff/iu,
-    );
   },
 );

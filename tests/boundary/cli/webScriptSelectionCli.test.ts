@@ -1,3 +1,5 @@
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import { access, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -18,18 +20,9 @@ import {
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const registeredExportCommand = () => {
-  const commands = new Map<string, { run(input: unknown): Promise<unknown> }>();
-  const cli = {
-    command: (
-      name: string,
-      definition: { run(input: unknown): Promise<unknown> },
-    ) => {
-      commands.set(name, definition);
-      return cli;
-    },
-  } as unknown as Parameters<typeof registerWebScriptCommands>[0];
+  const cli = createCommandCli();
   registerWebScriptCommands(cli, pino({ enabled: false }));
-  return commands.get(cliCommandFor("export_web_scripts"))!;
+  return cliCommand(cli, cliCommandFor("export_web_scripts"))!.definition;
 };
 
 it("forwards an interrupt into the export workflow and reports cancellation", async () => {
@@ -47,6 +40,9 @@ it("forwards an interrupt into the export workflow and reports cancellation", as
   const previousExitCode = process.exitCode;
   try {
     const output = await command.run({
+      structuredOutput: false,
+      stdoutIsTerminal: false,
+      options: {},
       args: {
         capturePath: "/unused/capture.json",
         outputDirectory: "/unused/out",
@@ -78,6 +74,9 @@ it.each(["cleanup failure", "cancellation during cleanup"] as const)(
     const previousExitCode = process.exitCode;
     try {
       const output = await command.run({
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+        options: {},
         args: {
           capturePath: "/unused/capture.json",
           outputDirectory: "/unused/out",
@@ -108,6 +107,9 @@ it("closes export resources when the operation throws", async () => {
     .mockResolvedValue();
   try {
     const output = await command.run({
+      structuredOutput: false,
+      stdoutIsTerminal: false,
+      options: {},
       args: {
         capturePath: "/unused/capture.json",
         outputDirectory: "/unused/out",
@@ -190,9 +192,12 @@ cliTest(
       expect(response.json).toMatchObject({
         code: "invalid_request",
         category: "invalid_input",
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "export_web_scripts",
+        // A schema-valid path the filesystem refused: the fix is named,
+        // not the input schema.
+        remediation: {
+          action: expect.stringContaining(
+            "Choose a different destination path",
+          ),
         },
         details: {
           operation: "export_web_scripts",

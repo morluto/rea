@@ -7,6 +7,7 @@ import {
   AnalysisCleanupLease,
 } from "../resources/index.js";
 import { PrivateRuntimeRootUnavailableError } from "../domain/privateRuntimeRootUnavailableError.js";
+import { RuntimeControlUnavailableError } from "../domain/runtimeControlUnavailableError.js";
 
 import {
   requireWindowsNativeAuthority,
@@ -15,6 +16,7 @@ import {
   type WindowsNativeAuthority,
 } from "./WindowsNativeLoader.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const runtimeSchema = windowsFileIdentitySchema.extend({
   path: z.string(),
@@ -57,6 +59,23 @@ export class WindowsSnapshotCancelledError extends Error {
   }
 }
 
+/** A staged file must not fall back to an immutable lease or path-based write. */
+export class WindowsRuntimeWriteTransientUnavailableError extends RuntimeControlUnavailableError {
+  readonly code = "windows-native-control-unavailable";
+  readonly control = "runtime-write-transient";
+
+  constructor() {
+    super(
+      "The Windows native artifact does not support transient private-runtime writes required by this source checkout.",
+      {
+        remediationAction:
+          "Matching package version alone is insufficient for a source checkout. Build the Windows native artifact from this exact source checkout using native/windows/README.md, or use the matching published release's source and artifact together. Repeating this request with the unchanged artifact will not succeed.",
+      },
+    );
+    this.name = "WindowsRuntimeWriteTransientUnavailableError";
+  }
+}
+
 const RUNTIME_CLEANUP_ATTEMPTS = 10;
 const RUNTIME_CLEANUP_RETRY_DELAY_MS = 100;
 
@@ -68,7 +87,7 @@ export class WindowsPrivateRuntime {
   #pending: Promise<unknown> | undefined;
   #closed = false;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   // Admitted files whose close failed. Removal retries these wrappers before
   // the native tree walk. Dropping them leaves ancestor handles until GC, and
   // those handles can make runtime_close fail with a sharing violation.
@@ -127,6 +146,8 @@ export class WindowsPrivateRuntime {
    */
   writeTransientFile(relativePath: string, content: string): void {
     this.#assertOpen();
+    if (this.authority.inspection.runtimeWriteTransient !== true)
+      throw new WindowsRuntimeWriteTransientUnavailableError();
     this.authority.call("runtime_write_transient", [
       this.observation.handle,
       relativePath,
@@ -241,11 +262,7 @@ export class WindowsPrivateRuntime {
   /** Remove owned objects by handle, unlinking reparse entries without traversal. */
   close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#remove().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#remove());
   }
 
   #assertOpen(): void {

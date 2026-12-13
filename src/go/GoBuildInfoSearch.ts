@@ -1,11 +1,52 @@
 import type { FileMapping } from "../domain/virtualFileMapping.js";
 import {
   BinaryFormatFailure,
-  BinaryReader,
   mappedFileOffset,
   type BinaryContainer,
 } from "../domain/binaryContainer.js";
 import { firstKeyed, keyedBy, uniqueKeyed } from "../domain/keyedCollection.js";
+
+const buildInfoSectionRange = (
+  fileSize: number,
+  format: BinaryContainer["format"],
+  {
+    format: sectionFormat,
+    declared_range: { offset, size },
+    address,
+  }: Extract<BinaryContainer["sections"][number], { format: "elf" | "macho" }>,
+): FileMapping => {
+  const label =
+    sectionFormat === "elf"
+      ? "ELF build-info section"
+      : "Mach-O build-info section";
+  const length = BigInt(fileSize);
+  if (offset < 0n || offset > length)
+    throw new BinaryFormatFailure(
+      "malformed",
+      `${label} range is outside the file`,
+      {
+        format,
+        field: label,
+        ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
+        offset <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? { offset: Number(offset) }
+          : {}),
+      },
+    );
+  if (size < 0n)
+    throw new BinaryFormatFailure("malformed", `${label} size is negative`, {
+      format,
+      offset: Number(offset),
+      field: label,
+    });
+  if (size > length - offset)
+    throw new BinaryFormatFailure(
+      "truncated",
+      `${label} range is outside the file`,
+      { format, offset: Number(offset), field: label },
+    );
+  return { address, offset: Number(offset), size: Number(size) };
+};
 
 export interface GoBuildInfoSearchRange extends FileMapping {
   /** Native file mapping containing inline strings after a named Mach-O header. */
@@ -55,15 +96,9 @@ const fallbackSearchRanges = (
 
 /** Go owns build-info section selection and validity; native readers only own container facts. */
 export const goBuildInfoSearch = (
-  bytes: Buffer,
+  fileSize: number,
   container: BinaryContainer,
 ): readonly GoBuildInfoSearchRange[] => {
-  const reader = new BinaryReader(
-    bytes,
-    container.byte_order === "little",
-    container.format,
-  );
-  const named: GoBuildInfoSearchRange[] = [];
   // The build-info section is declared once; a repeat leaves Go's reader
   // with no defined choice, whatever the repeated sections contain.
   const selected = uniqueKeyed(
@@ -84,78 +119,62 @@ export const goBuildInfoSearch = (
         : "Mach-O has ambiguous build-info sections",
     );
   const section = selected.value;
-  if (section !== undefined) {
-    if (section.format === "elf") {
-      if (section.type !== 1)
-        throw new BinaryFormatFailure(
-          "malformed",
-          "ELF build-info section is not file-backed data",
-        );
-      if (section.compressed)
-        throw new BinaryFormatFailure(
-          "unsupported",
-          "Compressed ELF build-info sections are unsupported",
-          { undecodedContent: true },
-        );
-      const search = {
-        ...reader.fileRange(
-          section.declared_range.offset,
-          section.declared_range.size,
-          "ELF build-info section",
-        ),
-        address: section.address,
-      };
-      if (
-        mappedFileOffset(
-          container.mappings,
-          search.address,
-          search.size,
-          container.zero_fills,
-        ) !== search.offset
-      )
-        throw new BinaryFormatFailure(
-          "malformed",
-          "ELF build-info section disagrees with its load mapping",
-        );
-      named.push(search);
-    } else if (section.format === "macho") {
-      if (section.segment_unmapped)
-        throw new BinaryFormatFailure(
-          "malformed",
-          "Mach-O build-info section is in an unmapped segment",
-        );
-      if (section.segment_mapping === null)
-        throw new BinaryFormatFailure(
-          "malformed",
-          "Mach-O build-info section is not file mapped",
-        );
-      if ([1, 0xc, 0x12].includes(section.type))
-        throw new BinaryFormatFailure(
-          "malformed",
-          "Mach-O build-info section is zero-fill data",
-        );
-      const search = {
-        ...reader.fileRange(
-          section.declared_range.offset,
-          section.declared_range.size,
-          "Mach-O build-info section",
-        ),
-        address: section.address,
-        inline_mapping: section.segment_mapping,
-      };
-      if (
-        mappedFileOffset(
-          [section.segment_mapping],
-          search.address,
-          search.size,
-        ) !== search.offset
-      )
-        throw new BinaryFormatFailure(
-          "malformed",
-          "Mach-O build-info section disagrees with its segment",
-        );
-      named.push(search);
-    }
+  if (section?.format === "elf") {
+    if (section.type !== 1)
+      throw new BinaryFormatFailure(
+        "malformed",
+        "ELF build-info section is not file-backed data",
+      );
+    if (section.compressed)
+      throw new BinaryFormatFailure(
+        "unsupported",
+        "Compressed ELF build-info sections are unsupported",
+        { undecodedContent: true },
+      );
+    const search = buildInfoSectionRange(fileSize, container.format, section);
+    if (
+      mappedFileOffset(
+        container.mappings,
+        search.address,
+        search.size,
+        container.zero_fills,
+      ) !== search.offset
+    )
+      throw new BinaryFormatFailure(
+        "malformed",
+        "ELF build-info section disagrees with its load mapping",
+      );
+    return [search];
   }
-  return named.length > 0 ? named : fallbackSearchRanges(container);
+  if (section?.format === "macho") {
+    if (section.segment_unmapped)
+      throw new BinaryFormatFailure(
+        "malformed",
+        "Mach-O build-info section is in an unmapped segment",
+      );
+    if (section.segment_mapping === null)
+      throw new BinaryFormatFailure(
+        "malformed",
+        "Mach-O build-info section is not file mapped",
+      );
+    if ([1, 0xc, 0x12].includes(section.type))
+      throw new BinaryFormatFailure(
+        "malformed",
+        "Mach-O build-info section is zero-fill data",
+      );
+    const search = buildInfoSectionRange(fileSize, container.format, section);
+    if (
+      mappedFileOffset(
+        [section.segment_mapping],
+        search.address,
+        search.size,
+      ) !== search.offset
+    )
+      throw new BinaryFormatFailure(
+        "malformed",
+        "Mach-O build-info section disagrees with its segment",
+      );
+    return [{ ...search, inline_mapping: section.segment_mapping }];
+  }
+  return fallbackSearchRanges(container);
 };

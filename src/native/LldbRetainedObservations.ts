@@ -1,4 +1,5 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import {
   NATIVE_CALL_CAPTURE_DEFAULTS,
   type NativeCallCaptureLimits,
@@ -110,7 +111,6 @@ const parseLldbObservationJournal = (bytes: Uint8Array): ParsedLldbJournal => {
   const events: ParsedLldbJournal["events"] = [];
   const otherStops: string[] = [];
   const limitations: string[] = [];
-  const decoder = strictUtf8Decoder("preserve");
   let malformedCount = 0;
   let firstMalformedRow: number | undefined;
   let start = 0;
@@ -126,13 +126,19 @@ const parseLldbObservationJournal = (bytes: Uint8Array): ParsedLldbJournal => {
       malformedCount += 1;
       firstMalformedRow ??= rowNumber;
     };
-    let row: unknown;
+    let text: string;
     try {
-      row = JSON.parse(decoder.decode(line));
+      text = decodeStrictUtf8(line, "preserve");
     } catch {
       markMalformed();
       continue;
     }
+    const parsed = parseJsonWithDuplicatePolicy(text, "reject");
+    if (!parsed.ok) {
+      markMalformed();
+      continue;
+    }
+    const row = parsed.value;
     if (
       typeof row !== "object" ||
       row === null ||

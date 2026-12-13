@@ -154,8 +154,8 @@ it("reaches input admission when the workspace parent is usable", async () => {
 it.each([
   ["ENOSPC", "resource_constraint", "Free disk space or quota"],
   ["EDQUOT", "resource_constraint", "Free disk space or quota"],
-  ["EMFILE", "execution_failure", "open-file limit"],
-  ["ENFILE", "execution_failure", "open-file limit"],
+  ["EMFILE", "resource_constraint", "open-file limit"],
+  ["ENFILE", "resource_constraint", "open-file limit"],
   ["EROFS", "execution_failure", "TMPDIR"],
 ])(
   "classifies simulated %s allocation by its storage or descriptor cause",
@@ -168,9 +168,20 @@ it.each([
     );
     expect(error).toMatchObject({
       code: expected,
+      // Descriptor pressure clears once other work releases descriptors.
+      retryable: code === "EMFILE" || code === "ENFILE",
       remediation: { action: expect.stringContaining(recovery) as unknown },
     });
-    if (expected === "resource_constraint")
+    if (code === "EMFILE" || code === "ENFILE")
+      expect(error.details).toMatchObject({
+        resource: "capacity",
+        reported_limits: {
+          workspace_path: null,
+          path: template,
+          system_code: code,
+        },
+      });
+    else if (expected === "resource_constraint")
       expect(error.details).toMatchObject({
         resource: "file-size",
         reported_limits: {
@@ -221,7 +232,7 @@ test.skipIf(process.platform === "win32" || !nonRoot)(
 it("still reports a capture over the snapshot budget as a file-size limit", async () => {
   const root = await createTestTempDirectory("rea-pcap-workspace-");
   const capture = join(root, "oversized.pcap");
-  // Sparse: one byte over the 2 GiB owned-snapshot allowance, no data blocks.
+  // Sparse: one byte over the default producer_limits.input_bytes, no data blocks.
   const handle = await open(capture, "w");
   await handle.truncate(2 * 1024 ** 3 + 1);
   await handle.close();
@@ -234,12 +245,22 @@ it("still reports a capture over the snapshot budget as a file-size limit", asyn
     details: {
       resource: "file-size",
       reported_limits: { max_capture_bytes: 2 * 1024 ** 3 },
-      refusal: {
-        kind: "fixed_ceiling",
-        allowance_kind: "input",
-        limit: 2 * 1024 ** 3,
-        unit: "bytes",
+      limit: {
+        control_kind: "parameter",
+        parameter: "producer_limits.input_bytes",
+        effective_value: 2 * 1024 ** 3,
+        default_value: 2 * 1024 ** 3,
+        applies_at: "next_call",
+        required_value: 2 * 1024 ** 3 + 1,
       },
+      refusal: {
+        kind: "adjustable_budget",
+        control: "producer_limits.input_bytes",
+        required_value: 2 * 1024 ** 3 + 1,
+      },
+    },
+    remediation: {
+      action: `inspect_pcap_capture reached its producer_limits.input_bytes budget of ${String(2 * 1024 ** 3)} bytes. Pass a larger producer_limits.input_bytes on the next inspect_pcap_capture call (at least ${String(2 * 1024 ** 3 + 1)} bytes; range 1..${String(Number.MAX_SAFE_INTEGER)} bytes), then retry.`,
     },
   });
   expect(

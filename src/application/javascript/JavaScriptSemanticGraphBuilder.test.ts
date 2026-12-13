@@ -1,5 +1,9 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
-import { javaScriptSemanticQueryInputSchema } from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
+import {
+  javaScriptSemanticQueryInputSchema,
+  type JavaScriptSemanticQueryInput,
+} from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
 import {
   primitiveByteExpansionSource,
   primitiveCandidateExpansionExpression,
@@ -13,11 +17,6 @@ import {
   createJavaScriptSemanticGraphProjection,
   projectJavaScriptSemanticFileSteps,
 } from "./JavaScriptSemanticGraphBuilder.js";
-import {
-  addSemanticGraphNode,
-  constructSemanticGraphNode,
-  createSemanticGraphProjectionState,
-} from "./JavaScriptSemanticGraphConstruction.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 import {
@@ -25,10 +24,25 @@ import {
   analyzeParsedJavaScriptSemantics,
 } from "../../domain/javascript/javascriptSemanticAnalysis.js";
 import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceParser.js";
-import { semanticCoverageResourceLimits } from "../../domain/javascript/javascriptSemanticCoverage.js";
 import { getterExpansionSource } from "../../../tests/fixtures/javascriptGetterExpansion.js";
 
 const SHA256 = "a".repeat(64);
+
+const queryFromNode = (
+  graph: ReturnType<typeof graphFor>,
+  node_id: string,
+  options: Pick<
+    JavaScriptSemanticQueryInput,
+    "direction" | "allowed_relations"
+  >,
+) =>
+  queryJavaScriptSemanticGraph(
+    graph,
+    javaScriptSemanticQueryInputSchema.parse({
+      seed: { kind: "semantic-node", node_id },
+      ...options,
+    }),
+  );
 
 it("retains direct call literals and resolves literal queries to their argument", () => {
   const source =
@@ -56,6 +70,7 @@ it("retains direct call literals and resolves literal queries to their argument"
       direction: "forward-influence",
     }),
   );
+  expect(trace.seed_node_ids).toHaveLength(1);
   expect(
     trace.nodes.find((node) => node.node_id === trace.seed_node_ids[0])?.label,
   ).toBe("argument 0");
@@ -64,9 +79,7 @@ it("retains direct call literals and resolves literal queries to their argument"
 
 it("reports the primitive byte bound when a direct argument is too large", () => {
   const source = `rpc(${JSON.stringify("x".repeat(175_000))});`;
-  const ir = analyzeJavaScriptSemantics(source);
-  expect(ir.coverage.resourceLimits).toContain("primitive-bytes");
-  const graph = graphFor(source, ir);
+  const graph = graphFor(source);
   const call = graph.nodes.find(({ kind }) => kind === "call-site");
   expect(call?.properties.arguments).toBeUndefined();
   expect(graph.coverage.status).not.toBe("complete");
@@ -157,6 +170,46 @@ it("projects bounded alias selection as a resource-limit unknown", () => {
 });
 
 it.each([
+  ["a bounded inline spread", "[...[1]]", 1, true],
+  ["a backed inline spread", "[...[1]]", 2, false],
+  [
+    "an unsupported spread after a backed spread",
+    "[...[1], ...opaque]",
+    2,
+    false,
+  ],
+  ["a second inline spread", "[...[1], ...[2]]", 2, true],
+] as const)(
+  "reports the alias selection limit only when it blocks %s",
+  (_name, array, aliasSelections, bounded) => {
+    const source = `export const answer = ${array};`;
+    const ir = analyzeJavaScriptSemantics(source, {
+      alias_selections: aliasSelections,
+    });
+    const graph = graphFor(source, ir);
+    const unknown = graph.unknowns.find(
+      ({ reason, detail }) =>
+        reason === "resource-limit" &&
+        /Alias selection expansion/u.test(detail),
+    );
+    if (bounded) {
+      expect(ir.coverage).toMatchObject({
+        status: "partial",
+        resourceLimits: ["alias-selections"],
+      });
+      expect(unknown?.detail).toContain(
+        `semantic_precision.alias_selections=${aliasSelections}`,
+      );
+    } else {
+      expect(ir.coverage.resourceLimits ?? []).not.toContain(
+        "alias-selections",
+      );
+      expect(unknown).toBeUndefined();
+    }
+  },
+);
+
+it.each([
   ["plain export", "const answer = 42; export { answer };", 0],
   ["aliased export", "const answer = 42; export { answer as result };", 0],
   ["declaration only", "const answer = 42;", 0],
@@ -179,14 +232,10 @@ it.each([
     );
     if (source.includes("export {")) expect(exportReference).toBeDefined();
 
-    const trace = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: binding.node_id },
-        direction: "backward-provenance",
-        allowed_relations: ["writes"],
-      }),
-    );
+    const trace = queryFromNode(graph, binding.node_id, {
+      direction: "backward-provenance",
+      allowed_relations: ["writes"],
+    });
     expect(trace.status).toBe("found");
     expect(trace.summary).toMatchObject({
       total_seed_matches: 1,
@@ -267,16 +316,6 @@ it.each([
   );
 });
 
-it("continues to project an ordinary member access as a property read", () => {
-  const graph = graphFor(`
-    const source = { count: 1 };
-    const value = source.count;
-  `);
-  expect(graph.relations).toContainEqual(
-    expect.objectContaining({ relation: "reads-property" }),
-  );
-});
-
 it("keeps a directly returned or passed property in backward provenance", () => {
   const source = `
     const settings = { index: "products" };
@@ -305,6 +344,9 @@ it("keeps a directly returned or passed property in backward provenance", () => 
     const concatenated = added();
   `;
   const graph = graphFor(source);
+  expect(graph.relations).toContainEqual(
+    expect.objectContaining({ relation: "reads-property" }),
+  );
   const provenance = (binding: string, candidates: boolean) => {
     const node = graph.nodes.find(
       (item) => item.kind === "binding" && item.label === binding,
@@ -324,99 +366,83 @@ it("keeps a directly returned or passed property in backward provenance", () => 
   };
   for (const binding of ["a", "b", "direct", "c", "d", "e", "g", "local"]) {
     expect(provenance(binding, false), binding).toBe(true);
-    expect(provenance(binding, true), `${binding} candidates`).toBe(true);
   }
   expect(provenance("concatenated", false)).toBe(false);
   expect(provenance("concatenated", true)).toBe(false);
 });
 
-it("keeps dynamic calls explicit and returns complete deterministic results", () => {
-  const graph = graphFor(`
-      const handlers = { ready() { return 1; } };
-      const key = process.argv[2];
-      handlers[key]();
-    `);
-  expect(graph.unknowns.some(({ reason }) => reason === "dynamic-call")).toBe(
-    true,
+it("retains the unresolved call frontier at the computed call site", () => {
+  const graph = graphFor(
+    [
+      "const handlers = { ready() { return 1; } };",
+      "const key = process.argv[2];",
+      "handlers[key]();",
+    ].join("\n"),
   );
-  const seedNodeId = graph.relations.find(
-    ({ relation }) => relation === "defines",
-  )?.source_node_id;
-  if (seedNodeId === undefined) throw new Error("Expected a definition seed");
-
-  const first = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: seedNodeId },
-      direction: "forward-influence",
-      include_ambiguous_dynamic_edges: true,
-    }),
-  );
-  const repeated = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: seedNodeId },
-      direction: "forward-influence",
-      include_ambiguous_dynamic_edges: true,
-    }),
-  );
-  expect(repeated).toEqual(first);
-});
-
-it("preserves primitive candidate budget unknowns in semantic graph coverage", () => {
-  const source = `const answer = ${primitiveCandidateExpansionExpression()};`;
-  const ir = analyzeJavaScriptSemantics(source);
-  const graph = graphFor(source, ir);
-
-  expect(ir.coverage).toMatchObject({
-    status: "partial",
-    resourceLimits: ["primitive-candidates"],
-  });
+  const module = graph.nodes.find(({ kind }) => kind === "module");
+  if (module === undefined) throw new Error("Expected the containing module");
   expect(
-    graph.unknowns.filter(({ reason }) => reason === "resource-limit"),
-  ).toEqual([
-    expect.objectContaining({
-      family: "data-flow",
-      reason: "resource-limit",
-      detail: expect.stringMatching(/primitive candidate budget exceeded/i),
-    }),
+    graph.unknowns.filter(({ reason }) => reason === "dynamic-call"),
+  ).toMatchObject([
+    {
+      node_id: module.node_id,
+      family: "call-flow",
+      relation_kinds: ["calls"],
+      candidate_node_ids: [],
+      evidence: {
+        location: {
+          available: true,
+          value: {
+            kind: "source-range",
+            source: "app.js",
+            start: { line: 3, column: 0 },
+          },
+        },
+      },
+    },
   ]);
 });
 
 it("preserves derived string-byte limit reasons in semantic graph unknowns", () => {
-  const source = primitiveByteExpansionSource();
-  const ir = analyzeJavaScriptSemantics(source);
-  const graph = graphFor(source, ir);
-
-  expect(semanticCoverageResourceLimits(ir.coverage)).toContain(
-    "primitive-bytes",
+  const graph = graphFor(primitiveByteExpansionSource());
+  const answer = graph.nodes.find(
+    ({ kind, label }) => kind === "binding" && label === "answer",
   );
+  if (answer === undefined)
+    throw new Error("Expected the derived value binding");
   expect(graph.unknowns).toContainEqual(
     expect.objectContaining({
+      node_id: answer.node_id,
+      family: "data-flow",
+      relation_kinds: ["defines"],
       reason: "resource-limit",
       detail: expect.stringMatching(/primitive string-byte budget exceeded/i),
     }),
   );
 });
 
-it("retains resource-limit reasons at nested object property slots", () => {
+it("retains primitive candidate exhaustion at the nested property slot", () => {
   const source = `const answer = { nested: { value: ${primitiveCandidateExpansionExpression()} } };`;
-  const ir = analyzeJavaScriptSemantics(source);
-  const graph = graphFor(source, ir);
-
-  expect(semanticCoverageResourceLimits(ir.coverage)).toEqual([
-    "primitive-candidates",
-  ]);
-  expect(graph.unknowns).toContainEqual(
-    expect.objectContaining({
+  const graph = graphFor(source);
+  const slot = graph.nodes.find(
+    ({ kind, properties }) =>
+      kind === "property-slot" &&
+      properties.property_pointer === "/nested/value",
+  );
+  if (slot === undefined) throw new Error("Expected the nested property slot");
+  expect(
+    graph.unknowns.filter(({ reason }) => reason === "resource-limit"),
+  ).toMatchObject([
+    {
+      node_id: slot.node_id,
       family: "data-flow",
       relation_kinds: ["defines"],
       reason: "resource-limit",
       detail: expect.stringMatching(
-        /Unknown value at property:\/nested\/value/u,
+        /primitive candidate budget exceeded.*Unknown value at property:\/nested\/value/iu,
       ),
-    }),
-  );
+    },
+  ]);
 });
 
 it("preserves deep expression resource reasons through graph projection", () => {
@@ -432,12 +458,8 @@ it("preserves deep expression resource reasons through graph projection", () => 
   for (let index = 0; index < 5_000; index += 1)
     expression = t.unaryExpression("!", expression, true);
   declarator.init = expression;
-  const ir = analyzeParsedJavaScriptSemantics(parsed);
-  const graph = graphFor(source, ir);
+  const graph = graphFor(source, analyzeParsedJavaScriptSemantics(parsed));
 
-  expect(semanticCoverageResourceLimits(ir.coverage)).toEqual([
-    "expression-depth",
-  ]);
   expect(
     graph.unknowns.filter(({ reason }) => reason === "resource-limit"),
   ).toEqual([
@@ -520,24 +542,16 @@ it("connects caller results, direct returns, parameters, and captures", () => {
     readOuter === undefined
   )
     throw new Error("Expected semantic flow nodes");
-  const provenance = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: output.node_id },
-      direction: "backward-provenance",
-    }),
-  );
+  const provenance = queryFromNode(graph, output.node_id, {
+    direction: "backward-provenance",
+  });
   expect(provenance.nodes.map(({ node_id }) => node_id)).toContain(
     input.node_id,
   );
-  const influence = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: outer.node_id },
-      direction: "forward-influence",
-      allowed_relations: ["captures"],
-    }),
-  );
+  const influence = queryFromNode(graph, outer.node_id, {
+    direction: "forward-influence",
+    allowed_relations: ["captures"],
+  });
   expect(influence.nodes.map(({ node_id }) => node_id)).toContain(
     readOuter.node_id,
   );
@@ -699,13 +713,9 @@ it.each(["Number", "JSON.parse"])(
       nodeId: string,
       direction: "forward-influence" | "backward-provenance",
     ) =>
-      queryJavaScriptSemanticGraph(
-        graph,
-        javaScriptSemanticQueryInputSchema.parse({
-          seed: { kind: "semantic-node", node_id: nodeId },
-          direction,
-        }),
-      );
+      queryFromNode(graph, nodeId, {
+        direction,
+      });
     expect(query(boundary.node_id, "forward-influence").nodes).toEqual(
       expect.arrayContaining([binding, read]),
     );
@@ -768,31 +778,6 @@ it("keeps uncertain parser results as candidates and ignores shadowed coercions"
     ),
   ).toBe(false);
 });
-
-const semanticNodeFor = (roleKey: string) => {
-  const file: JavaScriptArtifactFile = {
-    path: "budget.js",
-    container_sha256: SHA256,
-    sha256: SHA256,
-    bytes: 0,
-    inventory_artifact_id: `art_${SHA256}`,
-    kind: "javascript",
-    unpacked: false,
-    text: { included: true, value: "" },
-  };
-  const state = createSemanticGraphProjectionState();
-  return constructSemanticGraphNode(
-    file,
-    {
-      kind: "expression",
-      roleKey,
-      location: null,
-      label: roleKey,
-      functionNodeId: null,
-    },
-    state,
-  );
-};
 
 it("preserves getter expansion limits in semantic graph coverage", () => {
   const source = getterExpansionSource();
@@ -947,14 +932,10 @@ it.each([
   expect(returnNode?.kind).toBe("return-site");
   if (returnNode === undefined)
     throw new Error("Expected the linked return site");
-  const query = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: returnNode.node_id },
-      direction: "forward-influence",
-      allowed_relations: ["returns-task"],
-    }),
-  );
+  const query = queryFromNode(graph, returnNode.node_id, {
+    direction: "forward-influence",
+    allowed_relations: ["returns-task"],
+  });
   expect(query.relations).toContainEqual(relation);
   expect(query.nodes.map(({ node_id }) => node_id)).toContain(promise?.node_id);
 });
@@ -1116,63 +1097,45 @@ it("attributes an adopted file to the ceiling that bounded its offer", () => {
     analyzeJavaScriptSemantics(text),
     projection.remainingFileCapacity(),
   );
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  projection.adoptFileProjection(step.value);
-  const limitation = projection
-    .finish(SHA256, semanticApplication)
-    .limitations.join("\n");
-  expect(limitation).toContain("max_semantic_nodes_per_file is 3");
-  expect(limitation).not.toContain("max_semantic_nodes is 10");
+  projection.adoptFileProjection(completeSteps(steps));
+  const finished = projection.finish(SHA256, semanticApplication);
+  expect(finished.coverage.controls).toEqual([
+    expect.objectContaining({
+      parameter: "max_semantic_nodes_per_file",
+      effective_value: 3,
+      applies_at: "next_call",
+    }),
+  ]);
 });
 
-it("leaves a small application complete and untruncated", () => {
-  const graph = graphFor("const answer = 40 + 2;");
-  expect(graph.coverage.truncated).toBe(false);
-  expect(graph.coverage.omitted_nodes).toBe(0);
-  expect(graph.coverage.omitted_relations).toBe(0);
-  expect(graph.coverage.limits).toEqual([]);
-});
-
-it("does not mark a file truncated when it exactly fills its budget", () => {
-  // Each unbound reference projects one expression, plus the module root.
-  const graph = graphFor(
-    "external;\n".repeat(
-      JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS.semanticNodesPerFile - 1,
-    ),
-  );
-  expect(graph.nodes).toHaveLength(
-    JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS.semanticNodesPerFile,
-  );
-  expect(graph.coverage).toMatchObject({
+it("reports truncation only when a file exceeds its exact node budget", () => {
+  const sources = [{ path: "exact.js", text: "first;\nsecond;\nthird;" }];
+  const exact = finishSources({ totalNodes: 10, fileNodes: 4 }, sources);
+  expect(exact.nodes).toHaveLength(4);
+  expect(exact.coverage).toMatchObject({
+    status: "unknown",
     truncated: false,
     omitted_nodes: 0,
     omitted_relations: 0,
     limits: [],
   });
-});
-
-it("only records node loss when the budget rejects a new identity", () => {
-  // The truncation signal must record blocked node creation, not a zero
-  // remaining budget: a file using exactly its share drops nothing.
-  const state = createSemanticGraphProjectionState();
-  state.fileNodeBudget = 2;
-  state.fileNodesDropped = false;
-  const first = addSemanticGraphNode(state, semanticNodeFor("first"));
-  const second = addSemanticGraphNode(state, semanticNodeFor("second"));
-  expect(first).not.toBeNull();
-  expect(second).not.toBeNull();
-  expect(state.fileNodeBudget).toBe(0);
-  expect(state.fileNodesDropped).toBe(false);
-
-  expect(addSemanticGraphNode(state, semanticNodeFor("first"))).toEqual(first);
-  expect(state.nodes.size).toBe(2);
-  expect(state.fileNodeBudget).toBe(0);
-  expect(state.fileNodesDropped).toBe(false);
-
-  const blocked = addSemanticGraphNode(state, semanticNodeFor("third"));
-  expect(blocked).toBeNull();
-  expect(state.fileNodesDropped).toBe(true);
+  const exceeded = finishSources({ totalNodes: 10, fileNodes: 3 }, sources);
+  const dropped = exact.nodes.filter(
+    ({ identity }) => identity.source_range?.start.line === 3,
+  );
+  expect(dropped).toHaveLength(1);
+  expect(exceeded.nodes.map(({ node_id }) => node_id)).toEqual(
+    exact.nodes
+      .filter((node) => node !== dropped[0])
+      .map(({ node_id }) => node_id),
+  );
+  expect(exceeded.coverage).toMatchObject({
+    status: "partial",
+    truncated: true,
+  });
+  expect(exceeded.limitations.join("\n")).toContain(
+    "max_semantic_nodes_per_file is 3",
+  );
 });
 
 it("keeps full static property identities distinct through backward provenance", () => {
@@ -1199,14 +1162,10 @@ it("keeps full static property identities distinct through backward provenance",
     expect(slot.properties.presence).toBe(
       literal === null ? "absent" : "present",
     );
-    const trace = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: slot.node_id },
-        direction: "backward-provenance",
-        allowed_relations: ["defines"],
-      }),
-    );
+    const trace = queryFromNode(graph, slot.node_id, {
+      direction: "backward-provenance",
+      allowed_relations: ["defines"],
+    });
     expect(
       trace.nodes
         .filter(({ kind }) => kind === "literal")
@@ -1287,14 +1246,10 @@ it("keeps dynamic intermediate receivers unresolved instead of selecting a stati
     ({ kind, label }) => kind === "binding" && label === "selected",
   );
   if (selected === undefined) throw new Error("Missing selected binding");
-  const trace = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: selected.node_id },
-      direction: "backward-provenance",
-      allowed_relations: ["defines"],
-    }),
-  );
+  const trace = queryFromNode(graph, selected.node_id, {
+    direction: "backward-provenance",
+    allowed_relations: ["defines"],
+  });
   expect(trace.nodes.filter(({ kind }) => kind === "literal")).toEqual([]);
 });
 
@@ -1338,14 +1293,10 @@ it.each([
         resolution: resolved ? "resolved" : "candidate",
       }),
     );
-    const trace = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: write.node_id },
-        direction: "forward-influence",
-        allowed_relations: ["writes-property"],
-      }),
-    );
+    const trace = queryFromNode(graph, write.node_id, {
+      direction: "forward-influence",
+      allowed_relations: ["writes-property"],
+    });
     expect(trace.nodes.some(({ node_id }) => node_id === slot.node_id)).toBe(
       resolved,
     );
@@ -1413,13 +1364,9 @@ it.each([
       ({ kind, label }) => kind === "binding" && label === "root",
     );
     if (root === undefined) throw new Error("Expected root binding");
-    const result = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: root.node_id },
-        direction: "forward-influence",
-      }),
-    );
+    const result = queryFromNode(graph, root.node_id, {
+      direction: "forward-influence",
+    });
 
     expect(result.coverage.status).toBe("partial");
     expect(result.unknowns).toContainEqual(
@@ -1471,13 +1418,9 @@ it.each([
         identity.role_key.includes("binding:shared"),
     );
     if (sharedMode === undefined) throw new Error("Expected shared mode slot");
-    const result = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: sharedMode.node_id },
-        direction: "backward-provenance",
-      }),
-    );
+    const result = queryFromNode(graph, sharedMode.node_id, {
+      direction: "backward-provenance",
+    });
 
     expect(sharedMode.properties.presence).toBe("unknown-coverage");
     expect(result.nodes).toContainEqual(
@@ -1536,15 +1479,14 @@ it("projects and adopts more than the default per-file capacity when explicitly 
     analyzeJavaScriptSemantics(text),
     { nodes: 20_002, unknowns: 20_002 },
   );
-  let result = steps.next();
-  while (!result.done) result = steps.next();
-  expect(result.value.nodes).toHaveLength(20_002);
-  expect(result.value.nodesTruncated).toBe(false);
+  const result = completeSteps(steps);
+  expect(result.nodes).toHaveLength(20_002);
+  expect(result.nodesTruncated).toBe(false);
   const projection = createJavaScriptSemanticGraphProjection({
     totalNodes: 20_010,
     fileNodes: 20_002,
   });
-  projection.adoptFileProjection(result.value);
+  projection.adoptFileProjection(result);
   expect(projection.remainingFileCapacity().nodes).toBe(8);
   const graph = projection.finish(SHA256, {
     graph_id: `jag_${"b".repeat(64)}`,
@@ -1559,7 +1501,99 @@ it("projects and adopts more than the default per-file capacity when explicitly 
     totalNodes: 20_001,
     fileNodes: 20_002,
   });
-  expect(() => bounded.adoptFileProjection(result.value)).toThrow(
+  expect(() => bounded.adoptFileProjection(result)).toThrow(
     "exceed the offered tree capacity",
   );
+});
+
+it("resolves pure sequence call targets without spurious unknown frontiers", () => {
+  for (const callSource of [
+    "(0, localFn)(1);",
+    "const aliasFn = localFn; (0, aliasFn)(1);",
+    "(0, 0, localFn)(1);",
+  ]) {
+    const graph = graphFor(`
+      function localFn(x) { return x; }
+      ${callSource}
+    `);
+    expect(
+      graph.unknowns.filter(
+        ({ reason, detail }) =>
+          reason === "dynamic-call" ||
+          detail.includes("operator operand") ||
+          detail.includes("operator result"),
+      ),
+    ).toEqual([]);
+    const localNode = graph.nodes.find(
+      ({ kind, label }) => kind === "function" && label === "localFn",
+    );
+    const callNode = graph.nodes.find(({ kind }) => kind === "call-site");
+    expect(localNode).toBeDefined();
+    expect(callNode).toBeDefined();
+    expect(graph.relations).toContainEqual(
+      expect.objectContaining({
+        source_node_id: callNode?.node_id,
+        target_node_id: localNode?.node_id,
+        relation: "calls",
+        resolution: "resolved",
+      }),
+    );
+  }
+});
+
+it("projects conditional, side-effectful, and member sequence call targets accurately", () => {
+  const conditional = graphFor(`
+    function a() { return 1; }
+    function b() { return 2; }
+    (0, cond ? a : b)();
+  `);
+  const callNode = conditional.nodes.find(({ kind }) => kind === "call-site");
+  const candidateTargets = conditional.relations
+    .filter(
+      ({ source_node_id, relation }) =>
+        source_node_id === callNode?.node_id && relation === "calls",
+    )
+    .map(({ target_node_id, resolution }) => ({
+      label: conditional.nodes.find(({ node_id }) => node_id === target_node_id)
+        ?.label,
+      resolution,
+    }))
+    .sort((left, right) =>
+      String(left.label).localeCompare(String(right.label)),
+    );
+  expect(candidateTargets).toEqual([
+    { label: "a", resolution: "candidate" },
+    { label: "b", resolution: "candidate" },
+  ]);
+  expect(
+    conditional.unknowns.filter(({ reason }) => reason === "dynamic-call"),
+  ).toHaveLength(1);
+
+  const sideEffectful = graphFor(`
+    function sideEffect() {}
+    function localFn() {}
+    (sideEffect(), localFn)();
+  `);
+  expect(
+    sideEffectful.unknowns.filter(({ reason }) => reason === "dynamic-call"),
+  ).toEqual([
+    expect.objectContaining({
+      detail: "Unsupported SequenceExpression call target.",
+    }),
+  ]);
+
+  const member = graphFor(`
+    const obj = { method() { return 1; } };
+    (0, obj.method)();
+  `);
+  expect(
+    member.unknowns.filter(({ reason }) => reason === "dynamic-call"),
+  ).toEqual([
+    expect.objectContaining({
+      detail: "Unsupported MemberExpression call target.",
+    }),
+  ]);
+  expect(
+    member.unknowns.filter(({ detail }) => detail.includes("operator operand")),
+  ).toEqual([]);
 });

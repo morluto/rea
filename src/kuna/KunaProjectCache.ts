@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   regularFileState,
   sameRegularFileState,
@@ -23,17 +24,17 @@ import {
 } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-import canonicalize from "canonicalize";
 import writeFileAtomic from "write-file-atomic";
-import { z } from "zod";
-import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 
 import {
   ArtifactResourceScope,
   bindArtifactFileCleanup,
   AnalysisCleanupLease,
 } from "../resources/index.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  withDelegatedCleanupOwner,
+} from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisResourceConstraintError,
@@ -53,11 +54,15 @@ import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
 import type { KunaInstallation } from "./KunaInstallation.js";
-import type { KunaDeadline } from "./KunaConfiguration.js";
 import {
-  kunaExportFileNames,
+  DEFAULT_KUNA_CACHE_MAX_BYTES,
+  MAXIMUM_KUNA_CACHE_MAX_BYTES,
+  MINIMUM_KUNA_CACHE_MAX_BYTES,
+  type KunaDeadline,
+} from "./KunaConfiguration.js";
+import {
   exportKunaProject,
   KUNA_EXPORT_OPERATION,
   kunaExportFailureDialect,
@@ -67,150 +72,18 @@ import {
 } from "./KunaProjectExport.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { KunaProcessLauncher } from "./KunaCommand.js";
-import type {
-  KunaInventoryFunction,
-  KunaProjectFunction,
-} from "./KunaProjectFiles.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
 import { releaseProducerIdentity } from "../filesystem/ProducerIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
-
-/** A manifest names five files and their digests; anything larger is not ours. */
-const MANIFEST_MAX_BYTES = 64 * 1024;
-
-const KEY_PATTERN = /^[0-9a-f]{64}$/u;
-
-const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
-
-/** Inputs that determine an export's content. Each one is part of the cache key. */
-export interface KunaProjectKeyInputs {
-  readonly targetSha256: string;
-  readonly targetBasename: string;
-  readonly kunaSha256: string;
-  readonly kunaCommand: string;
-  readonly kunaExecutable: string;
-  readonly kunaVersion: string;
-  /**
-   * `--jobs 1` is Kuna's reference answer; more jobs decompile without
-   * callee-first prototypes and change some bodies.
-   */
-  readonly jobs: number;
-}
-
-/** Content address of one export: every input that can change its bytes. */
-export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
-  sha256Hex(
-    canonicalize({
-      // The entry layout and manifest meaning are REA's code: a new release
-      // keys new entries, and older ones are retired as foreign manifests.
-      producer: releaseProducerIdentity(),
-      target_sha256: inputs.targetSha256,
-      target_basename: inputs.targetBasename,
-      kuna_sha256: inputs.kunaSha256,
-      kuna_command: inputs.kunaCommand,
-      kuna_executable: inputs.kunaExecutable,
-      kuna_version: inputs.kunaVersion,
-      export: { command: "decompile-project", jobs: inputs.jobs },
-    }) ?? "",
-  );
-
-const fileSchema = z.strictObject({
-  path: z.string().min(1),
-  bytes: z.int().nonnegative(),
-  sha256: z.string().regex(SHA256_PATTERN),
-});
-
-const manifestSchema = z
-  .strictObject({
-    producer: z.strictObject({ rea_version: z.string().min(1) }),
-    key: z.string().regex(KEY_PATTERN),
-    inputs: z.strictObject({
-      target_sha256: z.string().regex(SHA256_PATTERN),
-      target_basename: z.string().min(1),
-      kuna_sha256: z.string().regex(SHA256_PATTERN),
-      kuna_command: z.string(),
-      kuna_executable: z.string(),
-      kuna_version: z.string().min(1),
-      jobs: z.int().positive(),
-    }),
-    files: z.strictObject({
-      c: fileSchema,
-      h: fileSchema,
-      asm: fileSchema,
-      readme: fileSchema,
-      inventory: fileSchema,
-    }),
-    summary: z.strictObject({
-      decompiled: z.int().nonnegative(),
-      failed: z.int().nonnegative(),
-    }),
-    created_at: utcDateTimeSchema,
-  })
-  .superRefine(({ files, inputs, key, producer }, context) => {
-    if (producer.rea_version !== releaseProducerIdentity().rea_version)
-      context.addIssue({
-        code: "custom",
-        path: ["producer"],
-        message: "Export cache entry was produced by another REA release",
-      });
-    if (
-      key !==
-      kunaProjectKey({
-        targetSha256: inputs.target_sha256,
-        targetBasename: inputs.target_basename,
-        kunaSha256: inputs.kuna_sha256,
-        kunaCommand: inputs.kuna_command,
-        kunaExecutable: inputs.kuna_executable,
-        kunaVersion: inputs.kuna_version,
-        jobs: inputs.jobs,
-      })
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["key"],
-        message: "Export cache key does not match its producing inputs",
-      });
-    const stem = inputs.target_basename;
-    if (
-      stem.length === 0 ||
-      stem === "." ||
-      stem === ".." ||
-      stem.includes("\0") ||
-      basename(stem) !== stem
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["files", "c", "path"],
-        message: "Export source must use the target's native basename",
-      });
-      return;
-    }
-    const expected = kunaExportFileNames(stem);
-    for (const role of Object.keys(expected) as (keyof typeof expected)[])
-      if (files[role].path !== expected[role])
-        context.addIssue({
-          code: "custom",
-          path: ["files", role, "path"],
-          message: "Export file does not match its producer role and basename",
-        });
-  });
-
-/** Immutable description of one published export, written once at publish. */
-export type KunaProjectManifest = z.infer<typeof manifestSchema>;
-
-/** One verified, published export. */
-export interface KunaProject {
-  readonly fileStates: KunaProjectFileStates;
-  readonly key: string;
-  /** Directory holding the export's `.c`, `.h`, `.asm`, README and inventory. */
-  readonly directory: string;
-  readonly manifest: KunaProjectManifest;
-  /** Decompiled function blocks in `.c` order. */
-  readonly functions: readonly KunaProjectFunction[];
-  /** Every callable entry Kuna found, including imports it does not decompile. */
-  readonly inventory: readonly KunaInventoryFunction[];
-}
+import {
+  KEY_PATTERN,
+  MANIFEST_MAX_BYTES,
+  kunaProjectKey,
+  manifestBytes,
+  parseManifest,
+  type KunaProject,
+  type KunaProjectManifest,
+} from "./KunaCacheManifest.js";
 
 /** Publication succeeded; only its stopped staging still needs cleanup. */
 export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
@@ -237,7 +110,7 @@ export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
           "The immutable project export is published and remains available. Retry only the retained staging cleanup with close_binary; do not rerun the export to recover it.",
       },
     );
-    this.bindCleanupDependencies([cleanup]);
+    withDelegatedCleanupOwner(this, cleanup);
   }
 }
 
@@ -318,11 +191,6 @@ interface InflightBuild {
   waiters: number;
 }
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
-
 /** A file an entry's manifest names is gone, replaced or changed under it. */
 const isDamaged = (cause: unknown): boolean =>
   cause instanceof Error &&
@@ -335,18 +203,6 @@ const isPublishedByAnother = (cause: unknown): boolean =>
   cause instanceof Error &&
   "code" in cause &&
   (cause.code === "EEXIST" || cause.code === "ENOTEMPTY");
-
-const parseManifest = (text: string): KunaProjectManifest | undefined => {
-  try {
-    const parsed = manifestSchema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-const manifestBytes = (manifest: KunaProjectManifest): number =>
-  Object.values(manifest.files).reduce((sum, file) => sum + file.bytes, 0);
 
 /**
  * REA-owned on-disk cache of `kuna decompile-project` exports.
@@ -409,9 +265,9 @@ export class KunaProjectCache {
     }
   >();
   /** Hash descriptors whose close was not confirmed; staging stays until retry. */
-  readonly #retainedHashFiles = new Map<OwnedFileHandle, RetainedHashFile>();
+  readonly #retainedHashFiles = new Map<KunaSpecCloseOwner, RetainedHashFile>();
   /** Keep the exact close lease available for errors bound after a retry ends. */
-  readonly #hashRecords = new WeakMap<OwnedFileHandle, RetainedHashFile>();
+  readonly #hashRecords = new WeakMap<KunaSpecCloseOwner, RetainedHashFile>();
   /** Serialize owner release and staging retirement across concurrent lookups. */
   #hashRetry: Promise<void> = Promise.resolve();
   /** Each resource owner's release, read by the errors reporting it. */
@@ -485,7 +341,7 @@ export class KunaProjectCache {
     try {
       root = await this.#resolveRoot();
     } catch (cause: unknown) {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
     const projects = await this.#admitProjects(root);
@@ -525,7 +381,7 @@ export class KunaProjectCache {
     try {
       text = await readFile(join(entry, "manifest.json"), "utf8");
     } catch (cause: unknown) {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
     const manifest = parseManifest(text);
@@ -607,14 +463,16 @@ export class KunaProjectCache {
   ): Promise<Result<KunaProject, AnalysisError>> {
     if (request.signal?.aborted === true)
       return err(cancelledBy(KUNA_EXPORT_OPERATION, request.signal));
+    const { installation } = request;
     const key = kunaProjectKey({
       targetSha256: request.targetSha256,
       targetBasename: basename(request.targetPath),
-      kunaSha256: request.installation.sha256,
-      kunaCommand: request.installation.configuration.command,
-      kunaExecutable: request.installation.executable,
-      kunaVersion: request.installation.version,
-      jobs: request.installation.configuration.jobs,
+      kunaSha256: installation.sha256,
+      kunaCommand: installation.configuration.command,
+      kunaExecutable: installation.executable,
+      kunaVersion: installation.version,
+      jobs: installation.configuration.jobs,
+      externalSpecs: installation.externalSpecIdentities,
     });
     const running = this.#inflight.get(key);
     // A build whose waiters all left is winding down; a new request starts afresh.
@@ -1143,6 +1001,7 @@ export class KunaProjectCache {
         kuna_executable: request.installation.executable,
         kuna_version: request.installation.version,
         jobs: request.installation.configuration.jobs,
+        external_specs: [...request.installation.externalSpecIdentities],
       },
       files: exported.files,
       summary: exported.summary,
@@ -1157,6 +1016,16 @@ export class KunaProjectCache {
           `This export occupies ${String(total)} bytes, more than the whole Kuna cache may hold.`,
           { cache_max_bytes: this.#maxBytes, export_bytes: total },
           {
+            limit: {
+              control_kind: "environment",
+              environment: "REA_KUNA_CACHE_MAX_BYTES",
+              effective_value: this.#maxBytes,
+              unit: "bytes",
+              minimum: MINIMUM_KUNA_CACHE_MAX_BYTES,
+              maximum: MAXIMUM_KUNA_CACHE_MAX_BYTES,
+              default_value: DEFAULT_KUNA_CACHE_MAX_BYTES,
+              applies_at: "next_startup",
+            },
             remediationAction:
               "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
           },
@@ -1251,7 +1120,7 @@ export class KunaProjectCache {
           : await readFile(join(path, "manifest.json"), "utf8")
               .then(parseManifest)
               .catch((cause: unknown) => {
-                if (isMissing(cause)) return undefined;
+                if (isMissingPathError(cause)) return undefined;
                 throw cause;
               });
       // An owned entry without a valid manifest is unusable; evict it first.
@@ -1296,7 +1165,7 @@ export class KunaProjectCache {
       await mkdir(join(root, "trash"), { recursive: true, mode: 0o700 });
       await rename(join(projects, key), trash);
     } catch (cause: unknown) {
-      if (isMissing(cause)) return;
+      if (isMissingPathError(cause)) return;
       throw cause;
     }
     await this.#removeRetired(trash, key);
@@ -1323,7 +1192,7 @@ export class KunaProjectCache {
       return true;
     } catch (cause: unknown) {
       // Recency is advisory; only a missing entry changes the answer.
-      return !isMissing(cause);
+      return !isMissingPathError(cause);
     }
   }
 
@@ -1331,7 +1200,7 @@ export class KunaProjectCache {
   async #admitProjects(root: string): Promise<string | undefined> {
     const projects = join(root, "projects");
     const parent = await lstat(projects).catch((cause: unknown) => {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     });
     if (parent === undefined) return undefined;
@@ -1371,7 +1240,7 @@ export class KunaProjectCache {
         manifest,
       };
     } catch (cause: unknown) {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
   }
@@ -1398,11 +1267,13 @@ export class KunaProjectCache {
   }
 
   #retainHashFile(
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     key: string,
     staging: string | null,
     resource: string,
-  ): void {
+  ): AnalysisCleanupLease {
+    const existing = this.#hashRecords.get(owner);
+    if (existing !== undefined) return existing.lease;
     const retained: RetainedHashFile = {
       key,
       staging,
@@ -1411,6 +1282,7 @@ export class KunaProjectCache {
     };
     this.#hashRecords.set(owner, retained);
     this.#retainedHashFiles.set(owner, retained);
+    return retained.lease;
   }
 
   #replaceHashCloseError(

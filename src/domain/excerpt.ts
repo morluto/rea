@@ -23,9 +23,21 @@ export const excerptText = (text: string): ExcerptText => text as ExcerptText;
  * Text that fits is returned whole.
  */
 export const ellipsisExcerpt = (text: string, maximum: number): ExcerptText =>
+  formattedEllipsisExcerpt(text, maximum);
+
+/**
+ * Cut `text` to at most `maximum` UTF-16 code units without splitting a
+ * surrogate pair, format the retained prefix, and append "…" when anything was
+ * dropped.
+ */
+export const formattedEllipsisExcerpt = (
+  text: string,
+  maximum: number,
+  format: (prefix: string) => string = (prefix) => prefix,
+): ExcerptText =>
   text.length <= maximum
-    ? excerptText(text)
-    : excerptText(`${text.slice(0, excerptEnd(text, maximum))}…`);
+    ? excerptText(format(text))
+    : excerptText(`${format(text.slice(0, excerptEnd(text, maximum)))}…`);
 
 /**
  * `text` quoted as a JSON string for a diagnostic. Text longer than `maximum`
@@ -40,7 +52,7 @@ export const quotedExcerpt = (text: string, maximum: number): ExcerptText =>
       );
 
 /** Where a cut to `maximum` code units ends without splitting a surrogate pair. */
-const excerptEnd = (text: string, maximum: number): number =>
+export const excerptEnd = (text: string, maximum: number): number =>
   maximum > 0 && /[\uD800-\uDBFF]/u.test(text.charAt(maximum - 1))
     ? maximum - 1
     : Math.max(0, maximum);

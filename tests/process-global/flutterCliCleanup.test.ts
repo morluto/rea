@@ -1,14 +1,13 @@
-import { Cli } from "incur";
+import { createCommandCli } from "../support/cli/commandCli.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { registerFlutterCommands } from "../../src/cli/flutterCommands.js";
-import { aotFixtureImage } from "../../src/flutter/FlutterBuild.fixture.js";
 import { FlutterBuildProvider } from "../../src/flutter/FlutterBuildProvider.js";
 import { silentLogger } from "../../src/logger.js";
 import {
   interceptFlutterRootRemoval,
   realRm,
 } from "../fixtures/flutterCleanup.js";
-import { createFlutterApk } from "../fixtures/flutterApk.js";
+import { createSingleLibraryFlutterApk } from "../fixtures/flutterApk.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
@@ -39,8 +38,8 @@ const serveWithCleanupRetry = async (
   });
   const provider = new FlutterBuildProvider();
   onTestFinished(() => provider.close());
-  const cli = Cli.create("flutter-cleanup-retry-test", { sync: false });
-  registerFlutterCommands(cli, silentLogger, provider);
+  const cli = createCommandCli();
+  registerFlutterCommands(cli, silentLogger, process.env, provider);
   let stdout = "";
   await cli.serve([command, apk, "--format", "json"], {
     stdout: (text) => {
@@ -58,9 +57,7 @@ it.each([
 ] as const)(
   "%s reports SIGINT during the cleanup retry as cancellation with completed facts",
   async (command, operation) => {
-    const apk = await createFlutterApk("cleanup-retry.apk", [
-      { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },
-    ]);
+    const apk = await createSingleLibraryFlutterApk("cleanup-retry.apk");
     const exitCode = process.exitCode;
     onTestFinished(() => {
       process.exitCode = exitCode;
