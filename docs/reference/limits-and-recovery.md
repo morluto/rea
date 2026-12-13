@@ -549,6 +549,10 @@ summary exceeds the budget or cannot be retained:
     reaches. An invalid seed also retains nothing, and settings inspection
     reports it. The MCP server ignores this setting: its session retains
     over-budget Evidence instead.
+  - **Directory inputs:** if the cache resolves to the input directory or
+    a directory inside it, the CLI skips automatic retention so the read
+    does not change the input. Use `--detail complete` or choose an
+    `--evidence_output` path outside the input to keep the full result.
   - **Fallback:** when nothing is kept (opted out, too large, a cache path
     that holds a value marked sensitive, or the save failed), the CLI writes
     nothing and prints `{"summary", "delivery"}`

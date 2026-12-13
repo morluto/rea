@@ -1,5 +1,5 @@
 import { optionalSettingParser } from "./optionalSetting.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { MINIMUM_RESPONSE_BYTES } from "../domain/analysisResourceLimits.js";
 
 // This override supports clients with larger frames. The floor is the SDK's

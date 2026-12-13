@@ -206,15 +206,7 @@ const retainHopperPreflightCloseFailure = (options: {
 }): Result<HopperMachOImage, AnalysisError> => {
   const resource = `hopper-macho-preflight:${options.target.path}`;
   const lease = AnalysisCleanupLease.forCloseOwner(options.owner, resource);
-  options.resourceScope.retain(
-    {
-      close: () => lease.release(),
-      get cleanupResources() {
-        return lease.cleanupResources;
-      },
-    },
-    resource,
-  );
+  options.resourceScope.retain(lease.asCloseOwner(), resource);
   const cleanup = {
     reason: errorMessage(options.closeFailure),
     resources: [resource],
