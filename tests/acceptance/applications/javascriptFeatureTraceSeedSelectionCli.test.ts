@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -13,7 +14,6 @@ import { findApplicationFeatureSeeds } from "../../../src/domain/javascript/java
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   cliTest,
-  runFileCli,
   type SharedMcpCall,
   type TestCli,
 } from "../../support/cli/cliFixture.js";
@@ -136,13 +136,7 @@ const createSeedScenarios = (
 
 const analyzeFixture = async (cli: TestCli, root: string) => {
   const response = await cli.run({
-    arguments: [
-      "analyze-javascript-application",
-      root,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+    arguments: javascriptDirectoryCliArguments(root),
   });
   expect(response.exitCode).toBe(0);
   const evidence = toolContract(
@@ -170,7 +164,7 @@ const traceThroughCli = async (
   const invocation = {
     arguments: ["trace-application-feature", input, "--json"],
   };
-  const response = await runFileCli(cli, invocation);
+  const response = await cli.run(invocation);
   expect(response.exitCode, `${scenario.name} via CLI`).toBe(0);
   const evidence = toolContract("trace_application_feature").outputSchema.parse(
     response.json,

@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  formatCommandForDisplay,
+  hopperSetupSupport,
   installLinuxHopper,
-  linuxPackageManagerCommands,
+  LINUX_HOPPER_SETUP_HOSTS,
+  linuxHopperInstallDisclosure,
   linuxSharedLibrariesAvailable,
   parseLinuxDistribution,
   supportsReaHost,
+  unsupportedLinuxHopperSetupRemediation,
   LinuxHopperTemporaryCleanupOwner,
   systemLinuxHopperInstallHost,
   type LinuxDistribution,
@@ -30,19 +32,6 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import * as nativeCommands from "../process/ExecFileOutput.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-
-describe("Linux package-manager command display", () => {
-  it("preserves argument boundaries for paths with spaces and quotes", () => {
-    expect(
-      formatCommandForDisplay("pkexec", [
-        "pacman",
-        "-U",
-        "/tmp/rea test/hopper.arch",
-        "apostrophe'path",
-      ]),
-    ).toBe('pkexec pacman -U "/tmp/rea test/hopper.arch" "apostrophe\'path"');
-  });
-});
 
 class RecordingLinuxHost implements LinuxHopperInstallHost {
   distributionValue: LinuxDistribution | undefined = {
@@ -180,6 +169,23 @@ describe("Linux Hopper host classification", () => {
     },
   );
 
+  it("reports an unreadable macOS version as unknown rather than below the floor", () => {
+    expect(hopperSetupSupport("darwin", undefined, undefined)).toEqual({
+      supported: false,
+      remediation:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+    });
+    expect(hopperSetupSupport("darwin", "Big Sur", undefined)).toEqual({
+      supported: false,
+      remediation:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+    });
+    expect(hopperSetupSupport("darwin", "11.7", undefined)).toEqual({
+      supported: false,
+      remediation: "Upgrade to macOS 12 or newer.",
+    });
+  });
+
   it("detects unresolved or loader-reported shared libraries", () => {
     expect(
       linuxSharedLibrariesAvailable(
@@ -233,6 +239,59 @@ describe("Linux Hopper host classification", () => {
     },
   );
 
+  it("names the detected host when automated Hopper setup does not apply", () => {
+    const bazzite = parseLinuxDistribution(
+      'ID=bazzite\nID_LIKE="fedora"\nVERSION_ID=43\n',
+      "x64",
+    );
+    expect(bazzite).toMatchObject({
+      id: "bazzite",
+      versionId: "43",
+      packageFamily: "rpm",
+      architecture: "x64",
+      hopperSetupSupported: false,
+    });
+    const bazziteRemediation = unsupportedLinuxHopperSetupRemediation(bazzite);
+    for (const fact of [
+      "bazzite",
+      "43",
+      "rpm",
+      "x64",
+      LINUX_HOPPER_SETUP_HOSTS,
+    ])
+      expect(bazziteRemediation).toContain(fact);
+    expect(bazziteRemediation).toMatch(/existing supported provider/i);
+
+    const ubuntuArm64 = parseLinuxDistribution(
+      'ID=ubuntu\nVERSION_ID="24.04"\n',
+      "arm64",
+    );
+    const ubuntuArm64Remediation =
+      unsupportedLinuxHopperSetupRemediation(ubuntuArm64);
+    for (const fact of [
+      "ubuntu",
+      "24.04",
+      "deb",
+      "arm64",
+      LINUX_HOPPER_SETUP_HOSTS,
+    ])
+      expect(ubuntuArm64Remediation).toContain(fact);
+    expect(ubuntuArm64Remediation).toMatch(/existing supported provider/i);
+
+    const nixos = parseLinuxDistribution("ID=nixos\n", "x64");
+    const nixosRemediation = unsupportedLinuxHopperSetupRemediation(nixos);
+    expect(nixosRemediation).toContain("nixos");
+    expect(nixosRemediation).toContain("x64");
+    expect(nixosRemediation).not.toContain("undefined");
+    expect(nixosRemediation).toContain(LINUX_HOPPER_SETUP_HOSTS);
+
+    const unreadableRemediation =
+      unsupportedLinuxHopperSetupRemediation(undefined);
+    expect(unreadableRemediation).toMatch(/could not be read/i);
+    expect(unreadableRemediation).toContain(LINUX_HOPPER_SETUP_HOSTS);
+    expect(unreadableRemediation).toMatch(/existing supported provider/i);
+  });
+
   it("withholds host support from a distribution with no package family", () => {
     expect(supportsReaHost(parseLinuxDistribution("ID=nixos\n", "x64"))).toBe(
       false,
@@ -263,47 +322,34 @@ describe("Linux Hopper installation", () => {
   ] as const)(
     "selects the %s native package manager and dependencies",
     (family, executable, packages) => {
-      expect(
-        linuxPackageManagerCommands(family, "/tmp/Hopper package", true),
-      ).toContainEqual(
-        expect.objectContaining({
-          executable,
-          args: expect.arrayContaining([...packages]),
-        }),
+      const root = linuxHopperInstallDisclosure(family, true).commands;
+      const nonRoot = linuxHopperInstallDisclosure(family, false).commands;
+      expect(root.some((command) => command.startsWith(`${executable} `))).toBe(
+        true,
       );
+      for (const dependency of packages)
+        expect(
+          root.some((command) => command.split(" ").includes(dependency)),
+        ).toBe(true);
       expect(
-        linuxPackageManagerCommands(family, "/tmp/Hopper package", false),
-      ).toContainEqual(
-        expect.objectContaining({
-          executable: "pkexec",
-          args: expect.arrayContaining([executable, "/tmp/Hopper package"]),
-        }),
-      );
+        nonRoot.some(
+          (command) =>
+            command.startsWith(`pkexec ${executable} `) &&
+            command.includes(`"<verified-hopper.${family}>"`),
+        ),
+      ).toBe(true);
     },
   );
 
   it.each([true, false])(
     "keeps installed apt dependencies at their versions while Hopper may upgrade (root: %s)",
     (isRoot) => {
-      const prefix = isRoot ? [] : ["pkexec"];
+      const prefix = isRoot ? "" : "pkexec ";
       expect(
-        linuxPackageManagerCommands("deb", "/tmp/Hopper package", isRoot).map(
-          ({ executable, args }) => [executable, ...args],
-        ),
+        linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
       ).toEqual([
-        [
-          ...prefix,
-          "apt-get",
-          "install",
-          "-y",
-          "--no-upgrade",
-          "xvfb",
-          "xauth",
-          "python3",
-          "libx11-6",
-          "libxtst6",
-        ],
-        [...prefix, "apt-get", "install", "-y", "/tmp/Hopper package"],
+        `${prefix}apt-get install -y --no-upgrade xvfb xauth python3 libx11-6 libxtst6`,
+        `${prefix}apt-get install -y "<verified-hopper.deb>"`,
       ]);
     },
   );
@@ -395,6 +441,9 @@ describe("Linux Hopper installation failure classification", () => {
     expect(await installFixture(host)).toMatchObject({
       status: "failed",
       reason,
+      ...(scenario === "unsupported host"
+        ? { distribution: host.distributionValue }
+        : {}),
       ...(scenario === "package manager failure"
         ? { packageFailure: host.packageFailure }
         : {}),

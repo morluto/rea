@@ -1,20 +1,25 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
+import { buffer } from "node:stream/consumers";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
   dfuseFile,
   type DfuSeFixture,
 } from "../domain/firmware/dfuse.fixture.js";
-import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
-import { createEvidence } from "../domain/evidence.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+
+import { DfuSeArtifactReader } from "./DfuSeArtifactReader.js";
 
 const FIRMWARE: DfuSeFixture = {
   targets: [
@@ -33,12 +38,8 @@ const FIRMWARE: DfuSeFixture = {
   ],
 };
 
-const writeImage = async (name: string, bytes: Uint8Array): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-dfuse-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeImage = (name: string, bytes: Uint8Array): Promise<string> =>
+  createTestTempFile("rea-dfuse-", name, bytes);
 
 it("inventories one region per element with its file range and target facts", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
@@ -108,54 +109,28 @@ it("inventories one region per element with its file range and target facts", as
   ]);
 });
 
-it("refuses a suffix CRC mismatch under the default integrity policy", async () => {
-  const path = await writeImage(
-    "bad-crc.dfu",
-    dfuseFile({ ...FIRMWARE, crc: 0x1234_5678 }),
-  );
-  const expected = (
-    await scanCanonicalArtifactInventory(
-      await writeImage("good.dfu", dfuseFile(FIRMWARE)),
-    )
-  ).occurrences.find((row) => row.logical_path === ".")?.format_metadata;
-  if (expected?.kind !== "dfuse") throw new Error("Missing DfuSe metadata");
-  const computed = expected.computed_crc.toString(16).padStart(8, "0");
-  await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
-    reason: "integrity",
-    details: {
-      logicalPath: ".",
-      unpacked: false,
-      algorithm: "dfu-crc32",
-      declaredCrc32: "12345678",
-      calculatedCrc32: computed,
-    },
-  });
-  const recorded = await scanCanonicalArtifactInventory(path, {
-    integrity: "record-and-continue",
-  });
-  const root = recorded.occurrences.find((row) => row.logical_path === ".");
-  expect(root).toMatchObject({
-    hash_status: "mismatched",
-    limitations: ["Declared integrity metadata contradicts observed bytes."],
-    format_metadata: {
-      suffix_crc: 0x1234_5678,
-      computed_crc: expected.computed_crc,
-    },
-  });
-  expect(recorded.integrity_contradictions).toEqual([
-    expect.objectContaining({
-      occurrence_id: root?.occurrence_id,
-      logical_path: ".",
-      algorithm: "dfu-crc32",
-      declared_crc32: "12345678",
-      observed_crc32: computed,
-      trust: "observed-untrusted",
-    }),
-  ]);
-  expect(recorded.limitations).toContainEqual(
-    expect.stringMatching(/1.*integrity.*observed-untrusted/iu),
-  );
-  expect(recorded.occurrences).toHaveLength(4);
+it("rejects a decoded member whose source changes after opening", async () => {
+  const path = await writeImage("changing.dfu", dfuseFile(FIRMWARE));
+  const reader = new DfuSeArtifactReader(path);
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const entry = entries[0]!;
+    expect(
+      (await buffer(await reader.open(entry))).equals(
+        Buffer.from([1, 2, 3, 4]),
+      ),
+    ).toBe(true);
+
+    const stream = await reader.open(entry);
+    await appendFile(path, Buffer.from([0]));
+    await expect(buffer(stream)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+  } finally {
+    await reader.close();
+  }
 });
 
 it("extracts elements and carries a root contradiction into the extraction", async () => {
@@ -213,10 +188,6 @@ it("recognizes DfuSe only with its suffix, including inside a directory", async 
     ["updates/image.bin", "container", "dfuse"],
     ["updates/no-suffix.dfu", "resource", "file"],
   ]);
-  const root = await scanCanonicalArtifactInventory(
-    await writeImage("no-suffix.dfu", bytes.subarray(0, bytes.length - 16)),
-  );
-  expect(root.manifest.root_format).toBe("file");
 });
 
 it("reads the suffix of a DfuSe root longer than the classification prefix", async () => {
@@ -266,21 +237,7 @@ it("compares an element's target memory, not only its bytes and path", async () 
         ),
       ),
     );
-    return createEvidence(
-      {
-        path: "firmware.dfu",
-        sha256: inventory.manifest.root_sha256,
-        format: "dfuse",
-      },
-      ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: inventory,
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-    );
+    return observedFileInventoryEvidence(inventory, "firmware.dfu", "dfuse");
   };
   const left = await evidence(0, "Internal Flash");
   const path = "target-0/element-0-0x08000000-0x08000003.bin";

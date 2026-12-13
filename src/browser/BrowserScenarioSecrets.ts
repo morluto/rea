@@ -1,15 +1,23 @@
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   scenarioSerializationAllowance,
   scenarioQueryLength,
 } from "./BrowserScenarioSerialization.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { redactSensitiveFailure } from "../domain/explicitSensitiveFailure.js";
+import {
+  explicitTextSpellings,
+  lowercasePercentEscapes,
+} from "../domain/explicitSensitiveValues.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { createHash } from "node:crypto";
 import { toUSVString } from "node:util";
 
-import type { BrowserScenario } from "../domain/browserScenario.js";
+import {
+  scenarioLiteralCredentials,
+  type BrowserScenario,
+} from "../domain/browserScenario.js";
 import type {
   BrowserScenarioUrl,
   BrowserScenarioRequestValue,
@@ -45,16 +53,6 @@ const normalizedSecretValues = (value: string): readonly string[] => [
   ...new Set([value.replace(/^[\t ]+|[\t ]+$/gu, ""), value]),
 ];
 
-const encodedSecretValues = (scalar: string): ReadonlySet<string> => {
-  const component = encodeURIComponent(scalar);
-  return new Set([
-    component,
-    // Special-URL queries escape apostrophes while keeping the component's tilde.
-    component.replace(/'/gu, "%27"),
-    new URLSearchParams([["value", scalar]]).toString().slice("value=".length),
-  ]);
-};
-
 type SecretSpellings = "url" | "text";
 interface SecretPattern {
   readonly text: string;
@@ -63,6 +61,7 @@ interface SecretPattern {
 }
 interface SecretReplacement extends SecretPattern {
   readonly id: string;
+  readonly marker: string;
 }
 interface SecretNeedle {
   readonly id: string;
@@ -70,11 +69,6 @@ interface SecretNeedle {
   readonly percentInsensitive: boolean;
   readonly marker: Buffer;
 }
-
-const normalizePercentEscapes = (value: string): string => {
-  if (!value.includes("%")) return value;
-  return value.replace(/%[0-9a-f]{2}/giu, (escape) => escape.toLowerCase());
-};
 
 const secretPatterns = (
   secret: string,
@@ -91,19 +85,25 @@ const secretPatterns = (
       searchText: text,
       percentInsensitive: false,
     })),
-    ...[...encodedSecretValues(scalar)].map((text) => ({
+    ...explicitTextSpellings(scalar, [
+      "uri-component",
+      "uri-query",
+      "form",
+    ]).map((text) => ({
       text,
-      searchText: normalizePercentEscapes(text),
+      searchText: lowercasePercentEscapes(text),
       percentInsensitive: true,
     })),
   ];
   if (spellings === "text")
     patterns.push(
-      ...literals.map((text) => ({
-        text: JSON.stringify(text).slice(1, -1),
-        searchText: JSON.stringify(text).slice(1, -1),
-        percentInsensitive: false,
-      })),
+      ...literals.flatMap((text) =>
+        explicitTextSpellings(text, ["json-escaped"]).map((escaped) => ({
+          text: escaped,
+          searchText: escaped,
+          percentInsensitive: false,
+        })),
+      ),
     );
   const seen = new Set<string>();
   return patterns.filter(({ text, percentInsensitive }) => {
@@ -165,11 +165,17 @@ const declaredPatterns = (
 const secretReplacements = (
   values: ReadonlyMap<string, string>,
   spellings: SecretSpellings,
+  markerPatterns: readonly SecretPattern[],
 ): readonly SecretReplacement[] =>
   [...values]
-    .flatMap(([id, secret]) =>
-      secretPatterns(secret, spellings).map((pattern) => ({ id, ...pattern })),
-    )
+    .flatMap(([id, secret]) => {
+      const marker = redactionMarker(id, markerPatterns);
+      return secretPatterns(secret, spellings).map((pattern) => ({
+        id,
+        marker,
+        ...pattern,
+      }));
+    })
     .sort(
       (left, right) =>
         right.text.length - left.text.length ||
@@ -239,15 +245,13 @@ const redactionMarker = (
 ): string => {
   const candidates = [`${REDACTION_PREFIX}${id}]`, "[REDACTED]", "…", ""];
   return (
-    candidates.find((candidate) =>
-      patterns.every(
-        (pattern) =>
-          !patternMatches(
-            candidate,
-            normalizePercentEscapes(candidate),
-            pattern,
-          ),
-      ),
+    candidates.find(
+      (candidate) =>
+        !containsSecretPattern(
+          candidate,
+          lowercasePercentEscapes(candidate),
+          patterns,
+        ),
     ) ?? ""
   );
 };
@@ -255,51 +259,54 @@ const redactionMarker = (
 const replaceSecretLiterals = (
   value: string,
   replacements: readonly SecretReplacement[],
-  patterns: readonly SecretPattern[],
-  markerPatterns: readonly SecretPattern[] = patterns,
-): string => {
+): { readonly output: string; readonly replaced: boolean } => {
   const normalizedValue = replacements.some(
     ({ percentInsensitive }) => percentInsensitive,
   )
-    ? normalizePercentEscapes(value)
+    ? lowercasePercentEscapes(value)
     : value;
+  const nextIndices = new Int32Array(replacements.length).fill(-2);
   const parts: string[] = [];
   let offset = 0;
   while (offset < value.length) {
-    let next:
-      | ((typeof replacements)[number] & { readonly index: number })
-      | undefined;
-    for (const replacement of replacements) {
-      const search = replacement.searchText;
-      const view = replacement.percentInsensitive ? normalizedValue : value;
-      const index = view.indexOf(search, offset);
+    let next: SecretReplacement | undefined;
+    let nextIndex = -1;
+    for (let i = 0; i < replacements.length; i += 1) {
+      const replacement = replacements[i]!;
+      let index = nextIndices[i]!;
+      if (index === -1) continue;
+      if (index === -2 || index < offset) {
+        const view = replacement.percentInsensitive ? normalizedValue : value;
+        index = view.indexOf(replacement.searchText, offset);
+        nextIndices[i] = index;
+      }
       if (
         index >= 0 &&
         (next === undefined ||
-          index < next.index ||
-          (index === next.index && replacement.text.length > next.text.length))
-      )
-        next = { ...replacement, index };
+          index < nextIndex ||
+          (index === nextIndex && replacement.text.length > next.text.length))
+      ) {
+        next = replacement;
+        nextIndex = index;
+      }
     }
     if (next === undefined) break;
-    const marker = redactionMarker(next.id, markerPatterns);
-    parts.push(value.slice(offset, next.index), marker);
-    offset = next.index + next.text.length;
+    parts.push(value.slice(offset, nextIndex), next.marker);
+    offset = nextIndex + next.text.length;
   }
-  if (parts.length === 0) return value;
+  if (parts.length === 0) return { output: value, replaced: false };
   parts.push(value.slice(offset));
-  return parts.join("");
+  return { output: parts.join(""), replaced: true };
 };
 
 const secretNeedles = (
   replacements: readonly SecretReplacement[],
-  patterns: readonly SecretPattern[],
 ): SecretNeedle[] =>
   replacements.map((pattern) => ({
     id: pattern.id,
     needle: Buffer.from(pattern.searchText),
     percentInsensitive: pattern.percentInsensitive,
-    marker: Buffer.from(redactionMarker(pattern.id, patterns)),
+    marker: Buffer.from(pattern.marker),
   }));
 
 /** Resolved secret values kept only for one in-memory scenario session. */
@@ -338,9 +345,19 @@ export class BrowserScenarioSecrets {
     const values = this.values;
     this.urlPatterns = declaredPatterns(values, "url");
     this.textPatterns = declaredPatterns(values, "text");
-    this.urlReplacements = secretReplacements(values, "url");
-    this.textReplacements = secretReplacements(values, "text");
-    this.textNeedles = secretNeedles(this.textReplacements, this.textPatterns);
+    this.urlReplacements = secretReplacements(values, "url", this.urlPatterns);
+    this.textReplacements = secretReplacements(
+      values,
+      "text",
+      this.textPatterns,
+    );
+    // The single longest-match owner: at one position, `redactBytes` keeps the
+    // first candidate, so a needle that contains another wins whole.
+    this.textNeedles = secretNeedles(this.textReplacements).sort(
+      (left, right) =>
+        right.needle.length - left.needle.length ||
+        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+    );
     this.redactionCostPerCharacter = this.costOf(
       this.textReplacements,
       this.urlReplacements,
@@ -353,16 +370,12 @@ export class BrowserScenarioSecrets {
     url: readonly SecretReplacement[],
   ): number {
     let cost = 8;
-    for (const [replacements, patterns] of [
-      [text, this.textPatterns],
-      [url, this.urlPatterns],
-    ] as const)
+    for (const replacements of [text, url] as const)
       for (const replacement of replacements)
         cost = Math.max(
           cost,
           8 +
-            (Buffer.byteLength(redactionMarker(replacement.id, patterns)) * 8 +
-              128) /
+            (Buffer.byteLength(replacement.marker) * 8 + 128) /
               replacement.text.length,
         );
     return cost;
@@ -478,6 +491,14 @@ export class BrowserScenarioSecrets {
         );
       values.set(declaration.secret_id, value);
     }
+    // Inline credentials are redacted like declared secrets unless retained,
+    // in both the source spelling and the trimmed one fetch sends.
+    for (const { id, value } of scenarioLiteralCredentials(scenario))
+      normalizedSecretValues(value)
+        .filter((spelling) => spelling !== "")
+        .forEach((spelling, index) =>
+          values.set(index === 0 ? id : `${id}~${String(index + 1)}`, spelling),
+        );
     const plansSensitiveValues = scenario.actions.some((action) =>
       action.action === "request"
         ? action.save.some((entry) => entry.secret) ||
@@ -570,10 +591,10 @@ export class BrowserScenarioSecrets {
       retention.maxAllocationBytes,
     );
     if (!redacted.ok) throw new Error(redacted.error.message);
-    return redacted.value ?? body;
+    return redacted.value.bytes ?? body;
   }
 
-  /** Decode JSON only when redaction is active; other bytes retain their existing binary policy. */
+  /** Check JSON spellings only while redaction is active, including bodies of unknown type. */
   redactJsonBody(
     body: Buffer,
     retention: {
@@ -581,7 +602,8 @@ export class BrowserScenarioSecrets {
       readonly maxAllocationBytes: number;
     },
     scope: ScenarioRedactionScope = "current",
-  ): Buffer {
+    mode: "json" | "unknown" = "json",
+  ): { readonly bytes: Buffer; readonly json: boolean } {
     if (
       body.length === 0 ||
       (scope === "response"
@@ -589,20 +611,24 @@ export class BrowserScenarioSecrets {
         : this.textPatterns
       ).length === 0
     )
-      return body;
-    const text = new TextDecoder("utf-8", {
-      fatal: true,
-      ignoreBOM: true,
-    }).decode(body);
+      return { bytes: body, json: mode === "json" };
+    let text: string;
+    try {
+      text = decodeStrictUtf8(body, "preserve");
+    } catch (cause: unknown) {
+      if (mode === "unknown") return { bytes: body, json: false };
+      throw cause;
+    }
     const redacted = redactResponseSource(
       text,
       [],
       (value) => this.redact(value, scope),
       retention.maxBytes,
       retention.maxAllocationBytes,
+      mode === "unknown",
     );
     if (!redacted.ok) throw new Error(redacted.error.message);
-    return redacted.value ?? body;
+    return { bytes: redacted.value.bytes ?? body, json: redacted.value.json };
   }
 
   private retainSavedRedactions(
@@ -621,7 +647,7 @@ export class BrowserScenarioSecrets {
       minimum > available
         ? minimum
         : additions.reduce((units, value) => units + spellingUnits(value), 0);
-    if (available < 0 || spellings > available)
+    if (spellings > available)
       throw new Error(
         `${name} cannot be saved: the scenario would keep more than ${String(MAX_RETAINED_SAVED_CHARACTERS)} characters of saved values.`,
       );
@@ -723,15 +749,11 @@ export class BrowserScenarioSecrets {
         : this.textReplacements;
     const patterns = scope === "response" ? replacements : this.textPatterns;
     if (patterns.length === 0) return value;
-    const output = replaceSecretLiterals(
-      value,
-      replacements,
-      patterns,
-      this.textPatterns,
-    );
+    const { output, replaced } = replaceSecretLiterals(value, replacements);
+    if (!replaced) return output;
     return containsSecretPattern(
       output,
-      normalizePercentEscapes(output),
+      lowercasePercentEscapes(output),
       patterns,
     )
       ? ""
@@ -755,39 +777,33 @@ export class BrowserScenarioSecrets {
       hasPercentPatterns && value.indexOf(37) >= 0
         ? normalizePercentEscapesBytes(value)
         : value;
-    const sortedCandidates = candidates
-      .map((candidate) => ({
-        ...candidate,
-        index: (candidate.percentInsensitive ? normalizedValue : value).indexOf(
-          candidate.needle,
-        ),
-      }))
-      .sort(
-        (left, right) =>
-          right.needle.length - left.needle.length ||
-          (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-      );
+    const indices = new Int32Array(candidates.length).fill(-2);
     const parts: Buffer[] = [];
     let offset = 0;
     while (true) {
-      let next: (typeof sortedCandidates)[number] | undefined;
-      for (const candidate of sortedCandidates) {
-        if (candidate.index >= 0 && candidate.index < offset)
-          candidate.index = (
+      let nextIndex = -1;
+      let nextPos = -1;
+      let nextLen = -1;
+      for (let i = 0; i < candidates.length; i += 1) {
+        const candidate = candidates[i]!;
+        let pos = indices[i]!;
+        if (pos === -2 || (pos >= 0 && pos < offset)) {
+          pos = (
             candidate.percentInsensitive ? normalizedValue : value
           ).indexOf(candidate.needle, offset);
-        if (
-          candidate.index >= 0 &&
-          (next === undefined ||
-            candidate.index < next.index ||
-            (candidate.index === next.index &&
-              candidate.needle.length > next.needle.length))
-        )
-          next = candidate;
+          indices[i] = pos;
+        }
+        // Candidates are longest first, so the earliest one at a position wins.
+        if (pos >= 0 && (nextIndex < 0 || pos < nextPos)) {
+          nextIndex = i;
+          nextPos = pos;
+          nextLen = candidate.needle.length;
+        }
       }
-      if (next === undefined) break;
-      parts.push(value.subarray(offset, next.index), next.marker);
-      offset = next.index + next.needle.length;
+      if (nextIndex < 0) break;
+      const next = candidates[nextIndex]!;
+      parts.push(value.subarray(offset, nextPos), next.marker);
+      offset = nextPos + nextLen;
     }
     if (parts.length === 0) return value;
     parts.push(value.subarray(offset));
@@ -812,14 +828,10 @@ export class BrowserScenarioSecrets {
         : this.urlReplacements;
     const patterns = scope === "response" ? replacements : this.urlPatterns;
     if (patterns.length === 0) return sanitizeBrowserUrl(value);
-    const output = replaceSecretLiterals(
-      value,
-      replacements,
-      patterns,
-      this.urlPatterns,
-    );
+    const { output, replaced } = replaceSecretLiterals(value, replacements);
     if (
-      containsSecretPattern(output, normalizePercentEscapes(output), patterns)
+      replaced &&
+      containsSecretPattern(output, lowercasePercentEscapes(output), patterns)
     )
       return {
         url: "",
@@ -838,7 +850,7 @@ export class BrowserScenarioSecrets {
     const patterns = this.textPatterns;
     if (
       patterns.length > 0 &&
-      containsSecretPattern(value, normalizePercentEscapes(value), patterns)
+      containsSecretPattern(value, lowercasePercentEscapes(value), patterns)
     )
       return { value_state: "redacted-secret", value_sha256: null };
     const hash = createHash("sha256");

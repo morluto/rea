@@ -11,6 +11,7 @@ import {
   javaScriptSemanticEvidenceContextSchema,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../../domain/coverage.js";
 import { digestSchema } from "../../domain/digests.js";
 import type { JavaScriptStaticAnalysis } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { javaScriptRouteSourceFactsSchema } from "../../domain/javascript/javascriptRouteFacts.js";
@@ -76,6 +77,7 @@ const locatedHandler = {
     "dynamic-expression",
   ]),
   handler_location: range,
+  handler_source_sha256: digestSchema.exactOptional(),
 };
 const ipcReceiver = z
   .strictObject({
@@ -93,6 +95,7 @@ const ipcChannel = <Shape extends z.ZodRawShape>(shape: Shape) =>
       ...shape,
       channel: z.string(),
       channel_expression: z.null(),
+      channel_basis: z.literal("static-value").exactOptional(),
     }),
     z.strictObject({
       ...electronFindingContext,
@@ -372,6 +375,7 @@ const referenceShape = {
   loader: z
     .enum(["commonjs-loader", "factory-loader", "create-require"])
     .exactOptional(),
+  path_base: z.literal("source-directory").exactOptional(),
   kind: z.enum([
     "static-import",
     "dynamic-import",
@@ -384,8 +388,8 @@ const referenceShape = {
 /** Exact producer facts recoverable before a later semantic worker failure. */
 export const javaScriptWorkerStaticAnalysisSchema = z
   .strictObject({
-    parse_status: z.enum(["complete", "partial", "failed"]),
-    analysis_coverage: javaScriptStaticCoverageSchema.exactOptional(),
+    parse_status: z.enum([...knownCoverageStatusSchema.options, "failed"]),
+    analysis_coverage: javaScriptStaticCoverageSchema,
     routes: javaScriptRouteSourceFactsSchema.exactOptional(),
     parse_error_count: count,
     visited_ast_nodes: count,
@@ -476,6 +480,7 @@ export const javaScriptWorkerStaticAnalysisSchema = z
     ),
     vendors: strings,
     electron,
+    loaderCondition: z.string().min(1).exactOptional(),
     limitations: strings,
   })
   .transform((analysis) => ({
@@ -682,21 +687,28 @@ const definitionKind = z.enum([
   "catch",
   "assignment",
 ]);
-const scope = z.strictObject({
-  scopeId: z.string(),
-  parentScopeId: z.string().nullable(),
-  kind: z.enum([
-    "program",
-    "function",
-    "block",
-    "static-block",
-    "class",
-    "catch",
-  ]),
-  location: range,
-  bindingsComplete: z.boolean(),
-  bindingIds: strings,
-});
+const scope = z
+  .strictObject({
+    scopeId: z.string(),
+    parentScopeId: z.string().nullable(),
+    namespaceExportScopeId: z.string().optional(),
+    kind: z.enum([
+      "program",
+      "function",
+      "block",
+      "static-block",
+      "class",
+      "catch",
+      "namespace",
+    ]),
+    location: range,
+    bindingsComplete: z.boolean(),
+    bindingIds: strings,
+  })
+  .transform(({ namespaceExportScopeId, ...rest }) => ({
+    ...rest,
+    ...(namespaceExportScopeId === undefined ? {} : { namespaceExportScopeId }),
+  }));
 const binding = z
   .strictObject({
     bindingId: z.string(),
@@ -734,7 +746,7 @@ const callable = z.strictObject({
   ),
   returnCoverage: z.strictObject({
     retainedCount: count,
-    status: z.enum(["complete", "partial"]),
+    status: knownCoverageStatusSchema,
     omittedCount: z.union([z.literal(0), z.null()]),
   }),
 });

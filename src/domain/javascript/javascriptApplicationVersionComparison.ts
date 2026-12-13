@@ -1,27 +1,21 @@
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { Evidence } from "../evidence.js";
+import { joinCoverageStatus } from "../coverage.js";
+import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import { buildJavaScriptApplicationChangeGraph } from "./javascriptApplicationChangeGraph.js";
 import {
   ownedApplicationVersionComparisonResultSchema,
   type ApplicationVersionComparisonResult,
 } from "./javascriptApplicationVersionComparisonSchemas.js";
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
+import type { ApplicationGraphComparisonSource } from "./javascriptApplicationGraph.js";
 import { classifyJavaScriptApplicationVersions } from "./javascriptApplicationVersionItems.js";
 import { matchJavaScriptApplicationVersions } from "./javascriptApplicationVersionKeys.js";
 
 /** Pure inputs after application-layer Evidence authentication. */
 export interface ApplicationVersionComparisonProjectionInput {
-  readonly left: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
-  readonly right: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
+  readonly left: ApplicationGraphComparisonSource;
+  readonly right: ApplicationGraphComparisonSource;
   readonly leftNativeEvidence: readonly Evidence[];
   readonly rightNativeEvidence: readonly Evidence[];
 }
@@ -34,7 +28,7 @@ export const compareJavaScriptApplicationVersions = (
     input.left.graph.nodes,
     input.right.graph.nodes,
   );
-  const projection = classifyJavaScriptApplicationVersions(matching, {
+  const items = classifyJavaScriptApplicationVersions(matching, {
     leftGraph: input.left.graph,
     rightGraph: input.right.graph,
     leftEvidenceId: input.left.evidenceId,
@@ -47,16 +41,12 @@ export const compareJavaScriptApplicationVersions = (
     right: input.right.graph,
     leftEvidenceId: input.left.evidenceId,
     rightEvidenceId: input.right.evidenceId,
-    items: projection.items,
+    items,
   });
   const evidenceLinks = uniqueSorted(
-    projection.items.flatMap(({ evidence_links: links }) => links),
+    items.flatMap(({ evidence_links: links }) => links),
   );
-  const omissions = {
-    left_graph_omitted_count: input.left.graph.coverage.omitted_count,
-    right_graph_omitted_count: input.right.graph.coverage.omitted_count,
-  };
-  const coverage = comparisonCoverage(input, omissions);
+  const coverage = comparisonCoverage(input);
   const semantic = {
     left: {
       evidence_id: input.left.evidenceId,
@@ -68,13 +58,12 @@ export const compareJavaScriptApplicationVersions = (
       graph_id: input.right.graph.graph_id,
       root_artifact_sha256: input.right.rootArtifactSha256,
     },
-    summary: summary(projection.items),
-    matching: matchingSummary(projection.items),
-    items: projection.items,
+    ...comparisonCounts(items),
+    items,
     graph: changeGraph.graph,
     coverage,
     evidence_links: evidenceLinks,
-    limitations: comparisonLimitations(input),
+    limitations: comparisonLimitations(coverage.status),
   };
   return ownedApplicationVersionComparisonResultSchema.parse({
     ...semantic,
@@ -82,71 +71,82 @@ export const compareJavaScriptApplicationVersions = (
   });
 };
 
-const summary = (
-  items: readonly ApplicationVersionComparisonResult["items"][number][],
-): ApplicationVersionComparisonResult["summary"] => ({
-  unchanged: countStatus(items, "unchanged"),
-  added: countStatus(items, "added"),
-  removed: countStatus(items, "removed"),
-  changed: countStatus(items, "changed"),
-  unknown: countStatus(items, "unknown"),
-});
+type ComparisonItem = ApplicationVersionComparisonResult["items"][number];
 
-const countStatus = (
-  items: readonly ApplicationVersionComparisonResult["items"][number][],
-  status: ApplicationVersionComparisonResult["items"][number]["status"],
-): number => items.filter((item) => item.status === status).length;
-
-const matchingSummary = (
-  items: readonly ApplicationVersionComparisonResult["items"][number][],
-): ApplicationVersionComparisonResult["matching"] => ({
-  exact_node_identity: countBasis(items, "exact-node-identity"),
-  exact_content_digest: countBasis(items, "exact-content-digest"),
-  exact_module_source_digest: countBasis(items, "exact-module-source-digest"),
-  source_map_identity: countBasis(items, "source-map-identity"),
-  structural_fingerprint: countBasis(items, "structural-fingerprint"),
-  semantic_key: countBasis(items, "semantic-key"),
-  ambiguous: items.filter(({ match }) => match.status === "ambiguous").length,
-  unmatched: items.filter(({ match }) => match.status === "unmatched").length,
-});
-
-const countBasis = (
-  items: readonly ApplicationVersionComparisonResult["items"][number][],
-  basis: ApplicationVersionComparisonResult["items"][number]["match"]["basis"],
-): number => items.filter(({ match }) => match.basis === basis).length;
-
-type ComparisonOmissions = ApplicationVersionComparisonResult["coverage"];
-type ComparisonOmissionCounts = Pick<
-  ComparisonOmissions,
-  "left_graph_omitted_count" | "right_graph_omitted_count"
+const MATCH_COUNT_FIELD = {
+  "exact-node-identity": "exact_node_identity",
+  "exact-content-digest": "exact_content_digest",
+  "exact-module-source-digest": "exact_module_source_digest",
+  "source-map-identity": "source_map_identity",
+  "structural-fingerprint": "structural_fingerprint",
+  "semantic-key": "semantic_key",
+} as const satisfies Record<
+  Extract<ComparisonItem["match"], { status: "matched" }>["basis"],
+  Exclude<
+    keyof ApplicationVersionComparisonResult["matching"],
+    "ambiguous" | "unmatched"
+  >
 >;
+
+const comparisonCounts = (
+  items: readonly ComparisonItem[],
+): Pick<ApplicationVersionComparisonResult, "summary" | "matching"> => {
+  const summary = {
+    unchanged: 0,
+    added: 0,
+    removed: 0,
+    changed: 0,
+    unknown: 0,
+  };
+  const matching = {
+    exact_node_identity: 0,
+    exact_content_digest: 0,
+    exact_module_source_digest: 0,
+    source_map_identity: 0,
+    structural_fingerprint: 0,
+    semantic_key: 0,
+    ambiguous: 0,
+    unmatched: 0,
+  };
+  for (const { status, match } of items) {
+    summary[status] += 1;
+    const field =
+      match.status === "matched"
+        ? MATCH_COUNT_FIELD[match.basis]
+        : match.status;
+    matching[field] += 1;
+  }
+  return { summary, matching };
+};
 
 const comparisonCoverage = (
   input: ApplicationVersionComparisonProjectionInput,
-  omissions: ComparisonOmissionCounts,
 ): ApplicationVersionComparisonResult["coverage"] => {
-  const context = {
-    left_graph_status: input.left.graph.coverage.status,
-    right_graph_status: input.right.graph.coverage.status,
-  };
-  const sourceGraphsComplete =
-    input.left.graph.coverage.status === "complete" &&
-    input.right.graph.coverage.status === "complete";
-  const sourceGraphsTruncated =
-    input.left.graph.coverage.truncated || input.right.graph.coverage.truncated;
+  const left = input.left.graph.coverage;
+  const right = input.right.graph.coverage;
+  const joined = joinCoverageStatus([
+    applicationCoverageKnowledge(left.status),
+    applicationCoverageKnowledge(right.status),
+  ]);
+  const sourceGraphsTruncated = left.truncated || right.truncated;
   return {
-    ...context,
-    ...omissions,
-    status: sourceGraphsComplete
-      ? "complete-within-inputs"
-      : sourceGraphsTruncated
-        ? "truncated"
-        : "partial",
+    left_graph_status: left.status,
+    right_graph_status: right.status,
+    left_graph_omitted_count: left.omitted_count,
+    right_graph_omitted_count: right.omitted_count,
+    status:
+      joined === "complete"
+        ? "complete-within-inputs"
+        : joined === "unknown"
+          ? "unknown"
+          : sourceGraphsTruncated
+            ? "truncated"
+            : "partial",
   };
 };
 
 const comparisonLimitations = (
-  input: ApplicationVersionComparisonProjectionInput,
+  status: ApplicationVersionComparisonResult["coverage"]["status"],
 ): string[] =>
   uniqueSorted([
     "Application comparison never uses bundler module ordinals as persistent identity and performs no fuzzy pairing.",
@@ -154,8 +154,7 @@ const comparisonLimitations = (
     "Minified names and chunk locations are not assumed stable across versions.",
     "The comparison reads retained graphs and Evidence only; it does not execute either application.",
     "Native Evidence is linked only by exact subject digest; provider snapshot reuse remains target/provider/profile exact.",
-    ...(input.left.graph.coverage.status === "complete" &&
-    input.right.graph.coverage.status === "complete"
+    ...(status === "complete-within-inputs"
       ? []
       : [
           "At least one source graph is incomplete; unmatched entities on the opposite side remain unknown rather than added or removed.",

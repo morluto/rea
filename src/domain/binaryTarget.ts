@@ -1,38 +1,58 @@
+import { BinaryReader, hasElfMagic } from "./binaryContainer.js";
+import { formatBinaryGuid } from "./binaryGuid.js";
 import {
   resolveMappedFileOffset,
   type FileMapping,
   type ZeroFillMapping,
 } from "./virtualFileMapping.js";
-import type {
-  ElfFamilyMetadata,
-  HeaderArchitecture,
-  MipsElfMetadata,
-  PeCodeViewRecord,
-  RiscvElfMetadata,
-  UniversalMachOSlice,
-  UniversalMachOSliceIdentity,
+import {
+  PE_CODEVIEW_PREFIX_BYTES,
+  type ArmElfMetadata,
+  type BinaryArchitecture,
+  type ElfFamilyMetadata,
+  type HeaderArchitecture,
+  type MipsElfMetadata,
+  type PeCodeViewPath,
+  type PeCodeViewRecord,
+  type RiscvElfMetadata,
+  type UniversalMachOSlice,
+  type UniversalMachOSliceIdentity,
+  type XtensaElfMetadata,
 } from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 import {
+  PE_MAX_DATA_DIRECTORIES,
+  peOptionalHeaderReadBytes,
   readPeOptionalHeaderFixedFields,
+  readPeOptionalHeaderIdentity,
   readPeOptionalHeaderDirectory,
+  readPeOptionalHeaderStructure,
+  type PeOptionalHeaderStructure,
 } from "./peOptionalHeader.js";
-import type { PeOptionalHeaderFacts } from "./peMachine.js";
 import { readPeCoffHeader } from "./peCoffHeader.js";
 import { readPeSectionHeader } from "./peSectionHeader.js";
+import { isStrictUtf8 } from "./strictUtf8.js";
 import { readElfFixedHeader } from "./elfFixedHeader.js";
 import {
-  mzWindowsHeaderLayoutLimitation,
+  hasDosMzMagic,
   parseMzHeaderEvidence,
   type MzHeaderEvidence,
   type MzWindowsHeaderSignatureEvidence,
 } from "./dosMz.js";
-import { decodePeMachine, readPeOptionalHeader } from "./peMachine.js";
+import {
+  decodePeMachine,
+  readPeOptionalHeader,
+  type PeOptionalHeaderFacts,
+} from "./peMachine.js";
 import {
   classifyFatContainerEvidence,
+  fatSliceOverlapReason,
+  findOverlappingFatSlices,
+  inspectFatSliceAlignment,
   readFatContainerHeader,
   readMachoHeaderPrefixFacts,
   validateFatSliceIdentity,
+  type FatSliceDeclaration,
   type FatSliceHeaderEvidence,
 } from "./apple/machoContainer.js";
 import {
@@ -42,6 +62,7 @@ import {
 import {
   MachoLoadCommandCursor,
   readMachoLoadCommandTableHeader,
+  type MachoHeaderDeclarations,
 } from "./apple/machoLoadCommands.js";
 
 /** Format and architecture facts recovered from an executable header. */
@@ -51,6 +72,12 @@ export type ExecutableMetadata =
       readonly architecture: "mips";
       readonly availableArchitectures: readonly "mips"[];
       readonly mips: MipsElfMetadata;
+    }
+  | {
+      readonly format: "elf";
+      readonly architecture: "arm";
+      readonly availableArchitectures: readonly "arm"[];
+      readonly arm: ArmElfMetadata;
     }
   | {
       readonly format: "elf";
@@ -70,13 +97,19 @@ export type ExecutableMetadata =
       readonly availableArchitectures: readonly "hexagon"[];
     }
   | {
+      readonly format: "elf";
+      readonly architecture: "xtensa";
+      readonly availableArchitectures: readonly "xtensa"[];
+      readonly xtensa: XtensaElfMetadata;
+    }
+  | {
       readonly format: "mach-o";
       readonly architecture: "arm64_32";
       readonly availableArchitectures: readonly "arm64_32"[];
       readonly universalSlice?: never;
     }
   | {
-      readonly format: "mach-o" | "elf" | "dos-mz" | "dos-com";
+      readonly format: "mach-o" | "dos-mz" | "dos-com";
       readonly architecture: HeaderArchitecture;
       readonly availableArchitectures: readonly HeaderArchitecture[];
       readonly universalSlice?: never;
@@ -87,6 +120,15 @@ export type ExecutableMetadata =
       readonly availableArchitectures: readonly HeaderArchitecture[];
       readonly universalSlice: UniversalMachOSlice;
       readonly universalSlices: readonly UniversalMachOSliceIdentity[];
+      readonly universalContainerKind: "fat32" | "fat64";
+    }
+  | {
+      readonly format: "elf";
+      readonly architecture: Exclude<HeaderArchitecture, "arm">;
+      readonly availableArchitectures: readonly Exclude<
+        HeaderArchitecture,
+        "arm"
+      >[];
     }
   | {
       readonly format: "pe";
@@ -102,6 +144,11 @@ export type ExecutableMetadata =
       readonly codeView?: PeCodeViewRecord;
     };
 
+/** Fixed bytes through the end of the PE signature and COFF header. */
+export const PE_RECORD_HEADER_BYTES = 24;
+/** Bound the optional-header read used by structural PE admission. */
+export const MAX_PE_OPTIONAL_HEADER_BYTES = 4096;
+
 /**
  * Whether leading bytes begin an executable header family that
  * `parseExecutableHeader` interprets, whether or not that header is valid.
@@ -111,9 +158,9 @@ export const claimsExecutableHeader = (
   fileSize = bytes.length,
 ): boolean =>
   (bytes.length >= 4 &&
-    (bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) ||
+    (hasElfMagic(bytes) ||
       readMachoHeaderPrefixFacts(bytes).format !== null)) ||
-  (bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a) ||
+  hasDosMzMagic(bytes) ||
   readFatContainerHeader(bytes, fileSize).state !== "not-fat";
 
 /**
@@ -128,12 +175,8 @@ export const parseExecutableHeader = (
   mzWindowsHeaderSignature?: MzWindowsHeaderSignatureEvidence,
   fatEvidence?: FatSliceHeaderEvidence,
 ): Result<ExecutableMetadata, string> => {
-  if (
-    bytes.length >= 4 &&
-    bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))
-  )
-    return parseElf(bytes, fileSize);
-  if (bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a)
+  if (hasElfMagic(bytes)) return parseElf(bytes, fileSize);
+  if (hasDosMzMagic(bytes))
     return parseMzExecutableMetadata(
       bytes,
       parseMzHeaderEvidence(bytes, fileSize, mzWindowsHeaderSignature),
@@ -146,6 +189,68 @@ export const parseExecutableHeader = (
   if (fatHeader.state !== "not-fat")
     return parseFatMachO(bytes, hostArchitecture, fatHeader, fatEvidence);
   return err("unsupported binary format");
+};
+
+/**
+ * The native executable format whose header structure decodes, whatever its
+ * CPU: an ELF fixed header, or a thin Mach-O header whose load-command framing
+ * walks within the retained bytes. `null` when the bytes claim neither; an
+ * error when they claim one whose header target admission would also refuse.
+ * Inventory classification uses this so a magic-only stub is not reported as
+ * an executable the resolver then rejects. `architecture` is the CPU family
+ * the header names, or null when REA does not decode that machine.
+ */
+export const readNativeHeaderFormat = (
+  bytes: Buffer,
+  fileSize = bytes.length,
+): Result<
+  {
+    readonly format: "elf" | "mach-o";
+    readonly architecture: BinaryArchitecture | null;
+  } | null,
+  string
+> => {
+  if (hasElfMagic(bytes)) {
+    const header = readElfFixedHeader(bytes, fileSize);
+    return header.ok
+      ? ok({ format: "elf", architecture: header.value.architecture })
+      : header;
+  }
+  if (readMachoHeaderPrefixFacts(bytes).format === null) return ok(null);
+  const table = readMachoLoadCommandTableHeader(bytes, fileSize);
+  if (!table.ok) return table;
+  if (table.value === null) return err("unsupported Mach-O header");
+  const framing = walkMachoCommandFraming(bytes, table.value);
+  return framing.ok
+    ? ok({
+        format: "mach-o",
+        architecture:
+          machoBinaryArchitecture(table.value.identity.cpuType) ?? null,
+      })
+    : framing;
+};
+
+/**
+ * Walk the load-command framing that `bytes` holds. Header-only callers may
+ * retain a prefix; file-backed admission walks every remaining command header
+ * through its bounded reader.
+ */
+const walkMachoCommandFraming = (
+  bytes: Buffer,
+  table: MachoHeaderDeclarations,
+): Result<null, string> => {
+  const commands = new MachoLoadCommandCursor(table);
+  while (commands.nextOffset !== null) {
+    const offset = table.headerSize + commands.nextOffset;
+    if (
+      offset + 8 > bytes.length &&
+      commands.nextOffset + 8 <= table.commandBytes
+    )
+      return ok(null);
+    const frame = commands.read(bytes.subarray(offset, offset + 8));
+    if (!frame.ok) return frame;
+  }
+  return commands.finish();
 };
 
 /** CPU_TYPE_ARM64_32: AArch64 instructions with 32-bit pointers (watchOS). */
@@ -161,23 +266,8 @@ const parseThinMachO = (
   const { identity } = table.value;
   const architecture = machoBinaryArchitecture(identity.cpuType);
   if (architecture === undefined) return err("unsupported Mach-O architecture");
-  const commands = new MachoLoadCommandCursor(table.value);
-  while (commands.nextOffset !== null) {
-    const offset = table.value.headerSize + commands.nextOffset;
-    // Header-only callers may retain a prefix. File-backed admission walks
-    // every remaining command header through its bounded reader.
-    if (
-      offset + 8 > bytes.length &&
-      commands.nextOffset + 8 <= table.value.commandBytes
-    )
-      break;
-    const frame = commands.read(bytes.subarray(offset, offset + 8));
-    if (!frame.ok) return frame;
-  }
-  if (commands.nextOffset === null) {
-    const complete = commands.finish();
-    if (!complete.ok) return complete;
-  }
+  const framing = walkMachoCommandFraming(bytes, table.value);
+  if (!framing.ok) return framing;
   if (architecture === "arm64_32")
     return ok({
       format: "mach-o",
@@ -198,9 +288,10 @@ interface FatDeclaration {
   readonly size: number;
   readonly cpuType: number;
   readonly cpuSubtype: number;
+  readonly declaration: FatSliceDeclaration;
 }
 
-/** Validate a FAT table and its slice identities without selecting a slice. */
+/** Validate container-level FAT framing (header, bounds, overlap, Mach-O identity) without selecting a slice. */
 const validatedFatDeclarations = (
   bytes: Buffer,
   header: Exclude<
@@ -211,19 +302,16 @@ const validatedFatDeclarations = (
 ): Result<readonly FatDeclaration[], string> => {
   if (header.state === "needs-data")
     return err("truncated or invalid FAT architecture table");
-  if (header.state === "malformed") return err(header.reason);
+  if (header.state === "malformed" || header.state === "truncated")
+    return err(header.reason);
   const identityError = fatIdentityError(
     bytes,
     header,
     fatEvidence?.sliceHeadersByOffset,
   );
   if (identityError !== null) return err(identityError);
-  const sliceIdentityError = fatSliceIdentityError(
-    bytes,
-    header,
-    fatEvidence?.sliceHeadersByOffset,
-  );
-  if (sliceIdentityError !== null) return err(sliceIdentityError);
+  const overlap = findOverlappingFatSlices(header.slices);
+  if (overlap !== null) return err(fatSliceOverlapReason(overlap));
   return ok(
     header.slices.flatMap((declaration) => {
       const architecture = machArchitecture(declaration.cpuType);
@@ -236,6 +324,7 @@ const validatedFatDeclarations = (
               size: declaration.size,
               cpuType: declaration.cpuType,
               cpuSubtype: declaration.cpuSubtype,
+              declaration,
             },
           ];
     }),
@@ -314,6 +403,14 @@ const parseFatMachO = (
         : `FAT binary has no ${host} slice and no foreign architecture declared exactly once`,
     );
   }
+  const alignmentIssue = inspectFatSliceAlignment(selected.declaration);
+  if (alignmentIssue !== null) return err(alignmentIssue.detail);
+  const sliceIdentityError = fatSliceIdentityError(
+    bytes,
+    selected.declaration,
+    fatEvidence?.sliceHeadersByOffset,
+  );
+  if (sliceIdentityError !== null) return err(sliceIdentityError);
   return ok({
     format: "mach-o-universal",
     architecture: selected.architecture,
@@ -328,6 +425,8 @@ const parseFatMachO = (
             cpuSubtype,
           }))
         : [],
+    universalContainerKind:
+      header.state === "parsed" && header.wide ? "fat64" : "fat32",
   });
 };
 
@@ -377,37 +476,27 @@ const selectHostFatSlice = (
 
 const fatSliceIdentityError = (
   bytes: Buffer,
-  header: Extract<
-    ReturnType<typeof readFatContainerHeader>,
-    { state: "parsed" }
-  >,
+  declaration: FatSliceDeclaration,
   sliceHeadersByOffset?: ReadonlyMap<
     number,
     ReturnType<typeof readMachoHeaderPrefixFacts>
   >,
 ): string | null => {
-  for (let index = 0; index < header.slices.length; index += 1) {
-    const declaration = header.slices[index];
-    if (declaration === undefined || header.rangeIssues[index] !== null)
-      continue;
-    let facts: ReturnType<typeof readMachoHeaderPrefixFacts> | undefined;
-    if (sliceHeadersByOffset?.has(declaration.offset)) {
-      facts = sliceHeadersByOffset.get(declaration.offset);
-    } else if (
-      declaration.size >= 12 &&
-      declaration.offset <= bytes.length - 12
-    ) {
-      facts = readMachoHeaderPrefixFacts(
-        bytes.subarray(declaration.offset, declaration.offset + 12),
-      );
-    }
-    const identity = facts?.identity;
-    if (identity === null || identity === undefined)
-      return `FAT architecture ${declaration.index} thin Mach-O CPU identity is outside the bounded header`;
-    const identityError = validateFatSliceIdentity(declaration, identity);
-    if (identityError !== null) return identityError;
+  let facts: ReturnType<typeof readMachoHeaderPrefixFacts> | undefined;
+  if (sliceHeadersByOffset?.has(declaration.offset)) {
+    facts = sliceHeadersByOffset.get(declaration.offset);
+  } else if (
+    declaration.size >= 12 &&
+    declaration.offset <= bytes.length - 12
+  ) {
+    facts = readMachoHeaderPrefixFacts(
+      bytes.subarray(declaration.offset, declaration.offset + 12),
+    );
   }
-  return null;
+  const identity = facts?.identity;
+  if (identity === null || identity === undefined)
+    return `FAT architecture ${declaration.index} thin Mach-O CPU identity is outside the bounded header`;
+  return validateFatSliceIdentity(declaration, identity);
 };
 
 const fatHostArchitecture = (
@@ -442,11 +531,12 @@ const fatIdentityError = (
     header,
     bytes,
     sliceHeadersByOffset,
+    { ignoreAlignmentIssues: true },
   );
   if (identity.state === "needs-slice-header")
     return "FAT slice identity is outside the bounded prefix";
   if (identity.state === "not-mach-o") return "unsupported binary format";
-  if (identity.state === "malformed") return identity.reason;
+  if (identity.state === "failed") return identity.failure.detail;
   return null;
 };
 
@@ -456,14 +546,22 @@ const parseElf = (
 ): Result<ExecutableMetadata, string> => {
   const fixedHeader = readElfFixedHeader(bytes, fileSize);
   if (!fixedHeader.ok) return fixedHeader;
-  const { elfClass, byteOrder, architecture, machine, type, flags } =
-    fixedHeader.value;
+  const {
+    elfClass,
+    byteOrder,
+    architecture,
+    machine,
+    type,
+    flags,
+    headerSize,
+  } = fixedHeader.value;
   if (architecture === null)
     return err(`unsupported ELF architecture: e_machine ${String(machine)}`);
   if (
     architecture === "mips" ||
     architecture === "riscv" ||
-    architecture === "powerpc"
+    architecture === "powerpc" ||
+    architecture === "arm"
   ) {
     const metadata: ElfFamilyMetadata = {
       elfClass,
@@ -485,18 +583,33 @@ const parseElf = (
           availableArchitectures: [architecture],
           mips: metadata,
         })
-      : ok({
-          format: "elf",
-          architecture,
-          availableArchitectures: [architecture],
-          riscv: metadata,
-        });
+      : architecture === "riscv"
+        ? ok({
+            format: "elf",
+            architecture,
+            availableArchitectures: [architecture],
+            riscv: metadata,
+          })
+        : ok({
+            format: "elf",
+            architecture,
+            availableArchitectures: [architecture],
+            arm: { ...metadata, headerSize },
+          });
   }
   if (architecture === "hexagon")
     return ok({
       format: "elf",
       architecture,
       availableArchitectures: [architecture],
+    });
+  // Header facts only; target resolution adds what `.xtensa.info` declares.
+  if (architecture === "xtensa")
+    return ok({
+      format: "elf",
+      architecture,
+      availableArchitectures: [architecture],
+      xtensa: { elfClass, byteOrder, type, flags },
     });
   return ok({
     format: "elf",
@@ -522,8 +635,6 @@ export const parseMzExecutableMetadata = (
     return err("MZ Windows new-header candidate is unresolved");
   if (windowsHeader.state === "declared") {
     const { offset } = windowsHeader;
-    const limitation = mzWindowsHeaderLayoutLimitation(windowsHeader);
-    if (limitation !== undefined) return err(limitation);
     if (offset > bytes.length - 24)
       return err("invalid or truncated Windows executable header in MZ image");
     if (["NE", "LE", "LX"].includes(windowsHeader.signature))
@@ -536,7 +647,7 @@ export const parseMzExecutableMetadata = (
     const parsed = parsePeRecordFacts(bytes.subarray(offset), codeView);
     return parsed.ok ? ok(parsed.value.metadata) : parsed;
   }
-  const parsed = evidence.dos;
+  const parsed = evidence.declarations;
   return parsed.ok
     ? ok({
         format: "dos-mz",
@@ -546,9 +657,86 @@ export const parseMzExecutableMetadata = (
     : parsed;
 };
 
-/** Parse a bounded PE signature, COFF record, and optional header without I/O. */
-export const parsePeRecordFacts = (
+interface PeRecordStructure {
+  readonly machine: number;
+  readonly characteristics: number;
+  readonly optionalHeader: PeOptionalHeaderStructure;
+}
+
+/** Parse the CPU-agnostic PE structure needed by inventory classification. */
+export const parsePeRecordStructure = (
   record: Buffer,
+): Result<
+  PeRecordStructure,
+  | {
+      readonly kind: "incomplete";
+      readonly requiredBytes: number;
+      readonly message: string;
+    }
+  | { readonly kind: "malformed"; readonly message: string }
+> => {
+  if (record.length < PE_RECORD_HEADER_BYTES)
+    return err({
+      kind: "incomplete",
+      requiredBytes: PE_RECORD_HEADER_BYTES,
+      message: "invalid or truncated PE header",
+    });
+  if (record.toString("binary", 0, 4) !== "PE\u0000\u0000")
+    return err({
+      kind: "malformed",
+      message: "invalid or truncated PE header",
+    });
+  const coff = readPeCoffHeader(record.subarray(4, PE_RECORD_HEADER_BYTES));
+  if (!coff.ok)
+    return err({
+      kind: "malformed",
+      message: "invalid or truncated PE header",
+    });
+  const { machine, optionalHeaderSize, characteristics } = coff.value;
+  const available = record.length - PE_RECORD_HEADER_BYTES;
+  const optionalLength = Math.min(
+    peOptionalHeaderReadBytes(optionalHeaderSize, available),
+    MAX_PE_OPTIONAL_HEADER_BYTES,
+  );
+  const optionalHeader = record.subarray(
+    PE_RECORD_HEADER_BYTES,
+    PE_RECORD_HEADER_BYTES + optionalLength,
+  );
+  const parsed = readPeOptionalHeaderStructure(optionalHeader);
+  if (!parsed.ok) {
+    if (parsed.error.reason === "unsupported-magic")
+      return err({ kind: "malformed", message: parsed.error.message });
+    let requiredOptionalBytes = 2;
+    if (parsed.error.reason === "truncated-fixed-fields") {
+      const identity = readPeOptionalHeaderIdentity(optionalHeader);
+      requiredOptionalBytes =
+        identity.ok && identity.value.bits === 64 ? 112 : 96;
+    } else if (parsed.error.reason === "truncated-directory-table") {
+      const fixed = readPeOptionalHeaderFixedFields(optionalHeader);
+      if (fixed.ok && optionalHeader.length >= fixed.value.directoryOffset) {
+        const count = Math.min(
+          new BinaryReader(optionalHeader, true, "pe").u32(
+            fixed.value.directoryCountOffset,
+          ),
+          PE_MAX_DATA_DIRECTORIES,
+        );
+        requiredOptionalBytes = fixed.value.directoryOffset + count * 8;
+      } else {
+        requiredOptionalBytes = fixed.ok ? fixed.value.directoryOffset : 112;
+      }
+    }
+    return err({
+      kind: "incomplete",
+      requiredBytes: PE_RECORD_HEADER_BYTES + requiredOptionalBytes,
+      message: parsed.error.message,
+    });
+  }
+  return ok({ machine, characteristics, optionalHeader: parsed.value });
+};
+
+/** Admit a bounded PE record, using its parsed structure when already available. */
+export const parsePeRecordFacts = (
+  record: Buffer | PeRecordStructure,
   codeView: PeCodeViewRecord | undefined,
 ): Result<
   {
@@ -557,29 +745,23 @@ export const parsePeRecordFacts = (
   },
   string
 > => {
-  if (
-    record.length < 24 ||
-    record.toString("binary", 0, 4) !== "PE\u0000\u0000"
-  )
-    return err("invalid or truncated PE header");
-  const coff = readPeCoffHeader(record.subarray(4, 24));
-  if (!coff.ok) return err("invalid or truncated PE header");
+  const structure = Buffer.isBuffer(record)
+    ? parsePeRecordStructure(record)
+    : ok(record);
+  if (!structure.ok) return err(structure.error.message);
   const {
     machine: machineType,
-    optionalHeaderSize,
     characteristics,
-  } = coff.value;
-  const machine = decodePeMachine(machineType);
-  if (machine === undefined)
-    return err(
-      `unsupported PE architecture (COFF machine 0x${machineType.toString(16).padStart(4, "0")})`,
-    );
-  if (optionalHeaderSize > 4096 || record.length < 24 + optionalHeaderSize)
-    return err("invalid or truncated PE optional header");
-  const optionalHeader = record.subarray(24, 24 + optionalHeaderSize);
+    optionalHeader,
+  } = structure.value;
   const facts = readPeOptionalHeader(optionalHeader, machineType);
   if (!facts.ok) return err(facts.error.message);
-  if (facts.value.machine === null) return err("unsupported PE architecture");
+  if (facts.value.machine === null)
+    return err(
+      decodePeMachine(machineType) === undefined
+        ? `unsupported PE architecture (COFF machine 0x${machineType.toString(16).padStart(4, "0")})`
+        : "unsupported PE architecture",
+    );
   const { architecture } = facts.value.machine;
   return ok({
     optionalHeader: facts.value,
@@ -614,25 +796,33 @@ export const parseCodeViewData = (
     buffer.length <= pathOffset
   )
     return undefined;
-  const end = buffer.indexOf(0, pathOffset);
-  if (end <= pathOffset || end >= sizeOfData) return undefined;
-  const pdbPath = buffer.toString("utf8", pathOffset, end);
-  const pdbFileName = pdbPath.split(/[/\\]/u).pop() ?? pdbPath;
-  if (magic === "RSDS" && sizeOfData >= 24 && buffer.length >= 24) {
-    const part1 = buffer.readUInt32LE(4).toString(16).padStart(8, "0");
-    const part2 = buffer.readUInt16LE(8).toString(16).padStart(4, "0");
-    const part3 = buffer.readUInt16LE(10).toString(16).padStart(4, "0");
-    const part4 = buffer.subarray(12, 14).toString("hex");
-    const part5 = buffer.subarray(14, 20).toString("hex");
-    const guid = `${part1}-${part2}-${part3}-${part4}-${part5}`;
-    const age = buffer.readUInt32LE(20);
-    return { pdbPath, pdbFileName, guid, age };
+  const end = buffer
+    .subarray(0, Math.min(sizeOfData, PE_CODEVIEW_PREFIX_BYTES))
+    .indexOf(0, pathOffset);
+  if (end <= pathOffset) return undefined;
+  const reader = new BinaryReader(buffer, true, "pe");
+  const path = decodeCodeViewPath(buffer.subarray(pathOffset, end), magic);
+  if (magic === "RSDS") {
+    const guid = formatBinaryGuid(reader, 4);
+    const age = reader.u32(20);
+    return { ...path, guid, age };
   }
-  if (magic === "NB10") {
-    const age = buffer.readUInt32LE(12);
-    return { pdbPath, pdbFileName, guid: null, age };
-  }
-  return undefined;
+  return { ...path, guid: null, age: reader.u32(12) };
+};
+
+const decodeCodeViewPath = (bytes: Buffer, magic: string): PeCodeViewPath => {
+  // Microsoft's locator reads RSDS as UTF-8 and NB10 in the active ANSI code
+  // page. Without that code page, only ASCII NB10 text is unambiguous.
+  const textAvailable =
+    magic === "RSDS" ? isStrictUtf8(bytes) : bytes.every((byte) => byte < 0x80);
+  if (!textAvailable)
+    return {
+      pdbPath: null,
+      pdbFileName: null,
+      pdbPathBytesHex: bytes.toString("hex"),
+    };
+  const pdbPath = bytes.toString("utf8");
+  return { pdbPath, pdbFileName: pdbPath.split(/[/\\]/u).at(-1) ?? pdbPath };
 };
 
 /** Locate the debug directory RVA and size from a PE optional header. */
@@ -658,7 +848,7 @@ export const peDebugDirectoryEntry = (
   return { debugRva, debugSize, sizeOfHeaders: fixed.value.sizeOfHeaders };
 };
 
-/** Translate an RVA to an absolute file offset using the PE section table. */
+/** Translate an RVA using declared section content, excluding raw alignment padding. */
 export const peRvaToFileOffset = (
   rva: number,
   sectionTable: Buffer,
@@ -678,11 +868,11 @@ export const peRvaToFileOffset = (
     if (!parsed.ok) return undefined;
     const section = parsed.value;
     const address = BigInt(section.virtual_address);
-    if (section.raw_size > 0)
+    if (section.size > 0)
       mappings.push({
         address,
         offset: section.offset,
-        size: section.raw_size,
+        size: section.size,
       });
     if (section.virtual_size > section.raw_size)
       zeroFills.push({
@@ -699,32 +889,42 @@ export const peRvaToFileOffset = (
   return mapped.ok ? mapped.value : undefined;
 };
 
-/** CodeView RVA admission uses the same bounded prefix as target file reads. */
-const PE_CODEVIEW_MAPPING_BYTES = 4096;
+const PE_DEBUG_ENTRY_BYTES = 28;
 
-/** Interpret complete debug entries once; callers own directory and payload read bounds. */
-export function* peCodeViewDataRanges(
+/** A CodeView declaration remains observable even when its payload has no usable file range. */
+export function* peCodeViewDirectoryEntries(
   directory: Buffer,
   sectionTable: Buffer,
   numberOfSections: number,
   sizeOfHeaders: number,
-): Generator<{ readonly fileOffset: number; readonly declaredSize: number }> {
-  for (let offset = 0; offset + 28 <= directory.length; offset += 28) {
-    if (directory.readUInt32LE(offset + 12) !== 2) continue;
-    const declaredSize = directory.readUInt32LE(offset + 16);
-    if (declaredSize < 16) continue;
-    const rawPointer = directory.readUInt32LE(offset + 24);
+): Generator<{
+  readonly fileOffset: number | undefined;
+  readonly declaredSize: number;
+}> {
+  const reader = new BinaryReader(directory, true, "pe");
+  for (
+    let offset = 0;
+    offset + PE_DEBUG_ENTRY_BYTES <= directory.length;
+    offset += PE_DEBUG_ENTRY_BYTES
+  ) {
+    if (reader.u32(offset + 12) !== 2) continue;
+    const declaredSize = reader.u32(offset + 16);
+    if (declaredSize < 16) {
+      yield { fileOffset: undefined, declaredSize };
+      continue;
+    }
+    const rawPointer = reader.u32(offset + 24);
     const fileOffset =
       rawPointer !== 0
         ? rawPointer
         : peRvaToFileOffset(
-            directory.readUInt32LE(offset + 20),
+            reader.u32(offset + 20),
             sectionTable,
             numberOfSections,
             sizeOfHeaders,
-            Math.min(declaredSize, PE_CODEVIEW_MAPPING_BYTES),
+            Math.min(declaredSize, PE_CODEVIEW_PREFIX_BYTES),
           );
-    if (fileOffset !== undefined) yield { fileOffset, declaredSize };
+    yield { fileOffset, declaredSize };
   }
 }
 
@@ -737,34 +937,37 @@ export const parsePeCodeViewFromBuffer = (
   return result.ok ? result.value : undefined;
 };
 
-/** Distinguish absent CodeView records from incomplete bounded parsing. */
-export const inspectPeCodeViewFromBuffer = (
-  fileBytes: Buffer,
-  peOffset: number,
-): Result<
+type PeCodeViewInspection = Result<
   PeCodeViewRecord | undefined,
   { readonly kind: "incomplete"; readonly message: string }
-> => {
+>;
+
+const PE_DEBUG_READ_BYTES = PE_DEBUG_ENTRY_BYTES * 1024;
+
+/** Interpret one PE debug directory independently of the read adapter. */
+function* inspectPeCodeViewSteps(
+  size: number,
+  peOffset: number,
+): Generator<
+  { readonly offset: number; readonly length: number },
+  PeCodeViewInspection,
+  Buffer
+> {
   const incomplete = (message: string) =>
     err({ kind: "incomplete" as const, message });
-  if (fileBytes.length < peOffset + 24)
-    return incomplete("Truncated PE header.");
-  const coff = readPeCoffHeader(
-    fileBytes.subarray(peOffset + 4, peOffset + 24),
-  );
+  if (size < peOffset + 24) return incomplete("Truncated PE header.");
+  const coffHeader = yield { offset: peOffset + 4, length: 20 };
+  const coff = readPeCoffHeader(coffHeader);
   if (!coff.ok) return incomplete(coff.error.message);
   const { sectionCount: numberOfSections, optionalHeaderSize } = coff.value;
-  if (
-    optionalHeaderSize > 4096 ||
-    fileBytes.length < peOffset + 24 + optionalHeaderSize
-  )
+  if (optionalHeaderSize > 4096 || size < peOffset + 24 + optionalHeaderSize)
     return incomplete(
       "PE optional header is truncated or exceeds the parsing allowance.",
     );
-  const optionalHeader = fileBytes.subarray(
-    peOffset + 24,
-    peOffset + 24 + optionalHeaderSize,
-  );
+  const optionalHeader =
+    optionalHeaderSize === 0
+      ? Buffer.alloc(0)
+      : yield { offset: peOffset + 24, length: optionalHeaderSize };
   const fixed = readPeOptionalHeaderFixedFields(optionalHeader);
   if (!fixed.ok) return incomplete(fixed.error.message);
   const observed = readPeOptionalHeaderDirectory(
@@ -777,65 +980,101 @@ export const inspectPeCodeViewFromBuffer = (
     return incomplete("Truncated PE debug directory declaration.");
   const { address: debugRva, size: debugSize } = observed.directory;
   if (debugRva === 0 && debugSize === 0) return ok(undefined);
-  if (debugRva === 0 || debugSize < 28 || debugSize % 28 !== 0)
+  if (
+    debugRva === 0 ||
+    debugSize < PE_DEBUG_ENTRY_BYTES ||
+    debugSize % PE_DEBUG_ENTRY_BYTES !== 0
+  )
     return incomplete("Invalid PE debug directory declaration.");
-  const debugDir = {
-    debugRva,
-    debugSize,
-    sizeOfHeaders: fixed.value.sizeOfHeaders,
-  };
+  const { sizeOfHeaders } = fixed.value;
   const sectionTableOffset = peOffset + 24 + optionalHeaderSize;
   const sectionTableSize = numberOfSections * 40;
-  if (fileBytes.length < sectionTableOffset + sectionTableSize)
+  if (size < sectionTableOffset + sectionTableSize)
     return incomplete("Truncated PE section table.");
-  const sectionTable = fileBytes.subarray(
-    sectionTableOffset,
-    sectionTableOffset + sectionTableSize,
-  );
+  const sectionTable =
+    sectionTableSize === 0
+      ? Buffer.alloc(0)
+      : yield { offset: sectionTableOffset, length: sectionTableSize };
   const debugFileOffset = peRvaToFileOffset(
-    debugDir.debugRva,
+    debugRva,
     sectionTable,
     numberOfSections,
-    debugDir.sizeOfHeaders,
-    Math.min(debugDir.debugSize, 4096),
+    sizeOfHeaders,
+    Math.min(debugSize, 4096),
   );
-  if (
-    debugFileOffset === undefined ||
-    fileBytes.length < debugFileOffset + debugDir.debugSize
-  )
+  if (debugFileOffset === undefined || size < debugFileOffset + debugSize)
     return incomplete("PE debug directory is unmapped or truncated.");
-  const maxDebugBytes = Math.min(
-    debugDir.debugSize,
-    fileBytes.length - debugFileOffset,
-  );
-  const directory = fileBytes.subarray(
-    debugFileOffset,
-    debugFileOffset + maxDebugBytes,
-  );
-  let codeViewEntries = 0;
-  for (let offset = 0; offset < directory.length; offset += 28)
-    if (directory.readUInt32LE(offset + 12) === 2) codeViewEntries += 1;
-  for (const {
-    fileOffset: pointerToRawData,
-    declaredSize: sizeOfData,
-  } of peCodeViewDataRanges(
-    directory,
-    sectionTable,
-    numberOfSections,
-    debugDir.sizeOfHeaders,
-  )) {
-    if (fileBytes.length < pointerToRawData + Math.min(sizeOfData, 24))
-      continue;
-    const codeViewData = fileBytes.subarray(
-      pointerToRawData,
-      Math.min(fileBytes.length, pointerToRawData + sizeOfData),
-    );
-    const parsed = parseCodeViewData(codeViewData, sizeOfData);
-    if (parsed !== undefined) return ok(parsed);
+  let sawCodeView = false;
+  for (
+    let directoryOffset = 0;
+    directoryOffset < debugSize;
+    directoryOffset += PE_DEBUG_READ_BYTES
+  ) {
+    const length = Math.min(PE_DEBUG_READ_BYTES, debugSize - directoryOffset);
+    const directory = yield {
+      offset: debugFileOffset + directoryOffset,
+      length,
+    };
+    if (directory.length !== length)
+      return incomplete("PE debug directory is unmapped or truncated.");
+    for (const { fileOffset, declaredSize } of peCodeViewDirectoryEntries(
+      directory,
+      sectionTable,
+      numberOfSections,
+      sizeOfHeaders,
+    )) {
+      sawCodeView = true;
+      if (
+        fileOffset === undefined ||
+        size - fileOffset < Math.min(declaredSize, 24)
+      )
+        continue;
+      const data = yield {
+        offset: fileOffset,
+        length: Math.min(
+          declaredSize,
+          PE_CODEVIEW_PREFIX_BYTES,
+          size - fileOffset,
+        ),
+      };
+      const parsed = parseCodeViewData(data, declaredSize);
+      if (parsed !== undefined) return ok(parsed);
+    }
   }
-  return codeViewEntries > 0
+  return sawCodeView
     ? incomplete("PE CodeView records could not be decoded completely.")
     : ok(undefined);
+}
+
+/** Distinguish absent CodeView records from incomplete bounded parsing. */
+export const inspectPeCodeViewFromBuffer = (
+  fileBytes: Buffer,
+  peOffset: number,
+): PeCodeViewInspection => {
+  const steps = inspectPeCodeViewSteps(fileBytes.length, peOffset);
+  let next = steps.next();
+  while (!next.done) {
+    const { offset, length } = next.value;
+    next = steps.next(fileBytes.subarray(offset, offset + length));
+  }
+  return next.value;
+};
+
+/** Inspect CodeView with bounded positional reads. */
+export const inspectPeCodeViewFromReader = async (
+  source: {
+    readonly size: number;
+    readonly readRange: (offset: number, length: number) => Promise<Buffer>;
+  },
+  peOffset: number,
+): Promise<PeCodeViewInspection> => {
+  const steps = inspectPeCodeViewSteps(source.size, peOffset);
+  let next = steps.next();
+  while (!next.done) {
+    const { offset, length } = next.value;
+    next = steps.next(await source.readRange(offset, length));
+  }
+  return next.value;
 };
 
 /** CPU family a Mach-O cpu type names, or undefined when it names none here. */

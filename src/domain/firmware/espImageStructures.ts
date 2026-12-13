@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 
 import type {
   EspImageMetadata,
   EspImageSignatureBlockMetadata,
-} from "../artifactFormatMetadata.js";
+} from "../formatMetadata/firmwareMetadata.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /*
  * Fixed-layout structures inside an ESP image, from ESP-IDF v6.1
@@ -37,6 +38,10 @@ export const u32 = (bytes: Uint8Array, at: number): number =>
 export const u16 = (bytes: Uint8Array, at: number): number =>
   (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
 
+/** `esp_image_header_t.chip_id`, in the extended header after `spi_pin_drv`. */
+export const espImageHeaderChipId = (header: Uint8Array): number =>
+  u16(header, 12);
+
 export const hex = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("hex");
 
@@ -54,8 +59,6 @@ export const firstUnerased = (
 const allZero = (bytes: Uint8Array): boolean =>
   bytes.every((byte) => byte === 0);
 
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
 /** The bytes of a NUL-terminated C string in a fixed array. */
 export const cStringBytes = (bytes: Uint8Array): Uint8Array => {
   const end = bytes.indexOf(0);
@@ -65,7 +68,7 @@ export const cStringBytes = (bytes: Uint8Array): Uint8Array => {
 /** A NUL-terminated C string in a fixed array, or null when not UTF-8. */
 export const cString = (bytes: Uint8Array): string | null => {
   try {
-    return UTF8.decode(cStringBytes(bytes));
+    return decodeStrictUtf8(cStringBytes(bytes), "preserve");
   } catch {
     return null;
   }
@@ -233,9 +236,9 @@ export const decodeEspSignatureBlock = (
     image_digest: imageDigest,
     image_digest_matches:
       expected === undefined ? null : expected === imageDigest,
-    public_key_sha256: createHash("sha256")
-      .update(block.subarray(layout.keyStart, layout.keyEnd))
-      .digest("hex"),
+    public_key_sha256: sha256Hex(
+      block.subarray(layout.keyStart, layout.keyEnd),
+    ),
     signature_status: "unverified",
   };
 };

@@ -1,18 +1,24 @@
+import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
-import { Cli, Formatter } from "incur";
 import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
+import { parseAllDocuments } from "yaml";
 
+import { formatCliOutput } from "../../../src/cli/cliOutputFormatter.js";
 import {
   parseCliOutputArguments,
   renderCliDocument,
-} from "../../../src/cliOutput.js";
-import { adaptCliOutputArgumentsForIncur } from "../../../src/cliBuiltinArguments.js";
-import {
-  createCliResultOutput,
-  streamCliCommandResults,
-} from "../../../src/cli/cliResultOutput.js";
+} from "../../../src/cli/cliOutput.js";
+import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
+
+const parseJsonLines = (text: string): unknown[] =>
+  text
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
 
 const source = [{ selected: 1 }, { other: 2 }, { selected: null }];
 
@@ -23,36 +29,18 @@ const freezeRecursively = <T>(value: T): T => {
   return Object.freeze(value);
 };
 
-const runFilteredCli = async (
+const runRows = async (
   value: unknown,
-  format: "json" | "jsonl" | "yaml" | "toon" | "md" | "csv" | "tsv",
-  filter?: string,
-  fields?: readonly string[],
+  flags: readonly string[],
   expectedExitCode = 0,
 ): Promise<string> => {
-  const cli = Cli.create("filtered-array-test", { sync: false });
-  cli.command("rows", { run: () => value });
-  const args = [
-    "rows",
-    "--format",
-    format,
-    ...(filter === undefined ? [] : ["--filter-output", filter]),
-    ...(fields === undefined ? [] : ["--columns", fields.join(",")]),
-  ];
-  const chunks: Buffer[] = [];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(args),
-    new Writable({
-      write(chunk: Buffer, _encoding, callback) {
-        chunks.push(chunk);
-        callback();
-      },
-    }),
-  );
+  const args = ["rows", ...flags];
+  const { output, text: capturedText } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing CLI output owner");
-  streamCliCommandResults(cli, output);
+  const cli = createCommandCli(output);
+  registerCliCommand(cli, "rows", { run: () => value });
   let fallback = "";
-  await cli.serve(adaptCliOutputArgumentsForIncur(args), {
+  await cli.serve(args, {
     exit: (code) => {
       expect(code).toBe(expectedExitCode);
     },
@@ -63,8 +51,80 @@ const runFilteredCli = async (
   expect(fallback).toBe("");
   expect(output.handled).toBe(true);
   expect(output.failed).toBe(false);
-  return Buffer.concat(chunks).toString("utf8");
+  return capturedText();
 };
+
+const runFilteredCli = (
+  value: unknown,
+  format: "json" | "jsonl" | "yaml" | "toon" | "md" | "csv" | "tsv",
+  filter?: string,
+  fields?: readonly string[],
+  expectedExitCode = 0,
+): Promise<string> =>
+  runRows(
+    value,
+    [
+      "--format",
+      format,
+      ...(filter === undefined ? [] : ["--filter-output", filter]),
+      ...(fields === undefined ? [] : ["--columns", fields.join(",")]),
+    ],
+    expectedExitCode,
+  );
+
+const namedRowsDocument = freezeRecursively({
+  rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
+});
+
+it.each([
+  ["rows[0].name", ["first"]],
+  ["rows[1].name", ["second"]],
+  ["rows[-1].name", ["third"]],
+  ["rows[1,].name", ["second", "third"]],
+  ["rows[-1,].name", ["third"]],
+  ["rows[,2].name", ["first", "second"]],
+  ["rows[].name", ["first", "second", "third"]],
+  ["rows[-4].name", []],
+  ["rows[3].name", []],
+] as const)("selects the requested rows for %s", async (filter, names) => {
+  const output = await runFilteredCli(namedRowsDocument, "json", filter);
+  expect(JSON.parse(output)).toEqual({ rows: names.map((name) => ({ name })) });
+});
+
+it("keeps index and open-ended selections consistent in JSON Lines", async () => {
+  const output = await runFilteredCli(
+    namedRowsDocument,
+    "jsonl",
+    "rows[0].name,rows[-1,].name",
+  );
+  const records = parseJsonLines(output);
+  expect(records.slice(0, -1)).toEqual([{ name: "first" }, { name: "third" }]);
+  expect(records.at(-1)).toMatchObject({
+    $rea: "jsonl/v1",
+    type: "metadata",
+    records: { emitted: 2, source: 3 },
+  });
+});
+
+it("selects indices directly from a root array in source order", async () => {
+  const value = namedRowsDocument.rows;
+  const output = await runFilteredCli(value, "json", "[-1].name,[0].name");
+  expect(JSON.parse(output)).toEqual([{ name: "first" }, { name: "third" }]);
+});
+
+it.each(["yaml", "toon", "md"] as const)(
+  "emits a selected null as %s",
+  async (format) => {
+    const stdout = await runFilteredCli({ binding: null }, format, "binding");
+    if (format === "yaml") {
+      const documents = parseAllDocuments(stdout);
+      expect(documents).toHaveLength(1);
+      expect(documents[0]?.toJSON()).toBeNull();
+    } else {
+      expect(stdout).toBe("null\n");
+    }
+  },
+);
 
 it.each(["csv", "tsv"] as const)(
   "exports only explicitly selected %s fields and retains page metadata",
@@ -255,44 +315,15 @@ it.each(
     const value = Object.freeze(
       source.map((item) => Object.freeze({ ...item })),
     );
-    const cli = Cli.create("filtered-array-test", { sync: false });
-    cli.command("rows", { run: () => value });
-    const args = [
-      "rows",
+    const text = await runRows(value, [
       "--format",
       format,
       "--filter-output",
       "selected",
       ...(full ? ["--full-output"] : []),
-    ];
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(args),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
-    if (output === undefined) throw new Error("Missing CLI output owner");
-    streamCliCommandResults(cli, output);
-    let fallback = "";
-    let status = 0;
-    await cli.serve(args, {
-      stdout: (text) => {
-        if (!output.handled) fallback += text;
-      },
-      exit: (code) => {
-        status = code;
-      },
-    });
-    const text = Buffer.concat(chunks).toString("utf8");
+    ]);
     if (full && format === "jsonl") {
-      const records = text
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line));
+      const records = parseJsonLines(text);
       expect(records.slice(0, -1)).toEqual([1, null, null]);
       expect(records.at(-1)).toMatchObject({
         $rea: "jsonl/v1",
@@ -309,10 +340,6 @@ it.each(
     else if (format === "json")
       expect(JSON.parse(text)).toEqual([1, null, null]);
     else expect(text).toBe("1\nnull\nnull\n");
-    expect(fallback).toBe("");
-    expect(status).toBe(0);
-    expect(output.handled).toBe(true);
-    expect(output.failed).toBe(false);
     expect(value).toEqual(source);
   },
 );
@@ -320,41 +347,16 @@ it.each(
 it.each(["json", "jsonl"] as const)(
   "counts the normalized filtered %s records",
   async (format) => {
-    const cli = Cli.create("filtered-count-test", { sync: false });
-    cli.command("rows", { run: () => source });
-    const args = [
-      "rows",
+    const text = await runRows(source, [
       "--format",
       format,
       "--filter-output",
       "selected",
       "--token-count",
-    ];
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(args),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
+    ]);
+    expect(text).toBe(
+      `${estimateTokenCount(format === "json" ? renderCliDocument([1, null, null], "json", false) : formatCliOutput([1, null, null], format) + "\n")}\n`,
     );
-    if (output === undefined) throw new Error("Missing CLI output owner");
-    streamCliCommandResults(cli, output);
-    let fallback = "";
-    await cli.serve(args, {
-      exit: (code) => {
-        expect(code).toBe(0);
-      },
-      stdout: (text) => {
-        if (!output.handled) fallback += text;
-      },
-    });
-    expect(Buffer.concat(chunks).toString()).toBe(
-      `${estimateTokenCount(Formatter.format([1, null, null], format))}\n`,
-    );
-    expect(fallback).toBe("");
   },
 );
 
@@ -363,22 +365,16 @@ it.each(["selected", "toString", "constructor"])(
   async (filter) => {
     const value = [[{ selected: false }, {}], [{ selected: 0 }], []];
     const before = structuredClone(value);
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--json", "--filter-output", filter]),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
+    const { output, text: capturedText } = captureResultOutput([
+      "--json",
+      "--filter-output",
+      filter,
+    ]);
     await output?.write(value, {
       command: "rows",
       duration: "0ms",
-      format: "json",
     });
-    expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual(
+    expect(JSON.parse(capturedText())).toEqual(
       filter === "selected"
         ? [[false, null], [0], []]
         : [[null, null], [null], []],
@@ -409,7 +405,6 @@ it("finishes JSONL after a bounded large record before a missing selection", asy
   await output.write(value, {
     command: "rows",
     duration: "0ms",
-    format: "jsonl",
   });
   const lines = Buffer.concat(chunks).toString().trimEnd().split("\n");
   expect(lines.map((line) => JSON.parse(line))).toEqual([
@@ -486,7 +481,7 @@ it("projects consecutive slices through nested root arrays and merges cell field
 it.each([
   ["rows[0,2][-2,-1]", { rows: [[1], [3]] }],
   ["rows[0,2][1,1]", { rows: [[], []] }],
-  ["rows[0,2][invalid,1]", { rows: [[1], [3]] }],
+  ["rows[0,2][,1]", { rows: [[1], [3]] }],
 ] as const)("retains parsed slice bounds for %s", async (filter, expected) => {
   const output = await runFilteredCli(
     {
@@ -522,15 +517,10 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     expect(outputs[0]).toBe(outputs[1]);
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
-      expect(
-        outputs[0]!
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      ).toEqual(expected);
+      expect(parseJsonLines(outputs[0]!)).toEqual(expected);
     else if (format === "md")
       expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${Formatter.format(expected, format)}\n`);
+    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
     expect(projectionSource[0]?.rows[0]?.retained).toEqual([0, 10]);
   },
 );
@@ -548,14 +538,9 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     const output = await runFilteredCli(value, format, "selected");
     if (format === "json") expect(JSON.parse(output)).toEqual([1, null, null]);
     else if (format === "jsonl")
-      expect(
-        output
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      ).toEqual([1, null, null]);
+      expect(parseJsonLines(output)).toEqual([1, null, null]);
     else if (format === "md") expect(output).toBe("\\[1,null,null\\]\n");
-    else expect(output).toBe(`${Formatter.format(selected, format)}\n`);
+    else expect(output).toBe(`${formatCliOutput(selected, format)}\n`);
     expect(value).toEqual([{ selected: 1 }, {}, { selected: null }]);
   },
 );
@@ -581,15 +566,10 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     expect(outputs[0]).toBe(outputs[1]);
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
-      expect(
-        outputs[0]!
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      ).toEqual(expected);
+      expect(parseJsonLines(outputs[0]!)).toEqual(expected);
     else if (format === "md")
       expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${Formatter.format(expected, format)}\n`);
+    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
     expect(projectionSource).toEqual(before);
   },
 );
@@ -673,25 +653,13 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
       "--filter-output",
       "rows[0,1],rows.length",
     ];
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(args),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
-    await output?.write(
-      { rows: [1, 2] },
-      { command: "rows", duration: "0ms", format },
-    );
+    const { output, text: capturedText } = captureResultOutput(args);
+    await output?.write({ rows: [1, 2] }, { command: "rows", duration: "0ms" });
     expect(output?.error).toMatchObject({
       code: "invalid_request",
       message: expect.stringContaining("non-index property"),
     });
-    expect(Buffer.concat(chunks).toString()).toContain("invalid_request");
+    expect(capturedText()).toContain("invalid_request");
   },
 );
 

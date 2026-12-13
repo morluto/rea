@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
@@ -12,8 +13,12 @@ import {
   type NativeFacetAnalysisView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { procedurePseudocodeSelectionSchema } from "./procedurePseudocodeSchemas.js";
 
@@ -36,25 +41,12 @@ export const projectProcedurePseudocodeView = (
     view === undefined ||
     (view.kind === "native" && view.facet !== "pseudocode")
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "procedure_pseudo_code Evidence supports summary or native pseudocode views.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "procedure_pseudo_code Evidence supports summary or native pseudocode views.",
     );
   if (parent.artifact == null)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message: "Pseudocode Evidence requires an artifact-bound subject.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "Pseudocode Evidence requires an artifact-bound subject.",
     );
   const parsed = parseAnalysisViewResult(z.string().nullable(), parent);
   if (!parsed.ok) return parsed;
@@ -75,9 +67,7 @@ export const projectProcedurePseudocodeView = (
     );
   const text = parsed.value;
   const common = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "procedure_pseudo_code" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "procedure_pseudo_code"),
     artifact: parent.artifact,
     limitations: [...parent.limitations],
     unknowns:
@@ -88,22 +78,16 @@ export const projectProcedurePseudocodeView = (
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...common,
-      summary: {
-        selection: selection.data,
-        pseudocode:
-          text === null
-            ? unavailable
-            : {
-                available: true as const,
-                code_units: text.length,
-                unit: "utf16-code-units" as const,
-              },
-      },
-      coverage: completeWithinViewCoverage(1, 1),
+    return completeSummaryView(common, view, {
+      selection: selection.data,
+      pseudocode:
+        text === null
+          ? unavailable
+          : {
+              available: true as const,
+              code_units: text.length,
+              unit: "utf16-code-units" as const,
+            },
     });
   if (text === null)
     return ok({
@@ -112,7 +96,7 @@ export const projectProcedurePseudocodeView = (
       ...common,
       procedure_address: null,
       item: unavailable,
-      coverage: completeWithinViewCoverage(1, 1),
+      coverage: completeWithinViewCoverage(1),
     });
   const page = analysisTextPage(text, view.offset, view.limit);
   return page.ok

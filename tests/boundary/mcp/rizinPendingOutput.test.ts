@@ -1,8 +1,7 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { McpServer } from "@modelcontextprotocol/server";
+import { rizinDebugMcpServer } from "../../fixtures/debuggerMcp.js";
 import { expect, it } from "vitest";
 
-import { registerRizinDebugTools } from "../../../src/server/registerRizinDebugTools.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -11,6 +10,7 @@ import {
   createRizinTestManager,
   rizinTestInferiorTty,
 } from "../providers/RizinTestInferiorTty.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const test = it.skipIf(process.platform === "win32");
 
@@ -43,20 +43,21 @@ test.each([
         });
       },
     });
+    // Exit cases exercise output draining, including a second event-loop turn.
+    // Keep the short deadline only in the case that deliberately waits for it.
     const manager = createRizinTestManager(
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
+      {
+        REA_DEBUGGER_COMMAND_DEADLINE_MS: mode === "deadline" ? "100" : "2000",
+      },
       {
         spawnProcess: injected.spawnProcess,
       },
     );
-    const server = new McpServer({ name: "rizin-partial-test", version: "1" });
-    registerRizinDebugTools(
-      server,
-      manager,
-      silentLogger,
-      createToolResultDelivery(undefined),
+    const server = rizinDebugMcpServer("rizin-partial-test", manager);
+    const client = new Client(
+      { name: "rizin-partial-test", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
     );
-    const client = new Client({ name: "rizin-partial-test", version: "1" });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     try {
@@ -65,7 +66,7 @@ test.each([
       const startReply = await client.callTool({
         name: "start_rizin_debug_session",
         arguments: {
-          path: "fixture.bin",
+          path: "/tmp/fixture.bin",
           inferior_tty: await rizinTestInferiorTty(),
         },
       });
@@ -85,7 +86,7 @@ test.each([
       };
       expect(reply.structuredContent).toMatchObject({
         normalized_result: expected,
-        raw_result: expected,
+        raw_result: null,
       });
     } finally {
       injected.control.exit();
@@ -196,7 +197,7 @@ test.each([
     );
     try {
       const started = await manager.start({
-        path: "fixture.bin",
+        path: "/tmp/fixture.bin",
         inferior_tty: await rizinTestInferiorTty(),
       });
       if (!started.ok) throw started.error;
@@ -214,7 +215,7 @@ test.each([
           output_truncated: true,
           completion_status: "unknown",
         },
-        raw_result: { output: expected, output_truncated: true },
+        raw_result: null,
       });
       if (invalid)
         expect(evidence).toMatchObject({
@@ -251,7 +252,7 @@ test("rejects an unfinished unsolicited frame before command dispatch", async ()
   );
   try {
     const started = await manager.start({
-      path: "fixture.bin",
+      path: "/tmp/fixture.bin",
       inferior_tty: await rizinTestInferiorTty(),
     });
     if (!started.ok) throw started.error;
@@ -284,7 +285,7 @@ test.each(["_", "__REA_", "marker-prefix"])(
     );
     try {
       const started = await manager.start({
-        path: "fixture.bin",
+        path: "/tmp/fixture.bin",
         inferior_tty: await rizinTestInferiorTty(),
       });
       if (!started.ok) throw started.error;
@@ -292,7 +293,7 @@ test.each(["_", "__REA_", "marker-prefix"])(
       if (!result.ok) throw result.error;
       expect(result.value.evidence).toMatchObject({
         normalized_result: { output: expected, completion_status: "unknown" },
-        raw_result: { output: expected },
+        raw_result: null,
       });
       expect(result.value.evidence.limitations).toContainEqual(
         expect.stringMatching(
@@ -320,7 +321,7 @@ test("retains partial bytes and uncertainty when exited output never closes", as
   );
   try {
     const started = await manager.start({
-      path: "fixture.bin",
+      path: "/tmp/fixture.bin",
       inferior_tty: await rizinTestInferiorTty(),
     });
     if (!started.ok) throw started.error;
@@ -366,7 +367,7 @@ test.each(["cancel", "overflow", "cancel-overflow"] as const)(
     );
     try {
       const started = await manager.start({
-        path: "fixture.bin",
+        path: "/tmp/fixture.bin",
         inferior_tty: await rizinTestInferiorTty(),
       });
       if (!started.ok) throw started.error;
@@ -389,7 +390,7 @@ test.each(["cancel", "overflow", "cancel-overflow"] as const)(
           output_truncated: mode.includes("overflow"),
           completion_status: "unknown",
         },
-        raw_result: { output: expected },
+        raw_result: null,
       });
       expect(manager.status(started.value.session_id)?.state).toBe("closed");
     } finally {
@@ -419,7 +420,7 @@ test.each(["before-wait", "during-wait"])(
     );
     try {
       const started = await manager.start({
-        path: "fixture.bin",
+        path: "/tmp/fixture.bin",
         inferior_tty: await rizinTestInferiorTty(),
       });
       if (!started.ok) throw started.error;
@@ -462,7 +463,7 @@ test("marks output discarded by the byte queue limit during exit drainage", asyn
   );
   try {
     const started = await manager.start({
-      path: "fixture.bin",
+      path: "/tmp/fixture.bin",
       inferior_tty: await rizinTestInferiorTty(),
     });
     if (!started.ok) throw started.error;
@@ -514,7 +515,7 @@ test("publishes the bounded prefix when an oversized frame has no terminator", a
   );
   try {
     const started = await manager.start({
-      path: "fixture.bin",
+      path: "/tmp/fixture.bin",
       inferior_tty: await rizinTestInferiorTty(),
     });
     if (!started.ok) throw started.error;

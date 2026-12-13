@@ -1,30 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  environmentStateServeFixture,
-  environmentServeSource,
-} from "../../../tests/fixtures/environmentServe.js";
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../../tests/fixtures/analysisView.js";
-import { compareEnvironment } from "./environmentCompare.js";
-
-const compareRows = (
-  recorded: readonly TimedCaptureRow[],
-  probe: readonly TimedCaptureRow[],
-) => {
-  const capture = timedCaptureEvidence(recorded);
-  const fixture = environmentStateServeFixture(capture);
-  const report = compareEnvironment({
-    source: environmentServeSource(fixture),
-    captureValue: capture,
-    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
-    operation: "environment-compare",
-  });
-  if (!report.ok) throw report.error;
-  return report.value.probes[0]!;
-};
+import { compareRows } from "../../../tests/fixtures/environmentServe.js";
 
 describe("environment comparison collection matching", () => {
   it("does not match two live object keys to one environment entry", () => {

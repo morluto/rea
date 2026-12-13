@@ -1,4 +1,6 @@
+import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { analysisSettingsResultSchema } from "../../src/contracts/analysisSettingsContracts.js";
+import { DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES } from "../../src/domain/analysisResourceLimits.js";
 import { expect, it } from "vitest";
 import type { AnySchema } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -7,41 +9,36 @@ import { writeFile } from "node:fs/promises";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { join } from "node:path";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../scripts/lib/mcp-verification-environment.mjs";
 import { asarHeaderBytes } from "../fixtures/asarHeader.js";
 import { nativeMatchingNamedInventory } from "../fixtures/nativeFunctionMatching.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
+
+const answerAsar = () => {
+  const payload = Buffer.from("answer");
+  return Buffer.concat([
+    asarHeaderBytes(
+      JSON.stringify({
+        files: { "answer.txt": { size: payload.length, offset: "0" } },
+      }),
+    ),
+    payload,
+  ]);
+};
 
 it("recovers expanded ASAR listing admission on the same MCP connection independently of header bytes", async () => {
   const root = await createTestTempDirectory("rea-listing-settings-");
   const archive = join(root, "small.asar");
-  const payload = Buffer.from("answer");
-  await writeFile(
-    archive,
-    Buffer.concat([
-      asarHeaderBytes(
-        JSON.stringify({
-          files: { "answer.txt": { size: payload.length, offset: "0" } },
-        }),
-      ),
-      payload,
-    ]),
-  );
+  await writeFile(archive, answerAsar());
   const { client, call } = await connectLocalToolsMcp();
   try {
-    expect((await call("open_binary", { path: archive })).isError).not.toBe(
-      true,
-    );
-    expect(
-      (
-        await call("update_analysis_settings", {
-          changes: [
-            { setting: "asar.max_listing_bytes", action: "set", value: 1 },
-          ],
-        })
-      ).isError,
-    ).not.toBe(true);
+    await callOk(call, "open_binary", { path: archive });
+    await callOk(call, "update_analysis_settings", {
+      changes: [{ setting: "asar.max_listing_bytes", action: "set", value: 1 }],
+    });
     const refused = await call("inspect_artifact", {});
     expect(refused.isError).toBe(true);
     const text = refused.content.find((item) => item.type === "text");
@@ -55,32 +52,26 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
         },
       },
     });
-    expect(
-      (
-        await call("update_analysis_settings", {
-          changes: [
-            { setting: "asar.max_listing_bytes", action: "set", value: 4096 },
-          ],
-        })
-      ).isError,
-    ).not.toBe(true);
+    await callOk(call, "update_analysis_settings", {
+      changes: [
+        { setting: "asar.max_listing_bytes", action: "set", value: 4096 },
+      ],
+    });
     const recovered = await call("inspect_artifact", {});
-    expect(recovered.isError, JSON.stringify(recovered)).not.toBe(true);
-    const inspected = artifactInspectionResultSchema.parse(
-      parseEvidence(recovered.structuredContent).normalized_result,
-    );
+    const inspected = evidenceResult(recovered, artifactInspectionResultSchema);
     const inventory = inspected.substeps.find(
       (step) => step.operation === "inventory_artifact",
     );
+    if (inventory === undefined) throw new Error("Missing inventory substep");
     expect(
-      inventory?.evidence.normalized_result.occurrences.some(
-        (row) => row.logical_path === "answer.txt",
+      inventory.evidence.normalized_result.occurrences.map(
+        (row) => row.logical_path,
       ),
-    ).toBe(true);
+    ).toContain("answer.txt");
   } finally {
     await client.close();
   }
-}, 30000);
+});
 
 it("advertises exact contracts and recovers a full large-index archive over one MCP connection", async () => {
   const root = await createTestTempDirectory("rea-runtime-settings-");
@@ -111,7 +102,9 @@ it("advertises exact contracts and recovers a full large-index archive over one 
       const tool = catalog.tools.find((tool) => tool.name === name)!;
       expect(tool).toBeDefined();
       expect(ajv.validateSchema(tool.inputSchema as AnySchema)).toBe(true);
-      expect(ajv.validateSchema(tool.outputSchema as AnySchema)).toBe(true);
+      expect(
+        ajv.validateSchema(canonicalOutputSchema(tool.name) as AnySchema),
+      ).toBe(true);
     }
     const initial = await invoke("inspect_analysis_settings", {
       settings: ["asar.max_header_bytes"],
@@ -120,8 +113,7 @@ it("advertises exact contracts and recovers a full large-index archive over one 
       revision: 0,
       settings: [{ value: 16777216 }],
     });
-    const opened = await invoke("open_binary", { path: archive });
-    expect(opened.isError).not.toBe(true);
+    await callOk(invoke, "open_binary", { path: archive });
     const failed = await invoke("inspect_artifact", {});
     expect(failed.isError).toBe(true);
     const errorText = failed.content.find((item) => item.type === "text");
@@ -171,13 +163,15 @@ it("advertises exact contracts and recovers a full large-index archive over one 
       const occurrence = inventory.occurrences.find(
         (row) => row.logical_path === path,
       );
-      expect(occurrence, path).toBeDefined();
+      if (occurrence === undefined) throw new Error(`Missing ${path}`);
       expect(
         inventory.nodes.find(
-          (node) => node.artifact_id === occurrence?.artifact_id,
-        )?.sha256,
+          (node) => node.artifact_id === occurrence.artifact_id,
+        ),
         path,
-      ).toBe(createHash("sha256").update(bytes).digest("hex"));
+      ).toMatchObject({
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
     }
     const analyzed = await invoke(
       "analyze_javascript_application",
@@ -189,10 +183,8 @@ it("advertises exact contracts and recovers a full large-index archive over one 
         statistics: { parsed_javascript_files: 2, parse_failures: 0 },
       },
     });
-    await invoke("close_binary", {});
-    expect((await invoke("open_binary", { path: archive })).isError).not.toBe(
-      true,
-    );
+    await callOk(invoke, "close_binary", {});
+    await callOk(invoke, "open_binary", { path: archive });
     expect(
       (
         await invoke("inspect_analysis_settings", {
@@ -203,18 +195,18 @@ it("advertises exact contracts and recovers a full large-index archive over one 
       revision: 1,
       settings: [{ value: 33554432, source: "runtime" }],
     });
-    await invoke("update_analysis_settings", {
+    await callOk(invoke, "update_analysis_settings", {
       changes: [{ setting: "asar.max_header_bytes", action: "reset" }],
     });
     expect((await invoke("inspect_artifact", {})).isError).toBe(true);
-    await invoke("close_binary", {});
+    await callOk(invoke, "close_binary", {});
     expect(
       (await invoke("inspect_analysis_settings", {})).structuredContent,
     ).toMatchObject({ revision: 2 });
   } finally {
     await client.close();
   }
-}, 30000);
+});
 
 it.each(["0", "2147483648"])(
   "keeps invalid JADX launch timeout %s local and repairable through MCP",
@@ -223,7 +215,7 @@ it.each(["0", "2147483648"])(
       REA_JADX_OPERATION_TIMEOUT_MS: timeout,
     });
     try {
-      expect((await call("binary_session", {})).isError).not.toBe(true);
+      await callOk(call, "binary_session", {});
       const inspect = () =>
         call("inspect_analysis_settings", {
           settings: ["jadx.operation_timeout_ms"],
@@ -232,9 +224,11 @@ it.each(["0", "2147483648"])(
       const tool = (await client.listTools()).tools.find(
         (entry) => entry.name === "inspect_analysis_settings",
       );
-      expect(tool?.outputSchema).toBeDefined();
+      expect(tool).toBeDefined();
       const ajv = new Ajv2020({ strict: false });
-      const validate = ajv.compile(tool!.outputSchema as AnySchema);
+      const validate = ajv.compile(
+        canonicalOutputSchema(tool!.name) as AnySchema,
+      );
       expect(
         validate(response.structuredContent),
         JSON.stringify(validate.errors),
@@ -279,7 +273,6 @@ it.each(["0", "2147483648"])(
       await client.close();
     }
   },
-  30000,
 );
 
 it("lowers, restores and seeds the native matching allowance over MCP", async () => {
@@ -303,7 +296,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
     expect(
       (await runtime.call("match_native_functions", request)).isError,
     ).not.toBe(true);
-    await runtime.call("update_analysis_settings", {
+    await callOk(runtime.call, "update_analysis_settings", {
       changes: [
         {
           setting: "native.matching_representation_bytes",
@@ -320,7 +313,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
       source: "runtime",
       agent_editable: true,
     });
-    await runtime.call("update_analysis_settings", {
+    await callOk(runtime.call, "update_analysis_settings", {
       changes: [
         { setting: "native.matching_representation_bytes", action: "reset" },
       ],
@@ -348,7 +341,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
           setting: "native.matching_representation_bytes",
           value: 4096,
           launch_value: 4096,
-          default_value: 100663296,
+          default_value: DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES,
           source: "setting",
           environment: "REA_NATIVE_MATCHING_REPRESENTATION_BYTES",
         },
@@ -370,7 +363,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
     REA_NATIVE_MATCHING_REPRESENTATION_BYTES: "0",
   });
   try {
-    expect((await invalid.call("binary_session", {})).isError).not.toBe(true);
+    await callOk(invalid.call, "binary_session", {});
     const inspected = analysisSettingsResultSchema.parse(
       (
         await invalid.call("inspect_analysis_settings", {
@@ -407,7 +400,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
         {
           setting: "native.matching_representation_bytes",
           action: "set",
-          value: 100663296,
+          value: DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES,
         },
       ],
     });
@@ -415,7 +408,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
       settings: [
         {
           source: "runtime",
-          value: 100663296,
+          value: DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES,
           pending_restart: false,
           configuration_error: inspected.settings[0]!.configuration_error,
         },
@@ -427,24 +420,13 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
   } finally {
     await invalid.client.close();
   }
-}, 30000);
+});
 
 it("starts with invalid runtime seeds and recovers ASAR and capture work on the same connection", async () => {
   const root = await createTestTempDirectory("rea-invalid-runtime-seeds-");
   const archive = join(root, "small.asar");
   const capture = join(root, "capture.har");
-  const payload = Buffer.from("answer");
-  await writeFile(
-    archive,
-    Buffer.concat([
-      asarHeaderBytes(
-        JSON.stringify({
-          files: { "answer.txt": { size: payload.length, offset: "0" } },
-        }),
-      ),
-      payload,
-    ]),
-  );
+  await writeFile(archive, answerAsar());
   await writeFile(
     capture,
     JSON.stringify({
@@ -457,12 +439,26 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
   );
   const { client, call } = await connectLocalToolsMcp({
     REA_ASAR_MAX_HEADER_BYTES: "invalid",
-    REA_ASAR_MAX_LISTING_BYTES: "invalid",
+    REA_ASAR_MAX_LISTING_BYTES: "9007199254740992",
     REA_CAPTURE_DECODER_OLD_GENERATION_MIB: "invalid",
   });
+  const expectSettingRefusal = (
+    result: Awaited<ReturnType<typeof call>>,
+    setting: string,
+  ) => {
+    expect(parseMcpToolError(result).error).toMatchObject({
+      code: "configuration_invalid",
+      details: { settings: [{ setting }] },
+    });
+  };
   try {
+    const header = {
+      setting: "asar.max_header_bytes",
+      action: "set",
+      value: 8192,
+    };
     const changes = [
-      { setting: "asar.max_header_bytes", action: "set", value: 8192 },
+      header,
       { setting: "asar.max_listing_bytes", action: "set", value: 4096 },
       {
         setting: "capture.decoder_old_generation_mib",
@@ -470,41 +466,34 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
         value: 64,
       },
     ];
-    expect(
-      (await call("update_analysis_settings", { changes })).isError,
-    ).not.toBe(true);
-    expect((await call("open_binary", { path: archive })).isError).not.toBe(
-      true,
-    );
+    await callOk(call, "update_analysis_settings", { changes });
+    await callOk(call, "open_binary", { path: archive });
     expect((await call("inspect_artifact", {})).isError).not.toBe(true);
     const inspected = await call("inspect_web_network_capture", {
       capture_path: capture,
       format: "har",
     });
     expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    expect(
-      (
-        await call("update_analysis_settings", {
-          changes: changes.map(({ setting }) => ({ setting, action: "reset" })),
-        })
-      ).isError,
-    ).not.toBe(true);
-    const refusedArchive = await call("inspect_artifact", {});
-    expect(refusedArchive.isError).toBe(true);
-    expect(JSON.stringify(refusedArchive)).toContain(
+    await callOk(call, "update_analysis_settings", {
+      changes: changes.map(({ setting }) => ({ setting, action: "reset" })),
+    });
+    expectSettingRefusal(
+      await call("inspect_artifact", {}),
       "REA_ASAR_MAX_HEADER_BYTES",
     );
-    const refused = await call("inspect_web_network_capture", {
-      capture_path: capture,
-      format: "har",
-    });
-    expect(refused.isError).toBe(true);
-    expect(JSON.stringify(refused)).toContain(
+    await callOk(call, "update_analysis_settings", { changes: [header] });
+    expectSettingRefusal(
+      await call("inspect_artifact", {}),
+      "REA_ASAR_MAX_LISTING_BYTES",
+    );
+    expectSettingRefusal(
+      await call("inspect_web_network_capture", {
+        capture_path: capture,
+        format: "har",
+      }),
       "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
     );
-    expect(
-      (await call("update_analysis_settings", { changes })).isError,
-    ).not.toBe(true);
+    await callOk(call, "update_analysis_settings", { changes });
     expect((await call("inspect_artifact", {})).isError).not.toBe(true);
     expect(
       (
@@ -517,7 +506,7 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
   } finally {
     await client.close();
   }
-}, 30000);
+});
 
 it.skipIf(process.platform === "win32")(
   "ignores Windows ChangeTime launch settings on other hosts",
@@ -531,13 +520,11 @@ it.skipIf(process.platform === "win32")(
       REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS: "invalid",
     });
     try {
-      const opened = await call("open_binary", { path: archive });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+      await callOk(call, "open_binary", { path: archive });
       const inspected = await call("inspect_artifact", {});
       expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
     } finally {
       await client.close();
     }
   },
-  30000,
 );

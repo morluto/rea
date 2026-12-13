@@ -1,9 +1,9 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../artifacts/AnalysisCleanupLease.js";
+} from "../resources/index.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { MAX_BROWSER_DEADLINE_MS } from "../domain/browserDeadline.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
@@ -11,10 +11,17 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupFailure,
+  withInheritedCleanupOwnership,
+} from "../domain/analysisErrorCleanup.js";
 import { CdpConnection } from "./CdpConnection.js";
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 /** Typed ownership facts shared by transport errors and their adapter projections. */
 class CdpTransportCleanupFailure extends ProviderCleanupError {
@@ -112,7 +119,7 @@ export class CdpTargetSessionOwner {
   readonly #pendingBrowserSockets = new Map<string, PendingBrowserSocket>();
   #closing = false;
   #admissions = 0;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #admissionWaiters = new Set<() => void>();
 
   /** Reuse an admitted healthy browser socket for `url`, or coalesce a cold connect. */
@@ -145,9 +152,7 @@ export class CdpTargetSessionOwner {
     while (true) {
       this.#assertOpen(operation);
       if (options.signal?.aborted === true)
-        throw new AnalysisCancelledError(operation, {
-          cause: options.signal.reason,
-        });
+        throw cancelledBy(operation, options.signal);
       const admitted = this.#browserSockets.get(url);
       const socket = admitted ?? this.#candidateBrowserSockets.get(url);
       if (socket === undefined) return undefined;
@@ -222,9 +227,10 @@ export class CdpTargetSessionOwner {
       const onAbort = (): void => {
         waiter.detachAbort();
         if (!activePending.waiters.delete(waiter)) return;
-        const cancelError = new AnalysisCancelledError(operation, {
-          cause: options.signal?.reason,
-        });
+        const cancelError = cancelledBy(
+          operation,
+          carriedReason(options.signal?.reason),
+        );
         if (activePending.waiters.size > 0) {
           reject(cancelError);
           return;
@@ -270,7 +276,7 @@ export class CdpTargetSessionOwner {
             ? {}
             : { maxPayloadBytes: limits.maxPayloadBytes }),
           commandTimeoutMs: limits.commandTimeoutMs,
-          handshakeTimeoutMs: MAX_BROWSER_DEADLINE_MS,
+          handshakeTimeoutMs: MAX_NODE_TIMER_DELAY_MS,
         },
       );
       if (this.#pendingBrowserSockets.get(url) === pending)
@@ -434,9 +440,7 @@ export class CdpTargetSessionOwner {
     await this.retryPending();
     this.#assertOpen(operation);
     if (options.signal?.aborted === true)
-      throw new AnalysisCancelledError(operation, {
-        cause: options.signal.reason,
-      });
+      throw cancelledBy(operation, options.signal);
     this.#admissions += 1;
     let connection: CdpConnection | undefined;
     try {
@@ -551,11 +555,7 @@ export class CdpTargetSessionOwner {
     this.#closing = true;
     this.#browserSockets.clear();
     this.#candidateBrowserSockets.clear();
-    this.#closePromise ??= this.#closeAll().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeAll());
   }
 
   /** Retry retained failures, including failed shared-socket closes with active peers. */
@@ -666,18 +666,15 @@ const rebindPendingConnectFailure = (
 ): unknown => {
   if (cause instanceof BrowserObservationError) {
     const rebound = cause.forOperation(waiter.operation);
-    return cause.cleanupIncomplete
-      ? rebound.bindCleanupDependencies([cause])
-      : rebound;
+    return withInheritedCleanupOwnership(rebound, cause);
   }
   if (cause instanceof AnalysisCancelledError) {
-    const rebound = new AnalysisCancelledError(waiter.operation, {
-      cause: waiter.signal?.reason ?? cause.cause,
-      cleanup: cause.cleanup,
-    });
-    return cause.cleanupIncomplete
-      ? rebound.bindCleanupDependencies([cause])
-      : rebound;
+    const rebound = cancelledBy(
+      waiter.operation,
+      carriedReason(waiter.signal?.reason ?? cause.cause),
+      { cleanup: cause.cleanup },
+    );
+    return withInheritedCleanupOwnership(rebound, cause);
   }
   if (cause instanceof AnalysisError) {
     const composed = composedConnectCleanupFailures.get(cause);
@@ -733,9 +730,7 @@ const cleanupError = (
       reason:
         cause instanceof AnalysisError
           ? (cause.userMessage ?? cause.message)
-          : cause instanceof Error
-            ? cause.message
-            : String(cause),
+          : errorMessage(cause),
     },
   });
 

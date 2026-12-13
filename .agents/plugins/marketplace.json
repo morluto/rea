@@ -9,7 +9,7 @@
       "source": {
         "source": "npm",
         "package": "rea-agents",
-        "version": "6.9.0"
+        "version": "7.0.0"
       },
       "policy": {
         "installation": "AVAILABLE",

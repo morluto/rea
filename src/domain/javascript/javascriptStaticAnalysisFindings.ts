@@ -1,5 +1,4 @@
 import type {
-  JavaScriptAnalysisAccumulator,
   JavaScriptFindingContext,
   JavaScriptModuleRange,
   LocatedJavaScriptFinding,
@@ -114,7 +113,7 @@ export const addLocatedFinding = <
 
 /** Reserve one deterministic finding key before mutating an accumulator. */
 export const addFindingOnce = (
-  accumulator: JavaScriptAnalysisAccumulator,
+  accumulator: { readonly seen: Set<string> },
   key: string,
   add: () => void,
 ): void => {

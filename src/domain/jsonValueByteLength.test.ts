@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import {
+  jsonValueByteLength,
+  rememberJsonValueByteLength,
+} from "./jsonValueByteLength.js";
 import type { JsonValue } from "./jsonValue.js";
 
 it("matches native UTF-8 serialization for keys, repeated values and nested JSON", () => {
@@ -41,4 +44,18 @@ it("preserves exact admission and stops at a proven byte-budget overflow", () =>
     },
   };
   expect(jsonValueByteLength(owned, 32)).toBeGreaterThan(32);
+});
+
+it("returns a remembered root's size without walking it, and looks up only the root", () => {
+  const member = Object.freeze({ text: "雪" });
+  const root = Object.freeze({ member });
+  const exact = Buffer.byteLength(JSON.stringify(root));
+  // A remembered member is still walked inside an unremembered root.
+  rememberJsonValueByteLength(member, 1);
+  expect(jsonValueByteLength(root)).toBe(exact);
+  // A remembered root answers with its size, at any budget.
+  rememberJsonValueByteLength(root, exact + 1000);
+  expect(jsonValueByteLength(root)).toBe(exact + 1000);
+  expect(jsonValueByteLength(root, 0)).toBe(exact + 1000);
+  expect(jsonValueByteLength({ ...root })).toBe(exact);
 });

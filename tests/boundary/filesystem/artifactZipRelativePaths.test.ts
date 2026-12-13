@@ -7,8 +7,8 @@ import { expect, it } from "vitest";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import type { ArtifactEntry } from "../../../src/artifacts/ArtifactReader.js";
-import { ZipArtifactReader } from "../../../src/artifacts/ZipArtifactReader.js";
+import type { ArtifactEntry } from "../../../src/resources/ArtifactReader.js";
+import { ZipArtifactReader } from "../../../src/resources/index.js";
 
 it("retains distinct occurrences when ZIP paths normalize to the same child", async () => {
   const root = await createTestTempDirectory("rea-zip-relative-duplicates-");
@@ -23,14 +23,22 @@ it("retains distinct occurrences when ZIP paths normalize to the same child", as
   expect(
     new Set(occurrences.map(({ occurrence_id }) => occurrence_id)).size,
   ).toBe(2);
-  expect(occurrences).toContainEqual(
-    expect.objectContaining({
-      logical_path: "data.txt",
-      limitations: [
-        'ZIP member name "./data.txt" has a leading current-directory prefix omitted from its logical path.',
-      ],
-    }),
+  // source_path keeps a normalized name; one reader-level note counts them.
+  expect(
+    occurrences.map(({ source_path, limitations }) => ({
+      source_path,
+      limitations,
+    })),
+  ).toEqual([
+    { source_path: "./data.txt", limitations: [] },
+    // A name already equal to its logical path records no source_path.
+    { source_path: undefined, limitations: [] },
+  ]);
+  expect(inventory.limitations).toContain(
+    "1 ZIP member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.",
   );
+  // A normalized name is not a coverage gap: every byte is still accounted for.
+  expect(inventory.coverage.status).toBe("complete");
 });
 
 it.each([".", "././."])(
@@ -88,5 +96,57 @@ it("rejects traversal after removing harmless leading current-directory prefixes
     name: "ArtifactReaderFailure",
     reason: "path",
     message: 'Artifact path is not normalized: "../escape.txt"',
+  });
+});
+
+it("skips a POSIX root directory marker (/) and inventories the other members", async () => {
+  // Some packagers record the archive root itself as a directory entry named
+  // "/"; it names no member and holds no bytes.
+  const root = await createTestTempDirectory("rea-zip-posix-root-");
+  const path = join(root, "posix-root.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("/", undefined, { directory: true });
+  await writer.add("app.js", new TextReader("retained bytes"));
+  await writeFile(path, await writer.close());
+
+  const inventory = await inventoryArtifact(path);
+  expect(inventory.occurrences.map(({ logical_path }) => logical_path)).toEqual(
+    [".", "app.js"],
+  );
+  expect(inventory.coverage.status).toBe("complete");
+});
+
+it.each([
+  { name: "/escape.txt", directory: false },
+  { name: "/nested/", directory: true },
+  { name: "//", directory: true },
+])("still rejects the absolute ZIP name $name", async ({ name, directory }) => {
+  const root = await createTestTempDirectory("rea-zip-absolute-");
+  const path = join(root, "absolute.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  if (directory) await writer.add(name, undefined, { directory: true });
+  else await writer.add(name, new TextReader("escape"));
+  await writeFile(path, await writer.close());
+
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    name: "ArtifactReaderFailure",
+    reason: "path",
+  });
+});
+
+it("does not skip a ZIP symlink spelled /", async () => {
+  const root = await createTestTempDirectory("rea-zip-posix-root-symlink-");
+  const path = join(root, "root-symlink.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    msDosCompatible: false,
+    versionMadeBy: 0x0314,
+    externalFileAttributes: 0o120777 * 0x10000,
+  });
+  await writer.add("/", new TextReader("target"));
+  await writeFile(path, await writer.close());
+
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    name: "ArtifactReaderFailure",
+    reason: "path",
   });
 });

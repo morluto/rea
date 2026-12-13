@@ -1,8 +1,11 @@
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
+import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
+import type { FlutterRequest } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
+import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { expect, it, onTestFinished } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import type { FlutterBuildAnalysisPort } from "../../../src/application/flutter/FlutterBuildAnalysisPort.js";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
@@ -90,8 +93,10 @@ it.each([
     );
     if (tool === undefined) throw new Error("Missing AOT tool");
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
-    expect(ajv.validate(tool.inputSchema, { path, abi: label })).toBe(true);
+    expect(ajv.validateSchema(canonicalInputSchema(tool.name))).toBe(true);
+    expect(
+      ajv.validate(canonicalInputSchema(tool.name), { path, abi: label }),
+    ).toBe(true);
   },
 );
 
@@ -142,6 +147,7 @@ const inspectExecution = () =>
         ],
       },
       string_pool: {
+        policy: {},
         coverage: "complete",
         package_uris: [
           "package:adaptive_breakpoints/src/adaptive_breakpoints.dart",
@@ -194,10 +200,8 @@ const identifyExecution = () =>
   );
 
 /** A recording-free provider answering both Flutter operations inline. */
-const fakeProvider = (): FlutterBuildAnalysisPort => ({
-  async inspectAvailability() {
-    return { status: "available", code: null, reason: null, diagnostics: {} };
-  },
+const fakeProvider = (): RequestAnalysisPort<FlutterRequest> => ({
+  inspectAvailability: async () => availableFixtureProvider(),
   async close() {},
   async execute(request) {
     return ok(
@@ -208,11 +212,11 @@ const fakeProvider = (): FlutterBuildAnalysisPort => ({
   },
 });
 
-it("advertises and enforces the same Unicode selector grammar through MCP", async () => {
+it("serves part of the Unicode selector grammar and enforces all of it through MCP", async () => {
   const harness = await createApplicationMcpHarness({
     serverOptions: {
       flutterAnalysis: fakeProvider(),
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
+      environment: { ...process.env },
     },
   });
   onTestFinished(harness.close);
@@ -221,17 +225,17 @@ it("advertises and enforces the same Unicode selector grammar through MCP", asyn
   );
   if (tool === undefined) throw new Error("Missing AOT tool");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
+  const served = ajv.compile(tool.inputSchema);
   for (const abi of [
-    "😀".repeat(1010),
-    "l".repeat(1010),
-    "😀".repeat(1009) + "\n",
+    "😀".repeat(65_521),
+    "l".repeat(65_521),
+    "😀".repeat(65_520) + "\n",
     ...["\n", "\r", "\u2028", "\u2029"].map(
-      (terminator) => "l".repeat(1009) + terminator,
+      (terminator) => "l".repeat(65_520) + terminator,
     ),
   ]) {
     const arguments_ = { path: "/fixture.apk", abi };
-    expect(ajv.validate(tool.inputSchema, arguments_)).toBe(true);
+    expect(served(arguments_)).toBe(true);
     expect(
       (
         await harness.client.callTool({
@@ -241,16 +245,19 @@ it("advertises and enforces the same Unicode selector grammar through MCP", asyn
       ).isError,
     ).not.toBe(true);
   }
-  for (const [abi, reason] of [
-    ["", "out_of_range"],
-    ["lib/x86_64", "invalid_format"],
-    ["😀".repeat(1011), "invalid_value"],
+  // The served schema states the minimum length and the "/" rule. The
+  // handler refuses every value; the catalog sweep tracks what is served.
+  for (const [abi, reason, servedRejects] of [
+    ["", "out_of_range", true],
+    ["lib/x86_64", "invalid_format", true],
+    ["😀".repeat(65_522), "invalid_value", false],
     ...["\n", "\r", "\u2028", "\u2029"].map(
-      (terminator) => ["l".repeat(1010) + terminator, "invalid_value"] as const,
+      (terminator) =>
+        ["l".repeat(65_521) + terminator, "invalid_value", false] as const,
     ),
   ] as const) {
     const arguments_ = { path: "/fixture.apk", abi };
-    expect(ajv.validate(tool.inputSchema, arguments_)).toBe(false);
+    if (servedRejects) expect(served(arguments_)).toBe(false);
     const refused = await harness.client.callTool({
       name: "inspect_dart_aot",
       arguments: arguments_,
@@ -265,7 +272,7 @@ it("advertises and enforces the same Unicode selector grammar through MCP", asyn
             path: ["abi"],
             reason,
             message: expect.stringMatching(
-              /exact lib\/ directory label.*1–1010 Unicode characters.*without '\/'/iu,
+              /exact lib\/ directory label.*1–65521 Unicode characters.*without '\/'/iu,
             ),
           }),
         ],

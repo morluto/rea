@@ -1,4 +1,5 @@
-import type { PeImage } from "../metadata/PeImage.js";
+import type { PeImage } from "../../domain/native/peImage.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 /**
  * Prove that a successful native read sees the same bytes as pefile 2024.8.26.
@@ -32,6 +33,14 @@ export const createPefileReadCompatibility = (
       section.raw_size === 0 &&
       section.raw_offset === 0 &&
       section.characteristics === 0;
+    // pefile 2024.8.26 `get_PointerToRawData_adj()` skips the 512-byte rounding below the page
+    // size when the section's `PointerToRawData` equals its `VirtualAddress` — the
+    // `LdrpWx86FormatVirtualImage` layout ntoskrnl-era drivers use, where `SectionAlignment` and
+    // `FileAlignment` are both sub-page and the two values coincide. The gate models
+    // `adjust_PointerToRawData`, so it has to model that exception too, or such an image loses
+    // its hash while both readers are already reading the same bytes.
+    const unroundedRawOffset =
+      image.pe_section_alignment < 0x1000 && section.raw_offset === start;
     const sectionWarnings =
       Number(section.raw_offset + section.raw_size > fileBytes) +
       Number(Math.floor(section.raw_offset / 512) * 512 > fileBytes) +
@@ -45,7 +54,7 @@ export const createPefileReadCompatibility = (
       emptyHeader ||
       sectionWarnings >= 3 ||
       (alignment > 0 && start % alignment !== 0) ||
-      section.raw_offset % 0x200 !== 0 ||
+      (!unroundedRawOffset && section.raw_offset % 0x200 !== 0) ||
       start < previousEnd
     )
       layoutAgrees = false;
@@ -53,14 +62,10 @@ export const createPefileReadCompatibility = (
   }
   return (rva, size, offset) => {
     if (!layoutAgrees) return false;
-    let low = 0;
-    let high = sections.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if ((sections[middle]?.virtual_address ?? Infinity) <= rva)
-        low = middle + 1;
-      else high = middle;
-    }
+    const low = partitionPoint(
+      sections.length,
+      (middle) => (sections[middle]?.virtual_address ?? Infinity) <= rva,
+    );
     const section = sections[low - 1];
     if (
       section === undefined ||

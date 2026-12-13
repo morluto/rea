@@ -1,23 +1,25 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { prefixedDigestSchema } from "../digests.js";
 import { applicationCoverageSchema } from "../javascript/javascriptApplicationEvidenceSchemas.js";
 import {
   applicationEdgeSchema,
   applicationNodeSchema,
-  type ApplicationEdge,
   type ApplicationNode,
 } from "../javascript/javascriptApplicationGraphSchemas.js";
 import {
   applicationFeatureTraceResultSchema,
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -31,7 +33,7 @@ import {
   javascriptFactBasis,
   javascriptFactBasisSchema,
 } from "./javascriptModuleReferences.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "trace_application_feature" as const;
 const trace = applicationFeatureTraceResultSchema.shape;
@@ -42,11 +44,7 @@ const nodeIdsFilter = z
   .describe(
     "Exact trace node identities. Omitted selects all; [] selects none.",
   );
-const page = {
-  kind: z.literal("feature-trace"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const page = analysisViewPageFields("feature-trace");
 
 const pathsRequestSchema = z.strictObject({
   ...page,
@@ -170,9 +168,6 @@ const checkedTrace = createAnalysisViewResultReader(
   applicationFeatureTraceResultSchema,
 );
 
-const selected = <Value>(values: readonly Value[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
-
 const traceContext = (result: ApplicationFeatureTraceResult) => ({
   trace_id: result.trace_id,
   source_evidence_id: result.source_evidence_id,
@@ -209,78 +204,68 @@ const nodeRow = (
 });
 
 /** One page per collection, built in its own branch so view and rows stay correlated. */
-const tracePage = <Shared extends object>(
+const tracePage = <Shared extends { readonly parent_evidence_id: string }>(
   result: ApplicationFeatureTraceResult,
   view: FeatureTraceViewRequest,
   shared: Shared,
 ) => {
-  const pageOf = <View extends FeatureTraceViewRequest, Row>(
+  const pageOf = <View extends FeatureTraceViewRequest, Source, Row>(
     selection: View,
-    { rows, total }: { readonly rows: Row[]; readonly total: number },
-  ) => ({
-    kind: "feature-trace" as const,
-    view: selection,
-    ...shared,
-    items: rows,
-    coverage: pageViewCoverage(selection.offset, rows.length, total),
-  });
-  const all = () => true;
+    rows: readonly Source[],
+    matches: ((row: Source) => boolean) | undefined,
+    project: (row: Source) => Row,
+  ) => {
+    const base = { ...shared, kind: selection.kind, view: selection };
+    const page = selectViewPageWithSingleRowFallback(
+      rows,
+      selection,
+      { matches, project },
+      base,
+      `feature trace ${selection.collection}`,
+    );
+    return ok({ ...base, ...page });
+  };
   if (view.collection === "seed_matches")
-    return pageOf(
-      view,
-      selectViewRows(result.seed_matches, view, all, (row) => row),
-    );
+    return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
-    return pageOf(
-      view,
-      selectViewRows(result.native_handoffs, view, all, (row) => row),
-    );
+    return pageOf(view, result.native_handoffs, undefined, (row) => row);
   if (view.collection === "paths") {
-    const nodes = selected(view.where.node_ids);
-    const ends = selected<string>(view.where.end_kinds);
+    const nodes = filterSet(view.where.node_ids);
+    const ends = filterSet<string>(view.where.end_kinds);
     return pageOf(
       view,
-      selectViewRows(
-        result.paths,
-        view,
-        (path) =>
-          (ends === undefined || ends.has(path.end_kind)) &&
-          (nodes === undefined || path.node_ids.some((id) => nodes.has(id))),
-        (path) => path,
-      ),
+      result.paths,
+      (path) =>
+        (ends === undefined || ends.has(path.end_kind)) &&
+        (nodes === undefined || path.node_ids.some((id) => nodes.has(id))),
+      (path) => path,
     );
   }
   const graph = result.graph;
   if (view.collection === "edges") {
-    const nodes = selected(view.where.node_ids);
-    const relations = selected(view.where.relations);
+    const nodes = filterSet(view.where.node_ids);
+    const relations = filterSet(view.where.relations);
     return pageOf(
       view,
-      selectViewRows<ApplicationEdge, ApplicationEdge>(
-        graph?.edges ?? [],
-        view,
-        (edge) =>
-          (relations === undefined || relations.has(edge.relation)) &&
-          (nodes === undefined ||
-            nodes.has(edge.source_node_id) ||
-            nodes.has(edge.target_node_id)),
-        (edge) => edge,
-      ),
+      graph?.edges ?? [],
+      (edge) =>
+        (relations === undefined || relations.has(edge.relation)) &&
+        (nodes === undefined ||
+          nodes.has(edge.source_node_id) ||
+          nodes.has(edge.target_node_id)),
+      (edge) => edge,
     );
   }
-  const ids = selected(view.where.node_ids);
-  const kinds = selected(view.where.kinds);
+  const ids = filterSet(view.where.node_ids);
+  const kinds = filterSet(view.where.kinds);
   const seeds = new Set(result.seed_matches.map(({ node_id: id }) => id));
   return pageOf(
     view,
-    selectViewRows(
-      graph?.nodes ?? [],
-      view,
-      (node) =>
-        (ids === undefined || ids.has(node.node_id)) &&
-        (kinds === undefined || kinds.has(node.kind)),
-      (node) => nodeRow(node, seeds, view.include_observations),
-    ),
+    graph?.nodes ?? [],
+    (node) =>
+      (ids === undefined || ids.has(node.node_id)) &&
+      (kinds === undefined || kinds.has(node.kind)),
+    (node) => nodeRow(node, seeds, view.include_observations),
   );
 };
 
@@ -295,34 +280,20 @@ export const projectFeatureTraceView = (
     "feature-trace",
   );
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Application feature traces support summary and feature-trace pages of paths, nodes, edges, seed_matches or native_handoffs.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Application feature traces support summary and feature-trace pages of paths, nodes, edges, seed_matches or native_handoffs.",
     );
   const parsed = checkedTrace(parent);
   if (!parsed.ok) return parsed;
   const result = parsed.value;
   const limitations = [
-    ...parent.limitations,
     ...result.limitations,
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -332,18 +303,12 @@ export const projectFeatureTraceView = (
   };
   const context = traceContext(result);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...(result.semantic_discovery === undefined
-          ? {}
-          : { semantic_discovery: result.semantic_discovery }),
-        limitation_count: new Set(limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1, 1),
+    return completeSummaryView(shared, view, {
+      ...context,
+      ...(result.semantic_discovery === undefined
+        ? {}
+        : { semantic_discovery: result.semantic_discovery }),
+      limitation_count: new Set([...parent.limitations, ...limitations]).size,
     });
-  return ok(tracePage(result, view, { ...shared, ...context }));
+  return tracePage(result, view, { ...shared, ...context });
 };

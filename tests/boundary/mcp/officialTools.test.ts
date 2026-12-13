@@ -1,17 +1,16 @@
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnalysisOperationPort } from "../../../src/application/AnalysisProvider.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
-import { HopperRemoteError } from "../../../src/domain/hopperErrors.js";
+import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
 import { err } from "../../../src/domain/result.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
-import { createServer } from "../../../src/server/createServer.js";
 import { HopperProvider } from "../../../src/hopper/HopperProvider.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -75,7 +74,7 @@ it("advertises strict masked-byte arguments and bounded pages", () => {
 });
 
 describe("read_bytes contract", () => {
-  it("accepts lengths above the former arbitrary ceiling and rejects zero", () => {
+  it("accepts any positive read length and rejects zero", () => {
     const contract = OFFICIAL_TOOL_CONTRACTS.find(
       ({ name }) => name === "read_bytes",
     );
@@ -127,16 +126,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  const client = new Client({ name: "contract-test", version: "1.0.0" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
-};
+const connect = fixedAnalysisMcpConnector(resources, "contract-test");
 
 describe("official tool input contracts", () => {
   it("preserves every batch naming destination and rejects malformed own values before dispatch", async () => {
@@ -144,14 +134,11 @@ describe("official tool input contracts", () => {
     const client = await connect({
       execute: (name, arguments_) => {
         invocations.push({ name, arguments_ });
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok({}));
       },
     });
     const names = JSON.parse('{"0x1000":"entry","__proto__":"other"}');
-    await client.callTool({
-      name: "set_addresses_names",
-      arguments: { names },
-    });
+    await callOk(client, "set_addresses_names", { names });
     expect(invocations).toEqual([
       { name: "set_addresses_names", arguments_: { names } },
     ]);
@@ -178,7 +165,7 @@ describe("official tool input contracts", () => {
     const client = await connect({
       execute: (name, arguments_) => {
         invocations.push({ name, arguments_ });
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok({}));
       },
     });
     const { tools } = await client.listTools();
@@ -332,4 +319,63 @@ describe("official Hopper proxy tools", () => {
       )?.inputSchema,
     ).not.toHaveProperty("properties.offset");
   });
+});
+
+it("returns typed Hopper instruction-search unavailability without launching the provider", async () => {
+  const [target] = await createBinarySessionTargets();
+  const config = parseConfig({ HOPPER_LAUNCHER_PATH: process.execPath });
+  if (!config.ok) throw config.error;
+  const provider = new HopperProvider(config.value, silentLogger, {}, "linux");
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([provider]),
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    serverOptions: { logger: silentLogger },
+    clientIdentity: {
+      name: "hopper-instruction-search-unavailable",
+      version: "1",
+    },
+  });
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: target },
+  });
+  expect(opened.isError).not.toBe(true);
+  const result = await client.callTool({
+    name: "search_instructions",
+    arguments: { mnemonic: "cpuid" },
+  });
+  expect(result.isError).toBe(true);
+  expect(parseMcpToolError(result)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      details: { provider_id: "hopper", operation: "search_instructions" },
+    },
+  });
+});
+
+it("advertises a strict instruction query that requires a criterion", () => {
+  const contract = OFFICIAL_TOOL_CONTRACTS.find(
+    ({ name }) => name === "search_instructions",
+  );
+  expect(contract?.inputSchema.parse({ scalar: "0x5a827999" })).toEqual({
+    scalar: "0x5a827999",
+    mode: "literal",
+    case_sensitive: false,
+    limit: 100,
+  });
+  expect(contract?.inputSchema.safeParse({ limit: 5 }).success).toBe(false);
+  expect(
+    contract?.inputSchema.safeParse({ mnemonic: "cpuid", ignored: true })
+      .success,
+  ).toBe(false);
+  expect(
+    contract?.inputSchema.safeParse({
+      mnemonic: "^svc$",
+      mode: "regex",
+      procedure: "main",
+      limit: 1000,
+    }).success,
+  ).toBe(true);
 });

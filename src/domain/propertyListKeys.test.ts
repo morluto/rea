@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "plist";
 
+import { deepestDictionaryValue } from "../../tests/fixtures/keyedArchiveXmlNesting.js";
+
 import { PlistNestingLimitError } from "./apple/plistValue.js";
 import { parseXmlPropertyList as parseWithNumbers } from "./propertyListKeys.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "./xmlDocument.js";
 
 // Numeric source facts have separate source-type and ambiguity controls.
+// Repeated keys stay visible so a last-value-wins case also shows its count.
 const parseXmlPropertyList = (text: string) => {
-  const { numberLiterals: _numbers, ...parsed } = parseWithNumbers(text);
-  return parsed;
+  const {
+    numberLiterals: _numbers,
+    duplicateKeys,
+    ...parsed
+  } = parseWithNumbers(text);
+  return duplicateKeys.replaced === 0 ? parsed : { ...parsed, duplicateKeys };
 };
 
 const plist = (body: string) =>
@@ -73,6 +81,12 @@ it("preserves last-value-wins for prototype keys split across character-data nod
   );
   expect(parseXmlPropertyList(text)).toEqual({
     value: { ["__proto__"]: "omitted" },
+    duplicateKeys: {
+      dictionaries: 1,
+      replaced: 1,
+      names: ["__proto__"],
+      namesOmitted: false,
+    },
   });
 });
 
@@ -108,6 +122,12 @@ it.each([
     .join("");
   expect(parseXmlPropertyList(plist(`<dict>${entries}</dict>`))).toEqual({
     value: { ab: 3 },
+    duplicateKeys: {
+      dictionaries: 1,
+      replaced: 2,
+      names: ["ab"],
+      namesOmitted: false,
+    },
   });
 });
 
@@ -118,6 +138,12 @@ it("keeps empty keys and alias-looking source keys distinct", () => {
     "<key>ma<?ignored value?><![CDATA[in]]></key><integer>42</integer>";
   expect(parseXmlPropertyList(plist(`<dict>${entries}</dict>`))).toEqual({
     value: { "": 3, __rea_plist_key_0__: "literal", main: 42 },
+    duplicateKeys: {
+      dictionaries: 1,
+      replaced: 2,
+      names: [""],
+      namesOmitted: false,
+    },
   });
 });
 
@@ -163,6 +189,12 @@ it("preserves OpenStep __proto__ keys and duplicate assignment semantics", () =>
       kept: "__proto__",
       list: ["__proto__"],
     },
+    duplicateKeys: {
+      dictionaries: 1,
+      replaced: 3,
+      names: ["__proto__"],
+      namesOmitted: false,
+    },
   });
   const nested = (result.value as { nested: object }).nested;
   expect(Object.getPrototypeOf(nested)).toBe(Object.prototype);
@@ -177,22 +209,14 @@ it("preserves OpenStep compound keys that coerce to __proto__", () => {
     ),
   ).toEqual({
     value: { ["__proto__"]: "b", "__pro,to__": "c", list: ["__proto__"] },
+    duplicateKeys: {
+      dictionaries: 1,
+      replaced: 1,
+      names: ["__proto__"],
+      namesOmitted: false,
+    },
   });
 });
-
-/** The single-member chain of a nested dictionary, down to its deepest value. */
-const deepestValue = (value: unknown): unknown => {
-  let cursor = value;
-  while (
-    cursor !== null &&
-    typeof cursor === "object" &&
-    !Array.isArray(cursor) &&
-    "k" in cursor
-  ) {
-    cursor = (cursor as Record<string, unknown>).k;
-  }
-  return cursor;
-};
 
 /** The single-member chain of a nested array, down to its deepest value. */
 const deepestEntry = (value: unknown): unknown => {
@@ -218,10 +242,13 @@ it("rejects XML nesting beyond the projection limit with the limit diagnostic", 
   expect(() => parseXmlPropertyList(nestedArrays(129))).toThrow(
     PlistNestingLimitError,
   );
-  expect(() => parseXmlPropertyList(nestedDictionaries(3000))).toThrow(
+  // The plist envelope and the innermost string sit outside the container chain.
+  // This depth is the deepest chain the syntax check still admits.
+  const admitted = XML_ELEMENT_DEPTH_LIMIT - 2;
+  expect(() => parseXmlPropertyList(nestedDictionaries(admitted))).toThrow(
     PlistNestingLimitError,
   );
-  expect(() => parseXmlPropertyList(nestedArrays(4000))).toThrow(
+  expect(() => parseXmlPropertyList(nestedArrays(admitted))).toThrow(
     PlistNestingLimitError,
   );
   let failure: unknown;
@@ -231,17 +258,37 @@ it("rejects XML nesting beyond the projection limit with the limit diagnostic", 
     failure = cause;
   }
   expect(failure).toBeInstanceOf(PlistNestingLimitError);
-  expect(failure).toBeInstanceOf(RangeError);
   expect(failure).toMatchObject({
-    _tag: "PlistNestingLimitError",
+    name: "PlistNestingLimitError",
+    kind: "limit",
+    failure: { limit: { name: "plist-nesting-depth", maximum: 128 } },
     maximumDepth: 128,
     message: expect.stringMatching(/128 nesting levels.*no runtime override/iu),
   });
 });
 
+it("refuses an XML plist past the syntax depth ceiling before the plist walk", () => {
+  let failure: unknown;
+  try {
+    parseXmlPropertyList(nestedDictionaries(XML_ELEMENT_DEPTH_LIMIT));
+  } catch (cause: unknown) {
+    failure = cause;
+  }
+  expect(failure).toMatchObject({
+    kind: "limit",
+    failure: {
+      format: "xml",
+      limit: {
+        name: "xml-element-depth",
+        maximum: XML_ELEMENT_DEPTH_LIMIT,
+      },
+    },
+  });
+});
+
 it("decodes XML property lists exactly at the projection nesting limit", () => {
   expect(
-    deepestValue(parseXmlPropertyList(nestedDictionaries(128)).value),
+    deepestDictionaryValue(parseXmlPropertyList(nestedDictionaries(128)).value),
   ).toBe("x");
   expect(deepestEntry(parseXmlPropertyList(nestedArrays(128)).value)).toBe("x");
   expect(
@@ -269,7 +316,9 @@ it.each(['"', "'"])(
   (quote) => {
     const opening = `<dict note=${quote}/>${quote}><key>k</key>`;
     const text = plist(
-      opening.repeat(3000) + "<string>x</string>" + "</dict>".repeat(3000),
+      opening.repeat(XML_ELEMENT_DEPTH_LIMIT - 2) +
+        "<string>x</string>" +
+        "</dict>".repeat(XML_ELEMENT_DEPTH_LIMIT - 2),
     );
     expect(() => parseXmlPropertyList(text)).toThrow(PlistNestingLimitError);
     expect(
@@ -295,7 +344,9 @@ it("ignores complete DOCTYPE internal subsets when checking value depth", () => 
 
 it("bounds nested plist wrappers before recursive decoding", () => {
   const text =
-    "<plist>".repeat(3000) + "<string>x</string>" + "</plist>".repeat(3000);
+    "<plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1) +
+    "<string>x</string>" +
+    "</plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1);
   expect(() => parseXmlPropertyList(text)).toThrow(PlistNestingLimitError);
   expect(
     parseXmlPropertyList(plist("<plist><string>x</string></plist>")).value,
@@ -354,15 +405,19 @@ describe("OpenStep plist owned depth", () => {
     expect(() => parseXmlPropertyList(arrays(129, ""))).not.toThrow();
   });
 
-  it.each([
-    "(x, y,)",
-    "{ key = x next = (y,); }",
-    "{ (compound, key) = x; { nested = key; } = y; }",
-    "{ key = (); next = {}; }",
-  ])("preserves pinned separator and compound-key semantics for %s", (text) => {
-    expect(parseXmlPropertyList(text)).toEqual({
-      value: parse(text),
-    });
+  it.each(["(x, y,)", "{ key = x next = (y,); }", "{ key = (); next = {}; }"])(
+    "preserves pinned separator semantics for %s",
+    (text) => {
+      expect(parseXmlPropertyList(text)).toEqual({
+        value: parse(text),
+      });
+    },
+  );
+
+  it("preserves compound keys as OpenStep dictionary member names", () => {
+    expect(
+      parseXmlPropertyList("{ (compound, key) = x; { nested = key; } = y; }"),
+    ).toEqual({ value: { "compound,key": "x", "[object Object]": "y" } });
   });
 
   it("ignores brackets in quoted strings, escaped quotes, comments, and data", () => {
@@ -376,7 +431,7 @@ describe("OpenStep plist owned depth", () => {
   });
 });
 
-it.each(["\u0085", "\u2028", "\u2029"])(
+it.each(["\r", "\r\n", "\u0085", "\u2028", "\u2029"])(
   "preserves key identity around inter-element separator %j",
   (separator) => {
     const parsed = parseXmlPropertyList(

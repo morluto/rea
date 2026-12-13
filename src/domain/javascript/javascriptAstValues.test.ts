@@ -2,13 +2,39 @@ import * as t from "@babel/types";
 import { expect, it } from "vitest";
 
 import {
+  isPureJavaScriptLiteralExpression,
   semanticMemberChain,
   semanticStaticPropertyKey,
+  staticObjectOwnMethodReader,
   staticObjectProperty,
   staticObjectPropertyReader,
   staticObjectCopyPropertyReader,
   staticObjectPropertyNames,
+  unwrapPureJavaScriptSequenceExpression,
 } from "./javascriptAstValues.js";
+
+const explicitProperty = (property: t.ObjectProperty) => ({
+  status: "explicit",
+  property,
+  value: property.value,
+});
+
+const emptyObjectMethod = (
+  kind: "method" | "get",
+  name: string,
+  computed = false,
+) =>
+  t.objectMethod(kind, t.identifier(name), [], t.blockStatement([]), computed);
+
+const objectSpread = (source: t.Expression) =>
+  t.objectExpression([t.spreadElement(source)]);
+
+const preloadProperty = () =>
+  t.objectProperty(t.identifier("preload"), t.stringLiteral("./preload.js"));
+const frameOptions = () =>
+  t.objectExpression([
+    t.objectProperty(t.identifier("frame"), t.booleanLiteral(false)),
+  ]);
 
 it("keeps string spread indices separate from named descriptor fields", () => {
   for (const text of ["", "x", "😀", "x".repeat(1_000_000)]) {
@@ -21,11 +47,7 @@ it("keeps string spread indices separate from named descriptor fields", () => {
       t.spreadElement(t.stringLiteral(text)),
     ]);
     const read = staticObjectPropertyReader(object);
-    expect(read("value")).toEqual({
-      status: "explicit",
-      property: original,
-      value: original.value,
-    });
+    expect(read("value")).toEqual(explicitProperty(original));
     expect(read("get")).toEqual({ status: "missing" });
     expect(read("set")).toEqual({ status: "missing" });
     expect(read("0").status).toBe(text.length > 0 ? "dynamic" : "missing");
@@ -54,7 +76,7 @@ it("keeps numeric overwrite order and constant template string spread keys", () 
   ).toBe("dynamic");
   expect(
     staticObjectProperty(t.objectExpression([spread, property]), "0"),
-  ).toEqual({ status: "explicit", property, value: property.value });
+  ).toEqual(explicitProperty(property));
 });
 
 it("keeps literal array indices, holes and unknown iterable suffixes separate from names", () => {
@@ -71,11 +93,7 @@ it("keeps literal array indices, holes and unknown iterable suffixes separate fr
       t.spreadElement(t.arrayExpression(elements)),
     ]);
     const read = staticObjectPropertyReader(object);
-    expect(read("value")).toEqual({
-      status: "explicit",
-      property: value,
-      value: value.value,
-    });
+    expect(read("value")).toEqual(explicitProperty(value));
     expect(read("get")).toEqual({ status: "missing" });
     expect(read("set")).toEqual({ status: "missing" });
     expect(read("0").status).toBe(elements[0] == null ? "missing" : "dynamic");
@@ -94,20 +112,7 @@ it("keeps literal array indices, holes and unknown iterable suffixes separate fr
 });
 
 it("preserves ordinary method data values without executing getter effects", () => {
-  const method = (name: string, computed = false) =>
-    t.objectMethod(
-      "method",
-      t.identifier(name),
-      [],
-      t.blockStatement([]),
-      computed,
-    );
-  const getter = t.objectMethod(
-    "get",
-    t.identifier("helper"),
-    [],
-    t.blockStatement([]),
-  );
+  const getter = emptyObjectMethod("get", "helper");
   const setter = t.objectMethod(
     "set",
     t.identifier("helper"),
@@ -115,17 +120,172 @@ it("preserves ordinary method data values without executing getter effects", () 
     t.blockStatement([]),
   );
   for (const [member, status] of [
-    [method("helper"), "explicit"],
+    [emptyObjectMethod("method", "helper"), "explicit"],
     [setter, "explicit"],
-    [method("stdio"), "explicit"],
+    [emptyObjectMethod("method", "stdio"), "explicit"],
     [getter, "dynamic"],
-    [method("key", true), "dynamic"],
+    [emptyObjectMethod("method", "key", true), "dynamic"],
   ] as const) {
     const object = t.objectExpression([
       t.objectProperty(t.identifier("stdio"), t.stringLiteral("inherit")),
       t.spreadElement(t.objectExpression([member])),
     ]);
     expect(staticObjectProperty(object, "stdio").status).toBe(status);
+  }
+});
+
+it("leaves only the keys a conditional literal spread can copy unresolved", () => {
+  const preload = preloadProperty();
+  const flag = t.identifier("flag");
+  // A falsy comparison copies no keys; a string branch copies its indices.
+  const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
+  for (const [argument, first, third] of [
+    [
+      t.logicalExpression("&&", comparison, frameOptions()),
+      "missing",
+      "missing",
+    ],
+    [
+      t.conditionalExpression(flag, frameOptions(), t.nullLiteral()),
+      "missing",
+      "missing",
+    ],
+    [
+      t.conditionalExpression(flag, t.stringLiteral("ab"), frameOptions()),
+      "dynamic",
+      "missing",
+    ],
+  ] as const) {
+    const object = t.objectExpression([preload, t.spreadElement(argument)]);
+    const read = staticObjectPropertyReader(object);
+    for (const lookup of [
+      read,
+      (name: string) => staticObjectProperty(object, name),
+    ]) {
+      expect(lookup("preload")).toEqual(explicitProperty(preload));
+      expect(lookup("frame")).toEqual({ status: "dynamic" });
+      expect(lookup("sandbox")).toEqual({ status: "missing" });
+      expect(lookup("0").status).toBe(first);
+      expect(lookup("2").status).toBe(third);
+    }
+    expect(staticObjectPropertyNames(object)).toEqual({
+      status: "partial",
+      names: ["preload"],
+    });
+  }
+  const override = t.spreadElement(
+    t.logicalExpression(
+      "&&",
+      comparison,
+      t.objectExpression([
+        t.objectProperty(t.identifier("preload"), t.identifier("runtimePath")),
+      ]),
+    ),
+  );
+  expect(
+    staticObjectProperty(t.objectExpression([preload, override]), "preload"),
+  ).toEqual({
+    status: "dynamic",
+  });
+  expect(
+    staticObjectProperty(t.objectExpression([override, preload]), "preload"),
+  ).toEqual(explicitProperty(preload));
+  const method = emptyObjectMethod("method", "run");
+  const branch = (name: string) =>
+    t.spreadElement(
+      t.logicalExpression(
+        "&&",
+        comparison,
+        t.objectExpression([
+          t.objectProperty(t.identifier(name), t.numericLiteral(1)),
+        ]),
+      ),
+    );
+  expect(
+    staticObjectOwnMethodReader(t.objectExpression([method, branch("other")]))(
+      "run",
+    ),
+  ).toBe(true);
+  expect(
+    staticObjectOwnMethodReader(t.objectExpression([method, branch("run")]))(
+      "run",
+    ),
+  ).toBe(false);
+});
+
+it("keeps fallback and unresolved conditional spreads unknown", () => {
+  const preload = preloadProperty();
+  const flag = t.identifier("flag");
+  const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
+  const frame = frameOptions();
+  for (const argument of [
+    t.logicalExpression("||", flag, frame),
+    t.logicalExpression("??", flag, frame),
+    t.conditionalExpression(flag, t.identifier("input"), frame),
+    // A falsy `&&` operand is copied itself, and document.all, the only
+    // falsy object, can carry an expando with any key.
+    t.logicalExpression("&&", flag, frame),
+    t.logicalExpression(
+      "&&",
+      comparison,
+      t.objectExpression([emptyObjectMethod("get", "frame")]),
+    ),
+    t.logicalExpression(
+      "&&",
+      comparison,
+      t.objectExpression([
+        t.objectProperty(t.identifier("key"), t.booleanLiteral(true), true),
+      ]),
+    ),
+    t.logicalExpression("&&", comparison, objectSpread(t.identifier("input"))),
+  ]) {
+    const object = t.objectExpression([preload, t.spreadElement(argument)]);
+    expect(staticObjectProperty(object, "preload")).toEqual({
+      status: "dynamic",
+    });
+    expect(staticObjectPropertyReader(object)("sandbox")).toEqual({
+      status: "dynamic",
+    });
+    expect(staticObjectPropertyNames(object)).toEqual({
+      status: "partial",
+      names: ["preload"],
+    });
+  }
+});
+
+it("reads nested conditional spreads beyond the former evaluator depth cap", () => {
+  const preload = preloadProperty();
+  const negation = () => t.unaryExpression("!", t.identifier("flag"));
+  const wrapped = (
+    wrap: (inner: t.Expression) => t.Expression,
+    levels: number,
+  ): t.Expression => {
+    let argument: t.Expression = frameOptions();
+    for (let level = 0; level < levels; level++) argument = wrap(argument);
+    return argument;
+  };
+  // A left-deep chain nests one level per operand; a recursive reader
+  // overflows the stack at this length.
+  let chain: t.Expression = negation();
+  for (let operand = 0; operand < 20_000; operand++)
+    chain = t.logicalExpression("&&", chain, negation());
+  for (const argument of [
+    wrapped((inner) => t.logicalExpression("&&", negation(), inner), 1_024),
+    wrapped(
+      (inner) => t.conditionalExpression(negation(), inner, t.nullLiteral()),
+      1_024,
+    ),
+    t.logicalExpression("&&", chain, frameOptions()),
+  ]) {
+    const object = t.objectExpression([preload, t.spreadElement(argument)]);
+    expect(staticObjectProperty(object, "preload").status).toBe("explicit");
+    expect(staticObjectProperty(object, "frame")).toEqual({
+      status: "dynamic",
+    });
+    expect(staticObjectPropertyNames(object)).toEqual({
+      status: "partial",
+      names: ["preload"],
+    });
   }
 });
 
@@ -144,17 +304,15 @@ it("limits unary-plus keys to transparent numeric literals", () => {
     ).toBeNull();
 });
 
-it("reads nested inline object spreads beyond the former evaluator depth cap", () => {
+it("reads an inline object nested in 1,024 spreads", () => {
   let object = t.objectExpression([
     t.objectProperty(t.identifier("stdio"), t.stringLiteral("inherit")),
   ]);
-  for (let depth = 0; depth < 1_024; depth++)
-    object = t.objectExpression([t.spreadElement(object)]);
+  for (let depth = 0; depth < 1_024; depth++) object = objectSpread(object);
   expect(staticObjectProperty(object, "stdio").status).toBe("explicit");
-  expect(
-    staticObjectProperty(t.objectExpression([t.spreadElement(object)]), "stdio")
-      .status,
-  ).toBe("explicit");
+  expect(staticObjectProperty(objectSpread(object), "stdio").status).toBe(
+    "explicit",
+  );
 });
 
 it("collects complete own-key sets through bounded literal spreads", () => {
@@ -189,16 +347,7 @@ it("keeps key enumeration unknown when object membership is unresolved", () => {
       t.objectProperty(t.identifier("direct"), t.objectExpression([])),
     ]),
     t.objectExpression([
-      t.spreadElement(
-        t.objectExpression([
-          t.objectMethod(
-            "get",
-            t.identifier("query"),
-            [],
-            t.blockStatement([]),
-          ),
-        ]),
-      ),
+      t.spreadElement(t.objectExpression([emptyObjectMethod("get", "query")])),
     ]),
   ];
   for (const object of cases)
@@ -225,13 +374,11 @@ it("keeps complete key sets across deeply nested finite inline spreads", () => {
   let object = t.objectExpression([
     t.objectProperty(t.identifier("query"), t.objectExpression([])),
   ]);
-  for (let depth = 0; depth < 1_024; depth++)
-    object = t.objectExpression([t.spreadElement(object)]);
+  for (let depth = 0; depth < 1_024; depth++) object = objectSpread(object);
   expect(staticObjectPropertyNames(object).status).toBe("complete");
-  expect(
-    staticObjectPropertyNames(t.objectExpression([t.spreadElement(object)]))
-      .status,
-  ).toBe("complete");
+  expect(staticObjectPropertyNames(objectSpread(object)).status).toBe(
+    "complete",
+  );
 });
 
 it("enumerates a wide inline spread without a variadic call overflow", () => {
@@ -239,7 +386,7 @@ it("enumerates a wide inline spread without a variadic call overflow", () => {
     t.objectProperty(t.identifier(`key${index}`), t.numericLiteral(index)),
   );
   const result = staticObjectPropertyNames(
-    t.objectExpression([t.spreadElement(t.objectExpression(properties))]),
+    objectSpread(t.objectExpression(properties)),
   );
   expect(result.status).toBe("complete");
   if (result.status === "complete") {
@@ -273,12 +420,7 @@ it("excludes prototype setters from own keys but preserves other __proto__ forms
       false,
       true,
     ),
-    t.objectMethod(
-      "method",
-      t.identifier("__proto__"),
-      [],
-      t.blockStatement([]),
-    ),
+    emptyObjectMethod("method", "__proto__"),
   ];
   for (const member of ownForms)
     expect(staticObjectPropertyNames(t.objectExpression([member]))).toEqual({
@@ -367,18 +509,8 @@ it("shares static member paths and stops before unadmitted path expansion", () =
 });
 
 it("retains exact ordinary method data nodes while keeping accessors unknown", () => {
-  const method = t.objectMethod(
-    "method",
-    t.identifier("value"),
-    [],
-    t.blockStatement([]),
-  );
-  const getter = t.objectMethod(
-    "get",
-    t.identifier("value"),
-    [],
-    t.blockStatement([]),
-  );
+  const method = emptyObjectMethod("method", "value");
+  const getter = emptyObjectMethod("get", "value");
   expect(staticObjectProperty(t.objectExpression([method]), "value")).toEqual({
     status: "explicit",
     property: method,
@@ -401,27 +533,19 @@ it("keeps primitive unary results propertyless and typeof results index-only", (
       index,
       t.spreadElement(t.unaryExpression(operator, t.numericLiteral(1))),
     ]);
-    expect(staticObjectProperty(object, "value")).toEqual({
-      status: "explicit",
-      property: value,
-      value: value.value,
-    });
-    expect(staticObjectProperty(object, "0")).toEqual({
-      status: "explicit",
-      property: index,
-      value: index.value,
-    });
+    expect(staticObjectProperty(object, "value")).toEqual(
+      explicitProperty(value),
+    );
+    expect(staticObjectProperty(object, "0")).toEqual(explicitProperty(index));
   }
   const object = t.objectExpression([
     value,
     index,
     t.spreadElement(t.unaryExpression("typeof", t.identifier("input"))),
   ]);
-  expect(staticObjectProperty(object, "value")).toEqual({
-    status: "explicit",
-    property: value,
-    value: value.value,
-  });
+  expect(staticObjectProperty(object, "value")).toEqual(
+    explicitProperty(value),
+  );
   expect(staticObjectProperty(object, "0")).toEqual({ status: "dynamic" });
 });
 
@@ -464,4 +588,74 @@ it("ignores null and propertyless copy sources without erasing indexed strings",
   const read = staticObjectCopyPropertyReader(t.stringLiteral("abc"));
   expect(read("0").status).toBe("dynamic");
   expect(read("minVersion").status).toBe("missing");
+});
+
+it("classifies pure literal leading expressions and unwraps pure sequences conservatively", () => {
+  const target = t.identifier("localFn");
+  const unshadowed = (id: t.Identifier) => id.name === "undefined";
+  for (const pure of [
+    t.numericLiteral(0),
+    t.stringLiteral("ok"),
+    t.booleanLiteral(true),
+    t.nullLiteral(),
+    t.bigIntLiteral(1n),
+    t.templateLiteral(
+      [t.templateElement({ raw: "raw", cooked: "raw" }, true)],
+      [],
+    ),
+    t.unaryExpression("void", t.numericLiteral(0)),
+    t.unaryExpression("!", t.numericLiteral(0)),
+    t.unaryExpression("-", t.numericLiteral(1)),
+    t.unaryExpression("-", t.bigIntLiteral(1n)),
+    t.tsAsExpression(t.numericLiteral(0), t.tsAnyKeyword()),
+    t.sequenceExpression([t.numericLiteral(0), t.nullLiteral()]),
+    t.identifier("undefined"),
+  ]) {
+    expect(isPureJavaScriptLiteralExpression(pure, unshadowed)).toBe(true);
+    const wrapped = t.sequenceExpression([pure, target]);
+    expect(unwrapPureJavaScriptSequenceExpression(wrapped, unshadowed)).toBe(
+      target,
+    );
+  }
+  const impureCases: t.Expression[] = [
+    t.callExpression(t.identifier("sideEffect"), []),
+    t.unaryExpression("void", t.callExpression(t.identifier("sideEffect"), [])),
+    t.unaryExpression("+", t.identifier("obj")),
+    t.identifier("other"),
+    t.identifier("undefined"),
+  ];
+  for (const [index, impure] of impureCases.entries()) {
+    const checker = index === impureCases.length - 1 ? () => false : unshadowed;
+    expect(isPureJavaScriptLiteralExpression(impure, checker)).toBe(false);
+    const seq = t.sequenceExpression([impure, target]);
+    expect(unwrapPureJavaScriptSequenceExpression(seq, checker)).toBe(seq);
+  }
+  const singleElement = t.sequenceExpression([target]);
+  expect(unwrapPureJavaScriptSequenceExpression(singleElement)).toBe(
+    singleElement,
+  );
+});
+
+it("bounds conditional copy sources by the keys their branches may copy", () => {
+  const flag = t.identifier("flag");
+  const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
+  const version = () =>
+    t.objectExpression([
+      t.objectProperty(t.identifier("minVersion"), t.stringLiteral("TLSv1.2")),
+    ]);
+  for (const source of [
+    t.conditionalExpression(flag, version(), t.nullLiteral()),
+    t.logicalExpression("&&", comparison, version()),
+  ]) {
+    const read = staticObjectCopyPropertyReader(source);
+    // A possibly copied key is unresolved; every other key is not copied.
+    expect(read("minVersion")).toEqual({ status: "dynamic" });
+    expect(read("maxVersion")).toEqual({ status: "missing" });
+  }
+  // An unresolved `&&` operand is copied itself, so no key is bounded.
+  const unresolved = staticObjectCopyPropertyReader(
+    t.logicalExpression("&&", flag, version()),
+  );
+  expect(unresolved("minVersion")).toEqual({ status: "dynamic" });
+  expect(unresolved("maxVersion")).toEqual({ status: "dynamic" });
 });

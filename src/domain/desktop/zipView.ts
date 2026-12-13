@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
-
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
   detectStateFormat,
+  isTextualFormat,
   textualView,
   type DesktopStateFormat,
 } from "./stateFormats.js";
@@ -14,6 +13,8 @@ import {
   desktopViewByteDisplay,
   type DesktopViewPolicy,
 } from "./desktopViewPolicy.js";
+import { isRecord } from "../../kernel/isRecord.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /** Why an archive has no view; the exported reader words it the same. */
 export const UNREADABLE_ZIP = "not a readable zip archive";
@@ -66,12 +67,8 @@ const entryView = (
   bytes: Uint8Array,
   policy: DesktopViewPolicy,
 ): Result<JsonValue, string> => {
+  if (isTextualFormat(format)) return textualView(format, bytes, policy);
   switch (format) {
-    case "text":
-    case "json":
-    case "keyfile":
-    case "xml":
-      return textualView(format, bytes, policy);
     case "sqlite":
       return err("a SQLite database inside an archive is not read");
     case "dconf":
@@ -94,7 +91,7 @@ export const zipEntry = (
   return {
     name: header.name,
     size: header.size,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256: sha256Hex(bytes),
     format,
     view: read.ok ? read.value : null,
     view_error: read.ok ? null : read.error,
@@ -111,18 +108,15 @@ export const zipView = (
   truncated: count > entries.length,
 });
 
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const viewIsCut = (view: JsonValue | undefined): boolean =>
+  isRecord(view) && view.truncated === true;
 
 /** Whether an entry's view is missing or holds only part of it. */
 const entryLeavesOut = (entry: JsonValue): boolean =>
   isRecord(entry) &&
   (typeof entry.view_error === "string" ||
     ((entry.format === "text" || entry.format === "xml") &&
-      isRecord(entry.view) &&
-      entry.view.truncated === true));
+      viewIsCut(entry.view)));
 
 /** Whether a zip view leaves anything out: entries past its listing, or what an entry's view lacks. */
 export const zipLeavesOut = (view: JsonValue | null): boolean =>
@@ -142,13 +136,16 @@ export const zipEntryAt = (
   return isRecord(entry.value) ? entry.value : undefined;
 };
 
-/** Formats an entry's view is read in; any other entry's `view` is `null` for want of one. */
-const VIEW_FORMATS: ReadonlySet<JsonValue> = new Set([
-  "text",
-  "json",
-  "keyfile",
-  "xml",
-]);
+/** The declared format of the entry containing a pointer, when known. */
+export const zipEntryFormatAt = (
+  view: JsonValue | null,
+  pointer: string,
+): string | undefined => {
+  const entry = zipEntryAt(view, pointer);
+  return typeof entry === "object" && typeof entry.format === "string"
+    ? entry.format
+    : undefined;
+};
 
 /** Why an entry has no view a check can read: binary, unread, or of a format with none; undefined when it has one. */
 export const entryWithoutView = (
@@ -157,7 +154,9 @@ export const entryWithoutView = (
   if (typeof entry.view_error === "string")
     return `has no view: ${entry.view_error}`;
   if (entry.format === "binary") return "is binary and has no view";
-  return VIEW_FORMATS.has(entry.format ?? null) ? undefined : "has no view";
+  return typeof entry.format === "string" && isTextualFormat(entry.format)
+    ? undefined
+    : "has no view";
 };
 
 /**
@@ -193,9 +192,7 @@ export const zipLeavesOutAt = (
 ): boolean => {
   const entry = zipEntryAt(view, pointer);
   if (entry === undefined) return zipLeavesOut(view);
-  return entry === "none"
-    ? isRecord(view) && view.truncated === true
-    : entryLeavesOut(entry);
+  return entry === "none" ? viewIsCut(view) : entryLeavesOut(entry);
 };
 
 /** Whether an array in a zip view may lack members: the listing when it is cut, or an array in an entry whose view is. */
@@ -203,6 +200,4 @@ export const zipArrayLeavesOut = (
   view: JsonValue | null,
   array: string,
 ): boolean =>
-  array === "/entries"
-    ? isRecord(view) && view.truncated === true
-    : zipLeavesOutAt(view, array);
+  array === "/entries" ? viewIsCut(view) : zipLeavesOutAt(view, array);

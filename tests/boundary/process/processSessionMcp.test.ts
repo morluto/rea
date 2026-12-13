@@ -1,3 +1,4 @@
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { fileURLToPath } from "node:url";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,23 +15,15 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { processCaptureResult } from "../../support/process/processCaptureResult.js";
 
 const processFixture = fileURLToPath(
   new URL("../../fixtures/processFidelity.mjs", import.meta.url),
 );
 const resources: Array<{ close(): Promise<unknown> }> = [];
-
-const captureOutput = (value: unknown): ProcessCapture => {
-  const normalized = toolContract(
-    "capture_process_scenario",
-  ).outputSchema.parse(value).normalized_result;
-  if ("status" in normalized && normalized.status === "planned")
-    throw new Error("expected process capture output");
-  return normalized as ProcessCapture;
-};
 
 afterEach(async () => {
   await Promise.all(resources.splice(0).map((resource) => resource.close()));
@@ -46,7 +39,10 @@ it("rejects oversized initial and resize terminal buffers through MCP before lau
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client({ name: "terminal-admission", version: "1" });
+  const client = new Client(
+    { name: "terminal-admission", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   resources.push(client, server, session);
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
@@ -92,7 +88,10 @@ itWithCaptureCapability(
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const client = new Client({ name: "process-plan", version: "1" });
+    const client = new Client(
+      { name: "process-plan", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     resources.push(client, server, session);
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -138,10 +137,13 @@ itWithCaptureCapability(
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const client = new Client({
-      name: "process-normalized-budget",
-      version: "1",
-    });
+    const client = new Client(
+      {
+        name: "process-normalized-budget",
+        version: "1",
+      },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     resources.push(client, server, session);
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -166,7 +168,7 @@ itWithCaptureCapability(
         },
       });
       expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-      return captureOutput(result.structuredContent);
+      return processCaptureResult(result.structuredContent);
     };
 
     const expanded = await capture("x".repeat(500));
@@ -241,7 +243,10 @@ itWithCaptureCapability(
         logger: silentLogger,
       },
     );
-    const mcp = new Client({ name: "process-unknown", version: "1.0.0" });
+    const mcp = new Client(
+      { name: "process-unknown", version: "1.0.0" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     resources.push(mcp, server);
@@ -260,11 +265,11 @@ itWithCaptureCapability(
     const wire = (await mcp.listTools()).tools.find(
       ({ name }) => name === contract.name,
     );
-    if (wire?.outputSchema === undefined)
+    if (wire === undefined)
       throw new Error("Missing process capture output schema");
     expect(
       new Ajv2020({ strict: false, validateFormats: false }).validate(
-        z.record(z.string(), z.unknown()).parse(wire.outputSchema),
+        canonicalOutputSchema(wire.name),
         captured.structuredContent,
       ),
     ).toBe(true);
@@ -325,7 +330,10 @@ itWithCaptureCapability(
         },
       },
     );
-    const client = new Client({ name: "process-mcp-env", version: "1" });
+    const client = new Client(
+      { name: "process-mcp-env", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     resources.push(client, server, session);
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -341,7 +349,7 @@ itWithCaptureCapability(
       },
     });
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    const capture = captureOutput(result.structuredContent);
+    const capture = processCaptureResult(result.structuredContent);
     expect(capture.frames.map(({ data }) => data).join("")).toContain(
       "injected-value|scenario-value",
     );

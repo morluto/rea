@@ -6,13 +6,13 @@ and GraphQL SDL (`format: "graphql-sdl"`). Neither profile contacts endpoints.
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
-3.0, 3.1 or 3.2 JSON document. It inventories inline operation slots under
-`paths`; the facts describe declarations, not implemented, reachable or
+3.0, 3.1 or 3.2 JSON document. It inventories operations declared directly under
+`paths` or through same-document Path Item references; the facts describe declarations, not implemented, reachable or
 authorized runtime behavior. YAML, AsyncAPI, callbacks/webhooks, schema graphs,
 contract diffs and traffic correlation are outside this version.
 
-The OpenAPI importer never resolves references, opens sibling documents, evaluates
-examples or contacts declared servers. OpenAPI 3.2 `query` and
+The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
+remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
 `additionalOperations` follow the [Path Item contract](https://spec.openapis.org/oas/v3.2.1.html#path-item-object),
 including case-sensitive additional HTTP method spelling.
 
@@ -37,8 +37,9 @@ returns selected facts immediately, taking precedence over `detail`:
 `paths`, `declared_ids` and `states` filters. Filters combine by intersection;
 empty arrays select nothing. `fields` chooses columns; identity, source pointer,
 state and unknown reason remain. The other collections are
-`path-item-references` (optional `reference_ids`) and `diagnostics` (optional
-`codes`), also with fields and offset/limit. The default page contains 64 rows.
+`path-item-references` (optional `reference_ids` and `states`; select
+`["unresolved","malformed"]` to skip resolved references) and `diagnostics`
+(optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
 Query a retained result with `inspect_analysis_view`, using the same view and
 `source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
@@ -70,13 +71,14 @@ of revisions; they do not establish equivalence across unrelated APIs, renamed
 path templates or runtime handlers. Declared IDs are not assumed unique.
 The artifact includes the verified byte length, SHA-256 and selected path.
 
-Malformed siblings retain useful declarations plus diagnostics. A Path Item
-`$ref`, including a local fragment, remains unresolved; adjacent inline slots
-are unknown because referenced fields may overlap. Missing or malformed paths
-are explicit, and missing required OpenAPI 3.0 paths does not become a complete
-empty inventory. `source_coverage` is limited to inline paths and records that
-reference resolution and full schema validation were not performed. Page
-exhaustion describes the selected rows and never upgrades source coverage.
+Malformed siblings retain usable declarations and diagnostics. Resolved Path Item
+references include the immediate target pointer. Each operation uses the endpoint
+path and the pointer of its actual declaration. Missing targets, cycles,
+conflicting fields and external references leave adjacent inline slots unknown.
+Missing and malformed paths are explicit, including the required OpenAPI 3.0
+`paths` field. Source coverage describes this operation inventory and records
+that full schema validation was skipped. Page exhaustion describes selected rows
+only.
 
 Structured transport userinfo credentials are excluded from reference URIs;
 `credential_redacted` reports that change, and an ambiguous credential span leaves
@@ -138,8 +140,8 @@ one local document containing operations and fragments. Both MCP paths are
 absolute; CLI accepts relative spellings:
 
 ```sh
-rea inspect-api-contract ./schema.graphql --contractFormat graphql-sdl \
-  --operationsPath ./queries.graphql --detail summary \
+rea inspect-api-contract ./schema.graphql --contract-format graphql-sdl \
+  --operations-path ./queries.graphql --detail summary \
   --view '{"kind":"graphql-contract","collection":"references","limit":20}' \
   --evidence_output ./graphql.evidence.json --json
 ```
@@ -149,7 +151,10 @@ and `diagnostics`. Each supports `fields`, `offset` and `limit` (default 64).
 Exact batch filters include type/field/definition/reference IDs, type names,
 `field_keys` such as `Query.viewer`, owning type names, binding/spread states
 and diagnostic codes. Filters intersect; an empty array selects nothing.
-Identity, source and applicable uncertainty fields always remain. Retained pages
+Identity, source and applicable uncertainty fields always remain. Pages may
+contain fewer rows than the requested limit to fit the view byte allowance.
+Follow `coverage.next_offset` to continue. If one row exceeds the allowance,
+select fewer fields or export the complete Evidence. Retained pages
 and bundle-based queries use the same `graphql-contract` views without rereading
 SDL or rebuilding its schema model.
 
