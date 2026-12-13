@@ -60,6 +60,8 @@
 
 - Bound retained Interface Builder pages by serialized size while preserving document filters, decoder truncation, oversized rows and continuation. [#18601](https://github.com/morluto/rea/pull/18601). Thanks @ShuaixinHuang01.
 
+- Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong.
+
 - Bound retained Python code-object pages by serialized size while preserving oversized rows, selected fields, source indices and continuation. [#18599](https://github.com/morluto/rea/pull/18599). Thanks @ShuaixinHuang.
 
 - Preserve tensor names and JSON pointers in Python 2 OrderedDict model checkpoints while retaining key identity and bounded inspection. [#18637](https://github.com/morluto/rea/pull/18637). Thanks @Plastic-time.
