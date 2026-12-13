@@ -35,6 +35,7 @@ import {
   stringValue,
   semanticStaticPropertyKey,
   semanticStaticPropertyName,
+  staticJavaScriptTruthiness,
   staticObjectProperty,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -163,7 +164,7 @@ export const inspectCall = (
       workerConstructor === "browser" ||
       (workerConstructor === "node" &&
         worker !== undefined &&
-        nodeWorkerOmitsEval(worker, context))
+        nodeWorkerEvalIsOff(worker, context))
         ? worker
         : undefined;
     const moduleUrl =
@@ -304,23 +305,26 @@ const sourceDirectoryWorkerPath = (
 };
 
 /**
- * With `eval`, a Node Worker string is code and a URL is rejected, so the
- * options must provably omit it before either names a script.
+ * Node reads `options.eval` as a truthiness test. A truthy value makes a
+ * Worker string code and rejects a URL, so the options must prove it absent
+ * or falsy before either names a script.
  */
-const nodeWorkerOmitsEval = (
+const nodeWorkerEvalIsOff = (
   worker: t.NewExpression,
   context: FindingContext,
 ): boolean => {
+  if (worker.arguments.length < 2) return true;
   const options = argumentNode(worker.arguments[1]);
+  if (options === undefined || t.isSpreadElement(options)) return false;
+  const property = staticObjectProperty(
+    unwrapJavaScriptExpression(options).node,
+    "eval",
+    context.expressionShapes.isNullish,
+  );
   return (
-    worker.arguments.length < 2 ||
-    (options !== undefined &&
-      !t.isSpreadElement(options) &&
-      staticObjectProperty(
-        unwrapJavaScriptExpression(options).node,
-        "eval",
-        context.expressionShapes.isNullish,
-      ).status === "missing")
+    property.status === "missing" ||
+    (property.status === "explicit" &&
+      staticJavaScriptTruthiness(property.value) === false)
   );
 };
 
