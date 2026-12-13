@@ -14,6 +14,7 @@ import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import {
@@ -23,10 +24,13 @@ import {
 } from "../tests/conformance/ghidra/riscv-fixture.mjs";
 import {
   RISCV_ABIS,
+  RISCV_FAR_CALLERS,
   assertRiscvCallSites,
   assertRiscvCaller,
+  assertRiscvFarCall,
   assertRiscvStorage,
   inspectRiscvCallSites,
+  inspectRiscvFarCalls,
 } from "../tests/conformance/ghidra/riscv-checks.mjs";
 import {
   mcpTextValue,
@@ -34,12 +38,12 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
-  assertVerifierCleanupComplete,
   createVerifierRun,
-  completeVerifierRun,
+  completeVerifierCommandCleanup,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
@@ -353,6 +357,7 @@ try {
 
   const callSites = [];
   const typed = [];
+  let farCalls;
   for (const variant of ["soft", "single"]) {
     const fixture = await buildRiscvFixture(workspace, 32, {
       variant,
@@ -365,7 +370,37 @@ try {
       execOwned,
     );
     assertRiscvCallSites(abi, sites.calls);
-    callSites.push({ abi, fixture: fixture.path, ...sites });
+    if (variant === "soft") {
+      // -mno-relax keeps each call to the no-return function as an auipc and a jalr.
+      const { calls } = await inspectRiscvFarCalls(fixture.path, execOwned);
+      assert.deepEqual(
+        Object.fromEntries(
+          calls.map(({ caller, target, window, entered }) => [
+            caller,
+            { target: BigInt(target), window, entered },
+          ]),
+        ),
+        Object.fromEntries(
+          Object.entries(RISCV_FAR_CALLERS).map(
+            ([caller, { window, entered }]) => [
+              caller,
+              {
+                target: BigInt(fixture.symbols.rea_riscv_stop),
+                window,
+                entered,
+              },
+            ],
+          ),
+        ),
+      );
+      farCalls = { fixture: fixture.path, calls };
+    }
+    callSites.push({
+      abi,
+      fixture: fixture.path,
+      ...sites,
+      ...(variant === "soft" ? { far_calls: farCalls.calls } : {}),
+    });
     typed.push(fixture);
   }
   const fixtures = [
@@ -572,6 +607,7 @@ try {
       assert.match(floatCode, /\bdouble\b/u);
     }
     let storage;
+    let noReturn;
     if (abi) {
       const boundaries = {};
       for (const name of Object.keys(abi.functions))
@@ -589,6 +625,40 @@ try {
         assertRiscvCaller(abiName, name, caller.pseudocode, fixture.symbols, {
           stripped,
         });
+      }
+      // Only DWARF declares rea_riscv_stop no-return, so the stripped build has no flag to apply.
+      if (fixture.path === farCalls.fixture) {
+        noReturn = [];
+        for (const far of farCalls.calls) {
+          const instruction = await call("inspect_native_instruction", {
+            address: far.jalr,
+          });
+          const caller = functionDossierSchema.parse(
+            await call("analyze_function", {
+              procedure: fixture.symbols[far.caller],
+              detail: "complete",
+            }),
+          );
+          assertRiscvFarCall({
+            call: far,
+            callee: {
+              name: "rea_riscv_stop",
+              address: fixture.symbols.rea_riscv_stop,
+            },
+            instruction,
+            dossier: caller,
+            terminal: RISCV_FAR_CALLERS[far.caller].terminal,
+          });
+          noReturn.push({
+            call: far,
+            listing_flow: instruction.flow.classification_evidence.map(
+              ({ value }) => value,
+            ),
+            limitations: caller.limitations.filter((value) =>
+              value.includes("rea_riscv_stop"),
+            ),
+          });
+        }
       }
       storage = {
         abi: abiName,
@@ -838,6 +908,7 @@ try {
             abi: storage,
             prototype_outcome: outcomes.map((match) => match[0]),
           }),
+      ...(noReturn === undefined ? {} : { no_return: noReturn }),
       cli: true,
       stdio_mcp: true,
       snapshot_replay: true,
@@ -869,24 +940,33 @@ try {
     esp.linkerSymbols._flash_rodata_dummy_start?.section,
     reservation.index,
   );
-  /** MCP calls on an ESP layout, collecting the limitations Ghidra reports. */
-  const layoutCaller =
-    (fixture, limitations) =>
-    async (name, args = {}) => {
-      const reply = await client.callTool(
+  /**
+   * MCP calls on an ESP layout, collecting the limitations Ghidra reports.
+   * The MCP session states session limitations, the load layout and the
+   * preparation outcome among them, once in a record that each result links.
+   */
+  const layoutCaller = (fixture, limitations) => {
+    const reply = async (name, args) => {
+      const result = await client.callTool(
         { name, arguments: args },
         { timeout: 240000, signal: commandInterruption.signal },
       );
-      const lifecycle = ["open_binary", "close_binary"].includes(name);
-      const admitted = lifecycle
-        ? requireMcpLifecycleResult(reply, name)
-        : parseEvidence(requireMcpOutput(reply, name));
-      const validate = validators.get(name);
-      assert.ok(
-        validate(JSON.parse(mcpTextValue(reply))),
-        `${name}: ${JSON.stringify(validate.errors)}`,
-      );
-      if (lifecycle) return admitted;
+      // A tool error fails at admission, with its message.
+      if (result.isError !== true) {
+        const validate = validators.get(name);
+        assert.ok(
+          validate(JSON.parse(mcpTextValue(result))),
+          `${name}: ${JSON.stringify(validate.errors)}`,
+        );
+      }
+      return result;
+    };
+    const delivered = linkedSessionLimitationReader(reply);
+    return async (name, args = {}) => {
+      const result = await reply(name, args);
+      if (["open_binary", "close_binary"].includes(name))
+        return requireMcpLifecycleResult(result, name);
+      const admitted = parseEvidence(requireMcpOutput(result, name));
       assert.equal(admitted.subject.identity.sha256, fixture.sha256);
       if (admitted.provider.id === "ghidra") {
         assert.deepEqual(
@@ -897,11 +977,12 @@ try {
             reservation: fixture.riscv.sectionOverlap.reservation,
           },
         );
-        for (const limitation of admitted.limitations)
+        for (const limitation of await delivered(admitted))
           limitations.add(limitation);
       }
       return admitted.normalized_result;
     };
+  };
   const espLimitations = new Set();
   const espCall = layoutCaller(esp, espLimitations);
   await espCall("open_binary", { path: esp.path, provider_id: "ghidra" });
@@ -1139,6 +1220,10 @@ try {
         refusal,
       ),
   );
+  const ghidraHome = await ghidraFixtureHome(
+    join(workspace, "ghidra-home"),
+    env,
+  );
   // The pre-analysis script refuses a code block whose file mapping is not the
   // committed one; REA's admission would never commit this plan. Ghidra then
   // skips auto-analysis of the program REA discards.
@@ -1168,7 +1253,7 @@ try {
       "-deleteProject",
     ],
     {
-      env: { ...env, TMPDIR: join(javaRefusal, "tmp") },
+      env: { ...env, ...ghidraHome, TMPDIR: join(javaRefusal, "tmp") },
       timeout: 300000,
       maxBuffer: 16 * 1024 * 1024,
     },
@@ -1220,7 +1305,7 @@ try {
       "-deleteProject",
     ],
     {
-      env: { ...env, TMPDIR: join(namedProject, "tmp") },
+      env: { ...env, ...ghidraHome, TMPDIR: join(namedProject, "tmp") },
       timeout: 300000,
       maxBuffer: 16 * 1024 * 1024,
     },
@@ -1372,6 +1457,9 @@ try {
         command: sites.command,
         version: sites.version,
         calls: sites.calls.map((value) => `${value.caller}:${value.target}`),
+        ...(sites.far_calls === undefined
+          ? {}
+          : { far_calls: sites.far_calls }),
       },
     });
 } catch (cause) {
@@ -1387,67 +1475,39 @@ for (const close of [() => client.close(), () => transport.close()]) {
     );
   }
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [failure, cleanupFailure],
-              "RISC-V verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [failure, lineageFailure],
-              "RISC-V verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (failure !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
-    { cause: failure },
-  );
-const survivors = await readdir(runtime);
-if (survivors.length > 0)
-  throw workspaceFixture.retainedError(
-    `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = finishCommandInterruption();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await completeVerifierCommandCleanup(
+  {
+    run,
+    workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure: failure,
+    label: "RISC-V",
+    lineageWorkspace: "workspace",
+  },
+  async (completed) => {
+    if (failure !== undefined)
+      throw workspaceFixture.retainedError(
+        `RISC-V verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
+        { cause: failure },
+      );
+    const survivors = await readdir(runtime);
+    if (survivors.length > 0)
+      throw workspaceFixture.retainedError(
+        `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
+      );
+    const interrupted = commandInterruption.reason();
+    if (interrupted !== undefined)
+      throw workspaceFixture.retainedError(
+        `RISC-V verification interrupted; retained diagnostic workspace: ${workspace}`,
+        { cause: interrupted },
+      );
+    commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
+    await workspaceFixture.release();
+    const releaseInterrupted = finishCommandInterruption();
+    if (releaseInterrupted !== undefined) throw releaseInterrupted;
+    return completed;
+  },
+);
 console.log(
   JSON.stringify(
     {

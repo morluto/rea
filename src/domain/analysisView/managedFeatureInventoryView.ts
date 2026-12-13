@@ -2,8 +2,8 @@ import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { managedFeatureInventorySchema } from "../managed/managedFeatureInventory.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
-import { createSummaryTextBound } from "./analysisViewText.js";
-import { boundedList, type BoundedList } from "../boundedList.js";
+import { createSummaryTextBound, omissionNotice } from "./analysisViewText.js";
+import { boundedList } from "../boundedList.js";
 
 /** Enums listed in the summary, kind-named first; the rest stay in the complete parent. */
 const SUMMARY_ENUMS = 48;
@@ -109,20 +109,12 @@ export const projectManagedFeatureInventoryView = createSummaryReportProjector(
       text_truncated: text.truncated,
       limitation_count: report.limitations.length,
     };
-    const omissionNotice = (
-      { items, omitted }: BoundedList<unknown>,
-      what: string,
-    ) =>
-      omitted > 0
-        ? [
-            `The summary lists ${String(items.length)} of ${String(items.length + omitted)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-          ]
-        : [];
+    const { evidenceId } = parent;
     const required = [
-      ...omissionNotice(enums, "enums"),
-      ...omissionNotice(ranked, "enum argument groups"),
-      ...omissionNotice(guids, "GUID literals"),
-      ...text.truncationNotice(parent.evidenceId),
+      ...omissionNotice(enums, "enums", evidenceId),
+      ...omissionNotice(ranked, "enum argument groups", evidenceId),
+      ...omissionNotice(guids, "GUID literals", evidenceId),
+      ...text.truncationNotice(evidenceId),
     ];
     return artifactSummaryView(parent, view, {
       operation: "inventory_managed_features",

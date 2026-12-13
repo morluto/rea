@@ -40,6 +40,10 @@ export const digestCanonicalValue = (
   return hash.digest("hex");
 };
 
+/** Attach a caller-selected identity prefix to the canonical digest of its facts. */
+export const prefixedCanonicalId = (prefix: string, facts: unknown): string =>
+  `${prefix}_${digestCanonicalValue(facts)}`;
+
 /** Preserve existing evidence identities, including escaped unpaired UTF-16. */
 export const serializeCanonicalValue = (value: unknown): string | undefined => {
   let text = "";

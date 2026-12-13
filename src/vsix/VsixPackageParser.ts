@@ -1,9 +1,12 @@
 import { posix } from "node:path";
+import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
+import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
   unrecognizedInput,
   ParseFailureError,
@@ -21,6 +24,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -36,6 +40,7 @@ import {
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
+import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -168,6 +173,91 @@ const readMemberBytes = async (
   }
 };
 
+const DEFAULT_COMMAND_TITLES_PATH = "extension/package.nls.json";
+const CATALOG_JSONC_OPTIONS = { allowTrailingComma: true };
+
+class InvalidCommandTitleCatalog extends SyntaxError {}
+const commandTitleKey = (title: string | null): string | undefined =>
+  title !== null &&
+  title.length > 2 &&
+  title.startsWith("%") &&
+  title.endsWith("%")
+    ? title.slice(1, -1)
+    : undefined;
+
+const addDefaultCommandTitles = (
+  contributes: VsixPackage["contributes"],
+  text: string,
+  maximum: number,
+  limitations: string[],
+): VsixPackage["contributes"] => {
+  let messages: unknown;
+  if (
+    countJsonValues(
+      stripComments(text, " "),
+      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+    ) <= MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+  ) {
+    try {
+      messages = JSON.parse(text) as unknown;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      try {
+        // Validate before allocating a tree or collecting recovery diagnostics.
+        visit(
+          text,
+          {
+            onError: () => {
+              throw new InvalidCommandTitleCatalog();
+            },
+          },
+          CATALOG_JSONC_OPTIONS,
+        );
+        const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+        if (root?.type === "object") messages = getNodeValue(root);
+      } catch (cause) {
+        if (cause instanceof InvalidCommandTitleCatalog) {
+          limitations.push(
+            `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
+          );
+          return contributes;
+        }
+        if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+        limitations.push(
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+        );
+        return contributes;
+      }
+    }
+  }
+  if (!isRecord(messages)) {
+    limitations.push(
+      `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the manifest JSON allowance.`,
+    );
+    return contributes;
+  }
+  const budget = new Budget(maximum);
+  let omitted = false;
+  const commands = contributes.commands.map((row) => {
+    const key = commandTitleKey(row.title);
+    if (key === undefined || !Object.hasOwn(messages, key)) return row;
+    const translated = messages[key];
+    const value = isRecord(translated) ? translated.message : translated;
+    if (typeof value !== "string" || value.trim() === "") return row;
+    // Repeated references can expand one manifest string into many output rows.
+    if (!budget.tryCharge(jsonStringByteLength(value, budget.remaining))) {
+      omitted = true;
+      return row;
+    }
+    return { ...row, default_title: value };
+  });
+  if (omitted)
+    limitations.push(
+      `Some default command titles exceed the ${String(maximum)}-byte manifest budget for delivered title text.`,
+    );
+  return { ...contributes, commands };
+};
+
 const parseExtensionList = (value: unknown): string[] => {
   const items = typeof value === "string" ? value.split(",") : value;
   if (!Array.isArray(items)) return [];
@@ -282,11 +372,11 @@ const NODE_INDEX_CANDIDATES = [
 const resolveEntryPoint = (
   declared: string,
   suffixes: readonly string[],
-  memberPaths: ReadonlySet<string>,
+  pathCounts: ReadonlyMap<string, number>,
 ): { path: string; present: boolean } => {
   for (const suffix of suffixes) {
     const candidate = `${declared}${suffix}`;
-    if (memberPaths.has(candidate)) return { path: candidate, present: true };
+    if (pathCounts.has(candidate)) return { path: candidate, present: true };
   }
   return { path: declared, present: false };
 };
@@ -392,7 +482,7 @@ const directoryManifestMain = (
  */
 const resolveNodeEntryPoint = (
   declared: string,
-  memberPaths: ReadonlySet<string>,
+  pathCounts: ReadonlyMap<string, number>,
   directoryMain: DirectoryManifestMain,
   directoryOnly: boolean,
 ): { path: string; present: boolean } => {
@@ -400,7 +490,7 @@ const resolveNodeEntryPoint = (
     const asFile = resolveEntryPoint(
       declared,
       NODE_FILE_CANDIDATES,
-      memberPaths,
+      pathCounts,
     );
     if (asFile.present) return asFile;
   }
@@ -412,11 +502,11 @@ const resolveNodeEntryPoint = (
       directoryMain.directoryOnly
         ? NODE_INDEX_CANDIDATES
         : [...NODE_FILE_CANDIDATES, ...NODE_INDEX_CANDIDATES],
-      memberPaths,
+      pathCounts,
     );
     if (viaManifest.present) return viaManifest;
   }
-  return resolveEntryPoint(declared, NODE_INDEX_CANDIDATES, memberPaths);
+  return resolveEntryPoint(declared, NODE_INDEX_CANDIDATES, pathCounts);
 };
 
 const sameIdSet = (
@@ -463,7 +553,7 @@ interface ParsedVsixManifest {
 const parseVsixManifestDocument = (
   xml: string,
   limitations: string[],
-  presentPaths: ReadonlySet<string>,
+  foldedMemberPaths: ReadonlyMap<string, string>,
 ): ParsedVsixManifest => {
   const empty: ParsedVsixManifest = {
     identity: null,
@@ -536,7 +626,9 @@ const parseVsixManifestDocument = (
             type: xmlTrimmedAttribute(asset, "Type"),
             path,
             present:
-              logical === null ? null : presentPaths.has(logical.toLowerCase()),
+              logical === null
+                ? null
+                : foldedMemberPaths.has(logical.toLowerCase()),
           };
         });
   const displayName = xmlTrimmedDirectText(metadataChild("DisplayName"));
@@ -784,6 +876,7 @@ export const parseVsixPackage = async (
     // distinct members on a case-sensitive file system, not duplicates.
     const pathCounts = new Map<string, number>();
     const caseVariants = new Map<string, Set<string>>();
+    const foldedMemberPaths = new Map<string, string>();
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
@@ -797,9 +890,8 @@ export const parseVsixPackage = async (
       if (traverses) limitations.push(VSIX_LIMITATIONS.traverses(sourceName));
       pathCounts.set(path, (pathCounts.get(path) ?? 0) + 1);
       const folded = path.toLowerCase();
-      const variants = caseVariants.get(folded) ?? new Set<string>();
-      variants.add(path);
-      caseVariants.set(folded, variants);
+      addToMapSet(caseVariants, folded, path);
+      foldedMemberPaths.set(folded, path);
       const kind = vsixPackagePathKind(path);
       files.push({
         entry,
@@ -827,7 +919,6 @@ export const parseVsixPackage = async (
     for (const variants of caseVariants.values())
       if (variants.size > 1)
         limitations.push(VSIX_LIMITATIONS.caseOnlyPaths([...variants]));
-    const presentPaths = new Set(files.map((file) => file.path.toLowerCase()));
     // A manifest is selected by its exact logical path. A member matching it
     // only when case is ignored is reported, never parsed in its place.
     const uniqueByPath = (logical: string): InventoriedMember | undefined => {
@@ -844,11 +935,11 @@ export const parseVsixPackage = async (
     let examined = 0;
     const readManifest = async (
       member: InventoriedMember | undefined,
-      missing: string,
+      missing: string | undefined,
       textKind: "XML" | "JSON",
     ) => {
       if (member === undefined) {
-        limitations.push(missing);
+        if (missing !== undefined) limitations.push(missing);
         return undefined;
       }
       let bytes: number | null = null;
@@ -887,7 +978,7 @@ export const parseVsixPackage = async (
     const vsixParsed =
       vsix?.text === undefined
         ? undefined
-        : parseVsixManifestDocument(vsix.text, limitations, presentPaths);
+        : parseVsixManifestDocument(vsix.text, limitations, foldedMemberPaths);
     const packageManifest = await readManifest(
       packageMember,
       VSIX_LIMITATIONS.noPackageJson,
@@ -913,6 +1004,39 @@ export const parseVsixPackage = async (
           },
         );
       packageParsed = parsePackageJsonDocument(packageText, limitations);
+    }
+    let contributes = packageParsed?.contributes;
+    if (
+      contributes?.commands.some(
+        ({ title }) => commandTitleKey(title) !== undefined,
+      )
+    ) {
+      const member = uniqueByPath(DEFAULT_COMMAND_TITLES_PATH);
+      if (member !== undefined) {
+        try {
+          const localized = await readManifest(member, undefined, "JSON");
+          if (localized?.text !== undefined)
+            contributes = addDefaultCommandTitles(
+              contributes,
+              localized.text,
+              input.max_manifest_bytes,
+              limitations,
+            );
+        } catch (cause: unknown) {
+          const windowRefused =
+            cause instanceof ArtifactReaderFailure &&
+            cause.reason === "limit" &&
+            cause.fixedAllowance === ZIP_ZSTANDARD_WINDOW_CEILING;
+          if (
+            signal?.aborted ||
+            (!(cause instanceof ParseFailureError) && !windowRefused)
+          )
+            throw cause;
+          limitations.push(
+            `Could not read default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: ${cause.message}`,
+          );
+        }
+      }
     }
     const interestingMembers: VsixPackage["interesting_members"] = [];
     const kindCounts = emptyKindCounts();
@@ -1021,7 +1145,6 @@ export const parseVsixPackage = async (
     const mainDirectoryOnly = packageParsed?.mainDirectoryOnly ?? false;
     const browserPath =
       browserDeclared?.kind === "resolved" ? browserDeclared.path : null;
-    const memberPaths = new Set(files.map((file) => file.path));
     // A `main` naming a directory resolves through that directory's own
     // package.json before its index files, as Node's loader does.
     let mainDirectoryMain: DirectoryManifestMain = { kind: "none" };
@@ -1034,8 +1157,7 @@ export const parseVsixPackage = async (
     const directoryLookupApplies =
       mainPath !== null &&
       (mainDirectoryOnly ||
-        !resolveEntryPoint(mainPath, NODE_FILE_CANDIDATES, memberPaths)
-          .present);
+        !resolveEntryPoint(mainPath, NODE_FILE_CANDIDATES, pathCounts).present);
     if (
       directoryLookupApplies &&
       mainManifestMatches.length > 0 &&
@@ -1140,7 +1262,7 @@ export const parseVsixPackage = async (
           ? { path: mainDeclared.path, present: false }
           : resolveNodeEntryPoint(
               mainPath,
-              memberPaths,
+              pathCounts,
               mainDirectoryMain,
               mainDirectoryOnly,
             );
@@ -1153,10 +1275,7 @@ export const parseVsixPackage = async (
         ? null
         : browserPath === null
           ? { path: browserDeclared.path, present: false }
-          : resolveEntryPoint(browserPath, [browserSuffix], memberPaths);
-    const foldedMemberPaths = new Map(
-      files.map((file) => [file.path.toLowerCase(), file.path]),
-    );
+          : resolveEntryPoint(browserPath, [browserSuffix], pathCounts);
     // Escaped entry points are skipped: no member lookup ran for them, so a
     // case-only match against a traversal member would be noise.
     for (const [entry, nestedPath, suffixes] of [
@@ -1193,8 +1312,8 @@ export const parseVsixPackage = async (
         );
     }
     const signatures = {
-      p7s: presentPaths.has("extension.signature.p7s"),
-      manifest: presentPaths.has(".signature.manifest"),
+      p7s: foldedMemberPaths.has("extension.signature.p7s"),
+      manifest: foldedMemberPaths.has(".signature.manifest"),
     };
     return {
       artifact: {
@@ -1227,7 +1346,7 @@ export const parseVsixPackage = async (
           eager: vsixActivationIsEager(event),
         }),
       ),
-      contributes: packageParsed?.contributes ?? {
+      contributes: contributes ?? {
         keys: [],
         commands: [],
         commands_total: 0,

@@ -338,14 +338,20 @@ export const endOfTomlValue = (text: string, start: number): number => {
   return cursor;
 };
 
-export const tomlLineStarts = (lines: readonly string[]): readonly number[] => {
-  const starts: number[] = [];
+/** Index physical lines without changing CRLF bytes in TOML strings or trivia. */
+export const tomlSourceLayout = (originalText: string) => {
+  // Omit the BOM from the editor's offsets so it can read the first header.
+  const source = originalText.replace(/^\uFEFF/u, "");
+  const crlf =
+    source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
+  const lines = source.split("\n");
+  const lineStarts: number[] = [];
   let cursor = 0;
   for (const line of lines) {
-    starts.push(cursor);
+    lineStarts.push(cursor);
     cursor += line.length + 1;
   }
-  return starts;
+  return { source, lines, lineStarts, crlf };
 };
 
 export const tomlAssignmentSpan = (
@@ -792,16 +798,12 @@ const upsertTomlServerSection = (
   entry: unknown,
   format: "toml" | "grok",
 ): string => {
-  // smol-toml accepts a leading BOM. Leave it in place or the first header is missed.
-  const bom = originalText.startsWith("\uFEFF");
-  const source = bom ? originalText.slice(1) : originalText;
-  // Keep a preceding \r on each line. Rewriting \r\n in the whole file would
-  // change string values. A file whose every break is CRLF gets a CRLF section.
-  const crlf =
-    source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
-  const text = source;
-  const lines = text.split("\n");
-  const lineStarts = tomlLineStarts(lines);
+  const {
+    source: text,
+    lines,
+    lineStarts,
+    crlf,
+  } = tomlSourceLayout(originalText);
   const kept: string[] = [];
   // Blank lines held until the next statement shows whether they belong to a
   // removed REA table. Comments are user text and are never held.

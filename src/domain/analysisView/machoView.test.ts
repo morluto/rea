@@ -1,3 +1,4 @@
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
@@ -454,4 +455,44 @@ it("validates a prototype-named command field rather than dropping an invalid va
   expect(parsed.error.issues).toContainEqual(
     expect.objectContaining({ path: ["__proto__"] }),
   );
+});
+
+it("continues large Mach-O export inventories inside the byte allowance", () => {
+  const expected = Array.from(
+    { length: 40 },
+    (_, index) => "_" + index + "x".repeat(20_000),
+  );
+  const source = parent({
+    ...report,
+    exports: coverage(expected.map(symbol), false),
+  });
+  const read = (offset: number) => {
+    const result = projectAnalysisView(source, {
+      kind: "macho",
+      facet: "exports",
+      offset,
+      limit: expected.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "macho") throw new Error("Unexpected view");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(expected.length);
+  const next = first.coverage.next_offset;
+  expect(next).toBe(first.item.length);
+  if (next === null) throw new Error("Expected continuation");
+  const second = read(next);
+  expect(second.coverage).toMatchObject({
+    total: expected.length,
+    next_offset: null,
+  });
+  expect(
+    [...first.item, ...second.item].map((row) =>
+      "name" in row ? row.name : undefined,
+    ),
+  ).toEqual(expected);
 });

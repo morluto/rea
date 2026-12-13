@@ -380,6 +380,7 @@ const ROUTE_ARGV: ReadonlyMap<
 const ARGV_SATISFYING_RULES: Readonly<
   Record<string, Readonly<Record<string, unknown>>>
 > = {
+  "cluster-artifacts": { member: ["left.json", "right.json"] },
   "annotate-native-function": { name: "renamed" },
   "search-bytes": { pattern: "41 ??" },
   "search-instructions": { scalar: "0x2a" },

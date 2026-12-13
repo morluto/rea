@@ -1,3 +1,4 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import {
@@ -73,13 +74,8 @@ export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   const noteOff = alignTo(shoff + shnum * shent, pad);
   const strOff = noteOff + notes.length;
   const bytes = Buffer.alloc(strOff + (section ? shstrtab.length : 0));
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 0x10, options.type ?? 3, little);
-  write16(bytes, 0x12, options.machine ?? 62, little);
-  write32(bytes, 0x14, 1, little);
+  const machine = options.machine ?? 62;
+  writeElfFixturePrefix(bytes, bits, little, options.type ?? 3, machine);
   write16(bytes, bits === 64 ? 0x34 : 0x28, header, little);
   writeWord(
     bytes,
@@ -343,13 +339,7 @@ export const elfNoteTablePastEnd = (): Buffer => {
   note.write("GNU\0", 12, "latin1");
   note[16] = 0x2a;
   const header = Buffer.alloc(64);
-  header.writeUInt32LE(0x464c457f, 0);
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  write16(header, 0x10, 3, true);
-  write16(header, 0x12, 62, true);
-  write32(header, 0x14, 1, true);
+  writeElfFixturePrefix(header, 64, true, 3, 62);
   write16(header, 0x34, 64, true);
   writeWord(header, 0x20, 64, 64, true);
   write16(header, 0x36, 56, true);

@@ -16,6 +16,8 @@ export interface TarFixtureMember {
   readonly pax?: Readonly<Record<string, string>>;
   /** Declared size, when it should differ from the data length. */
   readonly size?: number;
+  /** Use zero owner IDs and timestamp, and omit owner names. */
+  readonly zeroMetadata?: true;
 }
 
 const octal = (value: number, width: number): string =>
@@ -33,25 +35,35 @@ export const writeTarChecksum = (block: Buffer): Buffer => {
 /** One 512-byte ustar header with a correct checksum. */
 export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
   const block = Buffer.alloc(512);
+  const ownerId = member.zeroMetadata ? 0 : 1000;
   block.write(member.name, 0, 100, "utf8");
   block.write(octal(member.mode ?? 0o644, 8), 100, "latin1");
-  block.write(octal(1000, 8), 108, "latin1");
-  block.write(octal(1000, 8), 116, "latin1");
+  block.write(octal(ownerId, 8), 108, "latin1");
+  block.write(octal(ownerId, 8), 116, "latin1");
   block.write(octal(size, 12), 124, "latin1");
-  block.write(octal(1_700_000_000, 12), 136, "latin1");
+  block.write(
+    octal(member.zeroMetadata ? 0 : 1_700_000_000, 12),
+    136,
+    "latin1",
+  );
   block.write(member.type ?? "0", 156, "latin1");
   if (member.linkname !== undefined)
     block.write(member.linkname, 157, 100, "utf8");
   if (member.dialect === "gnu") block.write("ustar  \u0000", 257, "latin1");
   else block.write("ustar\u000000", 257, "latin1");
-  block.write("builder", 265, "latin1");
-  block.write("staff", 297, "latin1");
+  if (!member.zeroMetadata) {
+    block.write("builder", 265, "latin1");
+    block.write("staff", 297, "latin1");
+  }
   if (member.prefix !== undefined) block.write(member.prefix, 345, 155, "utf8");
   return writeTarChecksum(block);
 };
 
-const padded = (data: Buffer): Buffer =>
-  Buffer.concat([data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+const padded = (data: Buffer, alignment = 512): Buffer =>
+  Buffer.concat([
+    data,
+    Buffer.alloc((alignment - (data.length % alignment)) % alignment),
+  ]);
 
 export const paxRecords = (records: Readonly<Record<string, string>>): Buffer =>
   Buffer.concat(
@@ -83,13 +95,8 @@ export const tarMembers = (members: readonly TarFixtureMember[]): Buffer =>
   );
 
 /** A complete tar archive: members, two zero blocks and 10 KiB record padding. */
-export const tarFixture = (members: readonly TarFixtureMember[]): Buffer => {
-  const body = Buffer.concat([tarMembers(members), Buffer.alloc(1024)]);
-  return Buffer.concat([
-    body,
-    Buffer.alloc((10240 - (body.length % 10240)) % 10240),
-  ]);
-};
+export const tarFixture = (members: readonly TarFixtureMember[]): Buffer =>
+  padded(Buffer.concat([tarMembers(members), Buffer.alloc(1024)]), 10240);
 
 export const gzipTarFixture = (members: readonly TarFixtureMember[]): Buffer =>
   gzipSync(tarFixture(members));

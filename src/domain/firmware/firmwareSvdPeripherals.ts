@@ -35,6 +35,7 @@ import {
   readSvdPeripherals,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
@@ -812,18 +813,11 @@ export const matchSvdAddress = (
     return result;
   };
 
-  let lo = 0;
-  let hi = intervals.length - 1;
-  let candidateIdx = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (intervals[mid]!.start <= address) {
-      candidateIdx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
+  const candidateIdx =
+    partitionPoint(
+      intervals.length,
+      (mid) => intervals[mid]!.start <= address,
+    ) - 1;
   if (candidateIdx < 0) return remember(null);
 
   let spanStart = 0n;

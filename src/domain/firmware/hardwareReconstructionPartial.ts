@@ -1,5 +1,5 @@
 /** Derived peripheral facts retained when cancellation arrives after they were built. */
-export interface HardwareReconstructionPartialObservation {
+export type HardwareReconstructionPartialObservation = {
   readonly kind: "hardware-peripheral-reconstruction";
   readonly procedure: string;
   readonly subjectSha256: string | null;
@@ -11,4 +11,4 @@ export interface HardwareReconstructionPartialObservation {
     readonly controller: string | null;
     readonly addresses: readonly string[];
   }[];
-}
+};

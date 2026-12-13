@@ -1,5 +1,4 @@
 import { ok as javaProbeOk } from "../../../../src/domain/result.js";
-import type { GhidraJavaObservation } from "../../../../src/ghidra/GhidraJavaProbe.js";
 import {
   mkdir,
   stat,
@@ -28,6 +27,7 @@ import { createTestArtifactResourceScope } from "../../../fixtures/artifactResou
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 
+import { ghidraJavaObservation } from "../../../fixtures/ghidraJavaObservation.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { createGhidraDiagnostics } from "../../../../src/ghidra/GhidraDiagnostics.js";
 import {
@@ -331,7 +331,11 @@ describe.skipIf(process.platform === "win32")(
       expect(
         analysisArguments[0]?.filter((argument) => argument.startsWith("-Xmx")),
       ).toEqual(["-Xmx128M", "-Xmx1G"]);
-      expect(launched.value.configuredMaxHeap).toBe("1G");
+      // LaunchSupport's environment supplies GHIDRA_MAXMEM in this fixture.
+      expect(launched.value.configuredMaxHeap).toEqual({
+        value: "1G",
+        source: "GHIDRA_MAXMEM",
+      });
       expect(
         createGhidraDiagnostics({
           targetPath: session.targetPath,
@@ -343,7 +347,10 @@ describe.skipIf(process.platform === "win32")(
           token: session.token,
           previous: {},
         }),
-      ).toMatchObject({ configured_jvm_max_heap: "1G" });
+      ).toMatchObject({
+        configured_jvm_max_heap: "1G",
+        configured_jvm_max_heap_source: "GHIDRA_MAXMEM",
+      });
     });
 
     it.each(["Eclipse OpenJ9 VM", "unrecognized VM", ""])(
@@ -936,21 +943,7 @@ describe.skipIf(process.platform === "win32")(
             readText: () =>
               "application.version=12.2\napplication.java.min=25\n",
             executable: () => true,
-            probeJava: () =>
-              javaProbeOk<GhidraJavaObservation>({
-                osArch: process.arch === "arm64" ? "aarch64" : "amd64",
-                osName:
-                  process.platform === "darwin"
-                    ? "Mac OS X"
-                    : process.platform === "win32"
-                      ? "Windows 11"
-                      : "Linux",
-                version: "25.0.1",
-                major: 25,
-                home: "/fixture/jdk",
-                bits: 64,
-                runtime: "jdk",
-              }),
+            probeJava: () => javaProbeOk(ghidraJavaObservation()),
           },
           (options) => new GhidraClient({ ...options, launcher }),
         );
