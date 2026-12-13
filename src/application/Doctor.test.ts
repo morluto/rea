@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { join, posix } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -514,7 +515,8 @@ describe("doctor", () => {
     ).toEqual({
       node: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
       host: "REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy.",
-      hopper: "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+      hopper:
+        "Automated Hopper setup is unavailable on this host: Upgrade to macOS 12 or newer. Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.",
     });
   });
 
@@ -561,6 +563,41 @@ describe("doctor", () => {
       detail: "win32 arm64",
     });
   });
+
+  it.each([
+    [
+      undefined,
+      "Hopper does not run on Windows, so setup cannot install it. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA, then run rea doctor again.",
+    ],
+    [
+      "C:\\tools\\Hopper.exe",
+      "Hopper does not run on Windows, so setup cannot install it. Remove HOPPER_LAUNCHER_PATH. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA, then run rea doctor again.",
+    ],
+  ])(
+    "names the providers Windows can run instead of Hopper setup (launcher %s)",
+    async (configuredHopperPath, remediation) => {
+      const result = await runDoctor(
+        undefined,
+        host({
+          platform: "win32",
+          architecture: "x64",
+          ...(configuredHopperPath === undefined
+            ? {}
+            : { configuredHopperPath }),
+          macosVersion: () => Promise.resolve(undefined),
+          // Even an executable launcher cannot run: the provider refuses win32.
+          executable: () => Promise.resolve(true),
+        }),
+      );
+      expect(result.checks.find(({ name }) => name === "hopper")).toEqual({
+        name: "hopper",
+        ok: false,
+        classification: "unsupported_host",
+        detail: configuredHopperPath ?? "win32",
+        remediation,
+      });
+    },
+  );
   it("detects a manual configured Hopper before Homebrew", async () => {
     let brewProbes = 0;
     const result = await runDoctor(
@@ -1203,6 +1240,43 @@ describe("doctor Linux and Hopper discovery", () => {
       remediation: expect.stringContaining("xauth"),
     });
   });
+  it("does not offer Hopper setup on a Windows host", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        platform: "win32",
+        architecture: "x64",
+        macosVersion: () => Promise.resolve(undefined),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    const hopper = result.checks.find(({ name }) => name === "hopper");
+    expect(hopper?.ok).toBe(false);
+    expect(hopper?.classification).toBe("unsupported_host");
+    expect(hopper?.remediation).toContain("does not run on Windows");
+    expect(hopper?.remediation).toContain("set up IDA");
+    expect(hopper?.remediation).not.toContain(
+      "Run rea setup to install Hopper",
+    );
+  });
+  it("sends a supported macOS host to the Hopper installer", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        platform: "darwin",
+        macosVersion: () => Promise.resolve("14.0"),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    expect(
+      result.checks.find(({ name }) => name === "hopper")?.remediation,
+    ).toBe(
+      toolSetupRemediation(
+        "hopper",
+        "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+      ),
+    );
+  });
   it("explains how to recover from an unsupported configured launcher", async () => {
     const path = "/custom/Hopper";
     const result = await runDoctor(
@@ -1311,6 +1385,129 @@ describe("doctor installed Hopper discovery", () => {
   });
 });
 
+describe("doctor macOS Hopper Python readiness", () => {
+  const hopper = "/Applications/Hopper Disassembler.app/Contents/MacOS/hopper";
+  const missingPython = {
+    name: "hopper-python",
+    ok: false,
+    classification: "config_drift" as const,
+    detail: "PythonPath names a missing file: /missing/Python",
+  };
+
+  it("makes Hopper unavailable when its Python check fails on macOS", async () => {
+    const launchers: string[] = [];
+    const result = await runDoctor(
+      undefined,
+      host({
+        macHopperPythonCheck: (launcher) => {
+          launchers.push(launcher);
+          return Promise.resolve(missingPython);
+        },
+      }),
+      { providers: ["hopper"] },
+    );
+
+    expect(launchers).toEqual([hopper]);
+    expect(result.healthy).toBe(false);
+    expect(result.scope_checks).toContainEqual(
+      expect.objectContaining(missingPython),
+    );
+  });
+
+  it("keeps Hopper ready when its Python check passes on macOS", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        macHopperPythonCheck: () =>
+          Promise.resolve({
+            name: "hopper-python",
+            ok: true,
+            classification: "healthy",
+          }),
+      }),
+      { providers: ["hopper"] },
+    );
+
+    expect(result.healthy).toBe(true);
+    expect(result.scope_checks).toContainEqual(
+      expect.objectContaining({ name: "hopper-python", ok: true }),
+    );
+  });
+
+  it.each(["HOME", "DEVELOPER_DIR"])(
+    "keeps the macOS Python check unknown when the client leaves %s unresolved",
+    async (setting) => {
+      let calls = 0;
+      const provider = host({
+        configuredHopperPath: hopper,
+        macHopperPythonCheck: () => {
+          calls++;
+          return Promise.resolve({
+            name: "hopper-python",
+            ok: true,
+            classification: "unknown",
+          });
+        },
+      });
+      const result = await runDoctor(
+        undefined,
+        {
+          ...provider,
+          async forProviderDiagnostics() {
+            return {
+              host: provider,
+              configuration: {
+                environment: { HOPPER_LAUNCHER_PATH: hopper },
+                unresolved: new Set([setting]),
+              },
+            };
+          },
+        },
+        { providers: ["hopper"] },
+      );
+
+      // The probe would fall back to another HOME or developer directory.
+      expect(calls).toBe(0);
+      expect(result.healthy).toBe(false);
+      expect(result.scope_checks).toContainEqual(
+        expect.objectContaining({
+          name: "hopper-python",
+          ok: false,
+          classification: "unknown",
+          detail: expect.stringContaining(setting),
+        }),
+      );
+    },
+  );
+
+  it.each<{ readonly case: string; readonly overrides: Partial<DoctorHost> }>([
+    { case: "on Linux", overrides: { platform: "linux" } },
+    {
+      case: "without a Hopper launcher",
+      overrides: {
+        executable: () => Promise.resolve(false),
+      },
+    },
+  ])("does not run the macOS Python check $case", async ({ overrides }) => {
+    let calls = 0;
+    const result = await runDoctor(
+      undefined,
+      host({
+        macHopperPythonCheck: () => {
+          calls++;
+          return Promise.resolve(missingPython);
+        },
+        ...overrides,
+      }),
+    );
+
+    expect(calls).toBe(0);
+    expect(result.checks.some(({ name }) => name === "hopper-python")).toBe(
+      false,
+    );
+  });
+});
+
 describe("doctor Hopper discovery matches runtime selection", () => {
   // Model launchers with runtime's POSIX joins; filesystem work stays native.
   const launchers = (home: string) => ({
@@ -1386,7 +1583,10 @@ describe("doctor Hopper discovery matches runtime selection", () => {
           result.checks.find(({ name }) => name === "hopper"),
         ).toMatchObject({
           ok: false,
-          classification: "missing_analysis_engine",
+          classification:
+            platform === "win32"
+              ? "unsupported_host"
+              : "missing_analysis_engine",
         });
     },
   );

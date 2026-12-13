@@ -3,12 +3,9 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureGeneratedFile } from "./lib/generated-file.mjs";
+import { checkOnly, ensureGeneratedFile } from "./lib/generated-file.mjs";
 
-const arguments_ = new Set(process.argv.slice(2));
-for (const argument of arguments_)
-  if (argument !== "--check")
-    throw new Error(`Unknown inventory option: ${argument}`);
+const check = checkOnly("inventory");
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = JSON.parse(
   await readFile(join(root, "package-lock.json"), "utf8"),
@@ -56,27 +53,22 @@ const source = [
 await ensureGeneratedFile({
   path: join(root, "licenses/npm-dependencies.txt"),
   source,
-  check: arguments_.has("--check"),
+  check,
   generateCommand: "npm run licenses:generate",
 });
 
-if (arguments_.has("--check")) {
+if (check) {
   const notices = await readFile(
     join(root, "licenses/npm-runtime-notices.txt"),
     "utf8",
   );
-  const headings = [...notices.matchAll(/^===== (.+) =====$/gmu)];
+  const [preamble, ...noticeParts] = notices.split(/^===== (.+) =====$/gmu);
   const sections = new Map();
-  for (const [index, heading] of headings.entries()) {
-    if (sections.has(heading[1]))
-      throw new Error(`Duplicate runtime notice: ${heading[1]}`);
-    sections.set(
-      heading[1],
-      notices.slice(
-        heading.index + heading[0].length + 1,
-        headings[index + 1]?.index,
-      ),
-    );
+  for (let index = 0; index < noticeParts.length; index += 2) {
+    const [name, body] = noticeParts.slice(index, index + 2);
+    if (sections.has(name))
+      throw new Error(`Duplicate runtime notice: ${name}`);
+    sections.set(name, body.slice(1));
   }
   for (const entry of entries) {
     // The direct build compiler emits helper code into the shipped bundles.
@@ -95,11 +87,9 @@ if (arguments_.has("--check")) {
       throw new Error(`Runtime notice metadata differs for ${identity}`);
   }
   if (
-    !notices
-      .slice(0, headings[0]?.index)
-      .includes(
-        `Runtime dependency fingerprint (SHA-256): ${runtimeFingerprint}\n`,
-      )
+    !preamble.includes(
+      `Runtime dependency fingerprint (SHA-256): ${runtimeFingerprint}\n`,
+    )
   )
     throw new Error(
       `Runtime notice fingerprint differs; refresh verified notices for ${runtimeFingerprint}`,

@@ -64,7 +64,7 @@ it("reads a real published Petstore document without embedding its schemas", () 
   expect(value.source_coverage).toMatchObject({
     status: "complete-within-scope",
     path_entries_examined: 13,
-    reference_resolution: "not-attempted",
+    reference_resolution: "same-document-path-items",
     schema_validation: "not-performed",
   });
   expect(
@@ -132,7 +132,7 @@ it("keeps source-scoped identities separate from exact method/path keys and decl
   );
 });
 
-it("preserves unresolved local, cyclic and remote Path Items without following them", () => {
+it("preserves cyclic, sibling-file and remote Path Items with their reasons", () => {
   const input = document({
     "/inline": { $ref: "#/paths/~1inline", get: { operationId: "inline" } },
     "/local": { $ref: "./sibling.json#/paths/~1other" },
@@ -143,6 +143,11 @@ it("preserves unresolved local, cyclic and remote Path Items without following t
     "#/paths/~1inline",
     "./sibling.json#/paths/~1other",
     "http://127.0.0.1:9/reference.json",
+  ]);
+  expect(value.path_item_references.map((row) => row.reason)).toEqual([
+    "cyclic-reference",
+    "external-reference",
+    "external-reference",
   ]);
   expect(value.operations).toHaveLength(1);
   expect(value.operations[0]).toMatchObject({
@@ -155,6 +160,206 @@ it("preserves unresolved local, cyclic and remote Path Items without following t
     unknown: 1,
     unresolved_path_items: 3,
   });
+});
+
+it("keeps a distinct endpoint identity for each alias of an escaped shared Path Item", () => {
+  const value = report({
+    ...document({
+      "/first": {
+        $ref: "#/components/pathItems/Chain",
+        post: { operationId: "local" },
+      },
+      "/second": { $ref: "#/components/pathItems/a~1b~0%20c" },
+    }),
+    components: {
+      pathItems: {
+        Chain: { $ref: "#/components/pathItems/a~1b~0%20c" },
+        "a/b~ c": { get: { operationId: "shared" } },
+      },
+    },
+  });
+  expect(
+    value.operations.map(({ method, path, source_pointer }) => [
+      method,
+      path,
+      source_pointer,
+    ]),
+  ).toEqual([
+    ["POST", "/first", "/paths/~1first/post"],
+    ["GET", "/first", "/components/pathItems/a~1b~0 c/get"],
+    ["GET", "/second", "/components/pathItems/a~1b~0 c/get"],
+  ]);
+  expect(new Set(value.operations.map((row) => row.operation_id)).size).toBe(3);
+  expect(value.path_item_references).toMatchObject([
+    { state: "resolved", target_pointer: "/components/pathItems/Chain" },
+    { state: "resolved", target_pointer: "/components/pathItems/a~1b~0 c" },
+  ]);
+  expect(value.summary).toMatchObject({
+    declared: 3,
+    unresolved_path_items: 0,
+  });
+  expect(value.source_coverage.status).toBe("complete-within-scope");
+});
+
+it("distinguishes bad fragments, missing targets, conflicts and non-object targets", () => {
+  const value = report({
+    ...document({
+      "/bad-escape": { $ref: "#/bad~2" },
+      "/bad-percent": { $ref: "#/%FF" },
+      "/missing": { $ref: "#/components/__proto__" },
+      "/scalar": { $ref: "#/openapi" },
+      "/overlap": { $ref: "#/components/pathItems/Shared", get: {} },
+    }),
+    components: { pathItems: { Shared: { get: {}, post: {} } } },
+  });
+  expect(value.path_item_references.map((row) => row.reason)).toEqual([
+    "invalid-fragment",
+    "invalid-fragment",
+    "missing-target",
+    "invalid-target",
+    "conflicting-fields",
+  ]);
+  expect(value.operations).toMatchObject([
+    {
+      path: "/overlap",
+      method: "GET",
+      state: "unknown",
+      reason: "unresolved-path-item-reference",
+      source_pointer: "/paths/~1overlap/get",
+    },
+    {
+      path: "/overlap",
+      method: "POST",
+      state: "unknown",
+      reason: "unresolved-path-item-reference",
+      source_pointer: "/components/pathItems/Shared/post",
+    },
+  ]);
+});
+
+it("locates a malformed shared Path Item reference once", () => {
+  const value = report({
+    ...document({
+      "/first": { $ref: "#/components/pathItems/Shared" },
+      "/second": { $ref: "#/components/pathItems/Shared" },
+    }),
+    components: { pathItems: { Shared: { $ref: 42 } } },
+  });
+  expect(value.path_item_references.map((row) => row.reason)).toEqual([
+    "invalid-target",
+    "invalid-target",
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-path-reference",
+      source_pointer: "/components/pathItems/Shared/$ref",
+    },
+  ]);
+});
+
+it("preserves operations and declaration pointers when a local chain cannot finish", () => {
+  const value = report({
+    ...document({ "/alias": { $ref: "#/components/pathItems/Shared" } }),
+    components: {
+      pathItems: { Shared: { get: {}, $ref: "./other.json" } },
+    },
+  });
+  expect(value.path_item_references).toMatchObject([
+    { state: "unresolved", reason: "external-reference" },
+  ]);
+  expect(value.operations).toMatchObject([
+    {
+      path: "/alias",
+      method: "GET",
+      state: "unknown",
+      reason: "unresolved-path-item-reference",
+      source_pointer: "/components/pathItems/Shared/get",
+    },
+  ]);
+});
+
+it("reports one declaration diagnostic when two paths share a malformed operation", () => {
+  const value = report({
+    ...document({
+      "/first": { $ref: "#/components/pathItems/Shared" },
+      "/second": { $ref: "#/components/pathItems/Shared" },
+    }),
+    components: { pathItems: { Shared: { get: null } } },
+  });
+  expect(value.operations).toHaveLength(2);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation",
+      source_pointer: "/components/pathItems/Shared/get",
+    },
+  ]);
+});
+
+it("diagnoses a malformed reference in a conflicting Path Item", () => {
+  const value = report({
+    ...document({
+      "/alias": { $ref: "#/components/pathItems/Shared", get: {} },
+    }),
+    components: { pathItems: { Shared: { get: {}, $ref: 42 } } },
+  });
+  expect(value.path_item_references).toMatchObject([
+    { state: "unresolved", reason: "conflicting-fields" },
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-path-reference",
+      source_pointer: "/components/pathItems/Shared/$ref",
+    },
+  ]);
+});
+
+it("diagnoses both malformed shared methods even when inline rows take precedence", () => {
+  const value = report({
+    ...document({
+      "/alias": { $ref: "#/components/pathItems/Shared", get: {}, post: {} },
+    }),
+    components: {
+      pathItems: { Shared: { get: null, post: { operationId: 42 } } },
+    },
+  });
+  expect(value.path_item_references).toMatchObject([
+    { state: "unresolved", reason: "conflicting-fields" },
+  ]);
+  expect(value.operations.map(({ source_pointer }) => source_pointer)).toEqual([
+    "/paths/~1alias/get",
+    "/paths/~1alias/post",
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation",
+      source_pointer: "/components/pathItems/Shared/get",
+    },
+    {
+      code: "invalid-operation-id",
+      source_pointer: "/components/pathItems/Shared/post/operationId",
+    },
+  ]);
+});
+
+it("charges storage once for one malformed declaration reached by many paths", () => {
+  // A shared long pointer makes duplicate diagnostic charges observable while
+  // the reference traversal, reference rows and operations fit the allowance.
+  const key = "s".repeat(4000);
+  const reference = `#/components/pathItems/${key}`;
+  const paths = (count: number) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `/endpoint-${index}`,
+        { $ref: reference },
+      ]),
+    );
+  const components = { pathItems: { [key]: { get: null } } };
+  const value = report({ ...document(paths(130)), components });
+  expect(value.source_coverage.path_entries_examined).toBe(130);
+  expect(value.operations).toHaveLength(130);
+  expect(value.diagnostics).toHaveLength(1);
+  const exhausted = parse({ ...document(paths(160)), components });
+  expect(exhausted.ok).toBe(false);
 });
 
 it("keeps usable siblings, malformed slots and missing values distinct", () => {
@@ -260,7 +465,7 @@ it("reports absent and malformed paths without calling them a complete empty API
   ).toMatchObject({
     status: "complete-within-scope",
     paths_state: "absent",
-    scope: "inline-path-operations",
+    scope: "path-operations",
   });
   expect(report(document(null)).source_coverage).toMatchObject({
     status: "partial",

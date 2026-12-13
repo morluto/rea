@@ -66,6 +66,17 @@ async function readReleaseWorkflow() {
     );
 }
 
+const releaseStepCommand = (
+  workflow: Awaited<ReturnType<typeof readReleaseWorkflow>>,
+  name: string,
+): string =>
+  z
+    .string()
+    .parse(
+      workflow.jobs["release-please"].steps.find((step) => step.name === name)
+        ?.run,
+    );
+
 it("validates the source before release creation and the prepared candidate before generation", async () => {
   const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
   const source = steps.findIndex(
@@ -675,13 +686,7 @@ it
   "rejects %s as a checkpoint before contacting GitHub",
   async (releaseBranch) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const command = releaseStepCommand(workflow, "Validate release selection");
     await expect(
       execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], {
         env: {
@@ -706,13 +711,7 @@ it.skipIf(process.platform === "win32").each([
   "rejects $phase from $ref before contacting GitHub",
   async ({ phase, ref }) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const command = releaseStepCommand(workflow, "Validate release selection");
     await expect(
       execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], {
         env: {
@@ -733,21 +732,9 @@ it.skipIf(process.platform === "win32")(
   "checks the checkpoint locally and resolves the branch tip separately",
   async () => {
     const workflow = await readReleaseWorkflow();
-    const validate = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const validate = releaseStepCommand(workflow, "Validate release selection");
     expect(validate).not.toMatch(/\bgh\b/u);
-    const resolve = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Resolve release branch tip",
-        )?.run,
-      );
+    const resolve = releaseStepCommand(workflow, "Resolve release branch tip");
     expect(resolve).toContain("gh api");
     for (const releaseBranch of ["release/5.0.0", "release/5.0.0-rc.1"]) {
       await expect(
@@ -770,13 +757,7 @@ it
   "rejects phase %j before contacting GitHub",
   async (phase) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const command = releaseStepCommand(workflow, "Validate release selection");
     await expect(
       execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], {
         env: {
@@ -797,15 +778,10 @@ it.skipIf(process.platform === "win32").each([true, false])(
   "creates a release only when the branch tip is the dispatched checkpoint (match: %s)",
   async (match) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) =>
-            step.name ===
-            "Require the publish dispatch to match the branch tip",
-        )?.run,
-      );
+    const command = releaseStepCommand(
+      workflow,
+      "Require the publish dispatch to match the branch tip",
+    );
     const result = execFileAsync(
       "bash",
       ["-e", "-o", "pipefail", "-c", command],

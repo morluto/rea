@@ -58,6 +58,17 @@ export class AnalysisCleanupLease {
     }
   }
 
+  /** Expose close authority with labels that follow this exact lease. */
+  asCloseOwner(): AnalysisCleanupResourceOwner & { close(): Promise<void> } {
+    const lease = this;
+    return {
+      close: () => this.release(),
+      get cleanupResources() {
+        return lease.cleanupResources;
+      },
+    };
+  }
+
   release(): Promise<void> {
     if (this.#released) return Promise.resolve();
     if (this.#releasePromise !== undefined) return this.#releasePromise;

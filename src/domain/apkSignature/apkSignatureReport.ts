@@ -123,6 +123,13 @@ const v1Signer = z.strictObject({
   decode_error: z.string().nullable(),
 });
 
+const signingBlockScheme = <Signer extends z.ZodType>(signer: Signer) =>
+  z.strictObject({
+    present: z.boolean(),
+    signers: z.array(signer),
+    uninterpreted_bytes: z.int().nonnegative(),
+  });
+
 const SCHEME = z.enum(["none", "v1", "v2", "v3", "v3.1"]);
 
 export const apkSignatureResultSchema = z.strictObject({
@@ -141,21 +148,9 @@ export const apkSignatureResultSchema = z.strictObject({
       /** Signature blocks paired with their `.SF` file, in central-directory order. */
       signers: z.array(v1Signer),
     }),
-    v2: z.strictObject({
-      present: z.boolean(),
-      signers: z.array(apkSignerSchema),
-      uninterpreted_bytes: z.int().nonnegative(),
-    }),
-    v3: z.strictObject({
-      present: z.boolean(),
-      signers: z.array(apkSignerV3Schema),
-      uninterpreted_bytes: z.int().nonnegative(),
-    }),
-    "v3.1": z.strictObject({
-      present: z.boolean(),
-      signers: z.array(apkSignerV3Schema),
-      uninterpreted_bytes: z.int().nonnegative(),
-    }),
+    v2: signingBlockScheme(apkSignerSchema),
+    v3: signingBlockScheme(apkSignerV3Schema),
+    "v3.1": signingBlockScheme(apkSignerV3Schema),
   }),
   /**
    * The source stamp the APK declares (V2 block preferred over V1, as apksig

@@ -1,4 +1,8 @@
 import {
+  committedProvidersEqual,
+  type CommittedProviderIdentity,
+} from "../../domain/analysisProfile.js";
+import {
   canBorrowParsedJsonSnapshot,
   freezeJsonSnapshot,
   immutableJsonSnapshotMember,
@@ -88,6 +92,21 @@ export const applicationGraphEvidenceInputError = (
     ? failure
     : new AnalysisInputError(operation, undefined, failure.issues);
 
+/** Authenticate a graph and project validation issues for the consuming workflow. */
+export const readApplicationGraph = (
+  operation: string,
+  input: unknown,
+  field: "application" | "left" | "right" = "application",
+): Result<
+  ApplicationGraphEvidenceSource,
+  AnalysisInputError | EvidenceIntegrityError
+> => {
+  const parsed = parseApplicationGraphEvidence(input, [field]);
+  return parsed.ok
+    ? parsed
+    : err(applicationGraphEvidenceInputError(operation, parsed.error));
+};
+
 class InvalidApplicationGraphEvidence extends Error {
   constructor(readonly issues: readonly AnalysisInputIssue[]) {
     super("Application graph Evidence failed input validation");
@@ -108,7 +127,7 @@ export const rememberOwnedApplicationGraphEvidence = (
     !isImmutableEvidence(evidence) ||
     evidence.normalized_result !== result ||
     evidence.operation !== "analyze_javascript_application" ||
-    !providerMatches(evidence, JAVASCRIPT_APPLICATION_PROVIDER)
+    !committedProvidersEqual(evidence.provider, JAVASCRIPT_APPLICATION_PROVIDER)
   )
     throw new TypeError(
       "Owned application Evidence must bind its exact validated immutable result",
@@ -355,18 +374,6 @@ const assertApplicationSubject = (
     );
 };
 
-const providerMatches = (
-  evidence: Evidence,
-  provider: {
-    readonly id: string;
-    readonly name: string;
-    readonly version: string;
-  },
-): boolean =>
-  evidence.provider.id === provider.id &&
-  evidence.provider.name === provider.name &&
-  evidence.provider.version === provider.version;
-
 const requirePredicate = (
   evidence: Evidence,
   expected: string,
@@ -382,14 +389,10 @@ const requirePredicate = (
 
 const requireProvider = (
   evidence: Evidence,
-  expected: {
-    readonly id: string;
-    readonly name: string;
-    readonly version: string;
-  },
+  expected: Readonly<CommittedProviderIdentity>,
   path: readonly (string | number)[],
 ): void => {
-  if (!providerMatches(evidence, expected))
+  if (!committedProvidersEqual(evidence.provider, expected))
     throw invalidEvidence(
       path,
       "provider",

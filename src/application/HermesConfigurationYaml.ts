@@ -16,16 +16,13 @@ import {
 } from "yaml";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
-  preserveYamlAliasValues,
   copyYamlAliasSource,
   resolveYamlEditPath,
 } from "./YamlConfigurationAliases.js";
 import {
-  materializeUnresolvedYamlAliases,
-  retainYamlConfigurationSource,
+  editYamlConfigurationMember,
   initializeEmptyYamlMapping,
   yamlConfigurationValue,
-  yamlAliasValues,
   retainYamlScalarSource,
   yamlNumericValuesEqual,
 } from "./YamlConfigurationSource.js";
@@ -412,46 +409,15 @@ export const editHermesConfigurationYaml = (
   )
     inheritedYamlMapOverride(document, inheritedSourcePath, path.at(-1)!);
   const sourcePath = resolveYamlEditPath(document, path);
-  const previous = document.getIn(sourcePath, true);
-  // Deletion removes the pair's key too; replacement retains that key node.
-  const parent =
-    value === undefined
-      ? document.getIn(sourcePath.slice(0, -1), true)
-      : undefined;
   if (
     value === undefined &&
     !document.hasIn(sourcePath) &&
     projectedYamlPathExists(document, path)
   )
     throw inheritedRegistrationRemovalError();
-  const removedKey = isMap(parent)
-    ? parent.items.find((pair) => pair.key === sourcePath.at(-1))?.key
-    : undefined;
-  const aliasValues = yamlAliasValues(previous, document);
-  const retainedSources = preserveYamlAliasValues(document, [
-    previous,
-    removedKey,
-  ]);
-  if (value === undefined) {
-    if (!document.deleteIn(sourcePath)) return text;
-    if (projectedYamlPathExists(document, path))
-      throw inheritedRegistrationRemovalError();
-  } else {
-    // Let YAML's scalar update preserve numeric formats for a direct edit.
-    // Replacing containers needs explicit retention of unchanged child nodes.
-    document.setIn(
-      sourcePath,
-      isMap(previous) || isSeq(previous)
-        ? retainYamlConfigurationSource(
-            previous,
-            document.createNode(value),
-            retainedSources,
-            document,
-          )
-        : value,
-    );
-    materializeUnresolvedYamlAliases(document, aliasValues);
-  }
+  if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
+  if (value === undefined && projectedYamlPathExists(document, path))
+    throw inheritedRegistrationRemovalError();
   // Editing REA must not reflow unrelated user prompts or other YAML scalars.
   return document.toString({
     lineWidth: 0,

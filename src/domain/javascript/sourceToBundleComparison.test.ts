@@ -15,6 +15,7 @@ import {
 } from "./sourceToBundleComparisonSchemas.js";
 import {
   artifactEvidence,
+  fixtureNode,
   sourceMapReference,
 } from "./javascriptApplicationGraph.fixture.js";
 
@@ -32,41 +33,18 @@ const EVIDENCE_ID = `ev_${"a".repeat(64)}`;
 describe("historical source to bundle comparison", () => {
   it("matches an unchanged JSON source artifact by its exact content digest", () => {
     const path = "src/data.json";
-    const artifact = createJavaScriptApplicationNode({
-      kind: "artifact",
-      identity: {
+    const artifact = fixtureNode(
+      "artifact",
+      {
         strategy: "content-digest",
         stability: "global-exact",
         sha256: HASH.unchanged,
       },
-      observations: [
-        {
-          label: path,
-          properties: { path, file_kind: "json" },
-          evidence: artifactEvidence(HASH.unchanged, path),
-        },
-      ],
-    });
-    const result = compareSourceToBundle({
-      reference: historicalGraph("complete", [path]),
-      application: {
-        evidenceId: EVIDENCE_ID,
-        rootArtifactSha256: HASH.artifact,
-        graph: createJavaScriptApplicationGraph({
-          schema: "JavaScriptApplicationGraph",
-          root_node_ids: [artifact.node_id],
-          nodes: [artifact],
-          edges: [],
-          coverage: {
-            status: "complete",
-            truncated: false,
-            omitted_count: 0,
-            limits: [],
-          },
-          limitations: [],
-        }),
-      },
-    });
+      path,
+      { path, file_kind: "json" },
+      artifactEvidence(HASH.unchanged, path),
+    );
+    const result = comparePathsToNodes([path], [artifact]);
 
     expect(item(result, path)).toMatchObject({
       status: "unchanged",
@@ -251,30 +229,10 @@ describe("source to bundle digest changes", () => {
         },
       ],
     });
-    const graph = createJavaScriptApplicationGraph({
-      schema: "JavaScriptApplicationGraph",
-      root_node_ids: [node.node_id],
-      nodes: [node],
-      edges: [],
-      coverage: {
-        status: "complete",
-        truncated: false,
-        omitted_count: 0,
-        limits: [],
-      },
-      limitations: [],
-    });
-    const result = compareSourceToBundle({
-      reference: historicalGraph("complete", [
-        "src/modified.ts",
-        "src/removed.ts",
-      ]),
-      application: {
-        evidenceId: EVIDENCE_ID,
-        rootArtifactSha256: HASH.artifact,
-        graph,
-      },
-    });
+    const result = comparePathsToNodes(
+      ["src/modified.ts", "src/removed.ts"],
+      [node],
+    );
 
     expect(result.summary).toMatchObject({ modified: 1, unknown: 0 });
     expect(item(result, "src/removed.ts").candidates).toEqual([]);
@@ -293,7 +251,7 @@ describe("source to bundle Unicode path collisions", () => {
     const nodes = currentPaths.map((path, index) =>
       moduleNode(`unicode-${index}`, { path }),
     );
-    const result = comparePathToNodes(historicalPath, nodes);
+    const result = comparePathsToNodes([historicalPath], nodes);
     const mapping = item(result, historicalPath);
 
     expect(mapping).toMatchObject({
@@ -334,7 +292,7 @@ describe("source to bundle Unicode path collisions", () => {
       "../src/",
       HASH.removed,
     );
-    const result = comparePathToNodes(historicalPath, [exact, equivalent]);
+    const result = comparePathsToNodes([historicalPath], [exact, equivalent]);
 
     expect(item(result, historicalPath)).toMatchObject({
       status: "modified",
@@ -350,7 +308,7 @@ describe("source to bundle Unicode path collisions", () => {
       "https://cdn.example/src/",
       HASH.modified,
     );
-    const result = comparePathToNodes(historicalPath, [node]);
+    const result = comparePathsToNodes([historicalPath], [node]);
 
     expect(item(result, historicalPath)).toMatchObject({
       status: "unknown",
@@ -379,27 +337,7 @@ describe("source to bundle path syntax", () => {
     "data:/src/modified.ts",
   ])("preserves literal filesystem punctuation in %s", (path) => {
     const node = moduleNode("punctuated", { path });
-    const graph = createJavaScriptApplicationGraph({
-      schema: "JavaScriptApplicationGraph",
-      root_node_ids: [node.node_id],
-      nodes: [node],
-      edges: [],
-      coverage: {
-        status: "complete",
-        truncated: false,
-        omitted_count: 0,
-        limits: [],
-      },
-      limitations: [],
-    });
-    const result = compareSourceToBundle({
-      reference: historicalGraph("complete", [path]),
-      application: {
-        evidenceId: EVIDENCE_ID,
-        rootArtifactSha256: HASH.artifact,
-        graph,
-      },
-    });
+    const result = comparePathsToNodes([path], [node]);
     expect(item(result, path)).toMatchObject({
       status: "unknown",
       current_node_ids: [node.node_id],
@@ -420,27 +358,7 @@ describe("source to bundle path syntax", () => {
     ].flatMap((path) => ["path", "module_path"].map((key) => ({ key, path }))),
   )("still strips URL query and fragment from $key $path", ({ key, path }) => {
     const node = moduleNode("url", { [key]: path });
-    const graph = createJavaScriptApplicationGraph({
-      schema: "JavaScriptApplicationGraph",
-      root_node_ids: [node.node_id],
-      nodes: [node],
-      edges: [],
-      coverage: {
-        status: "complete",
-        truncated: false,
-        omitted_count: 0,
-        limits: [],
-      },
-      limitations: [],
-    });
-    const result = compareSourceToBundle({
-      reference: historicalGraph("complete", ["src/modified.ts"]),
-      application: {
-        evidenceId: EVIDENCE_ID,
-        rootArtifactSha256: HASH.artifact,
-        graph,
-      },
-    });
+    const result = comparePathsToNodes(["src/modified.ts"], [node]);
     expect(item(result, "src/modified.ts")).toMatchObject({
       status: "unknown",
       current_node_ids: [node.node_id],
@@ -599,12 +517,12 @@ const sourceMapNode = (
     ],
   });
 
-const comparePathToNodes = (
-  sourcePath: string,
+const comparePathsToNodes = (
+  sourcePaths: readonly string[],
   nodes: readonly ApplicationNode[],
 ) =>
   compareSourceToBundle({
-    reference: historicalGraph("complete", [sourcePath]),
+    reference: historicalGraph("complete", sourcePaths),
     application: {
       evidenceId: EVIDENCE_ID,
       rootArtifactSha256: HASH.artifact,
@@ -626,7 +544,7 @@ const comparePathToNodes = (
 
 const historicalGraph = (
   inventoryState: "complete" | "partial" | "unknown",
-  paths = [
+  paths: readonly string[] = [
     "src/duplicated.ts",
     "src/merged-a.ts",
     "src/merged-b.ts",
@@ -696,22 +614,18 @@ const applicationGraph = (
       path: "bundle.js",
       source_sha256: HASH.unchanged,
     }),
-    createJavaScriptApplicationNode({
-      kind: "javascript-asset",
-      identity: {
+    fixtureNode(
+      "javascript-asset",
+      {
         strategy: "canonical-path",
         stability: "artifact-version",
         artifact_sha256: HASH.artifact,
         path: "src/modified.ts",
       },
-      observations: [
-        {
-          label: "src/modified.ts",
-          properties: { path: "src/modified.ts" },
-          evidence: artifactEvidence(HASH.artifact, "src/modified.ts"),
-        },
-      ],
-    }),
+      "src/modified.ts",
+      { path: "src/modified.ts" },
+      artifactEvidence(HASH.artifact, "src/modified.ts"),
+    ),
     moduleNode("split-a", { path: "bundle-a/src/split.ts" }),
     moduleNode("split-b", { path: "bundle-b/src/split.ts" }),
     moduleNode("merged", {
@@ -751,23 +665,19 @@ const applicationGraph = (
 };
 
 const moduleNode = (key: string, properties: Record<string, string>) =>
-  createJavaScriptApplicationNode({
-    kind: "javascript-module",
-    identity: {
+  fixtureNode(
+    "javascript-module",
+    {
       strategy: "artifact-local-key",
       stability: "artifact-version",
       artifact_sha256: HASH.artifact,
       namespace: "test",
       key,
     },
-    observations: [
-      {
-        label: key,
-        properties,
-        evidence: artifactEvidence(HASH.artifact, "bundle.js"),
-      },
-    ],
-  });
+    key,
+    properties,
+    artifactEvidence(HASH.artifact, "bundle.js"),
+  );
 
 const sourceDigest = (path: string): string => {
   if (path.includes("duplicated")) return HASH.duplicated;

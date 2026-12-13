@@ -30,6 +30,9 @@ export const MACOS_PKG_CPIO_BYTES_PER_MEMBER = 16 * 1024;
 /** Scaling ratio tying expanded cpio logical path bytes to an explicit `artifact_limits.expanded_bytes` budget (64 MiB / 4 MiB). */
 export const MACOS_PKG_CPIO_BYTES_PER_PATH_BYTE = 16;
 
+const normalizedExpandedBytes = (value: number | undefined) =>
+  value === undefined ? undefined : Math.max(0, Math.floor(value));
+
 export interface MacosPkgCpioBudget {
   readonly maxArchiveBytes: number;
   readonly maxMembers: number;
@@ -48,26 +51,18 @@ export interface MacosPkgCpioBudget {
 export const macosPkgCpioBudget = (
   expandedBytes: number | undefined,
 ): MacosPkgCpioBudget => {
-  if (expandedBytes === undefined) {
-    return {
-      maxArchiveBytes: MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
-      maxMembers: MACOS_PKG_MAX_CPIO_MEMBERS,
-      maxPathBytes: MACOS_PKG_MAX_TOC_PATH_BYTES,
-      callerControlled: false,
-    };
-  }
-  const maxArchiveBytes = Math.max(0, Math.floor(expandedBytes));
+  const callerBytes = normalizedExpandedBytes(expandedBytes);
   const scaledMembers = Math.floor(
-    maxArchiveBytes / MACOS_PKG_CPIO_BYTES_PER_MEMBER,
+    (callerBytes ?? 0) / MACOS_PKG_CPIO_BYTES_PER_MEMBER,
   );
   const scaledPathBytes = Math.floor(
-    maxArchiveBytes / MACOS_PKG_CPIO_BYTES_PER_PATH_BYTE,
+    (callerBytes ?? 0) / MACOS_PKG_CPIO_BYTES_PER_PATH_BYTE,
   );
   return {
-    maxArchiveBytes,
+    maxArchiveBytes: callerBytes ?? MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
     maxMembers: Math.max(MACOS_PKG_MAX_CPIO_MEMBERS, scaledMembers),
     maxPathBytes: Math.max(MACOS_PKG_MAX_TOC_PATH_BYTES, scaledPathBytes),
-    callerControlled: true,
+    callerControlled: callerBytes !== undefined,
   };
 };
 /** Default resource policy: Distribution or PackageInfo bytes decoded per document when `artifact_limits.expanded_bytes` is omitted. */
@@ -103,18 +98,9 @@ export interface MacosPkgMetadataBudget {
 export const macosPkgMetadataBudget = (
   expandedBytes: number | undefined,
 ): MacosPkgMetadataBudget => {
-  if (expandedBytes === undefined) {
-    return {
-      totalBytes: MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES,
-      perDocumentBytes: MACOS_PKG_MAX_METADATA_XML_BYTES,
-      maxRecords: MACOS_PKG_MAX_METADATA_RECORDS,
-      maxXmlNodes: MACOS_PKG_MAX_METADATA_XML_NODES,
-      callerControlled: false,
-    };
-  }
-  const totalBytes = Math.max(0, Math.floor(expandedBytes));
+  const callerBytes = normalizedExpandedBytes(expandedBytes);
   const scaledRecords = Math.floor(
-    totalBytes / MACOS_PKG_METADATA_BYTES_PER_RECORD,
+    (callerBytes ?? 0) / MACOS_PKG_METADATA_BYTES_PER_RECORD,
   );
   const maxRecords = Math.max(MACOS_PKG_MAX_METADATA_RECORDS, scaledRecords);
   const maxXmlNodes = Math.min(
@@ -122,11 +108,11 @@ export const macosPkgMetadataBudget = (
     maxRecords * MACOS_PKG_METADATA_XML_NODES_PER_RECORD,
   );
   return {
-    totalBytes,
-    perDocumentBytes: totalBytes,
+    totalBytes: callerBytes ?? MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES,
+    perDocumentBytes: callerBytes ?? MACOS_PKG_MAX_METADATA_XML_BYTES,
     maxRecords,
     maxXmlNodes,
-    callerControlled: true,
+    callerControlled: callerBytes !== undefined,
   };
 };
 export const MACOS_PKG_MAX_SYMLINK_TARGET_BYTES = 4096;
@@ -156,13 +142,6 @@ export interface XarHeader {
   readonly checksumAlgorithm: string;
   readonly heapOffset: number;
 }
-
-export const hasXarMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 4 &&
-  prefix[0] === 0x78 &&
-  prefix[1] === 0x61 &&
-  prefix[2] === 0x72 &&
-  prefix[3] === 0x21;
 
 export const macosPkgLimitFailure = (
   message: string,

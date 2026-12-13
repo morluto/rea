@@ -1,4 +1,5 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { textBytes } from "../../support/mcp/toolResult.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { randomBytes } from "node:crypto";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,9 +21,10 @@ import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublicat
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
 
 const connect = async (overrides: Record<string, string> = {}) => {
@@ -36,20 +38,36 @@ const connect = async (overrides: Record<string, string> = {}) => {
     { kind: "session", session },
     { environment: { ...environment, ...overrides } },
   );
-  const client = new Client(
-    { name: "agent-result-budget", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "agent-result-budget", version: "1" },
+    resources,
+  );
   return client;
+};
+
+const setAgentResultBudgetAtRuntime = async (
+  client: Client,
+  budget: number,
+) => {
+  const lowered = await client.callTool({
+    name: "update_analysis_settings",
+    arguments: {
+      changes: [
+        {
+          setting: AGENT_RESULT_BUDGET_SETTING,
+          action: "set",
+          value: budget,
+        },
+      ],
+    },
+  });
+  expect(lowered.isError).not.toBe(true);
 };
 
 /** Random bytes in 256-byte blocks give one entropy row per block. */
@@ -60,15 +78,10 @@ const entropyTarget = async (bytes: number) => {
   return { path, block_size: 256 };
 };
 
-const textBytes = (content: unknown): number => {
-  const [first] = Array.isArray(content) ? content : [];
-  if (first?.type !== "text") throw new Error("Missing MCP text result");
-  return Buffer.byteLength(String(first.text));
-};
-
 type Delivery = {
   readonly kind: string;
   readonly budget_bytes: number;
+  readonly budget_source: string;
   readonly complete_bytes: number;
   readonly evidence_id: string;
   readonly retained: string;
@@ -127,6 +140,7 @@ type EvidenceJsonPage = {
 const pageEvidenceJson = async (
   client: Client,
   next: NonNullable<Delivery["next"]>,
+  budgetBytes = DEFAULT_AGENT_RESULT_BUDGET_BYTES,
 ): Promise<string> => {
   const pages: string[] = [];
   let offset: number | null = 0;
@@ -139,10 +153,8 @@ const pageEvidenceJson = async (
       },
     });
     expect(page.isError).not.toBe(true);
-    // Each default page itself fits the agent result budget.
-    expect(textBytes(page.content)).toBeLessThanOrEqual(
-      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-    );
+    // Each default page, with its view Evidence, fits the agent result budget.
+    expect(textBytes(page.content)).toBeLessThanOrEqual(budgetBytes);
     const result = parseEvidence(page.structuredContent)
       .normalized_result as unknown as EvidenceJsonPage;
     pages.push(result.text);
@@ -253,6 +265,85 @@ it("delivers a retained summary with a cursor when complete Evidence exceeds the
   });
   expect(contents!.text).toBe(joined);
   expect(Buffer.byteLength(contents!.text)).toBe(delivery.link.size);
+});
+
+it.each([
+  { budget: MINIMUM_AGENT_RESULT_BUDGET_BYTES, source: "setting" },
+  { budget: MINIMUM_AGENT_RESULT_BUDGET_BYTES, source: "runtime" },
+] as const)(
+  "refuses an over-budget summary and binds the $source budget of $budget bytes",
+  async ({ budget, source }) => {
+    const client = await connect(
+      source === "setting"
+        ? { REA_AGENT_RESULT_BUDGET_BYTES: String(budget) }
+        : {},
+    );
+    if (source === "runtime")
+      await setAgentResultBudgetAtRuntime(client, budget);
+    const input = await entropyTarget(256 * 1024);
+    const delivered = await client.callTool({
+      name: "inspect_byte_entropy",
+      arguments: input,
+    });
+    expect(delivered.isError).toBe(true);
+    const refused = parseMcpToolError(delivered).error;
+    const details = refused.details as {
+      readonly reported_limits: { readonly agent_budget: Delivery };
+      readonly limit: Record<string, unknown>;
+      readonly refusal: Record<string, unknown>;
+    };
+    expect(refused.code).toBe("resource_constraint");
+    expect(details.limit).toMatchObject({
+      setting: AGENT_RESULT_BUDGET_SETTING,
+      effective_value: budget,
+      unit: "bytes",
+      source,
+      applies_at: "next_operation",
+    });
+    expect(details.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      setting: AGENT_RESULT_BUDGET_SETTING,
+      effective_value: budget,
+      source,
+    });
+    const delivery = details.reported_limits.agent_budget;
+    expect(delivery).toMatchObject({
+      budget_bytes: budget,
+      budget_source: source,
+    });
+    const complete = await client.callTool({
+      name: "inspect_byte_entropy",
+      arguments: { ...input, detail: "complete" },
+    });
+    expect(complete.isError).not.toBe(true);
+    const joined = await pageEvidenceJson(client, delivery.next!, budget);
+    expect(joined).toBe(JSON.stringify(complete.structuredContent));
+  },
+);
+
+it("delivers and pages a summary that fits the runtime budget", async () => {
+  const client = await connect();
+  await setAgentResultBudgetAtRuntime(client, 12_000);
+  const input = await entropyTarget(256 * 1024);
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: input,
+  });
+  expect(delivered.isError).not.toBe(true);
+  const delivery = deliveryOf(delivered);
+  expect(delivery).toMatchObject({
+    budget_bytes: 12_000,
+    budget_source: "runtime",
+  });
+  const complete = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: { ...input, detail: "complete" },
+  });
+  expect(complete.isError).not.toBe(true);
+  // Every page from next onward fits the budget, and the pages joined in
+  // offset order are the complete record.
+  const joined = await pageEvidenceJson(client, delivery.next!, 12_000);
+  expect(joined).toBe(JSON.stringify(complete.structuredContent));
 });
 
 it("advertises the summary result in the compact output schema the client validates", async () => {

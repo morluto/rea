@@ -12,7 +12,12 @@ scripts for copying code, following code comparisons and playing the dinosaur
 speed reconstruction. Small Python commands maintain shared HTML, prepare
 downloads and check the site. The site uses ordinary static files without a
 frontend framework or bundler. A build generates all editions in
-`website/_site/`. Language switching needs no JavaScript.
+`website/_site/`. Language switching needs no JavaScript. When the browser's
+languages prefer another complete edition of the page, a small floating offer
+links to it in that language until the reader picks a language or dismisses it.
+Each catalog's `View this page in English` and `Dismiss` messages supply the offer
+in its own language; without them the offer shows the language name, and the
+page's translation status is unaffected.
 
 Korean editions load the variable Noto Sans KR webfont through Google Fonts
 (`fonts.googleapis.com` and `fonts.gstatic.com`) so the preferred Korean font
@@ -186,6 +191,9 @@ describe its recorded investigation; update them only when repeating that work.
 - `public/faq/index.html`: concise answers about setup, updates, analysis and troubleshooting.
 - `public/contributors/index.html`: one searchable, commit-ranked grid of GitHub contributors, with profile links and contribution guidance.
 - `public/guides/`: a guide hub and native, JavaScript/Electron and browser examples.
+- `public/guides/what-is-reverse-engineering/index.html`: a plain-English explanation of reverse engineering, its uses, methods and legal caveats.
+- `public/guides/reverse-engineering-with-ai/index.html`: how an AI agent reverse engineers software with REA, how to check its answers, limits and setup.
+- `public/guides/ghidra-ida-ai-agent/index.html`: connecting a coding agent to Ghidra or IDA through REA, with setup commands and safety boundaries.
 - `public/guides/rl-environments/index.html`: recording a web app, exporting a runnable environment, and adding tasks and reward checks.
 - `public/examples/`: downloadable Electron source and an interactive Notes browser app.
 - `public/assets/`: shared styles, interactions, favicon and explanatory figures.
@@ -215,6 +223,13 @@ authors and GraphQL commit authors by SHA. It counts a linked account once per
 commit and fetches its public avatar for `public/contributors/avatars.png`.
 Review and commit the JSON, PNG, rendered page, and catalog updates together.
 Builds and offline checks use the saved snapshot.
+
+The `Refresh website contributors` workflow runs these commands every Monday
+and on demand. When people or commit counts change, it opens or updates a pull
+request from `chore/refresh-website-contributors`. Set the
+`WEBSITE_CONTRIBUTORS_TOKEN` Actions secret to a token that can push branches
+and open pull requests so CI starts on them. Without it, the workflow uses
+`GITHUB_TOKEN`, and CI starts only after you close and reopen the pull request.
 
 ## Search and sharing metadata
 
@@ -330,8 +345,8 @@ respecting reduced-motion preferences. Both the prompt and animation work
 without JavaScript. The homepage and agent setup section share a copyable
 installation prompt; setup still presents its plan for approval.
 
-The header's sun/moon button switches the color theme. A first visit follows the
-system preference, falling back to light when no preference is given. Manual
+The header's sun/moon button switches the color theme. A first visit starts in
+dark, whatever the system preference. Manual
 choices are saved in browser storage under `rea-theme` and apply across pages,
 language editions and tabs on the same host. If storage is blocked, the button
 still works for the current page. Without JavaScript, the site stays light and

@@ -32,10 +32,10 @@ import type { WithAdmittedAnalysis } from "../../../src/server/analysisAdmission
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { mcpResponseOverflowProjection } from "../../../src/server/ToolResultDelivery.js";
 import {
-  MINIMUM_RESPONSE_BYTES,
   nodeStringCeilingRecovery,
   stdioResponseBudgetRecovery,
 } from "../../../src/config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -328,6 +328,37 @@ describe("oversized Evidence MCP retention", () => {
       STDIO_DEFAULT_MAX_BUFFER_SIZE,
     );
   });
+
+  it.each([
+    ["accesses", "armv7-m"],
+    ["arm_entries", "armv7-m"],
+    ["riscv_slots", "riscv"],
+    ["arm_ar_slots", "arm-a-r"],
+    ["avr_slots", "avr"],
+    ["m68k_entries", "m68k"],
+  ])(
+    "pages oversized firmware Evidence via %s (%s)",
+    (collection, architecture) => {
+      const mmio = collection === "accesses";
+      const operation = mmio
+        ? "inspect_firmware_mmio"
+        : "inspect_firmware_vector_table";
+      const kind = mmio ? "firmware-mmio" : "firmware-vector-table";
+      const evidence = createEvidence(unknownTarget("not-observed"), provider, {
+        operation,
+        parameters: {},
+        result: { architecture, fixture: "x".repeat(MINIMUM_RESPONSE_BYTES) },
+      });
+      const retained = createToolResultDelivery(
+        MINIMUM_RESPONSE_BYTES,
+      ).toEvidenceToolResult(evidence, toolContract(operation), ok("added"));
+      expect(retained.isError).toBe(true);
+      expect(retained.structuredContent).toHaveProperty(
+        "error.details.reported_limits.continuation.arguments.view",
+        { kind, collection, limit: 64, offset: 0 },
+      );
+    },
+  );
 
   it("does not claim retention without a recording acknowledgment", () => {
     const evidence = createEvidence(unknownTarget("not-observed"), provider, {

@@ -4,8 +4,7 @@ import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js"
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  projectStableArtifactFailure,
-  artifactFilePrimaryFacts,
+  type CompletedStableArtifact,
 } from "../../resources/index.js";
 import type {
   AnalysisError,
@@ -17,8 +16,7 @@ import {
   BinaryResourceFailure,
   binaryResourceAllowance,
 } from "../../domain/binaryContainer.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 interface PeBinaryInput {
   readonly path: string;
@@ -51,13 +49,12 @@ export const projectPeBinaryFailure = <Limit extends string = never>(
   cause: unknown,
   input: PeBinaryInput,
   options: PeBinaryFailureOptions<Limit>,
-  snapshot?: Parameters<typeof projectStableArtifactFailure>[5],
+  snapshot?: CompletedStableArtifact,
 ): AnalysisError => {
   const { operation, providerId } = options;
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId,
       operation,
       path: input.path,
@@ -119,16 +116,8 @@ export const projectPeBinaryFailure = <Limit extends string = never>(
           },
         );
       },
-    }),
-  );
-  if (options.completed !== undefined)
-    primary.retainPartialObservation(options.completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    providerId,
-    operation,
+    },
     snapshot,
+    options.completed,
   );
 };

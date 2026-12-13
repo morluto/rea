@@ -7,6 +7,8 @@ const header = (name: string) =>
     `${name.padEnd(16)}${"".padEnd(12)}${"".padEnd(6)}${"".padEnd(6)}${"".padEnd(8)}${"4".padEnd(10)}\u0060\n`,
   );
 
+const expectedName = (name: string) => ({ ok: true, value: Buffer.from(name) });
+
 it.each([
   ["x.o/", { kind: "short", value: "x.o" }],
   [" x.o/", { kind: "short", value: " x.o" }],
@@ -40,6 +42,20 @@ it.each(["/12junk", "/-1", "#1/+1", "#1/2x"])(
   },
 );
 
+it("keeps unsigned ar fields separate from signed modification times", () => {
+  const bytes = header("x.o/");
+  bytes.write("-1          ", 16, "ascii");
+  bytes.write("-1    ", 28, "ascii");
+  bytes.write("-1    ", 34, "ascii");
+  bytes.write("-1      ", 40, "ascii");
+  expect(readArHeader(bytes)).toMatchObject({
+    ok: true,
+    value: { mtime: -1, uid: null, gid: null, mode: null },
+  });
+  bytes.write("-1        ", 48, "ascii");
+  expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
+});
+
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
@@ -53,10 +69,9 @@ it("shares precise Debian recognition for plain and BSD names", () => {
 });
 
 it("preserves GNU whitespace and rejects missing delimiters and interior BSD NULs", () => {
-  expect(new ArNameTable(Buffer.from(" x.o /\n")).resolve(0, 6)).toEqual({
-    ok: true,
-    value: Buffer.from(" x.o "),
-  });
+  expect(new ArNameTable(Buffer.from(" x.o /\n")).resolve(0, 6)).toEqual(
+    expectedName(" x.o "),
+  );
   expect(new ArNameTable(Buffer.from("x.o")).resolve(0, 6)).toEqual({
     ok: false,
     error: { kind: "reference" },
@@ -69,14 +84,8 @@ it("preserves GNU whitespace and rejects missing delimiters and interior BSD NUL
 
 it("resolves NUL-terminated Microsoft names only at entry starts", () => {
   const names = new ArNameTable(Buffer.from("first.dll\0second.obj\0"));
-  expect(names.resolve(0, 64)).toEqual({
-    ok: true,
-    value: Buffer.from("first.dll"),
-  });
-  expect(names.resolve(10, 64)).toEqual({
-    ok: true,
-    value: Buffer.from("second.obj"),
-  });
+  expect(names.resolve(0, 64)).toEqual(expectedName("first.dll"));
+  expect(names.resolve(10, 64)).toEqual(expectedName("second.obj"));
   for (const offset of [1, 9, 21])
     expect(names.resolve(offset, 64)).toEqual({
       ok: false,
@@ -87,10 +96,27 @@ it("resolves NUL-terminated Microsoft names only at entry starts", () => {
     error: { kind: "limit", required: 10 },
   });
   // A GNU table keeps its "/\n" delimiter even when a NUL appears in a name.
-  expect(new ArNameTable(Buffer.from("a\0b.o/\n")).resolve(0, 64)).toEqual({
-    ok: true,
-    value: Buffer.from("a\0b.o"),
+  expect(new ArNameTable(Buffer.from("a\0b.o/\n")).resolve(0, 64)).toEqual(
+    expectedName("a\0b.o"),
+  );
+});
+
+it("reads NUL-terminated names before llvm-lib's newline pad", () => {
+  const names = new ArNameTable(
+    Buffer.from("first.dll\0tensorflow_framework.2.dll\0\n"),
+  );
+  expect(names.resolve(0, 64)).toEqual(expectedName("first.dll"));
+  expect(names.resolve(10, 64)).toEqual(
+    expectedName("tensorflow_framework.2.dll"),
+  );
+  expect(names.resolve(37, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
   });
+  // GNU tables that MinGW and llvm-dlltool pad with a second "\n" stay GNU.
+  expect(
+    new ArNameTable(Buffer.from("x.o/\nlonger-name.o/\n\n")).resolve(5, 64),
+  ).toEqual(expectedName("longer-name.o"));
 });
 
 it("accepts nested-member offsets only in thin archive headers", () => {
@@ -116,5 +142,19 @@ it("keeps per-call name admission independent of cached table facts", () => {
   expect(names.resolve(1, 11)).toEqual({
     ok: false,
     error: { kind: "reference" },
+  });
+});
+
+it("uses the whole GNU terminator to locate entry starts and lengths", () => {
+  const first = "dir/a-long-file-name\nline-two.txt";
+  const table = new ArNameTable(Buffer.from(`${first}/\nsecond.o/\n`));
+  expect(table.resolve(0, 64)).toEqual(expectedName(first));
+  expect(table.resolve(first.indexOf("\n") + 1, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
+  expect(table.resolve(0, 8)).toEqual({
+    ok: false,
+    error: { kind: "limit", required: Buffer.byteLength(first) },
   });
 });

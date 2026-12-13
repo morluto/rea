@@ -182,10 +182,7 @@ it("renders a build bundle from a request with REA's payload and starts it", asy
   const { computer_id: computerId } = toolContract(
     "start_build_computer",
   ).outputSchema.parse(started.structuredContent);
-  await client.callTool({
-    name: "close_build_computer",
-    arguments: { computer_id: computerId },
-  });
+  await callOk(client, "close_build_computer", { computer_id: computerId });
   expect(computer.calls.map(({ name }) => name)).toEqual([
     "computer_screenshot",
   ]);

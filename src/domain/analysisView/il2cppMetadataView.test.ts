@@ -1,3 +1,5 @@
+import { projectAnalysisView } from "./analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { createEmptyIl2cppMetadataFixture } from "../il2cpp/il2cppMetadata.fixture.js";
 import { expect, it } from "vitest";
 import type { z } from "zod";
@@ -828,4 +830,81 @@ it("refuses generic rows that break the address or definition invariants", () =>
   expect(
     projectIl2cppMetadataView(parent(short, false), { kind: "summary" }).ok,
   ).toBe(false);
+});
+
+it("continues byte-limited literal pages at the next metadata index", () => {
+  const string_literals = Array.from({ length: 40 }, (_, index) => ({
+    value: `${index}:${"x".repeat(32 * 1024)}`,
+    value_base64: null,
+  }));
+  const source = parent(
+    freezeJsonSnapshot({ ...report, string_literals }),
+    true,
+  );
+  const read = (offset: number) => {
+    const result = projectIl2cppMetadataView(source, {
+      kind: "il2cpp-metadata",
+      collection: "string_literals",
+      offset,
+      limit: string_literals.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "il2cpp-metadata")
+      throw new Error("Expected IL2CPP literals");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  const next = first.coverage.next_offset;
+  expect(next).toBe(first.items.length);
+  if (next === null) throw new Error("Expected a continuation offset");
+  const last = read(next);
+  expect([...first.items, ...last.items]).toEqual(
+    string_literals.map((row, index) => ({ index, ...row })),
+  );
+  expect(last.coverage).toMatchObject({
+    total: string_literals.length,
+    next_offset: null,
+  });
+});
+
+it("keeps an oversized selected literal readable and continues in source order", () => {
+  const string_literals = [
+    { value: "unselected", value_base64: null },
+    { value: "x".repeat(1_200_000), value_base64: null },
+    { value: "also unselected", value_base64: null },
+    { value: "last", value_base64: null },
+  ];
+  const source = parent(
+    freezeJsonSnapshot({ ...report, string_literals }),
+    true,
+  );
+  const read = (offset: number, fields: "value"[]) => {
+    const result = projectAnalysisView(source, {
+      kind: "il2cpp-metadata",
+      collection: "string_literals",
+      indices: [3, 1, 3],
+      fields,
+      offset,
+      limit: 10,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "il2cpp-metadata")
+      throw new Error("Expected IL2CPP literals");
+    return result.value;
+  };
+  const first = read(0, ["value"]);
+  expect(first.items).toEqual([{ index: 1, value: string_literals[1]!.value }]);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const last = read(1, ["value"]);
+  expect(last.items).toEqual([{ index: 3, value: "last" }]);
+  expect(last.coverage).toMatchObject({ total: 2, next_offset: null });
+  const projected = read(0, []);
+  expect(projected.items).toEqual([{ index: 1 }, { index: 3 }]);
+  expect(projected.coverage).toMatchObject({ total: 2, next_offset: null });
+  expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
 });

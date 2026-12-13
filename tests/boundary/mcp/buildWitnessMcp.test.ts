@@ -551,10 +551,11 @@ it("takes the after_reset stage after a reset whose screenshot the computer refu
   const { app, check, client, computer, id } = witness;
   await throughNearMiss(witness);
   computer.refuseNext("computer_screenshot", "no display to capture");
-  await client.callTool({
+  const reset = await client.callTool({
     name: "act_on_build_computer",
     arguments: { computer_id: id, action: "reset", screenshot: true },
   });
+  expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
   expect(app.state).toEqual(app.seed);
   const checked = await check({ stage: "after_reset" });
   expect(checked.isError, JSON.stringify(checked)).not.toBe(true);

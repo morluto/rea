@@ -1,9 +1,11 @@
-import { execFile } from "node:child_process";
-import { workflowFixtureEnvironment } from "../../support/workflowGit.js";
+import {
+  executeWorkflowFixture,
+  scopeFlags,
+  workflowFixtureEnvironment,
+} from "../../support/workflowGit.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -14,17 +16,9 @@ import {
   recordStaticTaskContext,
 } from "../../../scripts/ci/static-task-context.mjs";
 import { testShards } from "../../../scripts/ci/test-selection.mjs";
+import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const execute = promisify(execFile);
-const scopeFlags = async () =>
-  z
-    .object({ CI_FLAGS: z.array(z.string()) })
-    .parse(
-      await import(
-        new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
-      ),
-    ).CI_FLAGS;
 const workflow = async () =>
   z
     .object({
@@ -227,7 +221,7 @@ it.each(["fast", "full"] as const)(
       const needs = { ...context };
       if (result === "missing") delete needs["reverse-tools-quality"];
       else needs["reverse-tools-quality"] = { result };
-      const execution = execute(
+      const execution = executeWorkflowFixture(
         process.execPath,
         [
           fileURLToPath(
@@ -373,7 +367,7 @@ it("starts source feedback before build and requires both groups without waiving
       > = { ...needs, changes: { result: "success", outputs } };
       if (result === "missing") delete context["test-source"];
       else context["test-source"] = { result };
-      const run = execute(process.execPath, [required], {
+      const run = executeWorkflowFixture(process.execPath, [required], {
         env: {
           ...workflowFixtureEnvironment(),
           CI_JOBS: JSON.stringify(context),
@@ -396,8 +390,18 @@ it("starts source feedback before build and requires both groups without waiving
 
 it("records the actual static task graph with explicit source identity and no ambient environment", async () => {
   const directory = await createTestTempDirectory("rea-ci-context-");
-  const context = await recordStaticTaskContext({ outputDirectory: directory });
-  const head = await execute("git", ["rev-parse", "HEAD"]);
+  const npm = npmInvocation(
+    ["exec", "--offline", "--call", "node -p process.env.npm_execpath"],
+    process.env,
+  );
+  const { stdout } = await executeWorkflowFixture(npm.command, npm.arguments);
+  const npmCli = stdout.trim();
+  const context = await recordStaticTaskContext({
+    npmCli,
+    outputDirectory: directory,
+    script: "check:ci:fast:tasks",
+  });
+  const head = await executeWorkflowFixture("git", ["rev-parse", "HEAD"]);
   expect(context.sourceSha).toBe(head.stdout.trim());
   expect(context.taskHashes.lint).toMatch(/^[a-f0-9]{16}$/u);
   expect(context.taskHashes.typecheck).toMatch(/^[a-f0-9]{16}$/u);
@@ -405,6 +409,7 @@ it("records the actual static task graph with explicit source identity and no am
   expect(context.taskHashes).not.toHaveProperty("jscpd");
   expect(context.taskHashes).not.toHaveProperty("knip");
   const deep = await recordStaticTaskContext({
+    npmCli,
     outputDirectory: `${directory}/deep`,
     script: "check:ci:deep:tasks",
   });
@@ -587,7 +592,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
     ...shards.map((shard) => ({ group: "built", shard: [`--shard=${shard}`] })),
   ];
   for (const { group, shard } of runs) {
-    await execute(
+    await executeWorkflowFixture(
       process.execPath,
       [
         vitest,
@@ -619,7 +624,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
   await mkdir(join(root, ".vitest/blob"), { recursive: true });
   for (const [filename, bytes] of blobs)
     await writeFile(join(root, ".vitest/blob", filename), bytes);
-  await execute(
+  await executeWorkflowFixture(
     process.execPath,
     [
       vitest,

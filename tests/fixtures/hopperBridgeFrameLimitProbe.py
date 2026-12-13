@@ -3,17 +3,20 @@
 Four cases share one loaded bridge module:
 
 - ``legit``: an ordinary authenticated request is served.
-- ``at_limit``: a request with an exactly-limit JSON payload plus LF is served,
-  so framing does not consume a payload byte.
-- ``past_limit``: a peer writes one byte past the limit and never terminates the
-  line. An unbounded line read cannot answer this at all, which is what makes
-  Hopper allocate for as long as the peer keeps writing.
-- ``stalled_line``: a peer exceeds the payload limit without a terminator,
-  stops writing, and keeps the connection open. The bridge must refuse it
-  without waiting for EOF, then close.
-- ``eof_partial``: an authenticated, otherwise valid short JSON request has no
-  LF and the peer half-closes its write side. The bridge must reject the
-  incomplete frame without dispatching it, then close.
+- ``at_limit``: after a small authenticating health request, a request with
+  an exactly-limit JSON payload plus LF is served, so framing does not
+  consume a payload byte. The large frame goes second because frames before
+  authentication are capped well below the request limit.
+- ``past_limit``: an authenticated peer writes one byte past the limit and
+  never terminates the line. An unbounded line read cannot answer this at
+  all, which is what makes Hopper allocate for as long as the peer keeps
+  writing.
+- ``stalled_line``: an authenticated peer exceeds the payload limit without
+  a terminator, stops writing, and keeps the connection open. The bridge
+  must refuse it without waiting for EOF, then close.
+- ``eof_partial``: an otherwise valid short JSON request has no LF and the
+  peer half-closes its write side. The bridge must reject the incomplete
+  frame without dispatching it, then close.
 """
 import json
 import os
@@ -36,8 +39,13 @@ def _next_response(file):
             return value
 
 
-def serve(bridge, line, read_after, half_close_write=False):
-    """Send one raw line and record the bridge's answer."""
+def serve(bridge, line, read_after, half_close_write=False, authenticate=False):
+    """Send one raw line and record the bridge's answer.
+
+    With ``authenticate``, a small health request goes first, as the real
+    client opens every connection, so the case line is judged against the
+    authenticated request limit rather than the preauth frame cap.
+    """
     server, client = socket.socketpair()
     worker = threading.Thread(target=bridge["_serve_connection"], args=(server,))
     worker.daemon = True
@@ -47,6 +55,11 @@ def serve(bridge, line, read_after, half_close_write=False):
     outcome = {}
     dispatch_count = len(bridge["_probe_dispatches"])
     try:
+        if authenticate:
+            file.write(request_line(bridge, {}) + b"\n")
+            file.flush()
+            assert "result" in _next_response(file)
+            dispatch_count = len(bridge["_probe_dispatches"])
         file.write(line)
         file.flush()
         if half_close_write:
@@ -128,16 +141,16 @@ def main():
     padding = limit - len(request_line(bridge, {"padding": ""}))
     at_limit_line = request_line(bridge, {"padding": "p" * padding}) + b"\n"
     assert len(at_limit_line) == limit + 1, len(at_limit_line)
-    at_limit = serve(bridge, at_limit_line, False)
+    at_limit = serve(bridge, at_limit_line, False, authenticate=True)
 
     # One byte past the limit, still unterminated and still open.
-    past_limit = serve(bridge, b"x" * (limit + 1), False)
+    past_limit = serve(bridge, b"x" * (limit + 1), False, authenticate=True)
 
     # The payload limit plus one byte, without a terminator. The peer stays
     # connected so the bounded read must reject it without waiting for EOF.
-    stalled_line = serve(bridge, b"x" * (limit + 1), True)
+    stalled_line = serve(bridge, b"x" * (limit + 1), True, authenticate=True)
 
-    # This is a valid authenticated request, but omitting LF makes it an
+    # This is a valid request, but omitting LF makes it an
     # incomplete frame. EOF must terminate the read and produce a rejection;
     # the application dispatch must never see it.
     eof_partial = serve(

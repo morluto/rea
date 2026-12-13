@@ -38,9 +38,10 @@ operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
 `conffiles` and `md5sums` report presence and line counts. Maintainer scripts
-(`preinst`, `postinst`, `prerm`, `postrm`, `config`, `triggers`) report only
-the interpreter line and byte length. Script text is not returned and is never
-executed.
+(`preinst`, `postinst`, `prerm`, `postrm`, `config`) report only the
+interpreter line and byte length. Script text is not returned and is never
+executed. The `triggers` file is a dpkg directive list, not a maintainer
+script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
@@ -64,7 +65,9 @@ complete Evidence and print the summary. `inspect_analysis_view` kind
 A file that is not a Debian ar archive, a member whose declared size runs past
 EOF, or a tar header whose checksum fails reports `unsupported_target` with
 a `failure_kind` of `malformed` or `truncated`. Members and control facts
-already parsed stay on the refusal as partial diagnostics.
+already parsed stay on the refusal as partial diagnostics. A per-file pax
+header, GNU long name or long link with no following member also reports
+`malformed` and retains the preceding entries.
 
 A bzip2 or lzma control or data member is `unsupported_target`. An xz member
 whose native decoder cannot load on this platform is the same refusal. Truncated

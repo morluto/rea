@@ -1,4 +1,5 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { SelectorRecovery } from "./selectorRecovery.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type { AmbiguousSelector } from "./analysisRefusal.js";
@@ -160,6 +161,24 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     return this.recovery.retryable;
   }
 }
+
+/** Refuse a measured heap shortfall while retaining the producer's byte counts and recovery. */
+export const measuredHeapConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "memory",
+    reason,
+    reportedLimits,
+    {
+      measuredExhaustion: true,
+      remediationAction,
+    },
+  );
 
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
@@ -416,6 +435,13 @@ export type AnalysisInputErrorOptions = AnalysisErrorOptions &
         readonly conformsToInputContract: true;
         readonly userMessage: string;
         readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly selectorRecovery: SelectorRecovery;
+        readonly remediationAction?: never;
         readonly ambiguousSelector?: never;
       }
     | {

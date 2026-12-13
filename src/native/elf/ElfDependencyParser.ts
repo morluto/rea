@@ -1,6 +1,7 @@
 import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import {
   DT_FLAGS,
   DT_FLAGS_1,
@@ -16,7 +17,10 @@ import {
   walkElfDynamicTable,
 } from "../../domain/elfDynamicEntry.js";
 import { validateElfSectionTableFields } from "../../domain/elfDeclaredRanges.js";
-import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
+import {
+  readElfFixedHeader,
+  requireElfMagic,
+} from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -63,6 +67,7 @@ import {
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as fail,
   BinaryMappingFailure,
   BinaryReader,
   createFileMappingIndex,
@@ -163,10 +168,6 @@ interface SectionFacts {
   readonly info: number;
   readonly entrySize: number;
 }
-
-const fail = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 
 const hex = (value: number | bigint): string => `0x${value.toString(16)}`;
 
@@ -607,13 +608,7 @@ const checkElfRange = (
   size: number,
   label: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
-    offset > fileSize
-  )
+  if (!isSafeByteRange(offset, size) || offset > fileSize)
     throw new BinaryFormatFailure(
       "malformed",
       `${label} range is truncated or outside the file`,
@@ -916,6 +911,7 @@ const parseElfDependenciesCore = function* (
     Math.min(fileSize, 64),
     "ELF header",
   );
+  requireElfMagic(headerBytes);
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;
@@ -1220,6 +1216,16 @@ const parseElfDependenciesCore = function* (
     { name: string | null; file: string | null }
   >();
   let examinedVersions = 0;
+  const chargeVersion = () => {
+    examinedVersions += 1;
+    charge(
+      examinedVersions,
+      input.max_versions,
+      MAX_INSPECT_ELF_DEPENDENCY_VERSIONS,
+      "GNU version records",
+      "max_versions",
+    );
+  };
   const versionRequirements = yield* parseVerneed(
     window,
     mappings,
@@ -1230,16 +1236,7 @@ const parseElfDependenciesCore = function* (
     dynamic.offset,
     issues,
     versionNames,
-    () => {
-      examinedVersions += 1;
-      charge(
-        examinedVersions,
-        input.max_versions,
-        MAX_INSPECT_ELF_DEPENDENCY_VERSIONS,
-        "GNU version records",
-        "max_versions",
-      );
-    },
+    chargeVersion,
   );
   const versionDefinitions = yield* parseVerdef(
     window,
@@ -1250,16 +1247,7 @@ const parseElfDependenciesCore = function* (
     unique.get(DT_VERDEFNUM) ?? verdefSection?.info,
     dynamic.offset,
     issues,
-    () => {
-      examinedVersions += 1;
-      charge(
-        examinedVersions,
-        input.max_versions,
-        MAX_INSPECT_ELF_DEPENDENCY_VERSIONS,
-        "GNU version records",
-        "max_versions",
-      );
-    },
+    chargeVersion,
   );
   // Elf32_Sym and Elf64_Sym have fixed widths, so a DT_SYMENT or .dynsym
   // sh_entsize that disagrees is reported and never used to stride the table.

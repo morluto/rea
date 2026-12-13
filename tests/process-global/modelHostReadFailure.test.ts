@@ -118,7 +118,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         fault.stage = "";
         expect((await call()).isError).not.toBe(true);
       }
-      // Errors about the selected path itself remain target refusals.
+      // Errors about the selected path itself are the shared selected-file
+      // refusal: the caller selects another file.
       for (const code of [
         "ENOENT",
         "ENOTDIR",
@@ -132,8 +133,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         fault.cause = Object.assign(new Error(`controlled ${code}`), { code });
         const { error } = parseMcpToolError(await call());
         expect(error, code).toMatchObject({
-          code: "target_unavailable",
-          category: "unavailable",
+          code: "invalid_request",
+          category: "invalid_input",
         });
       }
       fault.stage = "";
@@ -141,8 +142,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         await call(join(root, `missing.${format}`)),
       );
       expect(error).toMatchObject({
-        code: "target_unavailable",
-        category: "unavailable",
+        code: "invalid_request",
+        category: "invalid_input",
       });
     } finally {
       await provider.close();

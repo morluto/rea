@@ -264,14 +264,19 @@ export interface ArtifactReader {
     | ZipPackageFormat
     | "asar"
     | "ines"
+    | "game-boy-rom"
+    | "gba-rom"
     | "nds"
+    | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"
+    | "psx-exe"
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
     | "tar"
     | "ar"
+    | "dotnet-resources"
     | "dds"
     | "glb"
     | "ktx"
@@ -294,6 +299,7 @@ export interface ArtifactReader {
     | "uefi"
     | "pyinstaller"
     | "dotnet-bundle"
+    | "dotnet-assembly"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"
@@ -306,8 +312,11 @@ export interface ArtifactReader {
     | "esp-flash-image"
     | "fit"
     | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "mql-program"
+    | "esp8266-image"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"
@@ -645,6 +654,12 @@ export const malformedArtifact = (
     { kind: "malformed", format, detail, ...located(offset, field) },
     options,
   );
+
+/** Bind the diagnostic used when bytes break a named format's rules. */
+export const malformedArtifactFor =
+  (format: string, label: string) =>
+  (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
+    malformedArtifact(format, `${label} is malformed: ${detail}`, site);
 
 /**
  * The throwable for a failure a reader established. Bytes that came up short

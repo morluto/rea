@@ -55,6 +55,7 @@ import {
 import { failedConfigurationMessage } from "./SetupClients.js";
 import {
   setupInstallFailure,
+  setupInstallerDiagnostic,
   type SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 import {
@@ -369,21 +370,6 @@ const desktopBuildHost = (
     doctorHost.clientRegistrations,
     resources,
   );
-
-const setupInstallerDiagnostic = (
-  value: string | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  const normalized = value
-    .replace(/\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\([0-9A-Za-z]|[@-Z\\^_])/gu, "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
-  if (normalized === "") return undefined;
-  return normalized.length <= 400
-    ? normalized
-    : `${normalized.slice(0, 397).trimEnd()}...`;
-};
 
 const clientConfigurationOperations = (
   resources: ArtifactResourceScope,

@@ -14,10 +14,10 @@ import {
   unsupportedInput,
 } from "../parseFailure.js";
 import {
-  binaryPlistCloneOffsetWidth,
   binaryDateRequiresExactSeconds,
   binaryPlistObjectEnd,
   binaryPlistUidNormalizationWidth,
+  type BinaryPlistScalarDecodePlan,
 } from "./plistScalars.js";
 
 const DEFAULT_PLIST_DECODE_BUDGET = "the property list decode budget";
@@ -293,33 +293,11 @@ export interface BinaryPlistValuePlan {
 }
 
 /** Preflight size and binary-key observations; XML keys are inspected by decode. */
-export interface PlistDecodePreflight {
+export interface PlistDecodePreflight extends Required<BinaryPlistScalarDecodePlan> {
   readonly binaryValuePlan?: BinaryPlistValuePlan;
   readonly estimatedBytes: number;
   /** Number of expanded references to precision-unknown overlapping dates. */
   readonly datePrecisionOverlapCount: number;
-  /** Unique reachable date records in the selected value graph. */
-  readonly reachableDateOffsets: readonly number[];
-  /** Precision-unknown date offsets requiring decoder-copy isolation. */
-  readonly overlappingDateOffsets: readonly number[];
-  /** Unique reachable 16-byte integer records in the selected value graph. */
-  readonly reachableWideIntegerOffsets: readonly number[];
-  /** Source offsets requiring isolated decoder-compatible scalar records. */
-  readonly overlappingWideIntegerOffsets: readonly number[];
-  /** Reachable integer and real source records for exact number association. */
-  readonly reachableNumericOffsets: readonly number[];
-  /** Reachable UID records cloned to one of plist@5's supported widths. */
-  readonly uidOffsetsToNormalize: readonly { offset: number; width: number }[];
-  /** Validated container headers and references needed for decoder-copy normalization. */
-  readonly containersToNormalize: readonly {
-    readonly offset: number;
-    readonly headerLength: number;
-    readonly references: readonly number[];
-  }[];
-  /** Decoder-supported width selected for the source offset table. */
-  readonly normalizedOffsetSize: number;
-  /** Decoder-supported width selected for array and dictionary references. */
-  readonly normalizedReferenceSize: number;
 }
 
 type BinaryObjectSpan = { readonly offset: number; readonly end: number };
@@ -349,6 +327,24 @@ const findOverlappingScalarOffsets = (
     maxPriorEnd = Math.max(maxPriorEnd, span.end);
   }
   return overlappingOffsets;
+};
+
+const TABLE_WIDTHS = [1, 2, 4, 8];
+
+const binaryPlistTableWidth = (
+  currentWidth: number,
+  maximumValue: number,
+): number | undefined => {
+  if (
+    TABLE_WIDTHS.includes(currentWidth) &&
+    (currentWidth === 8 || maximumValue < 2 ** (currentWidth * 8))
+  )
+    return currentWidth;
+  return TABLE_WIDTHS.find((width) =>
+    width === 8
+      ? maximumValue <= Number.MAX_SAFE_INTEGER
+      : maximumValue < 2 ** (width * 8),
+  );
 };
 
 /**
@@ -417,13 +413,10 @@ export const estimateBinaryPlistExpansion = (
       "plist",
       "binary plist table width cannot address its contents",
     );
-  const normalizedReferenceSize =
-    [1, 2, 4, 8].includes(referenceSize) &&
-    (referenceSize === 8 || objectCount < 2 ** (referenceSize * 8))
-      ? referenceSize
-      : [1, 2, 4, 8].find(
-          (width) => width === 8 || objectCount < 2 ** (width * 8),
-        );
+  const normalizedReferenceSize = binaryPlistTableWidth(
+    referenceSize,
+    objectCount,
+  );
   if (normalizedReferenceSize === undefined)
     throw malformedInput(
       "plist",
@@ -436,13 +429,11 @@ export const estimateBinaryPlistExpansion = (
   // Scalar projection may require a same-sized parser-compatible input copy
   // for wide integers and sub-millisecond dates. The scalar array decoder keeps
   // another input-sized copy; reserve both before allocation.
+  const exceeded = (stage: string) =>
+    decodeBudgetExceeded(`binary plist ${stage} exceeds ${budget}`, maxBytes);
   let estimate =
     bytes.length * (numberProjection ? 4 : 3) + objectCount * objectBytes;
-  if (estimate > maxBytes)
-    throw decodeBudgetExceeded(
-      `binary plist object table exceeds ${budget}`,
-      maxBytes,
-    );
+  if (estimate > maxBytes) throw exceeded("object table");
 
   const active = new Set<number>();
   const pending: Array<{
@@ -465,6 +456,29 @@ export const estimateBinaryPlistExpansion = (
     false,
     "binary-plist",
   );
+  const readExtendedLength = (markerOffset: number) => {
+    const marker = bytes[markerOffset] ?? 0;
+    if (marker >> 4 !== 1 || (marker & 0x0f) > 3)
+      throw malformedInput(
+        "plist",
+        "binary plist extended object size is invalid",
+      );
+    const width = 1 << (marker & 0x0f);
+    const size = readInteger(markerOffset + 1, width);
+    const cursor = markerOffset + 1 + width;
+    // A length record crossing the object area is truncated before its value is checked.
+    if (cursor > objectsEnd)
+      throw truncatedInput(
+        "plist",
+        "binary plist extended object size is truncated",
+      );
+    if (size < 0)
+      throw malformedInput(
+        "plist",
+        "binary plist extended object size is invalid",
+      );
+    return { size, cursor };
+  };
   const dictionaryKeys = new Map<number, string>();
   const readDictionaryKey = (object: number): string => {
     const prior = dictionaryKeys.get(object);
@@ -481,27 +495,7 @@ export const estimateBinaryPlistExpansion = (
       );
     let size = marker & 0x0f;
     let cursor = offset + 1;
-    if (size === 15) {
-      const extended = bytes[cursor] ?? 0;
-      if (extended >> 4 !== 1 || (extended & 15) > 3)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-      const width = 1 << (extended & 15);
-      size = readInteger(cursor + 1, width);
-      cursor += 1 + width;
-      if (cursor > objectsEnd)
-        throw truncatedInput(
-          "plist",
-          "binary plist extended object size is truncated",
-        );
-      if (size < 0)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-    }
+    if (size === 15) ({ size, cursor } = readExtendedLength(cursor));
     if (cursor + size * (type === 6 ? 2 : 1) > objectsEnd)
       throw truncatedInput("plist", "binary plist scalar object is truncated");
     let key = "";
@@ -520,11 +514,7 @@ export const estimateBinaryPlistExpansion = (
   const uidWidthsToNormalize = new Map<number, number>();
   const containersToNormalize = new Map<
     number,
-    {
-      readonly offset: number;
-      readonly headerLength: number;
-      readonly references: readonly number[];
-    }
+    PlistDecodePreflight["containersToNormalize"][number]
   >();
   const reachableDateOccurrences: number[] = [];
   while (pending.length > 0) {
@@ -543,11 +533,7 @@ export const estimateBinaryPlistExpansion = (
         "binary plist object references form a cycle, which a property list cannot represent",
       );
     estimate += expandedNodeBytes;
-    if (estimate > maxBytes)
-      throw decodeBudgetExceeded(
-        `binary plist reference expansion exceeds ${budget}`,
-        maxBytes,
-      );
+    if (estimate > maxBytes) throw exceeded("reference expansion");
     const offset = safeDeclaration(sourceLayout.objectOffset(entry.object));
     if (offset < 8 || offset >= objectsEnd)
       throw malformedInput("plist", "binary plist object offset is invalid");
@@ -610,30 +596,8 @@ export const estimateBinaryPlistExpansion = (
     }
     let size = marker & 0x0f;
     let cursor = offset + 1;
-    if (size === 0x0f && type !== 0 && type !== 8) {
-      const extMarker = bytes[cursor] ?? 0;
-      if (extMarker >> 4 !== 1 || (extMarker & 0x0f) > 3)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-      cursor += 1;
-      const integerSize = 1 << (extMarker & 0x0f);
-      size = readInteger(cursor, integerSize);
-      cursor += integerSize;
-      // The length record crossing the object area is missing bytes; a
-      // complete record whose value is not a safe length is invalid.
-      if (cursor > objectsEnd)
-        throw truncatedInput(
-          "plist",
-          "binary plist extended object size is truncated",
-        );
-      if (size < 0)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-    }
+    if (size === 0x0f && type !== 0 && type !== 8)
+      ({ size, cursor } = readExtendedLength(cursor));
     if (type === 4 || type === 5 || type === 6) {
       const byteLength = type === 6 ? size * 2 : size;
       if (cursor + byteLength > objectsEnd)
@@ -642,11 +606,7 @@ export const estimateBinaryPlistExpansion = (
           "binary plist scalar object is truncated",
         );
       estimate += type === 4 ? size + 4 * Math.ceil(size / 3) : byteLength * 2;
-      if (estimate > maxBytes)
-        throw decodeBudgetExceeded(
-          `binary plist scalar expansion exceeds ${budget}`,
-          maxBytes,
-        );
+      if (estimate > maxBytes) throw exceeded("scalar expansion");
       continue;
     }
     if (type !== 10 && type !== 13) continue;
@@ -661,10 +621,7 @@ export const estimateBinaryPlistExpansion = (
       (maxBytes - estimate) / expandedNodeBytes,
     );
     if (childCount > availableNodes - pendingObjectCount)
-      throw decodeBudgetExceeded(
-        `binary plist reference expansion exceeds ${budget}`,
-        maxBytes,
-      );
+      throw exceeded("reference expansion");
     const references = Array.from({ length: childCount }, (_, index) => {
       const reference = readInteger(
         cursor + index * referenceSize,
@@ -728,41 +685,31 @@ export const estimateBinaryPlistExpansion = (
       return cloneLength;
     },
   );
-  const normalizeOffsetWidth = (cloneLengths: readonly number[]) => {
-    if (cloneLengths.length === 0 && [1, 2, 4, 8].includes(offsetSize))
-      return offsetSize;
-    const width = binaryPlistCloneOffsetWidth(
-      offsetSize,
-      bytes.length,
-      cloneLengths,
-    );
-    if (width === undefined)
-      throw unsupportedInput(
-        "plist",
-        "binary plist object offset exceeds supported width",
-      );
-    return width;
-  };
   const chargeCloneExpansion = (scalarOffsets?: ReadonlySet<number>) => {
     const cloneLengths = [
       ...uidOffsetsToNormalize.map(({ width }) => width + 1),
       ...containerCloneLengths,
       ...Array.from(scalarOffsets ?? [], () => 9),
     ];
-    const normalizedOffsetSize = normalizeOffsetWidth(cloneLengths);
+    const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
+    const normalizedOffsetSize =
+      cloneLengths.length === 0 && TABLE_WIDTHS.includes(offsetSize)
+        ? offsetSize
+        : binaryPlistTableWidth(offsetSize, bytes.length + cloneBytes);
+    if (normalizedOffsetSize === undefined)
+      throw unsupportedInput(
+        "plist",
+        "binary plist object offset exceeds supported width",
+      );
     if (
       cloneLengths.length > 0 ||
       normalizedOffsetSize !== offsetSize ||
       normalizedReferenceSize !== referenceSize
     ) {
-      const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
       estimate += 2 * (cloneBytes + objectCount * normalizedOffsetSize + 32);
       if (estimate > maxBytes) {
         const stage = scalarOffsets === undefined ? "UID-copy" : "scalar-copy";
-        throw decodeBudgetExceeded(
-          `binary plist ${stage} expansion exceeds ${budget}`,
-          maxBytes,
-        );
+        throw exceeded(`${stage} expansion`);
       }
     }
     return normalizedOffsetSize;
