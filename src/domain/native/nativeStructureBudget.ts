@@ -5,7 +5,7 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   NATIVE_STRUCTURE_LIMIT,
-  type BinaryResourceFailure,
+  isNativeStructureFailure,
 } from "../binaryContainer.js";
 import { parameterBudgetLimit } from "../parameterBudget.js";
 import { parseLimitConstraint } from "../parseFailureAnalysisError.js";
@@ -68,11 +68,13 @@ export const nativeStructureLimit = (
  */
 export const nativeStructureConstraint = (
   operation: string,
-  failure: BinaryResourceFailure,
+  failure: unknown,
   path?: string,
-): AnalysisResourceConstraintError =>
-  parseLimitConstraint(operation, "memory", failure, {
-    ...(path === undefined ? {} : { path }),
-    retryable: false,
-    limit: nativeStructureLimit(failure.maximum_bytes),
-  });
+): AnalysisResourceConstraintError | undefined =>
+  isNativeStructureFailure(failure)
+    ? parseLimitConstraint(operation, "memory", failure, {
+        ...(path === undefined ? {} : { path }),
+        retryable: false,
+        limit: nativeStructureLimit(failure.maximum_bytes),
+      })
+    : undefined;

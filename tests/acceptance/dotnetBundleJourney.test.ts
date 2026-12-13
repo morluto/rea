@@ -11,10 +11,8 @@ import { cArchiveExecutable } from "../../src/artifacts/pyinstaller/CArchive.fix
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import {
-  analysisViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";

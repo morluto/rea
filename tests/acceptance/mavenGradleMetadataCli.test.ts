@@ -7,6 +7,7 @@ import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/m
 import { parseMcpEvidenceBundle } from "../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
+  gradleArtifactSelectorFixtures,
   gradleModuleFixture,
   mavenPomFixture,
   mavenPropertyValuesFixture,
@@ -283,6 +284,10 @@ const recordedGradleDeclarations = {
   coordinates: { group_id: " g", artifact_id: "m ", version: " 1 " },
   gradle: {
     format_version: " 1.1 ",
+    component_metadata: {
+      url: "HTTPS://Example.invalid/owner/../root.module",
+      url_credentials_redacted: true,
+    },
     created_by_gradle: "8.0 ",
     variants: [
       { name: "api", category: " platform ", usage: " api " },
@@ -336,7 +341,12 @@ cliTest(
         "demo.module",
         JSON.stringify({
           formatVersion: " 1.1 ",
-          component: { group: " g", module: "m ", version: " 1 " },
+          component: {
+            group: " g",
+            module: "m ",
+            version: " 1 ",
+            url: "HTTPS://user:password@Example.invalid/owner/../root.module",
+          },
           createdBy: { gradle: { version: "8.0 " } },
           variants: [
             {
@@ -514,6 +524,47 @@ cliTest(
       version_kind: "range",
       variant: "demoPlatform",
     });
+  },
+);
+
+cliTest(
+  "reports the artifact a Gradle dependency selects, as its POM does",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-selector-cli-");
+    const rows = async (name: string, source: string) => {
+      const path = join(root, name);
+      await writeFile(path, source);
+      const result = await inspectMetadataJson(cli, path);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const report = outputSchema.parse(result.json).normalized_result;
+      return report.dependencies.map(
+        ({ artifact_id, classifier, type }) =>
+          [artifact_id, classifier, type] as const,
+      );
+    };
+    const module = await rows(
+      "demo-1.0.module",
+      gradleArtifactSelectorFixtures.module,
+    );
+    const pom = await rows("demo-1.0.pom", gradleArtifactSelectorFixtures.pom);
+    expect(module).toEqual([
+      ["netty-transport-native-epoll", "linux-x86_64", "jar"],
+      ["netty-transport-native-epoll", "linux-aarch_64", "jar"],
+      ["ext-only", null, "aar"],
+      ["plain", null, null],
+      ["natives", "natives-linux", "zip"],
+    ]);
+    expect(pom).toHaveLength(module.length);
+    // Gradle's POM omits the default jar type and groups rows by scope.
+    expect(pom).toEqual(
+      expect.arrayContaining(
+        module.map(([artifact, classifier, type]) => [
+          artifact,
+          classifier,
+          type === "jar" ? null : type,
+        ]),
+      ),
+    );
   },
 );
 

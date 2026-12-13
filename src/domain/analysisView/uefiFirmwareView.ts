@@ -16,20 +16,14 @@ import {
   type UefiInspectResult,
   type UefiSectionRecord,
 } from "../uefi/uefiFirmwareAnalysis.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { indexedRow, pickFields } from "./selectViewRows.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   parentArtifactPath,
   validateAnalysisViewSubject,
-  type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 
 const inspection = uefiResultSchemas.inspect_uefi_firmware;
 const volumeRecord = inspection.shape.firmware_volumes.element;
@@ -157,8 +151,6 @@ export const uefiFirmwareSummarySchema = uefiFirmwarePageContextSchema.extend({
 });
 type PageContext = z.output<typeof uefiFirmwarePageContextSchema>;
 type Summary = z.output<typeof uefiFirmwareSummarySchema>;
-
-const readReport = createAnalysisViewResultReader(inspection);
 
 interface FileEntry {
   readonly volume: string;
@@ -307,53 +299,43 @@ const selectedRows = (
 };
 
 /** Page retained UEFI cartography without rerunning the parser or reopening the image. */
-export const projectUefiFirmwareView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView | UefiFirmwareView>(
-    admitted,
-    "summary",
-    "uefi-firmware",
-  );
-  if (view === undefined)
-    return invalidAnalysisView(
-      "UEFI firmware Evidence supports summary and uefi-firmware views.",
+export const projectUefiFirmwareView = createReportProjector(
+  inspection,
+  ["summary", "uefi-firmware"],
+  "UEFI firmware Evidence supports summary and uefi-firmware views.",
+  (parent, view: SummaryAnalysisView | UefiFirmwareView, r) => {
+    const bound = validateAnalysisViewSubject(
+      parent.subject,
+      r.flash_image.sha256,
     );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const bound = validateAnalysisViewSubject(
-    parent.subject,
-    r.flash_image.sha256,
-  );
-  if (!bound.ok) return bound;
-  const index = cachedFirmwareIndex(r) ?? buildFirmwareIndex(r);
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_uefi_firmware"),
-    artifact: {
-      path:
-        evidenceSubjectTarget(parent.subject)?.path ??
-        parentArtifactPath(parent),
-      sha256: r.flash_image.sha256,
-    },
-    limitations: boundedViewLimitations(parent, r.limitations),
-    unknowns: [
-      "Page exhaustion covers retained rows only; volumes, files and sections beyond the parser's depth, volume or file limits remain unmapped.",
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(
-      shared,
+    if (!bound.ok) return bound;
+    const index = cachedFirmwareIndex(r) ?? buildFirmwareIndex(r);
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_uefi_firmware"),
+      artifact: {
+        path:
+          evidenceSubjectTarget(parent.subject)?.path ??
+          parentArtifactPath(parent),
+        sha256: r.flash_image.sha256,
+      },
+      limitations: boundedViewLimitations(parent, r.limitations),
+      unknowns: [
+        "Page exhaustion covers retained rows only; volumes, files and sections beyond the parser's depth, volume or file limits remain unmapped.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(
+        shared,
+        view,
+        firmwareSummary(r, index),
+        r.firmware_volumes.length,
+      );
+    const envelope = {
+      ...shared,
+      kind: view.kind,
       view,
-      firmwareSummary(r, index),
-      r.firmware_volumes.length,
-    );
-  const envelope = {
-    ...shared,
-    kind: view.kind,
-    view,
-    uefi_firmware: index.context,
-  };
-  return ok({ ...envelope, ...selectedRows(view, r, index, envelope) });
-};
+      uefi_firmware: index.context,
+    };
+    return ok({ ...envelope, ...selectedRows(view, r, index, envelope) });
+  },
+);

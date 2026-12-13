@@ -330,6 +330,7 @@ export class DecompileExport {
     relativePath: string,
     bytes: Buffer,
     staged: StagedExportFile,
+    legacyDigest?: () => string,
   ): Promise<FileCommit> {
     return commitFunctionFile(
       this.root,
@@ -337,6 +338,7 @@ export class DecompileExport {
       bytes,
       staged,
       this.resources,
+      legacyDigest,
     );
   }
 
@@ -496,7 +498,11 @@ const truncateJournal = async (
 
 export type FileCommit =
   | { readonly status: "written"; readonly sha256: string }
-  | { readonly status: "matched"; readonly sha256: string }
+  | {
+      readonly status: "matched";
+      readonly sha256: string;
+      readonly format: "current" | "legacy";
+    }
   | { readonly status: "conflict" }
   | { readonly status: "io" }
   | { readonly status: "error"; readonly error: AnalysisError };
@@ -511,6 +517,7 @@ const commitFunctionFile = async (
   bytes: Buffer,
   staged: StagedExportFile,
   resources: ExportResources,
+  legacyDigest: (() => string) | undefined,
 ): Promise<FileCommit> => {
   const finalPath = join(root, relativePath);
   if (
@@ -550,9 +557,11 @@ const commitFunctionFile = async (
       ),
     };
   if (typeof existing !== "string") return { status: "io" };
-  return existing === digest
-    ? { status: "matched", sha256: digest }
-    : { status: "conflict" };
+  if (existing === digest)
+    return { status: "matched", sha256: existing, format: "current" };
+  if (existing === legacyDigest?.())
+    return { status: "matched", sha256: existing, format: "legacy" };
+  return { status: "conflict" };
 };
 
 const missingOrRejected = async (

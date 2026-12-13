@@ -164,10 +164,8 @@ export const runOnSessionTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      callerInputPath: sessionTarget,
+      ...delivery,
     });
   };
 
@@ -253,6 +251,7 @@ export const runDirectOnTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
+      callerInputPath: sessionTarget,
       detail: delivery.detail,
       evidenceOutput,
       rerunRecoversResult: delivery.rerunRecoversResult,
@@ -394,10 +393,7 @@ export const deliverWithService =
       providerId,
       operation: context.operation,
       signal: context.signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      ...delivery,
     });
   };
 

@@ -113,7 +113,7 @@ export const completeEvidenceCliArguments = async (arguments_, cwd) => {
 /** The arguments for one MCP tool call that reads complete Evidence. */
 export const completeEvidenceToolArguments = async (name, arguments_) => {
   budgetedOperations ??= new Set(
-    (await import("../../dist/domain/agentBudgetOperations.js"))
+    (await import("../../dist/domain/analysisView/retainedViewOperations.js"))
       .AGENT_BUDGET_OPERATIONS,
   );
   if (!budgetedOperations.has(name)) return arguments_;

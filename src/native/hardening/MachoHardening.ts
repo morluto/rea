@@ -32,6 +32,7 @@ import {
 import {
   type BinaryHardeningImage,
   type BinaryHardeningRow,
+  observedHardeningRow as row,
   type BinaryHardeningSlice,
   MACHO_HARDENING_PROPERTIES,
   MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
@@ -71,23 +72,6 @@ const MH_PIE = 0x200000;
 const MH_NO_HEAP_EXECUTION = 0x1000000;
 const CPU_TYPE_ARM64 = 0x0100000c;
 const MAPPING_BUDGET = 4096;
-
-const row = (
-  property: BinaryHardeningRow["property"],
-  state: BinaryHardeningRow["state"],
-  basis: string,
-  location: BinaryHardeningRow["location"] = null,
-  note: string | null = null,
-  nextProbe: string | null = null,
-): BinaryHardeningRow => ({
-  property,
-  state,
-  confidence: "observed",
-  basis,
-  location,
-  note,
-  next_probe: nextProbe,
-});
 
 type SliceRef = {
   readonly thin: boolean;
