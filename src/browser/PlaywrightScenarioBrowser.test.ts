@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
@@ -287,7 +288,7 @@ it("supplies and cleans up an Android artifactsDir for connectOverCDP", async ()
           {
             pages: () => [page],
             newCDPSession: async () =>
-              ({
+              Object.assign(new EventEmitter(), {
                 send: async () => ({
                   targetInfo: { targetId: "page-android" },
                 }),
@@ -619,18 +620,18 @@ const attachedBrowserFixture = (
   } = {},
   commandTimeoutMs?: number,
 ) => {
-  const discoverySession = {
+  const discoverySession = Object.assign(new EventEmitter(), {
     send: vi.fn(async () => ({ targetInfo: { targetId: "page-1" } })),
     detach: vi.fn(async () => undefined),
-  } as unknown as CDPSession;
-  const environmentSession = {
+  }) as unknown as CDPSession;
+  const environmentSession = Object.assign(new EventEmitter(), {
     // Chromium acknowledges an Emulation command with an empty result object.
     send: vi.fn(
       async (method: string, parameters?: unknown) =>
         (await callbacks.send?.(method, parameters)) ?? {},
     ),
     detach: vi.fn(callbacks.detach ?? (async () => undefined)),
-  } as unknown as CDPSession;
+  }) as unknown as CDPSession;
   const page = {
     emulateMedia: vi.fn(callbacks.emulateMedia ?? (async () => undefined)),
     isClosed: vi.fn(callbacks.isTargetClosed ?? (() => false)),
@@ -1380,7 +1381,7 @@ it("applies command_timeout_ms to primary target lookup when service workers are
       {
         pages: () => [{} as Page],
         newCDPSession: async () =>
-          ({
+          Object.assign(new EventEmitter(), {
             send: async () => {
               await lookup.hold();
               return { targetInfo: { targetId } };
@@ -1692,7 +1693,7 @@ it("retries Android artifactsDir removal after a late handshake without re-closi
                 {
                   pages: () => [secondPage],
                   newCDPSession: async () =>
-                    ({
+                    Object.assign(new EventEmitter(), {
                       send: async () => ({
                         targetInfo: { targetId: "late-connect-android-target" },
                       }),
