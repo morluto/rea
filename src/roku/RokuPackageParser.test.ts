@@ -535,10 +535,10 @@ it("counts malformed manifest warnings in the report budget", async () => {
   const bytes = await rokuPackageFixture({
     manifest: "bad line\n".repeat(100),
   });
-  await expect(parse(bytes, { max_report_bytes: 2048 })).rejects.toMatchObject({
+  await expect(parse(bytes, { max_report_bytes: 4096 })).rejects.toMatchObject({
     failure: {
       kind: "limit",
-      limit: { name: "max_report_bytes", maximum: 2048 },
+      limit: { name: "max_report_bytes", maximum: 4096 },
     },
   });
   const report = await parse(bytes, { max_report_bytes: 64 * 1024 });

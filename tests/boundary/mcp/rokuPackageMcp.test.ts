@@ -167,12 +167,12 @@ mcpTest(
       );
       const refused = await client.callTool({
         name: "inspect_roku_package",
-        arguments: { path, max_report_bytes: 2048 },
+        arguments: { path, max_report_bytes: 4096 },
       });
       expect(refused.isError).toBe(true);
       expect(parseMcpToolError(refused).error).toMatchObject({
         details: {
-          limit: { parameter: "max_report_bytes", effective_value: 2048 },
+          limit: { parameter: "max_report_bytes", effective_value: 4096 },
         },
       });
       const response = await client.callTool({
