@@ -12,8 +12,6 @@
 
 ### Fixes
 
-- Bound UF2 numbering diagnostics while preserving every group, count and payload. [#17914](https://github.com/morluto/rea/pull/17914). Thanks @Afloat16.
-
 - Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
 
 - Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.
@@ -49,6 +47,8 @@
 - Preserve tensor names and JSON pointers in Python 2 OrderedDict model checkpoints while retaining key identity and bounded inspection. [#18637](https://github.com/morluto/rea/pull/18637). Thanks @Plastic-time.
 
 - Bound native load-image pages by their serialized size while retaining oversized observations, selected fields and source-order continuation. [#18566](https://github.com/morluto/rea/pull/18566). Thanks @ShuaixinHuang01.
+
+- Bound UF2 numbering diagnostics while preserving every group, count and payload. [#17914](https://github.com/morluto/rea/pull/17914). Thanks @Afloat16.
 
 - Report oversized JavaScript package wildcard substitutions as unavailable before allocation, preserving the selected target and source evidence. [#18589](https://github.com/morluto/rea/issues/18589).
 
