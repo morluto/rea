@@ -514,6 +514,15 @@ describe("ZCode fallback admission", () => {
 });
 
 describe("ZCode disabled registrations", () => {
+  const zcodeClientWithFallback = async (contents: string) => {
+    const { home, client } = await zcodeClient();
+    const fallback = client.zcodeFallbackPath;
+    if (fallback === undefined) throw new Error("missing ZCode fallback path");
+    await mkdir(join(home, ".agents"), { recursive: true });
+    await writeFile(fallback, contents);
+    return { home, client, fallback };
+  };
+
   it("reports enable: false as stale and repairs it on setup", async () => {
     const { home, client } = await zcodeClient();
     await writeFile(
@@ -552,12 +561,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports the effective same-scope fallback registration and source path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, fallback } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: command[0], args: command.slice(1) },
@@ -573,11 +577,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports a selected fallback parse failure as invalid at its source path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(fallback, "{ malformed");
+    const { home, fallback } = await zcodeClientWithFallback("{ malformed");
 
     expect(await readZcodeStatus(home)).toMatchObject({
       config_path: fallback,
@@ -586,12 +586,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports disabled fallback registrations as stale at the fallback path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, fallback } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: command[0], args: command.slice(1), enable: false },
@@ -610,12 +605,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("prefers a nonempty native server table over the fallback", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, client } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: "fallback-command", args: ["mcp"] },
