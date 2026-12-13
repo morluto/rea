@@ -5,6 +5,7 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { NativeCommandCapture } from "../providers/NativeCommandRunner.js";
+import { projectCarPlayEntitlements } from "../domain/apple/carPlay.js";
 import {
   codeSignArchitectures,
   isNativeOperation,
@@ -201,6 +202,46 @@ describe("parseEntitlements", () => {
       expect.stringContaining("1 negative-zero real value"),
       expect.stringContaining("1 XML scalar value"),
     ]);
+  });
+
+  it("projects CarPlay video support from codesign entitlement XML", () => {
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<plist version="1.0"><dict>',
+      "<key>com.apple.developer.carplay-video</key><true/>",
+      "<key>com.apple.developer.carplay-audio</key><true/>",
+      "<key>com.apple.security.app-sandbox</key><true/>",
+      "</dict></plist>",
+    ].join("\n");
+    expect(projectCarPlayEntitlements(parseEntitlements(xml).value)).toEqual({
+      status: "observed",
+      entitlements: [
+        {
+          entitlement: "com.apple.developer.carplay-audio",
+          category: "audio",
+          deprecated: false,
+          enabled: true,
+        },
+        {
+          entitlement: "com.apple.developer.carplay-video",
+          category: "video",
+          deprecated: false,
+          enabled: true,
+        },
+      ],
+      categories: ["audio", "video"],
+      video_supported: true,
+    });
+    expect(
+      projectCarPlayEntitlements(
+        parseEntitlements("Executable=/app/bin\n").value,
+      ),
+    ).toEqual({
+      status: "unknown",
+      entitlements: [],
+      categories: [],
+      video_supported: null,
+    });
   });
 });
 

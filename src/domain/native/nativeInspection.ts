@@ -5,6 +5,10 @@ import { digestSchema } from "../digests.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonValueSchema } from "../jsonValue.js";
 import { machoSliceEncryptionSchema } from "../apple/machoEncryption.js";
+import {
+  carPlayEntitlementsSchema,
+  carPlayInfoPlistSchema,
+} from "../apple/carPlay.js";
 
 const hexAddress = z.string().regex(/^0x[a-fA-F0-9]+$/u);
 const bytesHex = z.string().regex(/^(?:[0-9a-f]{2})*$/u);
@@ -230,6 +234,11 @@ export const inspectSignatureSchema = z.object({
   authorities: z.array(z.string()),
   designated_requirement: z.string().nullable(),
   entitlements: jsonValueSchema.nullable(),
+  carplay: carPlayEntitlementsSchema
+    .exactOptional()
+    .describe(
+      "CarPlay entitlement categories derived from `entitlements`, including video_supported for the CarPlay video app entitlement; omitted in older Evidence.",
+    ),
   timestamp: z.string().nullable(),
   hardened_runtime: z.boolean().nullable(),
   /** Which slice the facts above describe, and what is known of the others. */
@@ -273,6 +282,11 @@ export const inspectPlistSchema = z.object({
     version: z.string().nullable(),
     short_version: z.string().nullable(),
   }),
+  carplay: carPlayInfoPlistSchema
+    .exactOptional()
+    .describe(
+      "CarPlay scene declaration projected from `value`'s UIApplicationSceneManifest; omitted in older Evidence.",
+    ),
   source_path: z.string(),
   source_sha256: digestSchema
     .optional()

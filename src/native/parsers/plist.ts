@@ -51,6 +51,10 @@ import {
   XmlPlistTextDecodeError,
 } from "../../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  projectCarPlayInfoPlist,
+  type CarPlayInfoPlist,
+} from "../../domain/apple/carPlay.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 /**
@@ -77,10 +81,11 @@ export interface PlistBundleMetadata {
   readonly short_version: string | null;
 }
 
-/** One decoded plist with bundle metadata and decoding limitations. */
+/** One decoded plist with bundle metadata, CarPlay facts and limitations. */
 export interface ParsedPlist {
   readonly value: unknown;
   readonly bundle: PlistBundleMetadata;
+  readonly carplay: CarPlayInfoPlist;
   readonly limitations: readonly string[];
 }
 
@@ -259,6 +264,7 @@ const projectPlistJsonAttempt = (
   return ok({
     value,
     bundle: projectPlistBundle(value),
+    carplay: projectCarPlayInfoPlist(value),
     limitations: [
       ...negativeZeroLimitations(negativeZeroRealCount),
       ...numbers.limitations(),
@@ -338,6 +344,7 @@ const projectPlistXml = (
   return ok({
     value,
     bundle: projectPlistBundle(value),
+    carplay: projectCarPlayInfoPlist(value),
     limitations: [
       ...projectedScalarLimitations(projected),
       ...numbers.limitations(),
@@ -393,6 +400,7 @@ export const parsePlistBinary = (
     return ok({
       value,
       bundle: projectPlistBundle(value),
+      carplay: projectCarPlayInfoPlist(value),
       limitations: [
         ...projectedScalarLimitations(projected),
         ...(expansion.datePrecisionOverlapCount === 0

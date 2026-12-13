@@ -562,6 +562,7 @@ export const nativePlistObservation = (input: {
     format,
     value: parsed.value,
     bundle: parsed.bundle,
+    carplay: parsed.carplay,
     source_path: path,
     source_sha256: sourceSha256,
     ...(resourceRoot === undefined

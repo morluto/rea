@@ -94,6 +94,7 @@ import {
 } from "../domain/analysisErrorBase.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { machoKnownCodeSignSelector } from "../domain/apple/machoArchitectureSelection.js";
+import { projectCarPlayEntitlements } from "../domain/apple/carPlay.js";
 import {
   bundleExecutableProvenance,
   type BundleExecutableProvenance,
@@ -835,6 +836,7 @@ class NativeMacOSClient implements AnalysisClient {
           : { bundle_provenance: bundleProvenance }),
         designated_requirement: requirementText,
         entitlements: entitlementValue.value,
+        carplay: projectCarPlayEntitlements(entitlementValue.value),
         slices: {
           described,
           architectures,
