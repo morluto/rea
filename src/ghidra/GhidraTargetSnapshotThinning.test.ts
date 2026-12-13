@@ -142,20 +142,23 @@ describe("Ghidra universal Mach-O import thinning", () => {
     expect(session.targetSourceSha256).toBe(sha256(slice));
   });
 
-  it("keeps the main import for two slices of one architecture family", async () => {
+  it("imports only the admitted slice when the FAT slices share an architecture family", async () => {
     const bytes = largeUniversal([
       { cpu: 0x0100000c, offset: 4096, size: 8480 },
       { cpu: 0x0100000c, offset: 16384, size: 8480 },
     ]);
-    // The second slice is arm64e; Ghidra's loader, not admission, picks one.
+    // The second slice is arm64e. Both FAT records map to the arm64 family.
     bytes.writeUInt32BE(2, 8 + 20 + 4);
     bytes.writeUInt32BE(2, 16384 + 8);
-    const { target } = await universalTarget(bytes, "arm64");
+    const { target, slice } = await universalTarget(bytes, "arm64");
     expect(target.availableArchitectures).toEqual(["arm64"]);
+    expect(target.universalSlices).toHaveLength(2);
     const { session, bytes: imported } = await launchedImport(target);
-    expect(imported.equals(bytes)).toBe(true);
-    expect(session.targetSha256).toBe(target.sha256);
-    expect(session.targetFileOffsetBase).toBeUndefined();
+    expect(imported.equals(slice)).toBe(true);
+    expect(session.targetSha256).toBe(sha256(slice));
+    expect(session.targetSha256).not.toBe(target.sha256);
+    expect(session.targetFileOffsetBase).toBe(target.universalSlice.offset);
+    expect(session.targetFileOffsetBase).toBeGreaterThan(0);
     expect(session.targetSourceSha256).toBeUndefined();
   });
 
