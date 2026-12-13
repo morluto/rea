@@ -1,6 +1,7 @@
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
+import { byteBoundedList } from "../boundedList.js";
 import { squirrelPackageSchema } from "../squirrel/squirrelPackage.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -20,6 +21,9 @@ const releaseCheckStatusSchema =
   squirrelPackageSchema.shape.releases.unwrap().shape.entries.element.shape
     .check.shape.status;
 
+/** Serialized bytes the package list may use, half the default 32 KiB agent budget. */
+const PACKAGE_LIST_BYTES = 16 * 1024;
+
 /** Payload location, package identities and check counts; member and file rows stay in the complete parent. */
 export const squirrelPackageSummarySchema = squirrelPackageSchema
   .pick({ artifact: true, kind: true, flavor: true, coverage: true })
@@ -37,23 +41,30 @@ export const squirrelPackageSummarySchema = squirrelPackageSchema
         checks: z.partialRecord(releaseCheckStatusSchema, count),
       })
       .nullable(),
-    packages: z.array(
-      packageSchema
-        .pick({
-          name: true,
-          source: true,
-          sha1: true,
-          bytes: true,
-          kind: true,
-          flavor: true,
-          identity: true,
-          app_root: true,
-          electron: true,
-          entries: true,
-          coverage: true,
-        })
-        .extend({ app_file_count: count, delta_part_count: count }),
-    ),
+    packages: z
+      .strictObject({
+        items: z.array(
+          packageSchema
+            .pick({
+              name: true,
+              source: true,
+              sha1: true,
+              bytes: true,
+              kind: true,
+              flavor: true,
+              identity: true,
+              app_root: true,
+              electron: true,
+              entries: true,
+              coverage: true,
+            })
+            .extend({ app_file_count: count, delta_part_count: count }),
+        ),
+        omitted: count,
+      })
+      .describe(
+        `Leading packages within ${String(PACKAGE_LIST_BYTES)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
+      ),
     limitation_count: count,
   });
 
@@ -99,12 +110,15 @@ export const projectSquirrelPackageView = (
             malformed_line_count: report.releases.malformed_lines.length,
             checks,
           },
-    packages: report.packages.map(
-      ({ app_files, delta_parts, nuspec: _nuspec, ...entry }) => ({
-        ...entry,
-        app_file_count: app_files.length,
-        delta_part_count: delta_parts.length,
-      }),
+    packages: byteBoundedList(
+      report.packages.map(
+        ({ app_files, delta_parts, nuspec: _nuspec, ...entry }) => ({
+          ...entry,
+          app_file_count: app_files.length,
+          delta_part_count: delta_parts.length,
+        }),
+      ),
+      PACKAGE_LIST_BYTES,
     ),
     limitation_count: report.limitations.length,
   };
