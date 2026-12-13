@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **release-exposure:** summary.no_exposure_observed_in_assessed_checks is now nullable. It is null when no check was assessed (previously true). A consumer that read the flag as a strict boolean must treat null as "unknown", not as "no exposure".
 * **javascript:** report React Native bundles, including Hermes bytecode, as application JavaScript ([#15135](https://github.com/morluto/rea/issues/15135))
 * **nuget:** dependency_groups[].dependencies[].development_dependency is removed. Read identity.development_dependency instead.
 * **sqlite:** inspect_sqlite_database with detail omitted now returns its retained summary when complete Evidence exceeds the agent result budget in a session that can page it. Pass detail "complete" (CLI --detail complete) for complete inline delivery.
@@ -431,6 +432,7 @@
 * **process:** restrict allowBatch Windows PATH search to image and batch extensions ([#19178](https://github.com/morluto/rea/issues/19178)) ([a6aee78](https://github.com/morluto/rea/commit/a6aee78bede005e120f21849dfb172ed788d128e))
 * **providers:** state FairPlay ciphertext ranges on results from an encrypted Mach-O slice ([#15175](https://github.com/morluto/rea/issues/15175)) ([e297cdb](https://github.com/morluto/rea/commit/e297cdb5443a5617a84431560982237162befea5))
 * **python:** bound python-pyc pages by bytes ([#18599](https://github.com/morluto/rea/issues/18599)) ([b652fc5](https://github.com/morluto/rea/commit/b652fc54b592ce547365123de3a927dfcd09ca53))
+* **release-exposure:** keep absence of exposure unknown without assessed checks ([#15133](https://github.com/morluto/rea/issues/15133)) ([a1b63c5](https://github.com/morluto/rea/commit/a1b63c5d867ca4452592bdd1ed6b0f5aa4e16c9f))
 * **release:** bind every publication preflight to its target branch ([#15232](https://github.com/morluto/rea/issues/15232)) ([8c34914](https://github.com/morluto/rea/commit/8c3491439edefc9492457989d3a13f77fbd16b2c))
 * **release:** confirm npm absence with an exact-version lookup ([#15233](https://github.com/morluto/rea/issues/15233)) ([fbb113b](https://github.com/morluto/rea/commit/fbb113b0d0a15f762ad9492e3c4953b5f5297b60))
 * **release:** preserve migration diagrams during release-note verification ([#19034](https://github.com/morluto/rea/issues/19034)) ([63c5d72](https://github.com/morluto/rea/commit/63c5d726bb14863336cb55830cc7723c8b6d654c))
@@ -2910,6 +2912,7 @@
 * **desktop:** share XML pointer fixtures ([#16428](https://github.com/morluto/rea/issues/16428)) ([6df357f](https://github.com/morluto/rea/commit/6df357fcb479455e43b090c4196d0153e1c8879f))
 * **desktop:** share XML sibling guard fixtures ([#16464](https://github.com/morluto/rea/issues/16464)) ([473869a](https://github.com/morluto/rea/commit/473869a7e6923329d74e4642c789160073a99dc3))
 * **desktop:** share zipped model fixtures ([#16906](https://github.com/morluto/rea/issues/16906)) ([6f46b12](https://github.com/morluto/rea/commit/6f46b12192cdd5c9a53d2d4fd3296b393b28cf3d))
+* **desktop:** verify filtered diagnostic continuation over MCP ([#19284](https://github.com/morluto/rea/issues/19284)) ([b345141](https://github.com/morluto/rea/commit/b345141d9d659c9011f4534652df1ae0cfbd3dbf))
 * **devicetree:** share coverage fixtures ([#17132](https://github.com/morluto/rea/issues/17132)) ([e78e988](https://github.com/morluto/rea/commit/e78e988c095017fab633f1c3ae4bd4e94d2f379b))
 * **devicetree:** share empty-root fixture setup ([#17285](https://github.com/morluto/rea/issues/17285)) ([560a772](https://github.com/morluto/rea/commit/560a77289ac01d5944c24fe76aa2163380e90465))
 * **dfuse:** share single-target fixture construction ([#17314](https://github.com/morluto/rea/issues/17314)) ([a024f7a](https://github.com/morluto/rea/commit/a024f7af1975eae458c3d71e88da7f6fe51f11ff))
@@ -2955,6 +2958,7 @@
 * **environment:** share the optional reference test exemplar ([#17559](https://github.com/morluto/rea/issues/17559)) ([67bc13b](https://github.com/morluto/rea/commit/67bc13b79f9e3899bb3adcb9aa27a8d6bb835aeb))
 * **environment:** share varied-call bundle fixtures ([#15800](https://github.com/morluto/rea/issues/15800)) ([6a6f1f8](https://github.com/morluto/rea/commit/6a6f1f827ccf1bfbcb76829830f8c4b3888c978a))
 * **erlang:** share BEAM chunk framing ([#16184](https://github.com/morluto/rea/issues/16184)) ([24573a2](https://github.com/morluto/rea/commit/24573a2a0f964cceb995d1c87a5492f0379bd8dc))
+* **erlang:** verify multibyte import continuation over MCP ([#19285](https://github.com/morluto/rea/issues/19285)) ([170e56e](https://github.com/morluto/rea/commit/170e56ecc23d366dbfe3cde7df1d00a56c9afa91))
 * **esp-nvs:** share empty service report fixtures ([#16088](https://github.com/morluto/rea/issues/16088)) ([e3496a5](https://github.com/morluto/rea/commit/e3496a5c95faa21bd11abf35b67d0c39cd82a71f))
 * **esp-nvs:** share MCP client setup ([#17270](https://github.com/morluto/rea/issues/17270)) ([5bc6fee](https://github.com/morluto/rea/commit/5bc6feed5e18d58d3f4a77ea8e8249bdd04f4e1f))
 * **esp:** share flash layout plan fixtures ([#17319](https://github.com/morluto/rea/issues/17319)) ([eabe6b8](https://github.com/morluto/rea/commit/eabe6b80dca74a2821727df86ff210377d3fd046))
@@ -3023,6 +3027,7 @@
 * **gpu:** share successful inspection assertions ([#17354](https://github.com/morluto/rea/issues/17354)) ([8bb9c0a](https://github.com/morluto/rea/commit/8bb9c0a62fd3b6960f22cf12809d776e29a6708d))
 * **gpu:** share validated CLI Evidence parsing ([#17258](https://github.com/morluto/rea/issues/17258)) ([64681ef](https://github.com/morluto/rea/commit/64681efda72684b088179fb8f9c71fd76c67dc79))
 * **graphql:** share file-size refusal expectation ([#17228](https://github.com/morluto/rea/issues/17228)) ([87935d1](https://github.com/morluto/rea/commit/87935d15aadae2dba25610b81a5403d4a67b44d9))
+* **graphql:** verify retained type identity across MCP pages ([#19282](https://github.com/morluto/rea/issues/19282)) ([05d5123](https://github.com/morluto/rea/commit/05d5123c90a0642538e1bc00654696e66d847e0b))
 * **graph:** share canonical module fixtures ([#16801](https://github.com/morluto/rea/issues/16801)) ([6697f68](https://github.com/morluto/rea/commit/6697f6842e6618fb439e5b0faaaf757f527027ff))
 * **graph:** share destructuring edge lookups ([#16831](https://github.com/morluto/rea/issues/16831)) ([7e4e503](https://github.com/morluto/rea/commit/7e4e50379652de15311a39b921d79708fcc9e7c4))
 * **guards:** share optional-fact default assertions ([#16757](https://github.com/morluto/rea/issues/16757)) ([6d3b582](https://github.com/morluto/rea/commit/6d3b582215e25c480a1fa36072fe3dc9ce336b9a))
@@ -3145,6 +3150,7 @@
 * **macos-pkg:** wait for paused streams before cancelling ([#18592](https://github.com/morluto/rea/issues/18592)) ([5543d44](https://github.com/morluto/rea/commit/5543d44ae4ce3d0f8d6fbe611e5875ced9341d16))
 * **macos:** share package resource fork fixtures ([#16315](https://github.com/morluto/rea/issues/16315)) ([c41d023](https://github.com/morluto/rea/commit/c41d02309795eb895e1bdbfa546777092fdcecea))
 * **managed:** ask for one managed Evidence source when none is supplied ([ac9561d](https://github.com/morluto/rea/commit/ac9561d264e76fb3f0fc44310638790961407be4))
+* **managed:** follow a wide PE string heap reference past one page ([#19301](https://github.com/morluto/rea/issues/19301)) ([338202a](https://github.com/morluto/rea/commit/338202a85f88404ac199d4f5de6d063ce2b0d36a))
 * **managed:** group assembly fixture version words ([#17566](https://github.com/morluto/rea/issues/17566)) ([e77c419](https://github.com/morluto/rea/commit/e77c419922491173d9566151d8a949d2f3a12a97))
 * **managed:** reuse fixture metadata layout reader ([#15494](https://github.com/morluto/rea/issues/15494)) ([d6dc666](https://github.com/morluto/rea/commit/d6dc6669a8bba6ae1fd6914e39217356c2eb434c))
 * **managed:** reuse native metadata fixture layout ([#15940](https://github.com/morluto/rea/issues/15940)) ([f16d8ab](https://github.com/morluto/rea/commit/f16d8abbcbf6dd1b6ea98c83657580c006188702))
@@ -3217,6 +3223,7 @@
 * **nativeaot:** share PE parser fixture setup ([#16396](https://github.com/morluto/rea/issues/16396)) ([7629b1a](https://github.com/morluto/rea/commit/7629b1aadabd932bb6ad05562edccc5bef535ce4))
 * **native:** change the Mach-O source size when simulating a mutation ([#15798](https://github.com/morluto/rea/issues/15798)) ([044f330](https://github.com/morluto/rea/commit/044f3309a8b89c703528488d65af41410baadaae))
 * **native:** give the unaligned FAT slice case its spare byte explicitly ([0bfff49](https://github.com/morluto/rea/commit/0bfff49176c0df91947f574c77f3dc6bb7bd19f0)), refs [#15534](https://github.com/morluto/rea/issues/15534)
+* **native:** preserve relocation indices across filtered MCP pages ([#19283](https://github.com/morluto/rea/issues/19283)) ([17dae8d](https://github.com/morluto/rea/commit/17dae8df3c9e3e2db6c6921a05ef6bc788f17fd9))
 * **native:** reuse the analysis view projection fixture ([#16957](https://github.com/morluto/rea/issues/16957)) ([aa70cd6](https://github.com/morluto/rea/commit/aa70cd60c52b01b073df3858b9661d69e1b77f3e))
 * **native:** share dispatch environment fixtures ([#16357](https://github.com/morluto/rea/issues/16357)) ([059f129](https://github.com/morluto/rea/commit/059f12937787933db2b63c4f56da0fd85479b2ab))
 * **native:** share dossier comparison fixtures ([#17153](https://github.com/morluto/rea/issues/17153)) ([8c6af2c](https://github.com/morluto/rea/commit/8c6af2c9c759a1fb3414741a60b075160a42aa53))
