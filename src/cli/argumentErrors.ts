@@ -148,13 +148,8 @@ export const renderCliCommandFailure = (
   },
 ): string => {
   const { controls, stdoutIsTerminal, cta } = input;
-  const human = stdoutIsTerminal && !controls.formatExplicit;
-  // Usage text is terminal presentation; a requested document or count wins.
-  if (
-    human &&
-    !structuredOutputRequested(controls) &&
-    failure.fieldErrors !== undefined
-  )
+  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
+  if (human && failure.fieldErrors !== undefined)
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
   const presentation = cliFailurePresentation(controls, human);
   const { format } = presentation;

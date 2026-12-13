@@ -2,6 +2,8 @@ import { AnalysisError } from "./analysisErrorBase.js";
 import { groupByNonNullKey } from "./appendToMapList.js";
 import { z } from "zod";
 
+import { uniqueSorted } from "./canonicalOrdering.js";
+import { countValues } from "./valueCounts.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import type {
   ArtifactInventoryCoverage,
@@ -134,9 +136,6 @@ interface ComparableScope {
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
 }
 
-const orderedUnique = (values: readonly string[]): string[] =>
-  [...new Set(values)].sort(compareUnicodeCodePoints);
-
 const fixedLimitations = [
   "Content identity is measured; authorship, provenance and licensing are not.",
   "Identical content does not establish identical runtime behaviour or shared source.",
@@ -196,15 +195,6 @@ const hasByteRootDigest = (member: MemberInventory): boolean => {
   );
 };
 
-/** Count repeated values, retaining only the values that repeat. */
-const repeatedValues = (
-  values: readonly string[],
-): ReadonlyMap<string, number> => {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return counts;
-};
-
 /** Reuse authenticated records within one call; the format owner admits every new graph first. */
 const parseMembers = (
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
@@ -259,23 +249,13 @@ const comparableScope = (
     readonly reason: UnknownReason | null;
   })[],
 ): ComparableScope => {
-  const scopes: readonly ArtifactInventoryCoverage["scope"][] = [
-    ...new Set(parsed.map((entry) => entry.inventory.coverage.scope)),
-  ].sort(compareUnicodeCodePoints);
-  const counts = repeatedValues(
+  const counts = countValues(
     parsed.map((entry) => entry.inventory.coverage.scope),
   );
-  const ranked = [...scopes].sort(
-    (left, right) =>
-      (counts.get(right) ?? 0) - (counts.get(left) ?? 0) ||
-      compareUnicodeCodePoints(left, right),
-  );
+  const scopes = [...counts.keys()].sort(compareUnicodeCodePoints);
   const majorityScope =
-    scopes.length <= 1
-      ? (scopes[0] ?? null)
-      : (counts.get(ranked[0]!) ?? 0) > parsed.length / 2
-        ? ranked[0]!
-        : null;
+    scopes.find((scope) => (counts.get(scope) ?? 0) > parsed.length / 2) ??
+    null;
   return {
     scopes,
     majorityScope,
@@ -338,7 +318,7 @@ const clusteringLimitations = (input: {
   readonly nodesWithoutByteIdentity: number;
   readonly uniquenessComplete: boolean;
 }): string[] =>
-  orderedUnique([
+  uniqueSorted([
     ...fixedLimitations,
     ...(input.uniquenessComplete
       ? []
@@ -388,9 +368,8 @@ export const clusterArtifactFamilies = (
   admitArtifactFamilyMembers(members.length, budgets);
   const { parsed, assemblyBytes } = parseMembers(members, budgets);
   const { clustered, scopes, majorityScope } = comparableScope(parsed);
-  const placed = clustered.filter((entry) => entry.reason === null);
   // Only complete comparable inventories can establish family placement.
-  const complete = placed;
+  const complete = clustered.filter((entry) => entry.reason === null);
   // Node visits and byte-identity facts describe observations, including partial
   // inventories; completeness instead controls whether absence can be established.
   const counted = parsed;
@@ -404,10 +383,16 @@ export const clusterArtifactFamilies = (
   // Only a producer digest of the root's own bytes can support a byte-identity
   // claim; the rest stay indexed and counted instead of being called identical.
   const familyEligible = complete.filter(hasByteRootDigest);
-  const withoutByteRootDigest = parsed.filter(
-    (entry) =>
-      declaresCompleteInventory(entry.inventory) && !hasByteRootDigest(entry),
-  ).length;
+  let completeInventories = 0;
+  let outsideMemberScope = 0;
+  let withoutByteRootDigest = 0;
+  for (const entry of parsed) {
+    if (!declaresCompleteInventory(entry.inventory)) continue;
+    completeInventories++;
+    // Without a strict majority, every complete inventory falls outside the scope.
+    if (entry.inventory.coverage.scope !== majorityScope) outsideMemberScope++;
+    if (!hasByteRootDigest(entry)) withoutByteRootDigest++;
+  }
 
   const index = buildMemberIndex({
     observed: clustered.filter(
@@ -438,24 +423,9 @@ export const clusterArtifactFamilies = (
     (total, family) => total + family.members.length,
     0,
   );
-  const compared = clustered.filter((entry) => entry.reason === null).length;
   const page = families.slice(options.offset, options.offset + options.limit);
-  // Completeness and scope are separate facts: a member can declare a complete
-  // inventory and still sit outside the scope a call could cluster over.
-  const completeInventories = parsed.filter((entry) =>
-    declaresCompleteInventory(entry.inventory),
-  ).length;
-  // Counted on the scope axis only, and only for members whose own inventory is
-  // complete: an incomplete member is already explained by the unknown-inventory
-  // count, and its declared scope stays visible in its own row. With no strict
-  // majority no scope is settled, so every complete member is outside it.
-  const outsideMemberScope = parsed.filter(
-    (entry) =>
-      declaresCompleteInventory(entry.inventory) &&
-      entry.inventory.coverage.scope !== majorityScope,
-  ).length;
   return {
-    status: statusFor({ compared, examined: members.length }),
+    status: statusFor({ compared: complete.length, examined: members.length }),
     summary: {
       members_examined: members.length,
       families: families.length,
@@ -464,7 +434,7 @@ export const clusterArtifactFamilies = (
       partially_shared_member_groups: index.partiallyShared.length,
       unique_members: index.uniquenessComplete ? index.unique.length : null,
       unresolved_member_groups: index.unresolved.length,
-      members_without_family: compared - placedMembers,
+      members_without_family: complete.length - placedMembers,
       members_with_complete_inventory: completeInventories,
       members_with_unknown_inventory: members.length - completeInventories,
       members_outside_member_scope: outsideMemberScope,

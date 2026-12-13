@@ -1,9 +1,7 @@
 import { inspectBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "./PythonPycProviderIdentity.js";
 import {
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../resources/index.js";
@@ -25,8 +23,7 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import { parsePythonPyc } from "./PythonPycParser.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_python_pyc";
 
@@ -70,46 +67,39 @@ const failureFor = (
   input: InspectPythonPycInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, {
-        operation: OPERATION,
-        providerId: PYTHON_PYC_PROVIDER_IDENTITY.id,
-        path: input.path,
-        description: "pyc",
-        recognise: (failure) => {
-          if (!isParseLimit(failure, PYTHON_PYC_FORMAT)) return undefined;
-          const { name } = failure.failure.limit;
-          return parseLimitConstraint(
-            OPERATION,
-            name === "max_depth" ? "capacity" : "memory",
-            failure,
-            parserLimitRecovery(
-              input,
-              pythonPycLimitControls(name),
-              failure.failure.limit.required,
-            ),
-          );
-        },
-        fileSize: (failure) =>
-          new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            { max_file_bytes: input.max_file_bytes },
-            {
-              cause: failure,
-              ...parserLimitRecovery(input, ["max_file_bytes"]),
-            },
+    {
+      operation: OPERATION,
+      providerId: PYTHON_PYC_PROVIDER_IDENTITY.id,
+      path: input.path,
+      description: "pyc",
+      recognise: (failure) => {
+        if (!isParseLimit(failure, PYTHON_PYC_FORMAT)) return undefined;
+        const { name } = failure.failure.limit;
+        return parseLimitConstraint(
+          OPERATION,
+          name === "max_depth" ? "capacity" : "memory",
+          failure,
+          parserLimitRecovery(
+            input,
+            pythonPycLimitControls(name),
+            failure.failure.limit.required,
           ),
-      }),
-    ),
-    input.path,
-    PYTHON_PYC_PROVIDER_IDENTITY.id,
-    OPERATION,
+        );
+      },
+      fileSize: (failure) =>
+        new AnalysisResourceConstraintError(
+          OPERATION,
+          "file-size",
+          failure.message,
+          { max_file_bytes: input.max_file_bytes },
+          {
+            cause: failure,
+            ...parserLimitRecovery(input, ["max_file_bytes"]),
+          },
+        ),
+    },
     snapshot,
   );
 };
@@ -120,8 +110,8 @@ export class PythonPycProvider implements PythonPycPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PYTHON_PYC_PROVIDER_IDENTITY,
       OPERATION,
     );

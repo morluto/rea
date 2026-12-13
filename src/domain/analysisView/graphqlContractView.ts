@@ -72,10 +72,22 @@ export const graphqlContractViewItemsSchema = z.union([
   ),
 ]);
 type View = z.output<typeof graphqlContractViewRequestSchema>;
-/** Scan retained facts once; allocate projections only for the selected page. */
-const createRowSelector =
-  (view: View, context: { readonly parent_evidence_id: string }) =>
-  <Row extends object, Key extends keyof Row & string>(
+const referenceDefaults = [
+  "field_name",
+  "response_key",
+  "parent_type_name",
+  "schema_field_id",
+  "result_type",
+  "parent_reference_id",
+] as const;
+
+const selectRows = (
+  report: GraphqlContract,
+  view: View,
+  context: { readonly parent_evidence_id: string },
+) => {
+  // Scan retained facts once and allocate projections only for the selected page.
+  const select = <Row extends object, Key extends keyof Row & string>(
     rows: readonly Row[],
     filters: readonly [keyof Row, readonly string[] | undefined][],
     defaults: readonly string[],
@@ -96,22 +108,6 @@ const createRowSelector =
       `GraphQL ${view.collection}`,
     );
   };
-
-const referenceDefaults = [
-  "field_name",
-  "response_key",
-  "parent_type_name",
-  "schema_field_id",
-  "result_type",
-  "parent_reference_id",
-] as const;
-
-const selectRows = (
-  report: GraphqlContract,
-  view: View,
-  context: { readonly parent_evidence_id: string },
-) => {
-  const select = createRowSelector(view, context);
   switch (view.collection) {
     case "types":
       return select(

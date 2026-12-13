@@ -19,6 +19,7 @@ export const SHARED_BOUNDARY =
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
+  "scripts/lib/capture-verifier-address-space.mjs",
 ];
 // Process owners that the real Rizin gates or their helpers import. They sit
 // on the shared process boundary, which several lanes name, so they select the
@@ -320,7 +321,10 @@ const PATH_SCOPES = {
     "scripts/run-exclusive-command.mjs",
     "tests/process-global/runnerCancellation.test.ts",
     "tests/process-global/windowsOwnedCommand.test.ts",
+    "tests/process-global/portableCommand.test.ts",
+    "tests/process-global/portableInventory.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
+    "tests/acceptance/windowsProcessModulePathsCli.test.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
     "native/windows/**",
@@ -333,6 +337,10 @@ const PATH_SCOPES = {
     "scripts/verify-package-*",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
+    "scripts/package-portable-windows.mjs",
+    "scripts/verify-portable-windows.mjs",
+    "scripts/lib/portable-*",
+    "docs/getting-started/portable-windows.md",
     ".github/actions/windows-cross-compiler/action.{yml,yaml}",
     UBUNTU_ARCHIVE_ACTION,
     ".github/actions/host-apt-packages/action.{yml,yaml}",
