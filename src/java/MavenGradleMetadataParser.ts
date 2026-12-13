@@ -455,15 +455,39 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  // Gradle publishes artifact selectors on dependencies. Constraints only
+  // describe version requirements.
+  const selectorField = "thirdPartyCompatibility.artifactSelector";
+  const selector =
+    origin === "variant-dependencies"
+      ? gradleObject(
+          gradleObject(value.thirdPartyCompatibility, "thirdPartyCompatibility")
+            ?.artifactSelector,
+          selectorField,
+        )
+      : null;
+  const type = gradleStringField(selector?.type, `${selectorField}.type`);
+  const classifier = gradleStringField(
+    selector?.classifier,
+    `${selectorField}.classifier`,
+  );
+  unresolved.properties(
+    [
+      ["type", type],
+      ["classifier", classifier],
+    ],
+    "variant",
+    index,
+  );
   return {
     ...coordinates,
     version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
     gradle_version,
     scope: null,
-    type: null,
+    type,
     optional: null,
     optional_spelling: null,
-    classifier: null,
+    classifier,
     exclusions: excludes.map(gradleModule),
     origin,
     variant,
