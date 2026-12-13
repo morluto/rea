@@ -38,6 +38,8 @@
 
 - Import the selected slice of universal Mach-O binaries in Ghidra and report file offsets in the original container. [#6392](https://github.com/morluto/rea/pull/6392). Thanks @cpruijsen.
 
+- Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
+
 - Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
 
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
