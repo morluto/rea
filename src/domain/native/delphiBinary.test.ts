@@ -15,7 +15,8 @@ import {
 import { decodeDfm, dfmEventHandlers, type DfmBudget } from "./delphiDfm.js";
 import {
   DELPHI_VMT_LAYOUTS,
-  scanDelphiVmts,
+  scanDelphiVmts as scanImageVmts,
+  type DelphiScanImage,
   type DelphiImageSegment,
 } from "./delphiVmt.js";
 
@@ -370,6 +371,33 @@ const segmentsOf = (
   },
 ];
 
+/** Scan `segments` as an image that declares exactly those sections. */
+const scanDelphiVmts = (
+  segments: readonly DelphiImageSegment[],
+  imageBase: bigint,
+  pointerBytes: 4 | 8,
+  maxClasses: number,
+  maxMembers: number,
+  signal?: AbortSignal,
+  zeroFills: DelphiScanImage["zero_fills"] = [],
+) =>
+  scanImageVmts(
+    segments,
+    {
+      image_base: imageBase,
+      bits: pointerBytes === 8 ? 64 : 32,
+      mappings: segments.map((segment) => ({
+        address: imageBase + BigInt(segment.rva),
+        offset: segment.fileOffset,
+        size: segment.bytes.length,
+      })),
+      zero_fills: zeroFills,
+    },
+    maxClasses,
+    maxMembers,
+    signal,
+  );
+
 describe("Delphi VMT scan", () => {
   it.each([
     [false, 22, "win32-22-slot"],
@@ -569,6 +597,29 @@ describe("Delphi VMT scan", () => {
       1000,
     );
     expect(scan.classes).toEqual([]);
+  });
+
+  it("drops a class whose address the image also declares to hold zeros", async () => {
+    const image = delphiPeFixture({ classes });
+    // The zero fill covers TForm1's self-pointer slot.
+    const scan = await scanDelphiVmts(
+      segmentsOf(image),
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+      undefined,
+      [
+        {
+          address: BigInt(FIXTURE_IMAGE_BASE + image.vmtRva("TForm1") - 88),
+          size: 4n,
+        },
+      ],
+    );
+    const names = scan.classes.map((entry) => entry.name);
+    expect(names).not.toContain("TForm1");
+    expect(names).toContain("TObject");
+    expect(scan.rejected).toBe(1);
   });
 
   it("reads a class from sections that map its RVA to the same file bytes", async () => {

@@ -7,7 +7,7 @@ import {
   createFileMappingIndex,
   type FileMappingIndex,
 } from "../binaryContainer.js";
-import type { FileMapping } from "../virtualFileMapping.js";
+import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 
 const le = (bytes: Buffer) => new BinaryReader(bytes, true, "pe");
 
@@ -167,12 +167,21 @@ export interface DelphiVmtScan {
   readonly stopReason: "max_classes" | "max_published_members" | null;
 }
 
+/** The PE image's address facts; `mappings` are its `peDeclaredFileMappings`. */
+export interface DelphiScanImage {
+  readonly image_base: bigint;
+  readonly bits: 32 | 64;
+  readonly mappings: readonly FileMapping[];
+  readonly zero_fills: readonly ZeroFillMapping[];
+}
+
 /**
  * Reads from the scanned sections by RVA through the shared mapping index, so
  * a hostile section count cannot multiply the cost of every table row. The
- * index sees each section's real file offset: sections that map an RVA to the
- * same file bytes agree, and an RVA mapped to different file bytes is
- * unreadable rather than read from whichever section comes first.
+ * index sees every mapping and zero fill the image declares, including those
+ * of sections that are not scanned: sections that map an RVA to the same file
+ * bytes agree, and an RVA mapped to different file bytes or also declared to
+ * hold zeros is unreadable rather than read from whichever section comes first.
  */
 class ImageView {
   /** Segments by file offset, each with the longest file range up to it. */
@@ -182,16 +191,11 @@ class ImageView {
 
   constructor(
     segments: readonly DelphiImageSegment[],
+    image: DelphiScanImage,
     readonly base: number,
     readonly pointerBytes: 4 | 8,
   ) {
-    this.#index = createFileMappingIndex(
-      segments.map((segment) => ({
-        address: BigInt(segment.rva),
-        offset: segment.fileOffset,
-        size: segment.bytes.length,
-      })),
-    );
+    this.#index = createFileMappingIndex(image.mappings, image.zero_fills);
     const byOffset = [...segments].sort(
       (left, right) => left.fileOffset - right.fileOffset,
     );
@@ -245,7 +249,7 @@ class ImageView {
     if (!Number.isSafeInteger(rva) || rva < 0) return undefined;
     let offset: number | undefined;
     try {
-      offset = this.#index.tryOffset(BigInt(rva), length);
+      offset = this.#index.tryOffset(BigInt(this.base + rva), length);
     } catch (cause: unknown) {
       if (cause instanceof BinaryMappingFailure) return undefined;
       throw cause;
@@ -422,12 +426,13 @@ const validateVmt = (
  */
 export const scanDelphiVmts = async (
   segments: readonly DelphiImageSegment[],
-  imageBase: bigint,
-  pointerBytes: 4 | 8,
+  image: DelphiScanImage,
   maxClasses: number,
   maxMembers: number,
   signal?: AbortSignal,
 ): Promise<DelphiVmtScan> => {
+  const imageBase = image.image_base;
+  const pointerBytes = image.bits === 64 ? 8 : 4;
   const layouts = DELPHI_VMT_LAYOUTS.filter(
     (layout) => layout.pointerBytes === pointerBytes,
   );
@@ -439,7 +444,7 @@ export const scanDelphiVmts = async (
     stopReason: null,
   };
   if (imageBase > BigInt(Number.MAX_SAFE_INTEGER - 0xffffffff)) return empty;
-  const view = new ImageView(segments, Number(imageBase), pointerBytes);
+  const view = new ImageView(segments, image, Number(imageBase), pointerBytes);
   const found: ValidatedVmt[] = [];
   // Sections are scanned in RVA order, and a pointer slot an earlier section
   // already examined is skipped: overlapping headers would repeat its

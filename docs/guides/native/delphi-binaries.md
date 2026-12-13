@@ -83,7 +83,9 @@ offset and the field's class when it is a validated class). `tables` says
 whether each table was absent, decoded, malformed or stopped; a malformed or
 stopped table keeps the entries read before it.
 
-The scan reads every file-backed section except the resource section.
+The scan reads every file-backed section except the resource section. An
+address that another section maps to different file bytes, or declares to hold
+zeros, is not read, so a class there is not reported.
 `max_classes` (default 16384) stops it. Classes can share a method or field
 table, so `max_published_members` (default 262144) bounds the published
 entries decoded across all classes; the tables it stops are marked

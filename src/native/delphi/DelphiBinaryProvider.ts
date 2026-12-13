@@ -30,7 +30,10 @@ import { peResourceLimitBoundary } from "../../domain/pe/peResourceInventory.js"
 import { PE_RESOURCE_TYPE_RCDATA } from "../../domain/pe/peResourceTreeFacts.js";
 import { listPeResourceTypeEntries } from "../../domain/pe/peResourceLayout.js";
 import { err, ok } from "../../domain/result.js";
-import { readPeImageFromReader } from "../../domain/native/peImage.js";
+import {
+  peDeclaredFileMappings,
+  readPeImageFromReader,
+} from "../../domain/native/peImage.js";
 import { peImageBaseHex } from "../../domain/native/peAddressSpace.js";
 import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
@@ -356,8 +359,12 @@ const inspectSource = async (
   }
   const classes = await scanDelphiVmts(
     segments,
-    image.image_base,
-    image.bits === 64 ? 8 : 4,
+    {
+      image_base: image.image_base,
+      bits: image.bits,
+      mappings: peDeclaredFileMappings(image),
+      zero_fills: image.zero_fills,
+    },
     input.max_classes,
     input.max_published_members,
     signal,

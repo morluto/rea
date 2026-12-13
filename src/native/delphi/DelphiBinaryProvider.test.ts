@@ -489,4 +489,25 @@ describe("Delphi binary provider", () => {
       markers: [],
     });
   });
+
+  it("reports no class from a code section that a zero-filled section overlaps", async () => {
+    const { bytes, codeRva } = application();
+    // A third section with no raw data claims the code section's addresses.
+    const sections = bytes.readUInt32LE(60);
+    const header = sections + 24 + bytes.readUInt16LE(sections + 20) + 80;
+    expect(bytes.subarray(header, header + 40).equals(Buffer.alloc(40))).toBe(
+      true,
+    );
+    bytes.writeUInt16LE(3, sections + 6);
+    bytes.write(".bss", header, "ascii");
+    bytes.writeUInt32LE(0x10000, header + 8);
+    bytes.writeUInt32LE(codeRva, header + 12);
+    bytes.writeUInt32LE(0xc0000080, header + 36);
+    const result = await inspect(bytes);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const report = delphiBinarySchema.parse(result.value);
+    expect(report.vmt.classes).toEqual([]);
+    expect(report.vmt.coverage.sections).toEqual(["CODE"]);
+    expect(report.verdict.markers).not.toContain("vmt_tobject");
+  });
 });
