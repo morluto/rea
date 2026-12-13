@@ -7,7 +7,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { createBinaryReaderCache } from "../binaryContainer.js";
 import { Budget } from "../budget.js";
 import { err, ok, type Result } from "../result.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
@@ -393,8 +393,7 @@ const flagFacts = (
 };
 
 /** Little-endian field reads with range checks, naming this format. */
-const le = (bytes: Buffer): BinaryReader =>
-  new BinaryReader(bytes, true, FORMAT);
+const le = createBinaryReaderCache(true, FORMAT);
 
 /** One key per inode record: its metadata block and offset inside it. */
 const inodeLocation = (block: number, offset: number): number =>
