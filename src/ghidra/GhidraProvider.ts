@@ -678,6 +678,14 @@ const inspectWindowsP0TargetSupport = (
   target: BinaryTarget,
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): ProviderTargetSupport => {
+  if (target.format === "elf")
+    return {
+      status: "unsupported",
+      code: "target_format_unsupported",
+      reason:
+        "Windows Ghidra P0 does not admit ELF targets. For a Linux import, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
+      diagnostics,
+    };
   // The raw 6502 lane uses the same immutable snapshot and native ownership boundary.
   if (target.format === "raw-binary" && target.architecture === "6502")
     return { status: "supported", code: null, reason: null, diagnostics };
@@ -695,7 +703,7 @@ const inspectWindowsP0TargetSupport = (
       status: "unsupported",
       code: "target_format_unsupported",
       reason:
-        "Windows Ghidra P0 accepts native PE and explicitly selected raw 6502 targets only. For ELF targets on a Windows host, use the WSL2 Ghidra fallback at https://github.com/morluto/rea/blob/main/docs/windows-ghidra-p0.md#elf-targets-on-windows.",
+        "Windows Ghidra P0 accepts native PE and explicitly selected raw 6502 targets only.",
       diagnostics,
     };
   if (!WINDOWS_P0_NATIVE_PE_ARCHITECTURES.includes(target.architecture))
