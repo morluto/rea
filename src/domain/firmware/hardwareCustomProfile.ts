@@ -209,15 +209,50 @@ interface IndexedRegisterSpan {
   readonly register: CustomPeripheralRegister;
 }
 
+const CUSTOM_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
+// not-an-allowance: bounded memoization table evicted on overflow
+const CUSTOM_MATCH_CACHE_CAPACITY = 4096;
+// not-an-allowance: bounds total retained candidate references across windowCache entries
+const CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT = 16_384;
+// not-an-allowance: bounded constant-overlap span cache for alternating dense-overlap queries
+const CUSTOM_SPAN_CACHE_CAPACITY = 64;
+
+interface PrecomputedRegisterSelection {
+  readonly defaultSelection: ResolvedCustomRegisterSelection;
+  readonly readSelection: ResolvedCustomRegisterSelection;
+  readonly writeSelection: ResolvedCustomRegisterSelection;
+  readonly refWeight: number;
+}
+
+interface CachedContainingRegisterSpan {
+  readonly start: bigint;
+  readonly end: bigint;
+  readonly selection: PrecomputedRegisterSelection;
+}
+
 interface CachedPeripheralRegisterIndex {
   readonly exact: ReadonlyMap<string, readonly CustomPeripheralRegister[]>;
+  readonly exactSelections: Map<string, PrecomputedRegisterSelection>;
   readonly spans: readonly IndexedRegisterSpan[];
+  readonly containingSpanCache: CachedContainingRegisterSpan[];
+  containingSpanRefWeight: number;
+  readonly maxContainingSpanRefWeight: number;
 }
 
 interface ResolvedCustomRegisterSelection {
   readonly register: CustomPeripheralRegister | null;
   readonly ambiguousRegisters?: readonly CustomPeripheralRegister[];
 }
+
+const EMPTY_REGISTER_SELECTION: ResolvedCustomRegisterSelection = {
+  register: null,
+};
+const EMPTY_PRECOMPUTED_SELECTION: PrecomputedRegisterSelection = {
+  defaultSelection: EMPTY_REGISTER_SELECTION,
+  readSelection: EMPTY_REGISTER_SELECTION,
+  writeSelection: EMPTY_REGISTER_SELECTION,
+  refWeight: 1,
+};
 
 const registerCompatibleWithAccess = (
   register: CustomPeripheralRegister,
@@ -233,29 +268,82 @@ const registerCompatibleWithAccess = (
   return true;
 };
 
-const selectCustomRegisterFromCandidates = (
+const precomputeRegisterSelection = (
   candidates: readonly CustomPeripheralRegister[],
-  accessKind?: CustomRegisterAccessKind,
-): ResolvedCustomRegisterSelection => {
-  if (candidates.length === 0) return { register: null };
-  if (candidates.length === 1) return { register: candidates[0]! };
+): PrecomputedRegisterSelection => {
+  if (candidates.length === 0) return EMPTY_PRECOMPUTED_SELECTION;
+  if (candidates.length === 1) {
+    const single: ResolvedCustomRegisterSelection = {
+      register: candidates[0]!,
+    };
+    return {
+      defaultSelection: single,
+      readSelection: single,
+      writeSelection: single,
+      refWeight: 1,
+    };
+  }
   const distinctByName = new Map<string, CustomPeripheralRegister>();
   for (const reg of candidates) {
     const key = `${reg.offset.toString(16)}\u0000${reg.mnemonic}\u0000${reg.access ?? ""}`;
     if (!distinctByName.has(key)) distinctByName.set(key, reg);
   }
   const unique = Array.from(distinctByName.values());
-  if (unique.length === 1) return { register: unique[0]! };
-  if (accessKind === "read" || accessKind === "write") {
-    const matching = unique.filter((reg) =>
-      registerCompatibleWithAccess(reg, accessKind),
-    );
-    if (matching.length === 1) return { register: matching[0]! };
-    if (matching.length > 1) {
-      return { register: null, ambiguousRegisters: matching };
-    }
+  if (unique.length === 1) {
+    const single: ResolvedCustomRegisterSelection = { register: unique[0]! };
+    return {
+      defaultSelection: single,
+      readSelection: single,
+      writeSelection: single,
+      refWeight: 1,
+    };
   }
-  return { register: null, ambiguousRegisters: unique };
+  const defaultSelection: ResolvedCustomRegisterSelection = {
+    register: null,
+    ambiguousRegisters: unique,
+  };
+  const readMatching: CustomPeripheralRegister[] = [];
+  const writeMatching: CustomPeripheralRegister[] = [];
+  for (const reg of unique) {
+    if (registerCompatibleWithAccess(reg, "read")) readMatching.push(reg);
+    if (registerCompatibleWithAccess(reg, "write")) writeMatching.push(reg);
+  }
+  const readSelection: ResolvedCustomRegisterSelection =
+    readMatching.length === 1
+      ? { register: readMatching[0]! }
+      : readMatching.length > 1 && readMatching.length < unique.length
+        ? { register: null, ambiguousRegisters: readMatching }
+        : defaultSelection;
+  const writeSelection: ResolvedCustomRegisterSelection =
+    writeMatching.length === 1
+      ? { register: writeMatching[0]! }
+      : writeMatching.length > 1 && writeMatching.length < unique.length
+        ? { register: null, ambiguousRegisters: writeMatching }
+        : defaultSelection;
+  const refWeight =
+    1 +
+    unique.length +
+    (readSelection !== defaultSelection
+      ? (readSelection.ambiguousRegisters?.length ?? 0)
+      : 0) +
+    (writeSelection !== defaultSelection
+      ? (writeSelection.ambiguousRegisters?.length ?? 0)
+      : 0);
+  return {
+    defaultSelection,
+    readSelection,
+    writeSelection,
+    refWeight,
+  };
+};
+
+const pickRegisterSelection = (
+  precomputed: PrecomputedRegisterSelection,
+  accessKind?: CustomRegisterAccessKind,
+): ResolvedCustomRegisterSelection => {
+  if (accessKind === "read") return precomputed.readSelection;
+  if (accessKind === "write") return precomputed.writeSelection;
+  return precomputed.defaultSelection;
 };
 
 const peripheralRegisterIndexCache = new WeakMap<
@@ -296,9 +384,58 @@ const indexedPeripheralRegisters = (
     if (span.end > maxEnd) maxEnd = span.end;
     span.prefixMaxEnd = maxEnd;
   }
-  const built: CachedPeripheralRegisterIndex = { exact, spans };
+  const built: CachedPeripheralRegisterIndex = {
+    exact,
+    exactSelections: new Map(),
+    spans,
+    containingSpanCache: [],
+    containingSpanRefWeight: 0,
+    maxContainingSpanRefWeight: Math.max(
+      CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT,
+      peripheral.registers.length * 4,
+    ),
+  };
   peripheralRegisterIndexCache.set(peripheral, built);
   return built;
+};
+
+const selectExactPeripheralRegister = (
+  index: CachedPeripheralRegisterIndex,
+  offsetKey: string,
+  accessKind?: CustomRegisterAccessKind,
+): ResolvedCustomRegisterSelection => {
+  let precomputed = index.exactSelections.get(offsetKey);
+  if (precomputed === undefined) {
+    const exactHits = index.exact.get(offsetKey);
+    if (exactHits === undefined || exactHits.length === 0) {
+      return EMPTY_REGISTER_SELECTION;
+    }
+    precomputed = precomputeRegisterSelection(exactHits);
+    index.exactSelections.set(offsetKey, precomputed);
+  }
+  return pickRegisterSelection(precomputed, accessKind);
+};
+
+const rememberContainingRegisterSpan = (
+  index: CachedPeripheralRegisterIndex,
+  start: bigint,
+  end: bigint,
+  selection: PrecomputedRegisterSelection,
+): void => {
+  if (end <= start) return;
+  while (
+    index.containingSpanCache.length >= CUSTOM_SPAN_CACHE_CAPACITY ||
+    (index.containingSpanCache.length > 0 &&
+      index.containingSpanRefWeight + selection.refWeight >
+        index.maxContainingSpanRefWeight)
+  ) {
+    const evicted = index.containingSpanCache.shift();
+    if (evicted !== undefined) {
+      index.containingSpanRefWeight -= evicted.selection.refWeight;
+    }
+  }
+  index.containingSpanCache.push({ start, end, selection });
+  index.containingSpanRefWeight += selection.refWeight;
 };
 
 const resolveCustomPeripheralRegisterAtByte = (
@@ -307,12 +444,19 @@ const resolveCustomPeripheralRegisterAtByte = (
   accessKind?: CustomRegisterAccessKind,
 ): ResolvedCustomRegisterSelection => {
   const index = indexedPeripheralRegisters(peripheral);
-  const exactHits = index.exact.get(byteOffset.toString(16));
+  const offsetKey = byteOffset.toString(16);
+  const exactHits = index.exact.get(offsetKey);
   if (exactHits !== undefined && exactHits.length > 0) {
-    return selectCustomRegisterFromCandidates(exactHits, accessKind);
+    return selectExactPeripheralRegister(index, offsetKey, accessKind);
   }
   const { spans } = index;
-  if (spans.length === 0) return { register: null };
+  if (spans.length === 0) return EMPTY_REGISTER_SELECTION;
+  for (let i = index.containingSpanCache.length - 1; i >= 0; i -= 1) {
+    const cached = index.containingSpanCache[i]!;
+    if (byteOffset >= cached.start && byteOffset < cached.end) {
+      return pickRegisterSelection(cached.selection, accessKind);
+    }
+  }
   let lo = 0;
   let hi = spans.length - 1;
   let candidateIdx = -1;
@@ -325,20 +469,41 @@ const resolveCustomPeripheralRegisterAtByte = (
       hi = mid - 1;
     }
   }
+  let spanStart = 0n;
+  let spanEnd =
+    candidateIdx + 1 < spans.length
+      ? spans[candidateIdx + 1]!.start
+      : CUSTOM_ADDR_SPACE_END;
   const covering: IndexedRegisterSpan[] = [];
   for (let i = candidateIdx; i >= 0; i -= 1) {
     const span = spans[i]!;
-    if (span.prefixMaxEnd <= byteOffset) break;
+    if (span.prefixMaxEnd <= byteOffset) {
+      if (span.prefixMaxEnd > spanStart) spanStart = span.prefixMaxEnd;
+      break;
+    }
     if (byteOffset < span.end) {
+      if (span.start > spanStart) spanStart = span.start;
+      if (span.end < spanEnd) spanEnd = span.end;
       covering.push(span);
+    } else if (span.end > spanStart) {
+      spanStart = span.end;
     }
   }
-  if (covering.length === 0) return { register: null };
+  if (covering.length === 0) {
+    rememberContainingRegisterSpan(
+      index,
+      spanStart,
+      spanEnd,
+      EMPTY_PRECOMPUTED_SELECTION,
+    );
+    return EMPTY_REGISTER_SELECTION;
+  }
   covering.sort((a, b) => a.order - b.order);
-  return selectCustomRegisterFromCandidates(
+  const precomputed = precomputeRegisterSelection(
     covering.map((span) => span.register),
-    accessKind,
   );
+  rememberContainingRegisterSpan(index, spanStart, spanEnd, precomputed);
+  return pickRegisterSelection(precomputed, accessKind);
 };
 
 interface IndexedCustomInterval {
@@ -369,20 +534,12 @@ interface CachedConstantSpan {
 
 interface CachedCustomProfileIndex {
   readonly intervals: readonly IndexedCustomInterval[];
-  readonly addressCache: Map<bigint, CustomPeripheralLookupResult | null>;
-  // not-an-allowance: tracks retained candidate slots in addressCache so overlapping lookups stay memory-bounded
+  readonly windowCache: Map<bigint, ResolvedWindowSpanMatch>;
+  // not-an-allowance: tracks retained candidate slots in windowCache so overlapping lookups stay memory-bounded
   cachedRefWeight: number;
   // not-an-allowance: small ring buffer of dense constant-overlap spans to turn repeated overlapping scans into O(1)
   readonly spanCache: CachedConstantSpan[];
 }
-
-const CUSTOM_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
-// not-an-allowance: bounded memoization table evicted on overflow
-const CUSTOM_MATCH_CACHE_CAPACITY = 4096;
-// not-an-allowance: bounds total retained candidate references across addressCache entries
-const CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT = 16_384;
-// not-an-allowance: bounded constant-overlap span cache for alternating dense-overlap queries
-const CUSTOM_SPAN_CACHE_CAPACITY = 64;
 
 const customProfileIndexCache = new WeakMap<
   CustomHardwareProfile,
@@ -443,7 +600,7 @@ const buildCustomProfileIndex = (
   }
   const built: CachedCustomProfileIndex = {
     intervals,
-    addressCache: new Map(),
+    windowCache: new Map(),
     cachedRefWeight: 0,
     spanCache: [],
   };
@@ -466,10 +623,9 @@ const materializeWindowMatch = (
         offset,
         accessKind,
       )
-    : selectCustomRegisterFromCandidates(
-        indexedPeripheralRegisters(match.peripheral).exact.get(
-          offset.toString(16),
-        ) ?? [],
+    : selectExactPeripheralRegister(
+        indexedPeripheralRegisters(match.peripheral),
+        offset.toString(16),
         accessKind,
       );
   return {
@@ -482,24 +638,24 @@ const materializeWindowMatch = (
   };
 };
 
-const rememberCustomMatch = (
+const rememberWindowMatch = (
   index: CachedCustomProfileIndex,
   address: bigint,
-  result: CustomPeripheralLookupResult | null,
-): CustomPeripheralLookupResult | null => {
+  match: ResolvedWindowSpanMatch,
+): ResolvedWindowSpanMatch => {
   const weight =
-    1 + (result?.kind === "ambiguous" ? result.candidates.length : 0);
-  if (weight > CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT) return result;
+    1 + (match.kind === "ambiguous" ? match.result.candidates.length : 0);
+  if (weight > CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT) return match;
   if (
-    index.addressCache.size >= CUSTOM_MATCH_CACHE_CAPACITY ||
+    index.windowCache.size >= CUSTOM_MATCH_CACHE_CAPACITY ||
     index.cachedRefWeight + weight > CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT
   ) {
-    index.addressCache.clear();
+    index.windowCache.clear();
     index.cachedRefWeight = 0;
   }
-  index.addressCache.set(address, result);
+  index.windowCache.set(address, match);
   index.cachedRefWeight += weight;
-  return result;
+  return match;
 };
 
 interface CoveringWindowCandidate {
@@ -629,34 +785,36 @@ export const lookupCustomPeripheral = (
   if (profile.peripherals.length === 0) return null;
   const matchContaining = options?.matchContainingRegister === true;
   const accessKind = options?.accessKind;
-  const canUseDefaultCache = !matchContaining && accessKind === undefined;
   const index = buildCustomProfileIndex(profile);
   const { intervals } = index;
   if (intervals.length === 0) return null;
 
-  if (canUseDefaultCache && index.addressCache.has(address)) {
-    return index.addressCache.get(address) ?? null;
+  const cachedWindow = index.windowCache.get(address);
+  if (cachedWindow !== undefined) {
+    return materializeWindowMatch(
+      address,
+      cachedWindow,
+      matchContaining,
+      accessKind,
+    );
   }
   for (let i = index.spanCache.length - 1; i >= 0; i -= 1) {
     const span = index.spanCache[i]!;
     if (address >= span.start && address < span.end) {
-      const materialized = materializeWindowMatch(
+      rememberWindowMatch(index, address, span.match);
+      return materializeWindowMatch(
         address,
         span.match,
         matchContaining,
         accessKind,
       );
-      return canUseDefaultCache
-        ? rememberCustomMatch(index, address, materialized)
-        : materialized;
     }
   }
 
   const candidateIdx = findRightmostCandidateIndex(intervals, address);
   if (candidateIdx < 0) {
-    return canUseDefaultCache
-      ? rememberCustomMatch(index, address, null)
-      : null;
+    rememberWindowMatch(index, address, { kind: "none" });
+    return null;
   }
 
   const scanned = scanCustomIntervalsForAddress(
@@ -674,15 +832,13 @@ export const lookupCustomPeripheral = (
       match: scanned.match,
     });
   }
-  const materialized = materializeWindowMatch(
+  rememberWindowMatch(index, address, scanned.match);
+  return materializeWindowMatch(
     address,
     scanned.match,
     matchContaining,
     accessKind,
   );
-  return canUseDefaultCache
-    ? rememberCustomMatch(index, address, materialized)
-    : materialized;
 };
 
 interface RangeTuple {

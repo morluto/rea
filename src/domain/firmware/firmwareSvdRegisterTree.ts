@@ -24,6 +24,7 @@ import {
   readCachedSvdDimSpec,
   readCachedSvdItemIdentity,
   resolveSvdDimTokens,
+  SVD_DERIVED_DEPTH_LIMIT,
   type ParsedSvdDimSpec,
   type SvdDimParseOutcome,
   type SvdExpandedRegister,
@@ -34,8 +35,8 @@ import {
 } from "./firmwareSvdDim.js";
 
 const MAX_SKIPPED_DIAGNOSTICS = 32;
-// not-an-allowance: structural recursion depth guard for nested CMSIS-SVD <cluster> and derivedFrom chains
-const SVD_CLUSTER_DEPTH_LIMIT = 64;
+// not-an-allowance: structural recursion depth guard for nested CMSIS-SVD <cluster> hierarchies
+const SVD_CLUSTER_DEPTH_LIMIT = SVD_DERIVED_DEPTH_LIMIT;
 
 interface ChainNode {
   readonly element: Element;

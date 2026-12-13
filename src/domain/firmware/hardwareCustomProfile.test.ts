@@ -5,6 +5,8 @@ import {
   hardwareProfileFromDevicetree,
   lookupCustomPeripheral,
   parseCmsisSvd,
+  type CustomHardwareProfile,
+  type CustomPeripheralWindow,
 } from "./hardwareCustomProfile.js";
 
 const buildProp = (
@@ -1715,5 +1717,132 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
         ]);
       }
     }
+  });
+
+  it("bounds cross-peripheral derivedFrom dim chains, keeps scalar maps within step budgets, and caches competing-register lookups", () => {
+    // 1a) Shallow cross-peripheral scalar chain returns a structured depth-limit error without overflowing the stack.
+    const deepScalarPeripherals: string[] = [];
+    for (let i = 0; i < 400; i += 1) {
+      const base = (0x4000_0000 + i * 0x100).toString(16);
+      const derivedAttr = i < 399 ? ` derivedFrom="P${String(i + 1)}.R"` : "";
+      deepScalarPeripherals.push(
+        `<peripheral><name>P${String(i)}</name><baseAddress>0x${base}</baseAddress><registers><register${derivedAttr}><name>R</name><addressOffset>0x0</addressOffset></register></registers></peripheral>`,
+      );
+    }
+    const deepScalarRes = parseCmsisSvd(
+      `<device><name>DeepScalar</name><peripherals>${deepScalarPeripherals.join("")}</peripherals></device>`,
+    );
+    expect(deepScalarRes.ok).toBe(false);
+    if (!deepScalarRes.ok) {
+      expect(deepScalarRes.error.kind).toBe("malformed");
+      expect(deepScalarRes.error.message).toContain("exceeds maximum depth");
+    }
+
+    // 1b) Cross-peripheral placeholder template chain with no exact target hits the shared depth guard instead of recursing unboundedly.
+    const deepTemplatePeripherals: string[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      const base = (0x4100_0000 + i * 0x100).toString(16);
+      if (i < 199) {
+        deepTemplatePeripherals.push(
+          `<peripheral><name>T${String(i)}</name><baseAddress>0x${base}</baseAddress><registers><register derivedFrom="T${String(i + 1)}.REG0"><name>REG%s</name><addressOffset>0x0</addressOffset></register></registers></peripheral>`,
+        );
+      } else {
+        deepTemplatePeripherals.push(
+          `<peripheral><name>T${String(i)}</name><baseAddress>0x${base}</baseAddress><registers><register><name>REG%s</name><addressOffset>0x0</addressOffset><dim>2</dim><dimIncrement>4</dimIncrement></register></registers></peripheral>`,
+        );
+      }
+    }
+    const deepTemplateRes = parseCmsisSvd(
+      `<device><name>DeepTemplate</name><peripherals>${deepTemplatePeripherals.join("")}</peripherals></device>`,
+    );
+    expect(deepTemplateRes.ok).toBe(false);
+    if (!deepTemplateRes.ok) {
+      expect(deepTemplateRes.error.kind).toBe("malformed");
+      expect(deepTemplateRes.error.message).toContain("exceeds maximum depth");
+    }
+
+    // 2) Large scalar register map deriving from a tail scalar does not pay an extra dim-indexing pass per scalar.
+    const scalarRegs: string[] = [];
+    const scalarCount = 24_000;
+    for (let i = 0; i < scalarCount; i += 1) {
+      scalarRegs.push(
+        `<register derivedFrom="T"><name>R${String(i)}</name><addressOffset>${String(i * 4)}</addressOffset></register>`,
+      );
+    }
+    scalarRegs.push(
+      `<register><name>T</name><addressOffset>${String(scalarCount * 4)}</addressOffset><size>16</size></register>`,
+    );
+    const largeScalarRes = parseCmsisSvd(
+      `<device><name>LargeScalar</name><peripherals><peripheral><name>BIG</name><baseAddress>0x42000000</baseAddress><registers>${scalarRegs.join("")}</registers></peripheral></peripherals></device>`,
+    );
+    expect(largeScalarRes.ok).toBe(true);
+    if (largeScalarRes.ok) {
+      expect(largeScalarRes.value.peripherals[0]?.registers).toHaveLength(
+        scalarCount + 1,
+      );
+      const firstHit = lookupCustomPeripheral(
+        0x4200_0000n,
+        largeScalarRes.value,
+      );
+      expect(
+        firstHit?.kind === "matched" ? firstHit.register?.sizeBytes : null,
+      ).toBe(2);
+    }
+
+    // 3) Precomputed per-offset / per-direction selection avoids rescanning thousands of competing registers across repeated lookups.
+    const competingRegs: CustomPeripheralWindow["registers"] = Array.from(
+      { length: 10_000 },
+      (_, idx) => ({
+        offset: 0n,
+        mnemonic: `REG_${String(idx)}`,
+        name: `Register ${String(idx)}`,
+        sizeBytes: 4,
+        access: idx === 0 ? "read-only" : "write-only",
+      }),
+    );
+    const denseProfile: CustomHardwareProfile = {
+      id: "dense-competing-profile",
+      sourceKind: "cmsis_svd",
+      sourceSha256: null,
+      model: "DenseSoc",
+      memory: [],
+      peripherals: [
+        {
+          name: "DENSE0",
+          baseAddress: "0x43000000",
+          baseAddressValue: 0x4300_0000n,
+          sizeBytes: 0x100,
+          bus: null,
+          compatible: [],
+          status: null,
+          registers: competingRegs,
+        },
+      ],
+      devices: [],
+      limitations: [],
+    };
+    const startMs = Date.now();
+    for (let i = 0; i < 5_000; i += 1) {
+      const readHit = lookupCustomPeripheral(0x4300_0000n, denseProfile, {
+        accessKind: "read",
+      });
+      expect(
+        readHit?.kind === "matched" ? readHit.register?.mnemonic : null,
+      ).toBe("REG_0");
+      const writeHit = lookupCustomPeripheral(0x4300_0000n, denseProfile, {
+        accessKind: "write",
+      });
+      expect(
+        writeHit?.kind === "matched" ? writeHit.register : "bad",
+      ).toBeNull();
+      const byteHit = lookupCustomPeripheral(0x4300_0002n, denseProfile, {
+        matchContainingRegister: true,
+        accessKind: "read",
+      });
+      expect(
+        byteHit?.kind === "matched" ? byteHit.register?.mnemonic : null,
+      ).toBe("REG_0");
+    }
+    expect(Date.now() - startMs).toBeLessThan(5_000);
   });
 });

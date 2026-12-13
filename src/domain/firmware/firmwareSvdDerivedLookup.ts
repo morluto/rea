@@ -1,5 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import { err, ok, type Result } from "../result.js";
+import { isXmlElement } from "../xmlDocument.js";
 import {
   findIndexedSvdElementByName,
   getOwningRegistersRoot,
@@ -113,21 +114,47 @@ const makeDerivedTargetResolver =
     scopeChildren: readonly Element[],
     ctx: DerivedLookupContext,
   ): SvdDerivedTargetResolver =>
-  (element, derivedRef) => {
+  (element, derivedRef, isFirstHop) => {
+    let currentChildren = scopeChildren;
+    if (!isFirstHop) {
+      if (element.parentNode !== null && isXmlElement(element.parentNode)) {
+        const parentEl = element.parentNode;
+        const sibRes =
+          parentEl.localName === "registers" &&
+          parentEl.parentNode !== null &&
+          isXmlElement(parentEl.parentNode) &&
+          parentEl.parentNode.localName === "peripheral"
+            ? resolvePeripheralMergedChildren(parentEl.parentNode, ctx)
+            : getPrunedSvdTreeChildren(
+                parentEl,
+                ctx.caches,
+                ctx.budgets.chargeSteps,
+              );
+        if (!sibRes.ok) return sibRes;
+        currentChildren = sibRes.value;
+      } else {
+        currentChildren = [];
+      }
+    }
     let rootChildren = ctx.rootChildren;
     const ownerRoot = getOwningRegistersRoot(element, ctx.caches);
     if (ownerRoot !== null) {
-      const ownRootRes = getPrunedSvdTreeChildren(
-        ownerRoot,
-        ctx.caches,
-        ctx.budgets.chargeSteps,
-      );
+      const ownRootRes =
+        ownerRoot.parentNode !== null &&
+        isXmlElement(ownerRoot.parentNode) &&
+        ownerRoot.parentNode.localName === "peripheral"
+          ? resolvePeripheralMergedChildren(ownerRoot.parentNode, ctx)
+          : getPrunedSvdTreeChildren(
+              ownerRoot,
+              ctx.caches,
+              ctx.budgets.chargeSteps,
+            );
       if (!ownRootRes.ok) return ownRootRes;
       rootChildren = ownRootRes.value;
     }
     return lookupSvdDerivedTarget(derivedRef, {
       ...ctx,
-      currentChildren: scopeChildren,
+      currentChildren,
       rootChildren,
     });
   };
