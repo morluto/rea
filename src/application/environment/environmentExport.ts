@@ -8,7 +8,8 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  type AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
@@ -216,9 +217,8 @@ const headroomRefusal = (
   const requiredBytes = nativeJsonParseRequiredBytes(inputBytes, true);
   return requiredBytes <= heap.total_available_size
     ? undefined
-    : new AnalysisResourceConstraintError(
+    : measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read, parse and seal the complete JSON file",
         {
           input_path: path,
@@ -227,10 +227,7 @@ const headroomRefusal = (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        {
-          measuredExhaustion: true,
-          remediationAction: JSON_INPUT_RESOURCE_REMEDIATION,
-        },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
 };
 
