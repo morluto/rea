@@ -218,6 +218,7 @@ const HOPPER_ARCHITECTURE_FLAGS = {
   m68k: "raw-only",
   hexagon: null,
   xtensa: null,
+  "8051": "raw-only",
 } as const satisfies Record<BinaryArchitecture, string | null>;
 
 type HopperDeclinedArchitecture = {
@@ -346,15 +347,7 @@ const readHopperProfileFile = async <Value>(
         ...(signal === undefined ? {} : { signal }),
         retainFailedClose: (owner) => {
           closeLease = AnalysisCleanupLease.forCloseOwner(owner, path);
-          resources.retain(
-            {
-              close: () => closeLease!.release(),
-              get cleanupResources() {
-                return closeLease!.cleanupResources;
-              },
-            },
-            path,
-          );
+          resources.retain(closeLease.asCloseOwner(), path);
         },
       }),
     );

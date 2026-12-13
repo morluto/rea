@@ -175,7 +175,7 @@ export const ADB_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      "Pull one absolute device path (a database, shared-preferences XML, or any readable file) into a caller-selected output directory, digesting it with SHA-256. The local copy must not already exist. Read-only with respect to the device.",
+      "Pull one absolute device path (a database, shared-preferences XML, or any readable file) into a caller-selected output directory, digesting it with SHA-256. The local copy must not already exist; a device directory is refused (list it with list_adb_directory). Read-only with respect to the device.",
     kind: "adb-provider",
     inputSchema: adbInputSchemas.pull_adb_file,
     outputSchema: evidenceResultOf(adbResultSchemas.pull_adb_file),

@@ -1,3 +1,4 @@
+import { encodeUleb } from "../../../src/native/BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 
 /** zlib payload matching the embedded dependency JSON shape. */
@@ -292,23 +293,11 @@ const writeMachoSegment = ({
   body.copy(bytes, fileOffset);
 };
 
-/** Unsigned LEB128, as the WebAssembly binary format encodes sizes and counts. */
-const leb128 = (value: number): Buffer => {
-  const bytes: number[] = [];
-  let remaining = value;
-  do {
-    const low = remaining & 0x7f;
-    remaining = Math.floor(remaining / 0x80);
-    bytes.push(remaining === 0 ? low : low | 0x80);
-  } while (remaining !== 0);
-  return Buffer.from(bytes);
-};
-
 export const WASM_MODULE_HEADER = Buffer.from("0061736d01000000", "hex");
 
 /** One framed WebAssembly section. */
 export const wasmSection = (id: number, content: Buffer): Buffer =>
-  Buffer.concat([Buffer.from([id]), leb128(content.length), content]);
+  Buffer.concat([Buffer.from([id]), encodeUleb(content.length), content]);
 
 /** A custom section with an exact name encoding and opaque payload. */
 export const wasmCustomSection = (
@@ -318,7 +307,7 @@ export const wasmCustomSection = (
   const encoded = typeof name === "string" ? Buffer.from(name) : name;
   return wasmSection(
     0,
-    Buffer.concat([leb128(encoded.length), encoded, payload]),
+    Buffer.concat([encodeUleb(encoded.length), encoded, payload]),
   );
 };
 
@@ -339,7 +328,7 @@ export const createRustWasmModule = (
   // One active segment at i32.const 1024 in memory 0.
   const segment = Buffer.concat([
     Buffer.from([0x01, 0x00, 0x41, 0x80, 0x08, 0x0b]),
-    leb128(rustc.length),
+    encodeUleb(rustc.length),
     rustc,
   ]);
   return Buffer.concat([

@@ -12,7 +12,7 @@ Arguments:
 Options:
   --length <value>                                                                            Requested byte count (default: 256)
   --target-format <dos-com|raw-binary|gamecube-dol>                                           Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection
-  --architecture <6502|x86|x86_64|arm|arm64|m68k>                                             Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol
+  --architecture <6502|8051|x86|x86_64|arm|arm64|m68k>                                        Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol
   --entry-point <string>                                                                      Caller-supplied code entry address (0xhex), also the load address without --base-address; required with --target-format raw-binary unless --architecture-variant is given, optional with gamecube-dol (must equal the DOL header entry)
   --base-address <string>                                                                     Address of raw file offset 0 (0xhex), separate from --entry-point; only with --architecture-variant
   --architecture-variant <armv6-m|armv7-m|armv7e-m|armv8-m.base|armv8-m.main|armv8.1-m.main>  ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address
@@ -23,6 +23,7 @@ Custom Global Options:
   --timings  Write measured command timing to stderr.
 
 Global Options:
+  --columns <fields>                          Comma-separated row fields for --format csv or tsv, in output order
   --filter-output <keys>                      Filter output by key paths (e.g. foo,bar.baz,a[0,3])
   --format <toon|json|yaml|md|jsonl|csv|tsv>  Output format
   --full-output                               Show full output envelope

@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, lstat, stat } from "node:fs/promises";
 import { dirname, posix, win32 } from "node:path";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type {
   DoctorProviderCheck,
@@ -12,6 +13,7 @@ import {
 } from "./KunaAdmission.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import type {
@@ -26,6 +28,7 @@ import {
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { absoluteCallerSelection } from "../filesystem/callerPath.js";
 import { kunaCacheLocationSettings } from "./KunaConfiguration.js";
 
 /** Settings setup writes into a client registration. */
@@ -36,6 +39,8 @@ export const KUNA_REGISTRATION_SETTINGS = [
   "REA_KUNA_PROJECT_TIMEOUT_MS",
   "REA_KUNA_TIMEOUT_MS",
   "REA_KUNA_JOBS",
+  "KUNA_SPECS",
+  "SLEIGHHOME",
 ] as const;
 
 // These affect readiness when they select a cache root. Setup leaves them
@@ -98,7 +103,12 @@ export const inspectKunaProvider = async (
     registrationEnvironment: Object.fromEntries(
       KUNA_REGISTRATION_SETTINGS.flatMap((name) => {
         const setting = environment[name];
-        return setting === undefined ? [] : [[name, setting]];
+        if (setting === undefined) return [];
+        const value =
+          name === "KUNA_SPECS" || name === "SLEIGHHOME"
+            ? absoluteCallerSelection(setting, platform)
+            : setting;
+        return [[name, value]];
       }),
     ),
     checks: [
@@ -230,6 +240,25 @@ const probeCleanupFailure = (
   kunaResources: KunaResourceScope,
   kunaInstallationDialect: (typeof import("./KunaCommand.js"))["kunaInstallationDialect"],
 ): DoctorProviderCheck => {
+  // A selected spec tree that cannot be read within kuna.function_timeout_ms
+  // is a failed Kuna check, not a failed doctor run.
+  if (cause instanceof AnalysisTimeoutError) {
+    const check = {
+      name: "version",
+      ok: false,
+      code: "provider_timeout",
+      detail: cause.userMessage ?? cause.message,
+      remediation: cause.remediationAction ?? null,
+      classification: "runtime_failure",
+    } as const;
+    return cause.cleanupIncomplete
+      ? cleanupIncompleteCheck(
+          { ...check, code: "cleanup_incomplete" },
+          cause.diagnostics,
+          cause.cleanupResources,
+        )
+      : { ...check, details: { timeout_ms: cause.timeoutMs } };
+  }
   let recognised = true;
   const failure = classifyProviderFailure(
     cause,
@@ -296,7 +325,7 @@ const cacheCheck = async (
       };
     await access(inspected, constants.W_OK | constants.X_OK);
   } catch (cause: unknown) {
-    if (isMissing(cause)) {
+    if (systemCodeFromError(cause) === "ENOENT") {
       const creatable = await nearestDirectoryWritable(inspected);
       return creatable.ok
         ? {
@@ -361,7 +390,10 @@ const nearestDirectoryWritable = async (
       return { ok: true };
     } catch (cause: unknown) {
       const parent = dirname(candidate);
-      const absent = isMissing(cause) ? await entryAbsent(candidate) : false;
+      const absent =
+        systemCodeFromError(cause) === "ENOENT"
+          ? await entryAbsent(candidate)
+          : false;
       if (absent !== true || parent === candidate)
         return {
           ok: false,
@@ -375,9 +407,6 @@ const nearestDirectoryWritable = async (
   }
 };
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
 /** True when nothing occupies `path`; otherwise why its name is unusable. */
 const entryAbsent = async (path: string): Promise<true | string> => {
   try {
@@ -385,7 +414,7 @@ const entryAbsent = async (path: string): Promise<true | string> => {
       ? `${path} is a symbolic link whose target does not exist.`
       : `${path} exists but cannot be resolved.`;
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return systemCodeFromError(cause) === "ENOENT"
       ? true
       : `${path} cannot be inspected: ${errorMessage(cause)}`;
   }

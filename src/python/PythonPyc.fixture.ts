@@ -37,6 +37,19 @@ export const pythonPycHeader = (
   return header;
 };
 
+export const signedInt64Constants = (): Buffer[] =>
+  [42n, -1n, -(1n << 63n), (1n << 63n) - 1n].map((value) => {
+    const payload = Buffer.alloc(8);
+    payload.writeBigInt64LE(value);
+    return Buffer.concat([Buffer.from([0x49]), payload]);
+  });
+
+export const marshalInt32 = (value: number): Buffer =>
+  concat(u8(0x69), i32(value));
+
+export const marshalUnicode = (bytes: Buffer): Buffer =>
+  concat(u8(0x75), u32(bytes.length), bytes);
+
 const marshalNone = (): Buffer => u8(0x4e);
 const marshalBytes = (value: Buffer, flagged = false): Buffer =>
   concat(u8(0x73 | (flagged ? FLAG_REF : 0)), u32(value.length), value);
@@ -46,7 +59,7 @@ const marshalShortAscii = (value: string, interned = false): Buffer =>
     u8(Buffer.byteLength(value, "utf8")),
     Buffer.from(value, "utf8"),
   );
-const marshalSmallTuple = (items: Buffer[]): Buffer =>
+export const marshalSmallTuple = (items: readonly Buffer[]): Buffer =>
   concat(u8(0x29), u8(items.length), ...items);
 
 export type FixtureCodeFields = {
@@ -145,6 +158,13 @@ export const marshalCode = (
     );
   return concat(...parts);
 };
+
+/** A timestamp-header pyc with independently selected magic and code layout. */
+export const pythonPycWithCode = (
+  magic: number,
+  layout: PythonPycCodeLayout,
+  fields: FixtureCodeFields = {},
+): Buffer => concat(pythonPycHeader(magic), marshalCode(layout, fields));
 
 /** Complete pyc with a module code object and optional nested function. */
 export const pythonPycFixture = (

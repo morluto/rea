@@ -136,7 +136,9 @@ it("retains a failed descriptor close and its root through shutdown retries", as
     expect(await readdir(root)).toHaveLength(1);
     expect(events).toEqual(["close"]);
     expect(failure).toMatchObject({ cleanupIncomplete: true });
-    await expect(closeCliResources()).rejects.toThrow();
+    await expect(closeCliResources()).rejects.toMatchObject({
+      cleanup: { reason: "close denied" },
+    });
     expect(events).toEqual(["close", "close"]);
     expect(await readdir(root)).toHaveLength(1);
     allowCleanup();
@@ -164,7 +166,9 @@ it("retries only directory removal after the descriptor has closed", async () =>
         );
       expect(file()?.fd).toBe(-1);
       expect(await readdir(root)).toHaveLength(1);
-      await expect(closeCliResources()).rejects.toThrow();
+      await expect(closeCliResources()).rejects.toMatchObject({
+        cleanup: { reason: "remove denied" },
+      });
       expect(events).toEqual(["close", "remove", "remove"]);
       allowCleanup();
       await closeCliResources();
@@ -249,7 +253,12 @@ it("updates unresolved resources when a recovered close is followed by failed re
       const stage = join(root, name!);
       expect(failure).toMatchObject({ cleanupIncomplete: true });
       allowCleanup();
-      await expect(closeCliResources()).rejects.toThrow();
+      await expect(closeCliResources()).rejects.toMatchObject({
+        cleanup: {
+          reason: "remove denied after close recovery",
+          resources: [stage],
+        },
+      });
       expect(failure).toMatchObject({
         cleanupIncomplete: true,
         cleanupResources: [stage],

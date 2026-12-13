@@ -1,3 +1,4 @@
+import { setupNextStep } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -169,7 +170,15 @@ export const runSetup = async (
       throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
     throw cancelled;
   }
-  if (cleanup === undefined) return result;
+  // The next step follows the final status, after skill settlement and
+  // cleanup can still turn a ready setup into one that needs attention.
+  if (cleanup === undefined)
+    return result.status === "ready"
+      ? {
+          ...result,
+          nextStep: setupNextStep(result.clients, result.doctor, host.platform),
+        }
+      : result;
   const cleanupReason = setupCleanupReason(cleanup);
   const cleanupReport: AnalysisCleanupObservation = {
     reason: cleanupReason,
@@ -243,6 +252,10 @@ const runSetupWorkflow = async (
     };
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
+  // Only an explicit request selects an installation this host cannot run;
+  // refuse it before planning so no installer for another host is shown.
+  const hopperRefusal = hopperInstallRefusal(discovery);
+  if (hopperRefusal !== undefined) return fail(hopperRefusal);
   const clientSelectionAllowed =
     options.clientIds === undefined &&
     options.readinessScope?.clients === undefined &&
@@ -289,7 +302,7 @@ const runSetupWorkflow = async (
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
       clientStates,
-      selectedClientIds: discovery.defaultClientIds,
+      selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
     });
     assertSetupActive(options.signal);
@@ -357,8 +370,6 @@ const runSetupWorkflow = async (
   plannedActions = [...desktop.actions, ...planned.plannedActions];
   progress.plannedActions = plannedActions;
   if (planned.blocker !== undefined) return fail(planned.blocker);
-  const hopperRefusal = hopperInstallRefusal(planDiscovery);
-  if (hopperRefusal !== undefined) return fail(hopperRefusal);
   const planSelection = {
     installHopper: planDiscovery.installHopper,
     installSkill,
