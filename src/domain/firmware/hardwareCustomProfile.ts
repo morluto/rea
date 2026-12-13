@@ -7,11 +7,14 @@ import type {
 } from "./boardPeripheralProfile.js";
 import type { Devicetree } from "./devicetree.js";
 import { err, ok, type Result } from "../result.js";
+import { decodeLimit, malformedInput } from "../parseFailure.js";
 import { MAX_SVD_XML_CHARS } from "./firmwareMmio.js";
 import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
+import type { SvdRegisterAccess } from "./firmwareSvdDim.js";
 import {
   parseSvdPeripheralMap,
   type SvdPeripheralBlock,
+  type SvdPeripheralParseError,
 } from "./firmwareSvdPeripherals.js";
 
 export const CUSTOM_HARDWARE_SOURCES = [
@@ -26,6 +29,7 @@ export interface CustomPeripheralRegister {
   readonly mnemonic: string;
   readonly name: string;
   readonly sizeBytes?: number;
+  readonly access?: SvdRegisterAccess | null;
 }
 
 export interface CustomPeripheralAddressBlock {
@@ -68,6 +72,16 @@ const customPeripheralRegisterSchema = z.strictObject({
   mnemonic: z.string().min(1),
   name: z.string().min(1),
   sizeBytes: z.number().int().positive().optional(),
+  access: z
+    .enum([
+      "read-only",
+      "write-only",
+      "read-write",
+      "writeOnce",
+      "read-writeOnce",
+    ])
+    .nullable()
+    .optional(),
 });
 
 const customPeripheralAddressBlockSchema = z.strictObject({
@@ -142,6 +156,7 @@ export type CustomPeripheralLookupResult =
       readonly kind: "matched";
       readonly peripheral: CustomPeripheralWindow;
       readonly register: CustomPeripheralRegister | null;
+      readonly ambiguousRegisters?: readonly CustomPeripheralRegister[];
     }
   | {
       readonly kind: "ambiguous";
@@ -184,6 +199,8 @@ export const formatAmbiguousPeripheralCandidates = (
   return formatted;
 };
 
+type CustomRegisterAccessKind = "read" | "write" | "read_write" | "unknown";
+
 interface IndexedRegisterSpan {
   readonly start: bigint;
   readonly end: bigint;
@@ -193,9 +210,53 @@ interface IndexedRegisterSpan {
 }
 
 interface CachedPeripheralRegisterIndex {
-  readonly exact: ReadonlyMap<string, CustomPeripheralRegister>;
+  readonly exact: ReadonlyMap<string, readonly CustomPeripheralRegister[]>;
   readonly spans: readonly IndexedRegisterSpan[];
 }
+
+interface ResolvedCustomRegisterSelection {
+  readonly register: CustomPeripheralRegister | null;
+  readonly ambiguousRegisters?: readonly CustomPeripheralRegister[];
+}
+
+const registerCompatibleWithAccess = (
+  register: CustomPeripheralRegister,
+  accessKind: CustomRegisterAccessKind,
+): boolean => {
+  const acc = register.access ?? null;
+  if (accessKind === "read") {
+    return acc !== "write-only" && acc !== "writeOnce";
+  }
+  if (accessKind === "write") {
+    return acc !== "read-only";
+  }
+  return true;
+};
+
+const selectCustomRegisterFromCandidates = (
+  candidates: readonly CustomPeripheralRegister[],
+  accessKind?: CustomRegisterAccessKind,
+): ResolvedCustomRegisterSelection => {
+  if (candidates.length === 0) return { register: null };
+  if (candidates.length === 1) return { register: candidates[0]! };
+  const distinctByName = new Map<string, CustomPeripheralRegister>();
+  for (const reg of candidates) {
+    const key = `${reg.offset.toString(16)}\u0000${reg.mnemonic}\u0000${reg.access ?? ""}`;
+    if (!distinctByName.has(key)) distinctByName.set(key, reg);
+  }
+  const unique = Array.from(distinctByName.values());
+  if (unique.length === 1) return { register: unique[0]! };
+  if (accessKind === "read" || accessKind === "write") {
+    const matching = unique.filter((reg) =>
+      registerCompatibleWithAccess(reg, accessKind),
+    );
+    if (matching.length === 1) return { register: matching[0]! };
+    if (matching.length > 1) {
+      return { register: null, ambiguousRegisters: matching };
+    }
+  }
+  return { register: null, ambiguousRegisters: unique };
+};
 
 const peripheralRegisterIndexCache = new WeakMap<
   CustomPeripheralWindow,
@@ -207,23 +268,25 @@ const indexedPeripheralRegisters = (
 ): CachedPeripheralRegisterIndex => {
   const cached = peripheralRegisterIndexCache.get(peripheral);
   if (cached !== undefined) return cached;
-  const exact = new Map<string, CustomPeripheralRegister>();
+  const exact = new Map<string, CustomPeripheralRegister[]>();
   const spans: IndexedRegisterSpan[] = [];
   for (let order = 0; order < peripheral.registers.length; order += 1) {
     const entry = peripheral.registers[order]!;
     const key = entry.offset.toString(16);
-    // CMSIS-SVD alternate registers may share an addressOffset; primary declaration wins.
-    if (!exact.has(key)) {
-      exact.set(key, entry);
-      const width = BigInt(entry.sizeBytes ?? 4);
-      spans.push({
-        start: entry.offset,
-        end: entry.offset + width,
-        prefixMaxEnd: 0n,
-        order,
-        register: entry,
-      });
+    const bucket = exact.get(key);
+    if (bucket !== undefined) {
+      bucket.push(entry);
+    } else {
+      exact.set(key, [entry]);
     }
+    const width = BigInt(entry.sizeBytes ?? 4);
+    spans.push({
+      start: entry.offset,
+      end: entry.offset + width,
+      prefixMaxEnd: 0n,
+      order,
+      register: entry,
+    });
   }
   spans.sort((a, b) =>
     a.start !== b.start ? (a.start < b.start ? -1 : 1) : a.order - b.order,
@@ -238,20 +301,18 @@ const indexedPeripheralRegisters = (
   return built;
 };
 
-/**
- * Look up the custom peripheral register covering `byteOffset`, checking an
- * exact offset hit first and falling back to the primary register whose
- * declared byte width `[offset, offset + sizeBytes)` contains `byteOffset`.
- */
-export const lookupCustomPeripheralRegisterAtByte = (
+const resolveCustomPeripheralRegisterAtByte = (
   peripheral: CustomPeripheralWindow,
   byteOffset: bigint,
-): CustomPeripheralRegister | null => {
+  accessKind?: CustomRegisterAccessKind,
+): ResolvedCustomRegisterSelection => {
   const index = indexedPeripheralRegisters(peripheral);
-  const exactHit = index.exact.get(byteOffset.toString(16));
-  if (exactHit !== undefined) return exactHit;
+  const exactHits = index.exact.get(byteOffset.toString(16));
+  if (exactHits !== undefined && exactHits.length > 0) {
+    return selectCustomRegisterFromCandidates(exactHits, accessKind);
+  }
   const { spans } = index;
-  if (spans.length === 0) return null;
+  if (spans.length === 0) return { register: null };
   let lo = 0;
   let hi = spans.length - 1;
   let candidateIdx = -1;
@@ -264,15 +325,20 @@ export const lookupCustomPeripheralRegisterAtByte = (
       hi = mid - 1;
     }
   }
-  let best: IndexedRegisterSpan | undefined;
+  const covering: IndexedRegisterSpan[] = [];
   for (let i = candidateIdx; i >= 0; i -= 1) {
     const span = spans[i]!;
     if (span.prefixMaxEnd <= byteOffset) break;
     if (byteOffset < span.end) {
-      if (best === undefined || span.order < best.order) best = span;
+      covering.push(span);
     }
   }
-  return best?.register ?? null;
+  if (covering.length === 0) return { register: null };
+  covering.sort((a, b) => a.order - b.order);
+  return selectCustomRegisterFromCandidates(
+    covering.map((span) => span.register),
+    accessKind,
+  );
 };
 
 interface IndexedCustomInterval {
@@ -389,19 +455,30 @@ const materializeWindowMatch = (
   address: bigint,
   match: ResolvedWindowSpanMatch,
   matchContainingRegister: boolean,
+  accessKind?: CustomRegisterAccessKind,
 ): CustomPeripheralLookupResult | null => {
   if (match.kind === "none") return null;
   if (match.kind === "ambiguous") return match.result;
   const offset = address - match.peripheral.baseAddressValue;
-  const register = matchContainingRegister
-    ? lookupCustomPeripheralRegisterAtByte(match.peripheral, offset)
-    : (indexedPeripheralRegisters(match.peripheral).exact.get(
-        offset.toString(16),
-      ) ?? null);
+  const resolved: ResolvedCustomRegisterSelection = matchContainingRegister
+    ? resolveCustomPeripheralRegisterAtByte(
+        match.peripheral,
+        offset,
+        accessKind,
+      )
+    : selectCustomRegisterFromCandidates(
+        indexedPeripheralRegisters(match.peripheral).exact.get(
+          offset.toString(16),
+        ) ?? [],
+        accessKind,
+      );
   return {
     kind: "matched",
     peripheral: match.peripheral,
-    register,
+    register: resolved.register,
+    ...(resolved.ambiguousRegisters === undefined
+      ? {}
+      : { ambiguousRegisters: resolved.ambiguousRegisters }),
   };
 };
 
@@ -544,15 +621,20 @@ const scanCustomIntervalsForAddress = (
 export const lookupCustomPeripheral = (
   address: bigint,
   profile: CustomHardwareProfile,
-  options?: { readonly matchContainingRegister?: boolean },
+  options?: {
+    readonly matchContainingRegister?: boolean;
+    readonly accessKind?: CustomRegisterAccessKind;
+  },
 ): CustomPeripheralLookupResult | null => {
   if (profile.peripherals.length === 0) return null;
   const matchContaining = options?.matchContainingRegister === true;
+  const accessKind = options?.accessKind;
+  const canUseDefaultCache = !matchContaining && accessKind === undefined;
   const index = buildCustomProfileIndex(profile);
   const { intervals } = index;
   if (intervals.length === 0) return null;
 
-  if (!matchContaining && index.addressCache.has(address)) {
+  if (canUseDefaultCache && index.addressCache.has(address)) {
     return index.addressCache.get(address) ?? null;
   }
   for (let i = index.spanCache.length - 1; i >= 0; i -= 1) {
@@ -562,16 +644,19 @@ export const lookupCustomPeripheral = (
         address,
         span.match,
         matchContaining,
+        accessKind,
       );
-      return matchContaining
-        ? materialized
-        : rememberCustomMatch(index, address, materialized);
+      return canUseDefaultCache
+        ? rememberCustomMatch(index, address, materialized)
+        : materialized;
     }
   }
 
   const candidateIdx = findRightmostCandidateIndex(intervals, address);
   if (candidateIdx < 0) {
-    return matchContaining ? null : rememberCustomMatch(index, address, null);
+    return canUseDefaultCache
+      ? rememberCustomMatch(index, address, null)
+      : null;
   }
 
   const scanned = scanCustomIntervalsForAddress(
@@ -593,10 +678,11 @@ export const lookupCustomPeripheral = (
     address,
     scanned.match,
     matchContaining,
+    accessKind,
   );
-  return matchContaining
-    ? materialized
-    : rememberCustomMatch(index, address, materialized);
+  return canUseDefaultCache
+    ? rememberCustomMatch(index, address, materialized)
+    : materialized;
 };
 
 interface RangeTuple {
@@ -1191,7 +1277,7 @@ const stripLiteralPrefix = (value: string, prefix: string | null): string =>
 
 const projectSvdPeripheralWindow = (
   block: SvdPeripheralBlock,
-): Result<CustomPeripheralWindow, string> => {
+): Result<CustomPeripheralWindow, SvdPeripheralParseError> => {
   const expanded = block.expandedRegisters ?? [];
   const registers: CustomPeripheralRegister[] = expanded.map((reg) => {
     const srcMnemonicPrefix =
@@ -1209,13 +1295,22 @@ const projectSvdPeripheralWindow = (
       1,
       Math.ceil((reg.sizeBits ?? block.defaultSizeBits ?? 32) / 8),
     );
-    return { offset: reg.offset, mnemonic, name, sizeBytes };
+    return {
+      offset: reg.offset,
+      mnemonic,
+      name,
+      sizeBytes,
+      ...(reg.access == null ? {} : { access: reg.access }),
+    };
   });
 
   const inferredByteSpan = block.inferredByteSpan ?? 0n;
   if (inferredByteSpan > BigInt(Number.MAX_SAFE_INTEGER)) {
     return err(
-      `CMSIS-SVD peripheral '${block.name}' register span exceeds safe integer bounds`,
+      malformedInput(
+        "cmsis-svd",
+        `CMSIS-SVD peripheral '${block.name}' register span exceeds safe integer bounds`,
+      ),
     );
   }
   const inferredSize = inferredByteSpan > 0n ? Number(inferredByteSpan) : 0x400;
@@ -1229,7 +1324,10 @@ const projectSvdPeripheralWindow = (
       const sizeNum = Number(ab.size);
       if (!Number.isSafeInteger(endNum) || !Number.isSafeInteger(sizeNum)) {
         return err(
-          `CMSIS-SVD peripheral '${block.name}' addressBlock exceeds safe integer bounds`,
+          malformedInput(
+            "cmsis-svd",
+            `CMSIS-SVD peripheral '${block.name}' addressBlock exceeds safe integer bounds`,
+          ),
         );
       }
       if (endNum > maxBlockEnd) maxBlockEnd = endNum;
@@ -1240,7 +1338,10 @@ const projectSvdPeripheralWindow = (
       block.baseAddress + BigInt(maxBlockEnd) > 0xffff_ffff_ffff_ffffn
     ) {
       return err(
-        `CMSIS-SVD peripheral '${block.name}' addressBlock exceeds 64-bit address bounds`,
+        malformedInput(
+          "cmsis-svd",
+          `CMSIS-SVD peripheral '${block.name}' addressBlock exceeds 64-bit address bounds`,
+        ),
       );
     }
   }
@@ -1275,12 +1376,27 @@ const MAX_CUSTOM_SVD_EXPANSION_STEPS = 65_536;
 export const parseCmsisSvd = (
   xml: string,
   options?: { readonly sha256?: string | null },
-): Result<CustomHardwareProfile, string> => {
+): Result<CustomHardwareProfile, SvdPeripheralParseError> => {
   if (typeof xml !== "string" || xml.trim().length === 0) {
-    return err("CMSIS-SVD input must be a non-empty XML string");
+    return err(
+      malformedInput(
+        "cmsis-svd",
+        "CMSIS-SVD input must be a non-empty XML string",
+      ),
+    );
   }
   if (xml.length > MAX_SVD_XML_CHARS) {
-    return err("CMSIS-SVD input exceeds maximum 16 MiB text size");
+    return err(
+      decodeLimit(
+        "cmsis-svd",
+        `CMSIS-SVD input exceeds maximum ${String(MAX_SVD_XML_CHARS)} characters.`,
+        {
+          name: "max_svd_xml_chars",
+          maximum: MAX_SVD_XML_CHARS,
+          required: xml.length,
+        },
+      ),
+    );
   }
   const parsed = parseSvdPeripheralMap(xml, {
     maxXmlNodes: SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.maximum,
@@ -1291,15 +1407,23 @@ export const parseCmsisSvd = (
     strictAddressBlocks: true,
   });
   if (!parsed.ok) {
-    return err(parsed.error.message);
+    return err(parsed.error);
   }
   if (parsed.value.hasPeripheralsSection === false) {
-    return err("CMSIS-SVD <device> does not contain a <peripherals> section");
+    return err(
+      malformedInput(
+        "cmsis-svd",
+        "CMSIS-SVD <device> does not contain a <peripherals> section",
+      ),
+    );
   }
   if (parsed.value.peripherals.length === 0) {
     return err(
-      parsed.value.skipped[0] ??
-        "CMSIS-SVD <peripherals> did not define any valid peripheral",
+      malformedInput(
+        "cmsis-svd",
+        parsed.value.skipped[0] ??
+          "CMSIS-SVD <peripherals> did not define any valid peripheral",
+      ),
     );
   }
 

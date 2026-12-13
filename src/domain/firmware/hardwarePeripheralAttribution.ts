@@ -126,10 +126,11 @@ export const attributeHardwareAccess = (
 
   const { canonicalAddress, addressValue } = classification.value;
   let { regionKind, regionName, isMmio } = classification.value;
+  const accessKind = deriveAccessKind(reference.read, reference.write);
 
   const directCustomMatch =
     customProfile != null
-      ? lookupCustomPeripheral(addressValue, customProfile)
+      ? lookupCustomPeripheral(addressValue, customProfile, { accessKind })
       : null;
   const aliasMatch =
     directCustomMatch === null && platform != null
@@ -153,8 +154,8 @@ export const attributeHardwareAccess = (
           bitbandTargetByte ?? rawAliasTarget.canonicalAddressValue,
           customProfile,
           bitbandTargetByte !== null
-            ? { matchContainingRegister: true }
-            : undefined,
+            ? { matchContainingRegister: true, accessKind }
+            : { accessKind },
         )
       : null;
   const customMatch = directCustomMatch ?? canonicalCustomMatch;
@@ -251,7 +252,6 @@ export const attributeHardwareAccess = (
     blockOffsetValue = pageNamesAnotherController ? 0n : addressValue & 0xfffn;
   }
 
-  const accessKind = deriveAccessKind(reference.read, reference.write);
   const archRegister = lookupHardwareRegister(canonicalAddress, architecture);
   const socRegister =
     archRegister === null && customMatch === null && platform != null

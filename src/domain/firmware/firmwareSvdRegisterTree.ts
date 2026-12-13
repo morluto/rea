@@ -18,6 +18,7 @@ import {
   mergeSvdTreeChildren,
   normalizedSvdDescription,
   projectedSvdDimNameLength,
+  readCachedSvdAccess,
   readCachedSvdBitWidth,
   readCachedSvdDerivedFrom,
   readCachedSvdDimSpec,
@@ -26,6 +27,7 @@ import {
   type ParsedSvdDimSpec,
   type SvdDimParseOutcome,
   type SvdExpandedRegister,
+  type SvdRegisterAccess,
   type SvdTreeBudgets,
   type SvdTreeCaches,
   type SvdTreeParseError,
@@ -147,6 +149,7 @@ const walkDerivedChain = (spec: {
 
 interface ResolvedTreeTemplate {
   readonly explicitSizeBits: number | null;
+  readonly explicitAccess: SvdRegisterAccess | null;
   readonly description: string | null;
   readonly dimOutcome: SvdDimParseOutcome;
   readonly clusterChildren: readonly Element[];
@@ -167,6 +170,7 @@ const resolveTreeTemplate = (
     if (!childrenRes.ok) return childrenRes;
     return ok({
       explicitSizeBits: readCachedSvdBitWidth(itemEl, ctx.caches),
+      explicitAccess: readCachedSvdAccess(itemEl, ctx.caches),
       description: normalizedSvdDescription(itemEl, ctx.caches.descCache),
       dimOutcome: readCachedSvdDimSpec(itemEl, ctx.caches),
       clusterChildren: childrenRes.value,
@@ -184,10 +188,12 @@ const resolveTreeTemplate = (
   const chain = chainRes.value;
 
   let explicitSizeBits: number | null = null;
+  let explicitAccess: SvdRegisterAccess | null = null;
   let description: string | null = null;
   let dimOutcome: SvdDimParseOutcome = { kind: "none" };
   for (const node of chain) {
     explicitSizeBits ??= readCachedSvdBitWidth(node.element, ctx.caches);
+    explicitAccess ??= readCachedSvdAccess(node.element, ctx.caches);
     description ??= normalizedSvdDescription(
       node.element,
       ctx.caches.descCache,
@@ -200,6 +206,7 @@ const resolveTreeTemplate = (
   if (tag !== "cluster") {
     return ok({
       explicitSizeBits,
+      explicitAccess,
       description,
       dimOutcome,
       clusterChildren: [],
@@ -225,6 +232,7 @@ const resolveTreeTemplate = (
   }
   return ok({
     explicitSizeBits,
+    explicitAccess,
     description,
     dimOutcome,
     clusterChildren: mergedChildren,
@@ -238,6 +246,7 @@ type ExpandWorkItem =
       readonly baseOffset: bigint;
       readonly prefix: string;
       readonly inheritedSizeBits: number | null;
+      readonly inheritedAccess: SvdRegisterAccess | null;
       readonly depth: number;
     }
   | {
@@ -252,6 +261,7 @@ export interface ExpandSvdRegisterTreeContext {
   readonly caches: SvdTreeCaches;
   readonly skipped: string[];
   readonly includeDescriptions: boolean;
+  readonly defaultAccess?: SvdRegisterAccess | null;
 }
 
 const projectExpandedChars = (spec: {
@@ -347,6 +357,7 @@ const emitTreeItemInstances = (spec: {
   if (charErr !== null) return err(charErr);
 
   const itemSizeBits = resolved.explicitSizeBits ?? work.inheritedSizeBits;
+  const itemAccess = resolved.explicitAccess ?? work.inheritedAccess;
   const step = dimSpec?.dimIncrement ?? 0n;
   const sourcePeripheral =
     getOwningPeripheralName(itemEl, ctx.caches) ?? ctx.peripheralName;
@@ -363,6 +374,7 @@ const emitTreeItemInstances = (spec: {
         baseOffset: instanceOffset,
         prefix: `${work.prefix}${cleanPrefix}_`,
         inheritedSizeBits: itemSizeBits,
+        inheritedAccess: itemAccess,
         depth: work.depth + 1,
       });
     } else {
@@ -373,6 +385,7 @@ const emitTreeItemInstances = (spec: {
           name: `${work.prefix}${instanceName}`,
           description: resolved.description,
           sizeBits: itemSizeBits,
+          access: itemAccess,
           sourcePeripheral,
         },
       });
@@ -394,6 +407,7 @@ export const expandSvdRegisterTree = (
       baseOffset: 0n,
       prefix: "",
       inheritedSizeBits: null,
+      inheritedAccess: ctx.defaultAccess ?? null,
       depth: 0,
     },
   ];

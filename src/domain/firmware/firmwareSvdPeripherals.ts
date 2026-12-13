@@ -18,14 +18,17 @@ import {
   formatSvdDimName,
   getPrunedSvdTreeChildren,
   mergeSvdTreeChildren,
+  parseSvdAccess,
   parseSvdBigUint,
   parseSvdBitWidth,
   projectedSvdDimNameLength,
+  readCachedSvdAccess,
   readCachedSvdBitWidth,
   readCachedSvdDerivedFrom,
   readCachedSvdDimSpec,
   resolveSvdDimTokens,
   type SvdExpandedRegister,
+  type SvdRegisterAccess,
   type SvdStepCharger,
   type SvdTreeBudgets,
 } from "./firmwareSvdDim.js";
@@ -200,6 +203,7 @@ interface RawPeripheral {
   readonly derivedFrom: string | null;
   readonly baseAddress: bigint;
   readonly ownSizeBits: number | null;
+  readonly ownAccess: SvdRegisterAccess | null;
   readonly ownGroupName: string | null;
   readonly hasOwnAddressBlocks: boolean;
   readonly ownRawAddressBlocks: readonly SvdAddressBlockRange[] | null;
@@ -209,6 +213,7 @@ interface RawPeripheral {
 
 interface ResolvedLayout {
   readonly defaultBits: number;
+  readonly defaultAccess: SvdRegisterAccess | null;
   readonly groupName: string | null;
   readonly hasDeclaredAddressBlocks: boolean;
   readonly rawAddressBlocks: readonly SvdAddressBlockRange[] | null;
@@ -356,6 +361,9 @@ export const parseSvdPeripheralMap = (
   const deviceName = xmlFirstChildTrimmedText(deviceEl, "name");
   const deviceDefaultBits =
     parseSvdBitWidth(xmlFirstChildTrimmedText(deviceEl, "size")) ?? 32;
+  const deviceDefaultAccess = parseSvdAccess(
+    xmlFirstChildTrimmedText(deviceEl, "access"),
+  );
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     const empty: readonly SvdPeripheralBlock[] = [];
@@ -513,6 +521,7 @@ export const parseSvdPeripheralMap = (
 
     const derivedFrom = readCachedSvdDerivedFrom(pEl, caches);
     const ownSizeBits = readCachedSvdBitWidth(pEl, caches);
+    const ownAccess = readCachedSvdAccess(pEl, caches);
     const step = dimSpec?.dimIncrement ?? 0n;
 
     for (let idx = 0; idx < count; idx += 1) {
@@ -544,6 +553,7 @@ export const parseSvdPeripheralMap = (
         derivedFrom,
         baseAddress: instanceBase,
         ownSizeBits,
+        ownAccess,
         ownGroupName: groupName,
         hasOwnAddressBlocks: blocksRes.value.hasOwnAddressBlocks,
         ownRawAddressBlocks: blocksRes.value.ownRawAddressBlocks,
@@ -608,6 +618,8 @@ export const parseSvdPeripheralMap = (
           : (resolvedByName.get(canonicalParent) ?? null);
       const defaultBits =
         node.ownSizeBits ?? parent?.defaultBits ?? deviceDefaultBits;
+      const defaultAccess =
+        node.ownAccess ?? parent?.defaultAccess ?? deviceDefaultAccess;
       const groupName = node.ownGroupName ?? parent?.groupName ?? null;
       const hasDeclaredAddressBlocks =
         node.hasOwnAddressBlocks || (parent?.hasDeclaredAddressBlocks ?? false);
@@ -621,7 +633,8 @@ export const parseSvdPeripheralMap = (
       if (
         node.ownRegChildren.length === 0 &&
         parent !== null &&
-        defaultBits === parent.defaultBits
+        defaultBits === parent.defaultBits &&
+        defaultAccess === parent.defaultAccess
       ) {
         if (includeDetails && parent.expandedRegisters.length > 0) {
           const stepErr = chargeExpansionSteps(
@@ -646,6 +659,7 @@ export const parseSvdPeripheralMap = (
         }
         resolvedByName.set(node.name, {
           defaultBits,
+          defaultAccess,
           groupName,
           hasDeclaredAddressBlocks,
           rawAddressBlocks,
@@ -673,6 +687,7 @@ export const parseSvdPeripheralMap = (
         caches,
         skipped,
         includeDescriptions: includeDetails,
+        defaultAccess,
       });
       if (!expandedRes.ok) return expandedRes;
       const indexed = indexExpandedRegisters(
@@ -683,6 +698,7 @@ export const parseSvdPeripheralMap = (
       );
       resolvedByName.set(node.name, {
         defaultBits,
+        defaultAccess,
         groupName,
         hasDeclaredAddressBlocks,
         rawAddressBlocks,

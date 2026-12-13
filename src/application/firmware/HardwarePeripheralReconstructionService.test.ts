@@ -13,6 +13,7 @@ import { err, ok } from "../../domain/result.js";
 import {
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import {
   ghidraFunctionIdentity,
@@ -2143,5 +2144,86 @@ describe("overlapping custom profile MMIO windows", () => {
     expect(
       out.peripheralBlocks[count - 1]?.boardDevices.map((d) => d.name),
     ).toEqual([`sensor-${count - 1}`]);
+  });
+
+  it("disambiguates competing RX/TX registers by access direction and returns a resource refusal for over-limit SVD input", async () => {
+    const svd = parseCmsisSvd(`
+      <device><name>UartSoc</name><peripherals>
+        <peripheral>
+          <name>UART0</name>
+          <baseAddress>0x40010000</baseAddress>
+          <registers>
+            <register><name>RX</name><addressOffset>0x0</addressOffset><access>read-only</access></register>
+            <register><name>TX</name><addressOffset>0x0</addressOffset><access>write-only</access></register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(svd.ok).toBe(true);
+    if (!svd.ok) return;
+
+    const report = reconstructHardwareFromReferences(
+      [
+        { target_address: "0x40010000", read: true, write: false },
+        { target_address: "0x40010000", read: false, write: true },
+        { target_address: "0x40010000", read: null, write: null },
+      ],
+      "cortex-m",
+      "uart_io",
+      null,
+      null,
+      { customProfile: svd.value },
+    );
+    expect(report.attributions[0]).toMatchObject({
+      registerMnemonic: "UART0_RX",
+      registerBasis: "explicit_profile",
+    });
+    expect(report.attributions[1]).toMatchObject({
+      registerMnemonic: "UART0_TX",
+      registerBasis: "explicit_profile",
+    });
+    expect(report.attributions[2]).toMatchObject({
+      registerMnemonic: null,
+      registerName: null,
+      registerBasis: "observed_address",
+    });
+
+    const overLimitSvd = `<device><name>RegBomb</name><peripherals>
+      <peripheral>
+        <name>P0</name>
+        <baseAddress>0x40000000</baseAddress>
+        <registers>
+          <cluster>
+            <dim>64</dim><dimIncrement>0x1000</dimIncrement>
+            <name>C%s</name><addressOffset>0x0</addressOffset>
+            <register>
+              <dim>1024</dim><dimIncrement>0x4</dimIncrement>
+              <name>R%s</name><addressOffset>0x0</addressOffset>
+            </register>
+          </cluster>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const refused = await reconstructProcedureHardwareInteractions(
+      { execute: () => Promise.reject(new Error("must not call port")) },
+      {
+        procedure: "init",
+        architecture: "cortex-m",
+        svd_xml: overLimitSvd,
+      },
+    );
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.error).toBeInstanceOf(AnalysisResourceConstraintError);
+      if (refused.error instanceof AnalysisResourceConstraintError) {
+        expect(refused.error.reportedLimits).toMatchObject({
+          boundary: "max_svd_expanded_registers",
+        });
+        expect(refused.error.fixedAllowance).toMatchObject({
+          name: "The CMSIS-SVD expanded register allowance",
+          unit: "registers",
+        });
+      }
+    }
   });
 });

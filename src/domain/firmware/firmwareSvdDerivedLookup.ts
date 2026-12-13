@@ -2,10 +2,12 @@ import type { Element } from "@xmldom/xmldom";
 import { err, ok, type Result } from "../result.js";
 import {
   findIndexedSvdElementByName,
+  getOwningRegistersRoot,
   getPeripheralRegistersEl,
   getPrunedSvdTreeChildren,
   mergeSvdTreeChildren,
   readCachedSvdDerivedFrom,
+  type SvdDerivedTargetResolver,
   type SvdLookupHit,
   type SvdTreeBudgets,
   type SvdTreeCaches,
@@ -106,6 +108,30 @@ export const resolvePeripheralMergedChildren = (
   );
 };
 
+const makeDerivedTargetResolver =
+  (
+    scopeChildren: readonly Element[],
+    ctx: DerivedLookupContext,
+  ): SvdDerivedTargetResolver =>
+  (element, derivedRef) => {
+    let rootChildren = ctx.rootChildren;
+    const ownerRoot = getOwningRegistersRoot(element, ctx.caches);
+    if (ownerRoot !== null) {
+      const ownRootRes = getPrunedSvdTreeChildren(
+        ownerRoot,
+        ctx.caches,
+        ctx.budgets.chargeSteps,
+      );
+      if (!ownRootRes.ok) return ownRootRes;
+      rootChildren = ownRootRes.value;
+    }
+    return lookupSvdDerivedTarget(derivedRef, {
+      ...ctx,
+      currentChildren: scopeChildren,
+      rootChildren,
+    });
+  };
+
 const resolveScopedRootElement = (
   firstPart: string,
   hasMoreParts: boolean,
@@ -121,6 +147,7 @@ const resolveScopedRootElement = (
     firstPart,
     ctx.budgets,
     ctx.caches,
+    makeDerivedTargetResolver(ctx.currentChildren, ctx),
   );
   if (!sibHit.ok) return sibHit;
   if (sibHit.value?.element.localName === "cluster") {
@@ -138,6 +165,7 @@ const resolveScopedRootElement = (
       firstPart,
       ctx.budgets,
       ctx.caches,
+      makeDerivedTargetResolver(ctx.rootChildren, ctx),
     );
     if (!rootFirst.ok) return rootFirst;
     if (rootFirst.value?.element.localName === "cluster") {
@@ -181,6 +209,7 @@ export const lookupSvdDerivedTarget = (
       ref,
       ctx.budgets,
       ctx.caches,
+      makeDerivedTargetResolver(ctx.currentChildren, ctx),
     );
     if (!localHit.ok) return localHit;
     if (localHit.value !== undefined) return ok(localHit.value);
@@ -190,6 +219,7 @@ export const lookupSvdDerivedTarget = (
       ref,
       ctx.budgets,
       ctx.caches,
+      makeDerivedTargetResolver(ctx.rootChildren, ctx),
     );
     return rootHit.ok ? ok(rootHit.value ?? null) : rootHit;
   }
@@ -207,6 +237,7 @@ export const lookupSvdDerivedTarget = (
       parts[idx]!,
       ctx.budgets,
       ctx.caches,
+      makeDerivedTargetResolver(currentChildren, ctx),
     );
     if (!hit.ok) return hit;
     if (hit.value === undefined) return ok(null);

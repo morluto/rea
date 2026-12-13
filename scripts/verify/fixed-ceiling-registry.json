@@ -95,6 +95,13 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/firmware/HardwarePeripheralReconstructionService.ts": {
+    "spec.name": {
+      "class": "pending",
+      "issue": 16169,
+      "reason": "CMSIS-SVD inline XML input, node, expanded text, register, and expansion step allowances for procedure hardware reconstruction are REA resource policies without per-call budget controls yet."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",

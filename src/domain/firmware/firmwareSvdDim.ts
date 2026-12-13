@@ -14,11 +14,19 @@ export type SvdTreeParseError =
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
+export type SvdRegisterAccess =
+  | "read-only"
+  | "write-only"
+  | "read-write"
+  | "writeOnce"
+  | "read-writeOnce";
+
 export interface SvdExpandedRegister {
   readonly offset: bigint;
   readonly name: string;
   readonly description: string | null;
   readonly sizeBits: number | null;
+  readonly access?: SvdRegisterAccess | null;
   readonly sourcePeripheral: string;
 }
 
@@ -80,6 +88,23 @@ export const parseSvdBigUint = (
 export const parseSvdBitWidth = (text: string | null): number | null => {
   const bits = parseSvdBigUint(text, 1024n);
   return bits !== null && bits > 0n ? Number(bits) : null;
+};
+
+export const parseSvdAccess = (
+  text: string | null,
+): SvdRegisterAccess | null => {
+  if (text === null) return null;
+  const trimmed = text.trim();
+  if (
+    trimmed === "read-only" ||
+    trimmed === "write-only" ||
+    trimmed === "read-write" ||
+    trimmed === "writeOnce" ||
+    trimmed === "read-writeOnce"
+  ) {
+    return trimmed;
+  }
+  return null;
 };
 
 export const expandSvdDimIndices = (
@@ -190,11 +215,27 @@ interface SvdDimCandidate {
   readonly count: number;
 }
 
+interface SvdDerivedDimCandidate {
+  readonly element: Element;
+  readonly order: number;
+  readonly rawName: string;
+  readonly derivedFrom: string;
+}
+
+interface ResolvedInheritedDim {
+  readonly count: number;
+  readonly tokenSource: Element;
+}
+
 interface SvdElementNameIndex {
   readonly exactByName: ReadonlyMap<string, IndexedElementHit>;
   readonly dimCandidates: readonly SvdDimCandidate[];
+  readonly derivedDimCandidates: readonly SvdDerivedDimCandidate[];
   readonly minDimOrder: number;
   dimByName: Map<string, IndexedElementHit> | null;
+  dimResolvedWithDerived: boolean;
+  buildingDim: boolean;
+  partialDimByName: Map<string, IndexedElementHit> | null;
 }
 
 export interface SvdTreeItemIdentity {
@@ -214,8 +255,11 @@ export interface SvdTreeCaches {
   readonly itemIdentityCache: WeakMap<Element, SvdTreeItemIdentity>;
   readonly dimSpecCache: WeakMap<Element, SvdDimParseOutcome>;
   readonly bitWidthCache: WeakMap<Element, number | null>;
+  readonly accessCache: WeakMap<Element, SvdRegisterAccess | null>;
   readonly hasOwnDimIndexCache: WeakMap<Element, boolean>;
   readonly derivedFromCache: WeakMap<Element, string | null>;
+  readonly resolvedDimCache: WeakMap<Element, ResolvedInheritedDim | null>;
+  readonly resolvingDimElements: Set<Element>;
 }
 
 export const createSvdTreeCaches = (): SvdTreeCaches => ({
@@ -230,8 +274,11 @@ export const createSvdTreeCaches = (): SvdTreeCaches => ({
   itemIdentityCache: new WeakMap(),
   dimSpecCache: new WeakMap(),
   bitWidthCache: new WeakMap(),
+  accessCache: new WeakMap(),
   hasOwnDimIndexCache: new WeakMap(),
   derivedFromCache: new WeakMap(),
+  resolvedDimCache: new WeakMap(),
+  resolvingDimElements: new Set(),
 });
 
 /** Read and cache the trimmed `derivedFrom` attribute once per XML element. */
@@ -285,6 +332,19 @@ export const readCachedSvdBitWidth = (
   const bits = parseSvdBitWidth(xmlFirstChildTrimmedText(element, "size"));
   caches.bitWidthCache.set(element, bits);
   return bits;
+};
+
+/** Parse and cache `<access>` once per element across cluster expansions. */
+export const readCachedSvdAccess = (
+  element: Element,
+  caches: SvdTreeCaches,
+): SvdRegisterAccess | null => {
+  if (caches.accessCache.has(element)) {
+    return caches.accessCache.get(element) ?? null;
+  }
+  const access = parseSvdAccess(xmlFirstChildTrimmedText(element, "access"));
+  caches.accessCache.set(element, access);
+  return access;
 };
 
 /** Check and cache whether an element directly declares `<dimIndex>`. */
@@ -475,6 +535,7 @@ const getOrBuildElementIndex = (
   if (cached !== undefined) return cached;
   const exactByName = new Map<string, IndexedElementHit>();
   const dimCandidates: SvdDimCandidate[] = [];
+  const derivedDimCandidates: SvdDerivedDimCandidate[] = [];
   for (let order = 0; order < elements.length; order += 1) {
     const element = elements[order]!;
     const rawName = readCachedSvdItemIdentity(element, caches).rawName;
@@ -483,62 +544,225 @@ const getOrBuildElementIndex = (
       exactByName.set(rawName, { element, order });
     }
     const dimOutcome = readCachedSvdDimSpec(element, caches);
-    if (dimOutcome.kind !== "valid") continue;
-    dimCandidates.push({
-      element,
-      order,
-      rawName,
-      count: dimOutcome.spec.dim,
-    });
+    if (dimOutcome.kind === "valid") {
+      dimCandidates.push({
+        element,
+        order,
+        rawName,
+        count: dimOutcome.spec.dim,
+      });
+      continue;
+    }
+    if (dimOutcome.kind === "none") {
+      const derivedFrom = readCachedSvdDerivedFrom(element, caches);
+      if (derivedFrom !== null) {
+        derivedDimCandidates.push({
+          element,
+          order,
+          rawName,
+          derivedFrom,
+        });
+      }
+    }
   }
+  const minDirect = dimCandidates[0]?.order ?? Number.POSITIVE_INFINITY;
+  const minDerived = derivedDimCandidates[0]?.order ?? Number.POSITIVE_INFINITY;
+  const noCandidates =
+    dimCandidates.length === 0 && derivedDimCandidates.length === 0;
   const built: SvdElementNameIndex = {
     exactByName,
     dimCandidates,
-    minDimOrder: dimCandidates[0]?.order ?? Number.POSITIVE_INFINITY,
-    dimByName: dimCandidates.length === 0 ? new Map() : null,
+    derivedDimCandidates,
+    minDimOrder: Math.min(minDirect, minDerived),
+    dimByName: noCandidates ? new Map() : null,
+    dimResolvedWithDerived: noCandidates,
+    buildingDim: false,
+    partialDimByName: null,
   };
   caches.elementIndexCache.set(elements, built);
   return built;
+};
+
+export type SvdDerivedTargetResolver = (
+  element: Element,
+  derivedRef: string,
+) => Result<SvdLookupHit | null, SvdTreeParseError>;
+
+const insertExpandedDimCandidate = (
+  target: Map<string, IndexedElementHit>,
+  spec: {
+    readonly element: Element;
+    readonly order: number;
+    readonly rawName: string;
+    readonly count: number;
+    readonly tokenSource: Element;
+  },
+  budgets: SvdTreeBudgets,
+  caches: SvdTreeCaches,
+): Result<null, SvdTreeParseError> => {
+  const stepErr = budgets.chargeSteps(spec.count, CHAR_COST_PER_WORK_ITEM);
+  if (stepErr !== null) return err(stepErr);
+  const tokensRes = resolveSvdDimTokens(
+    spec.tokenSource,
+    spec.count,
+    budgets.chargeChars,
+    caches.dimTokenCache,
+  );
+  if (!tokensRes.ok) return tokensRes;
+  const tokens = tokensRes.value;
+  const placeholderCount = countSvdDimPlaceholders(spec.rawName);
+  for (let idx = 0; idx < spec.count; idx += 1) {
+    const token = tokens[idx] ?? String(idx);
+    const lenErr = budgets.chargeChars(
+      projectedSvdDimNameLength(spec.rawName, placeholderCount, token),
+    );
+    if (lenErr !== null) return err(lenErr);
+    const expandedName = formatSvdDimName(spec.rawName, token);
+    const existing = target.get(expandedName);
+    if (existing === undefined || spec.order < existing.order) {
+      target.set(expandedName, {
+        element: spec.element,
+        order: spec.order,
+      });
+    }
+  }
+  return ok(null);
+};
+
+const resolveInheritedElementDim = (
+  startElement: Element,
+  firstDerivedRef: string,
+  resolveDerived: SvdDerivedTargetResolver,
+  budgets: SvdTreeBudgets,
+  caches: SvdTreeCaches,
+): Result<ResolvedInheritedDim | null, SvdTreeParseError> => {
+  if (caches.resolvedDimCache.has(startElement)) {
+    return ok(caches.resolvedDimCache.get(startElement) ?? null);
+  }
+  if (caches.resolvingDimElements.has(startElement)) return ok(null);
+  caches.resolvingDimElements.add(startElement);
+  const visited = new Set<Element>([startElement]);
+  const chain: Element[] = [startElement];
+  let ref: string | null = firstDerivedRef;
+  let found: ResolvedInheritedDim | null = null;
+  try {
+    while (ref !== null) {
+      const hopErr = budgets.chargeSteps(1);
+      if (hopErr !== null) return err(hopErr);
+      const current = chain[chain.length - 1]!;
+      const hitRes = resolveDerived(current, ref);
+      if (!hitRes.ok) return hitRes;
+      const hit = hitRes.value;
+      if (hit === null || hit.matchedAsInstance) break;
+      const targetEl = hit.element;
+      if (targetEl.localName !== startElement.localName) break;
+      if (visited.has(targetEl) || caches.resolvingDimElements.has(targetEl)) {
+        break;
+      }
+      const ownDim = readCachedSvdDimSpec(targetEl, caches);
+      if (ownDim.kind === "valid") {
+        let tokenSource = ownDim.spec.sourceElement;
+        for (const node of chain) {
+          if (hasCachedSvdOwnDimIndex(node, caches)) {
+            tokenSource = node;
+            break;
+          }
+        }
+        found = { count: ownDim.spec.dim, tokenSource };
+        break;
+      }
+      if (ownDim.kind === "invalid") break;
+      const cachedTarget = caches.resolvedDimCache.get(targetEl);
+      if (cachedTarget !== undefined) {
+        if (cachedTarget !== null) {
+          let tokenSource = cachedTarget.tokenSource;
+          for (const node of chain) {
+            if (hasCachedSvdOwnDimIndex(node, caches)) {
+              tokenSource = node;
+              break;
+            }
+          }
+          found = { count: cachedTarget.count, tokenSource };
+        }
+        break;
+      }
+      visited.add(targetEl);
+      chain.push(targetEl);
+      ref = readCachedSvdDerivedFrom(targetEl, caches);
+    }
+  } finally {
+    caches.resolvingDimElements.delete(startElement);
+  }
+  caches.resolvedDimCache.set(startElement, found);
+  return ok(found);
 };
 
 const populateDimLookup = (
   index: SvdElementNameIndex,
   budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
+  resolveDerived?: SvdDerivedTargetResolver,
 ): Result<ReadonlyMap<string, IndexedElementHit>, SvdTreeParseError> => {
-  if (index.dimByName !== null) return ok(index.dimByName);
+  if (
+    index.dimByName !== null &&
+    (index.dimResolvedWithDerived ||
+      resolveDerived === undefined ||
+      index.derivedDimCandidates.length === 0)
+  ) {
+    return ok(index.dimByName);
+  }
   const builtDim = new Map<string, IndexedElementHit>();
-  for (const candidate of index.dimCandidates) {
-    const stepErr = budgets.chargeSteps(
-      candidate.count,
-      CHAR_COST_PER_WORK_ITEM,
-    );
-    if (stepErr !== null) return err(stepErr);
-    const tokensRes = resolveSvdDimTokens(
-      candidate.element,
-      candidate.count,
-      budgets.chargeChars,
-      caches.dimTokenCache,
-    );
-    if (!tokensRes.ok) return tokensRes;
-    const tokens = tokensRes.value;
-    const placeholderCount = countSvdDimPlaceholders(candidate.rawName);
-    for (let idx = 0; idx < candidate.count; idx += 1) {
-      const token = tokens[idx] ?? String(idx);
-      const lenErr = budgets.chargeChars(
-        projectedSvdDimNameLength(candidate.rawName, placeholderCount, token),
-      );
-      if (lenErr !== null) return err(lenErr);
-      const expandedName = formatSvdDimName(candidate.rawName, token);
-      if (!builtDim.has(expandedName)) {
-        builtDim.set(expandedName, {
+  index.buildingDim = true;
+  index.partialDimByName = builtDim;
+  try {
+    for (const candidate of index.dimCandidates) {
+      const ins = insertExpandedDimCandidate(
+        builtDim,
+        {
           element: candidate.element,
           order: candidate.order,
-        });
+          rawName: candidate.rawName,
+          count: candidate.count,
+          tokenSource: candidate.element,
+        },
+        budgets,
+        caches,
+      );
+      if (!ins.ok) return ins;
+    }
+    if (resolveDerived !== undefined) {
+      for (const derived of index.derivedDimCandidates) {
+        const inhRes = resolveInheritedElementDim(
+          derived.element,
+          derived.derivedFrom,
+          resolveDerived,
+          budgets,
+          caches,
+        );
+        if (!inhRes.ok) return inhRes;
+        if (inhRes.value === null) continue;
+        const ins = insertExpandedDimCandidate(
+          builtDim,
+          {
+            element: derived.element,
+            order: derived.order,
+            rawName: derived.rawName,
+            count: inhRes.value.count,
+            tokenSource: inhRes.value.tokenSource,
+          },
+          budgets,
+          caches,
+        );
+        if (!ins.ok) return ins;
       }
     }
+  } finally {
+    index.buildingDim = false;
+    index.partialDimByName = null;
   }
   index.dimByName = builtDim;
+  index.dimResolvedWithDerived =
+    resolveDerived !== undefined || index.derivedDimCandidates.length === 0;
   return ok(builtDim);
 };
 
@@ -552,13 +776,25 @@ export const findIndexedSvdElementByName = (
   targetName: string,
   budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
+  resolveDerived?: SvdDerivedTargetResolver,
 ): Result<SvdLookupHit | undefined, SvdTreeParseError> => {
   const index = getOrBuildElementIndex(elements, caches);
   const exact = index.exactByName.get(targetName);
   if (exact !== undefined && exact.order < index.minDimOrder) {
     return ok({ element: exact.element, matchedAsInstance: false });
   }
-  const dimMapRes = populateDimLookup(index, budgets, caches);
+  if (index.buildingDim) {
+    if (exact !== undefined) {
+      return ok({ element: exact.element, matchedAsInstance: false });
+    }
+    const partialHit = index.partialDimByName?.get(targetName);
+    return ok(
+      partialHit === undefined
+        ? undefined
+        : { element: partialHit.element, matchedAsInstance: true },
+    );
+  }
+  const dimMapRes = populateDimLookup(index, budgets, caches, resolveDerived);
   if (!dimMapRes.ok) return dimMapRes;
   const dimHit = dimMapRes.value.get(targetName);
   if (

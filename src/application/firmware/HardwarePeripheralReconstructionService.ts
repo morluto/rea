@@ -63,10 +63,17 @@ import type { HardwareReconstructionPartialObservation } from "../../domain/firm
 import {
   AnalysisInputError,
   AnalysisOutputError,
+  type AnalysisResourceConstraintError,
   cancelledBy,
   isAborted,
 } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../../domain/parseFailureAnalysisError.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { procedureReferencesSchema } from "../../domain/native/procedureReferences.js";
 
@@ -744,9 +751,63 @@ const retainedReconstruction = (
   })),
 });
 
+const SVD_ALLOWANCE_SPECS: Readonly<
+  Record<
+    string,
+    {
+      readonly name: string;
+      readonly kind: "input" | "parser" | "work";
+      readonly unit: string;
+    }
+  >
+> = {
+  max_svd_xml_chars: {
+    name: "The CMSIS-SVD XML input allowance",
+    kind: "input",
+    unit: "characters",
+  },
+  max_svd_expanded_chars: {
+    name: "The CMSIS-SVD expanded text allowance",
+    kind: "parser",
+    unit: "characters",
+  },
+  max_svd_expanded_registers: {
+    name: "The CMSIS-SVD expanded register allowance",
+    kind: "parser",
+    unit: "registers",
+  },
+  max_svd_expansion_steps: {
+    name: "The CMSIS-SVD expansion step allowance",
+    kind: "work",
+    unit: "steps",
+  },
+};
+
+const DEFAULT_SVD_ALLOWANCE_SPEC = {
+  name: "The CMSIS-SVD XML node allowance",
+  kind: "parser" as const,
+  unit: "nodes",
+};
+
+const svdFixedAllowance = (
+  boundaryName: string,
+  maximum: number,
+): ReturnType<typeof fixedAllowanceOptions> => {
+  const spec = SVD_ALLOWANCE_SPECS[boundaryName] ?? DEFAULT_SVD_ALLOWANCE_SPEC;
+  return fixedAllowanceOptions(spec.name, spec.kind, {
+    limit: maximum,
+    unit: spec.unit,
+    narrowing:
+      "Pass a smaller or scoped svd_xml document, or omit svd_xml and select a built-in platform or board profile.",
+  });
+};
+
 const validateHardwareProfileInputs = (
   input: ReconstructProcedureHardwareInput,
-): Result<CustomHardwareProfile | null, AnalysisInputError> => {
+): Result<
+  CustomHardwareProfile | null,
+  AnalysisInputError | AnalysisResourceConstraintError
+> => {
   if (input.board !== undefined && input.platform !== undefined) {
     const selectedBoard = lookupBoardProfile(input.board);
     if (selectedBoard !== null && selectedBoard.soc !== input.platform) {
@@ -776,12 +837,33 @@ const validateHardwareProfileInputs = (
     const svdSha256 = sha256Hex(input.svd_xml);
     const parsedSvd = parseCmsisSvd(input.svd_xml, { sha256: svdSha256 });
     if (!parsedSvd.ok) {
+      const depthError = xmlElementDepthConstraint(
+        HARDWARE_RECONSTRUCTION,
+        undefined,
+        parsedSvd.error,
+      );
+      if (depthError !== undefined) return err(depthError);
+      if (isParseLimit(parsedSvd.error, "cmsis-svd")) {
+        const { name, maximum } = parsedSvd.error.failure.limit;
+        const resource =
+          name === "max_svd_expanded_chars" || name === "max_svd_xml_chars"
+            ? "memory"
+            : "capacity";
+        return err(
+          parseLimitConstraint(
+            HARDWARE_RECONSTRUCTION,
+            resource,
+            parsedSvd.error,
+            svdFixedAllowance(name, maximum),
+          ),
+        );
+      }
       return err(
         new AnalysisInputError(HARDWARE_RECONSTRUCTION, undefined, [
           {
             path: ["svd_xml"],
             reason: "invalid_value",
-            message: parsedSvd.error,
+            message: parsedSvd.error.message,
           },
         ]),
       );

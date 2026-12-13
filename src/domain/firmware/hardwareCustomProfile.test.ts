@@ -402,7 +402,8 @@ describe("CMSIS-SVD bounds, derived spans, and overlapping windows", () => {
     `);
     expect(bomb.ok).toBe(false);
     if (!bomb.ok) {
-      expect(bomb.error).toContain("max_svd_expanded_registers");
+      expect(bomb.error.kind).toBe("limit");
+      expect(bomb.error.message).toContain("max_svd_expanded_registers");
     }
   });
 
@@ -534,7 +535,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(deepClusters.ok).toBe(false);
     if (!deepClusters.ok) {
-      expect(deepClusters.error).toContain(
+      expect(deepClusters.error.message).toContain(
         "cluster nesting exceeds maximum depth",
       );
     }
@@ -644,7 +645,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     `);
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("max_svd_expanded_chars");
+      expect(parsed.error.kind).toBe("limit");
+      expect(parsed.error.message).toContain("max_svd_expanded_chars");
     }
   });
 
@@ -742,7 +744,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("max_svd_expansion_steps");
+      expect(parsed.error.kind).toBe("limit");
+      expect(parsed.error.message).toContain("max_svd_expansion_steps");
     }
   });
 
@@ -769,7 +772,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(regBomb.ok).toBe(false);
     if (!regBomb.ok) {
-      expect(regBomb.error).toContain("max_svd_expanded_chars");
+      expect(regBomb.error.kind).toBe("limit");
+      expect(regBomb.error.message).toContain("max_svd_expanded_chars");
     }
 
     const lookupBomb = parseCmsisSvd(
@@ -792,7 +796,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(lookupBomb.ok).toBe(false);
     if (!lookupBomb.ok) {
-      expect(lookupBomb.error).toContain("max_svd_expanded_chars");
+      expect(lookupBomb.error.kind).toBe("limit");
+      expect(lookupBomb.error.message).toContain("max_svd_expanded_chars");
     }
 
     const periphBomb = parseCmsisSvd(
@@ -809,7 +814,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(periphBomb.ok).toBe(false);
     if (!periphBomb.ok) {
-      expect(periphBomb.error).toContain("max_svd_expanded_chars");
+      expect(periphBomb.error.kind).toBe("limit");
+      expect(periphBomb.error.message).toContain("max_svd_expanded_chars");
     }
   });
 
@@ -956,7 +962,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("max_svd_expansion_steps");
+      expect(parsed.error.kind).toBe("limit");
+      expect(parsed.error.message).toContain("max_svd_expansion_steps");
     }
   });
 
@@ -1130,7 +1137,8 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     expect(performance.now() - start).toBeLessThan(2_000);
     expect(res.ok).toBe(false);
     if (!res.ok) {
-      expect(res.error).toContain("max_svd_expansion_steps");
+      expect(res.error.kind).toBe("limit");
+      expect(res.error.message).toContain("max_svd_expansion_steps");
     }
   });
 
@@ -1592,6 +1600,120 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     expect(boundedRes.ok).toBe(false);
     if (!boundedRes.ok) {
       expect(boundedRes.error).toContain("step allowance");
+    }
+  });
+
+  it("resolves derivedFrom targeting an instance of an inherited-dim array and preserves competing same-offset registers", () => {
+    // 1) OTHER%s inherits <dim>2</dim><dimIndex>A,B</dimIndex> from BASE%s; COPY derives from OTHERB.
+    const inheritedArr = parseCmsisSvd(`
+      <device><name>InheritedArrSoc</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register>
+              <name>BASE%s</name>
+              <dim>2</dim>
+              <dimIncrement>0x4</dimIncrement>
+              <dimIndex>A,B</dimIndex>
+              <addressOffset>0x0</addressOffset>
+              <size>16</size>
+              <description>Base channel</description>
+            </register>
+            <register derivedFrom="BASE%s">
+              <name>OTHER%s</name>
+              <addressOffset>0x10</addressOffset>
+            </register>
+            <register derivedFrom="OTHERB">
+              <name>COPY</name>
+              <addressOffset>0x20</addressOffset>
+            </register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(inheritedArr.ok).toBe(true);
+    if (inheritedArr.ok) {
+      const copyHit = lookupCustomPeripheral(0x4000_0020n, inheritedArr.value);
+      expect(copyHit?.kind).toBe("matched");
+      if (copyHit?.kind === "matched") {
+        expect(copyHit.register).toMatchObject({
+          mnemonic: "P0_COPY",
+          sizeBytes: 2,
+        });
+      }
+    }
+
+    // 2) Competing read-only RX and write-only TX at offset 0x00 disambiguate by access direction and stay explicit when unknown.
+    const competingSvd = parseCmsisSvd(`
+      <device><name>UartSoc</name><peripherals>
+        <peripheral>
+          <name>UART0</name>
+          <baseAddress>0x40010000</baseAddress>
+          <registers>
+            <register>
+              <name>RX</name>
+              <addressOffset>0x0</addressOffset>
+              <access>read-only</access>
+            </register>
+            <register>
+              <name>TX</name>
+              <addressOffset>0x0</addressOffset>
+              <access>write-only</access>
+            </register>
+            <register>
+              <name>ALT_A</name>
+              <addressOffset>0x4</addressOffset>
+              <access>read-write</access>
+            </register>
+            <register>
+              <name>ALT_B</name>
+              <addressOffset>0x4</addressOffset>
+              <access>read-write</access>
+            </register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(competingSvd.ok).toBe(true);
+    if (competingSvd.ok) {
+      const rxHit = lookupCustomPeripheral(0x4001_0000n, competingSvd.value, {
+        accessKind: "read",
+      });
+      expect(rxHit?.kind === "matched" ? rxHit.register?.mnemonic : null).toBe(
+        "UART0_RX",
+      );
+      const txHit = lookupCustomPeripheral(0x4001_0000n, competingSvd.value, {
+        accessKind: "write",
+      });
+      expect(txHit?.kind === "matched" ? txHit.register?.mnemonic : null).toBe(
+        "UART0_TX",
+      );
+      const unknownHit = lookupCustomPeripheral(
+        0x4001_0000n,
+        competingSvd.value,
+      );
+      expect(unknownHit?.kind).toBe("matched");
+      if (unknownHit?.kind === "matched") {
+        expect(unknownHit.register).toBeNull();
+        expect(unknownHit.ambiguousRegisters?.map((r) => r.mnemonic)).toEqual([
+          "UART0_RX",
+          "UART0_TX",
+        ]);
+      }
+      const rwTieHit = lookupCustomPeripheral(
+        0x4001_0004n,
+        competingSvd.value,
+        { accessKind: "write" },
+      );
+      expect(rwTieHit?.kind).toBe("matched");
+      if (rwTieHit?.kind === "matched") {
+        expect(rwTieHit.register).toBeNull();
+        expect(rwTieHit.ambiguousRegisters?.map((r) => r.mnemonic)).toEqual([
+          "UART0_ALT_A",
+          "UART0_ALT_B",
+        ]);
+      }
     }
   });
 });
