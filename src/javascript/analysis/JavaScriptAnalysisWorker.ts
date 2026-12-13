@@ -1358,8 +1358,7 @@ export class JavaScriptAnalysisWorker {
           ? JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION
           : undefined);
       const recovery =
-        transferRemediation === undefined &&
-        typeof checkpointBytes === "number"
+        transferRemediation === undefined && typeof checkpointBytes === "number"
           ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
           : remediationAction === undefined
             ? undefined
