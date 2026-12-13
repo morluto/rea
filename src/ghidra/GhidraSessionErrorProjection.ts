@@ -1,4 +1,8 @@
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import type {
+  SelectorRecovery,
+  SelectorRecoveryPart,
+} from "../domain/selectorRecovery.js";
 import {
   MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS,
   DEFAULT_GHIDRA_SIGNATURE_MAX_UTF16,
@@ -105,13 +109,33 @@ export interface GhidraProjection {
   readonly source: GhidraSessionSource;
 }
 
+/** Artifact-derived LC_MAIN entry hint for a thin Mach-O binary. */
+export interface GhidraMainEntryHint {
+  readonly address: string;
+  readonly fileOffset: string;
+}
+
+const entryHintRecoveryParts = (
+  entryHint: GhidraMainEntryHint | undefined,
+): readonly SelectorRecoveryPart[] =>
+  entryHint === undefined
+    ? []
+    : [
+        {
+          kind: "text",
+          text: `Retry the same operation at Ghidra procedure address ${entryHint.address} (Mach-O LC_MAIN file offset ${entryHint.fileOffset}) by setting `,
+        },
+        { kind: "parameter", name: "procedure" },
+        { kind: "text", text: ` to "${entryHint.address}". ` },
+      ];
+
 export const projectSessionError = (
   operation: AnalysisOperation,
   failure: GhidraSessionError,
   projection: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
-  entryHint?: string,
+  entryHint?: GhidraMainEntryHint,
 ): AnalysisError => {
   const primary = projectPrimarySessionError(
     operation,
@@ -140,7 +164,7 @@ const projectPrimarySessionError = (
   { limits, programName, source }: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
-  entryHint?: string,
+  entryHint?: GhidraMainEntryHint,
 ): AnalysisError => {
   const context = {
     cause: failure,
@@ -252,7 +276,7 @@ const projectPrimarySessionError = (
     const unavailable = failure.cause.code === "import_identity_unavailable";
     const constraint = unavailable
       ? "The Ghidra program did not report a valid imported SHA-256, so REA cannot verify its target identity"
-      : "The Ghidra program's imported SHA-256 differs from the selected target's SHA-256";
+      : "The Ghidra program's imported SHA-256 or loaded universal slice differs from the selected target";
     const remediationAction = unavailable
       ? "Select a Ghidra program whose imported identity can be verified, or investigate the missing identity in Ghidra. Configure a different project or program when starting REA. REA did not fall back to a fresh import."
       : "Select a target matching the configured program and retry, or configure a matching project or program when starting REA. Resolve any reported cleanup before reopening. REA did not fall back to a fresh import.";
@@ -341,33 +365,80 @@ const projectPrimarySessionError = (
       failure.remoteCode === "procedure_ambiguous" ||
       failure.remoteCode === "file_offset_ambiguous")
   ) {
-    let recovery: string;
+    let recovery: SelectorRecovery;
     let relatedOperations: readonly string[];
     // The LC_MAIN entry hint names the procedure value to retry with.
     let relatedParameters: readonly string[] = [];
     switch (failure.remoteCode) {
       case "file_offset_unmapped":
-        recovery =
-          "Use inspect_native_load_image to inspect the admitted file's loaded mappings, then select an offset with an observed mapping. A missing mapping does not prove the file contains no relevant data.";
+        recovery = [
+          {
+            kind: "operations",
+            names: ["inspect_native_load_image"],
+            prefix: "Use ",
+            suffix:
+              " to inspect the admitted file's loaded mappings, then select an offset with an observed mapping. ",
+          },
+          {
+            kind: "text",
+            text: "A missing mapping does not prove the file contains no relevant data.",
+          },
+        ];
         relatedOperations = ["inspect_native_load_image"];
         break;
       case "file_offset_ambiguous":
-        recovery =
-          "Choose a space-qualified analysis address from the reported mappings, such as ram:0x1000. A bare 0x... selector falls back to file-offset lookup and can report this ambiguity again. Use inspect_native_load_image to inspect the loaded mappings and Ghidra's observed default address space; REA does not select one automatically.";
+        recovery = [
+          {
+            kind: "text",
+            text: "Choose a space-qualified analysis address from the reported mappings, such as ram:0x1000. A bare 0x... selector falls back to file-offset lookup and can report this ambiguity again. ",
+          },
+          {
+            kind: "operations",
+            names: ["inspect_native_load_image"],
+            prefix: "Use ",
+            suffix:
+              " to inspect the loaded mappings and Ghidra's observed default address space; REA does not select one automatically.",
+          },
+        ];
         relatedOperations = ["inspect_native_load_image"];
         break;
       case "procedure_ambiguous":
-        recovery =
-          "Choose an explicit procedure entry address from the reported candidates. Use list_procedures or search_procedures to inspect the current Ghidra inventory.";
+        recovery = [
+          {
+            kind: "text",
+            text: "Choose an explicit procedure entry address from the reported candidates. ",
+          },
+          {
+            kind: "operations",
+            names: ["list_procedures", "search_procedures"],
+            prefix: "Use ",
+            suffix: " to inspect the current Ghidra inventory.",
+          },
+        ];
         relatedOperations = ["list_procedures", "search_procedures"];
         break;
       default:
-        recovery =
-          (entryHint === undefined ? "" : `${entryHint} `) +
-          "Choose an observed name or address from the current Ghidra inventory; search_procedures or list_procedures reports them. An inventory miss leaves the function's presence in the artifact unknown." +
-          (source === "existing-project"
-            ? " The selected project's previous analysis completeness is unknown. To explicitly request a separate fresh import, start a new REA process without REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. That separate analysis excludes the selected project's annotations and other edits."
-            : "");
+        recovery = [
+          ...entryHintRecoveryParts(entryHint),
+          {
+            kind: "text",
+            text: "Choose an observed name or address from the current Ghidra inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text:
+              "An inventory miss leaves the function's presence in the artifact unknown." +
+              (source === "existing-project"
+                ? " The selected project's previous analysis completeness is unknown. To explicitly request a separate fresh import, start a new REA process without REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. That separate analysis excludes the selected project's annotations and other edits."
+                : ""),
+          },
+        ];
         relatedOperations = ["list_procedures", "search_procedures"];
         if (entryHint !== undefined) relatedParameters = ["procedure"];
     }
@@ -391,7 +462,7 @@ const projectPrimarySessionError = (
           : {}),
         userMessage: failure.message,
         conformsToInputContract: true,
-        remediationAction: recovery,
+        selectorRecovery: recovery,
       },
       [
         {
@@ -522,8 +593,18 @@ const projectPrimarySessionError = (
       {
         ...context,
         userMessage: failure.message,
-        remediationAction:
-          "Call list_documents for the open program's name, or omit document to use the current program, then retry.",
+        selectorRecovery: [
+          {
+            kind: "operations",
+            names: ["list_documents"],
+            prefix: "Call ",
+            suffix: " for the open program's name, or ",
+          },
+          {
+            kind: "text",
+            text: "omit document to use the current program, then retry.",
+          },
+        ],
         conformsToInputContract: true,
         related: { operations: ["list_documents"] },
       },
@@ -544,8 +625,27 @@ const projectPrimarySessionError = (
       {
         ...context,
         userMessage: failure.message,
-        remediationAction:
-          "Select an item the current Ghidra inventory reports (list_procedures, search_procedures, list_names or list_strings), then retry. A miss leaves its presence in the artifact unknown.",
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Select an item the current Ghidra inventory reports",
+          },
+          {
+            kind: "operations",
+            names: [
+              "list_procedures",
+              "search_procedures",
+              "list_names",
+              "list_strings",
+            ],
+            prefix: " (",
+            suffix: ")",
+          },
+          {
+            kind: "text",
+            text: ", then retry. A miss leaves its presence in the artifact unknown.",
+          },
+        ],
         conformsToInputContract: true,
         related: {
           operations: [

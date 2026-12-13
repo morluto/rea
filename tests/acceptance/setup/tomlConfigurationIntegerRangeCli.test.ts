@@ -4,22 +4,7 @@ import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const environmentFor = (home: string) => ({
-  HOME: home,
-  USERPROFILE: home,
-  CODEX_HOME: join(home, ".codex"),
-  XDG_CONFIG_HOME: join(home, ".config"),
-  TMPDIR: home,
-});
-
-const setupArguments = [
-  "setup",
-  "--client",
-  "codex",
-  "--skill=false",
-  "--json",
-] as const;
+import { tomlSetupCli } from "./tomlSetupCli.js";
 
 cliTest(
   "codex setup and uninstall preserve signed 64-bit TOML integers exactly",
@@ -33,19 +18,11 @@ cliTest(
       "spelled = 0x7fff_ffff_ffff_ffff\n";
     await mkdir(dirname(config), { recursive: true });
     await writeFile(config, original);
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment: environmentFor(home),
-      });
-
-    const preview = await run([...setupArguments, "--dry-run"]);
-    expect(preview.exitCode, preview.stdout).toBe(0);
-    expect(preview.json).toMatchObject({ status: "planned" });
+    const setup = tomlSetupCli(cli, home, ["codex"]);
+    await setup.expectPreview();
     expect(await readFile(config, "utf8")).toBe(original);
 
-    const applied = await run([...setupArguments, "--yes"]);
+    const applied = await setup.apply();
     expect(applied.exitCode, applied.stdout).toBe(0);
     expect(applied.json).toMatchObject({
       status: "ready",
@@ -56,17 +33,10 @@ cliTest(
     expect(configured.startsWith(original)).toBe(true);
     expect(configured).toContain("[mcp_servers.rea]");
 
-    const repeated = await run([...setupArguments, "--yes"]);
-    expect(repeated.exitCode, repeated.stdout).toBe(0);
-    expect(repeated.json).toMatchObject({
-      status: "ready",
-      appliedActions: [],
-    });
+    await setup.expectNoNewActions();
     expect(await readFile(config, "utf8")).toBe(configured);
 
-    const removed = await run(["uninstall", "--json"]);
-    expect(removed.exitCode, removed.stdout).toBe(0);
-    expect(removed.json).toMatchObject({ status: "complete" });
+    await setup.expectUninstallComplete();
     expect(await readFile(config, "utf8")).toBe(original);
   },
 );
@@ -82,11 +52,7 @@ cliTest(
       'rea = { command = "npx", args = ["-y", "rea-agents@6.1.0", "mcp"], tool_timeout_sec = 9223372036854775807 } }\n';
     await mkdir(dirname(config), { recursive: true });
     await writeFile(config, original);
-    const applied = await cli.run({
-      arguments: [...setupArguments, "--yes"],
-      cwd: home,
-      environment: environmentFor(home),
-    });
+    const applied = await tomlSetupCli(cli, home, ["codex"]).apply();
     expect(applied.exitCode, applied.stdout).toBe(0);
     const configured = await readFile(config, "utf8");
     expect(configured.startsWith("# retained comment\n")).toBe(true);
@@ -105,11 +71,7 @@ for (const value of ["9223372036854775808", "-9223372036854775809"])
       const original = `[history]\nmax_bytes = ${value}\n`;
       await mkdir(dirname(config), { recursive: true });
       await writeFile(config, original);
-      const applied = await cli.run({
-        arguments: [...setupArguments, "--yes"],
-        cwd: home,
-        environment: environmentFor(home),
-      });
+      const applied = await tomlSetupCli(cli, home, ["codex"]).apply();
       expect(applied.exitCode, applied.stdout).toBe(1);
       expect(applied.json).toMatchObject({ status: "needs_human" });
       expect(applied.stdout).toContain("outside the signed 64-bit range");

@@ -1,20 +1,24 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import {
   labviewArtifactSchema,
   labviewSectionSchema,
 } from "../labview/labviewArtifact.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { ok } from "../result.js";
+import type { JsonValue } from "../jsonValue.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { artifactReportContext } from "./analysisViewCoverage.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import {
+  artifactReportContext,
+  selectedViewPage,
+} from "./analysisViewCoverage.js";
 import { selectViewRows } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 export const labviewArtifactViewRequestSchema = z.strictObject({
   kind: z.literal("labview-artifact"),
@@ -66,8 +70,6 @@ const context = {
 export const labviewArtifactSummarySchema = z.strictObject(context);
 export const labviewArtifactPageContextSchema = z.strictObject(context);
 
-const readReport = createAnalysisViewResultReader(labviewArtifactSchema);
-
 type LabviewReport = z.output<typeof labviewArtifactSchema>;
 
 /**
@@ -111,78 +113,94 @@ const cachedSectionIndex = cachedImmutableJsonIndex(buildSectionIndex);
  * container and heap facts, and paged block and section inventories. The
  * complete block inventory stays in the parent Evidence.
  */
-export const projectLabviewArtifactView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof labviewArtifactViewRequestSchema>
-  >(admitted, "summary", "labview-artifact");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "LabVIEW artifact Evidence supports summary and labview-artifact views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const index = cachedSectionIndex(r) ?? buildSectionIndex(r);
-  const facts = {
-    artifact: r.artifact,
-    container: r.container,
-    labview_version: r.labview_version,
-    version_coverage: r.version_coverage,
-    block_diagram: r.block_diagram,
-    front_panel: r.front_panel,
-    block_count: r.blocks.length,
-    section_count: index.blockOf.length,
-  };
-  const shared = {
-    ...artifactReportContext(parent, "inspect_labview_artifact", r),
-    unknowns: [],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(shared, view, facts, r.blocks.length);
+export const projectLabviewArtifactView = createReportProjector(
+  labviewArtifactSchema,
+  ["summary", "labview-artifact"],
+  "LabVIEW artifact Evidence supports summary and labview-artifact views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof labviewArtifactViewRequestSchema>,
+    r,
+  ) => {
+    const index = cachedSectionIndex(r) ?? buildSectionIndex(r);
+    const facts = {
+      artifact: r.artifact,
+      container: r.container,
+      labview_version: r.labview_version,
+      version_coverage: r.version_coverage,
+      block_diagram: r.block_diagram,
+      front_panel: r.front_panel,
+      block_count: r.blocks.length,
+      section_count: index.blockOf.length,
+    };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_labview_artifact", r),
+      unknowns: [],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, facts, r.blocks.length);
 
-  if (view.block !== undefined && view.collection !== "sections")
-    return invalidAnalysisView("block filters only the sections collection.");
+    if (view.block !== undefined && view.collection !== "sections")
+      return invalidAnalysisView("block filters only the sections collection.");
 
-  const selected =
-    view.collection === "blocks"
-      ? selectViewRows(
-          r.blocks,
-          view,
-          undefined,
-          ({ identifier, sections: rows }, source_index) => ({
-            identifier,
-            section_count: rows.length,
+    const page = {
+      ...shared,
+      kind: "labview-artifact" as const,
+      view,
+      labview: facts,
+    };
+    if (view.collection === "blocks")
+      return ok({
+        ...page,
+        ...selectedViewPage(
+          view.offset,
+          selectViewRows(
+            r.blocks,
+            view,
+            undefined,
+            ({ identifier, sections }, source_index) => ({
+              identifier,
+              section_count: sections.length,
+              source_index,
+            }),
+          ),
+        ),
+      });
+
+    const positions =
+      view.block === undefined
+        ? undefined
+        : (index.byBlock.get(view.block) ?? []);
+    const selected = selectByteBoundedViewRows(
+      positions ?? index.blockOf,
+      view,
+      {
+        matches: undefined,
+        project: (value, position) => {
+          const source_index = positions === undefined ? position : value;
+          const block_index = index.blockOf[source_index]!;
+          const block = r.blocks[block_index]!;
+          return {
+            ...block.sections[index.sectionOf[source_index]!]!,
+            block: block.identifier,
+            block_index,
             source_index,
-          }),
-        )
-      : selectSections(r, index, view);
-
-  return selectedReportView(shared, view, { labview: facts }, selected);
-};
-
-/** Build section rows only for the requested page, from the shared index. */
-const selectSections = (
-  report: LabviewReport,
-  index: SectionIndex,
-  view: z.output<typeof labviewArtifactViewRequestSchema>,
-) =>
-  selectViewRows(
-    index.blockOf,
-    view,
-    undefined,
-    (block_index, source_index) => {
-      const block = report.blocks[block_index]!;
-      return {
-        ...block.sections[index.sectionOf[source_index]!]!,
-        block: block.identifier,
-        block_index,
-        source_index,
-      };
-    },
-    view.block === undefined
-      ? undefined
-      : (index.byBlock.get(view.block) ?? []),
-  );
+          };
+        },
+      },
+      {
+        parentEvidenceId: page.parent_evidence_id,
+        envelope: {
+          ...page,
+          items: [],
+          coverage: PLACEHOLDER_COVERAGE,
+        } as JsonValue,
+        facet: "LabVIEW section",
+      },
+    );
+    if (!selected.ok) return selected;
+    return ok({ ...page, ...selectedViewPage(view.offset, selected.value) });
+  },
+);

@@ -23,6 +23,58 @@ const noisePng = (width: number, height: number): Buffer => {
 
 describe("browser comparison JSON file inputs", () => {
   cliTest(
+    "preserves empty and omitted regions and identifies invalid region JSON",
+    async ({ cli }) => {
+      const artifact = JSON.stringify(
+        createWebScreenshotArtifact(noisePng(2, 2)),
+      );
+      const omitted = await cli.run({
+        arguments: ["compare-web-screenshots", artifact, artifact, "--json"],
+      });
+      expect(omitted.exitCode, omitted.stderr).toBe(0);
+      expect(omitted.json).not.toHaveProperty("parameters.regions");
+      expect(omitted.json).not.toHaveProperty("normalized_result.region_diffs");
+      const empty = await cli.run({
+        arguments: [
+          "compare-web-screenshots",
+          artifact,
+          artifact,
+          "--regions",
+          "[]",
+          "--json",
+        ],
+      });
+      expect(empty.exitCode, empty.stderr).toBe(0);
+      expect(empty.json).toMatchObject({
+        parameters: { regions: [] },
+        normalized_result: { region_diffs: [] },
+      });
+      const malformed = await cli.run({
+        arguments: [
+          "compare-web-screenshots",
+          artifact,
+          artifact,
+          "--regions",
+          "{",
+          "--json",
+        ],
+      });
+      expect(malformed.exitCode, malformed.stderr).toBe(1);
+      expect(malformed.json).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [
+            expect.objectContaining({
+              path: ["regions"],
+              reason: "invalid_format",
+            }),
+          ],
+        },
+      });
+    },
+  );
+
+  cliTest(
     "compares screenshot artifacts too large for a command-line argument",
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-screenshot-files-");

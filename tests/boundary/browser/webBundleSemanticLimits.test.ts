@@ -14,10 +14,7 @@ cliTest(
     const source =
       "const routes={get path(){return '/a';}};createBrowserRouter([{path:routes.path}]);fetch('/kept');";
     const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }) =>
-        method === "Debugger.getScriptSource"
-          ? { scriptSource: source }
-          : undefined,
+      scriptSource: source,
     });
     onTestFinished(() => browser.close());
     const { client } = await createApplicationMcpHarness({

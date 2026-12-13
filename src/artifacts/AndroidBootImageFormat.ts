@@ -15,6 +15,7 @@ import {
   type ParseFailureError,
 } from "../domain/parseFailure.js";
 import { createBinaryReaderCache } from "../domain/binaryContainer.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /**
  * Android boot (`ANDROID!`, versions 0-4) and vendor boot (`VNDRBOOT`,
@@ -223,12 +224,7 @@ const alignUp = (value: number, page: number): number => {
 };
 
 const endOf = (offset: number, size: number): number => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0
-  )
+  if (!isSafeByteRange(offset, size))
     formatError("a component range is not a safe nonnegative extent");
   const end = offset + size;
   if (!Number.isSafeInteger(end))

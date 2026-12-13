@@ -1,9 +1,7 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { BAML_PROVIDER_IDENTITY } from "./BamlProviderIdentity.js";
 import {
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -20,11 +18,8 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  offlineArtifactFailureDialect,
-} from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_baml";
 
@@ -51,35 +46,28 @@ const failureFor = (
   input: InspectBamlInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, {
-        operation: OPERATION,
-        providerId: BAML_PROVIDER_IDENTITY.id,
-        path: input.path,
-        description: "BAML",
-        recognise: (failure) => {
-          if (!isParseLimit(failure, BAML_FORMAT)) return undefined;
-          const { name, required } = failure.failure.limit;
-          if (!isBudget(name)) return undefined;
-          return parseLimitConstraint(
-            OPERATION,
-            "capacity",
-            failure,
-            recovery(input, name, required),
-          );
-        },
-        fileSize: artifactFileSizeConstraintFor(OPERATION, BAML_FORMAT, () =>
-          bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ),
-      }),
-    ),
-    input.path,
-    BAML_PROVIDER_IDENTITY.id,
-    OPERATION,
+    {
+      operation: OPERATION,
+      providerId: BAML_PROVIDER_IDENTITY.id,
+      path: input.path,
+      description: "BAML",
+      recognise: (failure) => {
+        if (!isParseLimit(failure, BAML_FORMAT)) return undefined;
+        const { name, required } = failure.failure.limit;
+        if (!isBudget(name)) return undefined;
+        return parseLimitConstraint(
+          OPERATION,
+          "capacity",
+          failure,
+          recovery(input, name, required),
+        );
+      },
+      fileSize: artifactFileSizeConstraintFor(OPERATION, BAML_FORMAT, () =>
+        bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
+    },
     snapshot,
   );
 };
@@ -90,8 +78,8 @@ export class BamlProvider implements BamlPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       BAML_PROVIDER_IDENTITY,
       OPERATION,
     );

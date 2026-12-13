@@ -24,7 +24,7 @@ import { numberedInOrder } from "./positionalKeys.js";
 import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf, spellCondition, type Condition } from "./viewSelector.js";
 import { childConditions } from "./selectorCandidates.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { attributesOf } from "./compactValue.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
@@ -204,9 +204,6 @@ const siblingsOf = (
   };
 };
 
-const attributesOf = ({ attributes }: Record<string, JsonValue>) =>
-  isRecord(attributes) ? attributes : {};
-
 /** The conditions a sibling's segment selects it by, `@` attributes and `>` children's text. */
 const conditionsOf = (member: string) =>
   selectorOf(unescapeJsonPointerToken(member)) ?? [];
@@ -381,7 +378,7 @@ const siblingGuard = (
   },
   selected: Sibling,
 ): Suggestion | undefined => {
-  const { step, all, varies } = place;
+  const { step } = place;
   const sibling = readsSelector(selected, step.rest)
     ? (rekeyed(context, step, selected) ?? selected)
     : selected;
@@ -392,7 +389,7 @@ const siblingGuard = (
       ? []
       : check.kind === "text_equals"
         ? step.rest
-        : guardField(sibling, { all, varies }, step.rest);
+        : guardField(sibling, place, step.rest);
   // A guard reading what its sibling is selected by says no more than that the member exists.
   return field === undefined || readsSelector(sibling, field)
     ? undefined
@@ -424,17 +421,12 @@ const guardsFor = (context: GuardContext, check: Suggestion): Suggestion[] => {
   if (check.kind !== "value_equals" && check.kind !== "text_equals") return [];
   for (const step of guardSteps(context, check.pointer)) {
     const { siblings, all } = siblingsOf(context, step);
-    const varies = variesAmong(all);
+    const place = { step, all, varies: variesAmong(all) };
     const guards: Suggestion[] = [];
     // generation-cap: siblings read while looking for a guard
     for (const sibling of siblings.slice(0, MAX_SIBLINGS_READ)) {
       if (guards.length === MAX_GUARDS_PER_CHECK) break;
-      const guard = siblingGuard(
-        context,
-        check,
-        { step, all, varies },
-        sibling,
-      );
+      const guard = siblingGuard(context, check, place, sibling);
       if (guard !== undefined) guards.push(guard);
     }
     if (guards.length > 0) return guards;

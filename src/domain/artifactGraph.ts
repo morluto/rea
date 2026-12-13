@@ -76,6 +76,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -151,6 +152,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "unknown",
 ] as const;
 
@@ -164,6 +166,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -226,6 +229,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "directory",
   "file",
   "unknown",
