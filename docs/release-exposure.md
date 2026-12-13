@@ -6,10 +6,10 @@ The report does not establish that an application is secure. A check that could 
 
 ```bash
 rea audit-release-exposure /Applications/Example.app --json
-rea audit-release-exposure ./dist/MyApp.app --fail_on high --json
+rea audit-release-exposure ./dist/MyApp.app --fail-on high --json
 ```
 
-Without `--fail_on`, the exit status reflects only whether the audit finished. With `--fail_on high`, `--fail_on medium`, or `--fail_on low`, a completed audit exits `3` when an `exposed` check meets that severity. `high` matches high. `medium` matches high and medium. `low` matches high, medium, and low. `unknown` and `not_assessed` do not change the exit status. A tool failure is still exit `1`.
+Without `--fail-on`, the exit status reflects only whether the audit finished. With `--fail-on high`, `--fail-on medium`, or `--fail-on low`, a completed audit exits `3` when an `exposed` check meets that severity. `high` matches high. `medium` matches high and medium. `low` matches high, medium, and low. `unknown` and `not_assessed` do not change the exit status. A tool failure is still exit `1`.
 
 The CLI resolves a relative path against the caller's working directory. MCP requires an absolute filesystem path and returns the same report. MCP has no exit status.
 

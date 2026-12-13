@@ -53,6 +53,7 @@ import {
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
+import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -536,6 +537,17 @@ const NON_ZIP_FORMATS = {
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "lua-bytecode": container("lua-bytecode", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed. LuaJIT chunks (\\x1bLJ) are not recognized.",
+    createReader: (path, options) =>
+      new LuaBytecodeArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,

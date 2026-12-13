@@ -6,12 +6,14 @@ import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { z } from "zod";
 
+import { collectAnalysisViewPages } from "../../../scripts/lib/analysis-view-pages.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { recoveryInstructions } from "../../../src/server/recoveryInstructions.js";
 import { UNTRUSTED_CONTENT_INSTRUCTIONS } from "../../../src/server/toolResultEncoding.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceReference.js";
+import type { javascriptFactsViewRequestSchema } from "../../../src/domain/analysisView/javascriptFactsView.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 // Compile SDK output validators for the tools a test calls, not the whole catalog.
@@ -378,62 +380,78 @@ const verifyRepeatedSourcePaths = async (
   client: Client,
   source: { readonly kind: "retained-evidence"; readonly evidence_id: string },
 ): Promise<void> => {
-  const response = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source,
-      view: {
-        kind: "javascript-facts",
-        where: { kinds: ["javascript-asset"] },
-        property_keys: [],
-        limit: repeatedSourceCount,
-      },
-    },
-  });
-  expect(response.isError).not.toBe(true);
   // Every occurrence is independently identified and sourced. No module
   // properties are needed, and a full item would retain unrelated data in
   // the same deliberately heap-constrained server used for recovery.
   const digest = createHash("sha256").update(repeatedSourceText).digest("hex");
-  const facts = z
-    .object({
-      normalized_result: z.object({
-        rows: z.array(
-          z.object({
-            node_id: z.string(),
-            observation_id: z.string(),
-            identity: z.object({
-              strategy: z.literal("content-digest"),
-              sha256: z.literal(digest),
-            }),
-            properties: z.strictObject({}),
-            evidence: z.object({
-              location: z.object({
-                available: z.literal(true),
-                value: z.object({
-                  kind: z.literal("artifact-path"),
-                  path: z.string(),
-                }),
+  const pageSchema = z.object({
+    normalized_result: z.object({
+      parent_evidence_id: z.literal(source.evidence_id),
+      source_coverage: z.unknown(),
+      view: z.object({
+        offset: z.int().nonnegative(),
+        limit: z.int().positive(),
+      }),
+      rows: z.array(
+        z.object({
+          node_id: z.string(),
+          observation_id: z.string(),
+          identity: z.object({
+            strategy: z.literal("content-digest"),
+            sha256: z.literal(digest),
+          }),
+          properties: z.strictObject({}),
+          evidence: z.object({
+            location: z.object({
+              available: z.literal(true),
+              value: z.object({
+                kind: z.literal("artifact-path"),
+                path: z.string(),
               }),
             }),
           }),
-        ),
-        coverage: z.object({
-          examined: z.literal(repeatedSourceCount),
-          total: z.literal(repeatedSourceCount),
-          exhausted: z.literal(true),
-          next_offset: z.null(),
         }),
+      ),
+      coverage: z.object({
+        examined: z.int().nonnegative(),
+        total: z.literal(repeatedSourceCount),
+        exhausted: z.boolean(),
+        next_offset: z.int().nonnegative().nullable(),
       }),
-    })
-    .parse(response.structuredContent).normalized_result;
-  expect(facts.rows).toHaveLength(repeatedSourceCount);
-  expect(new Set(facts.rows.map(({ node_id }) => node_id)).size).toBe(1);
+    }),
+  });
+  const collected = await collectAnalysisViewPages(
+    {
+      kind: "javascript-facts",
+      where: { kinds: ["javascript-asset"] },
+      property_keys: [],
+      limit: repeatedSourceCount,
+    },
+    async (view: z.input<typeof javascriptFactsViewRequestSchema>) => {
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: { source, view },
+      });
+      expect(response.isError).not.toBe(true);
+      return pageSchema.parse(response.structuredContent);
+    },
+  );
+  const facts: z.infer<typeof pageSchema>["normalized_result"]["rows"] =
+    collected.rows;
+  expect(collected.pages.length).toBeGreaterThan(1);
+  expect(collected.coverage).toMatchObject({
+    examined: repeatedSourceCount,
+    total: repeatedSourceCount,
+    exhausted: true,
+    next_offset: null,
+  });
+  expect(facts).toHaveLength(repeatedSourceCount);
+  expect(new Set(facts.map(({ node_id }) => node_id)).size).toBe(1);
+  expect(new Set(facts.map(({ observation_id }) => observation_id)).size).toBe(
+    repeatedSourceCount,
+  );
   expect(
-    new Set(facts.rows.map(({ observation_id }) => observation_id)).size,
-  ).toBe(repeatedSourceCount);
-  expect(
-    facts.rows.map(({ evidence }) => evidence.location.value.path).sort(),
+    facts.map(({ evidence }) => evidence.location.value.path).sort(),
   ).toEqual(
     Array.from(
       { length: repeatedSourceCount },

@@ -3,6 +3,7 @@ import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
+import { isMachOFormat } from "../binaryTargetTypes.js";
 
 import {
   anatomyNameIs,
@@ -10,7 +11,6 @@ import {
   appleBundleSchema,
   findWithinRoot,
   projectAppleBundleAnatomy,
-  isMachOFormat,
   isSidecar,
   isWithinAnyRoot,
   platformsOf,
@@ -35,7 +35,6 @@ import {
   projectionEvidenceIdSchema,
   projectionPathSchema,
   projectedInventoryEntries,
-  projectedFileComponents,
   unavailableComponentSchema,
   type ProjectedInventoryEntry,
 } from "../mobileApplicationGraphProjection.js";
@@ -117,15 +116,14 @@ export const projectAppleInventory = (
       "project_apple_application_graph",
       `Apple application projection requires IPA, directory, ZIP, or DMG inventory Evidence (got ${format})`,
     );
-  const { entries, limitations: unresolved } =
+  const { entries, fileComponents, unresolved } =
     projectedInventoryEntries(inventory);
-  const inventoried = projectedFileComponents(entries);
   const { roots, bundles } = projectAppleBundleAnatomy(entries, {
     name: evidenceSubjectDisplay(evidence[0] ?? {})?.name ?? "",
     format: rootFormat,
   });
   const { all, unattributed } = attributeComponents(
-    inventoried,
+    fileComponents,
     roots,
     rootFormat,
   );

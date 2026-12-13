@@ -105,6 +105,32 @@ check(
 
 check("NUL-joined list key (use compositeKey)", files, /\.join\(["']\\0["']\)/);
 
+// The error-algebra root depends on the algebra and the facts every error
+// carries, not on features: a producer's partial observation keeps its own
+// type in its own module.
+const ERROR_ROOT = "src/domain/analysisErrorBase.ts";
+const ERROR_ROOT_IMPORTS = new Set([
+  "./analysisErrorClassification.js",
+  "./analysisErrorProjection.js",
+  "./analysisErrorRecovery.js",
+  "./analysisSettings.js",
+  "./evidence.js",
+  "./jsonValue.js",
+  "./process/processCapture.js",
+  "./selectorRecovery.js",
+]);
+for (const { path, content } of files.filter(
+  (file) => file.path === ERROR_ROOT,
+)) {
+  const outside = [...content.matchAll(/\bfrom\s+"([^"]+)"/gu)]
+    .map((match) => match[1])
+    .filter((specifier) => !ERROR_ROOT_IMPORTS.has(specifier));
+  if (outside.length > 0)
+    failures.push(
+      `error-algebra root imports a feature module (type partial observations in their producer's module):\n${outside.map((specifier) => `  ${path}: ${specifier}`).join("\n")}`,
+    );
+}
+
 // Opaque-effect checks are private to javascriptSemanticEffectLog.ts, so the
 // compiler keeps readers on its questions, and only the log and its record
 // module read the recorded sites. A method read on an intrinsic
