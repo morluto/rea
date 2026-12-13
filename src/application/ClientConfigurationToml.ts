@@ -140,28 +140,16 @@ const parseBareKey = (
 export const parseTomlTableHeader = (
   line: string,
 ): TomlTableHeader | undefined => {
-  let index = skipHorizontalSpace(line, 0);
-  const array = line.startsWith("[[", index);
-  if (!array && line[index] !== "[") return undefined;
-  index += array ? 2 : 1;
-  const path: string[] = [];
-  for (;;) {
-    index = skipHorizontalSpace(line, index);
-    const key =
-      line[index] === '"' || line[index] === "'"
-        ? parseQuotedKey(line, index)
-        : parseBareKey(line, index);
-    if (key === undefined) return undefined;
-    path.push(key.value);
-    index = skipHorizontalSpace(line, key.next);
-    if (line[index] !== ".") break;
-    index += 1;
-  }
+  const start = skipHorizontalSpace(line, 0);
+  const array = line.startsWith("[[", start);
+  if (!array && line[start] !== "[") return undefined;
+  const key = parseKeyPath(line, start + (array ? 2 : 1));
+  if (key === undefined) return undefined;
   const close = array ? "]]" : "]";
-  if (!line.startsWith(close, index)) return undefined;
-  index = skipHorizontalSpace(line, index + close.length);
-  if (index < line.length && line[index] !== "#") return undefined;
-  return { path, array };
+  if (!line.startsWith(close, key.next)) return undefined;
+  const end = skipHorizontalSpace(line, key.next + close.length);
+  if (end < line.length && line[end] !== "#") return undefined;
+  return { path: key.segments, array };
 };
 
 /**
@@ -281,10 +269,8 @@ export const parseAssignment = (
   | { readonly segments: readonly string[]; readonly equals: number }
   | undefined => {
   const key = parseKeyPath(line, 0);
-  if (key === undefined) return undefined;
-  const equals = skipHorizontalSpace(line, key.next);
-  if (line[equals] !== "=") return undefined;
-  return { segments: key.segments, equals };
+  if (key === undefined || line[key.next] !== "=") return undefined;
+  return { segments: key.segments, equals: key.next };
 };
 
 export const skipWsAndComments = (text: string, start: number): number => {
