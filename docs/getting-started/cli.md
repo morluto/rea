@@ -682,6 +682,19 @@ See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
 fields, plaintext digest checks, encrypted payload handling and raw-binary
 hand-off.
 
+Inventory, extract BRAM soft-core regions from, or semantically diff a Xilinx
+7-Series or Lattice iCE40 FPGA bitstream:
+
+```sh
+rea inspect-artifact ./artix7_soc.bit --json
+rea extract-artifact ./artix7_soc.bit --json
+rea compare-artifacts ./v1.bit ./v2.bit --json
+```
+
+See [FPGA bitstreams](../guides/firmware/fpga-bitstreams.md) for packet
+decoding, security/MultiBoot registers, BRAM de-swizzling, and semantic diff
+entries.
+
 Inspect local model declarations without loading weights:
 
 ```bash

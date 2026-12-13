@@ -34,6 +34,10 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import {
+  buildSyntheticRv32iFirmware,
+  buildXilinx7Bitstream,
+} from "../../../../src/domain/firmware/fpgaBitstream.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -654,4 +658,55 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   );
   expect(compressedInspection.subject.root_format).toBe("mcuboot");
   expect(compressedInspection.next_probes).toEqual([]);
+});
+
+it("routes an FPGA bitstream with plaintext BRAM to extract_artifact and inspect_firmware_architecture_candidates, and omits probes when encrypted", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const plainPath = await writeBytes("artix7_soc.bit", () =>
+    buildXilinx7Bitstream({
+      brams: [{ tileIndex: 0, yIndex: 0, data: buildSyntheticRv32iFirmware() }],
+    }),
+  )(directory);
+  const plainEvidence = parseEvidence(
+    await runProviderAnalysis(plainPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const plainInspection = artifactInspectionResultSchema.parse(
+    plainEvidence.normalized_result,
+  );
+  expect(plainInspection.subject.root_format).toBe("fpga-bitstream");
+  expect(
+    plainInspection.next_probes.map(({ operation, authority }) => ({
+      operation,
+      authority,
+    })),
+  ).toEqual([
+    { operation: "extract_artifact", authority: "artifact-bytes" },
+    {
+      operation: "inspect_firmware_architecture_candidates",
+      authority: "artifact-bytes",
+    },
+  ]);
+
+  const encryptedPath = await writeBytes("artix7_enc.bit", () =>
+    buildXilinx7Bitstream({
+      mask: 0xffff_ffff,
+      ctl0: (1 << 31) | (1 << 6),
+      cbcIv: Buffer.alloc(16, 0xaa),
+      encryptedFdriBytes: Buffer.alloc(404, 0xbb),
+      includeDesync: false,
+      includeCrc: false,
+    }),
+  )(directory);
+  const encryptedEvidence = parseEvidence(
+    await runProviderAnalysis(encryptedPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const encryptedInspection = artifactInspectionResultSchema.parse(
+    encryptedEvidence.normalized_result,
+  );
+  expect(encryptedInspection.subject.root_format).toBe("fpga-bitstream");
+  expect(encryptedInspection.next_probes).toEqual([]);
 });

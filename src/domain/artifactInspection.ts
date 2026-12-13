@@ -496,6 +496,39 @@ const formatProbes = (
         ]
       : [];
   }
+  if (format === "fpga-bitstream") {
+    const hasPlainBram = inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "fpga-bitstream-entry" &&
+        row.format_metadata.role === "bram-region" &&
+        !row.encrypted,
+    );
+    const hasTrailing = inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "fpga-bitstream-entry" &&
+        row.format_metadata.role === "trailing-payload" &&
+        !row.encrypted,
+    );
+    const probes: ArtifactInspectionResult["next_probes"][number][] = [];
+    if (hasPlainBram || hasTrailing) {
+      probes.push({
+        operation: "extract_artifact",
+        rationale: hasPlainBram
+          ? "Extract de-swizzled bram/*.bin regions (and any trailing/payload.bin) with extract_artifact into a fresh owned directory for soft-core CPU architecture and MMIO analysis."
+          : "Extract trailing/payload.bin with extract_artifact into a fresh owned directory to inspect appended bytes separately.",
+        authority: "artifact-bytes",
+      });
+    }
+    if (hasPlainBram) {
+      probes.push({
+        operation: "inspect_firmware_architecture_candidates",
+        rationale:
+          "Run inspect_firmware_architecture_candidates on extracted bram/*.bin regions to rank embedded soft-core ISA candidates (e.g. RISC-V or MicroBlaze) before inspect_firmware_mmio or open_binary.",
+        authority: "artifact-bytes",
+      });
+    }
+    return probes;
+  }
   if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
