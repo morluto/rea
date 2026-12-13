@@ -76,37 +76,18 @@ export const guestFileAnswerCeiling = (): number => heapQuarter();
 export const guestFileAnswerWorkingBytes = (answerCeiling: number): number =>
   Math.floor(answerCeiling / GUEST_FILE_ANSWER_COPIES);
 
-const guestFileAnswerError = (
+const guestFileAnswerLimits = (
   fileBytes: number,
   files: number,
   answerCeiling: number,
-  remediation: string,
-  limits: Readonly<Record<string, JsonValue>>,
-): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
-    "data/get",
-    "memory",
-    remediation,
-    {
-      guest_file_bytes: fileBytes,
-      file_count: files,
-      answer_ceiling_bytes: answerCeiling,
-      answer_working_bytes: guestFileAnswerWorkingBytes(answerCeiling),
-      answer_copies: GUEST_FILE_ANSWER_COPIES,
-      ceiling_source: GUEST_FILE_ANSWER_SOURCE,
-      ...limits,
-    },
-    fixedAllowanceOptions(
-      "The AgentEnv guest-file answer working allowance",
-      "report",
-      {
-        limit: guestFileAnswerWorkingBytes(answerCeiling),
-        unit: "bytes",
-        narrowing:
-          "Restart REA with a larger Node --max-old-space-size so the v8.heap_size_limit/4 working allowance covers the answer.",
-      },
-    ),
-  );
+): Readonly<Record<string, JsonValue>> => ({
+  guest_file_bytes: fileBytes,
+  file_count: files,
+  answer_ceiling_bytes: answerCeiling,
+  answer_working_bytes: guestFileAnswerWorkingBytes(answerCeiling),
+  answer_copies: GUEST_FILE_ANSWER_COPIES,
+  ceiling_source: GUEST_FILE_ANSWER_SOURCE,
+});
 
 /**
  * Refuse a data/get whose base64 answer, counted once for each copy the parse
@@ -122,9 +103,25 @@ export const guestFileAnswerRefusal = (
   const workingBytes = guestFileAnswerWorkingBytes(answerCeiling);
   if (answerBytes <= workingBytes) return undefined;
   const remediation = `This data/get answer is limited to ${String(workingBytes)} wire bytes, one quarter of this process's V8 heap divided by ${String(GUEST_FILE_ANSWER_COPIES)} copies held while the answer is parsed (source ${GUEST_FILE_ANSWER_SOURCE}; the heap quarter is ${String(answerCeiling)} bytes). The computer reported ${String(fileBytes)} file bytes across ${String(files)} paths, which expand to ${String(answerBytes)} bytes once each file is base64 and its envelope is counted. The reported size does not raise the ceiling. Restart REA with a larger Node --max-old-space-size so this heap quarter covers the answer.`;
-  return guestFileAnswerError(fileBytes, files, answerCeiling, remediation, {
-    answer_bytes: answerBytes,
-  });
+  return new AnalysisResourceConstraintError(
+    "data/get",
+    "memory",
+    remediation,
+    {
+      ...guestFileAnswerLimits(fileBytes, files, answerCeiling),
+      answer_bytes: answerBytes,
+    },
+    fixedAllowanceOptions(
+      "The AgentEnv guest-file answer working allowance",
+      "report",
+      {
+        limit: workingBytes,
+        unit: "bytes",
+        narrowing:
+          "Restart REA with a larger Node --max-old-space-size so the v8.heap_size_limit/4 working allowance covers the answer.",
+      },
+    ),
+  );
 };
 
 /** One decoded part of a data/get answer. */
@@ -152,15 +149,18 @@ const retainGuestFiles = (
     if (part.path !== undefined) retained.set(part.path, part.bytes);
   }
   if (decodedBytes <= reportedBytes) return { ok: true, files: retained };
-  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. A reported size is only a ceiling when the answer is no larger.`;
+  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. Correct the guest's file-size report before trying again.`;
   return {
     ok: false,
-    error: guestFileAnswerError(
-      reportedBytes,
-      files,
-      answerCeiling,
+    error: new AnalysisResourceConstraintError(
+      "data/get",
+      "memory",
       remediation,
-      { decoded_file_bytes: decodedBytes },
+      {
+        ...guestFileAnswerLimits(reportedBytes, files, answerCeiling),
+        decoded_file_bytes: decodedBytes,
+      },
+      { remediationAction: remediation, retryable: false },
     ),
   };
 };
