@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   analysisSearchPredicate,
@@ -97,7 +97,7 @@ it("handles empty patterns and Unicode simple case folding boundaries", () => {
 });
 
 it("deduplicates and orders matched aliases across zero, small, and large alias lists", () => {
-  const matches = (value: string) => value.startsWith("hit_");
+  const matches = vi.fn((value: string) => value.startsWith("hit_"));
   expect(matchedProcedureAliases("hit_primary", [], matches)).toBeUndefined();
   expect(
     matchedProcedureAliases("hit_primary", ["hit_primary"], matches),
@@ -109,6 +109,8 @@ it("deduplicates and orders matched aliases across zero, small, and large alias 
       matches,
     ),
   ).toEqual(["hit_1", "hit_2"]);
+  expect(matches.mock.calls.flat()).toEqual(["miss", "hit_1", "hit_2"]);
+  matches.mockClear();
   const manyAliases = [
     "m0",
     "m1",
@@ -128,4 +130,10 @@ it("deduplicates and orders matched aliases across zero, small, and large alias 
     value: "primary",
     matched_aliases: ["hit_a", "hit_b", "hit_c"],
   });
+  expect(matches.mock.calls.flat()).toEqual(
+    manyAliases.filter(
+      (alias, index) =>
+        alias !== "primary" && manyAliases.indexOf(alias) === index,
+    ),
+  );
 });

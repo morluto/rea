@@ -9,9 +9,10 @@ their data blocks. Nothing is mounted, and no external tool is needed, so the
 reader works on every host.
 
 The same domain facts and artifact reader serve CLI and MCP. The root is an
-archive with unknown executable architecture. A SquashFS image nested in
-another container, such as a UBI volume, a FIT image or a ZIP member, is
-classified by the same superblock check and read by the same reader.
+archive with unknown executable architecture. When a container such as a ZIP
+includes a SquashFS image, inventory identifies the image by its superblock
+and lists it as a single file. Extract the image from the outer container,
+then open the extracted image directly to list or extract its contents.
 
 ```sh
 rea inspect-artifact ./rootfs.sqfs --detail summary \

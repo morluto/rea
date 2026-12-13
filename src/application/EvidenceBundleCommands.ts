@@ -281,22 +281,18 @@ const withBundleReadResources = async <Value extends JsonValue>(
   signal?: AbortSignal,
 ): Promise<Result<Value, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  let readFailed = false;
   return finalizeBundleWork(() => read(resources), {
     providerId: "rea",
     operation,
     signal,
-    inspectPrimary: (primary) => {
-      readFailed = !primary.ok;
-    },
-    close: async () => {
+    close: async (primary) => {
       try {
         await resources.close();
       } catch (cause: unknown) {
         // A failed read already owns its retained leases and observes their
         // resolution in place; a retry must not replace that failure. Only
         // a completed read leaves a close failure without another owner.
-        if (!readFailed) throw cause;
+        if (primary.ok) throw cause;
       } finally {
         await dispatchQueuedInterrupts();
       }

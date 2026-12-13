@@ -19,6 +19,7 @@ export const SHARED_BOUNDARY =
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
+  "scripts/lib/capture-verifier-address-space.mjs",
 ];
 // Process owners that the real Rizin gates or their helpers import. They sit
 // on the shared process boundary, which several lanes name, so they select the
@@ -323,6 +324,7 @@ const PATH_SCOPES = {
     "tests/process-global/portableCommand.test.ts",
     "tests/process-global/portableInventory.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
+    "tests/acceptance/windowsProcessModulePathsCli.test.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
     "native/windows/**",

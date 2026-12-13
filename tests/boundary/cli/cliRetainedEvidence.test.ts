@@ -110,6 +110,9 @@ const workspace = async (extra: Record<string, string> = {}) => {
   return { run, runOn, serve, directory, target };
 };
 
+const directoryLinkType =
+  HOST_PLATFORM.platform === "win32" ? "junction" : "dir";
+
 const files = (directory: string) =>
   readdir(directory).catch((cause: unknown) => {
     if ((cause as { code?: string }).code === "ENOENT") return [];
@@ -189,6 +192,82 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   expect((await files(directory)).sort()).toEqual(
     [basename(path), basename(spelled.evidence_bundle!.path)].sort(),
   );
+});
+
+it.each([
+  "inspect-artifact",
+  "inspect-desktop-application",
+  "analyze",
+  "analyze-javascript-application",
+])(
+  "%s leaves a directory input unchanged when the cache is inside it",
+  async (command) => {
+    const root = await createTestTempDirectory("rea-retain-project-");
+    await writeFile(
+      join(root, "app.js"),
+      'import { title } from "./page.js"; console.log(title);',
+    );
+    await writeFile(
+      join(root, "page.js"),
+      'export const title = "Preferences";',
+    );
+    if (command === "inspect-desktop-application") {
+      // Include enough inventory entries for the desktop report to exceed 4 KiB.
+      for (let i = 0; i < 16; i++)
+        await writeFile(join(root, `note-${String(i)}.txt`), "note");
+    }
+    const before = await readdir(root);
+    const { serve } = await workspace({
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CACHE_HOME: join(root, ".cache"),
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    });
+    const run = () => serve([command, root, "--json"]) as Promise<Output>;
+    const first = await run();
+    expect(await readdir(root)).toEqual(before);
+    expect(first.delivery).toMatchObject({
+      retained: "not-retained",
+      retention_failure: expect.stringContaining("input"),
+      rerun: { complete: ["--detail", "complete"] },
+    });
+    expect(first.evidence_bundle).toBeUndefined();
+    expect((await run()).delivery.evidence_id).toBe(first.delivery.evidence_id);
+  },
+);
+
+it("leaves permissions and expired reports alone under a linked cache parent", async () => {
+  const root = await createTestTempDirectory("rea-retain-link-");
+  const project = join(root, "project");
+  const cache = join(root, "cache");
+  const existing = cliRetainedEvidenceDirectory(
+    { HOME: project, XDG_CACHE_HOME: project },
+    process.platform,
+  );
+  await mkdir(existing, { recursive: true });
+  if (HOST_PLATFORM.platform !== "win32") await chmod(existing, 0o755);
+  const originalMode = (await stat(existing)).mode;
+  const report = join(existing, `${"a".repeat(64)}.json`);
+  const expired = new Date(
+    Date.now() - CLI_RETAINED_EVIDENCE_MAX_AGE_MS - 60_000,
+  );
+  await writeFile(report, "previous report");
+  await utimes(report, expired, expired);
+  await symlink(project, cache, directoryLinkType);
+  const { serve } = await workspace({
+    HOME: cache,
+    XDG_CACHE_HOME: cache,
+    REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+  });
+  const result = (await serve([
+    "inspect-artifact",
+    project,
+    "--json",
+  ])) as Output;
+  expect((await stat(existing)).mode).toBe(originalMode);
+  expect(await files(existing)).toEqual([basename(report)]);
+  expect(await readFile(report, "utf8")).toBe("previous report");
+  expect(result.delivery.retained).toBe("not-retained");
 });
 
 it("retains nothing with --no-retain or a zero setting", async () => {
@@ -369,7 +448,7 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
   const secretRoot = join(root, marked);
   const linkRoot = join(root, "cache-link");
   await mkdir(secretRoot, { recursive: true, mode: 0o700 });
-  await symlink(secretRoot, linkRoot);
+  await symlink(secretRoot, linkRoot, directoryLinkType);
   const linked = (await withCliEvidencePublication(
     () =>
       publishCliAnalysisEvidence(inspected, {
@@ -610,6 +689,20 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   });
   expect(zeroFailure.details.diagnostics?.evidence_bundle).toBeUndefined();
   expect(await files(zeroCap.directory)).toEqual([]);
+
+  const before = await readdir(appRoot);
+  const nested = await setup({
+    HOME: appRoot,
+    USERPROFILE: appRoot,
+    XDG_CACHE_HOME: join(appRoot, ".cache"),
+  });
+  const nestedFailure = (await nested.run()).json as FailureOutput;
+  expect(nestedFailure.code).toBe("provider_timeout");
+  expect(nestedFailure.details[PARTIAL_OBSERVATION_DELIVERY]).toMatchObject({
+    retained: "not-retained",
+    retention_failure: expect.stringContaining("input"),
+  });
+  expect(await readdir(appRoot)).toEqual(before);
 
   // Retention write failures fall back to rerun arguments without changing failure facts.
   const blocked = await setup();

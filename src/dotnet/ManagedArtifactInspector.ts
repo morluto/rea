@@ -24,7 +24,7 @@ import {
   readManagedResourceDirectory,
 } from "../domain/managed/managedMetadataInventory.js";
 import {
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
   type ManagedMetadataLayout,
 } from "../domain/managed/managedMetadataLayout.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
@@ -366,15 +366,10 @@ export const inspectManagedArtifactBytes = (
   const cli = layout.cli;
   let metadata: ManagedMetadataLayout;
   try {
-    const metadataOffset = layout.rvaToOffset(
-      cli.metadata.rva,
-      cli.metadata.size,
-      "cli.metadata",
-    );
-    metadata = readManagedMetadataLayout(
+    metadata = readManagedCliMetadataLayout(
       bytes,
-      metadataOffset,
-      cli.metadata.size,
+      layout,
+      cli.metadata,
       maxRepresentationBytes,
     );
   } catch (cause: unknown) {

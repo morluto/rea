@@ -43,7 +43,13 @@ export async function portableDependencies(root, lock, platform, architecture) {
   for (const [path, entry] of Object.entries(lock.packages)) {
     if (!path || entry.dev) continue;
     if (!present.has(path)) {
-      if (entry.optional && (platformMismatch(entry) || !enabled.has(path)))
+      // A devOptional package belongs to both the development and optional
+      // runtime graphs. A disabled runtime branch does not require its copy.
+      const optionalAtRuntime = entry.optional || entry.devOptional;
+      if (
+        (entry.optional && platformMismatch(entry)) ||
+        (optionalAtRuntime && !enabled.has(path))
+      )
         continue;
       throw new Error(`Installed dependency is missing: ${path}`);
     }

@@ -51,6 +51,7 @@ import type { ElfCompressedSectionResult } from "../../domain/native/elfCompress
 import type { ZstandardFramePause } from "../../domain/compression/zstandardExactFrame.js";
 import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandardFrameAllowance.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { decodeFdoNote, type FdoDecodeBudget } from "./ElfFdoNote.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -133,13 +134,7 @@ const requireElfRange = (
   offset: number,
   length: number,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > fileSize - length
-  )
+  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     fail(
       `ELF range ${String(offset)} + ${String(length)} leaves the artifact.`,
     );

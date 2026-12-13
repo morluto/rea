@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeUnwindRangesPort } from "../../ports/binaryDiagnostics/PeUnwindRangesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -16,13 +17,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_pe_unwind_ranges";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeUnwindRangesService {
-  constructor(readonly provider: PeUnwindRangesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeUnwindRangesService extends BinaryDiagnosticService<PeUnwindRangesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
