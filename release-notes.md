@@ -310,6 +310,7 @@
 * **ghidra:** report a rejected REA_GHIDRA_DISABLED_ANALYZERS name as a configuration error ([579ecbe](https://github.com/morluto/rea/commit/579ecbe880a3fe68b46a5677795f0757efead0ae))
 * **ghidra:** report a selected project owned by another user as a configuration error ([#18300](https://github.com/morluto/rea/issues/18300)) ([11e27e6](https://github.com/morluto/rea/commit/11e27e6bb6cf19cced8885db4e9c144176960df5)), refs [#18240](https://github.com/morluto/rea/issues/18240)
 * **ghidra:** state the launch's JVM heap in startup-timeout guidance ([#18427](https://github.com/morluto/rea/issues/18427)) ([033cf5b](https://github.com/morluto/rea/commit/033cf5b6945c5837bdf6ca861e0c817036f09801))
+* **ghidra:** thin the selected universal Mach-O slice into the private import ([#6392](https://github.com/morluto/rea/issues/6392)) ([a257d0e](https://github.com/morluto/rea/commit/a257d0e2ff6a49ca45391929904a1c885025bbfe))
 * **ghidra:** use host transport defaults for direct clients ([#6410](https://github.com/morluto/rea/issues/6410)) ([54a700e](https://github.com/morluto/rea/commit/54a700e18c1973ab1965d38f36499504ec094730))
 * **glb:** preserve JSON chunk read failures ([#15181](https://github.com/morluto/rea/issues/15181)) ([e9d024a](https://github.com/morluto/rea/commit/e9d024af7784624f291c2f68241d190efcc57cac))
 * **gpu:** keep oversized retained code object rows readable ([c9d70ff](https://github.com/morluto/rea/commit/c9d70ffc5e2675945af546bb1e1e50e2d9c2f983))
