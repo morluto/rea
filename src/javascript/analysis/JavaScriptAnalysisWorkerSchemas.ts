@@ -77,6 +77,7 @@ const locatedHandler = {
     "dynamic-expression",
   ]),
   handler_location: range,
+  handler_source_sha256: digestSchema.exactOptional(),
 };
 const ipcReceiver = z
   .strictObject({
@@ -374,6 +375,7 @@ const referenceShape = {
   loader: z
     .enum(["commonjs-loader", "factory-loader", "create-require"])
     .exactOptional(),
+  path_base: z.literal("source-directory").exactOptional(),
   kind: z.enum([
     "static-import",
     "dynamic-import",

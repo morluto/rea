@@ -1,3 +1,5 @@
+import { sortByStringKey } from "../canonicalOrdering.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
 import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import {
@@ -5,26 +7,20 @@ import {
   compositeKey,
 } from "../unicodeCodePointOrder.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
+import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
+import { isRecord } from "../../kernel/isRecord.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 
 /** One deterministic one-to-one match between two graph versions. */
-type ApplicationVersionPairMatch =
-  | {
-      readonly basis:
-        | "exact-node-identity"
-        | "exact-content-digest"
-        | "exact-module-source-digest";
-      readonly confidence: "exact";
-    }
-  | {
-      readonly basis: "source-map-identity";
-      readonly confidence: "high";
-    }
-  | {
-      readonly basis: "structural-fingerprint" | "semantic-key";
-      readonly confidence: "medium";
-    };
+type ApplicationVersionPairMatch<
+  Match = Extract<
+    ApplicationVersionComparisonItem["match"],
+    { status: "matched" }
+  >,
+> = {
+  readonly [K in keyof Match as Extract<K, "basis" | "confidence">]: Match[K];
+};
 
 export type ApplicationVersionNodePair = {
   readonly left: ApplicationNode;
@@ -124,8 +120,9 @@ interface TierContext {
 }
 
 const applyTier = (context: TierContext): void => {
-  const leftByKey = nodesByKey(context.left.values(), context.tier.key);
-  const rightByKey = nodesByKey(context.right.values(), context.tier.key);
+  const { key: keyFor, match } = context.tier;
+  const leftByKey = groupByNonNullKey(context.left.values(), keyFor);
+  const rightByKey = groupByNonNullKey(context.right.values(), keyFor);
   for (const key of [...leftByKey.keys()].sort(compareUnicodeCodePoints)) {
     const leftGroup = leftByKey.get(key) ?? [];
     const rightGroup = rightByKey.get(key);
@@ -140,26 +137,11 @@ const applyTier = (context: TierContext): void => {
     context.pairs.push({
       left: leftNode,
       right: rightNode,
-      ...context.tier.match,
+      ...match,
     });
     context.left.delete(leftNode.node_id);
     context.right.delete(rightNode.node_id);
   }
-};
-
-const nodesByKey = (
-  nodes: Iterable<ApplicationNode>,
-  keyFor: (node: ApplicationNode) => string | null,
-): Map<string, ApplicationNode[]> => {
-  const output = new Map<string, ApplicationNode[]>();
-  for (const node of nodes) {
-    const key = keyFor(node);
-    if (key === null) continue;
-    const group = output.get(key);
-    if (group === undefined) output.set(key, [node]);
-    else group.push(node);
-  }
-  return output;
 };
 
 const recordCandidates = (
@@ -274,6 +256,7 @@ const semanticValue = (
     )
       ? null
       : (exactString(properties[literalKey]) ?? firstLabel(node));
+  if (node.kind === "ipc-handler") return ipcHandlerKey(node);
   if (node.kind === "context-bridge-api")
     return (
       firstLabel(node) ??
@@ -294,6 +277,36 @@ const semanticValue = (
   return canonicalPath(node) ?? nonEmptyString(properties.path);
 };
 
+/**
+ * A handler's id includes its file digest and source range, so any edit to the
+ * file changes it. Its literal registration identifies it across versions.
+ */
+const ipcHandlerKey = (node: ApplicationNode): string | null => {
+  // Sender validations add observations without a channel to the same node.
+  const registrations = node.observations
+    .map(({ properties }) => properties)
+    .filter((properties) => "channel" in properties);
+  const [registration] = registrations;
+  // A wrapper's dynamic and literal registrations can share one node.
+  if (
+    registration === undefined ||
+    registrations.some(({ channel }) => typeof channel !== "string")
+  )
+    return null;
+  return compositeKey([
+    registration.side,
+    registration.operation,
+    ipcReceiver(registration)?.kind ?? null,
+    registration.channel,
+  ]);
+};
+
+/** The window-scoped receiver of an IPC observation; null for global IPC. */
+export const ipcReceiver = ({
+  receiver,
+}: Readonly<Record<string, JsonValue>>) =>
+  isRecord(receiver) ? receiver : null;
+
 const canonicalPath = (node: ApplicationNode): string | null =>
   node.identity.strategy === "canonical-path" ? node.identity.path : null;
 
@@ -303,7 +316,7 @@ const firstProperties = (node: ApplicationNode) =>
 const firstLabel = (node: ApplicationNode): string | null =>
   node.observations.find(({ label }) => label !== null)?.label ?? null;
 
-const uniqueStringProperty = (
+export const uniqueStringProperty = (
   node: ApplicationNode,
   name: string,
 ): string | null => {
@@ -330,6 +343,4 @@ const exactString = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
 
 const sortedNodes = (nodes: Iterable<ApplicationNode>): ApplicationNode[] =>
-  [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
+  sortByStringKey([...nodes], "node_id");

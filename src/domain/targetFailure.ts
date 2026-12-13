@@ -3,7 +3,7 @@
  * or filesystem owner that established it. Wrappers carry it unchanged.
  *
  * `failure_kind` is the primary machine identifier (RFC 9457's problem type).
- * The coarse `code`, its `category`, the `retry` hint, the recovery and the
+ * The coarse `code`, its `category`, the `retry_class`, the recovery and the
  * `details` are all derived from the kind by {@link TARGET_FAILURE_PROJECTIONS}
  * and {@link targetFailureDetails}. See `docs/reference/target-failures.md`.
  *
@@ -102,20 +102,37 @@ export type TargetFailureOf<Kind extends TargetFailureKind> = Extract<
 >;
 
 /**
- * A format owner's refusal of the bytes it read: they break or end inside a
- * structure of the format, or use a form outside the owner's coverage.
+ * A format owner's refusal of the bytes it read: they are not that format at
+ * all, they break or end inside a structure of the format, or they use a form
+ * outside the owner's coverage.
  */
-export type FormatTargetFailure = TargetFailureOf<
-  "malformed" | "truncated" | "unsupported"
->;
+export const FORMAT_TARGET_FAILURE_KINDS = [
+  "unrecognized",
+  "malformed",
+  "truncated",
+  "unsupported",
+] as const satisfies readonly TargetFailureKind[];
+export type FormatTargetFailureKind =
+  (typeof FORMAT_TARGET_FAILURE_KINDS)[number];
+export type FormatTargetFailure = TargetFailureOf<FormatTargetFailureKind>;
 
 /**
- * When repeating the request can help, after gRPC's status semantics:
- * `none` (never, the target itself must change), `backoff` (the unchanged
- * request may succeed later), `after_change` (only once the caller changes
+ * Whether a reason is a format owner's refusal, which carries the owner's
+ * facts. The one list every wrapper consults, so a new kind cannot be carried
+ * by some wrappers and dropped by others.
+ */
+export const isFormatTargetFailureKind = (
+  kind: string,
+): kind is FormatTargetFailureKind =>
+  (FORMAT_TARGET_FAILURE_KINDS as readonly string[]).includes(kind);
+
+/**
+ * When repeating the request can help, as the error's `retry_class`:
+ * `never` (the target itself must change), `same_call` (the unchanged
+ * request may succeed later), `change_first` (only once the caller changes
  * the request or a control).
  */
-export type TargetFailureRetry = "none" | "backoff" | "after_change";
+export type TargetFailureRetryClass = "never" | "same_call" | "change_first";
 
 /** What a caller should do next. Each adapter renders it in its own words. */
 export type TargetFailureRecovery =
@@ -148,8 +165,8 @@ export interface TargetFailureProjection {
     | "integrity_mismatch"
     | "unavailable"
     | "execution_failure";
-  /** The kind's retry hint; `io` refines it from its errno fact. */
-  readonly retry: TargetFailureRetry;
+  /** The kind's retry class; `io` refines it from its errno fact. */
+  readonly retryClass: TargetFailureRetryClass;
   readonly recovery: TargetFailureRecovery;
 }
 
@@ -163,70 +180,70 @@ export const TARGET_FAILURE_PROJECTIONS = {
     title: "Unselectable",
     code: "invalid_request",
     category: "invalid_input",
-    retry: "after_change",
+    retryClass: "change_first",
     recovery: "fix_request",
   },
   unrecognized: {
     title: "Unrecognized",
     code: "unsupported_target",
     category: "unsupported_target",
-    retry: "none",
+    retryClass: "never",
     recovery: "choose_another_tool",
   },
   unsupported: {
     title: "Unsupported",
     code: "unsupported_target",
     category: "unsupported_target",
-    retry: "none",
+    retryClass: "never",
     recovery: "choose_another_tool",
   },
   malformed: {
     title: "Malformed",
     code: "unsupported_target",
     category: "unsupported_target",
-    retry: "none",
+    retryClass: "never",
     recovery: "choose_another_target",
   },
   truncated: {
     title: "Truncated",
     code: "unsupported_target",
     category: "unsupported_target",
-    retry: "none",
+    retryClass: "never",
     recovery: "reacquire_complete_file",
   },
   integrity: {
     title: "Integrity-mismatched",
     code: "target_integrity_mismatch",
     category: "integrity_mismatch",
-    retry: "none",
+    retryClass: "never",
     recovery: "replace_or_record_integrity",
   },
   conflict: {
     title: "Conflicting",
     code: "input_conflict",
     category: "invalid_input",
-    retry: "after_change",
+    retryClass: "change_first",
     recovery: "check_input_pairing",
   },
   changed: {
     title: "Changed",
     code: "artifact_changed",
     category: "integrity_mismatch",
-    retry: "backoff",
+    retryClass: "same_call",
     recovery: "retry_on_stable_copy",
   },
   access: {
     title: "Inaccessible",
     code: "access_denied",
     category: "unavailable",
-    retry: "after_change",
+    retryClass: "change_first",
     recovery: "fix_permissions",
   },
   io: {
     title: "Unreadable",
     code: "host_io_failed",
     category: "execution_failure",
-    retry: "none",
+    retryClass: "never",
     recovery: "check_host",
   },
 } as const satisfies Readonly<
@@ -240,13 +257,13 @@ export const unhandledTargetFailureCase = (value: never): never => {
   );
 };
 
-/** The retry hint of one failure: its kind's, refined by an `io` errno fact. */
-export const targetFailureRetry = (
+/** The retry class of one failure: its kind's, refined by an `io` errno fact. */
+export const targetFailureRetryClass = (
   failure: TargetFailure,
-): TargetFailureRetry =>
+): TargetFailureRetryClass =>
   failure.kind === "io" && failure.transient
-    ? "backoff"
-    : TARGET_FAILURE_PROJECTIONS[failure.kind].retry;
+    ? "same_call"
+    : TARGET_FAILURE_PROJECTIONS[failure.kind].retryClass;
 
 type DetailValue =
   | string
@@ -328,7 +345,7 @@ export interface TargetFailureRecoveryFacts {
   readonly format: string;
   /** The conflicting inputs' request fields, in the adapter's spelling. */
   readonly inputFields?: readonly string[];
-  /** The owner's errno was transient (`retry: "backoff"` for `io`). */
+  /** The owner's errno was transient (`retry_class: "same_call"` for `io`). */
   readonly transient?: boolean;
   readonly alternatives?: TargetFailureAlternatives;
 }

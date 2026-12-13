@@ -20,6 +20,7 @@ import {
   verifyHopperSearch,
   verifyHopperRegexIsolation,
 } from "./real-hopper-search.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const dispatcher = fileURLToPath(new URL("../rea.mjs", import.meta.url));
 
@@ -228,6 +229,7 @@ export async function verifyHopperBoundaryContracts(
     );
     assert.equal(await call("address_name", { address }), renamed);
     const matches = await call("search_procedures", {
+      detail: "complete",
       pattern: renamed,
       case_sensitive: true,
     });
@@ -250,7 +252,7 @@ export async function verifyHopperBoundaryContracts(
       true,
     );
     assert.equal(
-      await call("procedure_address", { procedure: "add" }),
+      await call("procedure_address", { detail: "complete", procedure: "add" }),
       address,
     );
     assert.equal(
@@ -262,7 +264,10 @@ export async function verifyHopperBoundaryContracts(
       address,
     );
     assert.equal(
-      await call("procedure_address", { procedure: address.slice(2) }),
+      await call("procedure_address", {
+        detail: "complete",
+        procedure: address.slice(2),
+      }),
       address,
     );
 
@@ -452,7 +457,27 @@ export async function verifyHopperLifecycleAndCli(
       procedure: entry.value,
       detail: "complete",
     });
-    const firstDocument = await call("current_document");
+    // REA opens an owned copy of every target under a fixed image name, so
+    // native document names cannot tell targets apart. Identify the target
+    // through the session, and show disposal by a document count that never
+    // grows across target switches.
+    const requireSelectedTarget = async (path, documentCount, message) => {
+      assert.equal(
+        (await call("binary_session")).path,
+        path,
+        "binary_session did not select the opened target",
+      );
+      const document = await call("current_document");
+      const documents = await call("list_documents");
+      assert.ok(
+        documents.includes(document),
+        "list_documents omitted the current native document",
+      );
+      if (documentCount !== undefined)
+        assert.equal(documents.length, documentCount, message);
+      return { document, documentCount: documents.length };
+    };
+    const first = await requireSelectedTarget(primary);
     const linuxApplicationIsolation =
       process.platform === "linux"
         ? await verifyLinuxHopperLaunchIsolation({
@@ -464,10 +489,9 @@ export async function verifyHopperLifecycleAndCli(
           })
         : null;
     await call("open_binary", { path: secondary });
-    const secondDocument = await call("current_document");
-    assert.notEqual(firstDocument, secondDocument);
-    assert.ok(
-      !(await call("list_documents")).includes(firstDocument),
+    const { document: secondDocument } = await requireSelectedTarget(
+      secondary,
+      first.documentCount,
       "target switching retained the old native document",
     );
     const procedures = await call("list_procedures");
@@ -480,7 +504,10 @@ export async function verifyHopperLifecycleAndCli(
     });
     await call("open_binary", { path: primary });
     const query = "REA_C_LEAF __rea_missing_phrase__";
-    const expectedTrace = await call("trace_feature", { query });
+    const expectedTrace = await call("trace_feature", {
+      detail: "complete",
+      query,
+    });
     assert.deepEqual(expectedTrace.matches, []);
     await call("close_binary");
 
@@ -505,26 +532,30 @@ export async function verifyHopperLifecycleAndCli(
     assert.deepEqual(evidence.normalized_result, expected);
     const traced = await runCli([
       dispatcher,
-      "trace",
-      primary,
-      query,
-      "--provider",
-      "hopper",
-      "--format",
-      "json",
+      ...(await completeEvidenceCliArguments([
+        "trace",
+        primary,
+        query,
+        "--provider",
+        "hopper",
+        "--format",
+        "json",
+      ])),
     ]);
     const traceEvidence = JSON.parse(traced.stdout);
     assert.equal(traceEvidence.subject.local_path, primary);
     assert.deepEqual(traceEvidence.normalized_result, expectedTrace);
     const analyzed = await runCli([
       dispatcher,
-      "function",
-      primary,
-      entry.value,
-      "--provider",
-      "hopper",
-      "--format",
-      "json",
+      ...(await completeEvidenceCliArguments([
+        "function",
+        primary,
+        entry.value,
+        "--provider",
+        "hopper",
+        "--format",
+        "json",
+      ])),
     ]);
     assert.deepEqual(
       JSON.parse(analyzed.stdout).normalized_result,
@@ -548,13 +579,15 @@ export async function verifyHopperLifecycleAndCli(
       await call("close_binary");
       const analyzed = await runCli([
         dispatcher,
-        "function",
-        objc,
-        delegate.address,
-        "--provider",
-        "hopper",
-        "--format",
-        "json",
+        ...(await completeEvidenceCliArguments([
+          "function",
+          objc,
+          delegate.address,
+          "--provider",
+          "hopper",
+          "--format",
+          "json",
+        ])),
       ]);
       assert.deepEqual(JSON.parse(analyzed.stdout).normalized_result, expected);
       cliTerminalFunctionParity = true;
@@ -585,8 +618,9 @@ export async function verifyHopperLifecycleAndCli(
     assert.match(failure.message, /usable unsigned 64-bit range/u);
 
     await call("open_binary", { path: primary });
-    assert.ok(
-      !(await call("list_documents")).includes(secondDocument),
+    await requireSelectedTarget(
+      primary,
+      first.documentCount,
       "MCP or CLI cleanup retained the closed native document",
     );
     await call("close_binary");
@@ -615,7 +649,10 @@ const verifyBatchCancellation = async (client, options, procedures) => {
     client.callTool(
       {
         name: "batch_decompile",
-        arguments: { addresses: procedures.map((item) => item.address) },
+        arguments: {
+          detail: "complete",
+          addresses: procedures.map((item) => item.address),
+        },
       },
       {
         ...options,
@@ -634,7 +671,10 @@ const verifyBatchCancellation = async (client, options, procedures) => {
   );
   assert.ok(cancelled, "cancellation did not follow a real Hopper response");
   const recovered = requireMcpEvidenceResult(
-    await client.callTool({ name: "list_procedures", arguments: {} }, options),
+    await client.callTool(
+      { name: "list_procedures", arguments: { detail: "complete" } },
+      options,
+    ),
     "list_procedures",
   );
   assert.deepEqual(recovered, procedures);

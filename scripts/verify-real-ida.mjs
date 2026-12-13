@@ -21,6 +21,10 @@ import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -189,17 +193,19 @@ const cli = async () => {
   phase = "production CLI function analysis";
   const commands = await createVerifierCommands();
   const { stdout } = await withVerifierCleanup(
-    () =>
+    async () =>
       commands.exec(
         process.execPath,
         [
           entry,
-          "function",
-          target,
-          values.procedure,
-          "--provider",
-          "ida",
-          "--json",
+          ...(await completeEvidenceCliArguments([
+            "function",
+            target,
+            values.procedure,
+            "--provider",
+            "ida",
+            "--json",
+          ])),
         ],
         {
           env: environment,
@@ -286,7 +292,9 @@ const verifyPeerCleanup = async (analysis, closeWithPeer, retryClose) => {
 };
 
 const mcp = async (cliDossier) => {
-  const client = new Client({ name: "rea-real-ida-verifier", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "rea-real-ida-verifier", version: "1" }),
+  );
   const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
     arguments: [entry, "mcp"],
@@ -319,6 +327,22 @@ const mcp = async (cliDossier) => {
     assert.equal(dossier.pseudocode, cliDossier.pseudocode);
     assert.deepEqual(dossier.assembly, cliDossier.assembly);
     assert.equal(analyzed.operation, "analyze_function");
+    // Decompiling can update the live database: IDA 9.5 applies the inferred
+    // prototype and merges adjacent stack slots. Assembly read after the first
+    // pseudocode can therefore differ from the dossier above, so compare later
+    // assembly reads with a dossier taken in that same post-decompilation
+    // state. Later pseudocode reads are still compared with the first dossier.
+    const settled = functionDossierSchema.parse(
+      observe(
+        await call("analyze_function", {
+          procedure: values.procedure,
+          detail: "complete",
+        }),
+      ),
+    );
+    assert.equal(settled.procedure.address, dossier.procedure.address);
+    assert.equal(settled.procedure.name, dossier.procedure.name);
+    assert.equal(settled.pseudocode, dossier.pseudocode);
     for (const [name, args] of [
       ["list_procedures", {}],
       ["list_strings", {}],
@@ -356,7 +380,7 @@ const mcp = async (cliDossier) => {
           assert.equal(value, dossier.procedure.address);
           break;
         case "procedure_assembly":
-          assert.equal(value, dossier.assembly.join("\n"));
+          assert.equal(value, settled.assembly.join("\n"));
           break;
         case "procedure_pseudo_code":
           assert.equal(value, dossier.pseudocode);
@@ -369,7 +393,7 @@ const mcp = async (cliDossier) => {
           break;
         case "read_function_instructions":
           assert.deepEqual(value.procedure.address, dossier.procedure.address);
-          assert.deepEqual(value.instructions, dossier.assembly);
+          assert.deepEqual(value.instructions, settled.assembly);
           break;
         case "list_strings":
         case "search_strings":
@@ -399,7 +423,12 @@ const mcp = async (cliDossier) => {
         "list_documents reported the private workspace copy.",
       );
       const resolveAt = async (address) =>
-        observe(await call("resolve_containing_procedure", { address }));
+        observe(
+          await call("resolve_containing_procedure", {
+            detail: "complete",
+            address,
+          }),
+        );
       const instructionAddresses = dossier.assembly
         .map((line) => /^(0x[0-9a-f]+)/iu.exec(line)?.[1])
         .filter((address) => address !== undefined);
@@ -416,7 +445,9 @@ const mcp = async (cliDossier) => {
       const unmapped = await resolveAt("0xffffffffffffff00");
       assert.equal(unmapped.found, false);
       assert.equal(unmapped.reason, "outside_segments");
-      const strings = observe(await call("list_strings", {}));
+      const strings = observe(
+        await call("list_strings", { detail: "complete" }),
+      );
       const mappedString = await findMappedNonFunction(strings, resolveAt);
       if (mappedString === undefined)
         report.unverified.push(
@@ -436,7 +467,7 @@ const mcp = async (cliDossier) => {
       );
       const traced = await client.callTool({
         name: "trace_feature",
-        arguments: { query: dossier.procedure.name },
+        arguments: { detail: "complete", query: dossier.procedure.name },
       });
       assert.notEqual(traced.isError, true);
       const trace = traced.structuredContent.normalized_result;
@@ -461,12 +492,14 @@ const mcp = async (cliDossier) => {
     if (values["second-procedure"] !== undefined) {
       const secondAddress = observe(
         await call("procedure_address", {
+          detail: "complete",
           procedure: values["second-procedure"],
         }),
       );
       assert.notEqual(secondAddress, dossier.procedure.address);
       const secondCode = observe(
         await call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: values["second-procedure"],
         }),
       );
@@ -482,6 +515,7 @@ const mcp = async (cliDossier) => {
       );
       const restored = observe(
         await call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: dossier.procedure.address,
         }),
       );

@@ -11,10 +11,18 @@ export const providerConfigurationRefusal = (
     readonly diagnostics?: Readonly<Record<string, JsonValue>>;
   },
 ): AnalysisCapabilityUnavailableError => {
-  const reason = `${failure.message}. ${failure.remediation}`;
-  return new AnalysisCapabilityUnavailableError(providerId, operation, reason, {
-    cause: failure,
-    userMessage: reason,
-    diagnostics: failure.diagnostics,
-  });
+  const message = /[.!?]$/u.test(failure.message)
+    ? failure.message
+    : `${failure.message}.`;
+  return new AnalysisCapabilityUnavailableError(
+    providerId,
+    operation,
+    failure.message,
+    {
+      cause: failure,
+      userMessage: message,
+      remediationAction: failure.remediation,
+      diagnostics: failure.diagnostics,
+    },
+  );
 };

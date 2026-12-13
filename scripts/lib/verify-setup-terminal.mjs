@@ -10,24 +10,10 @@ export const terminalModesRestored = (termios) => {
   return modes.has("icanon") && modes.has("echo");
 };
 
-export async function verifyInteractiveSetup({
-  commands,
-  command,
-  environment,
-  root,
-  unchangedPaths,
-}) {
-  const unchanged = await captureVerifierFileSnapshot(commands, unchangedPaths);
-  let cancelled = false;
-  const wrapper = `
-      const { spawnSync } = require("node:child_process");
-      const child = spawnSync(process.argv[1], ["setup"], { stdio: "inherit", env: process.env, shell: process.platform === "win32" });
-      const terminal = process.platform === "win32"
-        ? spawnSync("cmd.exe", ["/c", "mode", "CON"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] })
-        : spawnSync("stty", ["-a"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
-      process.stdout.write("\\n__REA_SETUP_EXIT__" + JSON.stringify({ status: child.status, termios: terminal.stdout, error: child.error?.message }));
-      process.exit(child.status ?? 1);
-    `;
+async function runSetupTerminal(
+  { commands, command, environment, root },
+  { wrapper, marker, timeoutMs, timeoutMessage, onData },
+) {
   let result;
   try {
     result = await runOwnedVerifierTerminal({
@@ -36,31 +22,52 @@ export async function verifyInteractiveSetup({
       args: ["-e", wrapper, command],
       cwd: root,
       environment: { ...environment, NO_COLOR: "1", TERM: "xterm-256color" },
-      timeoutMs: 20_000,
-      onData(output, write) {
-        if (!cancelled && output.includes("Which agents should use REA?")) {
-          cancelled = true;
-          write("\u0003");
-        }
-      },
+      timeoutMs,
+      ...(onData === undefined ? {} : { onData }),
     });
   } catch (cause) {
     if (cause?._tag === "VerifierTerminalFailure" && cause.reason === "timeout")
-      throw new Error(
-        `packaged setup wizard timed out after output: ${cause.output}`,
-        { cause },
-      );
+      throw new Error(timeoutMessage + ": " + cause.output, { cause });
     throw cause;
   }
   const { output, exitCode } = result;
-  const marker = output.lastIndexOf("__REA_SETUP_EXIT__");
+  const markerAt = output.lastIndexOf(marker);
   let childResult;
   try {
-    childResult =
-      marker < 0 ? undefined : JSON.parse(output.slice(marker + 18).trim());
+    if (markerAt >= 0)
+      childResult = JSON.parse(output.slice(markerAt + marker.length).trim());
   } catch {
     childResult = undefined;
   }
+  return { output, exitCode, childResult };
+}
+
+export async function verifyInteractiveSetup(options) {
+  const { commands, unchangedPaths } = options;
+  const unchanged = await captureVerifierFileSnapshot(commands, unchangedPaths);
+  let cancelled = false;
+  const marker = "__REA_SETUP_EXIT__";
+  const wrapper = `
+      const { spawnSync } = require("node:child_process");
+      const child = spawnSync(process.argv[1], ["setup"], { stdio: "inherit", env: process.env, shell: process.platform === "win32" });
+      const terminal = process.platform === "win32"
+        ? spawnSync("cmd.exe", ["/c", "mode", "CON"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] })
+        : spawnSync("stty", ["-a"], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
+      process.stdout.write("\\n${marker}" + JSON.stringify({ status: child.status, termios: terminal.stdout, error: child.error?.message }));
+      process.exit(child.status ?? 1);
+    `;
+  const { output, exitCode, childResult } = await runSetupTerminal(options, {
+    wrapper,
+    marker,
+    timeoutMs: 20_000,
+    timeoutMessage: "packaged setup wizard timed out after output",
+    onData(output, write) {
+      if (!cancelled && output.includes("Which agents should use REA?")) {
+        cancelled = true;
+        write("\u0003");
+      }
+    },
+  });
   if (
     !cancelled ||
     exitCode !== 0 ||
@@ -79,47 +86,23 @@ export async function verifyInteractiveSetup({
   );
 }
 
-export async function verifyRedirectedStdoutSetup({
-  commands,
-  command,
-  environment,
-  root,
-  unchangedPaths,
-}) {
+export async function verifyRedirectedStdoutSetup(options) {
+  const { commands, unchangedPaths } = options;
   const unchanged = await captureVerifierFileSnapshot(commands, unchangedPaths);
+  const marker = "__REA_REDIRECTED_SETUP__";
   const wrapper = `
       const { spawnSync } = require("node:child_process");
       const child = spawnSync(process.argv[1], ["setup"], { encoding: "utf8", env: process.env, stdio: ["inherit", "pipe", "inherit"], shell: process.platform === "win32" });
-      process.stdout.write("\\n__REA_REDIRECTED_SETUP__" + JSON.stringify({ status: child.status, stdout: child.stdout, error: child.error?.message, stdinTTY: process.stdin.isTTY, stderrTTY: process.stderr.isTTY, stdoutRedirected: true }));
+      process.stdout.write("\\n${marker}" + JSON.stringify({ status: child.status, stdout: child.stdout, error: child.error?.message, stdinTTY: process.stdin.isTTY, stderrTTY: process.stderr.isTTY, stdoutRedirected: true }));
       process.exit(child.status ?? 1);
     `;
-  let result;
-  try {
-    result = await runOwnedVerifierTerminal({
-      commands,
-      command: process.execPath,
-      args: ["-e", wrapper, command],
-      cwd: root,
-      environment: { ...environment, NO_COLOR: "1", TERM: "xterm-256color" },
-      timeoutMs: 15_000,
-    });
-  } catch (cause) {
-    if (cause?._tag === "VerifierTerminalFailure" && cause.reason === "timeout")
-      throw new Error(
-        `packaged setup started an interactive prompt with redirected stdout: ${cause.output}`,
-        { cause },
-      );
-    throw cause;
-  }
-  const { output, exitCode } = result;
-  const marker = output.lastIndexOf("__REA_REDIRECTED_SETUP__");
-  let childResult;
-  try {
-    childResult =
-      marker < 0 ? undefined : JSON.parse(output.slice(marker + 24).trim());
-  } catch {
-    childResult = undefined;
-  }
+  const { output, exitCode, childResult } = await runSetupTerminal(options, {
+    wrapper,
+    marker,
+    timeoutMs: 15_000,
+    timeoutMessage:
+      "packaged setup started an interactive prompt with redirected stdout",
+  });
   const allOutput = `${output}\n${childResult?.stdout ?? ""}`;
   if (
     (exitCode !== 0 && exitCode !== 1) ||

@@ -37,13 +37,14 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticArrayLiteralLayout } from "./javascriptSemanticArrayLayout.js";
 import {
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
+import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticGlobalReference.js";
 import {
   semanticAmbiguousProvenance,
   semanticLocalProvenance,
@@ -233,14 +234,7 @@ export const evaluateSemanticBinding = (
         status: "unknown",
         reason: "Direct eval may have changed this lexical binding.",
       }
-    : evaluateBinding(binding, {
-        state,
-        bindings: new Map(),
-        expressionDepth: 0,
-        primitiveBindingValues: primitiveBindingValuesFor(state),
-        dependence: { lowest: CALLER_INDEPENDENT },
-        memo: createEvaluationMemo(state),
-      });
+    : evaluateBinding(binding, expressionEvaluationContext(state));
 
 const expressionEvaluationContext = (
   state: JavaScriptSemanticAnalysisState,
@@ -291,28 +285,17 @@ export const evaluateSemanticExpressionProvenance = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance =>
-  provenanceForExpression(node, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  provenanceForExpression(node, expressionEvaluationContext(state));
 
 /** Follow module provenance through destructuring, members, and aliases. */
 export const evaluateSemanticProvenance = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance => {
-  const provenance = provenanceForBinding(binding, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  const provenance = provenanceForBinding(
+    binding,
+    expressionEvaluationContext(state),
+  );
   return opaqueCodeMayRebindBinding(binding, state)
     ? semanticAmbiguousProvenance(
         provenance.origins,
@@ -327,14 +310,7 @@ export const evaluateSemanticProvenanceAtRead = (
   read: t.Identifier,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance =>
-  provenanceForBindingAtRead(binding, read, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  provenanceForBindingAtRead(binding, read, expressionEvaluationContext(state));
 
 const readMemoizedEvaluation = <T>(
   entry: MemoizedEvaluation<T> | undefined,
@@ -622,32 +598,44 @@ const evaluateExpression = (
   return value;
 };
 
+const expressionDepthValueLimit = (
+  context: EvaluationContext,
+): JavaScriptSemanticValue => {
+  context.dependence.lowest = EVERY_CALLER;
+  return semanticResourceLimitUnknown(
+    "expression-depth",
+    context.state.precision,
+  );
+};
+
 const evaluateExpressionValue = (
   node: t.Node,
   context: EvaluationContext,
 ): JavaScriptSemanticValue => {
-  if (context.expressionDepth > context.state.precision.expression_depth) {
-    context.dependence.lowest = EVERY_CALLER;
-    return semanticResourceLimitUnknown(
-      "expression-depth",
-      context.state.precision,
-    );
-  }
+  if (context.expressionDepth > context.state.precision.expression_depth)
+    return expressionDepthValueLimit(context);
   const unwrapped = unwrapJavaScriptExpression(node);
   if (unwrapped.depth > 0) {
     if (
       context.expressionDepth + unwrapped.depth >
       context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      return semanticResourceLimitUnknown(
-        "expression-depth",
-        context.state.precision,
-      );
-    }
+    )
+      return expressionDepthValueLimit(context);
     return evaluateExpression(unwrapped.node, {
       ...context,
       expressionDepth: context.expressionDepth + unwrapped.depth,
+    });
+  }
+  const unwrappedSequence = unwrapPureSemanticSequenceExpression(
+    node,
+    context.state,
+  );
+  if (unwrappedSequence !== node) {
+    if (context.expressionDepth + 1 > context.state.precision.expression_depth)
+      return expressionDepthValueLimit(context);
+    return evaluateExpression(unwrappedSequence, {
+      ...context,
+      expressionDepth: context.expressionDepth + 1,
     });
   }
   const literal = readExactJavaScriptLiteral(node);
@@ -932,9 +920,7 @@ const evaluateObject = (
             },
     });
   }
-  const properties = [...propertiesByName.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.name, right.name),
-  );
+  const properties = sortByStringKey([...propertiesByName.values()], "name");
   return unknownProperties
     ? {
         status: "object",
@@ -955,14 +941,10 @@ const evaluateArray = (
   context: EvaluationContext,
 ): JavaScriptSemanticValue => {
   const items: JavaScriptSemanticProperty[] = [];
-  let unknownItems = false;
-  let omittedItems: number | null = 0;
   for (const part of semanticArrayLiteralLayout(node, context.state)) {
     if (part.kind === "opaque-spread") {
-      unknownItems = true;
-      omittedItems = null;
       // Subsequent elements have no fixed index after an unknown-length spread.
-      break;
+      return { status: "array", items, unknownItems: true, omittedItems: null };
     }
     const { element, depth } = part;
     if (element === null) {
@@ -979,14 +961,7 @@ const evaluateArray = (
       value: evaluateCapturedExpression(element, nestedContext(context, depth)),
     });
   }
-  return unknownItems
-    ? { status: "array", items, unknownItems: true, omittedItems }
-    : {
-        status: "array",
-        items,
-        unknownItems: false,
-        omittedItems: 0,
-      };
+  return { status: "array", items, unknownItems: false, omittedItems: 0 };
 };
 
 const evaluateMember = (
@@ -1263,34 +1238,30 @@ const provenanceForBindingInitializers = (
     : semanticOriginsProvenance(projected);
 };
 
+const expressionDepthProvenanceLimit = (
+  context: EvaluationContext,
+): JavaScriptBindingProvenance => {
+  context.dependence.lowest = EVERY_CALLER;
+  context.state.observations.valueResourceLimits.add("expression-depth");
+  return semanticUnresolvedProvenance(
+    "unknown",
+    semanticResourceLimitReason("expression-depth", context.state.precision),
+  );
+};
+
 const provenanceForExpression = (
   node: t.Node,
   context: EvaluationContext,
 ): JavaScriptBindingProvenance => {
-  if (context.expressionDepth > context.state.precision.expression_depth) {
-    context.dependence.lowest = EVERY_CALLER;
-    context.state.observations.valueResourceLimits.add("expression-depth");
-    return semanticUnresolvedProvenance(
-      "unknown",
-      semanticResourceLimitReason("expression-depth", context.state.precision),
-    );
-  }
+  if (context.expressionDepth > context.state.precision.expression_depth)
+    return expressionDepthProvenanceLimit(context);
   const unwrapped = unwrapJavaScriptExpression(node);
   if (unwrapped.depth > 0) {
     if (
       context.expressionDepth + unwrapped.depth >
       context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      context.state.observations.valueResourceLimits.add("expression-depth");
-      return semanticUnresolvedProvenance(
-        "unknown",
-        semanticResourceLimitReason(
-          "expression-depth",
-          context.state.precision,
-        ),
-      );
-    }
+    )
+      return expressionDepthProvenanceLimit(context);
     return provenanceForExpression(unwrapped.node, {
       ...context,
       expressionDepth: context.expressionDepth + unwrapped.depth,

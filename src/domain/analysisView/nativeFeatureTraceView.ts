@@ -1,33 +1,29 @@
+import { nativeViewParentContext } from "./nativeViewContext.js";
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { literalFeatureMatchSchema } from "../native/literalFeatureMatch.js";
 import {
   literalFeatureReferenceSchema,
   literalFeatureTraceSchema,
 } from "../native/literalFeatureTrace.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { selectViewRows } from "./selectViewRows.js";
 import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
-  type AdmittedView,
+  indexedValueRowSchema,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
-const page = {
-  kind: z.literal("native-feature-trace"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const page = analysisViewPageFields("native-feature-trace");
 export const nativeFeatureTraceRequests = {
   matches: z.strictObject({
     ...page,
@@ -63,20 +59,18 @@ export const nativeFeatureTraceViewRequestSchema = z.discriminatedUnion(
   ],
 );
 
-const row = <T extends z.ZodType>(value: T) =>
-  z.strictObject({ source_index: z.int().nonnegative(), value });
 export const nativeFeatureTraceViewItems = {
   matches: z.strictObject({
     collection: z.literal("matches"),
-    rows: z.array(row(literalFeatureMatchSchema)),
+    rows: z.array(indexedValueRowSchema(literalFeatureMatchSchema)),
   }),
   references: z.strictObject({
     collection: z.literal("references"),
-    rows: z.array(row(literalFeatureReferenceSchema)),
+    rows: z.array(indexedValueRowSchema(literalFeatureReferenceSchema)),
   }),
   unknowns: z.strictObject({
     collection: z.literal("unknowns"),
-    rows: z.array(row(z.string())),
+    rows: z.array(indexedValueRowSchema(z.string())),
   }),
 } as const;
 export const nativeFeatureTraceSummarySchema = z.strictObject({
@@ -88,127 +82,101 @@ export const nativeFeatureTraceSummarySchema = z.strictObject({
   truncated: z.boolean(),
 });
 
-const readTrace = createAnalysisViewResultReader(literalFeatureTraceSchema);
-
 /** Page retained trace rows without collapsing independently resolvable unknowns. */
-export const projectNativeFeatureTraceView = (
-  parent: AnalysisViewParent,
-  view: AdmittedView,
-) => {
-  if (view.kind !== "summary" && view.kind !== "native-feature-trace")
-    return invalidAnalysisView(
-      "Native feature traces support summary and native-feature-trace views.",
-    );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof nativeFeatureTraceViewRequestSchema>
-  >(view, "summary", "native-feature-trace");
-  const parsed = readTrace(parent);
-  if (!parsed.ok) return parsed;
-  const trace = parsed.value;
-  const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_feature" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
-    unknowns: [
-      "Page coverage describes retained trace rows, not completeness of provider discovery. See the retained unknowns and source Evidence for limitations.",
-    ],
-    summary: {
-      query: trace.query,
-      search_mode: trace.search_mode,
-      matches: trace.matches.length,
-      references: trace.references.length,
-      unknowns: trace.residual_unknowns.length,
-      truncated: trace.truncated,
-    },
-  };
-  if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      coverage: completeWithinViewCoverage(
-        trace.matches.length +
-          trace.references.length +
-          trace.residual_unknowns.length,
-      ),
-    });
-  const select = <Value>(
-    values: readonly Value[],
-    matches?: (value: Value) => boolean,
+export const projectNativeFeatureTraceView = createReportProjector(
+  literalFeatureTraceSchema,
+  ["summary", "native-feature-trace"],
+  "Native feature traces support summary and native-feature-trace views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof nativeFeatureTraceViewRequestSchema>,
+    trace,
   ) => {
-    if (matches === undefined) {
-      const rows = values
-        .slice(view.offset, view.offset + view.limit)
-        .map((value, index) => ({ source_index: view.offset + index, value }));
-      return {
-        rows,
-        coverage: pageViewCoverage(view.offset, rows.length, values.length),
-      };
-    }
-    const { rows, total } = selectViewRows(
-      values,
-      view,
-      matches,
-      (value, source_index) => ({ source_index, value }),
-    );
-    return {
-      rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
+    const shared = {
+      ...nativeViewParentContext(parent, "trace_feature"),
+      limitations: boundedViewLimitations(parent),
+      unknowns: [
+        "Page coverage describes retained trace rows, not completeness of provider discovery. See the retained unknowns and source Evidence for limitations.",
+      ],
+      summary: {
+        query: trace.query,
+        search_mode: trace.search_mode,
+        matches: trace.matches.length,
+        references: trace.references.length,
+        unknowns: trace.residual_unknowns.length,
+        truncated: trace.truncated,
+      },
     };
-  };
-  switch (view.collection) {
-    case "matches": {
-      const { rows, coverage } = select(
-        trace.matches,
-        view.address === undefined
-          ? undefined
-          : (row) => row.address === view.address,
+    if (view.kind === "summary")
+      return ok({
+        ...shared,
+        kind: "summary" as const,
+        view,
+        coverage: completeWithinViewCoverage(
+          trace.matches.length +
+            trace.references.length +
+            trace.residual_unknowns.length,
+        ),
+      });
+    const pageResult = <Request extends typeof view, Value>(
+      request: Request,
+      values: readonly Value[],
+      matches?: (value: Value) => boolean,
+    ) => {
+      const collection: Request["collection"] = request.collection;
+      const envelope = {
+        ...shared,
+        kind: "native-feature-trace" as const,
+        view: { ...request, collection },
+      };
+      const { rows, total } = selectByteBoundedViewRowsWithSingleRowFallback(
+        values,
+        request,
+        {
+          matches,
+          project: (value, source_index) => ({ source_index, value }),
+        },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `native feature trace ${collection}`,
+          envelope: {
+            ...envelope,
+            items: { collection, rows: [] },
+            coverage: PLACEHOLDER_COVERAGE,
+          } as unknown as JsonValue,
+        },
       );
       return ok({
-        ...shared,
-        kind: "native-feature-trace" as const,
-        view: { ...view, collection: "matches" as const },
-        items: { collection: "matches" as const, rows },
-        coverage,
+        ...envelope,
+        items: { collection, rows },
+        coverage: pageViewCoverage(request.offset, rows.length, total),
       });
+    };
+    switch (view.collection) {
+      case "matches":
+        return pageResult(
+          view,
+          trace.matches,
+          view.address === undefined
+            ? undefined
+            : (row) => row.address === view.address,
+        );
+      case "references":
+        return pageResult(
+          view,
+          trace.references,
+          view.source_address === undefined && view.target_address === undefined
+            ? undefined
+            : (row) =>
+                (view.source_address === undefined ||
+                  row.source_address === view.source_address) &&
+                (view.target_address === undefined ||
+                  row.target_address === view.target_address),
+        );
+      case "unknowns":
+        return pageResult(view, trace.residual_unknowns);
     }
-    case "references": {
-      const { rows, coverage } = select(
-        trace.references,
-        view.source_address === undefined && view.target_address === undefined
-          ? undefined
-          : (row) =>
-              (view.source_address === undefined ||
-                row.source_address === view.source_address) &&
-              (view.target_address === undefined ||
-                row.target_address === view.target_address),
-      );
-      return ok({
-        ...shared,
-        kind: "native-feature-trace" as const,
-        view: { ...view, collection: "references" as const },
-        items: { collection: "references" as const, rows },
-        coverage,
-      });
-    }
-    case "unknowns": {
-      const { rows, coverage } = select(trace.residual_unknowns);
-      return ok({
-        ...shared,
-        kind: "native-feature-trace" as const,
-        view: { ...view, collection: "unknowns" as const },
-        items: { collection: "unknowns" as const, rows },
-        coverage,
-      });
-    }
-  }
-};
+  },
+);

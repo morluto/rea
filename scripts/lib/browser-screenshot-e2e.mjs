@@ -1,4 +1,8 @@
 import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
+import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./mcp-verifier-results.mjs";
@@ -8,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { webScreenshotSchema } from "../../dist/domain/webScreenshot.js";
@@ -96,7 +99,7 @@ export async function verifyLargeScreenshotE2e(endpoint, origin) {
       // The SDK defaults to a 10 MiB receive buffer; inline PNG output is larger.
       maxBufferSize,
     });
-    client = new Client({ name: "browser-screenshot-real-e2e", version: "1" });
+    client = browserVerifierMcpClient("browser-screenshot-real-e2e");
     await client.connect(transport);
     const captured = await client.callTool(
       {
@@ -148,16 +151,8 @@ const verifyDefaultScreenshotDelivery = async ({
   screenshot,
 }) => {
   const workspace = await mkdtemp(join(tmpdir(), "rea-screenshot-delivery-"));
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env: environment,
-    stderr: "pipe",
-  });
-  const client = new Client({
-    name: "browser-screenshot-default-e2e",
-    version: "1",
-  });
+  const transport = browserVerifierMcpTransport(entrypoint, environment);
+  const client = browserVerifierMcpClient("browser-screenshot-default-e2e");
   try {
     await client.connect(transport);
     const constrained = await client.callTool(

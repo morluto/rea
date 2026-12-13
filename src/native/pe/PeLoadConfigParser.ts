@@ -21,6 +21,7 @@ import {
   peDeclaredFileMappings,
   readPeImageFromReader,
   type PeImage,
+  peImageRangeReader,
 } from "../../domain/native/peImage.js";
 import { peSectionVirtualExtent } from "../../domain/peSectionHeader.js";
 import { peImageBaseHex } from "../../domain/native/peAddressSpace.js";
@@ -46,6 +47,7 @@ import {
   type PeLoadConfigRawField,
   type PeLoadConfigTls,
 } from "../../domain/native/peLoadConfig.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const PE_TLS_DIRECTORY = 9;
 const PE_LOAD_CONFIG_DIRECTORY = 10;
@@ -114,17 +116,12 @@ const sectionIndex = (
     });
   }
   return (rva) => {
-    let low = 0;
-    let high = segments.length - 1;
-    let found: SectionSegment | undefined;
-    while (low <= high) {
-      const middle = (low + high) >>> 1;
-      const segment = segments[middle]!;
-      if (segment.start <= rva) {
-        found = segment;
-        low = middle + 1;
-      } else high = middle - 1;
-    }
+    const index =
+      partitionPoint(
+        segments.length,
+        (middle) => segments[middle]!.start <= rva,
+      ) - 1;
+    const found = index < 0 ? undefined : segments[index];
     if (found === undefined || found.owners === 0) return null;
     if (found.owners > 1)
       throw new BinaryMappingFailure(
@@ -302,12 +299,7 @@ export const parsePeLoadConfigFromHandle = async (
 ): Promise<PeLoadConfig> => {
   assertArtifactReadActive(signal);
   const image = await readPeImageFromReader(handle);
-  const readBytes: PeRangeReader = (offset, length) =>
-    length === 0
-      ? Promise.resolve(Buffer.alloc(0))
-      : offset >= 0 && offset + length <= handle.prefix.length
-        ? Promise.resolve(handle.prefix.subarray(offset, offset + length))
-        : handle.readRange(offset, length);
+  const readBytes = peImageRangeReader(handle);
   return parsePeLoadConfigFromReader(readBytes, image, artifact, input, signal);
 };
 

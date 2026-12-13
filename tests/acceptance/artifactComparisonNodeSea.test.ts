@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { nodeSeaPe } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
@@ -7,24 +5,17 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { parseArtifactInventoryEvidence } from "../../src/domain/artifactInventoryEvidence.js";
 import type { Evidence } from "../../src/domain/evidence.js";
 import { historicalInventoryEvidence } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 
 it("compares raw SEA asset keys without interpreting serialization order as metadata", async () => {
-  const root = await createTestTempDirectory("rea-sea-key-comparison-");
   const nfc = "caf\u00e9.txt";
   const nfd = "cafe\u0301.txt";
   const body = "identical asset bytes";
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
-  const inspect = async (
-    name: string,
-    assets: readonly { name: string; body: string }[],
-  ): Promise<Evidence> => {
-    const path = join(root, name);
-    await writeFile(path, nodeSeaPe({ fuse: "set", assets }));
-    return inspectFile(path);
-  };
+  const { inspect, compare } = await connectArtifactFixtureComparison(
+    "rea-sea-key-comparison-",
+    (assets: readonly { name: string; body: string }[]) =>
+      nodeSeaPe({ fuse: "set", assets }),
+  );
   const child = (evidence: Evidence) => {
     const occurrence = artifactInventoryResultSchema
       .parse(evidence.normalized_result)

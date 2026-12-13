@@ -12,7 +12,10 @@ import {
   elfNoteWithUnreadableSectionNameFixture,
 } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const inspectElfNotesContract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
   (
@@ -28,13 +31,7 @@ if (inspectElfNotesContract === undefined)
 fileInspectionTest(
   "advertises inspect_elf_notes and reads a GNU build-id",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_elf_notes",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_elf_notes");
     const root = await createTestTempDirectory("rea-elf-notes-mcp-");
     const path = join(root, "program");
     await writeFile(path, elfNoteFixture({ bits: 32, ownership: "section" }));

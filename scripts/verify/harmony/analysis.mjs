@@ -7,9 +7,6 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { harmonyApplicationProjectionResultSchema } from "../../../dist/domain/harmony/harmonyApplication.js";
 import fixture from "../../fixtures/harmony/pipeline.json" with { type: "json" };
@@ -17,6 +14,8 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const hap = process.env.REA_HARMONY_TEST_HAP;
@@ -42,7 +41,15 @@ const workspace = workspaceFixture.path;
 await withVerifierFixture(workspaceFixture, async () => {
   const inspectResponse = await execute(
     process.execPath,
-    [entrypoint, "inspect-artifact", path, "--format", "json"],
+    [
+      entrypoint,
+      ...(await completeEvidenceCliArguments([
+        "inspect-artifact",
+        path,
+        "--format",
+        "json",
+      ])),
+    ],
     { cwd: repository, timeout: 150_000, maxBuffer: 64 * 1024 * 1024 },
   );
   const inspection = parseEvidence(JSON.parse(inspectResponse.stdout));
@@ -137,23 +144,13 @@ await withVerifierFixture(workspaceFixture, async () => {
   );
   console.log("PASS CLI project_harmony_application_graph");
 
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const mcpOptions = {
+    entrypoint,
     cwd: repository,
     env: process.env,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = new Client({
     name: "rea-real-harmony-verifier",
-    version: "1",
-  });
-  try {
-    await client.connect(transport, { timeout: 30_000 });
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     await client.listTools();
     const opened = await client.callTool(
       { name: "open_binary", arguments: { path } },
@@ -170,7 +167,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.equal(status.structuredContent?.result?.open, true);
     assert.equal(status.structuredContent?.result?.format, "hap");
     const inspected = await client.callTool(
-      { name: "inspect_artifact", arguments: {} },
+      { name: "inspect_artifact", arguments: { detail: "complete" } },
       { timeout: 150_000 },
     );
     assert.notEqual(inspected.structuredContent, undefined);
@@ -215,10 +212,5 @@ await withVerifierFixture(workspaceFixture, async () => {
       "MCP workflow must preserve source bytes",
     );
     console.log("PASS MCP close and unchanged source bytes");
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  });
 });

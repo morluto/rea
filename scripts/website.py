@@ -15,16 +15,20 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from zipfile import ZIP_DEFLATED, ZipInfo
 
 
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
+# Inspection fixtures stay minimal; a fixture declares only the regions it shares.
+FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
 NAVIGATION = (
     ("Get started", "get-started/"),
     ("Showcases", "showcase/"),
     ("Blog", "blog/"),
     ("Guides", "guides/"),
+    ("Contributors", "contributors/"),
 )
 
 
@@ -46,9 +50,17 @@ SOCIAL_FIGURES = {
 }
 
 
+def write_download_member(archive, name, contents, *, compresslevel=None):
+    """Write a regular download member with reproducible ZIP metadata."""
+    entry = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    entry.external_attr = 0o100644 << 16
+    archive.writestr(entry, contents, compress_type=ZIP_DEFLATED, compresslevel=compresslevel)
+
+
 def social_image_path(route):
     source = SOCIAL_FIGURES.get(route)
-    return f"assets/share/{Path(source).stem}.png" if source else "assets/social-card.png"
+    return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
 def checked_contributors(data):
@@ -92,6 +104,14 @@ def ranked_contributors(data):
     return sorted(data["contributors"], key=lambda person: (-person["commits"], person["login"].casefold()))
 
 
+def sized_avatar(address, size):
+    """Ask GitHub for an avatar at display size instead of its full upload."""
+    url = urlsplit(address)
+    query = dict(parse_qsl(url.query))
+    query["s"] = str(size)
+    return urlunsplit(url._replace(query=urlencode(query)))
+
+
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
@@ -100,7 +120,8 @@ def contributor_block(root):
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
         profile = escape(person["html_url"], quote=True)
-        avatar = escape(person["avatar_url"], quote=True)
+        # Shown at 56 CSS pixels; 112 covers high-density screens.
+        avatar = escape(sized_avatar(person["avatar_url"], 112), quote=True)
         cards.append(
             f'  <li data-contributor="{login}"><a class="contributor-card" href="{profile}">\n'
             f'    <img src="{avatar}" alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" />\n'
@@ -208,35 +229,21 @@ def authored_markdown(root):
     ]
 
 
-class PageMetadata(HTMLParser):
-    """Read the authored title, description and indexing policy from the head."""
+class HeadTitleParser(HTMLParser):
+    """Track head scope and collect title text for authored pages."""
 
     def __init__(self):
         super().__init__()
         self.in_head = False
         self.in_title = False
         self.titles = []
-        self.descriptions = []
-        self.noindex = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "head":
             self.in_head = True
-        if not self.in_head:
-            return
-        if tag == "title":
+        if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
-        if tag == "meta":
-            attributes = dict(attrs)
-            name = (attributes.get("name") or "").lower()
-            content = attributes.get("content") or ""
-            if name == "description":
-                self.descriptions.append(content)
-            if name in ("robots", "googlebot"):
-                self.noindex |= bool(
-                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
-                )
 
     def handle_endtag(self, tag):
         if tag == "head":
@@ -247,6 +254,43 @@ class PageMetadata(HTMLParser):
     def handle_data(self, data):
         if self.in_title:
             self.titles[-1] += data
+
+
+def indexable_pages(site, excluded=()):
+    """Yield indexable HTML and its parsed head in path order."""
+    for path in sorted(site.rglob("*.html")):
+        if path.relative_to(site).as_posix() in excluded:
+            continue
+        source = path.read_text(encoding="utf-8")
+        metadata = PageMetadata()
+        metadata.feed(source)
+        # Drafts and English fallbacks keep their HTML indexing policy intact.
+        if not metadata.noindex:
+            yield path, source, metadata
+
+
+class PageMetadata(HeadTitleParser):
+    """Read the authored title, description and indexing policy from the head."""
+
+    def __init__(self):
+        super().__init__()
+        self.descriptions = []
+        self.noindex = False
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if not self.in_head:
+            return
+        if tag == "meta":
+            attributes = dict(attrs)
+            name = (attributes.get("name") or "").lower()
+            content = attributes.get("content") or ""
+            if name == "description":
+                self.descriptions.append(content)
+            if name in ("robots", "googlebot"):
+                self.noindex |= bool(
+                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
+                )
 
 
 def page_route(site, path):
@@ -309,11 +353,15 @@ def sync_pages(root, check=False):
     site = root / "website/public"
     changes = []
     for path in sorted(site.rglob("*.html")):
-        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
+        relative = path.relative_to(site).as_posix()
+        if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
         original = path.read_text(encoding="utf-8")
         source = original
-        for name, block in shared_blocks(root, path, source).items():
+        blocks = shared_blocks(root, path, source)
+        if relative in FIXTURE_REGIONS:
+            blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
+        for name, block in blocks.items():
             start = f"    <!-- website:{name}:start -->\n"
             end = f"    <!-- website:{name}:end -->"
             if source.count(start) != 1 or source.count(end) != 1:

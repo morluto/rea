@@ -2,12 +2,33 @@ import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { abortIfNeeded, ArtifactReaderFailure } from "../resources/index.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 interface ArtifactRangeCarrier {
   readonly handle: FileHandle;
   readonly fileSize: number;
   readonly signal: AbortSignal | undefined;
 }
+
+export interface ArtifactCarrierRange {
+  readonly offset: number;
+  readonly length: number;
+}
+
+/** Keep the first declaration of each byte range, including its format-specific metadata. */
+export const uniqueArtifactRanges = <Range extends ArtifactCarrierRange>(
+  ranges: readonly Range[],
+): Range[] => {
+  const unique: Range[] = [];
+  const seen = new Set<string>();
+  for (const range of ranges) {
+    const key = `${String(range.offset)}:${String(range.length)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(range);
+  }
+  return unique;
+};
 
 /**
  * Read exactly one bounded carrier range. A range outside the measured file
@@ -22,10 +43,7 @@ export const readArtifactRange = async (
 ): Promise<Buffer | undefined> => {
   abortIfNeeded(carrier.signal);
   if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
+    !isSafeByteRange(offset, length) ||
     offset > carrier.fileSize ||
     length > carrier.fileSize - offset
   )
