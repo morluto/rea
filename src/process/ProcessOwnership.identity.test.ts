@@ -7,6 +7,7 @@ import {
 } from "./ProcessOwnership.js";
 import { createSystemProcessOwnershipHost } from "./ProcessOwnershipObservation.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
+import * as systemPs from "./systemPs.js";
 
 const observedIdentity = (entry: ProcessTableEntry, identity: string) => ({
   state: "readable" as const,
@@ -1613,6 +1614,27 @@ it("refuses to signal when PID identity changes after token validation", async (
 });
 
 describe("Android process ownership host", () => {
+  it("keeps Termux executable selection on its PATH while using Linux ownership semantics", async () => {
+    const unavailable = new Error("controlled ps selection");
+    const select = vi
+      .spyOn(systemPs, "resolveSystemPs")
+      .mockRejectedValueOnce(unavailable);
+    try {
+      const host = createSystemProcessOwnershipHost(
+        "android",
+        { TERMUX_VERSION: "fixture" },
+        { linuxPsLocations: ["/system/bin/ps"] },
+      );
+      expect(host.platform).toBe("linux");
+      await expect(host.listProcesses()).rejects.toBe(unavailable);
+      expect(select).toHaveBeenCalledWith("android", {
+        linuxLocations: ["/system/bin/ps"],
+      });
+    } finally {
+      select.mockRestore();
+    }
+  });
+
   it("applies the Linux /proc and ps contracts only on Termux", () => {
     const termux = createSystemProcessOwnershipHost("android", {
       TERMUX_VERSION: "0.118.3",

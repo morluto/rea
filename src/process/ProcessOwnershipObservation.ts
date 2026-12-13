@@ -1246,7 +1246,7 @@ export const createSystemProcessOwnershipHost = (
   const platform = linuxCompatiblePlatform(hostPlatform, hostEnvironment);
   const selectPs = () =>
     resolveSystemPs(
-      platform,
+      hostPlatform,
       options.linuxPsLocations === undefined
         ? {}
         : { linuxLocations: options.linuxPsLocations },
