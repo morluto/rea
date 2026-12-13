@@ -120,7 +120,8 @@ export const createProgressReporter = (
       waiting = schedule(() => {
         waiting = undefined;
         if (closed) return;
-        send(update, key, windowEnd).catch((cause: unknown) => {
+        // A late timer opens the next window when the line is written.
+        send(update, key, now()).catch((cause: unknown) => {
           deferredFailure ??= { cause };
         });
       }, windowEnd - observedAt);

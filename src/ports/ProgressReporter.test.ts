@@ -145,6 +145,22 @@ it("bounds a stream's alternating phases together and flushes its newest update"
   ]);
 });
 
+it("opens the next stream window when a late flush is written", async () => {
+  const time = manualTime();
+  const { sent, item } = streamedReporter(time);
+  await item("parse a.js", 0);
+  await item("parse b.js", 10);
+  // The flush was due at 1000 ms but a busy process runs it at 1990 ms.
+  time.advance(1990);
+  await item("parse c.js", 2000);
+  time.advance(2990);
+  expect(sent).toEqual([
+    "parse a.js@0#1",
+    "parse b.js@1990#2",
+    "parse c.js@2990#3",
+  ]);
+});
+
 it("lets any later delivery supersede a waiting stream update", async () => {
   const time = manualTime();
   const { sent, reporter, item } = streamedReporter(time);
