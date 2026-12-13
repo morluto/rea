@@ -227,6 +227,18 @@
       "reason": "The ZIP reader's plaintext-work budget is derived from the admitted trace archive's own size, which trace_limits.archive_bytes bounds."
     }
   },
+  "src/cli/cliResultOutput.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "CLI formatting and token counting must materialize one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
+  },
+  "src/cli/jsonLinesOutput.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "Token estimation must materialize one complete JSON Lines record as a JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
+  },
   "src/deb/DebPackageProvider.ts": {
     "DEB_PACKAGE_FIXED_ALLOWANCES[cause.allowance]": {
       "class": "forwarding",
