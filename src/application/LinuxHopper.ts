@@ -1,4 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { macosMajorVersion } from "../domain/macosVersion.js";
+import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscovery.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
 import type { HopperInstallFailureReason } from "./SetupInstallFailure.js";
@@ -52,6 +54,55 @@ const SUPPORTED_RELEASE_ARCHITECTURE: NodeJS.Architecture = "x64";
 /** Hosts the automated Linux Hopper installer supports, for remediation text. */
 export const LINUX_HOPPER_SETUP_HOSTS =
   "an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy";
+
+/** Whether `rea setup` can install Hopper on this host at all, per platform. */
+export type HopperSetupSupport =
+  | { readonly supported: true }
+  | {
+      readonly supported: "unknown";
+      /** What setup must still verify before it can install. */
+      readonly check: "release-minimum-macos";
+    }
+  | { readonly supported: false; readonly remediation: string };
+
+/**
+ * Decide automated Hopper installation once from host facts, so setup
+ * planning and doctor advice agree. An unknown or unparseable macOS version
+ * and an unidentified Linux distribution are not eligible; the macOS advice
+ * then reports that its version is unknown instead of naming a version floor
+ * the host may already meet. macOS 12 is REA's own floor; the selected Hopper
+ * release's minimum is unknown until the installer reads it.
+ */
+export const hopperSetupSupport = (
+  platform: NodeJS.Platform,
+  macosVersion: string | undefined,
+  linuxDistribution: LinuxDistribution | undefined,
+): HopperSetupSupport => {
+  if (platform === "darwin") {
+    const major = macosMajorVersion(macosVersion);
+    if (major === undefined)
+      return {
+        supported: false,
+        remediation:
+          "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+      };
+    return major >= 12
+      ? { supported: "unknown", check: "release-minimum-macos" }
+      : { supported: false, remediation: "Upgrade to macOS 12 or newer." };
+  }
+  if (platform === "linux")
+    return linuxDistribution?.hopperSetupSupported === true
+      ? { supported: true }
+      : {
+          supported: false,
+          remediation:
+            unsupportedLinuxHopperSetupRemediation(linuxDistribution),
+        };
+  return {
+    supported: false,
+    remediation: `${unsupportedHopperHostAdvice(platform).reason} Run rea setup without --install-hopper. ${unsupportedHopperHostAdvice(platform).alternative}.`,
+  };
+};
 
 /**
  * Name the detected Linux host, then the hosts that can install Hopper.
@@ -110,7 +161,7 @@ export const linuxHopperInstallDisclosure = (
             ),
           ]
         : []),
-    ].map(({ executable, args }) => formatCommandForDisplay(executable, args)),
+    ].map(formatCommandForDisplay),
   };
 };
 
@@ -808,7 +859,7 @@ const runPackageManagerCommand = async (
     : {
         status: "failed",
         failure: {
-          command: formatCommandForDisplay(command.executable, command.args),
+          command: formatCommandForDisplay(command),
           exitCode: output.exitCode,
           // Preserve the separately captured streams and truncation marker.
           stdout: output.stdout,
@@ -819,11 +870,8 @@ const runPackageManagerCommand = async (
 };
 
 /** Preserve argument boundaries in a command shown to the user. */
-const formatCommandForDisplay = (
-  executable: string,
-  args: readonly string[],
-): string =>
-  [executable, ...args]
+const formatCommandForDisplay = (command: PackageCommand): string =>
+  [command.executable, ...command.args]
     .map((part) =>
       /^[A-Za-z0-9_./:@%+=,-]+$/u.test(part) ? part : JSON.stringify(part),
     )
@@ -885,6 +933,4 @@ const packageFamilyFor = (
 const versionAtLeast = (
   version: string | undefined,
   minimum: number,
-): boolean =>
-  version !== undefined &&
-  Number.parseInt(version.split(".")[0] ?? "0", 10) >= minimum;
+): boolean => version !== undefined && Number.parseInt(version, 10) >= minimum;

@@ -10,6 +10,10 @@ import { PassThrough, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { beforeAll, expect, it, vi } from "vitest";
 import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../../support/process/observePosixProcess.js";
+import {
   OwnedCommandFailure,
   OwnedCommandStdoutBytes,
   runOwnedCommand,
@@ -30,7 +34,6 @@ import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
-import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 
 const command = (script: string) => ({
   command: process.execPath,
@@ -693,7 +696,7 @@ it.each([5_000, null])(
     });
     if (pid === undefined) throw new Error("Process was not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
   },
 );
 

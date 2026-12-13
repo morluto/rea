@@ -11,7 +11,7 @@ import { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
-import { readEvidence, readEvidencePayload } from "../evidenceValidation.js";
+import { readEvidence, readEvidenceResult } from "../evidenceValidation.js";
 import { err, ok, type Result } from "../result.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
@@ -74,11 +74,7 @@ const readNativeObservation = (
       ? format
       : null;
   if (evidence.operation === "inspect_macho") {
-    const payload = readEvidencePayload(
-      inspectMachoSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const payload = readEvidenceResult(inspectMachoSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,
@@ -100,11 +96,7 @@ const readNativeObservation = (
     });
   }
   if (evidence.operation === "analyze_function") {
-    const payload = readEvidencePayload(
-      functionDossierSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const payload = readEvidenceResult(functionDossierSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,

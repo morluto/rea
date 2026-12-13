@@ -254,20 +254,18 @@ it("reads the full little-endian gzip extra field before the config", async () =
 
 it("checks the optional gzip header CRC before accepting a member", async () => {
   const plain = Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1");
-  const frame = (member: Buffer): Buffer =>
-    Buffer.concat([Buffer.from("IKCFG_ST"), member, Buffer.from("IKCFG_ED")]);
-  expect((await parse(frame(headerCrcGzipMember(plain)))).config).toMatchObject(
-    {
-      status: "present",
-      option_count: 9,
-    },
-  );
+  expect(
+    (await parse(framed(headerCrcGzipMember(plain)))).config,
+  ).toMatchObject({
+    status: "present",
+    option_count: 9,
+  });
   const good = headerCrcGzipMember(plain);
   const damaged = headerCrcGzipMember(
     plain,
     (good.readUInt16LE(17) ^ 0xffff) & 0xffff,
   );
-  expect((await parse(frame(damaged))).config.status).not.toBe("present");
+  expect((await parse(framed(damaged))).config.status).not.toBe("present");
   const payload = await parse(
     bzImageFixture(
       headerCrcGzipMember(
@@ -290,11 +288,7 @@ it("reports a framed member that does not decode as malformed, not absent", asyn
   damaged[10] = 0x07;
   const cutOff = member.subarray(0, member.length - 20);
   for (const body of [damaged, cutOff]) {
-    const bytes = Buffer.concat([
-      Buffer.from("IKCFG_ST"),
-      body,
-      Buffer.from("IKCFG_ED"),
-    ]);
+    const bytes = framed(body);
     const report = await parse(bytes);
     expect(report.config).toMatchObject({
       status: "malformed",

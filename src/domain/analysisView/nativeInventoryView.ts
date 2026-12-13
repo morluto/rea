@@ -1,14 +1,13 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
 import { analysisStringSchema } from "../native/nativeString.js";
 import { inventoryDiscoveryCoverageSchema } from "../native/inventoryCoverage.js";
-import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
-import { Budget } from "../budget.js";
+import { addressedValueSchema } from "../native/nativeInventory.js";
 import {
-  addressedValueSchema,
   isNativeInventoryOperation,
   type NativeInventoryOperation,
-} from "../native/nativeInventory.js";
+} from "../native/nativeOperations.js";
 import {
   listNamesFact,
   listProceduresFact,
@@ -24,16 +23,16 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES,
   analysisViewInputError,
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import { pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
@@ -125,14 +124,9 @@ export const projectNativeInventoryView = (
     view.kind === "native-inventory-aliases" &&
     parent.operation !== "search_procedures"
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Alias pages require search_procedures Evidence.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Alias pages require search_procedures Evidence.",
+      "kind",
     );
   const strings =
     parent.operation === "list_strings" ||
@@ -141,13 +135,7 @@ export const projectNativeInventoryView = (
   if (!parsed.ok) return parsed;
   const rows: readonly InventoryRecord[] = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parent.operation,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, parent.operation),
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Counts and paging describe the retained provider-reported rows, not complete discovery of every program object. Missing matches do not establish absence outside that observation.",
@@ -157,11 +145,10 @@ export const projectNativeInventoryView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         collection: strings
           ? ("strings" as const)
           : parent.operation === "list_names"
@@ -171,8 +158,8 @@ export const projectNativeInventoryView = (
         discovery_coverage: "unknown" as const,
         selectable_fields: fieldSchema.options,
       },
-      coverage: completeWithinViewCoverage(rows.length),
-    });
+      rows.length,
+    );
   if (view.kind === "native-inventory-aliases") {
     const row = rows[view.source_index];
     if (row === undefined)
@@ -210,7 +197,6 @@ export const projectNativeInventoryView = (
           ? null
           : pageViewCoverage(view.offset, count, names.length),
     };
-    const budget = new Budget(ANALYSIS_VIEW_PAGE_BYTES);
     const tooLarge = () =>
       analysisViewPageTooLarge(
         parent.evidenceId,
@@ -218,18 +204,13 @@ export const projectNativeInventoryView = (
       );
     // Charge the result header, including the future digest and empty alias
     // array, before adding any alias entries.
-    const headerBytes = jsonValueByteLength(
-      { ...result, view_digest: "0".repeat(64) } as JsonValue,
-      budget.remaining,
-    );
-    if (!budget.tryCharge(headerBytes)) return tooLarge();
+    const budget = createRowByteBudget(result, "reject");
+    if (!budget.envelopeFits) return tooLarge();
     if (names !== undefined && items.state === "recorded") {
       for (let index = 0; index < count; index++) {
         const aliasIndex = view.offset + index;
         const alias = { alias_index: aliasIndex, name: names[aliasIndex]! };
-        const entryBytes =
-          jsonValueByteLength(alias, budget.remaining) + (index === 0 ? 0 : 1);
-        if (!budget.tryCharge(entryBytes)) return tooLarge();
+        if (!budget.admit(alias)) return tooLarge();
         items.aliases.push(alias);
       }
     }
@@ -242,27 +223,33 @@ export const projectNativeInventoryView = (
       ? undefined
       : [...new Set(view.fields)].filter((field) => field !== "address");
   const selectingValue = fields?.includes("value") === true;
-  const selected = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    ...shared,
-    kind: "native-inventory" as const,
+  const context = { ...shared, kind: "native-inventory" as const, view };
+  // The selector accounts for an "items" array; renaming it to "rows" below
+  // leaves one extra byte reserved in the page allowance.
+  const { items: selectedRows, coverage } = selectViewPageWithSingleRowFallback(
+    rows,
     view,
-    rows: selected.map((record, index) => ({
-      source_index: view.offset + index,
-      record:
-        fields === undefined
-          ? record
-          : {
-              address: record.address,
-              ...(selectingValue && record.string !== undefined
-                ? { string: record.string }
-                : {}),
-              ...(selectingValue && record.decoding !== undefined
-                ? { decoding: record.decoding }
-                : {}),
-              ...pickFields(record, fields),
-            },
-    })),
-    coverage: pageViewCoverage(view.offset, selected.length, rows.length),
-  });
+    {
+      matches: undefined,
+      project: (record, source_index) => ({
+        source_index,
+        record:
+          fields === undefined
+            ? record
+            : {
+                address: record.address,
+                ...(selectingValue && record.string !== undefined
+                  ? { string: record.string }
+                  : {}),
+                ...(selectingValue && record.decoding !== undefined
+                  ? { decoding: record.decoding }
+                  : {}),
+                ...pickFields(record, fields),
+              },
+      }),
+    },
+    context,
+    "native inventory",
+  );
+  return ok({ ...context, rows: selectedRows, coverage });
 };

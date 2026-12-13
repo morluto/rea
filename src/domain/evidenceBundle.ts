@@ -1,3 +1,5 @@
+import { addToMapSet } from "./addToMapSet.js";
+import { appendToMapList } from "./appendToMapList.js";
 import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 import { digestSchema } from "./digests.js";
@@ -11,6 +13,7 @@ import { describeValidationFailure } from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
 import { canonicalJsonSerializer } from "./canonicalDigest.js";
+import { sortByStringKey, uniqueSortedBy } from "./canonicalOrdering.js";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
@@ -20,6 +23,7 @@ import {
   evidenceFileTarget,
   evidenceSchema,
   immutableEvidence,
+  indexEvidenceById,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -125,12 +129,10 @@ export const createEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
 ): EvidenceBundle => {
-  const sortedRecords = [...records].sort((left, right) =>
-    compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-  );
+  const sortedRecords = sortByStringKey([...records], "evidence_id");
   return {
     evidence_format: EVIDENCE_FORMAT_REVISION,
-    artifacts: uniqueSorted(
+    artifacts: uniqueSortedBy(
       sortedRecords.flatMap((record) => {
         const file = evidenceFileTarget(record);
         return file === undefined
@@ -143,12 +145,17 @@ export const createEvidenceBundle = (
               }),
             ];
       }),
+      JSON.stringify,
     ),
-    providers: uniqueSorted(sortedRecords.map(({ provider }) => provider)),
-    environments: uniqueSorted(
+    providers: uniqueSortedBy(
+      sortedRecords.map(({ provider }) => provider),
+      JSON.stringify,
+    ),
+    environments: uniqueSortedBy(
       sortedRecords.flatMap(({ environment }) =>
         environment === null ? [] : [environment],
       ),
+      JSON.stringify,
     ),
     scenarios: sortedRecords.flatMap((evidence) =>
       evidence.authority === "controlled-replay"
@@ -180,20 +187,21 @@ export const createEvidenceBundle = (
   };
 };
 
+/** Group every unknown revision by ID in encounter order. */
+export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
+  const groups = new Map<string, ResidualUnknown[]>();
+  for (const unknown of unknowns)
+    appendToMapList(groups, unknown.unknown_id, unknown);
+  return groups;
+};
+
 /** Retain target records, their linked sources, and eligible complete unknown histories. */
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
 ): EvidenceBundle => {
-  const recordsById = new Map(
-    bundle.records.map((record) => [record.evidence_id, record]),
-  );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of bundle.unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const recordsById = indexEvidenceById(bundle.records);
+  const histories = groupUnknownHistories(bundle.unknowns);
   const retained = new Set<string>();
   const dependents = new Map<string, Set<string>>();
   const relationships = new Map<string, Set<string>>();
@@ -221,11 +229,7 @@ export const evidenceBundleForTarget = (
       ),
     );
     relationships.set(id, relatedIds);
-    for (const relatedId of relatedIds) {
-      const references = dependents.get(relatedId) ?? new Set<string>();
-      references.add(id);
-      dependents.set(relatedId, references);
-    }
+    for (const relatedId of relatedIds) addToMapSet(dependents, relatedId, id);
   }
   const pending: string[] = [];
   for (const [id, relatedIds] of relationships)
@@ -480,15 +484,8 @@ const validateUnknownGraph = (
   unknowns: readonly ResidualUnknown[],
   records: readonly Evidence[],
 ): void => {
-  const evidenceById = new Map(
-    records.map((record) => [record.evidence_id, record]),
-  );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const evidenceById = indexEvidenceById(records);
+  const histories = groupUnknownHistories(unknowns);
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {
     const history = [...unordered].sort(
@@ -515,24 +512,8 @@ const validateUnknownGraph = (
       throw new TypeError("Residual unknown revision history is empty");
     unknownById.set(id, head);
   }
-  for (const unknown of unknowns) {
-    for (const evidenceId of referencedEvidenceIds(unknown))
-      if (!evidenceById.has(evidenceId))
-        throw new InvalidResidualUnknownGraphError({
-          kind: "missing_evidence",
-          unknown_id: unknown.unknown_id,
-          evidence_id: evidenceId,
-        });
-    for (const relationship of unknown.relationships)
-      if (!unknownById.has(relationship.unknown_id))
-        throw new InvalidResidualUnknownGraphError({
-          kind: "missing_unknown",
-          unknown_id: unknown.unknown_id,
-          related_unknown_id: relationship.unknown_id,
-        });
-    if (unknown.resolution?.disposition === "verified")
-      validateVerifiedResolution(unknown, evidenceById);
-  }
+  for (const unknown of unknowns)
+    validateUnknownReferences(unknown, evidenceById, unknownById);
   rejectDependencyCycles(unknownById);
 };
 
@@ -561,6 +542,32 @@ const validateVerifiedResolution = (
     });
 };
 
+const validateUnknownReferences = (
+  unknown: ResidualUnknown,
+  evidenceById: Pick<ReadonlyMap<string, Evidence>, "get" | "has">,
+  knownUnknowns: ReadonlyMap<string, ResidualUnknown>,
+): void => {
+  for (const evidenceId of referencedEvidenceIds(unknown))
+    if (!evidenceById.has(evidenceId))
+      throw new InvalidResidualUnknownGraphError({
+        kind: "missing_evidence",
+        unknown_id: unknown.unknown_id,
+        evidence_id: evidenceId,
+      });
+  for (const relationship of unknown.relationships)
+    if (
+      relationship.unknown_id !== unknown.unknown_id &&
+      !knownUnknowns.has(relationship.unknown_id)
+    )
+      throw new InvalidResidualUnknownGraphError({
+        kind: "missing_unknown",
+        unknown_id: unknown.unknown_id,
+        related_unknown_id: relationship.unknown_id,
+      });
+  if (unknown.resolution?.disposition === "verified")
+    validateVerifiedResolution(unknown, evidenceById);
+};
+
 /**
  * Validate one new residual-unknown revision against an already valid ledger.
  * This keeps ordinary mutations proportional to the affected revision while
@@ -582,25 +589,7 @@ export const validateResidualUnknownAddition = (
       kind: "revision_chain",
       unknown_id: unknown.unknown_id,
     });
-  for (const evidenceId of referencedEvidenceIds(unknown))
-    if (!evidenceById.has(evidenceId))
-      throw new InvalidResidualUnknownGraphError({
-        kind: "missing_evidence",
-        unknown_id: unknown.unknown_id,
-        evidence_id: evidenceId,
-      });
-  for (const relationship of unknown.relationships)
-    if (
-      relationship.unknown_id !== unknown.unknown_id &&
-      !currentHeads.has(relationship.unknown_id)
-    )
-      throw new InvalidResidualUnknownGraphError({
-        kind: "missing_unknown",
-        unknown_id: unknown.unknown_id,
-        related_unknown_id: relationship.unknown_id,
-      });
-  if (unknown.resolution?.disposition === "verified")
-    validateVerifiedResolution(unknown, evidenceById);
+  validateUnknownReferences(unknown, evidenceById, currentHeads);
   // In a valid graph, no existing node can point to an absent ID. Since the
   // schema rejects self-relations, a new node's outgoing edges cannot close a
   // cycle; keep graph traversal for revisions of existing nodes only.
@@ -739,11 +728,3 @@ export const serializeValidatedEvidenceBundle =
 /** Encode a validated bundle as byte-stable RFC 8785 canonical JSON. */
 export const serializeEvidenceBundle = (bundle: EvidenceBundle): string =>
   serializeValidatedEvidenceBundle(parseEvidenceBundle(bundle));
-
-const uniqueSorted = <Value>(values: readonly Value[]): Value[] => {
-  const unique = new Map<string, Value>();
-  for (const value of values) unique.set(JSON.stringify(value), value);
-  return [...unique.entries()]
-    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
-    .map(([, value]) => value);
-};

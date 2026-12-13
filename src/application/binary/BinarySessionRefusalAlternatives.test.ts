@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   observed,
 } from "../../../tests/fixtures/analysisExecution.js";
@@ -44,15 +45,7 @@ const capability = (
         reason: `${operation} needs a loaded listing`,
       } as const)),
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 

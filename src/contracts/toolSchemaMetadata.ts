@@ -27,7 +27,7 @@ import {
   schemaAnnotations,
 } from "../domain/schemaAnnotations.js";
 import { agentBudgetSummaryResultOf } from "../domain/agentResultBudget.js";
-import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
+import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
 

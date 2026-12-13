@@ -394,6 +394,9 @@ type StaticObjectMember =
       readonly key: string | null;
     };
 
+const isStaticObjectIndexMember = (member: StaticObjectMember) =>
+  member.kind === "primitive-indices" || member.kind === "array-indices";
+
 const UNKNOWN_STATIC_OBJECT_MEMBER: StaticObjectMember = { kind: "unknown" };
 
 /** Object-literal prototype setters are never ordinary own-property writes. */
@@ -584,8 +587,7 @@ const appendConditionalSpreadMembers = (
   }
   const indices: StaticObjectIndexMember[] = [];
   for (const member of copied) {
-    if (member.kind === "primitive-indices" || member.kind === "array-indices")
-      indices.push(member);
+    if (isStaticObjectIndexMember(member)) indices.push(member);
     else bounded = false;
   }
   if (!bounded) members.push(UNKNOWN_STATIC_OBJECT_MEMBER);
@@ -629,6 +631,15 @@ const indexMemberMayOwn = (
     : (member.firstSpread >= 0 && index >= member.firstSpread) ||
       (index < member.elements.length && member.elements[index] != null));
 
+const staticPropertyResult = (
+  property: t.ObjectProperty | t.ObjectMethod,
+): StaticObjectProperty => {
+  const value = objectDataPropertyValue(property);
+  return value === undefined
+    ? { status: "dynamic" }
+    : { status: "explicit", property, value };
+};
+
 const readStaticObjectProperty = (
   source: StaticObjectPropertySource,
   name: string,
@@ -643,10 +654,7 @@ const readStaticObjectProperty = (
       continue;
     }
     if (member.kind === "unknown") return { status: "dynamic" };
-    if (
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices"
-    ) {
+    if (isStaticObjectIndexMember(member)) {
       if (indexMemberMayOwn(member, nameIndex)) return { status: "dynamic" };
       continue;
     }
@@ -662,10 +670,7 @@ const readStaticObjectProperty = (
     const { property, key } = member;
     if (key === null) return { status: "dynamic" };
     if (key !== name) continue;
-    const value = objectDataPropertyValue(property);
-    return value === undefined
-      ? { status: "dynamic" }
-      : { status: "explicit", property, value };
+    return staticPropertyResult(property);
   }
   return prototypeMaySupply ? { status: "dynamic" } : { status: "missing" };
 };
@@ -701,10 +706,7 @@ const indexStaticObjectProperties = (
     const member = source[index]!;
     if (member.kind === "prototype-setter") {
       if (member.prototype === "unknown") fallback = "dynamic";
-    } else if (
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices"
-    ) {
+    } else if (isStaticObjectIndexMember(member)) {
       hasIndexedSpread = true;
     } else if (member.kind === "conditional-keys") {
       // A possibly copied key leaves any earlier definition unresolved.
@@ -715,14 +717,7 @@ const indexStaticObjectProperties = (
       fallback = "dynamic";
       break;
     } else if (!properties.has(member.key)) {
-      const { property, key } = member;
-      const value = objectDataPropertyValue(property);
-      properties.set(
-        key,
-        value === undefined
-          ? { status: "dynamic" }
-          : { status: "explicit", property, value },
-      );
+      properties.set(member.key, staticPropertyResult(member.property));
     }
   }
   return (name) =>
@@ -785,8 +780,7 @@ export const staticObjectPropertyNames = (
     if (member.kind === "prototype-setter") continue;
     if (
       member.kind === "unknown" ||
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices" ||
+      isStaticObjectIndexMember(member) ||
       member.kind === "conditional-keys"
     ) {
       // Indexed spread keys remain unenumerated; never claim a complete name

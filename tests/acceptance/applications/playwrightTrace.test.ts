@@ -629,7 +629,7 @@ cliTest(
       code: "unsupported_target",
       category: "unsupported_target",
       retryable: false,
-      retry: "none",
+      retry_class: "never",
       details: {
         failure_kind: "malformed",
         format: "zip",

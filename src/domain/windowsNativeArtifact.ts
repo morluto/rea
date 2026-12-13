@@ -29,7 +29,8 @@ export type WindowsNativeManifest = typeof WINDOWS_NATIVE_ARTIFACT & {
   readonly artifactSha256: string;
 };
 
-class WindowsNativeArtifactError extends Error {
+/** The packaged manifest or artifact bytes do not prove this package's addon. */
+export class WindowsNativeArtifactError extends Error {
   readonly _tag = "WindowsNativeArtifactError" as const;
 }
 
@@ -66,10 +67,18 @@ export const parseWindowsNativeManifest = (
           `Windows native artifact manifest has an invalid ${key}`,
         ),
       );
-  if (typeof manifest.packageVersion !== "string")
+  // 128 characters bounds the refusal that echoes this string: a package
+  // version is a short SemVer from package.json, and no stated version may
+  // grow the loader reason (and the doctor output built from it) without
+  // limit. The format characters are SemVer's.
+  if (
+    typeof manifest.packageVersion !== "string" ||
+    manifest.packageVersion.length > 128 ||
+    !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/u.test(manifest.packageVersion)
+  )
     return err(
       new WindowsNativeArtifactError(
-        "Windows native artifact manifest has an invalid packageVersion",
+        "Windows native artifact manifest has an invalid packageVersion (expected a SemVer of at most 128 characters)",
       ),
     );
   if (
@@ -84,7 +93,7 @@ export const parseWindowsNativeManifest = (
   if (manifest.packageVersion !== packageVersion)
     return err(
       new WindowsNativeArtifactError(
-        "Windows native artifact belongs to another REA version",
+        `Windows native artifact belongs to another REA version: its manifest declares packageVersion ${JSON.stringify(manifest.packageVersion)} and this REA package is ${JSON.stringify(packageVersion)}`,
       ),
     );
   return ok({

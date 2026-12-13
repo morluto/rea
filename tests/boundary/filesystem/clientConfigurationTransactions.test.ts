@@ -1,6 +1,5 @@
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   open,
@@ -11,12 +10,12 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 import { parse as parseToml } from "smol-toml";
+import { unrelatedValues } from "../../fixtures/unrelatedTomlValues.js";
 
 import {
   configureClientConfiguration,
@@ -27,13 +26,25 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import {
   ownedPackageCommand,
   ownedPackageRegistration,
 } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
+
+const codexClientAt = (configPath: string) =>
+  ({
+    name: "codex",
+    registrationProfile: supportedClientRegistrationProfile("codex"),
+    format: "toml",
+    configPath,
+  }) as const;
 
 it
   .skipIf(process.platform === "win32")
@@ -81,12 +92,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(existing, original);
     await chmod(existing, 0o640);
 
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath: existing,
-    } as const;
+    const client = cursorJsonClient(existing);
     expect(
       await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "configured" });
@@ -109,27 +115,11 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-const uninstallFileSystem: UninstallFileSystem = {
-  readText: (path) => readFile(path, "utf8"),
-  copy: (source, destination) =>
-    copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-  publishConfiguration: (path, contents, original) =>
-    ClientConfigurationPublication.write(path, contents, original),
-  stat: (path) => lstat(path),
-  realpath: (path) => realpath(path),
-  remove: (path) => rm(path, { recursive: true }),
-};
-
 const editedSinceSetup = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
   const configPath = join(root, ".cursor", "mcp.json");
   await mkdir(dirname(configPath), { recursive: true });
-  const client = {
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    format: "json",
-    configPath,
-  } as const;
+  const client = cursorJsonClient(configPath);
   const beforeSetup = '{"keep":"before setup"}\n';
   await writeFile(configPath, beforeSetup);
   expect(
@@ -202,6 +192,7 @@ describe("uninstall backups after edits made since setup", () => {
       };
       const fileSystem: UninstallFileSystem = {
         ...uninstallFileSystem,
+        realpath,
         publishConfiguration: async (path, contents, original) => {
           if (stage === "publication") throw fault;
           const publication = await uninstallFileSystem.publishConfiguration(
@@ -283,6 +274,7 @@ describe("uninstall backups after edits made since setup", () => {
       let writes = 0;
       const result = await systemUninstallHost(root, {
         ...uninstallFileSystem,
+        realpath,
         copy,
         publishConfiguration: async () => {
           writes += 1;
@@ -309,12 +301,7 @@ it("accepts a literal UTF-8 replacement character without changing its value", a
   ]);
   await writeFile(configPath, original);
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    },
+    cursorJsonClient(configPath),
     {},
     ownedPackageCommand,
   );
@@ -392,12 +379,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     await chmod(root, 0o500);
     try {
       expect(
-        await configureClientConfiguration({
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          format: "json",
-          configPath,
-        }),
+        await configureClientConfiguration(cursorJsonClient(configPath)),
       ).toMatchObject({
         status: "failed",
         reason: "write",
@@ -424,12 +406,7 @@ describe("TOML client configuration comparison", () => {
     const configPath = join(root, "config.toml");
     const original = `unrelated = ${value}\n[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@6.1.0", "mcp"]\nstartup_timeout_sec = ${value}\n`;
     await writeFile(configPath, original);
-    const client = {
-      name: "codex",
-      registrationProfile: supportedClientRegistrationProfile("codex"),
-      format: "toml",
-      configPath,
-    } as const;
+    const client = codexClientAt(configPath);
     expect(
       await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toEqual({
@@ -462,16 +439,6 @@ const unrelatedServer = [
   "command = 'other'",
   "",
 ].join("\n");
-
-const unrelatedValues = (text: string) => {
-  const document = parseToml(text);
-  const servers = document.mcp_servers;
-  if (typeof servers === "object" && servers !== null) {
-    Reflect.deleteProperty(servers, "rea");
-    if (Object.keys(servers).length === 0) delete document.mcp_servers;
-  }
-  return document;
-};
 
 describe("Codex configuration text preservation", () => {
   it.each([
@@ -511,12 +478,7 @@ describe("Codex configuration text preservation", () => {
     async ({ original, preserved }) => {
       const root = await createTestTempDirectory("rea-codex-preserve-");
       const configPath = join(root, "config.toml");
-      const client = {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        format: "toml",
-        configPath,
-      } as const;
+      const client = codexClientAt(configPath);
       await writeFile(configPath, original);
 
       expect(
@@ -548,12 +510,7 @@ describe("Codex configuration text preservation", () => {
   it("preserves a comments-only file and its first backup through uninstall and setup again", async () => {
     const root = await createTestTempDirectory("rea-codex-backup-");
     const configPath = join(root, "config.toml");
-    const client = {
-      name: "codex",
-      registrationProfile: supportedClientRegistrationProfile("codex"),
-      format: "toml",
-      configPath,
-    } as const;
+    const client = codexClientAt(configPath);
     const original =
       "# Keep this explanation.\n# And this trailing comment.\n\n";
     const backup = `${configPath}.rea.backup`;
@@ -587,12 +544,7 @@ describe("Codex configuration text preservation", () => {
   it("refuses malformed Codex TOML unchanged without creating a backup", async () => {
     const root = await createTestTempDirectory("rea-codex-malformed-");
     const configPath = join(root, "config.toml");
-    const client = {
-      name: "codex",
-      registrationProfile: supportedClientRegistrationProfile("codex"),
-      format: "toml",
-      configPath,
-    } as const;
+    const client = codexClientAt(configPath);
     const original =
       "# Keep this explanation.\n[mcp_servers.rea]\ncommand = [broken\n";
     await writeFile(configPath, original);
@@ -624,14 +576,7 @@ it
     const host = systemUninstallHost(root);
     try {
       expect(
-        (
-          await host.removeClient({
-            name: "cursor",
-            registrationProfile: supportedClientRegistrationProfile("cursor"),
-            format: "json",
-            configPath,
-          })
-        ).status,
+        (await host.removeClient(cursorJsonClient(configPath))).status,
       ).toBe("removed");
       expect((await lstat(configPath)).mode & 0o777).toBe(mode);
       expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({

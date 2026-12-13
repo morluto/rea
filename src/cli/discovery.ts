@@ -11,6 +11,7 @@ import {
   CLI_DOCUMENT_OUTPUT_FORMATS,
   CLI_OUTPUT_FORMATS,
   readCliOutputArguments,
+  structuredOutputRequested,
   renderCliDocument,
   renderCliOutputArgumentError,
   type CliOutputFormat,
@@ -24,13 +25,12 @@ import {
   commandSchemaDocument,
   formatLlmsFull,
   formatLlmsIndex,
-  llmsFullManifest,
-  llmsIndexManifest,
+  llmsManifest,
 } from "./commandManifests.js";
 import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
-import { renderFailure } from "./outputEnvelope.js";
+import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
 import {
   availableUpdate,
   refreshUpdateCache,
@@ -165,6 +165,9 @@ const renderedAnswer = (text: string, exitCode = 0): DiscoveryAnswer => ({
   text,
   exitCode,
 });
+const failureAnswer = (
+  ...inputs: Parameters<typeof renderFailure>
+): DiscoveryAnswer => renderedAnswer(renderFailure(...inputs), 1);
 const markupAnswer = (text: string): DiscoveryAnswer => ({
   kind: "markup",
   text,
@@ -180,6 +183,7 @@ const documentAnswer = (
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
   global: CliGlobalArguments,
+  stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
   const controls = readCliOutputArguments(global);
@@ -196,7 +200,7 @@ const presentDiscoveryAnswer = (
         : result.value;
     encoded =
       result.format === "json" || result.format === "jsonl"
-        ? renderCliDocument(value, result.format, process.stdout.isTTY === true)
+        ? renderCliDocument(value, result.format, stdoutIsTerminal)
         : formatCliOutput(value, result.format);
   }
   const text = encoded.endsWith("\n") ? encoded : `${encoded}\n`;
@@ -236,9 +240,7 @@ const llmsAnswer = (
         : formatLlmsIndex(cli.name, commands, CLI_DESCRIPTION),
     );
   return documentAnswer(
-    full
-      ? llmsFullManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS)
-      : llmsIndexManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS),
+    llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
     format,
   );
 };
@@ -251,6 +253,7 @@ const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
   started: number,
+  stdoutIsTerminal: boolean,
 ): DiscoveryAnswer | undefined => {
   const name = global.command[0]!;
   const entry = cliCommands(cli).find((command) => command.name === name);
@@ -267,25 +270,16 @@ const schemaAnswer = (
       commandIndex: 0,
       suggestion,
     });
-    if (!formatExplicit || !validation.ok)
+    if (!structuredOutputRequested(controls) || !validation.ok)
       return answer(`Error: ${failure.message}`, 1);
     // A selected format receives the same structured diagnostic as any
     // other unknown command, not terminal text.
-    return renderedAnswer(
-      renderFailure(
-        failure,
-        { command, duration: `${Math.round(performance.now() - started)}ms` },
-        cta,
-        {
-          format: format === "csv" || format === "tsv" ? "json" : format,
-          human: false,
-          fullOutput: controls.fullOutput,
-          tokenCount: controls.tokenCount,
-          tokenLimit: controls.tokenLimit,
-          tokenOffset: controls.tokenOffset,
-        },
-      ),
-      1,
+    return failureAnswer(
+      failure,
+      { command, duration: `${Math.round(performance.now() - started)}ms` },
+      cta,
+      cliFailurePresentation(controls, false),
+      stdoutIsTerminal,
     );
   }
   if (!validation.ok)
@@ -317,7 +311,7 @@ const updateRefusalAnswer = (
       declaredSensitiveValues(global.command),
     ),
   };
-  return invocation.stdoutIsTerminal && !controls.formatExplicit
+  return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
     : documentAnswer(failure, controls.format, false, 1);
 };
@@ -331,35 +325,26 @@ const retiredMcpAnswer = (
   const controls = readCliOutputArguments(global);
   const sensitive = declaredSensitiveValues(global.command);
   const text = (value: string): string => redactExplicitText(value, sensitive);
-  return renderedAnswer(
-    renderFailure(
-      {
-        code: "MCP_MODE_REMOVED",
-        message: text(
-          `Per-command --mcp has been removed. Use '${cli.name} mcp' to start REA's MCP server.`,
-        ),
-      },
-      {
-        command: text(global.command[0] ?? cli.name),
-        duration: `${Math.round(performance.now() - invocation.started)}ms`,
-      },
-      {
-        description: text("Suggested command:"),
-        commands: [{ command: text(`${cli.name} mcp`) }],
-      },
-      {
-        format:
-          controls.format === "csv" || controls.format === "tsv"
-            ? "json"
-            : controls.format,
-        human: invocation.stdoutIsTerminal && !controls.formatExplicit,
-        fullOutput: controls.fullOutput,
-        tokenCount: controls.tokenCount,
-        tokenLimit: controls.tokenLimit,
-        tokenOffset: controls.tokenOffset,
-      },
+  return failureAnswer(
+    {
+      code: "MCP_MODE_REMOVED",
+      message: text(
+        `Per-command --mcp has been removed. Use '${cli.name} mcp' to start REA's MCP server.`,
+      ),
+    },
+    {
+      command: text(global.command[0] ?? cli.name),
+      duration: `${Math.round(performance.now() - invocation.started)}ms`,
+    },
+    {
+      description: text("Suggested command:"),
+      commands: [{ command: text(`${cli.name} mcp`) }],
+    },
+    cliFailurePresentation(
+      controls,
+      invocation.stdoutIsTerminal && !structuredOutputRequested(controls),
     ),
-    1,
+    invocation.stdoutIsTerminal,
   );
 };
 
@@ -375,12 +360,7 @@ const unknownCommandAnswer = (
 ): DiscoveryAnswer | undefined => {
   const controls = readCliOutputArguments(global);
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
-  // Delimited exports require rows; a command diagnostic remains a document.
-  const format =
-    selectedFormat === "csv" || selectedFormat === "tsv"
-      ? "json"
-      : selectedFormat;
-  const human = stdoutIsTerminal && !controls.formatExplicit;
+  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
   const unknown = global.command[0]!;
   const suggestion = suggestCommand(unknown, [
     ...cliCommands(cli).map(({ name }) => name),
@@ -401,24 +381,15 @@ const unknownCommandAnswer = (
     suggestion,
     additionalCommands: notice,
   });
-  return renderedAnswer(
-    renderFailure(
-      failure,
-      {
-        command,
-        duration: `${Math.round(performance.now() - started)}ms`,
-      },
-      cta,
-      {
-        format,
-        human,
-        fullOutput: controls.fullOutput,
-        tokenCount: controls.tokenCount,
-        tokenLimit: controls.tokenLimit,
-        tokenOffset: controls.tokenOffset,
-      },
-    ),
-    1,
+  return failureAnswer(
+    failure,
+    {
+      command,
+      duration: `${Math.round(performance.now() - started)}ms`,
+    },
+    cta,
+    cliFailurePresentation(controls, human, selectedFormat),
+    stdoutIsTerminal,
   );
 };
 
@@ -524,7 +495,12 @@ const discoveryAnswer = (
     );
   }
   if (flags.has("--schema"))
-    return schemaAnswer(cli, global, invocation.started);
+    return schemaAnswer(
+      cli,
+      global,
+      invocation.started,
+      invocation.stdoutIsTerminal,
+    );
   if (cliCommands(cli).some(({ name }) => name === command[0]))
     return undefined;
   return unknownCommandAnswer(cli, global, invocation);
@@ -542,6 +518,7 @@ export const serveDiscovery = (
   arguments_: readonly string[],
   options: ServeOptions,
   environment: UpdateEnvironment,
+  stdoutIsTerminal: boolean,
   parsed?: CliGlobalArguments,
 ): Promise<void> | undefined => {
   const global = parsed ?? parseCliGlobalArguments(arguments_);
@@ -554,12 +531,12 @@ export const serveDiscovery = (
     );
   const result = discoveryAnswer(cli, global, {
     environment,
-    stdoutIsTerminal: process.stdout.isTTY === true,
+    stdoutIsTerminal,
     started: performance.now(),
   });
   if (result === undefined) return undefined;
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
-    presentDiscoveryAnswer(result, global),
+    presentDiscoveryAnswer(result, global, stdoutIsTerminal),
   );
   // Set the exit code rather than exiting: a pipe on macOS drains stdout
   // asynchronously, and an immediate exit would truncate the answer.

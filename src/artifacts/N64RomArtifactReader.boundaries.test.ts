@@ -1,3 +1,4 @@
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -17,10 +18,7 @@ import {
   N64_IPL3_OFFSET,
   N64_MAX_ROM_BYTES,
 } from "../domain/n64Rom.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
+import type { ArtifactEntry } from "../resources/index.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 
 const read = async (bytes: Buffer, expandedBytes?: number) => {
@@ -29,25 +27,9 @@ const read = async (bytes: Buffer, expandedBytes?: number) => {
     undefined,
     expandedBytes,
   );
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return {
-      entries,
-      contents,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  const { entries, contents, coverage, metadata } =
+    await readArtifactEntries(reader);
+  return { entries, contents, coverage: coverage[0], metadata };
 };
 
 describe("Nintendo 64 ROM boundaries", () => {

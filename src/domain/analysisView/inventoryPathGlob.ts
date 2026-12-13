@@ -55,31 +55,35 @@ const matchSegment = (
 export const compileInventoryPathGlob = (
   glob: string,
 ): ((path: string) => boolean) => {
-  const segments = glob
-    .split("/")
-    .map((segment): "**" | readonly string[] =>
-      segment === "**" ? segment : Array.from(segment),
-    );
+  const segments = glob.split("/").map((segment) => {
+    if (segment === "**") return segment;
+    if (!segment.includes("*") && !segment.includes("?"))
+      return (part: string) => part === segment;
+    const pattern = Array.from(segment);
+    return (part: string) => matchSegment(pattern, Array.from(part));
+  });
   return (path) => {
-    const parts = path.split("/").map((part) => Array.from(part));
-    // reached[j]: the glob segments so far match the first j path segments.
-    let reached = parts.map(() => false).concat(false);
-    reached[0] = true;
-    for (const [index, segment] of segments.entries()) {
-      const next = reached.map(() => false);
+    const parts = path.split("/");
+    let patternIndex = 0;
+    let pathIndex = 0;
+    let globstar = -1;
+    let resume = 0;
+    while (pathIndex < parts.length) {
+      const segment = segments[patternIndex];
       if (segment === "**") {
-        // Zero or more segments, except at the end, where it needs one.
-        const minimum = index === segments.length - 1 ? 1 : 0;
-        const earliest = reached.indexOf(true);
-        if (earliest < 0) return false;
-        for (let end = earliest + minimum; end <= parts.length; end++)
-          next[end] = true;
-      } else
-        for (let end = 1; end <= parts.length; end++)
-          next[end] =
-            reached[end - 1]! && matchSegment(segment, parts[end - 1]!);
-      reached = next;
+        if (patternIndex === segments.length - 1) return true;
+        // Try zero segments first. Only the most recent ** needs to grow.
+        globstar = patternIndex++;
+        resume = pathIndex;
+      } else if (segment?.(parts[pathIndex]!) === true) {
+        patternIndex++;
+        pathIndex++;
+      } else if (globstar >= 0) {
+        patternIndex = globstar + 1;
+        pathIndex = ++resume;
+      } else return false;
     }
-    return reached[parts.length]!;
+    // A trailing ** requires at least one descendant segment.
+    return patternIndex === segments.length;
   };
 };

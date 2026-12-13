@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   link,
@@ -9,6 +10,7 @@ import {
   stat,
   type FileHandle,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
 import {
@@ -39,6 +41,15 @@ export interface TextWriteCancellation {
   readonly operation: string;
 }
 
+/**
+ * Whether an existing destination may be replaced. `exceptOpenTarget` allows
+ * replacement except of the open analysis target's files, compared by device
+ * and inode so another spelling of the same file is still refused.
+ */
+export type TextFileOverwrite =
+  | boolean
+  | { readonly exceptOpenTarget: readonly string[] };
+
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
 
@@ -46,7 +57,7 @@ type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
 export const writeTextFile = async (
   encoded: string,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
 ): Promise<TextWriteResult<EvidenceFileError>> =>
   writeTextParts([encoded], path, overwrite, resources);
@@ -55,20 +66,20 @@ export const writeTextFile = async (
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
 ): Promise<TextWriteResult<EvidenceFileError>>;
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation: TextWriteCancellation | undefined,
 ): Promise<TextWriteResult>;
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
 ): Promise<TextWriteResult> {
@@ -95,7 +106,7 @@ export function writeTextParts(
 const writeTextPartsOwned = async (
   parts: Iterable<string>,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
 ): Promise<TextWriteResult> => {
@@ -116,7 +127,7 @@ const writeTextPartsOwned = async (
     const canonicalParent = await realpath(selectedParent);
     const destination = resolve(canonicalParent, basename(requestedPath));
     const existing = await lstat(destination).catch((cause: unknown) => {
-      if (fileErrorCode(cause) === "ENOENT") return undefined;
+      if (reportedSystemCode(cause) === "ENOENT") return undefined;
       throw cause;
     });
     if (existing !== undefined) {
@@ -128,12 +139,22 @@ const writeTextPartsOwned = async (
         return err(
           new EvidenceFileError("write", "exists", { path: requestedPath }),
         );
+      if (
+        typeof overwrite === "object" &&
+        (await isAnyOf(existing, overwrite.exceptOpenTarget))
+      )
+        return err(
+          new EvidenceFileError("write", "exists", {
+            path: requestedPath,
+            userMessage: `${requestedPath} is the open analysis target; choose another destination.`,
+          }),
+        );
     }
     assertWriteActive(cancellation);
     const bytes = await publishFile(
       destination,
       parts,
-      overwrite,
+      overwrite !== false,
       resources,
       cancellation,
     );
@@ -189,7 +210,7 @@ const writeTextPartsOwned = async (
       cause.operation === cancellation.operation
     )
       return err(cause);
-    if (!overwrite && fileErrorCode(cause) === "EEXIST")
+    if (!overwrite && reportedSystemCode(cause) === "EEXIST")
       return err(
         new EvidenceFileError("write", "exists", {
           cause,
@@ -217,7 +238,7 @@ const classifyWriteFailure = (
   readonly reason: EvidenceFileError["reason"];
   readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
 } => {
-  const code = fileErrorCode(cause);
+  const code = reportedSystemCode(cause);
   return code === "EFBIG" || code === "ENOSPC" || code === "EDQUOT"
     ? { reason: "storage-limit", systemCode: code }
     : { reason: fileAccessFailureReason(cause) };
@@ -238,10 +259,23 @@ const stagedCleanupFailure = <
 export const fileAccessFailureReason = (
   cause: unknown,
 ): "missing" | "io" | "path-limit" | "symlink-traversal" => {
-  const code = fileErrorCode(cause);
+  const code = reportedSystemCode(cause);
   if (code === "ENAMETOOLONG") return "path-limit";
   if (code === "ELOOP") return "symlink-traversal";
   return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "io";
+};
+
+/** Whether `file` is the same file as one of `paths`; unreadable paths match nothing. */
+const isAnyOf = async (
+  file: Stats,
+  paths: readonly string[],
+): Promise<boolean> => {
+  for (const path of paths) {
+    const other = await stat(path).catch(() => undefined);
+    if (other !== undefined && other.dev === file.dev && other.ino === file.ino)
+      return true;
+  }
+  return false;
 };
 
 const publishFile = async (
@@ -324,7 +358,7 @@ const acquireStagedFile = async (
     try {
       directory = await mkdtemp(resolve(parent, ".rea-write-"));
     } catch (cause: unknown) {
-      if (fileErrorCode(cause) !== "ENAMETOOLONG") throw cause;
+      if (reportedSystemCode(cause) !== "ENAMETOOLONG") throw cause;
       failure = cause;
     }
     if (directory !== undefined) {
@@ -347,7 +381,7 @@ const acquireStagedFile = async (
             owner,
             released.lease,
           );
-        if (fileErrorCode(cause) !== "ENAMETOOLONG") throw cause;
+        if (reportedSystemCode(cause) !== "ENAMETOOLONG") throw cause;
         failure = cause;
       }
     }
@@ -412,8 +446,3 @@ const assertWriteActive = (cancellation?: TextWriteCancellation): void => {
   if (cancellation?.signal.aborted === true)
     throw cancelledBy(cancellation.operation, cancellation.signal);
 };
-
-const fileErrorCode = (cause: unknown): unknown =>
-  typeof cause === "object" && cause !== null && "code" in cause
-    ? cause.code
-    : undefined;
