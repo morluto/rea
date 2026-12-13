@@ -47,16 +47,16 @@ describe("provider mutating operation sets", () => {
 
   it("keeps the Ghidra Java bridge mutating set equal to the TypeScript set", () => {
     const bridge = readFileSync(
-      new URL(
-        "../../../bridge/ghidra/ReaGhidraBridge.java",
-        import.meta.url,
-      ),
+      new URL("../../../bridge/ghidra/ReaGhidraBridge.java", import.meta.url),
       "utf8",
     );
     const body = bridge.match(
       /private static boolean isMutatingOperation\(String method\) \{([^}]*)\}/u,
     )?.[1];
-    expect(body, "isMutatingOperation not found in the Ghidra bridge").toBeDefined();
+    expect(
+      body,
+      "isMutatingOperation not found in the Ghidra bridge",
+    ).toBeDefined();
     const javaOperations = new Set(
       [...body!.matchAll(/method\.equals\("([^"]+)"\)/gu)].map(
         (match) => match[1]!,
