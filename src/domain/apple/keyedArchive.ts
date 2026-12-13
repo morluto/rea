@@ -46,7 +46,7 @@ export const keyedArchiveInputSchema = z.strictObject({
   root: z.string().optional(),
   offset: z.number().int().min(0).default(0),
   limit: z
-      .number()
+    .number()
     .int()
     .min(1)
     .max(20_000)
