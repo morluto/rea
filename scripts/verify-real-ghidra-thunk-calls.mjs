@@ -13,6 +13,7 @@ import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
 } from "../dist/process/ProviderProcess.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
@@ -125,6 +126,9 @@ const call = async (name, args = {}) => {
 async function coverageProbe(targetDigest) {
   const project = join(workspace, "project");
   await mkdir(project);
+  const probeEnvironment = await ghidraFixtureHome(
+    join(workspace, "ghidra-home"),
+  );
   probeCleaned = false;
   const launch = await spawnOwnedProviderProcess({
     command: installation.analyzeHeadlessPath,
@@ -141,6 +145,7 @@ async function coverageProbe(targetDigest) {
       join(fixtures, "ReaThunkCallCoverageProbe.java"),
       bridge,
     ],
+    env: probeEnvironment,
     runId: run.run_id,
     expectedCommand: null,
     signal: commandInterruption.signal,
