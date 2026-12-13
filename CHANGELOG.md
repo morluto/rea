@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Inspect Roku developer package ZIPs offline: manifest identity, SceneGraph components and BrightScript declarations, with configurable report budgets and complete retained facts. [#17064](https://github.com/morluto/rea/pull/17064). Thanks @anant8140.
+
 ### Features
 
 - Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.

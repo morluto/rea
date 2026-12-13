@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { rokuPackageSummaryViewResultSchema } from "./analysisViewResult.js";
+import { rokuPackageSummaryViewResultSchema } from "./summarySchemas/rokuPackageSummarySchema.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
 const parent = (report = rokuInspectionReport()): AnalysisViewParent => {

@@ -432,6 +432,11 @@ export const documentationSections = [
   {
     text: "Packages and metadata",
     items: [
+      guideAtRoute(
+        "Roku developer packages",
+        "/roku-package",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Offline API contract inventory", "/api-contracts"),
       guideAtRoute(
         "CycloneDX dependencies",

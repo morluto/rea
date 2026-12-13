@@ -1,3 +1,4 @@
+import { rokuPackageSummaryViewResultSchema } from "./summarySchemas/rokuPackageSummarySchema.js";
 import { z } from "zod";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -190,6 +191,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_oci_image_layout: ociImageLayoutSummaryViewResultSchema,
   // Instruction references are paged only; the parent has no summary view.
   inspect_native_instruction: null,
+  inspect_roku_package: rokuPackageSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };
