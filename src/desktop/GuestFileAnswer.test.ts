@@ -144,17 +144,13 @@ describe("guest file answers", () => {
     expect(projected).toMatchObject({
       code: "resource_constraint",
       retryable: false,
+      retry_class: "change_first",
       details: {
-        refusal: {
-          kind: "fixed_ceiling",
-          operation: "data/get",
-          allowance: "The AgentEnv guest-file answer working allowance",
-          allowance_kind: "report",
-          limit: 333,
-          unit: "bytes",
-        },
+        operation: "data/get",
+        reported_limits: { answer_working_bytes: 333 },
       },
     });
+    expect(projected.details).not.toHaveProperty("refusal");
     expect(guestFileAnswerBytes(reported, 2)).toBeGreaterThan(
       guestFileAnswerWorkingBytes(ceiling),
     );

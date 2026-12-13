@@ -126,9 +126,9 @@ describe("endedCapture", () => {
     if (!(failure instanceof AnalysisResourceConstraintError)) return;
     expect(failure.operation).toBe("data/get");
     expect(failure.retryable).toBe(false);
-    expect(projectAnalysisError(failure).remediation.action).toContain(
-      "--max-old-space-size",
-    );
+    const projected = projectAnalysisError(failure);
+    expect(projected.retry_class).toBe("change_first");
+    expect(projected.remediation.action).toContain("--max-old-space-size");
     expect(failure.reportedLimits).toMatchObject({
       guest_file_bytes: Number.MAX_SAFE_INTEGER,
       file_count: 1,

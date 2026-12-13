@@ -24,7 +24,7 @@
 
 ### Fixes
 
-- Report the AgentEnv guest-file heap allowance as a typed refusal, while keeping incorrect guest size reports distinct and actionable. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
+- Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
 
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
 
