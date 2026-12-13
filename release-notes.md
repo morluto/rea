@@ -162,6 +162,7 @@
 * **artifacts:** identify unmaterialized Git LFS pointers ([#18195](https://github.com/morluto/rea/issues/18195)) ([5ec534a](https://github.com/morluto/rea/commit/5ec534a4e88e60d6ce913c10178759d4921442e4))
 * **artifacts:** keep universal Mach-O coverage unknown when bytes lie outside every slice ([d4cefde](https://github.com/morluto/rea/commit/d4cefde290f8d517473b1d5ec79e9b4798deb6fc)), refs [#15534](https://github.com/morluto/rea/issues/15534)
 * **artifacts:** normalize Godot PCK member paths for extraction ([#8810](https://github.com/morluto/rea/issues/8810)) ([16a1fc1](https://github.com/morluto/rea/commit/16a1fc17c6f23f000de00a6f6b055cebfe2afa3a))
+* **artifacts:** page keyed archive objects by default ([#19393](https://github.com/morluto/rea/issues/19393)) ([32910c8](https://github.com/morluto/rea/commit/32910c8fafac9be263c5c396a951c413cc73a7cd))
 * **artifacts:** preserve embedded newlines in GNU ar long names ([534428c](https://github.com/morluto/rea/commit/534428cf256f085ad4dd6d066dea4feab3e5f869))
 * **artifacts:** preserve FAT table coverage for unsupported Mach-O slices ([#15802](https://github.com/morluto/rea/issues/15802)) ([624d2f1](https://github.com/morluto/rea/commit/624d2f1ec14b5fc89bc691c9b6ed9a2d0228fcc5))
 * **artifacts:** preserve pre-epoch ar member timestamps ([#15502](https://github.com/morluto/rea/issues/15502)) ([78243cb](https://github.com/morluto/rea/commit/78243cb17dc517427c135fbdc602330c0f7bf65b))
