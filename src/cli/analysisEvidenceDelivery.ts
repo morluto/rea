@@ -398,6 +398,7 @@ const retainOverBudgetEvidence = async (
     return err({ reason: sensitiveCachePathReason });
   const {
     retainCliEvidence,
+    retainedEvidenceCapacityRefusal,
     retainedEvidenceDigest,
     retainedEvidenceBundleDigest,
   } = await import("./cliEvidenceRetention.js");
@@ -419,6 +420,18 @@ const retainOverBudgetEvidence = async (
       });
     }
     prepared = projected.value;
+    const capacityRefusal = retainedEvidenceCapacityRefusal(
+      completeBytes,
+      retention.capBytes,
+    );
+    if (capacityRefusal !== undefined) {
+      return err({
+        reason: redactExplicitText(
+          capacityRefusal.reason,
+          input.sensitiveValues ?? [],
+        ),
+      });
+    }
     recordSha256 = retainedEvidenceDigest(complete);
     cacheKey = retainedEvidenceBundleDigest(prepared.bundle);
   } catch (cause: unknown) {

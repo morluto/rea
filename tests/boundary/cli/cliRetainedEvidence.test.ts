@@ -302,12 +302,30 @@ it("falls back to the rerun arguments when the cache cannot be used", async () =
   expect(output.delivery.rerun).toBeDefined();
   expect(output.delivery.retention_failure).toEqual(expect.any(String));
   expect(output.evidence_bundle).toBeUndefined();
+});
 
-  // A record larger than the cache is not kept either.
+it("skips both digests when complete Evidence exceeds the cache cap", async () => {
+  const retention = await import("../../../src/cli/cliEvidenceRetention.js");
+  const recordDigest = vi.spyOn(retention, "retainedEvidenceDigest");
+  const bundleDigest = vi.spyOn(retention, "retainedEvidenceBundleDigest");
+  onTestFinished(() => {
+    recordDigest.mockRestore();
+    bundleDigest.mockRestore();
+  });
   const small = await workspace({ REA_CLI_RETAINED_EVIDENCE_BYTES: "1024" });
   const capped = await small.run();
-  expect(capped.delivery.retention_failure).toContain("larger than");
+  expect(capped.delivery).toMatchObject({
+    retained: "not-retained",
+    retention_failure: `The complete Evidence (${String(capped.delivery.complete_bytes)} bytes) is larger than the retained-Evidence cache (1024 bytes).`,
+  });
   expect(await files(small.directory)).toEqual([]);
+  expect(recordDigest).not.toHaveBeenCalled();
+  expect(bundleDigest).not.toHaveBeenCalled();
+
+  const admitted = await workspace();
+  expect((await admitted.run()).delivery.retained).toBe("cache-file");
+  expect(recordDigest).toHaveBeenCalledOnce();
+  expect(bundleDigest).toHaveBeenCalledOnce();
 });
 
 it("removes records past their age, then the least recently used over the cap", async () => {
