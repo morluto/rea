@@ -57,6 +57,7 @@ import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { arArchiveKind } from "./arFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
@@ -330,6 +331,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("evtx", hasEvtxHeader),
   when("sqlite", hasSqliteHeader),
+  when("hermes-bytecode", hasHermesBytecodeHeader),
   when("windows-shortcut", hasWindowsShortcutHeader),
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
