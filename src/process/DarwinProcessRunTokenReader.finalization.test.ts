@@ -7,7 +7,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { findPackagedDarwinHelper } from "./packagedDarwinHelper.js";
+import {
+  findPackagedDarwinHelper,
+  PackagedDarwinHelperError,
+} from "./packagedDarwinHelper.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 interface HelperRequest {
@@ -105,7 +108,8 @@ const command = vi.hoisted(() => {
   };
 });
 
-vi.mock("./packagedDarwinHelper.js", () => ({
+vi.mock("./packagedDarwinHelper.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./packagedDarwinHelper.js")>()),
   findPackagedDarwinHelper: vi.fn(),
 }));
 
@@ -349,5 +353,33 @@ it("drains mixed token read outcomes and retries only the failed root removal", 
   } finally {
     command.release();
     await Promise.allSettled([failed, successful, closing, reader.close()]);
+  }
+});
+
+it("keeps the packaged helper path and repair advice when launch fails after preparation", async () => {
+  const executable = fileURLToPath(
+    new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+  );
+  vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+  const failure = Object.assign(new Error("launch blocked"), { code: "EPERM" });
+  command.configure([{ executable, arguments: ["123"], failure }]);
+  const reader = createDarwinProcessRunTokenReader({ environment: {} });
+  await reader.prepare();
+  const reading = reader.read([{ pid: 123 }]);
+  try {
+    await awaitAcknowledgement(
+      command.waitUntilStarted(),
+      reading,
+      "packaged launch failure",
+    );
+    command.release();
+    const result = await reading.catch((cause: unknown) => cause);
+    expect(result).toBeInstanceOf(PackagedDarwinHelperError);
+    expect(result).toMatchObject({ path: executable, cause: failure });
+    expect((result as Error).message).toContain("Reinstall REA");
+    expect(command.events).toEqual(["start:123", "finalized:123"]);
+  } finally {
+    command.release();
+    await Promise.allSettled([reading, reader.close()]);
   }
 });

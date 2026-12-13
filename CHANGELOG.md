@@ -4,7 +4,7 @@
 
 ### Features
 
-- Use supplied, packaged Swift helpers for macOS process and UI observation while preserving compiler fallback, explicit cache choices and cleanup. [#19319](https://github.com/morluto/rea/pull/19319). Thanks @IanHollow.
+- Use supplied, packaged Swift helpers for macOS process and UI observation while preserving compiler fallback, explicit cache choices, cleanup and actionable helper-launch failures. [#19319](https://github.com/morluto/rea/pull/19319). Thanks @IanHollow.
 
 - Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.
 
