@@ -52,6 +52,8 @@
 
 - Bound native load-image pages by their serialized size while retaining oversized observations, selected fields and source-order continuation. [#18566](https://github.com/morluto/rea/pull/18566). Thanks @ShuaixinHuang01.
 
+- Bound UF2 numbering diagnostics while preserving every group, count and payload. [#17914](https://github.com/morluto/rea/pull/17914). Thanks @Afloat16.
+
 - Report oversized JavaScript package wildcard substitutions as unavailable before allocation, preserving the selected target and source evidence. [#18589](https://github.com/morluto/rea/issues/18589).
 
 - Preserve explicitly filtered CLI results and complete error details on terminal destinations. [#18586](https://github.com/morluto/rea/pull/18586). Thanks @ShuaixinHuang.
