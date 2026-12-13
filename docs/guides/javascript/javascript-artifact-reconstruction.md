@@ -39,9 +39,12 @@ targets, single JavaScript files, `.app` bundles, and explicit deep-provider or
 snapshot requests retain the native deep-analysis route.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
-parsing, graph construction, validation, and Evidence hashing begin. Stdout
-remains the selected result document. Completion is reported after Evidence
-creation; a failed analysis retains its typed diagnostic result.
+parsing, graph construction, validation, and Evidence hashing begin. Per-source
+updates, which name each file and its worker stage, carry
+`"stream": "javascript_sources"` and are coalesced to at most one line a second;
+the newest is printed within a second, so a stalled source is still named.
+Stdout remains the selected result document. Completion is reported after
+Evidence creation; a failed analysis retains its typed diagnostic result.
 
 Configure an MCP client with the ordinary REA setup command:
 
