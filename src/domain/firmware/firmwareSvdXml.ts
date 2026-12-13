@@ -55,6 +55,7 @@ export const readSvdPeripherals = (xml: string, options?: SvdParseOptions) => {
   const root = readSvdDeviceElement(xml, maxXmlNodes);
   if (!root.ok) return root;
   return ok({
+    deviceEl: root.value,
     peripheralsEl: xmlFirstChildNamed(root.value, "peripherals"),
     maxExpandedChars,
   });

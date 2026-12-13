@@ -68,7 +68,7 @@ export const MAX_MMIO_REPRESENTATION_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_MMIO_REPRESENTATION_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MMIO_WINDOW_INSTRUCTIONS = 16;
 const MAX_MMIO_WINDOW_INSTRUCTIONS = 64;
-const MAX_SVD_XML_CHARS = 16 * 1024 * 1024;
+export const MAX_SVD_XML_CHARS = 16 * 1024 * 1024;
 
 /** Per-call resource budgets for `inspect_firmware_mmio`. */
 export const FIRMWARE_MMIO_BUDGETS = {
