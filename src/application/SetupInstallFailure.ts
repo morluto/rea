@@ -240,13 +240,18 @@ export const setupInstallFailure = (
       );
     case "cancelled": {
       const packageText =
-        packageFailure === undefined ? "" : cancelledPackageText(packageFailure);
+        packageFailure === undefined
+          ? ""
+          : cancelledPackageText(packageFailure);
       const result = failed(
         "setup_cancelled",
         `${packageText}Setup was cancelled. Run rea doctor to inspect the current state before retrying.`,
       );
       if (packageText !== "" && download !== undefined)
-        return { ...result, remediation: `${packageText}${result.remediation}` };
+        return {
+          ...result,
+          remediation: `${packageText}${result.remediation}`,
+        };
       return result;
     }
     case "destination_inspection":
