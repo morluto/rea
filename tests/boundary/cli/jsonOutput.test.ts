@@ -11,7 +11,7 @@ import {
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
-import { Writable } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
 import { parse as parseYaml } from "yaml";
@@ -86,6 +86,32 @@ it("waits for pending raw output before exit", async () => {
   await output.finish();
   expect(complete).toBe(true);
   expect(destination.writableEnded).toBe(false);
+});
+
+it("waits for a formatted write even when the host has finished its raw output", async () => {
+  const destination = new PassThrough();
+  destination.cork();
+  const output = createCliResultOutput(
+    parseCliOutputArguments(["--format", "json"]),
+    destination,
+    () => Promise.resolve(),
+  );
+  if (output === undefined) throw new Error("Expected valid output controls");
+  const write = output.write(
+    { result: "value" },
+    { command: "fixture", duration: "0ms" },
+  );
+  await new Promise<void>((done) => setImmediate(done));
+  expect(destination.writableLength).toBeGreaterThan(0);
+  let finished = false;
+  const finish = output.finish().then(() => {
+    finished = true;
+  });
+  await new Promise<void>((done) => setImmediate(done));
+  const finishedBeforeRelease = finished;
+  destination.uncork();
+  await Promise.all([write, finish]);
+  expect(finishedBeforeRelease).toBe(false);
 });
 
 const serveLoggedFixture = async <Value>(

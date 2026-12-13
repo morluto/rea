@@ -224,10 +224,13 @@ describe("direct CLI cross-reference name resolution", () => {
     expect(missing).toMatchObject({
       code: "invalid_request",
       remediation: {
-        action: expect.stringContaining("search_procedures or list_names"),
+        action: expect.stringMatching(
+          /list_names.*find_xrefs_to_name.*search_strings/iu,
+        ),
       },
       details: { operation: "xrefs", issues: [{ path: ["address"] }] },
     });
+    expect(JSON.stringify(missing)).not.toMatch(/search_procedures/iu);
     expect(missing).not.toHaveProperty("recovery");
     expect(JSON.stringify(missing)).toContain("missing_symbol");
     expect(provider.closed()).toBe(2);
