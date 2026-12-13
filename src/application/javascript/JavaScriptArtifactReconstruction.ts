@@ -36,6 +36,7 @@ import {
   type ElectronBoundarySummary,
   type JavaScriptApplicationAnalysisResult as ApplicationResult,
 } from "../../domain/javascript/javascriptApplicationAnalysis.js";
+import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
@@ -115,10 +116,11 @@ export const reconstructJavaScriptArtifact = async (
       undefined,
       selectedPath,
     );
-    if (snapshot.manifest.root_format !== format)
+    const expectedRootFormat = format === "file" ? "javascript-bundle" : format;
+    if (snapshot.manifest.root_format !== expectedRootFormat)
       throw unsupportedArtifact(
-        format,
-        `Artifact inventory classified ${path} as ${snapshot.manifest.root_format}, not ${format}`,
+        expectedRootFormat,
+        `Artifact inventory classified ${path} as ${snapshot.manifest.root_format}, not ${expectedRootFormat}`,
       );
     const reader = createReader(
       path,
@@ -210,12 +212,14 @@ export const reconstructJavaScriptArtifact = async (
         timeoutMs: timeout.value,
         timeoutSource: timeout.source,
       };
+      const timeoutPolicy = input.timeout_policy ?? "stop";
       const preloads = await discoverJavaScriptPreloadPaths(
         files,
         sourceLimits,
         scope,
         sourceAnalysis,
         signal,
+        timeoutPolicy,
       );
       const worker = await sourceAnalysis(
         sourceLimits,
@@ -262,6 +266,7 @@ export const reconstructJavaScriptArtifact = async (
           },
           preloads.paths,
           preloads.limitations,
+          timeoutPolicy,
           input.semantic_analysis === "structure-only",
         );
       } catch (cause: unknown) {
@@ -542,28 +547,34 @@ const resolveFormat = (
   metadata: Stats,
   input: AnalyzeJavaScriptApplicationInput,
   selectedPath: string,
-): "asar" | "directory" => {
+): "asar" | "directory" | "file" => {
+  const classificationName = artifactNameForClassification(selectedPath, path);
   const observed = metadata.isDirectory()
     ? "directory"
-    : metadata.isFile() &&
-        artifactNameForClassification(selectedPath, path)
-          .toLowerCase()
-          .endsWith(".asar")
+    : metadata.isFile() && classificationName.toLowerCase().endsWith(".asar")
       ? "asar"
-      : undefined;
+      : metadata.isFile() && isJavaScriptSourcePath(classificationName)
+        ? "file"
+        : undefined;
   if (observed === undefined)
     throw unsupportedTarget(
       OPERATION,
       input.input_path,
       "file",
-      "JavaScript application analysis accepts only a directory or an .asar file. Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.",
+      "JavaScript application analysis accepts only a directory, an .asar file, or a JavaScript source file. Select an extracted application directory, an app bundle, an .asar file such as Contents/Resources/app.asar, or a JavaScript/TypeScript source file.",
     );
+  const observedLabel =
+    observed === "asar"
+      ? "an .asar file"
+      : observed === "file"
+        ? "a JavaScript source file"
+        : "a directory";
   if (input.format !== "auto" && input.format !== observed)
     throw new AnalysisInputError(OPERATION, undefined, [
       {
         path: ["format"],
         reason: "invalid_value",
-        message: `Requested ${input.format} input, but the selected input is ${observed === "asar" ? "an .asar file" : "a directory"}: ${input.input_path}`,
+        message: `Requested ${input.format} input, but the selected input is ${observedLabel}: ${input.input_path}`,
         expected: ["auto", observed],
       },
     ]);
