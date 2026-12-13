@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { uniqueSorted, uniqueSortedBy } from "../domain/canonicalOrdering.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 
@@ -116,11 +117,8 @@ const deriveApplicationCandidates = (
     const unknownIdsByNode = new Map<string, string[]>();
     for (const unknown of semanticGraph.unknowns) {
       // Candidate targets are possibilities, not established node bindings.
-      if (unknown.node_id !== null) {
-        const ids = unknownIdsByNode.get(unknown.node_id) ?? [];
-        ids.push(unknown.unknown_id);
-        unknownIdsByNode.set(unknown.node_id, ids);
-      }
+      if (unknown.node_id !== null)
+        appendToMapList(unknownIdsByNode, unknown.node_id, unknown.unknown_id);
       // Keep every frontier visible, including families without a policy.
       limitations.add(
         `Semantic graph ${semanticGraph.graph_id} contains unresolved ${unknown.family} unknown ${unknown.unknown_id}: ${unknown.detail}`,

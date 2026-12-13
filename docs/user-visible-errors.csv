@@ -102,7 +102,6 @@ UnknownRegistryError,reason=already-exists,invalid_request,invalid_input,change_
 UnknownRegistryError,reason=revision-conflict,revision_conflict,execution_failure,change_first,false
 UnknownRegistryError,reason=invalid-transition,execution_failure,execution_failure,change_first,false
 UnknownRegistryError,reason=integrity,evidence_integrity_mismatch,execution_failure,never,false
-UnknownRegistryError,reason=limit,partial,execution_failure,change_first,false
 UnknownRegistryError,reason=constraint,invalid_request,invalid_input,change_first,false
 HopperTimeoutError,,provider_timeout,timeout,same_call,true
 HopperCancelledError,,cancelled,cancelled,same_call,true

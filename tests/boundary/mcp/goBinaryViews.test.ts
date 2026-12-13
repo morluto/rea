@@ -1,3 +1,4 @@
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -12,10 +13,8 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { goBinarySchema } from "../../../src/domain/go/goBinary.js";
-import {
-  analysisViewResultSchema,
-  goBinarySummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { goBinarySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/goBinarySummarySchema.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import {
@@ -408,10 +407,7 @@ mcpTest(
         name: "inspect_go_binary",
         arguments: { path, detail: "summary" },
       });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const summary = goBinarySummaryViewResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
+      const summary = evidenceResult(reply, goBinarySummaryViewResultSchema);
       const expectedSourceCoverage = {
         build_info_available: false,
         module_parse_complete: null,
@@ -570,5 +566,169 @@ goViewTest(
         issues: [{ path: ["view", "collection"], reason: "invalid_value" }],
       },
     });
+  },
+);
+
+goViewTest(
+  "continues Go string_literals pages at the byte budget and delivers oversized rows alone through MCP",
+  async ({ goViews: { call } }) => {
+    const digest = "c".repeat(64);
+    const large = "é".repeat(40_000);
+    const items = Array.from({ length: 16 }, (_, index) => {
+      const value = `${String(index)}:${large}`;
+      return {
+        value,
+        location: { offset: 256 + index * 16, bytes: Buffer.byteLength(value) },
+        first_header_offset: 64 + index * 16,
+        reference_count: 1,
+      };
+    });
+    const evidence = createEvidence(
+      {
+        path: "/fixtures/go-large",
+        sha256: digest,
+        format: "elf",
+        architecture: "x86_64",
+      },
+      {
+        id: "go-build-info",
+        name: "REA Go build-information reader",
+        version: "1",
+      },
+      {
+        operation: "inspect_go_binary",
+        parameters: { path: "/fixtures/go-large" },
+        result: {
+          artifact: {
+            path: "/fixtures/go-large",
+            sha256: digest,
+            bytes: 10_000_000,
+          },
+          format: "elf",
+          architecture: "amd64",
+          bits: 64,
+          byte_order: "little",
+          build_info: null,
+          string_literals: {
+            evidence_kind: "inferred",
+            items,
+            discovered_count: items.length,
+            aggregate_bytes: items.reduce(
+              (total, item) => total + item.location.bytes,
+              0,
+            ),
+            max_items: items.length,
+            truncated: false,
+          },
+          limitations: [],
+        },
+        confidence: "observed",
+      },
+    );
+    const read = async (offset: number) => {
+      const view = goPage(
+        await call("inspect_analysis_view", {
+          source: { kind: "inline", evidence },
+          view: {
+            kind: "go",
+            collection: "string_literals",
+            offset,
+            limit: items.length,
+          },
+        }),
+      );
+      expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(
+        1024 * 1024,
+      );
+      return view;
+    };
+    const first = await read(0);
+    expect(first.coverage.total).toBe(items.length);
+    const next = first.coverage.next_offset;
+    if (next === null) throw new Error("Expected a second Go page");
+    expect(next).toBe(first.page.rows.length);
+    const second = await read(next);
+    expect(second.coverage).toMatchObject({
+      total: items.length,
+      next_offset: null,
+    });
+    expect([...first.page.rows, ...second.page.rows]).toEqual(
+      items.map((item, index) => ({ index, ...item })),
+    );
+
+    const huge = "é".repeat(600_000);
+    const mixedItems = ["first", huge, "last"].map((value, index) => ({
+      value,
+      location: { offset: 256 + index * 16, bytes: Buffer.byteLength(value) },
+      first_header_offset: 64 + index * 16,
+      reference_count: 1,
+    }));
+    const mixedEvidence = createEvidence(
+      {
+        path: "/fixtures/go-huge-row",
+        sha256: digest,
+        format: "elf",
+        architecture: "x86_64",
+      },
+      {
+        id: "go-build-info",
+        name: "REA Go build-information reader",
+        version: "1",
+      },
+      {
+        operation: "inspect_go_binary",
+        parameters: { path: "/fixtures/go-huge-row" },
+        result: {
+          artifact: {
+            path: "/fixtures/go-huge-row",
+            sha256: digest,
+            bytes: 10_000_000,
+          },
+          format: "elf",
+          architecture: "amd64",
+          bits: 64,
+          byte_order: "little",
+          build_info: null,
+          string_literals: {
+            evidence_kind: "inferred",
+            items: mixedItems,
+            discovered_count: mixedItems.length,
+            aggregate_bytes: mixedItems.reduce(
+              (total, item) => total + item.location.bytes,
+              0,
+            ),
+            max_items: mixedItems.length,
+            truncated: false,
+          },
+          limitations: [],
+        },
+        confidence: "observed",
+      },
+    );
+    const readMixed = async (offset: number, limit = mixedItems.length) =>
+      goPage(
+        await call("inspect_analysis_view", {
+          source: { kind: "inline", evidence: mixedEvidence },
+          view: {
+            kind: "go",
+            collection: "string_literals",
+            offset,
+            limit,
+          },
+        }),
+      );
+    const mixedFirst = await readMixed(0);
+    expect(mixedFirst.page.rows).toEqual([{ index: 0, ...mixedItems[0]! }]);
+    expect(mixedFirst.coverage).toMatchObject({ total: 3, next_offset: 1 });
+    const mixedLarge = await readMixed(1);
+    expect(mixedLarge.page.rows).toEqual([{ index: 1, ...mixedItems[1]! }]);
+    expect(mixedLarge.coverage).toMatchObject({ total: 3, next_offset: 2 });
+    expect(Buffer.byteLength(JSON.stringify(mixedLarge))).toBeGreaterThan(
+      1024 * 1024,
+    );
+    expect((await readMixed(1, 1)).page.rows).toEqual(mixedLarge.page.rows);
+    const mixedLast = await readMixed(2);
+    expect(mixedLast.page.rows).toEqual([{ index: 2, ...mixedItems[2]! }]);
+    expect(mixedLast.coverage).toMatchObject({ total: 3, next_offset: null });
   },
 );

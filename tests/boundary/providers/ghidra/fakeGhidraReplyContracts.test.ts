@@ -83,6 +83,21 @@ describe("fake Ghidra inventory replies", () => {
     },
   );
 
+  it.each([{ limit: 1 }, { limit: 1, cursor: "fixture-instruction-page" }])(
+    "serves instruction-search pages the contract admits for %o",
+    (params) => {
+      const reply = fakeGhidraInventoryReply("search_instructions", params);
+      if (reply === undefined)
+        throw new Error("search_instructions has no reply");
+      const parsed = parseGhidraInventoryResult(
+        "search_instructions",
+        reply,
+        null,
+      );
+      expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
+    },
+  );
+
   it("serves a mapped file offset the contract admits", () => {
     const reply = fakeGhidraFileOffsetReply("0x1004");
     expect(reply).toMatchObject({ ok: true });

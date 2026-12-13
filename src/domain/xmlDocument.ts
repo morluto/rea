@@ -91,22 +91,21 @@ export const xmlTrimmedAttribute = (
   name: string,
 ): string | null => element.getAttribute(name)?.trim() || null;
 
-/** Join direct text and CDATA in order, excluding descendants, then trim once. */
-export const xmlTrimmedDirectText = (
-  element: Element | undefined,
-): string | null => {
-  if (element === undefined) return null;
+/** Join a node's direct text and CDATA in source order. */
+export const xmlDirectText = (node: Node): string => {
   const parts: string[] = [];
-  for (
-    let child = element.firstChild;
-    child !== null;
-    child = child.nextSibling
-  ) {
+  for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  return parts.join("").trim() || null;
+  return parts.join("");
 };
+
+/** Trim direct text, treating missing or blank text as absent. */
+export const xmlTrimmedDirectText = (
+  element: Element | undefined,
+): string | null =>
+  element === undefined ? null : xmlDirectText(element).trim() || null;
 
 const XML_FORMAT = "xml";
 

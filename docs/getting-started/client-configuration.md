@@ -370,11 +370,17 @@ in the file the installed app reads:
   private copy when it exists. Before the package has saved one, they use the
   `%APPDATA%` file it still reads; with neither file, setup creates the
   private copy.
-- If `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` exists, setup, doctor
-  and uninstall report an unresolved location. Migrated MSIX installations
-  have been observed reading `claude_desktop_config.json` in this directory.
-  Quit Claude Desktop and verify its active configuration before registering
-  manually. See [#8968](https://github.com/morluto/rea/issues/8968).
+- Current builds of that package move its data to
+  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` and read
+  `claude_desktop_config.json` there
+  ([#8968](https://github.com/morluto/rea/issues/8968)). Once that folder
+  exists, setup and doctor use that file and no longer create or read the
+  package-private copy; uninstall removes REA's entry from it and from the
+  package-private and `%APPDATA%` files that older setups wrote. Setup, doctor
+  and uninstall report an unresolved location instead when
+  `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json` also exists (a
+  third-party deployment), or when the `Claude-Data` folder remains but the
+  package is not installed for your Windows account.
 - If `%LOCALAPPDATA%\Packages` holds a `Claude_<publisher ID>` package from
   another publisher, an `AnthropicPBC.Claude_<publisher ID>` package, or cannot
   be read, REA cannot establish which file Claude

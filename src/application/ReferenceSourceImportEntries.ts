@@ -5,6 +5,7 @@ import { posix } from "node:path";
 
 import type { JavaScriptPackageType } from "../domain/javascript/javascriptSourceParser.js";
 import { logicalPathEscapesRoot } from "../domain/artifactIdentity.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import {
   createReferenceSourcePathLookup,
   rebaseReferenceSourceTarget,
@@ -447,8 +448,7 @@ const resolveInternalSpecifier = (
   const directoryReference =
     imported?.ok === true
       ? imported.value.directory
-      : specifier.endsWith("/") ||
-        [".", ".."].includes(posix.basename(specifier));
+      : isDirectoryPathForm(specifier);
   // A directory resolves only to an index with an extension; neither Node nor
   // TypeScript selects an extensionless `index` file.
   const slots = resolutionSuffixes(mode);

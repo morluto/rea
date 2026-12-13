@@ -450,11 +450,7 @@ export const admitRawBinary = (input: {
           constraint: "file_format_rejected",
         });
       // M-profile vector-table words are little-endian.
-      const reader = new BinaryReader(
-        Buffer.from(words.buffer, words.byteOffset, words.byteLength),
-        true,
-        "raw-binary",
-      );
+      const reader = BinaryReader.fromView(words, true, "raw-binary");
       const stackPointer = hexWord(reader.u32(0));
       const resetWord = reader.u32(4);
       const reset = hexWord(resetWord);

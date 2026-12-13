@@ -133,6 +133,7 @@ describe("curated Windows test lane", () => {
         "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
         "tests/boundary/mcp/rawBinaryMcp.test.ts",
         "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+        "tests/acceptance/windowsProcessModulePathsCli.test.ts",
         "tests/boundary/mcp/serverIdentity.test.ts",
         "src/process/WindowsBatchCommand.test.ts",
       ]),
@@ -272,6 +273,13 @@ it("schedules the curated Windows tests and fresh package verification independe
   expect(conditionOf("tests/process-global/runnerCancellation.test.ts")).toBe(
     "matrix.suite == 'capabilities'",
   );
+  const inspectorSteps = steps.filter(
+    (step) =>
+      step.run === "node scripts/verify/inspector/runtime-observation.mjs",
+  );
+  expect(inspectorSteps.map((step) => step.if)).toEqual([
+    "matrix.suite == 'capabilities'",
+  ]);
   expect(conditionOf("node scripts/verify-windows-package.mjs")).toBe(
     "matrix.suite == 'package'",
   );

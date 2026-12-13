@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { OciImageLayoutPort } from "../../ports/oci/OciImageLayoutPort.js";
 import type {
@@ -21,13 +22,7 @@ import { callerAnalysisParameters } from "../AnalysisInput.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class OciImageLayoutService {
-  constructor(readonly provider: OciImageLayoutPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class OciImageLayoutService extends ArtifactProviderService<OciImageLayoutPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -52,7 +47,6 @@ export class OciImageLayoutService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "OCI image layout provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (report, identity, parameters) =>
           createOciImageLayoutEvidence(

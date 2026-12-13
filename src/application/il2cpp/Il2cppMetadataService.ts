@@ -1,4 +1,5 @@
 import { parseAnalysisInput } from "../AnalysisInput.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import type {
@@ -237,11 +238,9 @@ export class Il2cppMetadataService {
                   name === "stringLiterals" ||
                   name === "stringLiteralData"),
             )
-            .map(({ offset, size }) => ({
-              kind: "file-offset-range" as const,
-              start: offset,
-              end: offset + size,
-            })),
+            .map(({ offset, size }) =>
+              artifactRangeLocation({ offset, bytes: size }),
+            ),
         ],
       },
     );

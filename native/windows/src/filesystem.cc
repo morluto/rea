@@ -252,16 +252,14 @@ static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
   SECURITY_DESCRIPTOR_CONTROL control;
   DWORD revision;
   require(GetSecurityDescriptorControl(raw, &control, &revision), "Read DACL control flags failed", path);
-  require(acl != nullptr && (control & SE_DACL_PRESENT) != 0 && (!root || (control & SE_DACL_PROTECTED) != 0),
-          "Private object requires a present protected DACL", path, ERROR_ACCESS_DENIED);
   PrivateDaclTrusteeVerifier trustees({
-      acl != nullptr,
+      acl != nullptr && (control & SE_DACL_PRESENT) != 0,
       acl == nullptr ? 0u : static_cast<std::uint32_t>(acl->AceCount),
       (control & SE_DACL_PROTECTED) != 0,
       EqualSid(expected.userSid(), expected.system.data()) != FALSE,
   });
-  if (const auto countOutcome = trustees.verifyAceCount(); !countOutcome.ok)
-    throw Failure(countOutcome.constraint, path, countOutcome.win32Code);
+  if (const auto admission = trustees.verifyAdmission(root); !admission.ok)
+    throw Failure(admission.constraint, path, admission.win32Code);
   for (DWORD index = 0; index < acl->AceCount; ++index) {
     void* rawAce;
     require(GetAce(acl, index, &rawAce), "Read private DACL entry failed", path);

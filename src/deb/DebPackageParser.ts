@@ -1,3 +1,4 @@
+import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
@@ -220,15 +221,11 @@ const paxId = (value: string | undefined): number | undefined => {
   return Number.isSafeInteger(id) ? id : undefined;
 };
 
-/** Drop trailing `/` by a backward scan; an unanchored regex retries per slash. */
-const trimTrailingSlashes = (name: string): string => {
-  let end = name.length;
-  while (end > 0 && name.charCodeAt(end - 1) === 0x2f) end -= 1;
-  return name.slice(0, end);
-};
-
 const logicalTarPath = (name: string): string =>
-  trimTrailingSlashes(name.replace(/^(?:\.\/)+/u, ""));
+  trimTrailing(
+    name.replace(/^(?:\.\/)+/u, ""),
+    (character) => character === "/",
+  );
 
 type ParsedArMember = DebArMember & { readonly bytes: Uint8Array };
 
@@ -461,10 +458,12 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
     // A PAX size record (local `x` overriding inherited global `g`) overrides
     // the following entry's header size field; reading or skipping by the
-    // header field would desynchronize the stream.
+    // header field would desynchronize the stream. An empty local record
+    // masks the global size for this member and restores the header field.
+    const localSize = pax.size;
     let size: number | null;
-    if (!extension && pax.size !== undefined) {
-      const parsedSize = paxId(pax.size);
+    if (!extension && localSize !== undefined && localSize !== "") {
+      const parsedSize = paxId(localSize);
       if (parsedSize === undefined)
         return {
           ...result,
@@ -474,7 +473,11 @@ const parseTar = (
           ),
         };
       size = parsedSize;
-    } else if (!extension && globalSize !== undefined) {
+    } else if (
+      !extension &&
+      localSize === undefined &&
+      globalSize !== undefined
+    ) {
       if (globalSize === "invalid")
         return {
           ...result,

@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as t from "@babel/types";
 import { isRecord } from "../../kernel/isRecord.js";
+import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
 import { isJavaScriptSourcePath } from "./javascriptArtifactFiles.js";
 import { ParseFailureError } from "../parseFailure.js";
 import { javaScriptDefinitionExpression } from "./javascriptAstValues.js";
@@ -272,16 +273,6 @@ const restoreOmittedArguments = (
     .sort((a, b) => a - b);
   if (commas.length === 0) return;
 
-  const countBefore = (offset: number): number => {
-    let low = 0;
-    let high = commas.length;
-    while (low < high) {
-      const mid = low + Math.floor((high - low) / 2);
-      if (commas[mid]! < offset) low = mid + 1;
-      else high = mid;
-    }
-    return low;
-  };
   // Recovery in Babel 8.1.2 represented each omission with an explicit null.
   const appendOmissions = (slots: (t.Node | null)[], count: number): void => {
     for (let i = 0; i < count; i++) slots.push(null);
@@ -296,8 +287,8 @@ const restoreOmittedArguments = (
         return;
       const start = node.typeArguments?.end ?? node.callee.end;
       if (start == null || node.end == null) return;
-      let cursor = countBefore(start);
-      const end = countBefore(node.end);
+      let cursor = lowerBoundNumber(commas, start);
+      const end = lowerBoundNumber(commas, node.end);
       if (cursor === end) return;
 
       // Only gaps between argument spans belong to this list. A diagnostic
@@ -305,9 +296,12 @@ const restoreOmittedArguments = (
       const slots: typeof node.arguments = [];
       for (const argument of node.arguments) {
         if (argument.start == null || argument.end == null) return;
-        appendOmissions(slots, countBefore(argument.start) - cursor);
+        appendOmissions(
+          slots,
+          lowerBoundNumber(commas, argument.start) - cursor,
+        );
         slots.push(argument);
-        cursor = countBefore(argument.end);
+        cursor = lowerBoundNumber(commas, argument.end);
       }
       appendOmissions(slots, end - cursor);
       if (slots.length !== node.arguments.length) node.arguments = slots;

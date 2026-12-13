@@ -30,6 +30,7 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import {
   createResidualUnknown,
+  residualUnknownSchema,
   updateResidualUnknown,
 } from "../../../src/domain/residualUnknown.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
@@ -86,6 +87,59 @@ const providerWithCapabilities = (
     }),
   };
 };
+
+it("accepts a minimal unknown through the advertised MCP contract and retains complete defaults", async () => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Recording an unknown must not open a provider");
+  });
+  const client = await connectFixtureClient(
+    createServer({ kind: "session", session }),
+    { name: "unknown-defaults", version: "1" },
+    resources,
+  );
+  const definition = (await client.listTools()).tools.find(
+    (tool) => tool.name === "record_unknown",
+  );
+  if (definition === undefined)
+    throw new Error("Missing record_unknown contract");
+  expect(definition.inputSchema.required).toEqual(
+    expect.arrayContaining(["question", "severity", "domain"]),
+  );
+  for (const field of [
+    "required_authority",
+    "required_confidence",
+    "required_environment",
+    "recommended_probes",
+    "relationships",
+  ])
+    expect(definition.inputSchema.required).not.toContain(field);
+
+  const input = {
+    question: "Can this operation complete offline?",
+    severity: "medium",
+    domain: "protocol",
+  };
+  const response = await client.callTool({
+    name: "record_unknown",
+    arguments: input,
+  });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const record = residualUnknownSchema.parse(structured(response).result);
+  expect(record).toMatchObject({
+    ...input,
+    required_authority: null,
+    required_confidence: "inferred",
+    required_environment: null,
+    recommended_probes: [],
+    relationships: [],
+    supporting_evidence_ids: [],
+    contradicting_evidence_ids: [],
+  });
+  expect(session.listUnknowns({ domain: "protocol" })).toEqual([record]);
+  const incomplete: Record<string, unknown> = { ...record };
+  delete incomplete.required_confidence;
+  expect(residualUnknownSchema.safeParse(incomplete).success).toBe(false);
+});
 
 it("rejects divergent imported histories without suggesting an unchanged retry", async () => {
   const root = await createTestTempDirectory("rea-unknown-divergent-");
@@ -554,6 +608,15 @@ it("reports contradictory unknown input as a correctable request", async () => {
     code: "invalid_request",
     category: "invalid_input",
     retryable: false,
+    message: expect.stringContaining(created.unknown_id),
+    remediation: {
+      action: expect.stringMatching(
+        new RegExp(
+          `Reuse unknown_id ${created.unknown_id}.*expected_revision ${String(created.revision)}`,
+          "iu",
+        ),
+      ),
+    },
     details: {
       reason: "already-exists",
       existing_unknown_id: created.unknown_id,

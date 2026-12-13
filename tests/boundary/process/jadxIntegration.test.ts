@@ -22,7 +22,10 @@ import { fileURLToPath } from "node:url";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
-import { JADX_RELEASE } from "../../../src/android/JadxRelease.js";
+import {
+  JADX_JAR_CONFIGURATION_REMEDIATION,
+  JADX_RELEASE,
+} from "../../../src/android/JadxRelease.js";
 import { JadxSession } from "../../../src/android/JadxSession.js";
 import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -464,9 +467,17 @@ it("does not cache failed or wrong-version rea_jvm_status and preserves engine_v
             input: { path: apk },
           },
         }),
-      ).rejects.toMatchObject({ _tag: "AnalysisCapabilityUnavailableError" });
+      ).rejects.toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        reason: `Expected engine ${JADX_RELEASE.version}; JAR reported 0.7.0.`,
+        remediationAction: JADX_JAR_CONFIGURATION_REMEDIATION,
+        retry: "change_first",
+      });
       expect(wrongVersion.partialObservation()).toMatchObject({
-        provider_facts: { engine_version: "0.7.0" },
+        provider_facts: {
+          engine_version: "0.7.0",
+          jar_sha256: baseContext.jarHash,
+        },
         calls: [expect.objectContaining({ operation: "rea_jvm_status" })],
       });
     }

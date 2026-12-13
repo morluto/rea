@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { KernelModulePort } from "../../ports/binaryDiagnostics/KernelModulePort.js";
@@ -25,13 +26,7 @@ const OPERATION = "inspect_kernel_module";
 type Range = { readonly offset: number; readonly bytes: number };
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class KernelModuleService {
-  constructor(readonly provider: KernelModulePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class KernelModuleService extends BinaryDiagnosticService<KernelModulePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -45,7 +40,6 @@ export class KernelModuleService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Kernel module provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const architecture =

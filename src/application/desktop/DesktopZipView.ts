@@ -14,6 +14,7 @@ import {
   assertArtifactReadActive,
   decodeZipEntryText,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   zipEntryPath,
 } from "../../resources/index.js";
 import {
@@ -111,9 +112,11 @@ const openListedZip = (
   return {
     directory,
     reader: new ZipReader(
-      new BoundedArchiveReader(
-        bytes.subarray(0, directory.start),
-        boundedDirectoryTail(directory),
+      new Zip64TailReader(
+        new BoundedArchiveReader(
+          bytes.subarray(0, directory.start),
+          boundedDirectoryTail(directory),
+        ),
       ),
       ZIP_READER_OPTIONS,
     ),
