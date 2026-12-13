@@ -13,7 +13,6 @@ import {
   sanitizeBrowserUrl,
   type InspectWebPageInput,
   type ListBrowserTargetsInput,
-  FILE_PAGE_ORIGIN,
 } from "../domain/browserObservation.js";
 import {
   browserTargetListSchema,
@@ -26,10 +25,12 @@ import {
   type WebBundleAnalysisAdmission,
 } from "./IsolatedWebBundleAnalyzer.js";
 import { sourceMapsWithCaptureExclusions } from "../domain/webSourceMapCoverage.js";
-import type {
-  AnalyzeWebBundleInput,
-  WebBundleAnalysis,
-  WebSourceMaps,
+import {
+  webSourceMapFetchPartialObservationSchema,
+  type AnalyzeWebBundleInput,
+  type WebBundleAnalysis,
+  type WebSourceMaps,
+  type WebBundleAcquisitionPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webObservationSessionSchema,
@@ -80,7 +81,6 @@ import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import { observeCdpSession } from "./CdpObservationSession.js";
 import { discoverWebMcp } from "./CdpWebMcpDiscovery.js";
 import { captureCdpScreenshot } from "./CdpScreenshot.js";
-import { ArtifactResourceScope } from "../resources/index.js";
 
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -89,7 +89,7 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 const CLEANUP_DOMAINS = [
   "Network",
   "Debugger",
@@ -101,12 +101,10 @@ const CLEANUP_DOMAINS = [
 /** Passive browser observation through a selected user-owned CDP endpoint. */
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
-  /** Page files whose close failed after a screenshot hashed them. */
-  readonly #unclosedFiles = new ArtifactResourceScope();
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
   #activeOperations = 0;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #idleWaiters = new Set<() => void>();
 
   readonly #memberMutationAllowance: () => Result<
@@ -131,18 +129,13 @@ export class CdpBrowserProvider implements BrowserObservationPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#closeResources().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return await this.#closePromise;
+    return await this.#closeAttempt.run(() => this.#closeResources());
   }
 
   async #closeResources(): Promise<void> {
     const outcomes = await Promise.allSettled([
       this.#closeTransports(),
       this.#bundleAnalyzer.close(),
-      this.#unclosedFiles.retryCleanup(),
     ]);
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" ? [outcome.reason as unknown] : [],
@@ -228,7 +221,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         input.allowed_origins.length === 0
           ? undefined
           : new Set(input.allowed_origins),
-        new Set(input.allowed_file_paths.map(fileScopeKey)),
       );
       return ok(
         browserTargetListSchema.parse({
@@ -240,11 +232,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             input.allowed_origins.length === 0
               ? "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed."
               : "Only page targets with a validated CDP transport whose current URL matches an explicitly requested exact origin are listed.",
-            ...(input.allowed_file_paths.length === 0
-              ? []
-              : [
-                  "file: page targets are listed only when their URL names an allowed file path exactly.",
-                ]),
             ...(selected.unconnectable === 0
               ? []
               : [
@@ -319,21 +306,19 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           options.signal,
         );
         if (!fetched.ok) {
-          const partial = fetched.error.partialObservation;
-          if (
-            partial !== undefined &&
-            "kind" in partial &&
-            partial.kind === "web-source-map-fetch"
-          )
+          const partial = webSourceMapFetchPartialObservationSchema.safeParse(
+            fetched.error.partialObservation,
+          );
+          if (partial.success)
             fetched.error.partialObservation = {
               kind: "web-bundle-acquisition",
               inspection: captured.inspection,
               source_maps: sourceMapsWithCaptureExclusions(
-                partial.source_maps,
+                partial.data.source_maps,
                 captured.inspection.completeness.excluded,
               ),
               analysis_status: "not_performed",
-            };
+            } satisfies WebBundleAcquisitionPartialObservation;
           else fetched.error.retainPartialObservation(captured.inspection);
           return err(fetched.error);
         }
@@ -453,17 +438,8 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             input,
             "capture_web_screenshot",
             options,
-            (context) =>
-              captureCdpScreenshot(context, (handle, resource) => {
-                this.#unclosedFiles.retain({
-                  kind: "file-handle",
-                  resource,
-                  handle,
-                });
-              }),
+            captureCdpScreenshot,
             this.#owner,
-            // A cancelled capture keeps the screenshot it already finished.
-            (screenshot) => screenshot,
           ),
         ),
       );
@@ -546,14 +522,9 @@ const withTargetSession = async <
           input,
           operation,
         );
-        // The authorization owner already derived the target origin scope,
-        // including the scope keys of allowed files.
+        // The authorization owner already derived the target origin scope.
         const scopedInput =
-          input.allowed_origins.length > 0 &&
-          !(
-            "allowed_file_paths" in input &&
-            (input.allowed_file_paths as readonly string[]).length > 0
-          )
+          input.allowed_origins.length > 0
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
         if (endpoint.connection === undefined) {
@@ -647,7 +618,6 @@ const withTargetSession = async <
 const selectTargets = (
   discovery: CdpEndpointDiscovery,
   allowedOrigins: ReadonlySet<string> | undefined,
-  allowedFiles: ReadonlySet<string>,
 ): {
   readonly allowed: readonly BrowserTargetList["targets"][number][];
   readonly excluded: BrowserTargetList["excluded"];
@@ -664,15 +634,11 @@ const selectTargets = (
       continue;
     }
     const url = sanitizeBrowserUrl(target.url);
-    let origin = url.origin;
-    if (origin === null) {
-      const fileKey = fileUrlScopeKey(target.url);
-      if (fileKey === undefined || !allowedFiles.has(fileKey)) {
-        unsupportedUrl += 1;
-        continue;
-      }
-      origin = FILE_PAGE_ORIGIN;
-    } else if (allowedOrigins !== undefined && !allowedOrigins.has(origin)) {
+    if (url.origin === null) {
+      unsupportedUrl += 1;
+      continue;
+    }
+    if (allowedOrigins !== undefined && !allowedOrigins.has(url.origin)) {
       disallowedOrigin += 1;
       continue;
     }
@@ -685,7 +651,7 @@ const selectTargets = (
       type: target.type,
       title: target.title,
       url: url.url,
-      origin,
+      origin: url.origin,
       attached: target.attached,
     });
   }
