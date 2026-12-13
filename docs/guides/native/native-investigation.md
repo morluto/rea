@@ -1320,8 +1320,8 @@ macOS (Mach-O targets) and Windows (PE targets).
   window. Missing Screen Recording/Accessibility permissions produce actionable
   errors without broad capture or automatic permission prompts. AX selection
   requires one unique geometry match; ambiguity fails closed.
-- On **Windows x64**, each capture runs inside a Job-Object-owned worker process
-  loading the bundled native addon (`rea-windows-x64.node`). UI Automation
+- On **Windows x64 and ARM64**, each capture runs inside a Job-Object-owned worker process
+  loading the bundled native addon (`rea-windows-x64.node` or `rea-windows-arm64.node`). UI Automation
   (`IUIAutomation` / `IUIAutomation2` with bounded connection and transaction
   timeouts on a dedicated MTA thread) binds directly to the selected top-level
   `HWND`, and selected-window screenshots use a pre-flight responsiveness check
@@ -1396,8 +1396,8 @@ no DLL or code, and requests no elevation. Each sampling call runs its native
 probes inside a reusable Job-Object-owned worker process so caller cancellation
 terminates even a stalled backing-file read without abandoning host resources.
 
-Before sampling begins, the bundled Windows x64 native addon
-(`rea-windows-x64.node`, `processSample` capability) pins the active PE target
+Before sampling begins, the bundled Windows native addon
+(`rea-windows-x64.node` or `rea-windows-arm64.node`, `processSample` capability) pins the active PE target
 with `FILE_SHARE_READ`, confirms the selected PID's live `MEM_IMAGE` backing
 section (`ProcessImageInformation`, `MemoryBasicInformation`,
 `MemoryMappedFilenameInformation`, volume/file ID, PE header metadata, and

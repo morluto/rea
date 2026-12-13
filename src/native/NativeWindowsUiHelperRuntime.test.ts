@@ -6,8 +6,11 @@ import {
 
 import { currentRouteCapability } from "../application/binary/BinarySessionStatus.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
 import {
+  windowsNativeAddonPath,
+  windowsNativeArtifactPath,
   WindowsNativeAuthorityUnavailableError,
   type WindowsNativeAuthority,
 } from "../windows/WindowsNativeLoader.js";
@@ -427,4 +430,52 @@ describe("Windows native UI helper runtime", () => {
     expect(observedTimeoutMs as number).toBeLessThanOrEqual(180_000);
     await runtime.close();
   });
+
+  it.each(["x64", "arm64"] as const)(
+    "resolves the matching %s packaged addon path for the Windows UI worker and failure diagnostics",
+    async (architecture) => {
+      const addonPaths: string[] = [];
+      const launcher: WindowsUiWorkerLauncher = (payload) => {
+        addonPaths.push(payload.addonPath);
+        return {
+          resourceId: `windows-native-ui-worker:${architecture}`,
+          result: Promise.resolve({
+            stdout: "",
+            stderr: "simulated worker failure",
+            exitCode: 1,
+          }),
+          cleanup: async () => ({ cleaned: true, signaled: false }),
+        };
+      };
+      const provider = new NativeUiProvider(
+        {},
+        "win32",
+        () =>
+          authorityWith({
+            architecture,
+            nativeUi: true,
+            protocolStdin: true,
+          }),
+        launcher,
+      );
+      const client = provider.createClient(peTarget);
+      try {
+        const result = await client.execute("observe_native_ui", {
+          pid: 4242,
+          window_id: 65536,
+          screenshot: false,
+          accessibility: true,
+        });
+        expect(addonPaths).toEqual([windowsNativeAddonPath(architecture)]);
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.error).toBeInstanceOf(ProviderAdapterError);
+        expect(result.error.diagnostics).toMatchObject({
+          helper_path: windowsNativeArtifactPath(architecture),
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
 });

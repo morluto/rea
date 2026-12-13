@@ -34,6 +34,7 @@ import {
   type NativeUiHelperRuntime,
 } from "./NativeUiHelperRuntime.js";
 import { createWindowsNativeUiHelperRuntime } from "./NativeWindowsUiHelperRuntime.js";
+import { windowsNativeArtifactPath } from "../windows/WindowsNativeLoader.js";
 import { NATIVE_UI_PROVIDER_IDENTITY } from "./NativeUiProviderIdentity.js";
 import {
   NATIVE_UI_OUTPUT_BUDGET_BYTES,
@@ -194,6 +195,7 @@ export const observeNativeUi = async (
         {
           interruption,
           invoke: options.invoke ?? runtime.invoke,
+          helperPath: runtime.helperPath,
         },
       );
     } catch (cause: unknown) {
@@ -242,6 +244,7 @@ const observeWithHelper = async (
   options: {
     interruption: NativeUiInterruptionControl;
     invoke: NativeUiHelper;
+    helperPath?: (() => string) | undefined;
   },
 ): Promise<Result<z.infer<typeof nativeUiResultSchema>, AnalysisError>> => {
   if (!input.screenshot && !input.accessibility)
@@ -412,7 +415,8 @@ const observeWithHelper = async (
                   diagnostics: {
                     helper_path:
                       backend === "windows"
-                        ? "native/windows/build/rea-windows-x64.node"
+                        ? (options.helperPath?.() ??
+                          windowsNativeArtifactPath())
                         : helper,
                     reason: errorMessage(cause),
                     remediation:

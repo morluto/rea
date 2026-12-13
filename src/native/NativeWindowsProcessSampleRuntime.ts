@@ -18,6 +18,7 @@ import {
 } from "../resources/index.js";
 import {
   requireWindowsNativeAuthority,
+  windowsNativeAddonPath,
   WindowsNativeAuthorityUnavailableError,
   type WindowsNativeAuthority,
 } from "../windows/WindowsNativeLoader.js";
@@ -32,9 +33,6 @@ const MAX_WORKER_STDERR_BYTES = 64 * 1024;
 const MAX_SINGLE_LINE_BYTES = WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES;
 const WORKER_SCRIPT = fileURLToPath(
   new URL("../../scripts/windows-process-sample-worker.mjs", import.meta.url),
-);
-const PACKAGED_ADDON_PATH = fileURLToPath(
-  new URL("../../native/windows/build/rea-windows-x64.node", import.meta.url),
 );
 
 class WindowsProcessSampleWorkerError extends Error {
@@ -101,8 +99,7 @@ const resolveAuthority = (
       {
         userMessage:
           "Windows read-only process sampling is unavailable in the loaded Windows native controls.",
-        remediationAction:
-          "Install or build the matching current Windows x64 REA native controls with processSample support.",
+        remediationAction: `Install or build the matching current Windows (${authority.inspection.architecture}) REA native controls with processSample support.`,
       },
     );
   if (authority.inspection.protocolStdin !== true)
@@ -113,8 +110,7 @@ const resolveAuthority = (
       {
         userMessage:
           "Windows read-only process sampling requires protocolStdin support in the bundled Windows native controls.",
-        remediationAction:
-          "Install or build the matching current Windows x64 REA native controls.",
+        remediationAction: `Install or build the matching current Windows (${authority.inspection.architecture}) REA native controls.`,
       },
     );
   return authority;
@@ -352,7 +348,7 @@ export const createWindowsProcessSampleRuntime = (
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
         const replyPromise = worker.request({
-          addonPath: PACKAGED_ADDON_PATH,
+          addonPath: windowsNativeAddonPath(authority.inspection.architecture),
           request,
         });
         const raced =

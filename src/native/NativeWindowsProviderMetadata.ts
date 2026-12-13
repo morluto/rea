@@ -18,7 +18,7 @@ export const nativeWindowsCapabilities = (
 ): readonly CapabilityDescriptor[] => {
   const supported = platform === "win32";
   const limitations = Object.freeze([
-    "Windows read-only process sampling requires Windows x64 with the bundled native controls (processSample support) and matching user privileges for the selected PID.",
+    "Windows read-only process sampling requires Windows x64 or arm64 with the bundled native controls (processSample support) and matching user privileges for the selected PID.",
   ]);
   return Object.freeze(
     NATIVE_WINDOWS_TOOL_CONTRACTS.map((contract): CapabilityDescriptor => {
