@@ -18,6 +18,7 @@ import {
 const annotationKeys = new Set(["description", "examples", "default", "title"]);
 
 const definitionKeys = new Set(["$defs", "definitions"]);
+const resourceMetadataKeys = new Set(["$id", "$anchor", "$schema"]);
 // An empty schema accepts every JSON value. Kimi otherwise infers string.
 const jsonValueTypes = [
   "null",
@@ -136,13 +137,7 @@ class BudgetedSchemaSerializer {
     if (position !== "schema") return false;
     if ((mode === "siblings" || mode === "root-siblings") && key === "$ref")
       return true;
-    if (
-      definitionKeys.has(key) ||
-      key === "$id" ||
-      key === "$anchor" ||
-      key === "$schema"
-    )
-      return true;
+    if (definitionKeys.has(key) || resourceMetadataKeys.has(key)) return true;
     const isRoot = mode === "root" || mode === "root-siblings";
     return this.isStrippedAnnotation(key, isRoot);
   }
@@ -156,10 +151,7 @@ class BudgetedSchemaSerializer {
       if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
       if (
         mode === "siblings" &&
-        (key === "$ref" ||
-          key === "$id" ||
-          key === "$anchor" ||
-          key === "$schema")
+        (key === "$ref" || resourceMetadataKeys.has(key))
       )
         continue;
       if (!this.isStrippedAnnotation(key, isRoot)) return true;
@@ -410,7 +402,7 @@ export const inlineWithinBudget = (
   const references = options?.references ?? new JsonSchemaReferences(root);
   const identity: Record<string, unknown> = {};
   let hasIdentity = false;
-  for (const key of ["$id", "$anchor", "$schema"] as const) {
+  for (const key of resourceMetadataKeys) {
     if (Object.hasOwn(root, key) && root[key] !== undefined) {
       identity[key] = root[key];
       hasIdentity = true;

@@ -138,20 +138,6 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
-/** Text that already holds a JSON object or array is re-indented, not quoted. */
-const formatJson = (value: unknown): string => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("["))
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-      } catch {
-        // Not JSON after all; encode it as a JSON string below.
-      }
-  }
-  return stringifyJson(value, 2);
-};
-
 const formatDocument = (
   value: unknown,
   format: "toon" | "json" | "yaml" | "jsonl",
@@ -159,7 +145,7 @@ const formatDocument = (
   if (value === undefined) return "";
   switch (format) {
     case "json":
-      return formatJson(value);
+      return stringifyJson(value, 2);
     case "yaml":
       return loadYaml().stringify(value);
     case "jsonl":
@@ -346,6 +332,13 @@ const escapeInlineSyntax = (
     ? match
     : match.replace(/./g, "\\$&");
 
+const markdownTableEntities: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  ":": "&#58;",
+};
+
 const escapeTableCell = (value: string): string =>
   value
     .replace(
@@ -356,20 +349,10 @@ const escapeTableCell = (value: string): string =>
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
     // Encode renderer-extension introducers at the same boundary as HTML
     // characters. Generated entities must not themselves be re-escaped.
-    .replace(/[&<>:]|;(?=-?[)(])/g, (character) => {
-      switch (character) {
-        case "&":
-          return "&amp;";
-        case "<":
-          return "&lt;";
-        case ">":
-          return "&gt;";
-        case ":":
-          return "&#58;";
-        default:
-          return "&#59;";
-      }
-    })
+    .replace(
+      /[&<>:]|;(?=-?[)(])/g,
+      (character) => markdownTableEntities[character] ?? "&#59;",
+    )
     .replace(/([xXB8]-)\)/g, "$1&#41;")
     .replace(/\r\n|\r|\n/g, "<br>");
 

@@ -10,6 +10,14 @@ import type {
   ArtifactTraversalSink,
 } from "../resources/index.js";
 
+/** Project parser limitations after the reader finishes its traversal. */
+export const readerCoverageFromLimitations = (
+  limitations: readonly string[],
+): ArtifactReaderTraversal =>
+  limitations.length === 0
+    ? { status: "complete", limitations: [] }
+    : { status: "unknown", limitations };
+
 /** A producer limit raised after emitting verified observations and declaring unknown coverage. */
 export class ArtifactTraversalLimitFailure extends ArtifactReaderFailure {
   constructor(cause: ArtifactReaderFailure) {

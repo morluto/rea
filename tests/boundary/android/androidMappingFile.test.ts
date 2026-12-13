@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../support/sha256.js";
 import {
   open,
   stat,
@@ -30,9 +30,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const SOURCE = "# compiler: R8\nexample.Old -> a:\n    int value -> b\n";
 const OPERATION = "inspect_android_class";
-const digest = (text: string): string =>
-  createHash("sha256").update(text).digest("hex");
-
 const fixture = async (text = SOURCE) => {
   const root = await createTestTempDirectory("rea-android-mapping-file-");
   const resources = new ArtifactResourceScope();

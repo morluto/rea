@@ -240,6 +240,16 @@ The Ghidra analysis profile versions this incoming-reference coverage. Reopen
 the target without an older snapshot and save a fresh snapshot to acquire it;
 the older snapshot's Evidence bundle remains readable with this facet unavailable.
 
+On Ghidra Cortex-M programs (`ARM:LE:32:Cortex`, `ARM:BE:32:Cortex`,
+`ARM:LE:32:v8-m`, `ARM:BE:32:v8-m`), each reference in `references` and
+`incoming_references` whose target is a 32-bit address in the default address
+space also carries `mmio`: the `region_kind` and `attribution_basis` of the
+target from the architecture memory map, plus the `architectural_block` name
+for the Cortex-M private peripheral bus. This is address-map convention, not
+a peripheral profile, and not proof that the device maps a peripheral there;
+`other` means outside every known region. Other processors, other address
+spaces and IDA results omit `mmio`.
+
 Compact incoming, outgoing instruction and call-target references preserve the source
 address, operand index, DATA/READ/WRITE classification, primary status, provider
 `provenance`, and reference `source` (for Ghidra: `analysis`, `default`, `imported`
@@ -1136,8 +1146,8 @@ complete observation.
   selects a well-formed or supported artifact and reopens that target.
   An unreadable adopted-protocol sublist leaves its class, category or
   `objc_protocol_records` entry available with partial decode status and
-  `protocol_list_unreadable`. Independently decoded metadata and any readable
-  protocol-name prefix remain available; an empty partial list does not
+  `protocol_list_unreadable`. Independently decoded metadata and every
+  readable protocol name remain available; an empty partial list does not
   establish that its owner adopts no protocols. Existing list and record
   limits remain in effect. Reader v3 uses a new analysis profile; snapshots
   bound to reader v2 are incompatible and must be regenerated for this recovery.
@@ -1991,6 +2001,27 @@ Inspect `searched` for page coverage and skipped uninitialized blocks. A
 missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
+
+## Find code that uses a constant
+
+Use `search_instructions` when you know a value or an instruction idiom but not
+where the code uses it: an error code, ioctl number, port, table size or magic
+such as `0x5a827999`, or `cpuid`, `rdtsc`, `svc #0x80` or an `mrs` of
+`TPIDR_EL0`. For example, `{"scalar":"0x5a827999"}` returns each instruction
+whose decoded immediate equals that value, with its address, containing
+function, mnemonic, operands and bytes. Combine criteria to narrow it:
+`{"mnemonic":"^svc$","mode":"regex","operand":"0x80"}`. The CLI equivalent is
+`rea search-instructions ./program --scalar 0x5a827999 --provider ghidra`.
+
+Select `procedure` to search one function, or `start`/`end` for an inclusive
+window. Continue with `next_cursor` until `complete` is true; `truncated: true`
+means the instruction budget stopped the page. Only disassembled instructions
+are searched, and a constant split across instructions is not reconstructed, so
+a missing match is not proof of absence. Follow up a match with
+`inspect_native_instruction` or `analyze_function` at the returned address. See
+[Ghidra instruction search](../../providers/ghidra-provider.md#instruction-search)
+for matching and coverage semantics. This query never executes or modifies the
+target.
 
 ### Name and import selectors
 

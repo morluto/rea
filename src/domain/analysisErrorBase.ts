@@ -1,31 +1,10 @@
-import type { GoBinary } from "./go/goBinary.js";
-import type { RustBinary } from "./rust/rustBinary.js";
-import type { ElfDebugLink } from "./native/elfDebugLink.js";
-import type { ElfDependencies } from "./native/elfDependencies.js";
-import type { ElfNotes } from "./native/elfNotes.js";
-import type { ElfUnwindRanges } from "./native/elfUnwindRanges.js";
-import type { MachoFunctionStarts } from "./native/machoFunctionStarts.js";
-import type { PeUnwindRanges } from "./native/peUnwindRanges.js";
-import type { KernelBuildConfig } from "./native/kernelBuildConfig.js";
-import type { FirmwareArchitectureCandidates } from "./firmware/firmwareArchitectureCandidates.js";
-import type { KernelModule } from "./native/kernelModule.js";
-import type { EspNvsReport } from "./firmware/espNvs.js";
-import type { FirmwareMmioReport } from "./firmware/firmwareMmio.js";
-import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
-import type { V8CodeCache } from "./v8/v8CodeCache.js";
-import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
-import type { PartialTaskMeasurement } from "./desktop/taskDifficulty.js";
-import type { AppleIpsPartialObservation } from "./native/appleIps.js";
-import type { PlaywrightTrace } from "./playwrightTrace/playwrightTrace.js";
-import type { ErlangBeam } from "./erlang/beam.js";
-import type { ApiContract } from "./apiContract/apiContract.js";
-import type { GraphqlContract } from "./apiContract/graphqlContract.js";
-import type { CloseOutcomePartialObservation } from "./engineCloseReport.js";
 import type { AnalysisLimit } from "./analysisSettings.js";
 import type { JsonValue } from "./jsonValue.js";
 import type { AnalysisCleanupRetry } from "./analysisErrorRecovery.js";
-import type { EnvironmentBundlePublication } from "./environmentBundleExport.js";
-import type { HistoricalSourceGraph } from "./referenceSourceGraph.js";
+import {
+  freezeSelectorRecovery,
+  type SelectorRecovery,
+} from "./selectorRecovery.js";
 
 /** Stable tags exposed by safe analysis-error projections. */
 const ANALYSIS_ERROR_TAGS = [
@@ -145,6 +124,7 @@ export interface AnalysisContinuingCallerGuidance {
   readonly userMessage?: string;
   /** Replaces the remediation, such as a same-session runtime setting update. */
   readonly remediationAction?: string;
+  readonly selectorRecovery?: SelectorRecovery;
 }
 
 /**
@@ -163,6 +143,7 @@ export interface AnalysisRelatedInputs {
 
 /** Optional provider-neutral context that must survive typed error projection. */
 export interface AnalysisErrorOptions extends ErrorOptions {
+  readonly selectorRecovery?: SelectorRecovery | undefined;
   /** Typed primary retained when a later lifecycle failure composes this error. */
   readonly cleanupPrimary?: AnalysisError | undefined;
   /** Producer-owned, caller-safe facts retained through every typed projection. */
@@ -277,6 +258,7 @@ export interface ProviderRequestFailure {
 
 /** Base class for expected analysis, provider, and session failures. */
 export abstract class AnalysisError extends Error {
+  readonly selectorRecovery: SelectorRecovery | undefined;
   limit: Readonly<AnalysisLimit> | undefined;
   /** Bind the accepted setting at its producing boundary. */
   bindLimit(limit: AnalysisLimit): this {
@@ -318,6 +300,10 @@ export abstract class AnalysisError extends Error {
   #secondaryFailures: AnalysisError[] = [];
   constructor(message: string, options?: AnalysisErrorOptions) {
     super(message, options);
+    this.selectorRecovery =
+      options?.selectorRecovery === undefined
+        ? undefined
+        : freezeSelectorRecovery(options.selectorRecovery);
     this.#cleanupPrimary = options?.cleanupPrimary;
     if (options?.limit !== undefined) this.bindLimit(options.limit);
     this.related =
@@ -341,7 +327,16 @@ export abstract class AnalysisError extends Error {
     this.continuingCallerGuidance =
       options?.continuingCallerGuidance === undefined
         ? undefined
-        : Object.freeze({ ...options.continuingCallerGuidance });
+        : Object.freeze({
+            ...options.continuingCallerGuidance,
+            ...(options.continuingCallerGuidance.selectorRecovery === undefined
+              ? {}
+              : {
+                  selectorRecovery: freezeSelectorRecovery(
+                    options.continuingCallerGuidance.selectorRecovery,
+                  ),
+                }),
+          });
     this.invocationDiagnostics =
       options?.invocationDiagnostics === undefined
         ? undefined
@@ -359,6 +354,13 @@ export abstract class AnalysisError extends Error {
   abstract readonly _tag: AnalysisErrorTag | ProviderErrorTag;
   /** What this error's own module says it means; undefined uses the shared tables. */
   ownPresentation(): AnalysisErrorOwnPresentation | undefined {
+    return undefined;
+  }
+  /** Provider-owned fields must be copied by their owner during explicit redaction. */
+  redactOwnPresentation(
+    _text: (value: string) => string,
+    _options: AnalysisErrorOptions,
+  ): AnalysisError | undefined {
     return undefined;
   }
   /**
@@ -665,91 +667,13 @@ export const sourcePublicationRecoveryOf = (
       return owner.sourcePublicationRecovery;
   return undefined;
 };
-import type {
-  PartialProcessCaptureObservation,
-  ProcessCaptureCleanupReport,
-} from "./process/processCapture.js";
-import type { FileOffsetPartialObservation } from "./native/fileOffsetPartialObservation.js";
-import type { NativeCallPartialObservation } from "./native/nativeCallPartialObservation.js";
-import type { HopperCallerReconciliationPartial } from "./native/hopperCallerReconciliation.js";
+import type { ProcessCaptureCleanupReport } from "./process/processCapture.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 import type { AnalysisRetryClass } from "./analysisErrorClassification.js";
-import type {
-  ElectronActiveObservationResult,
-  ElectronActivePartialObservation,
-} from "./javascript/electronActiveObservation.js";
-import type { JavaScriptRuntimeObservation } from "./javascript/javascriptRuntimeObservation.js";
-import type {
-  ArtifactInventoryPartialObservation,
-  ArtifactExtractionPartialObservation,
-} from "./artifactPartialObservation.js";
-import type { WebScriptExportPartialObservation } from "./webScriptExport.js";
-import type { JavaScriptRecoveryPartialObservation } from "./javascript/javascriptRecovery.js";
-import type { BrowserScenarioPartialObservation } from "./browserScenarioCapture.js";
 import type { Evidence } from "./evidence.js";
-import type {
-  ElectronPageInspection,
-  ElectronPagePartialObservation,
-} from "./javascript/electronObservation.js";
-import type { AndroidPartialObservation } from "./android/androidPartialObservation.js";
-import type { UefiPartialObservation } from "./uefi/uefiFirmwareAnalysis.js";
-import type { FirmwarePartialObservation } from "./firmware/firmwareAnalysis.js";
-import type {
-  AdbActivityStartPartialObservation,
-  AdbAcquiredFilePartialObservation,
-  AdbPackagePullPartialObservation,
-  AdbDisplayPartialObservation,
-} from "./adb/adbDeviceAnalysis.js";
-import type {
-  InspectMacho,
-  InspectPlist,
-  InspectSignature,
-} from "./native/nativeInspection.js";
-import type { NativeUiObservationResult } from "./native/nativeUiObservation.js";
-import type { WindowsProcessSamplingResult } from "./native/windowsProcessSampling.js";
-import type { BinaryLayout } from "./native/binaryLayout.js";
-import type {
-  RecordedCrash,
-  RecordedCrashPartialObservation,
-} from "./native/recordedCrash.js";
-import type { WebPageInspection } from "./browserObservationSchemas.js";
-import type {
-  WebBundleAcquisitionPartialObservation,
-  WebBundleAnalysis,
-  WebSourceMapFetchPartialObservation,
-} from "./webBundleAnalysis.js";
-import type { WebExecutionObservation } from "./webExecution.js";
-import type { WebSourceMapReport } from "./webSourceLocation.js";
-import type { WebEventListenersObservation } from "./webEventListeners.js";
 
-import type { NativeLoadImagePartialObservation } from "./native/nativeLoadImage.js";
-import type { NativeAotSnapshotObservation } from "./native/nativeAotSnapshotObservation.js";
-import type { FileSnapshotPartialObservation } from "./fileSnapshotObservation.js";
-
-import type { WebModuleResolutionObservation } from "./webModuleTrace.js";
-import type { WebNetworkCapture } from "./webNetworkCapture.js";
-import type { FridaDeviceList, FridaProcessList } from "./fridaDiscovery.js";
-import type { CutterBridgeDiscovery } from "./cutterDiscovery.js";
-
-import type { WebTraceObservation } from "./webTraceObservation.js";
-import type { WebArtifactAcquisition } from "./webArtifactAcquisition.js";
-import type { YaraMatches } from "./yara/yaraMatches.js";
-
-/** Provider-neutral evidence collected before a typed analysis failure. */
-export type AnalysisPartialObservation =
-  | GoBinary
-  | RustBinary
-  | ElfDebugLink
-  | ElfDependencies
-  | ElfNotes
-  | ElfUnwindRanges
-  | MachoFunctionStarts
-  | PeUnwindRanges
-  | KernelBuildConfig
-  | KernelModule
-  | V8CodeCache
-  | InterfaceBuilderAnalysis
-  | PartialTaskMeasurement
+/** Retained-Evidence references and omissions that consumers narrow on. */
+export type PartialObservationEnvelope =
   | {
       readonly kind: "omitted-observation";
       readonly reason:
@@ -757,64 +681,27 @@ export type AnalysisPartialObservation =
         | "recovery-input-invalid";
     }
   | { readonly kind: "unretained-evidence"; readonly evidence: Evidence }
-  | { readonly kind: "retained-evidence"; readonly evidence_id: string }
-  | ErlangBeam
-  | ApiContract
-  | GraphqlContract
-  | PlaywrightTrace
-  | CloseOutcomePartialObservation
-  | WebArtifactAcquisition
-  | WebTraceObservation
-  | CutterBridgeDiscovery
-  | FridaDeviceList
-  | FridaProcessList
-  | WebModuleResolutionObservation
-  | HistoricalSourceGraph
-  | WebNetworkCapture
-  | NativeLoadImagePartialObservation
-  | NativeAotSnapshotObservation
-  | FileSnapshotPartialObservation
-  | PartialProcessCaptureObservation
-  | NativeCallPartialObservation
-  | HopperCallerReconciliationPartial
-  | FileOffsetPartialObservation
-  | ElectronActivePartialObservation
-  | ElectronActiveObservationResult
-  | BrowserScenarioPartialObservation
-  | WebPageInspection
-  | WebBundleAnalysis
-  | WebBundleAcquisitionPartialObservation
-  | WebSourceMapFetchPartialObservation
-  | WebSourceMapReport
-  | WebExecutionObservation
-  | WebEventListenersObservation
-  | JavaScriptRuntimeObservation
-  | ArtifactInventoryPartialObservation
-  | ArtifactExtractionPartialObservation
-  | WebScriptExportPartialObservation
-  | EnvironmentBundlePublication
-  | JavaScriptRecoveryPartialObservation
-  | Evidence
-  | BinaryLayout
-  | RecordedCrash
-  | AppleIpsPartialObservation
-  | RecordedCrashPartialObservation
-  | AndroidPartialObservation
-  | FirmwarePartialObservation
-  | UefiPartialObservation
-  | NativeUiObservationResult
-  | WindowsProcessSamplingResult
-  | InspectSignature
-  | InspectMacho
-  | InspectPlist
-  | ElectronPagePartialObservation
-  | ElectronPageInspection
-  | AdbActivityStartPartialObservation
-  | AdbAcquiredFilePartialObservation
-  | AdbPackagePullPartialObservation
-  | AdbDisplayPartialObservation
-  | EspNvsReport
-  | FirmwareArchitectureCandidates
-  | FirmwareMmioReport
-  | FirmwareVectorTable
-  | YaraMatches;
+  | { readonly kind: "retained-evidence"; readonly evidence_id: string };
+
+/** A JSON value as a producer's typed object spells it: absent members may be `undefined`. */
+type JsonSerializable =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonSerializable[]
+  | OwnedPartialObservation;
+
+/**
+ * Partial facts in the shape their producer owns. Delivery treats them as
+ * opaque JSON; a consumer that needs the producer's type parses it with the
+ * producer's own schema or guard.
+ */
+export type OwnedPartialObservation = {
+  readonly [key: string]: JsonSerializable | undefined;
+};
+
+/** Provider-neutral evidence collected before a typed analysis failure. */
+export type AnalysisPartialObservation =
+  | PartialObservationEnvelope
+  | OwnedPartialObservation;

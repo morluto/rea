@@ -1,8 +1,5 @@
 import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
-import type {
-  ApktoolRequest,
-  ApktoolOperation,
-} from "../domain/apktool/apktoolResourceAnalysis.js";
+import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import { createApktoolResourceAnalysisService } from "../application/ProviderOperationServices.js";
 import { createApktoolResourceAnalysisProvider } from "../composition/apktool.js";
@@ -12,7 +9,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
-  type EvidenceInspectionService,
+  bindProviderInspection,
 } from "./contractCommandRunners.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
@@ -29,12 +26,7 @@ export const registerApktoolCommands = (
   ),
 ): void => {
   const service = createApktoolResourceAnalysisService(provider);
-  const run =
-    (operation: ApktoolOperation) => (): EvidenceInspectionService => ({
-      inspect: (input, { signal }) =>
-        service.execute(operation, input, { signal }),
-      close: () => provider.close(),
-    });
+  const run = bindProviderInspection(service, provider);
 
   registerContractCommand(
     cli,

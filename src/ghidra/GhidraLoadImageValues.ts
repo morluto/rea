@@ -136,7 +136,7 @@ export const attestGhidraDosLoadImage = (
     );
   const { header, loadSegment, modified, modifiedSha256, expectedRelocations } =
     source.image;
-  const { checks, check } = createLoadImageChecks();
+  const { checks, check, checkSource } = createLoadImageChecks();
   check(
     "executable_format",
     "Old-style DOS Executable (MZ)",
@@ -146,18 +146,11 @@ export const attestGhidraDosLoadImage = (
   check("compiler_spec_id", "default", observations.compiler_spec_id);
   check("image_base", "0x0", observations.image_base);
   check("default_address_space", "ram", observations.default_address_space);
-  check("source_file_count", 1, observations.source_files.length);
-  const observedSource = observations.source_files[0];
-  check("source_file_size", source.fileBytes, observedSource?.size ?? null);
-  check(
-    "original_file_sha256",
+  checkSource(
+    observations.source_files,
+    source.fileBytes,
     targetSha256,
-    observedSource?.original_sha256 ?? null,
-  );
-  check(
-    "modified_file_sha256",
     modifiedSha256,
-    observedSource?.modified_sha256 ?? null,
   );
   const entryAddress = address(
     ((loadSegment + header.entrySegment) & 0xffff) * 16 + header.entryOffset,
@@ -377,8 +370,7 @@ export const attestGhidraDosComLoadImage = (
     return err("Ghidra COM snapshot digest does not match the admitted target");
   const length = validateDosComLength(bytes.length);
   if (!length.ok) return length;
-  const { checks, check } = createLoadImageChecks();
-  const source = observations.source_files[0];
+  const { checks, check, checkSource } = createLoadImageChecks();
   const observedLoader = observedComLoader(observations.executable_format);
   const fileMapping = observations.mappings.find(
     (mapping) => mapping.file_offset === 0 && mapping.source_file_index === 0,
@@ -397,10 +389,7 @@ export const attestGhidraDosComLoadImage = (
   check("compiler_spec_id", "default", observations.compiler_spec_id);
   check("image_base", "0x0", observations.image_base);
   check("default_address_space", "ram", observations.default_address_space);
-  check("source_file_count", 1, observations.source_files.length);
-  check("source_file_size", bytes.length, source?.size ?? null);
-  check("original_file_sha256", targetSha256, source?.original_sha256 ?? null);
-  check("modified_file_sha256", targetSha256, source?.modified_sha256 ?? null);
+  checkSource(observations.source_files, bytes.length, targetSha256);
   check(
     "entry_points",
     [selection.linearAddress],
@@ -544,8 +533,7 @@ export const attestGhidraRawBinaryLoadImage = (
   const { baseAddress, entryPoint } = rawLoad;
   const base = BigInt(baseAddress);
   const last = hexAddress(base + BigInt(snapshot.bytes) - 1n);
-  const { checks, check } = createLoadImageChecks();
-  const source = observations.source_files[0];
+  const { checks, check, checkSource } = createLoadImageChecks();
   const fileMappings = observations.mappings.filter(
     (item) => item.source_file_index !== null,
   );
@@ -564,10 +552,7 @@ export const attestGhidraRawBinaryLoadImage = (
     language.defaultAddressSpace,
     observations.default_address_space,
   );
-  check("source_file_count", 1, observations.source_files.length);
-  check("source_file_size", snapshot.bytes, source?.size ?? null);
-  check("original_file_sha256", target.sha256, source?.original_sha256 ?? null);
-  check("modified_file_sha256", target.sha256, source?.modified_sha256 ?? null);
+  checkSource(observations.source_files, snapshot.bytes, target.sha256);
   // Language-defined uninitialized zero page/stack blocks are observations, not file bytes.
   check("mapping_count", 1, fileMappings.length);
   check(

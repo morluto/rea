@@ -309,10 +309,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<Pick<ApkSignatureService, "inspect">>,
   sqliteDatabase: ((service) => ({
-    inspect_sqlite_database: {
-      admission: "application",
-      run: (input, options) => service.inspect(input, options),
-    },
+    inspect_sqlite_database: applicationSummary(service),
   })) satisfies Bind<SqliteDatabaseService>,
   mavenGradleMetadata: ((service) => ({
     inspect_maven_gradle_metadata: {

@@ -260,7 +260,6 @@ const runScenario = async (
   const steps: BrowserScenarioStep[] = [];
   let cleanup: BrowserScenarioPartialObservation["capture"]["browser"]["cleanup"] =
     "incomplete";
-  let primary: AnalysisError | undefined;
   let incompleteCleanup:
     | {
         readonly reason: string;
@@ -331,10 +330,8 @@ const runScenario = async (
       providerId: PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       signal: options.signal,
-      inspectPrimary: (result) => {
-        if (!result.ok) primary = result.error;
-      },
-      close: async () => {
+      close: async (result) => {
+        const primary = result.ok ? undefined : result.error;
         try {
           cleanup = await session.close();
         } catch (cause: unknown) {
@@ -396,7 +393,6 @@ const runScenario = async (
 
 /** Controlled Playwright/CDP scenario driver with exact process ownership. */
 export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapturePort {
-  #tail: Promise<void> = Promise.resolve();
   readonly #closeState = new QueuedProviderClose();
   readonly #pendingCleanup = new Map<
     AnalysisCleanupLease,
@@ -413,18 +409,10 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
     scenario: BrowserScenario,
     options: ExecutionOptions = {},
   ): Promise<Result<BrowserScenarioCapture, AnalysisError>> {
-    if (this.#closeState.requested)
-      return Promise.resolve(err(this.#closedError()));
-    const operation = this.#tail.then(() =>
-      this.#closeState.requested
-        ? err(this.#closedError())
-        : this.#captureScenario(scenario, options),
+    return this.#closeState.run(
+      () => this.#captureScenario(scenario, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   async #captureScenario(
@@ -478,7 +466,7 @@ export class PlaywrightBrowserScenarioProvider implements BrowserScenarioCapture
   }
 
   async close(): Promise<void> {
-    return this.#closeState.closeAfter(this.#tail, () => this.#retryCleanup());
+    return this.#closeState.close(() => this.#retryCleanup());
   }
 
   #closedError(): AnalysisError {

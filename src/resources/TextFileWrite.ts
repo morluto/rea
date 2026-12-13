@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   link,
@@ -126,7 +127,7 @@ const writeTextPartsOwned = async (
     const canonicalParent = await realpath(selectedParent);
     const destination = resolve(canonicalParent, basename(requestedPath));
     const existing = await lstat(destination).catch((cause: unknown) => {
-      if (fileErrorCode(cause) === "ENOENT") return undefined;
+      if (reportedSystemCode(cause) === "ENOENT") return undefined;
       throw cause;
     });
     if (existing !== undefined) {
@@ -209,7 +210,7 @@ const writeTextPartsOwned = async (
       cause.operation === cancellation.operation
     )
       return err(cause);
-    if (!overwrite && fileErrorCode(cause) === "EEXIST")
+    if (!overwrite && reportedSystemCode(cause) === "EEXIST")
       return err(
         new EvidenceFileError("write", "exists", {
           cause,
@@ -237,7 +238,7 @@ const classifyWriteFailure = (
   readonly reason: EvidenceFileError["reason"];
   readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
 } => {
-  const code = fileErrorCode(cause);
+  const code = reportedSystemCode(cause);
   return code === "EFBIG" || code === "ENOSPC" || code === "EDQUOT"
     ? { reason: "storage-limit", systemCode: code }
     : { reason: fileAccessFailureReason(cause) };
@@ -258,7 +259,7 @@ const stagedCleanupFailure = <
 export const fileAccessFailureReason = (
   cause: unknown,
 ): "missing" | "io" | "path-limit" | "symlink-traversal" => {
-  const code = fileErrorCode(cause);
+  const code = reportedSystemCode(cause);
   if (code === "ENAMETOOLONG") return "path-limit";
   if (code === "ELOOP") return "symlink-traversal";
   return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "io";
@@ -357,7 +358,7 @@ const acquireStagedFile = async (
     try {
       directory = await mkdtemp(resolve(parent, ".rea-write-"));
     } catch (cause: unknown) {
-      if (fileErrorCode(cause) !== "ENAMETOOLONG") throw cause;
+      if (reportedSystemCode(cause) !== "ENAMETOOLONG") throw cause;
       failure = cause;
     }
     if (directory !== undefined) {
@@ -380,7 +381,7 @@ const acquireStagedFile = async (
             owner,
             released.lease,
           );
-        if (fileErrorCode(cause) !== "ENAMETOOLONG") throw cause;
+        if (reportedSystemCode(cause) !== "ENAMETOOLONG") throw cause;
         failure = cause;
       }
     }
@@ -445,8 +446,3 @@ const assertWriteActive = (cancellation?: TextWriteCancellation): void => {
   if (cancellation?.signal.aborted === true)
     throw cancelledBy(cancellation.operation, cancellation.signal);
 };
-
-const fileErrorCode = (cause: unknown): unknown =>
-  typeof cause === "object" && cause !== null && "code" in cause
-    ? cause.code
-    : undefined;

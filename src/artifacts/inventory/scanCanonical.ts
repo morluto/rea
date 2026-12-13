@@ -1,3 +1,4 @@
+import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
   artifactInventorySubject,
@@ -5,7 +6,7 @@ import {
 } from "../../domain/artifactInventoryEvidence.js";
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
-import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
@@ -21,6 +22,7 @@ import { isZipPackageFormat } from "../../domain/zipPackageFormat.js";
 
 import {
   ArtifactReaderFailure,
+  type ArtifactCleanupAttempt,
   type ArtifactReader,
   type ArtifactResourceOwner,
   hashStableRootArtifact,
@@ -273,7 +275,7 @@ const scanCanonical = async (
                   partialObservation: {
                     kind: "artifact-inventory",
                     inventory: retained,
-                  },
+                  } satisfies ArtifactInventoryPartialObservation,
                 }),
           },
           cause.details,
@@ -356,10 +358,23 @@ const cleanupInventoryOwners = async ({
             partialObservation: {
               kind: "artifact-inventory",
               inventory: finalOutcome.snapshot,
-            },
+            } satisfies ArtifactInventoryPartialObservation,
           },
         ),
       };
+  };
+  const observeRelease = (attempt: ArtifactCleanupAttempt): void => {
+    observeCancellation();
+    if (attempt.kind === "failed")
+      cleanupFailure = options.resourceScope.cleanupFailure(
+        cleanupFailure === undefined
+          ? finalOutcome
+          : { kind: "failed", cause: cleanupFailure },
+        [attempt],
+        outcome.kind === "completed"
+          ? { kind: "artifact-inventory", inventory: outcome.snapshot }
+          : undefined,
+      );
   };
   observeCancellation();
   const readerOwners: ArtifactResourceOwner[] = [...ownedReaders]
@@ -377,20 +392,8 @@ const cleanupInventoryOwners = async ({
           handle: rootSource.owner,
           resource: `root artifact descriptor for ${path}`,
         };
-  for (const owner of readerOwners) {
-    const attempt = await options.resourceScope.release(owner);
-    observeCancellation();
-    if (attempt.kind === "released") continue;
-    cleanupFailure = options.resourceScope.cleanupFailure(
-      cleanupFailure === undefined
-        ? finalOutcome
-        : { kind: "failed", cause: cleanupFailure },
-      [attempt],
-      outcome.kind === "completed"
-        ? { kind: "artifact-inventory", inventory: outcome.snapshot }
-        : undefined,
-    );
-  }
+  for (const owner of readerOwners)
+    observeRelease(await options.resourceScope.release(owner));
   if (
     rootDisposition === "transfer" &&
     finalOutcome.kind === "completed" &&
@@ -404,20 +407,8 @@ const cleanupInventoryOwners = async ({
       transferred: { owner: rootOwner, admission: readerAdmission },
       outcome: finalOutcome,
     };
-  if (rootOwner !== undefined) {
-    const attempt = await options.resourceScope.release(rootOwner);
-    observeCancellation();
-    if (attempt.kind === "failed")
-      cleanupFailure = options.resourceScope.cleanupFailure(
-        cleanupFailure === undefined
-          ? finalOutcome
-          : { kind: "failed", cause: cleanupFailure },
-        [attempt],
-        outcome.kind === "completed"
-          ? { kind: "artifact-inventory", inventory: outcome.snapshot }
-          : undefined,
-      );
-  }
+  if (rootOwner !== undefined)
+    observeRelease(await options.resourceScope.release(rootOwner));
   return {
     failure: cleanupFailure,
     transferred: undefined,
@@ -502,12 +493,17 @@ const buildInventorySnapshot = async (
     reader?.provenance()[0],
   );
   const { edges } = edgeResult;
-  const orderedNodes = sortNodes([...input.nodes.values()]);
-  const orderedOccurrences = sortOccurrences(input.occurrences);
-  const orderedEdges = sortEdges(edges).map((edge, ordinal) => ({
-    ...edge,
-    ordinal,
-  }));
+  const orderedNodes = sortByStringKey(
+    [...input.nodes.values()],
+    "artifact_id",
+  );
+  const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
+  const orderedEdges = sortByStringKey(edges, "edge_id").map(
+    (edge, ordinal) => ({
+      ...edge,
+      ordinal,
+    }),
+  );
 
   try {
     await verifyRootDigest(
@@ -653,23 +649,6 @@ const verifyRootDigest = async (
       { integrityCheck: "container-identity" },
     );
 };
-
-const sortNodes = (nodes: ArtifactNode[]): ArtifactNode[] =>
-  nodes.sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
-
-const sortOccurrences = (
-  occurrences: ArtifactOccurrence[],
-): ArtifactOccurrence[] =>
-  occurrences.sort((left, right) =>
-    compareUnicodeCodePoints(left.logical_path, right.logical_path),
-  );
-
-const sortEdges = <T extends { edge_id: string }>(edges: T[]): T[] =>
-  edges.sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
 
 const buildManifest = ({
   rootNode,
