@@ -214,6 +214,7 @@
 * **cli:** preserve command status after complete pipe reads ([#4038](https://github.com/morluto/rea/issues/4038)) ([fe128d5](https://github.com/morluto/rea/commit/fe128d518b0fc887d15d43cf9e40e520164134c6))
 * **cli:** preserve output filters after legacy slices ([94c16cf](https://github.com/morluto/rea/commit/94c16cf9d1145448106aeb6c8c1d0b085381fc40))
 * **cli:** preserve update notices in terminal full output ([#18629](https://github.com/morluto/rea/issues/18629)) ([f70853c](https://github.com/morluto/rea/commit/f70853c0ff640cae757a6eb33468e801142bc860))
+* **cli:** print at most one JavaScript source progress line a second ([#19374](https://github.com/morluto/rea/issues/19374)) ([f7a94ff](https://github.com/morluto/rea/commit/f7a94ff7e22168b49514daeb94d413e2ca7b0113))
 * **cli:** refresh the update notice cache after clock rollback ([#19273](https://github.com/morluto/rea/issues/19273)) ([e60ac94](https://github.com/morluto/rea/commit/e60ac94d67b073315b0bad0e678f828d6c669830))
 * **cli:** reject non-integer output filter indices ([#15491](https://github.com/morluto/rea/issues/15491)) ([2c78ff1](https://github.com/morluto/rea/commit/2c78ff1f755e6c13a0fe436de88aa3b1e9c96e00))
 * **cli:** reject unmatched closing brackets in output filters ([0e88f0c](https://github.com/morluto/rea/commit/0e88f0c6c46d5577336472baea7b142ce2d2b9ce))
