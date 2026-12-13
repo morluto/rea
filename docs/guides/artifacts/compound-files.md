@@ -62,6 +62,12 @@ null there rather than published. Mini-stream contents are not resolved: a
 stream whose chain leaves the file, revisits a sector or stops short of its
 declared size is reported per entry and counted in `format_metadata`.
 
+A stream nested under more than 64 storages keeps its parent link and
+declared name. The inventory uses an ordinal label for the entry and
+reports the stream as metadata. That label cannot be used to extract
+the stream. The depth limit applies to path expansion and leaves
+reachability counts intact.
+
 ## What is not read
 
 This reader inventories declarations. A Jump List's `DestList`, a shell link's

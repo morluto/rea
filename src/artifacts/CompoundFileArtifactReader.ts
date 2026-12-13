@@ -114,6 +114,11 @@ export class CompoundFileArtifactReader implements ArtifactReader {
           `compound file entry does not match its owning inventory: ${entry.path}`,
           { integrityCheck: "entry-metadata" },
         );
+      if (stored.kind !== "file")
+        throw new ArtifactReaderFailure(
+          "unavailable",
+          `compound file entry has no readable stream: ${stored.path}`,
+        );
       // A zero-byte stream has no sector range and opens as an empty stream;
       // requiring a byte offset here would make every empty file unreadable.
       // The carrier is verified first so a source rewritten after the
@@ -269,7 +274,7 @@ export class CompoundFileArtifactReader implements ArtifactReader {
       // cumulative allowance stopped retaining the text; in every case the
       // parent and this entry's component still say where the directory put it,
       // and claiming it at the root would invent a member the tree never holds.
-      const component = entry.component;
+      const component = entry.pathDepthLimited ? null : entry.component;
       const listed =
         parent === undefined || component === null
           ? null
@@ -285,12 +290,13 @@ export class CompoundFileArtifactReader implements ArtifactReader {
         parentPath,
         claimed,
         pathBudget,
-        entry.index,
+        entry,
       );
       // A flat ordinal is an inventory label if the allowance could not
       // retain a path within its storage. It cannot serve as an extraction
       // destination for this member or any file below such a storage.
       const materializable =
+        !entry.pathDepthLimited &&
         parent?.materializable !== false &&
         (parentPath === "" || placed.path.startsWith(`${parentPath}/`));
       incompletePlacement ||= !materializable;
@@ -325,13 +331,18 @@ export class CompoundFileArtifactReader implements ArtifactReader {
     // the map at the empty prefix its children extend.
     placedByIndex.set(0, { path: "", materializable: true });
     const waiting = new Map<number, CompoundFileDirectoryEntry[]>();
-    const settle = (entry: CompoundFileDirectoryEntry): void => {
-      const queued = waiting.get(entry.index);
-      if (queued === undefined) return;
-      waiting.delete(entry.index);
-      for (const child of queued) {
-        place(child);
-        settle(child);
+    // Children can precede every ancestor on disk. Preserve sibling order
+    // without consuming one call frame per storage.
+    const placeSubtree = (first: CompoundFileDirectoryEntry): void => {
+      const pending = [first];
+      while (pending.length > 0) {
+        const entry = pending.pop()!;
+        place(entry);
+        const queued = waiting.get(entry.index);
+        if (queued === undefined) continue;
+        waiting.delete(entry.index);
+        for (let i = queued.length - 1; i >= 0; i -= 1)
+          pending.push(queued[i]!);
       }
     };
     for (const entry of publishable) {
@@ -342,8 +353,7 @@ export class CompoundFileArtifactReader implements ArtifactReader {
         waiting.set(parent, siblings);
         continue;
       }
-      place(entry);
-      settle(entry);
+      placeSubtree(entry);
     }
     // A parent the directory stream does not hold cannot place its children;
     // those keep the parser's path, which is what the directory declared, so
@@ -452,7 +462,7 @@ const claimPath = (
   parentPath: string,
   claimed: Set<string>,
   paths: Budget,
-  index: number,
+  { index, pathDepthLimited }: CompoundFileDirectoryEntry,
 ): ArtifactEntry => {
   const identity = entry.path === "" ? null : normalizedIdentity(entry.path);
   const canClaim = identity !== null && !claimed.has(identity);
@@ -483,7 +493,9 @@ const claimPath = (
     return { path, identity };
   };
   let placed = fallback(
-    parentPath === "" || parentUnsafe ? ordinal : `${parentPath}/${ordinal}`,
+    pathDepthLimited || parentPath === "" || parentUnsafe
+      ? ordinal
+      : `${parentPath}/${ordinal}`,
   );
   // A child of a storage whose spelling is accepted on its own (`C:` is) can
   // still read as a drive path once the parent prefixes it. No path under
@@ -506,9 +518,11 @@ const claimPath = (
       : { sourcePath: entry.path }),
     limitations: [
       ...entry.limitations,
-      canClaim || fellOutsideParent
-        ? "Directory paths exceeded the cumulative allowance this read retains, so this entry is listed under its source ordinal; its declared name and facts are kept."
-        : "This entry's declared name is not a single safe path component, or another entry already claimed its logical path, so it is listed under its source ordinal; the declared name, when it has one, is retained in sourcePath.",
+      pathDepthLimited
+        ? "This entry exceeds the path depth allowance. Its source ordinal identifies it within the inventory and the parent link is preserved."
+        : canClaim || fellOutsideParent
+          ? "Directory paths exceeded the cumulative allowance this read retains, so this entry is listed under its source ordinal; its declared name and facts are kept."
+          : "This entry's declared name is not a single safe path component, or another entry already claimed its logical path, so it is listed under its source ordinal; the declared name, when it has one, is retained in sourcePath.",
     ],
   };
 };
@@ -573,7 +587,7 @@ const toArtifactEntry = (entry: CompoundFileDirectoryEntry): ArtifactEntry => {
       return [
         "This entry declares no valid name, so it is listed under its source ordinal; its type, size and allocation facts are kept.",
       ];
-    if (path === null)
+    if (path === null && !entry.pathDepthLimited)
       return [
         entry.parentIndex === null
           ? "This entry is not reachable from the root storage, so it has no declared logical path; its declared name and facts are kept."

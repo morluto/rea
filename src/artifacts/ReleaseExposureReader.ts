@@ -549,13 +549,22 @@ const scanOccurrences = async (
       input.snapshot !== null
     )
       continue;
-    const packaged = packageAncestor(occurrence, byId, formatOf);
-    const format = formatOf(occurrence);
     const logical = occurrence.logical_path;
+    const companion = hasCompanionName(logical);
+    // Deep compound-file inventories retain parent links even for flat
+    // ordinal labels. Avoid walking the full chain for each unused location.
+    if (
+      occurrence.entry_kind !== "file" &&
+      occurrence.entry_kind !== "symlink" &&
+      !companion
+    )
+      continue;
     const location = diskPath(input, occurrence, byId, formatOf) ?? logical;
-    if (hasCompanionName(logical)) state.companionPaths.add(location);
+    if (companion) state.companionPaths.add(location);
     noteUnfollowedMapLink(state, occurrence.entry_kind, logical, location);
     if (occurrence.entry_kind !== "file") continue;
+    const packaged = packageAncestor(occurrence, byId, formatOf);
+    const format = formatOf(occurrence);
     const nativeFormat = nativeFormatOf(occurrence, nodeFormat);
     const onDisk =
       nativeFormat !== null &&

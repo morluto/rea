@@ -722,6 +722,80 @@ it("moves a projected storage's child under the path it was listed at", async ()
   expect(new Set(paths).size).toBe(paths.length);
 });
 
+// Store the leaf first so the reader has to place deferred children.
+const nestedStorage = (depth: number) =>
+  sprawlingFixture(
+    rootWith(depth + 1, [
+      { name: "Leaf", type: 2, start: END, size: 0 },
+      ...Array.from({ length: depth }, (_, index) => ({
+        name: "s",
+        type: 1,
+        start: 0,
+        size: 0,
+        child: index + 1,
+      })),
+    ]),
+  );
+
+it.each([64, 65, 66])(
+  "keeps the leaf in its storage at depth %i even when the path cannot expand",
+  async (depth) => {
+    const path = await write("nested.cfb", nestedStorage(depth));
+    const inventory = await scanCanonicalArtifactInventory(path);
+    const parent = inventory.occurrences.find(
+      (row) =>
+        row.format_metadata?.kind === "compound-file-entry" &&
+        row.format_metadata.index === 2,
+    );
+    const leaf = inventory.occurrences.find(
+      (row) =>
+        row.format_metadata?.kind === "compound-file-entry" &&
+        row.format_metadata.index === 1,
+    );
+    expect(await rootMetadata(inventory, path)).toMatchObject({
+      orphan_entry_count: 0,
+    });
+    expect(parent?.entry_kind).toBe("directory");
+    expect(leaf).toMatchObject({
+      entry_kind: depth === 64 ? "file" : "metadata",
+      logical_path: depth === 64 ? "s/".repeat(depth) + "Leaf" : "entry-1",
+      parent_occurrence_id: parent?.occurrence_id,
+      format_metadata: { parent_index: 2, declared_name: "Leaf" },
+    });
+    if (depth > 64) {
+      expect(leaf?.source_location).toBeNull();
+      expect(leaf?.limitations).toContainEqual(expect.stringMatching(/depth/u));
+    }
+  },
+);
+
+it("places a deep reverse-order chain iteratively and refuses to open its metadata leaf", async () => {
+  const depth = 10000;
+  const reader = new CompoundFileArtifactReader(
+    await write("deep.cfb", nestedStorage(depth)),
+  );
+  try {
+    let leaf: Parameters<typeof reader.open>[0] | undefined;
+    let count = 0;
+    for await (const entry of reader.entries()) {
+      count += 1;
+      if (entry.path === "entry-1") leaf = entry;
+    }
+    expect(count).toBe(depth + 1);
+    if (leaf === undefined) throw new Error("Missing deep leaf");
+    expect(leaf).toMatchObject({
+      kind: "metadata",
+      observedParentPath: "entry-2",
+      declaredSize: 0,
+    });
+    await expect(reader.open(leaf)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it.each([
   {
     name: "unique",

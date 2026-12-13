@@ -63,11 +63,11 @@ const SECTOR_MARKERS = new Set([
 ]);
 
 /**
- * Deepest storage nesting the directory walk follows. Every level embeds its
+ * Deepest storage nesting used to build paths. Every level embeds its
  * ancestors in each descendant's path, so an unbounded acyclic chain of
  * storages would let a small admitted file demand quadratic path work.
  */
-const MAX_TREE_DEPTH = 64;
+const MAX_PATH_DEPTH = 64;
 
 /**
  * Directory entries the parser will materialize. The directory stream, its
@@ -138,10 +138,12 @@ export interface CompoundFileDirectoryEntry {
   /**
    * Names from the root storage down, joined by `/`; `null` when the entry is
    * not reachable from the root storage through the directory tree, or when a
-   * name on that chain is not a safe path component. In the latter case the
-   * tree walk stops naming descendants rather than fabricating a hierarchy.
+   * name on that chain is unsafe, or when the path exceeds its depth or size
+   * allowance. Parent links survive every path limit.
    */
   readonly path: string | null;
+  /** Keep the observed parent, but never expand a path beyond the depth allowance. */
+  readonly pathDepthLimited: boolean;
   /** The declared name, or `null` when its length or encoding is invalid. */
   readonly name: string | null;
   /**
@@ -865,15 +867,21 @@ export const parseCompoundFile = (
       ),
     );
 
-  // Walk each storage's red-black tree so every reachable entry is named by its
-  // path. A cycle or a link outside the table is reported, not followed.
-  const parents = new Map<number, number>();
-  const paths = new Map<number, string>();
-  // The name each entry can contribute as one path component. A consumer that
-  // places a member under its parent needs this fact: rebuilding a path from
-  // the raw `name` would treat a rejected `a/b` as two components.
-  const components = new Map<number, string>();
-  const visited = new Set<number>();
+  // Recording a parent and expanding a path are independent. One placement
+  // per visited slot also detects repeated links, including below the path limit.
+  type Placement = Pick<
+    CompoundFileDirectoryEntry,
+    "parentIndex" | "path" | "component" | "pathDepthLimited"
+  >;
+  const detached: Placement = {
+    parentIndex: null,
+    path: null,
+    component: null,
+    pathDepthLimited: false,
+  };
+  const placements = new Map<number, Placement>([
+    [rootIndex, { ...detached, path: "" }],
+  ]);
   let cycleCount = 0;
   let depthLimited = 0;
   // Deep nesting multiplies into every descendant path: 64 levels of
@@ -918,12 +926,12 @@ export const parseCompoundFile = (
         );
         continue;
       }
-      if (visited.has(entryIndex)) {
+      if (placements.has(entryIndex)) {
         cycleCount += 1;
         continue;
       }
-      visited.add(entryIndex);
-      parents.set(entryIndex, next.parent);
+      const pathDepthLimited = next.depth > MAX_PATH_DEPTH;
+      if (pathDepthLimited) depthLimited += 1;
       const entry = raw[entryIndex] as RawEntry;
       // A name that is not one safe component (a `/`, `.`, `..`, a NUL, an
       // unpaired surrogate) cannot name a path. Its own facts stay, but it and
@@ -934,8 +942,8 @@ export const parseCompoundFile = (
         entry.name === null || entry.nameProblem !== null ? null : entry.name;
       // A child is listed where the tree put its parent only when every name on
       // the chain is usable; an unusable name stops naming its whole subtree.
-      const descendantsNamed = next.chainNamed && component !== null;
-      if (component !== null) components.set(entryIndex, component);
+      const descendantsNamed =
+        !pathDepthLimited && next.chainNamed && component !== null;
       const path = !descendantsNamed
         ? null
         : next.prefix === null
@@ -953,12 +961,16 @@ export const parseCompoundFile = (
         else {
           pathBytes += path.length;
           retained = path;
-          paths.set(entryIndex, path);
         }
       }
-      // An unallocated or undefined-type slot belongs to no tree. Its links are
-      // stale fields of a free record: following them would name a live entry
-      // under a fabricated hierarchy and drop it from the orphan count.
+      placements.set(entryIndex, {
+        parentIndex: next.parent,
+        component,
+        path: retained,
+        pathDepthLimited,
+      });
+      // Preserve an incoming link to an undefined record. Its own links
+      // cannot establish a sibling or child relationship.
       if (entry.type === "unknown") continue;
       // Siblings share this entry's parent, so they keep its prefix; only a
       // storage's children take its full path.
@@ -989,10 +1001,6 @@ export const parseCompoundFile = (
           (entry.type === "root-storage" && entryIndex === rootIndex)) &&
         entry.child !== null
       ) {
-        if (next.depth >= MAX_TREE_DEPTH) {
-          depthLimited += 1;
-          continue;
-        }
         pending.push({
           index: entry.child,
           parent: entryIndex,
@@ -1013,8 +1021,6 @@ export const parseCompoundFile = (
     visit(index, parent, prefix);
   };
   const root = raw[rootIndex] as RawEntry;
-  visited.add(rootIndex);
-  paths.set(rootIndex, "");
   visitTree(root.child, rootIndex, "");
 
   if (cycleCount !== 0)
@@ -1023,7 +1029,7 @@ export const parseCompoundFile = (
     );
   if (depthLimited !== 0)
     limitations.push(
-      `${String(depthLimited)} storage(s) nest deeper than ${String(MAX_TREE_DEPTH)} levels; their descendant paths are not resolved`,
+      `${String(depthLimited)} directory entries exceed the path depth allowance of ${String(MAX_PATH_DEPTH)} levels and retain their parent links without expanded paths`,
     );
   // Only the canonical root and ordinary streams have stream allocation
   // semantics; an ordinary storage's size and start fields are stale, and an
@@ -1043,12 +1049,14 @@ export const parseCompoundFile = (
   const ownedSectors = new Map<number, number>();
   let fragmentedChains = 0;
   const entries: CompoundFileDirectoryEntry[] = raw.map((entry, index) => {
-    const parent = parents.get(index) ?? null;
+    const placement = placements.get(index) ?? detached;
     // Undefined nonzero types are retained as metadata. Reachability depends
     // on the tree link, even when the declared type has no defined role.
-    if (parent === null && isCompoundFileMember(index, entry.declaredType))
+    if (
+      placement.parentIndex === null &&
+      isCompoundFileMember(index, entry.declaredType)
+    )
       orphanCount += 1;
-    const path = paths.get(index) ?? null;
     const startingSector = isMarker(entry.startingSector)
       ? null
       : entry.startingSector;
@@ -1076,12 +1084,10 @@ export const parseCompoundFile = (
     if (storage !== "fat" || startingSector === null)
       return {
         index,
-        path,
+        ...placement,
         name: entry.name,
-        component: components.get(index) ?? null,
         type: entry.type,
         declaredType: entry.declaredType,
-        parentIndex: parent,
         leftSibling: entry.leftSibling,
         rightSibling: entry.rightSibling,
         child: entry.child,
@@ -1136,12 +1142,10 @@ export const parseCompoundFile = (
         if (!ownedSectors.has(sector)) ownedSectors.set(sector, index);
     return {
       index,
-      path,
+      ...placement,
       name: entry.name,
-      component: components.get(index) ?? null,
       type: entry.type,
       declaredType: entry.declaredType,
-      parentIndex: parent,
       leftSibling: entry.leftSibling,
       rightSibling: entry.rightSibling,
       child: entry.child,
