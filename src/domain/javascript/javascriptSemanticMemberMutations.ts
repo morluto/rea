@@ -414,6 +414,7 @@ type AccessorEffectOperand =
       readonly node: t.Node;
       readonly path: PropertyPath;
       readonly target: t.MemberExpression;
+      readonly guards: SemanticIterationSource;
     }
   | {
       readonly kind: "write" | "delete";
@@ -546,6 +547,7 @@ const accessorEffectOperands = (
           node: source.node,
           path: source.projection,
           target: source.target,
+          guards: source,
         });
     for (const source of semanticPropertyReadSources(node, parent))
       operands.push({
@@ -717,16 +719,20 @@ export function* collectSemanticMemberMutationsSteps(
               continue;
             }
             if (
+              (operand.kind === "store" || operand.kind === "read") &&
+              operand.guards !== undefined &&
+              semanticReferenceSourcesInactive(operand.guards, state)
+            )
+              continue;
+            if (
               operand.kind === "store" &&
               !referenceStoreEscapes(operand.target)
             )
               continue;
             if (
               operand.kind === "read" &&
-              ((!operand.invoke &&
-                !accessorKeyMayExist(operand.path.at(-1), "get")) ||
-                (operand.guards !== undefined &&
-                  semanticReferenceSourcesInactive(operand.guards, state)))
+              !operand.invoke &&
+              !accessorKeyMayExist(operand.path.at(-1), "get")
             )
               continue;
             for (const reference of semanticGetterReceiverReferences(

@@ -549,6 +549,27 @@ it.each([
 });
 
 it.each([
+  ["({x: external.slot = this.owner} = {x: 0})", "commonjs-loader"],
+  ["({x: external.slot = this.owner} = {})", "unknown"],
+  ["({x: external.slot = this.owner} = {x: undefined})", "unknown"],
+  ["({x: external.slot = this.owner} = {x: null})", "commonjs-loader"],
+  [
+    "({nested: {x: external.slot = this.owner} = {}} = {nested: {x: 0}})",
+    "commonjs-loader",
+  ],
+  ["({nested: {x: external.slot = this.owner} = {}} = {})", "unknown"],
+])("honors default guards for stores in a getter: %s", (store, loader) => {
+  const { required, state } = unboundRequireCall(
+    "const box={owner:module,get value(){" +
+      store +
+      "}}; void box.value; require('fs');",
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
   ["this.owner.exports={}", "const copy={...box}", "commonjs-loader"],
   ["this.owner.require=custom", "const {value}=box", "unknown"],
   ["delete this.relay", "void box.value", "commonjs-loader"],
