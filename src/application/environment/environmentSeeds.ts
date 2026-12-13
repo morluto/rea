@@ -1,12 +1,27 @@
 import { setImmediate } from "node:timers/promises";
 import {
+  at,
   collectionPathOf,
+  isObject,
   listItems,
   ownMember,
   same,
   scalarText,
   type StateEntity,
+  type StateListView,
+  type StateItemView,
+  type JsonObject,
 } from "../../domain/analysisView/environmentStateRules.js";
+import {
+  environmentCollectionKey,
+  environmentEntityKey,
+} from "../../domain/analysisView/environmentStateIdentity.js";
+import {
+  mergeObservedEntity,
+  type ObservedEntity,
+} from "../../domain/analysisView/environmentStateMerge.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { cancelledBy } from "../../domain/analysisErrorCore.js";
 import type { EnvironmentSeedReport } from "../../domain/environmentBundleExport.js";
@@ -56,6 +71,7 @@ export interface EnvironmentSeed {
 interface SeedContext {
   readonly source: EnvironmentSource;
   readonly state: EnvironmentState;
+  readonly requiredCollections: readonly string[];
   readonly bodies: ReadonlySet<string>;
   readonly checks: ReadonlyMap<string, InputCheck>;
 }
@@ -75,21 +91,118 @@ const startingBody = ({ request, live }: ProbeStep) =>
     ? live.body
     : undefined;
 
-/** A seed replaces the whole state. Missing collections cannot be inferred empty
- * and mixing the base capture's rows with a new snapshot would invent a state. */
-const initialContent = (
+/** Empty collections have no entity keys. Include the paths of the primary
+ * list observations as well as the collections known from individual rows. */
+const primaryCollections = (
+  source: EnvironmentSource,
   state: EnvironmentState,
+): readonly string[] => {
+  const paths = new Set(
+    state.entities.map((entity) =>
+      environmentCollectionKey(entity.type, entity.collection),
+    ),
+  );
+  for (const view of state.views.values()) {
+    if (view.shape !== "list") continue;
+    for (const ordinal of view.checked_record_ordinals) {
+      const exchange = source.exchanges.get(ordinal);
+      if (exchange !== undefined)
+        paths.add(
+          environmentCollectionKey(
+            view.type,
+            collectionPathOf(exchange, false),
+          ),
+        );
+    }
+  }
+  return [...paths];
+};
+
+const observedRows = (
+  view: StateItemView | StateListView,
+  body: JsonValue,
+): JsonObject[] | undefined => {
+  if (view.shape === "list") return listItems(body, view.pointer);
+  const item = at(body, view.pointer);
+  return isObject(item) ? [item] : undefined;
+};
+
+/** Collect every view of an identity. List insertion order is independent of
+ * the order in which the detail views were opened. */
+const observeRows = (
+  {
+    observed,
+    listed,
+  }: { observed: Map<string, ObservedEntity>; listed: Set<ObservedEntity> },
+  view: StateItemView | StateListView,
+  {
+    collection,
+    step,
+    position,
+    rows,
+    field,
+  }: {
+    collection: string;
+    step: ProbeStep;
+    position: number;
+    rows: readonly JsonObject[];
+    field: string;
+  },
+): Result<void, string> => {
+  const item = view.shape === "item";
+  for (const [index, object] of rows.entries()) {
+    const id = scalarText(ownMember(object, field));
+    if (id === undefined)
+      return err(
+        `Record ${step.ordinal} has an item without the primary identity field.`,
+      );
+    const identity = environmentEntityKey(view.type, collection, id);
+    let entity = observed.get(identity);
+    if (entity === undefined) {
+      entity = {
+        type: view.type,
+        collection,
+        id,
+        order: [position, index],
+        observations: [],
+      };
+      observed.set(identity, entity);
+    }
+    entity.observations.push({
+      position,
+      index,
+      ordinal: step.ordinal,
+      tool: view.tool,
+      item,
+      object,
+    });
+    if (!item) {
+      if (listed.has(entity))
+        return err(
+          `Record ${step.ordinal} repeats an item identity in one list.`,
+        );
+      listed.add(entity);
+    }
+  }
+  return ok(undefined);
+};
+
+/** A seed replaces the whole state. Only a full list establishes membership
+ * and order. Item reads may precede that list or supply additional fields. */
+const initialContent = (
+  context: SeedContext,
   calls: readonly SeedCall[],
 ): Result<{ entities: StateEntity[]; documents: HeldDocument[] }, string> => {
-  const entities: StateEntity[] = [];
-  const documents: HeldDocument[] = [];
+  const { state, requiredCollections } = context;
+  const observed = new Map<string, ObservedEntity>();
+  const listed = new Set<ObservedEntity>();
+  const documents = new Map<string, HeldDocument>();
   const types = new Map(
-    state.types.map((type) => [type.collection_template, type]),
+    state.types.map((type) => [type.collection_template, type.id_field]),
   );
   const collections = new Set<string>();
   const observedTypes = new Set<string>();
-  const observedDocuments = new Set<string>();
-  for (const { step, call, write } of calls) {
+  for (const [position, { step, call, write }] of calls.entries()) {
     if (write) break;
     const view = state.views.get(call.tool.name);
     const body = startingBody(step);
@@ -98,52 +211,55 @@ const initialContent = (
         `Record ${step.ordinal} needs a complete, successful JSON GET without filters or paging before the first write.`,
       );
     if (view?.shape === "document") {
-      if (!observedDocuments.has(view.tool))
-        documents.push({
+      if (!documents.has(view.tool))
+        documents.set(view.tool, {
           tool: view.tool,
           path: step.request.path,
           value: body.value,
         });
-      observedDocuments.add(view.tool);
-    } else if (view?.shape === "list") {
-      const collection = collectionPathOf(step.request, false);
-      // Repeated observations are checked against the first snapshot below.
-      if (collections.has(collection)) continue;
-      const type = types.get(view.type);
-      const rows = listItems(body.value, view.pointer);
-      if (type === undefined || rows === undefined)
-        return err(
-          `Record ${step.ordinal} does not match the primary list shape.`,
-        );
-      for (const fields of rows) {
-        const id = scalarText(ownMember(fields, type.id_field));
-        if (id === undefined)
-          return err(
-            `Record ${step.ordinal} has an item without the primary identity field.`,
-          );
-        entities.push({
-          type: view.type,
-          collection,
-          id,
-          fields,
-          view_fields: [],
-          record_ordinals: [],
-        });
-      }
-      collections.add(collection);
+      continue;
+    }
+    if (view?.shape !== "list" && view?.shape !== "item")
+      return err(`Record ${step.ordinal} needs a state-backed read.`);
+    const item = view.shape === "item";
+    const collection = collectionPathOf(step.request, item);
+    const key = environmentCollectionKey(view.type, collection);
+    // Repeated lists are validated against the initial membership by checkCalls.
+    if (!item && collections.has(key)) continue;
+    const field = types.get(view.type);
+    const rows = observedRows(view, body.value);
+    if (field === undefined || rows === undefined)
+      return err(
+        `Record ${step.ordinal} does not match the primary ${view.shape} shape.`,
+      );
+    const added = observeRows({ observed, listed }, view, {
+      collection,
+      step,
+      position,
+      rows,
+      field,
+    });
+    if (!added.ok) return added;
+    if (!item) {
+      collections.add(key);
       observedTypes.add(view.type);
     }
   }
   if (
-    collections.size + documents.length === 0 ||
     state.types.some((type) => !observedTypes.has(type.collection_template)) ||
-    state.entities.some((entity) => !collections.has(entity.collection)) ||
-    state.documents.some((doc) => !observedDocuments.has(doc.tool))
+    requiredCollections.some((key) => !collections.has(key)) ||
+    state.documents.some((doc) => !documents.has(doc.tool))
   )
     return err(
       "Record a full GET for every state collection and document before writes. Include an empty list for an empty collection.",
     );
-  return ok({ entities, documents });
+  // Seed ordinals belong to another capture. The store restores citations
+  // only for values that are identical to the primary Evidence.
+  const entities = [...listed].map((entity) => ({
+    ...mergeObservedEntity(entity),
+    record_ordinals: [],
+  }));
+  return ok({ entities, documents: [...documents.values()] });
 };
 
 /** Use the same manifest routing, advertised arguments and state-backed answers as the served environment. */
@@ -206,8 +322,13 @@ const checkCalls = (
   for (const { step, call, write } of calls) {
     const result = answer(call.tool, call.args, call.observedQuery);
     const observed = step.live;
+    if (!result.ok) {
+      const failure = projectAnalysisError(result.error);
+      return err(
+        `Record ${step.ordinal} (${call.tool.name}) failed with ${failure.code}. ${failure.message} ${failure.remediation.action}`,
+      );
+    }
     if (
-      !result.ok ||
       observed === undefined ||
       observed.unobserved ||
       result.value.status !== observed.status
@@ -247,7 +368,7 @@ const compileSeed = (
 ): Result<EnvironmentSeed, string> => {
   const calls = seedCalls(context, capture);
   if (!calls.ok) return calls;
-  const content = initialContent(context.state, calls.value);
+  const content = initialContent(context, calls.value);
   if (!content.ok) return content;
   const store = new EnvironmentStateStore(context.state);
   const loaded = store.replace({ rea_state: { version: 1, ...content.value } });
@@ -297,6 +418,11 @@ export const buildEnvironmentSeeds = async <Failure>(input: {
       0,
       "Choose a primary capture that serves state. Replay alone cannot load starting states.",
     );
+  if (state.types.length === 0 && state.documents.length === 0)
+    return invalid(
+      0,
+      "The primary capture needs a state collection or document to load.",
+    );
   const names = new Set<string>();
   for (const [index, seed] of seeds.entries()) {
     if (!isPortableBundleName(seed.name) || names.has(seed.name))
@@ -311,6 +437,7 @@ export const buildEnvironmentSeeds = async <Failure>(input: {
   const context: SeedContext = {
     source,
     state,
+    requiredCollections: primaryCollections(source, state),
     bodies: bodyTools(catalog.value.tools),
     checks: probeInputChecks(catalog.value.tools),
   };
@@ -327,7 +454,8 @@ export const buildEnvironmentSeeds = async <Failure>(input: {
     );
     if (!capture.ok) return invalid(index, capture.error.message);
     const plannedSeed = compileSeed(context, capture.value, seed.name);
-    if (!plannedSeed.ok) return invalid(index, plannedSeed.error);
+    if (!plannedSeed.ok)
+      return invalid(index, `Seed "${seed.name}". ${plannedSeed.error}`);
     planned.push(plannedSeed.value);
   }
   return ok(planned);

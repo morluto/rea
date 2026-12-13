@@ -267,7 +267,11 @@ Keep interactions belonging to different runs in separate files.
 - Record one origin matching the primary origin, with response bodies and
   request bodies for writes. Start with successful, query-free JSON GETs
   covering all collections and documents. Include an explicit empty array
-  for an empty list. An item read alone cannot show the whole collection.
+  for an empty list, even for a path such as `/shelves/2/books` that was
+  empty in the primary recording. List reads determine membership and order.
+  Record item GETs too when a detail view needs fields missing from the
+  list. REA merges the views by identity and preserves differing values
+  for each tool. An item read alone cannot show the whole collection.
   Check that the app returns all rows by default. REA cannot detect a
   server silently omitting rows.
 - REA saves the state before the first write and checks every call on a
