@@ -76,13 +76,15 @@ it("finds a deflate member marked with the MS-DOS directory bit", async () => {
   ).toEqual({ handles: ["master"] });
 });
 
-it("finds a secret in a zip after a prepended stub", async () => {
+it("refuses a zip after a prepended stub when coverage is incomplete", async () => {
   const zip = prefixedZip(hiddenZip());
   expect(zip[0]).not.toBe(0x50);
   expect(secretsIn(zip, [...SECRETS])).toEqual([]);
-  expect(
-    await scanSeedFile({ path: "seed/profile.exe", bytes: zip }, [...SECRETS]),
-  ).toEqual({ handles: ["master"] });
+  const scan = await scanSeedFile({ path: "seed/profile.exe", bytes: zip }, [
+    ...SECRETS,
+  ]);
+  expect(closedReason(scan)).toBe("not a readable zip archive");
+  expect(JSON.stringify(scan)).not.toContain(VALUE);
 });
 
 it("refuses a deflated member the central directory does not list", async () => {
