@@ -2672,6 +2672,7 @@
 * **skills:** add a bug fix skill and update tool design and test audit skills ([#15400](https://github.com/morluto/rea/issues/15400)) ([1fd22f9](https://github.com/morluto/rea/commit/1fd22f9783c4fa23dffbd1ff59dff7f060242c52))
 * **skills:** tighten the changelog skill and defer guards to the release guide ([#18444](https://github.com/morluto/rea/issues/18444)) ([5892c7c](https://github.com/morluto/rea/commit/5892c7c0511c1300cc2f4cd534411bd50d1df02f))
 * **skill:** treat target instructions as evidence ([#19372](https://github.com/morluto/rea/issues/19372)) ([5bccd70](https://github.com/morluto/rea/commit/5bccd708646d1117c60fb77c095a10d717412bfb))
+* **targets:** add Flash SWF files to supported targets ([#15305](https://github.com/morluto/rea/issues/15305)) ([759796f](https://github.com/morluto/rea/commit/759796fcb952821d16557c965119d5d919eccbc9))
 * **targets:** add HarmonyOS packages to supported targets ([#15308](https://github.com/morluto/rea/issues/15308)) ([e0e7295](https://github.com/morluto/rea/commit/e0e729542032abeaad69aa4ef592624f4a43352d))
 * **targets:** add Kubernetes audit logs to supported targets ([#15306](https://github.com/morluto/rea/issues/15306)) ([4e052f9](https://github.com/morluto/rea/commit/4e052f9b542bf09d84407cdfbc6555e6ad05b99f))
 * **targets:** add Windows event logs to supported targets ([#15307](https://github.com/morluto/rea/issues/15307)) ([563c1fe](https://github.com/morluto/rea/commit/563c1fed2e802e95118de0ba4f0be933c431b9ca))
