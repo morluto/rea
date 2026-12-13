@@ -50,6 +50,8 @@
 
 - Keep oversized retained GraphQL rows accessible with stable IDs and page continuation. [#18608](https://github.com/morluto/rea/pull/18608). Thanks @ShuaixinHuang.
 
+- Keep Electron IPC wrapper traces when Webpack exports the wrapper through a proven export getter. [#9546](https://github.com/morluto/rea/pull/9546). Thanks @pedrocormann.
+
 - Bound retained BEAM table pages by their serialized size while keeping oversized selected rows, source indices and continuation. [#18564](https://github.com/morluto/rea/pull/18564). Thanks @ShuaixinHuang.
 
 - Page retained Playwright trace events during projection while preserving cached selectors, complete oversized events and continuation. [#18610](https://github.com/morluto/rea/pull/18610). Thanks @ShuaixinHuang01.
