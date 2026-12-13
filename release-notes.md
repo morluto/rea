@@ -2753,6 +2753,7 @@
 * **callpath:** share unknown relationship coverage fixtures ([#17145](https://github.com/morluto/rea/issues/17145)) ([7b3bcb5](https://github.com/morluto/rea/commit/7b3bcb5b4b362e9d9167bfac384e4ee3c7a437ac))
 * **capabilities:** reuse open executable status fixture ([#16025](https://github.com/morluto/rea/issues/16025)) ([7c53f21](https://github.com/morluto/rea/commit/7c53f21da2782ac1885ecc1b613ff4e818ea0f33))
 * **catalog:** share generated catalog fixtures ([#15894](https://github.com/morluto/rea/issues/15894)) ([206ba46](https://github.com/morluto/rea/commit/206ba46e7d9f4787ae72c536b8a95446c94f239a))
+* **ci:** check APT provisioning against the job budget ([#19221](https://github.com/morluto/rea/issues/19221)) ([9251b6b](https://github.com/morluto/rea/commit/9251b6bfdc69f4827142e9bcddb2a8ad917644e4))
 * **ci:** group planner paths with identical expectations ([#18640](https://github.com/morluto/rea/issues/18640)) ([3bcdb57](https://github.com/morluto/rea/commit/3bcdb57ceaa76a5bfa7da8dfa6ed794a7e9be034))
 * **ci:** reuse package lane fixture expectations ([#16027](https://github.com/morluto/rea/issues/16027)) ([21fde2f](https://github.com/morluto/rea/commit/21fde2fbfcfa75558dccec9f58241c24f108b1e6))
 * **ci:** select npm for the static context fixture ([#16524](https://github.com/morluto/rea/issues/16524)) ([149378b](https://github.com/morluto/rea/commit/149378bddb71c16b45f60e556ab393205f773e0d))
