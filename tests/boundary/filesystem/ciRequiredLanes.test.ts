@@ -254,7 +254,9 @@ it("uses bounded APT provisioning before verifying packet captures", async () =>
   );
   expect(provision).toBeGreaterThan(archive);
   const packages = z.string().parse(steps[provision]?.with?.packages);
-  expect(packages.trim().split(/\s+/u)).toContain("tshark");
+  expect(packages.trim().split(/\s+/u)).toEqual(
+    expect.arrayContaining(["tshark", "util-linux", "python3"]),
+  );
   const focused = steps.findIndex(({ run }) =>
     run?.includes("require-provider-tests.mjs packet"),
   );
