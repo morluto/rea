@@ -276,6 +276,14 @@ true` reports without writing. The bundle installs `rea-agents` of this REA's
 version from the registry; when the user runs an unreleased REA build, pass the
 `package_tarball` they give you (a packed `rea-agents` tarball) instead.
 
+For tasks with different starting data, choose a primary capture with the
+confirmed operations. Pass other captures as `seeds: [{name, source}]` or
+repeat `--seed name=capture`. Each needs complete unfiltered GETs for the
+same origin's collections and documents before writes. Load the selected
+`seeds/<name>.json` with `data/add` before each task. `data/reset` restores
+the primary capture. Compare independent probes with the intended
+`--initial-state` selected in advance. Review the derived state files too.
+
 Tell the user how many tools answer from the state, which writes are served and
 which are withheld and why, and the run command (`agent-env run <folder>`). Say
 that the bundle ships the recorded responses and the capture's local paths

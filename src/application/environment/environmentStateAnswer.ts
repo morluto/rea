@@ -103,6 +103,14 @@ export interface StateAnswer extends ReplayResult {
   readonly state: StateProvenance;
 }
 
+/** Missing-item selection comes from state, but the response is a recording. */
+export const renderedFromState = (answer: ReplayResult) => {
+  const state = (answer as Partial<StateAnswer>).state;
+  return state?.source === "state" && state.view !== "missing"
+    ? state
+    : undefined;
+};
+
 /** The manifest and capture a state answer cites, and the live state it reads. */
 export interface StateServing {
   readonly source: EnvironmentSource;

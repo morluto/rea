@@ -106,7 +106,11 @@ const probeOrigin = (
 /** The probe's requests in the order they were made, each with the application's answer, and the records left uncompared. */
 export const probeRequests = (
   records: readonly WebNetworkCaptureRecord[],
-): { steps: ProbeStep[]; unobserved: UnobservedRecord[] } => {
+): {
+  origin: string | null;
+  steps: ProbeStep[];
+  unobserved: UnobservedRecord[];
+} => {
   const steps: ProbeStep[] = [];
   const unobserved: UnobservedRecord[] = [];
   // Without a start time for every record the probe keeps its recorded order, as state extraction does.
@@ -165,5 +169,5 @@ export const probeRequests = (
         });
     }
   }
-  return { steps, unobserved };
+  return { origin, steps, unobserved };
 };

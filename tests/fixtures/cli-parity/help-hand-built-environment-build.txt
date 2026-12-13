@@ -11,6 +11,7 @@ Arguments:
 
 Options:
   --name <string>               Env folder and env id (kebab-case); default the manifest's name, or the capture file's name when the origin is a loopback or IP address
+  --seed <array>                Additional starting state as NAME=CAPTURE (.har or capture Evidence .json). Repeat with unique kebab-case names. Record full unfiltered reads before writes
   --template-rule <array>       Opt-in template rule; repeat to select several. Replaces the default after-uid-literal, opaque-token, sibling-variance and prefix-variance
   --format-rules-only           Apply only the four format rules, the views' own default
   --package-tarball <string>    Packed rea-agents tarball (npm pack) copied into the env folder and installed by the Dockerfile instead of the registry package pinned to this version

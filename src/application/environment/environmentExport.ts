@@ -46,6 +46,7 @@ import {
   type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import type { EnvironmentSource } from "./environmentSource.js";
+import type { EnvironmentSeed } from "./environmentSeeds.js";
 import { prepareServedState, type PreparedState } from "./environmentState.js";
 
 /** One input file read once: the bytes the bundle copies and the value they parse to. */
@@ -62,6 +63,7 @@ export interface EnvironmentExportInputs {
 }
 
 export interface EnvironmentExportInput extends EnvironmentExportInputs {
+  readonly seeds?: readonly EnvironmentSeed[] | undefined;
   /** The authenticated pair the bundle serves, loaded from the parsed values of the two files. */
   readonly source: EnvironmentSource;
   /** The state already prepared under `name` from the evidence value; prepared here when absent. */
@@ -471,6 +473,7 @@ export const exportEnvironmentBundle = async (
 ): Promise<Result<EnvironmentExportResult, AnalysisError>> => {
   // The bundle's server prepares the state at startup; preparing it here, once the name is checked, predicts what it serves.
   const plan = planEnvironmentBundle(input.source, {
+    seeds: input.seeds,
     name: input.name,
     packageTarball: input.packageTarball,
     served: (name) =>

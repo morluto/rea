@@ -192,6 +192,10 @@ modeled generated values. Agreement applies to the calls those probes check.
 See the [comparison reference](agent-environments.md#measure-fidelity-against-the-application)
 for the exact rules.
 
+If tasks start with different data, [build several starting states](agent-environments.md#use-several-starting-states)
+with `--seed empty=empty.har`. Pass `--initial-state ./my-env/seeds/empty.json`
+when comparing probes recorded from that empty state.
+
 ## Before sharing the environment
 
 The exported folder includes retained response bodies and local source paths.

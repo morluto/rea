@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { environmentCoverageSchema } from "./analysisView/environmentCoverageView.js";
 import { TEMPLATE_RULES } from "./analysisView/environmentManifestRules.js";
-import { prefixedDigestSchema } from "./digests.js";
+import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { retainedEvidenceReferenceSchema } from "./evidenceReference.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { portableBundleNameSchema } from "./portableBundleName.js";
@@ -22,7 +22,7 @@ const environmentCaptureSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("evidence-file"),
     path: absoluteLocalPathStringSchema.describe(
-      "Absolute path of one capture Evidence JSON file, copied byte for byte into the bundle.",
+      "Absolute path of one capture Evidence JSON file. The primary file is copied byte for byte. Additional files supply starting states only.",
     ),
   }),
 ]);
@@ -31,6 +31,17 @@ export const exportEnvironmentBundleInputSchema = z.strictObject({
   source: environmentCaptureSourceSchema.describe(
     "The capture the environment is built from: capture_browser_scenario Evidence, or HAR inspect_web_network_capture Evidence.",
   ),
+  seeds: z
+    .array(
+      z.strictObject({
+        name: portableBundleNameSchema,
+        source: environmentCaptureSourceSchema,
+      }),
+    )
+    .optional()
+    .describe(
+      "Additional starting states, each with a unique kebab-case name. Record complete unfiltered GETs of the same application's collections and documents before any writes. Only the derived state is exported.",
+    ),
   output_directory: absoluteLocalPathStringSchema.describe(
     "Absolute, absent output directory for the bundle folder; parent must exist.",
   ),
@@ -59,11 +70,26 @@ export type ExportEnvironmentBundleInput = z.infer<
   typeof exportEnvironmentBundleInputSchema
 >;
 
+/** A portable data/add document, bound to the base state and attributed separately to the capture that supplied its values. */
+const environmentSeedReportSchema = z.strictObject({
+  name: z.string(),
+  path: z.string(),
+  capture_evidence_id: prefixedDigestSchema("ev"),
+  state_evidence_id: prefixedDigestSchema("ev"),
+  sha256: digestSchema,
+  entities: z.int().nonnegative(),
+  documents: z.int().nonnegative(),
+  checked_reads: z.int().nonnegative(),
+  checked_writes: z.array(z.string()),
+});
+export type EnvironmentSeedReport = z.infer<typeof environmentSeedReportSchema>;
+
 /** What a built or planned bundle serves and holds; environment-build prints the same report. */
 export const environmentBuildReportSchema = z.strictObject({
   status: z.enum(["built", "planned"]),
   directory: z.string().nullable(),
   name: z.string(),
+  seeds: z.array(environmentSeedReportSchema).exactOptional(),
   capture: z.strictObject({
     evidence_id: prefixedDigestSchema("ev"),
     operation: z.string(),

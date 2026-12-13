@@ -1,7 +1,11 @@
 import { basename } from "node:path";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import type { EnvironmentBuildCaptureInput } from "../application/environment/environmentBuild.js";
+import type { SeedInput } from "../application/environment/environmentSeeds.js";
+import type {
+  EnvironmentBuildCaptureInput,
+  classifyBuildCapture as classifyCapture,
+} from "../application/environment/environmentBuild.js";
 import type {
   EnvironmentExportFile,
   EnvironmentExportResult,
@@ -307,6 +311,7 @@ const exportEnvironmentCommand = async (
 };
 
 interface BuildArguments {
+  readonly seed?: readonly string[] | undefined;
   readonly capture: string;
   readonly directory?: string | undefined;
   readonly name?: string | undefined;
@@ -378,6 +383,49 @@ const inspectBuildHar = async (
   return file.ok ? file : err(cliError(file.error));
 };
 
+type CaptureReader = (
+  raw: string,
+  path: string,
+  format: EnvironmentBuildCaptureInput,
+  fieldPath: readonly (string | number)[],
+) => Promise<Result<EnvironmentExportFile, JsonValue>>;
+
+/** Parse the first equals sign only. File names can contain further equals signs. */
+const namedCaptures = (
+  specs: readonly string[],
+  classify: typeof classifyCapture,
+  readCapture: CaptureReader,
+): Result<SeedInput<JsonValue>[], AnalysisInputError> => {
+  const seeds: SeedInput<JsonValue>[] = [];
+  for (const [index, spec] of specs.entries()) {
+    const split = spec.indexOf("=");
+    if (split <= 0 || split === spec.length - 1)
+      return err(
+        new AnalysisInputError(
+          CLI_COMMANDS.environmentBuild,
+          { userMessage: "Pass each --seed as NAME=CAPTURE." },
+          [
+            {
+              path: ["seeds", index],
+              reason: "invalid_value",
+              message: "Expected NAME=CAPTURE.",
+            },
+          ],
+        ),
+      );
+    const raw = spec.slice(split + 1);
+    const path = absoluteCallerPath(raw);
+    const fieldPath = ["seeds", index, "source"];
+    const format = classify(path, fieldPath);
+    if (!format.ok) return format;
+    seeds.push({
+      name: spec.slice(0, split),
+      read: () => readCapture(raw, path, format.value, fieldPath),
+    });
+  }
+  return ok(seeds);
+};
+
 /** Read the capture once, then build or plan the bundle from it. */
 const buildEnvironmentCommand = async (
   input: BuildArguments,
@@ -418,36 +466,43 @@ const buildEnvironmentCommand = async (
   const progress = (stage: string): void => {
     commandLogger.info({ stage }, "Building environment");
   };
-  let capture: EnvironmentExportFile;
-  if (kind.value === "har") {
-    progress("inspect");
-    const inspected = await inspectBuildHar(
-      capturePath,
-      input.capture,
-      input.captureTimeoutMs,
-      environment,
-      signal,
-    );
-    if (!inspected.ok) return inspected.error;
-    capture = inspected.value;
-  } else {
+  const readCapture: CaptureReader = async (raw, path, format, fieldPath) => {
+    if (format === "har") {
+      progress("inspect");
+      return inspectBuildHar(
+        path,
+        raw,
+        input.captureTimeoutMs,
+        environment,
+        signal,
+      );
+    }
     const { readEnvironmentExportFile } =
       await import("../application/environment/environmentExport.js");
     const read = await readEnvironmentExportFile(
       "evidence",
-      capturePath,
+      path,
       ENVIRONMENT_BUILD_OPERATION,
-      ["capture"],
+      fieldPath,
     );
-    if (!read.ok) return cliError(read.error);
-    capture = read.value;
-  }
+    return read.ok ? read : err(cliError(read.error));
+  };
+  const seeds = namedCaptures(
+    input.seed ?? [],
+    classifyBuildCapture,
+    readCapture,
+  );
+  if (!seeds.ok) return cliError(seeds.error);
+  const capture = await readCapture(input.capture, capturePath, kind.value, [
+    "capture",
+  ]);
+  if (!capture.ok) return capture.error;
   if (signal.aborted)
     return cliError(cancelledBy(CLI_COMMANDS.environmentBuild, signal));
-  const captureInput: EnvironmentBuildCaptureInput = kind.value;
-  const built = await buildEnvironment({
-    capture,
-    captureInput,
+  const built = await buildEnvironment<JsonValue>({
+    capture: capture.value,
+    seeds: seeds.value,
+    captureInput: kind.value,
     capturePath,
     templateRules: input.formatRulesOnly
       ? []
@@ -467,8 +522,17 @@ const buildEnvironmentCommand = async (
   });
   return built.ok
     ? (built.value as unknown as JsonValue)
-    : cliError(built.error);
+    : built.error instanceof AnalysisError
+      ? cliError(built.error)
+      : built.error;
 };
+
+const seedOption = z
+  .array(z.string())
+  .optional()
+  .describe(
+    "Additional starting state as NAME=CAPTURE (.har or capture Evidence .json). Repeat with unique kebab-case names. Record full unfiltered reads before writes",
+  );
 
 /** Register the one-step build from a recorded capture to a bundle folder. */
 const registerBuildCommand = (
@@ -499,6 +563,7 @@ const registerBuildCommand = (
           .describe(
             "Env folder and env id (kebab-case); default the manifest's name, or the capture file's name when the origin is a loopback or IP address",
           ),
+        seed: seedOption,
         templateRule: z
           .array(z.enum(TEMPLATE_RULES))
           .optional()
@@ -531,6 +596,7 @@ const registerBuildCommand = (
                 capture: args.capture,
                 directory: args.directory,
                 name: options.name,
+                seed: options.seed,
                 templateRule: options.templateRule,
                 formatRulesOnly: options.formatRulesOnly,
                 packageTarball: options.packageTarball,
@@ -550,6 +616,7 @@ const registerBuildCommand = (
           name: "export_environment_bundle",
           flags: {
             name: "--name",
+            seeds: "--seed",
             template_rules: "--template-rule",
             package_tarball: "--package-tarball",
             dry_run: "--dry-run",
@@ -578,6 +645,7 @@ const evidenceOption = z
   );
 
 interface CompareArguments {
+  readonly initialState?: string | undefined;
   readonly manifest: string;
   readonly evidence: string;
   readonly probes: readonly string[];
@@ -595,6 +663,11 @@ const compareEnvironmentCommand = async (
   if (!manifest.ok) return manifest.error;
   const evidence = await read(input.evidence);
   if (!evidence.ok) return evidence.error;
+  const initialState =
+    input.initialState === undefined
+      ? undefined
+      : await read(input.initialState);
+  if (initialState !== undefined && !initialState.ok) return initialState.error;
   const probes = [];
   for (const path of input.probes) {
     const probe = await read(path);
@@ -615,6 +688,7 @@ const compareEnvironmentCommand = async (
     source: source.value,
     captureValue: evidence.value,
     probes,
+    initialState: initialState?.value,
     operation: CLI_COMMANDS.environmentCompare,
   });
   return report.ok
@@ -630,6 +704,11 @@ const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
     args: z.object({ manifest: manifestArgument }),
     options: z.object({
       evidence: evidenceOption,
+      initialState: localPathStringSchema
+        .optional()
+        .describe(
+          "Load this rea-state/v1 JSON document before each probe, for example a file from the bundle’s seeds directory",
+        ),
       probe: z
         .array(z.string())
         .min(1)
@@ -643,6 +722,7 @@ const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
           manifest: args.manifest,
           evidence: options.evidence,
           probes: options.probe,
+          initialState: options.initialState,
         }),
       ),
   });

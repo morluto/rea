@@ -1698,7 +1698,7 @@ return and do not establish.
 
 ## Build an environment bundle
 
-`rea environment-build <capture> [dir] [--name <name>] [--template-rule <rule> ...]
+`rea environment-build <capture> [dir] [--name <name>] [--seed <name=capture> ...] [--template-rule <rule> ...]
 [--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>] [--dry-run]` builds the bundle
 `environment-export` writes from one recorded capture: a `.har` file, which it
 inspects as `inspect-web-network-capture` does, or capture Evidence JSON from
@@ -1706,7 +1706,7 @@ inspects as `inspect-web-network-capture` does, or capture Evidence JSON from
 the environment manifest from the in-memory Evidence with the opt-in rules
 `after-uid-literal`, `opaque-token`, `sibling-variance` and `prefix-variance`
 unless `--template-rule` or `--format-rules-only` selects others, prepares the
-state, and writes the bundle; every file is byte-identical to the three-step
+state, and writes the bundle. Without seeds every file is byte-identical to the three-step
 path's when that path lists the same rules in the views' order and exports
 under the build's name. A loopback or IP-literal capture is named after its file unless `--name`
 is given. It prints one JSON report: the capture and manifest identities, the
@@ -1717,6 +1717,9 @@ command. `--dry-run` writes nothing and may omit the directory.
 ```sh
 rea environment-build grafana.har ./grafana --json
 ```
+
+Repeat `--seed name=capture` to derive [alternative starting states](../agent-environments.md#use-several-starting-states)
+for those same tools. Use complete reads from the same origin before any writes.
 
 See [agent environments](../agent-environments.md#build-a-bundle-in-one-step)
 for the report, the hints and what the bundle ships.
@@ -1773,9 +1776,10 @@ separate obligation.
 
 ## Compare an environment with its application
 
-`rea environment-compare <manifest.json> --evidence <capture.json> --probe <probe.json> [--probe <probe.json> ...]`
+`rea environment-compare <manifest.json> --evidence <capture.json> [--initial-state <state.json>] --probe <probe.json> [--probe <probe.json> ...]`
 compares the environment the pair serves with probe captures of the application it came from. Each probe is capture
-Evidence of one call sequence recorded against the application after a reset; the environment's state is reset before
+Evidence of one call sequence recorded against the application after a reset. The environment loads the selected
+`rea-state/v1` document or resets to the primary capture before
 each probe, every request to the application's origin is answered as the served environment answers it, and the
 answer is compared with the application's after ids are mapped and clocks and generated values are normalised. The command reads files only and
 makes no network call. It prints the report and exits `0`, or prints a structured `invalid_request` error and exits `1`

@@ -17,7 +17,7 @@ export const ENVIRONMENT_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      "Write an agent environment bundle from capture_browser_scenario Evidence or HAR inspect_web_network_capture Evidence to an absent absolute output_directory whose parent exists. Copies complete capture Evidence, including recorded bodies, and derives replay/state read tools and served/withheld writes with coverage and next-recording hints. Preview the same coverage with inspect_analysis_view kind environment-coverage. dry_run reports without writing but still validates the destination. Uses default template rules, reads only selected Evidence and optional package_tarball, and writes only that directory; no network access. The bundle README explains agentenv use. Destination refusals name this tool; other failures name their export stage.",
+      "Write an agent environment bundle from capture_browser_scenario Evidence or HAR inspect_web_network_capture Evidence to an absent absolute output_directory whose parent exists. Copies complete primary Evidence, including bodies, and derives read/write coverage and next-recording hints. Optional seeds supply named data/add states from same-origin captures starting with complete unfiltered GETs. Preview coverage with inspect_analysis_view kind environment-coverage. dry_run reports without writing but validates the destination. Reads only selected Evidence and optional package_tarball. Writes only that directory, without network access. The bundle README explains agentenv use. Destination refusals name this tool; other failures name their export stage.",
     kind: "application",
     inputSchema: exportEnvironmentBundleInputSchema,
     outputSchema: environmentBuildReportSchema,

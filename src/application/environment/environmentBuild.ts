@@ -43,6 +43,7 @@ import {
   parseViewEvidence,
 } from "./environmentSource.js";
 import { prepareServedState } from "./environmentState.js";
+import type { EnvironmentSeed, SeedInput } from "./environmentSeeds.js";
 
 /** Operation name the build command's own refusals report; each stage keeps its own. */
 export const ENVIRONMENT_BUILD_OPERATION = "environment-build";
@@ -61,6 +62,7 @@ export type EnvironmentBuildCaptureInput = "har" | "evidence";
 /** A HAR file is inspected; a JSON file must already be capture Evidence. */
 export const classifyBuildCapture = (
   path: string,
+  fieldPath: readonly (string | number)[] = ["capture"],
 ): Result<EnvironmentBuildCaptureInput, AnalysisInputError> => {
   if (/\.har$/iu.test(path)) return ok("har");
   if (/\.json$/iu.test(path)) return ok("evidence");
@@ -72,7 +74,7 @@ export const classifyBuildCapture = (
       },
       [
         {
-          path: ["capture"],
+          path: fieldPath,
           reason: "invalid_value",
           expected: ".har or .json",
           message:
@@ -88,7 +90,9 @@ const canonicalTemplateRules = (
   rules: readonly TemplateRule[],
 ): TemplateRule[] => TEMPLATE_RULES.filter((rule) => rules.includes(rule));
 
-export interface EnvironmentBuildInput {
+export interface EnvironmentBuildInput<Failure = AnalysisError> {
+  /** Open additional captures sequentially. A CLI capture failure has already been projected. */
+  readonly seeds?: readonly SeedInput<Failure>[] | undefined;
   /** The capture Evidence the bundle ships, read or serialized once. */
   readonly capture: EnvironmentExportFile;
   readonly captureInput: EnvironmentBuildCaptureInput;
@@ -218,7 +222,7 @@ const missingDirectory = (): AnalysisInputError =>
 
 /** The given name; else the manifest's, unless its origin is anonymous, when the capture file names it. */
 const environmentName = (
-  input: EnvironmentBuildInput,
+  input: Pick<EnvironmentBuildInput, "name" | "capturePath">,
   manifest: { readonly name: string; readonly origin: string },
   warnings: EnvironmentBuildWarning[],
 ): Result<string | undefined, AnalysisInputError> => {
@@ -245,9 +249,9 @@ const shellWord = (path: string): string =>
  * the bundle with the export unless this is a dry run. Every file equals what
  * inspect-analysis-view and environment-export produce from the same capture.
  */
-export const buildEnvironment = async (
-  input: EnvironmentBuildInput,
-): Promise<Result<EnvironmentBuildReport, AnalysisError>> => {
+export const buildEnvironment = async <Failure = AnalysisError>(
+  input: EnvironmentBuildInput<Failure>,
+): Promise<Result<EnvironmentBuildReport, AnalysisError | Failure>> => {
   if (input.directory === undefined && !input.dryRun)
     return err(missingDirectory());
   if (new Set(input.templateRules).size !== input.templateRules.length)
@@ -316,9 +320,26 @@ export const buildEnvironment = async (
     ...credentialScanWarnings(recorded.value),
     ...savedCredentialWarnings(capture.parameters),
   );
+  let seeds: EnvironmentSeed[] = [];
+  if (input.seeds?.length) {
+    input.progress?.("seeds");
+    const { buildEnvironmentSeeds } = await import("./environmentSeeds.js");
+    const result = await buildEnvironmentSeeds({
+      operation: ENVIRONMENT_BUILD_OPERATION,
+      source: source.value,
+      state: served.state,
+      name,
+      seeds: input.seeds,
+      signal: input.signal,
+    });
+    if (!result.ok) return result;
+    seeds = result.value;
+    for (const seed of seeds) warnings.push(...seed.warnings);
+  }
 
   const base = {
     name,
+    ...(seeds.length === 0 ? {} : { seeds: seeds.map((seed) => seed.report) }),
     capture: {
       evidence_id: capture.evidence_id,
       operation: capture.operation,
@@ -346,6 +367,7 @@ export const buildEnvironment = async (
     if (beforePlan !== undefined) return err(beforePlan);
     const plan = planEnvironmentBundle(source.value, {
       name,
+      seeds,
       packageTarball: input.packageTarball,
       served: () => served,
     });
@@ -388,6 +410,7 @@ export const buildEnvironment = async (
   if (beforeWrite !== undefined) return err(beforeWrite);
   input.progress?.("bundle");
   const exported = await exportEnvironmentBundle({
+    seeds,
     manifest: manifest.value,
     evidence: input.capture,
     source: source.value,
