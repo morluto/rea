@@ -41,10 +41,27 @@ export interface PeCertificateDecodeAllowance {
   readonly limit: number;
 }
 
-/** Why SignerInfo signedAttrs were refused, and the attribute type involved. */
+/**
+ * Why SignerInfo signedAttrs were refused, and the attribute type involved.
+ * - `absent`: no signedAttrs field, although eContentType is not id-data.
+ * - `malformed`: an attribute is not SEQUENCE { OBJECT IDENTIFIER, SET }.
+ * - `missing`: signedAttrs lacks a required attribute.
+ * - `repeated`: a required attribute appears more than once.
+ * - `invalid-value`: a required attribute does not hold one value of its type.
+ * - `mismatched`: the content-type value differs from eContentType.
+ */
 export interface PeSignedAttributeDefect {
-  readonly reason: "malformed" | "missing" | "repeated" | "invalid-value";
-  /** Dotted OID; null when a malformed attribute has no readable type. */
+  readonly reason:
+    | "absent"
+    | "malformed"
+    | "missing"
+    | "repeated"
+    | "invalid-value"
+    | "mismatched";
+  /**
+   * Dotted OID; null when signedAttrs is absent or a malformed attribute has
+   * no readable type.
+   */
   readonly attribute: string | null;
 }
 
@@ -675,12 +692,16 @@ const signerIdentifier = (
   );
 };
 
+const ID_DATA = "1.2.840.113549.1.7.1";
+const CONTENT_TYPE_ATTRIBUTE = "1.2.840.113549.1.9.3";
+const MESSAGE_DIGEST_ATTRIBUTE = "1.2.840.113549.1.9.4";
+
 // RFC 5652 5.3 and 11.1-11.2: present signedAttrs MUST hold one content-type
 // and one message-digest attribute, each with a single value of its type.
 // Without the digest, the signature does not cover the signed content.
 const REQUIRED_SIGNED_ATTRIBUTES = [
-  ["1.2.840.113549.1.9.3", "content-type", 0x06, "OBJECT IDENTIFIER"],
-  ["1.2.840.113549.1.9.4", "message-digest", 0x04, "OCTET STRING"],
+  [CONTENT_TYPE_ATTRIBUTE, "content-type", 0x06, "OBJECT IDENTIFIER"],
+  [MESSAGE_DIGEST_ATTRIBUTE, "message-digest", 0x04, "OCTET STRING"],
 ] as const;
 
 const signedAttributeFailure = (
@@ -706,8 +727,13 @@ const signedAttributeOid = (node: Asn1BerNode | undefined): string | null => {
 // signedAttrs is a SET OF Attribute. An element that is not
 // SEQUENCE { OBJECT IDENTIFIER, SET } is malformed DER even when its type is
 // optional, and Windows CryptMsg refuses that SignerInfo too. The values of
-// other attributes are not interpreted here.
-const requireSignedAttributes = (node: Asn1BerNode): void => {
+// other attributes are not interpreted here. The content-type value MUST equal
+// the encapsulated content type (RFC 5652 11.1). The message digest is not
+// recomputed: that belongs to signature verification.
+const requireSignedAttributes = (
+  node: Asn1BerNode,
+  encapsulatedContentType: string,
+): void => {
   const found = new Map<string, Asn1BerNode>();
   for (const attribute of node.children) {
     const [oid, values] = attribute.tag === 0x30 ? attribute.children : [];
@@ -748,11 +774,21 @@ const requireSignedAttributes = (node: Asn1BerNode): void => {
         `SignerInfo ${label} attribute does not hold one ${typeName} value.`,
       );
   }
+  // Compared only once both required attributes are present and well formed.
+  const contentType = signedAttributeOid(
+    found.get(CONTENT_TYPE_ATTRIBUTE)?.children[0],
+  );
+  if (contentType !== encapsulatedContentType)
+    return signedAttributeFailure(
+      { reason: "mismatched", attribute: CONTENT_TYPE_ATTRIBUTE },
+      `SignerInfo content-type attribute ${String(contentType)} does not match eContentType ${encapsulatedContentType}.`,
+    );
 };
 
 const parseSigner = (
   node: Asn1BerNode,
   names: DecodedNameBudget,
+  encapsulatedContentType: string,
 ): ParsedSigner => {
   const children = sequence(node, "SignerInfo");
   const version = children[0];
@@ -780,7 +816,7 @@ const parseSigner = (
   const authenticated = children[cursor]?.tag === 0xa0;
   if (authenticated) {
     requireDefiniteEncoding(children[cursor]!, "SignerInfo signedAttrs");
-    requireSignedAttributes(children[cursor]!);
+    requireSignedAttributes(children[cursor]!, encapsulatedContentType);
     cursor += 1;
   }
   const signatureAlg = children[cursor];
@@ -810,6 +846,14 @@ const parseSigner = (
   }
   if (cursor !== children.length)
     return fail("SignerInfo has unexpected trailing fields.");
+  // RFC 5652 5.3: signedAttrs MUST be present unless eContentType is id-data.
+  // Checked after the fields so a mis-tagged or cut-off SignerInfo stays a
+  // structural failure.
+  if (!authenticated && encapsulatedContentType !== ID_DATA)
+    return signedAttributeFailure(
+      { reason: "absent", attribute: null },
+      `SignerInfo lacks signedAttrs for eContentType ${encapsulatedContentType}.`,
+    );
   return {
     digest_algorithm_oid: algorithmOid(digestAlg),
     signature_algorithm_oid: algorithmOid(signatureAlg),
@@ -846,6 +890,9 @@ const parseSignedData = (
     encapContentInfo.children[0]?.tag !== 0x06
   )
     return fail("SignedData is missing encapContentInfo.");
+  const encapsulatedContentType = decodeOid(
+    encapContentInfo.children[0]!.content,
+  );
   const digest_algorithm_oids = digestSet.children.map(algorithmOid);
   // RFC 5652 order: [0] certificates, [1] crls, both optional, then the
   // required signerInfos SET as the final field.
@@ -865,7 +912,7 @@ const parseSignedData = (
     parseCertificate(certificate, names),
   );
   const signers = signerSet.children.map((signer) =>
-    parseSigner(signer, names),
+    parseSigner(signer, names, encapsulatedContentType),
   );
   return {
     content_type_oid: "1.2.840.113549.1.7.2",
