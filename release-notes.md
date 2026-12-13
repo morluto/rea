@@ -465,6 +465,7 @@
 * **sqlite:** preserve large cells when inspecting UTF-16 databases ([#19103](https://github.com/morluto/rea/issues/19103)) ([12d687b](https://github.com/morluto/rea/commit/12d687b943c680bec1caeaac5e17c27569899200))
 * **tar:** account for retained pax owner names ([#15195](https://github.com/morluto/rea/issues/15195)) ([2f01f65](https://github.com/morluto/rea/commit/2f01f653cee86e3544f0e8fb892453c024d7e32d))
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
+* **tar:** keep gzip tar members when non-zero bytes follow the stream ([#19024](https://github.com/morluto/rea/issues/19024)) ([37bbd22](https://github.com/morluto/rea/commit/37bbd22ca2854bf933cc9cb16095cffef71ee85d))
 * **tar:** read archives with binary extended attributes ([#15431](https://github.com/morluto/rea/issues/15431)) ([4d183de](https://github.com/morluto/rea/commit/4d183de844e88353f846d71f97ad4560498de267))
 * **tar:** recognize gzip archives with long comments ([#16188](https://github.com/morluto/rea/issues/16188)) ([0a71a25](https://github.com/morluto/rea/commit/0a71a25e4d22d1d5e3f2e0e5202dddd20bb77617))
 * **tar:** report per-file headers without a following member ([#18373](https://github.com/morluto/rea/issues/18373)) ([a9af923](https://github.com/morluto/rea/commit/a9af92338a22419a275b66fd8a16bddb69d527c0))
