@@ -595,14 +595,20 @@ describe("bounded command descendant stop", () => {
         }
         return originalProcessKill(pid, signal);
       }) as typeof process.kill);
+      const started = performance.now();
       let grandchild: number | undefined;
       try {
-        const { output, stopMs } = await execAfterReady(
-          "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); setInterval(()=>{},1e9);",
+        const output = await execFileBoundedOutput(
+          process.execPath,
+          [
+            "-e",
+            "const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e','setInterval(()=>{},1e9)'],{detached:true,stdio:'inherit'}); child.unref(); process.stderr.write(String(child.pid)+'\\n'); setInterval(()=>{},1e9);",
+          ],
+          { env: process.env, limit, timeoutMs: 200 },
         );
         grandchild = Number(output.stderr.trim().split(/\s+/u).at(-1));
-        expect(stopMs).toBeGreaterThanOrEqual(4_500);
-        expect(stopMs).toBeLessThan(12_000);
+        expect(performance.now() - started).toBeGreaterThanOrEqual(4_500);
+        expect(performance.now() - started).toBeLessThan(12_000);
         expect(output.stopped).toBe("timeout");
         expect(output.signalDelivered).toBe(delivered);
         expect(Number.isInteger(grandchild)).toBe(true);
