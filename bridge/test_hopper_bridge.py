@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import socket
+import threading
 import unittest
 
 BRIDGE_PATH = Path(__file__).resolve().parent / "hopper_bridge.py"
@@ -443,6 +445,65 @@ class HopperBridgeTest(unittest.TestCase):
             [row["address"] for row in bridge["_search_results"](doc, "procedure", {"pattern": "renamed_target", "mode": "literal", "case_sensitive": False})],
             ["0x1000"],
         )
+
+
+class HopperBridgeAuthTest(unittest.TestCase):
+    TOKEN = "a" * 64
+
+    def serve(self, frames):
+        bridge = load_bridge()
+        bridge["REA_TOKEN"] = self.TOKEN
+        dispatched = []
+        bridge["_dispatch"] = lambda method, params: dispatched.append(method) or {"ok": True}
+        server_side, client_side = socket.socketpair()
+        client_side.settimeout(5)
+        thread = threading.Thread(
+            target=bridge["_serve_connection"], args=(server_side,), daemon=True
+        )
+        thread.start()
+        replies = []
+        reader = client_side.makefile("rb")
+        for frame in frames:
+            client_side.sendall(frame if isinstance(frame, bytes) else frame.encode())
+            while True:
+                line = reader.readline()
+                if not line:
+                    replies.append(None)
+                    break
+                message = json.loads(line)
+                if "result" in message or "error" in message:
+                    replies.append(message)
+                    break
+        reader.close()
+        client_side.close()
+        thread.join(timeout=5)
+        return replies, dispatched
+
+    def frame(self, request_id, token, method="health", params=None):
+        return json.dumps(
+            {"id": request_id, "token": token, "method": method, "params": params or {}},
+            separators=(",", ":"),
+        ) + "\n"
+
+    def test_oversized_first_frame_is_refused_before_dispatch(self):
+        big = self.frame(1, self.TOKEN, params={"blob": "x" * 8192})
+        replies, dispatched = self.serve([big])
+        self.assertEqual(dispatched, [])
+        self.assertIn("error", replies[0])
+
+    def test_wrong_token_is_rejected_before_json_parsing(self):
+        # The payload after the token is not valid JSON. If the bridge parsed
+        # first, the reply would be a JSON error instead of an auth error.
+        broken = '{"id":1,"token":"%s","method":' % ("b" * 64) + "\n"
+        replies, dispatched = self.serve([broken])
+        self.assertEqual(dispatched, [])
+        self.assertEqual(replies[0]["error"]["type"], "authorization")
+
+    def test_large_request_is_admitted_after_authentication(self):
+        big = self.frame(2, self.TOKEN, params={"blob": "x" * 8192})
+        replies, dispatched = self.serve([self.frame(1, self.TOKEN), big])
+        self.assertEqual(dispatched, ["health", "health"])
+        self.assertEqual(replies[1]["result"], {"ok": True})
 
 
 if __name__ == "__main__":
