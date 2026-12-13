@@ -1,4 +1,4 @@
-import { NativeOperationQueue } from "./NativeOperationQueue.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   bindArtifactFileCleanup,
@@ -238,7 +238,7 @@ const ATTACH_REMEDIATION =
 /** Production tracer: `lldb --batch` running the REA LLDB bridge. */
 export class LldbCallTracer implements NativeCallTracer {
   private readonly environment: NodeJS.ProcessEnv;
-  readonly #operations = new NativeOperationQueue();
+  readonly #operations = new SerialTaskQueue();
   #pendingCleanup: RetainedLldbResources | undefined;
   readonly #inspectionResources = new ArtifactResourceScope();
   /** Resolver supervisors owned by this tracer, distinct from the shared Darwin reader. */
@@ -290,7 +290,6 @@ export class LldbCallTracer implements NativeCallTracer {
       targetStopped: true,
       identityInspections: [],
     };
-    let primaryFailure: AnalysisError | undefined;
     const finalized = await runOwned(
       async (): Promise<Result<NativeCallTrace, AnalysisError>> => {
         try {
@@ -332,10 +331,8 @@ export class LldbCallTracer implements NativeCallTracer {
         providerId: PROVIDER,
         operation: OPERATION,
         signal,
-        inspectPrimary: (primary) => {
-          if (!primary.ok) primaryFailure = primary.error;
-        },
-        close: async () => {
+        close: async (primary) => {
+          const primaryFailure = primary.ok ? undefined : primary.error;
           if (owner.files.hasPending) this.#pendingCleanup = owner;
           if (this.#pendingCleanup === owner) {
             // A primary that already reports this cleanup keeps owning it;

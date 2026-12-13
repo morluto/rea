@@ -38,7 +38,7 @@ export const buildJavaScriptApplicationChangeGraph = (
     compareUnicodeCodePoints(left.node_id, right.node_id),
   );
   const retained = new Set(mergedNodes.map(({ node_id }) => node_id));
-  const preferredRoots = uniqueSorted([
+  const rootNodeIds = uniqueSorted([
     ...input.right.root_node_ids,
     ...input.left.root_node_ids,
   ]).filter((nodeId) => retained.has(nodeId));
@@ -59,7 +59,6 @@ export const buildJavaScriptApplicationChangeGraph = (
     changedFromEdge(item, input, retained, leftById, rightById),
   );
   const candidateEdges = uniqueEdges([...sourceEdges, ...comparisonEdges]);
-  const rootNodeIds = preferredRoots.filter((nodeId) => retained.has(nodeId));
   const fallbackRoot = mergedNodes[0]?.node_id;
   const steps = createImmutableJavaScriptApplicationGraphSteps({
     schema: "JavaScriptApplicationGraph",

@@ -116,6 +116,15 @@ describe("CLI output argument boundary", () => {
   });
 });
 
+it.each([false, true])(
+  "preserves strings containing exact JSON numeric literals (terminal: %s)",
+  (stdoutIsTerminal) => {
+    const values = ["[9007199254740993]", "[1e400]"];
+    const output = renderCliDocument(values, "json", stdoutIsTerminal);
+    expect(JSON.parse(output)).toEqual(values);
+  },
+);
+
 it("keeps an empty-object array under its Markdown heading", () => {
   expect(renderCliDocument({ empty: [{}] }, "md", false)).toBe(
     "## empty\n\n\\[\\{\\}\\]\n",
@@ -284,7 +293,8 @@ describe("CLI output filter slice validation", () => {
     "name,providers[",
     "][,]",
     "providers],name[0,1]",
-  ])("rejects %s before the filter parser runs", (filter) => {
+    "providers[0]].name",
+  ])("rejects malformed filter %s during argument validation", (filter) => {
     expect(
       outputValidation(["providers", "--json", "--filter-output", filter]),
     ).toMatchObject({ ok: false, code: "INVALID_OUTPUT_FILTER" });
@@ -300,6 +310,7 @@ describe("CLI output filter slice validation", () => {
       ],
       ["--filter-output", "capabilities[-1,].provider.id"],
       ["--filter-output", "capabilities[[0,1]"],
+      ["--filter-output", "capabilities[[0,1],open"],
     ])
       expect(outputValidation(arguments_)).toEqual({
         ok: true,

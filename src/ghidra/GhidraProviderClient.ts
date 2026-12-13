@@ -1,6 +1,7 @@
 import { retainCloseOutcome } from "../domain/engineCloseReport.js";
 import {
   projectSessionError,
+  type GhidraMainEntryHint,
   type GhidraProjection,
 } from "./GhidraSessionErrorProjection.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
@@ -657,6 +658,20 @@ export const createGhidraProviderClient = (input: {
     ...(target.architecture === "mips"
       ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
       : []),
+    ...(target.format === "elf" &&
+    target.architecture === "arm" &&
+    pinnedLanguage !== undefined
+      ? [
+          "The ARM lane pins the ARM:LE:32:v7 import language and checks it after import; Ghidra header auto-selection is not used for this admission.",
+        ]
+      : []),
+    ...(target.kind === "executable" &&
+    target.architecture === "arm" &&
+    target.format === "elf"
+      ? [
+          "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+        ]
+      : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
       ? [
           "The ELF header declares no ABI field and no ABI flags record was observed; o32 calling conventions are an analysis assumption of this lane, not a declared fact.",
@@ -879,7 +894,7 @@ export const createGhidraProviderClient = (input: {
     request: Readonly<Record<string, JsonValue>>,
     signal: AbortSignal | undefined,
   ): Promise<{
-    readonly hint?: string;
+    readonly hint?: GhidraMainEntryHint;
     readonly cleanupFailure?: AnalysisError;
   }> => {
     if (
@@ -919,7 +934,7 @@ export const createGhidraProviderClient = (input: {
     // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};
     return {
-      hint: `Retry the same operation at Ghidra procedure address ${address} (Mach-O LC_MAIN file offset ${fileOffset}) by setting procedure to "${address}".`,
+      hint: { address, fileOffset },
     };
   };
   let projectHistory: Evidence | undefined;

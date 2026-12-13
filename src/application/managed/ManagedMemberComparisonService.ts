@@ -84,8 +84,6 @@ export const executeManagedMemberComparison = (
     },
   );
   const evidence = createManagedMemberComparisonEvidence(
-    left.value.evidence,
-    right.value.evidence,
     result,
     options.selection,
   );
@@ -133,8 +131,6 @@ export const compareManagedMembersExecution = (
 };
 
 const createManagedMemberComparisonEvidence = (
-  left: Evidence,
-  right: Evidence,
   result: ManagedMemberComparisonResult,
   selection?: ManagedMemberComparisonSelection,
 ): Evidence =>
@@ -145,8 +141,8 @@ const createManagedMemberComparisonEvidence = (
       predicateType: "rea.managed-member-comparison",
       operation: "compare_managed_members",
       parameters: {
-        left_evidence_id: left.evidence_id,
-        right_evidence_id: right.evidence_id,
+        left_evidence_id: result.left.evidence_id,
+        right_evidence_id: result.right.evidence_id,
         ...(selection === undefined
           ? {}
           : {

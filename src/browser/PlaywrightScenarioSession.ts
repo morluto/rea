@@ -20,7 +20,7 @@ import type {
 } from "./BrowserScenarioSessionPort.js";
 import { BrowserScenarioSecrets } from "./BrowserScenarioSecrets.js";
 import {
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   openPlaywrightScenarioBrowser,
   throwIfScenarioCancelled,
   type PlaywrightScenarioBrowserReleaseGate,
@@ -460,12 +460,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         ]);
       };
       const recovery = new AnalysisCleanupLease(cleanup, opened.cleanup);
-      try {
-        return await failBrowserScenarioOperation(recovery, cause);
-      } catch (failure: unknown) {
-        if (failure !== cause) options.retainCleanup?.(recovery);
-        throw failure;
-      }
+      return await failBrowserOpen(recovery, cause, options.retainCleanup);
     }
   }
 

@@ -10,14 +10,11 @@ import {
   createEvidence,
   evidenceSubjectTarget,
   type Evidence,
-  type EvidenceSubjectTarget,
 } from "../../domain/evidence.js";
 import {
   managedApplicationGraphReferenceInputSchema,
   projectManagedGraph,
   readManagedGraphProjection,
-  type ManagedApplicationGraphResult,
-  type ParsedManagedGraphInput,
 } from "../../domain/managed/managedApplicationGraph.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
@@ -53,15 +50,29 @@ export const projectManagedApplicationGraphExecution = (
   if (!request.ok) return request;
   const projection = readManagedGraphProjection(request.value.input);
   if (!projection.ok) return projection;
+  const result = projectManagedGraph(projection.value);
   const { artifact, members, boundaries } = projection.value.sources;
+  const sources = [artifact, members, boundaries].flatMap((source) =>
+    source === undefined || source === null ? [] : [source.evidence],
+  );
+  const target = sources
+    .map(({ subject }) => evidenceSubjectTarget(subject))
+    .find((candidate) => candidate !== undefined);
   return ok({
-    evidence: createManagedApplicationGraphEvidence(
-      projection.value.sources,
-      projectManagedGraph(projection.value),
+    evidence: createEvidence(
+      target?.format === "pe"
+        ? target
+        : unknownTarget("derived-from-linked-evidence"),
+      MANAGED_WORKFLOW_PROVIDER,
+      {
+        predicateType: "rea.managed-application-graph",
+        operation: OPERATION,
+        parameters: { ...result.source_evidence },
+        ...inferredWorkflowObservation(result),
+      },
+      { immutable: true },
     ),
-    sources: [artifact, members, boundaries].flatMap((source) =>
-      source === undefined || source === null ? [] : [source.evidence],
-    ),
+    sources,
     unknown: undefined,
   });
 };
@@ -78,31 +89,4 @@ export const projectManagedApplicationGraphEvidence = (
     options,
   );
   return projected.ok ? ok(projected.value.evidence) : projected;
-};
-
-const createManagedApplicationGraphEvidence = (
-  input: ParsedManagedGraphInput,
-  result: ManagedApplicationGraphResult,
-): Evidence =>
-  createEvidence(
-    subjectTarget(input) ?? unknownTarget("derived-from-linked-evidence"),
-    MANAGED_WORKFLOW_PROVIDER,
-    {
-      predicateType: "rea.managed-application-graph",
-      operation: OPERATION,
-      parameters: { ...result.source_evidence },
-      ...inferredWorkflowObservation(result),
-    },
-    { immutable: true },
-  );
-
-const subjectTarget = (
-  input: ParsedManagedGraphInput,
-): EvidenceSubjectTarget | undefined => {
-  // Every subject is present; an unknown one names no file, so the first
-  // file subject among the inputs is the graph's target.
-  const target = [input.artifact, input.members, input.boundaries]
-    .map((source) => evidenceSubjectTarget(source?.evidence.subject))
-    .find((candidate) => candidate !== undefined);
-  return target?.format === "pe" ? target : undefined;
 };

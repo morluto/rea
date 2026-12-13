@@ -5,7 +5,6 @@ import type { ProcessCapture } from "../../domain/process/processCaptureParsing.
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
 import { parseProcessCapture } from "../../domain/process/processCaptureParsing.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   createProcessTerminalFinalizer,
@@ -77,7 +76,7 @@ import {
 } from "./ProcessCaptureJournal.js";
 import { makeProcessCaptureEnvironment } from "./ProcessCaptureEnvironment.js";
 import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
-import { processCaptureOwnershipUnavailableReason } from "./ProcessCaptureCapability.js";
+import { processCaptureOwnershipRefusal } from "./ProcessCaptureCapability.js";
 import {
   createProcessCaptureProgressTracker,
   type ProcessCaptureProgress,
@@ -1147,16 +1146,8 @@ export const captureProcessScenario = async (
   resourceScope?: ProcessCaptureResourceScope,
   finalizationHost?: FinalizationHost,
 ): Promise<Result<ProcessCapture, ProcessCaptureError | AnalysisError>> => {
-  const ownershipReason = processCaptureOwnershipUnavailableReason(platform);
-  if (ownershipReason !== undefined)
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        "rea-process",
-        "capture_process_scenario",
-        ownershipReason,
-        { userMessage: ownershipReason },
-      ),
-    );
+  const unsupported = processCaptureOwnershipRefusal(platform);
+  if (unsupported !== undefined) return err(unsupported);
   const runResourceScope = resourceScope ?? new ProcessCaptureResourceScope();
   const execute = async (): Promise<
     Result<ProcessCapture, ProcessCaptureError | AnalysisError>

@@ -119,7 +119,11 @@ is not a recommendation to change it. Do not invent a setting. Host memory and
 When `details.failure_kind` is present, use it to identify the failure and
 the top-level `retry_class` to decide whether to repeat the call. Use
 `details.path` to identify the affected input and `details.reason` to explain
-the failure to the user. Use the structured fields for decisions.
+the failure to the user. REA 7.0 replaced `details.format_failure` with
+`details.failure_kind`. For example, `unsupported_target` can identify a
+`malformed` or `truncated` input. A `host_io_failed` result identifies an I/O
+failure. For partial results, read the reported coverage and limits before
+deciding whether more work is needed.
 
 - `changed` (`artifact_changed`, `retry_class: "same_call"`): the input
   changed during the read. Wait for it to stabilize, then retry with backoff.
@@ -227,14 +231,24 @@ choice, not a prerequisite for every REA task.
 
 ## Repair an editable REA limit
 
-If `details.limit` names an editable setting and its bounds, call
-`update_analysis_settings` directly with a `changes` entry containing `setting`,
-`action: "set"` and `value`. `inspect_analysis_settings` is optional when those
-facts are already present. Retry the same input after work and cleanup settle.
+When a budget refusal returns `details.refusal` or `details.limit`, use the
+reported control and `remediation.action` to choose the next step.
+
+- For `fixed_ceiling`, follow the reported narrowing advice. Also narrow the
+  request or choose a smaller input if an adjustable value is already at its
+  maximum or `required_value` exceeds that maximum.
+- For a per-call `parameter` or adjustable `control`, pass a larger value
+  within the reported range and at least `required_value` when present.
+- For an editable `rea-runtime` setting, use `update_analysis_settings` with a
+  `changes` entry naming the `setting`, `action: "set"` and `value`. For
+  `rea-invocation`, pass the reported `parameter` on the next command or set
+  the reported `environment` before launching it.
+
 Runtime defaults affect new work only; explicit per-call arguments take
 precedence and must be corrected directly when selected. Reset restores launch
 values. Updates survive target close/open but disappear on REA restart. They do
-not edit host deadlines, response buffers, registrations or fixed limits.
+not edit host deadlines, response buffers, registrations or fixed limits. See
+[limits and recovery](https://github.com/morluto/rea/blob/main/docs/reference/limits-and-recovery.md#what-agents-do).
 
 ## Continue through an installed CLI
 
@@ -256,15 +270,12 @@ For a user-supplied JavaScript tree or ASAR, select output files in the authoriz
 workspace and save complete Evidence before reading a view:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > app-evidence.json
-jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
-rea inspect-analysis-view app-view.json
+rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
-These commands do not register MCP or install an analysis engine. CLI JavaScript
-JSON is complete and can be very large; redirect it rather than loading it into
-context. Use an existing JSON processor if `jq` is absent, without installing
-one just for this recipe. Inspect a module page or item using the same inline
-source and the [JavaScript recipes](javascript-applications.md). Preserve graph
+The first command writes the complete Evidence to disk. The second reads that
+file and prints a summary. For a module page or item, use the same file source
+with a view from the [JavaScript recipes](javascript-applications.md). Preserve graph
 coverage, limitations and unknowns. Native CLI analysis still requires its
 selected engine, and all CLI operations retain the host's execution permissions.

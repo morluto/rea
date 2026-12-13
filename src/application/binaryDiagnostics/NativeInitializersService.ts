@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
@@ -20,13 +21,7 @@ import {
 const OPERATION = "inspect_native_initializers";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NativeInitializersService {
-  constructor(readonly provider: NativeInitializersPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class NativeInitializersService extends BinaryDiagnosticService<NativeInitializersPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
