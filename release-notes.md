@@ -262,6 +262,7 @@
 * **devicetree:** bound retained node and reference pages by bytes ([#17812](https://github.com/morluto/rea/issues/17812)) ([5a65c66](https://github.com/morluto/rea/commit/5a65c66b4ebeadc1fc6950ddbc56b6fd07fccd58))
 * **devicetree:** keep limit recovery out of the refusal reason ([#15443](https://github.com/morluto/rea/issues/15443)) ([91b9999](https://github.com/morluto/rea/commit/91b9999d99fcc726346593d78a10626b2256a29f))
 * **devicetree:** read later FDT versions backwards compatible with v17 ([#14136](https://github.com/morluto/rea/issues/14136)) ([eb5cd34](https://github.com/morluto/rea/commit/eb5cd34258f35b7f12602c9fc95c4c9509c7be10))
+* **doctor:** check Hopper's Python framework on macOS ([#13167](https://github.com/morluto/rea/issues/13167)) ([3d04479](https://github.com/morluto/rea/commit/3d0447938417d51b4f0f4658515709ef0362efc2))
 * **doctor:** omit package-runner cache shims from installations ([#15059](https://github.com/morluto/rea/issues/15059)) ([66ed787](https://github.com/morluto/rea/commit/66ed78735aab6490dd034b541b12d4d167ad47f8))
 * **doctor:** report configured WABT directory and origin ([#18189](https://github.com/morluto/rea/issues/18189)) ([2d62d5d](https://github.com/morluto/rea/commit/2d62d5d5186c2441f8add6b4c76fd077b8db7310))
 * **doctor:** stop offering Hopper setup where its installer cannot run ([#15633](https://github.com/morluto/rea/issues/15633)) ([6943bc3](https://github.com/morluto/rea/commit/6943bc32b5ec052927d32971f70e6f2431c60b39))
