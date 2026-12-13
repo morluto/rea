@@ -1,0 +1,390 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { afterEach, expect, it, vi, type MockInstance } from "vitest";
+
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { RegularFileChangedError } from "../filesystem/RegularFile.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+
+import { createGhidraTargetSnapshot } from "./GhidraTargetSnapshot.js";
+import {
+  companionDwarfPath,
+  ghidraCompanionDsymDigest,
+} from "./GhidraCompanionDsym.js";
+
+const controls = vi.hoisted(() => ({
+  read: undefined as
+    | ((handle: import("node:fs/promises").FileHandle) => void)
+    | undefined,
+  closeFailure: undefined as ((path: string) => boolean) | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    rm: vi.fn(actual.rm),
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      // Hook every companion DWARF member open, source and staged; only the
+      // source is chunk-read, so the read spy never affects the staged copy.
+      // Match both separators: the fixture joins platform-native paths.
+      if (/Contents[\\/]Resources[\\/]DWARF[\\/]/.test(String(args[0]))) {
+        controls.read?.(handle);
+        if (controls.closeFailure?.(String(args[0]))) {
+          // The first close fails without invalidating the descriptor, so the
+          // retained-lease retry in the resource scope can really close it.
+          const close = handle.close.bind(handle);
+          let reported = false;
+          handle.close = async () => {
+            if (reported) {
+              await close();
+              return;
+            }
+            reported = true;
+            throw new Error("controlled companion descriptor close failure");
+          };
+        }
+      }
+      return handle;
+    },
+  };
+});
+
+const fixture = async () => {
+  const root = await createTestTempDirectory("rea-ghidra-target-snapshot-");
+  const runtime = join(root, "runtime");
+  const source = join(root, "source.bin");
+  const bytes = Buffer.from("staged ghidra target bytes");
+  await writeFile(source, bytes);
+  await mkdir(runtime);
+  return {
+    root,
+    runtime,
+    source,
+    bytes,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+};
+
+const writeCompanionDwarf = async (root: string, bytes: Buffer) => {
+  const dwarf = join(
+    root,
+    "source.bin.dSYM",
+    "Contents",
+    "Resources",
+    "DWARF",
+    "source.bin",
+  );
+  await mkdir(join(root, "source.bin.dSYM", "Contents", "Resources", "DWARF"), {
+    recursive: true,
+  });
+  await writeFile(dwarf, bytes);
+  return dwarf;
+};
+
+let spies: MockInstance[] = [];
+afterEach(async () => {
+  controls.read = undefined;
+  controls.closeFailure = undefined;
+  const actual =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  vi.mocked(rm).mockReset().mockImplementation(actual.rm);
+  for (const spy of spies.splice(0)) spy.mockRestore();
+});
+
+it("stages a sibling dSYM bundle with the DWARF member renamed to the staged binary", async () => {
+  const { root, runtime, source, bytes, sha256 } = await fixture();
+  const dwarfBytes = Buffer.from("mach-o dwarf companion");
+  await writeCompanionDwarf(root, dwarfBytes);
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+  });
+  expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
+  expect(snapshot.companionDsymSha256).toBe(
+    createHash("sha256").update(dwarfBytes).digest("hex"),
+  );
+
+  const expectedDwarf = join(
+    `${snapshot.path}.dSYM`,
+    "Contents",
+    "Resources",
+    "DWARF",
+    "target-" + sha256.slice(0, 12) + ".bin",
+  );
+  expect(Buffer.compare(await readFile(expectedDwarf), dwarfBytes)).toBe(0);
+});
+
+it("keeps the snapshot unchanged when no sibling dSYM exists", async () => {
+  const { runtime, source, bytes, sha256 } = await fixture();
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+  });
+  expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("skips staging the sibling dSYM when the session reads a saved program", async () => {
+  const { root, runtime, source, bytes, sha256 } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+    skipCompanionDsym: true,
+  });
+  expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("skips and cleans up when the sibling dSYM has an unexpected layout", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  await mkdir(join(root, "source.bin.dSYM", "Contents", "Resources"), {
+    recursive: true,
+  });
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+  });
+  expect(snapshot.sha256).toBe(sha256);
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("still skips silently when the staged companion bundle itself cannot be created", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  // An unexpected regular file at the staged bundle path makes the DWARF
+  // member directory creation fail; the companion must stay optional.
+  await writeFile(
+    join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`),
+    "not a bundle",
+  );
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+  });
+  expect(snapshot.sha256).toBe(sha256);
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(
+    stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("drops the partial companion and keeps the snapshot when the source changes mid-copy", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  const dwarfBytes = Buffer.alloc(4 * 1024 * 1024, 0x64);
+  const dwarf = await writeCompanionDwarf(root, dwarfBytes);
+  let reads = 0;
+  controls.read = (handle) => {
+    const read = handle.read.bind(handle);
+    spies.push(
+      vi
+        .spyOn(handle, "read")
+        .mockImplementation(async (...args: Parameters<typeof read>) => {
+          const result = await read(...args);
+          if (++reads === 1)
+            await writeFile(
+              dwarf,
+              Buffer.concat([dwarfBytes, Buffer.from("!")]),
+            );
+          return result;
+        }),
+    );
+  };
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+  });
+  expect(snapshot.sha256).toBe(sha256);
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(
+    stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("propagates cancellation during the companion copy instead of skipping it", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  const dwarfBytes = Buffer.alloc(4 * 1024 * 1024, 0x64);
+  await writeCompanionDwarf(root, dwarfBytes);
+  const controller = new AbortController();
+  const reason = { caller: "stopped companion copy" };
+  let reads = 0;
+  controls.read = (handle) => {
+    const read = handle.read.bind(handle);
+    spies.push(
+      vi
+        .spyOn(handle, "read")
+        .mockImplementation(async (...args: Parameters<typeof read>) => {
+          const result = await read(...args);
+          if (++reads === 2) controller.abort(reason);
+          return result;
+        }),
+    );
+  };
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      createGhidraTargetSnapshot(source, runtime, sha256, {
+        platform: "linux",
+        signal: controller.signal,
+        resourceScope: resources,
+      }),
+    ).rejects.toMatchObject({ reason: "cancelled" });
+    await expect(
+      stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("propagates cancellation while committing the companion dSYM digest", async () => {
+  const { root, source } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const controller = new AbortController();
+  controller.abort(new Error("caller stopped"));
+
+  await expect(
+    ghidraCompanionDsymDigest(
+      source,
+      new ArtifactResourceScope(),
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+});
+
+it("propagates a failed companion descriptor close instead of committing a null digest", async () => {
+  const { root, source } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const sourceDwarf = companionDwarfPath(source);
+  controls.closeFailure = (path) => path === sourceDwarf;
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      ghidraCompanionDsymDigest(source, resources),
+    ).rejects.toMatchObject({
+      cleanup: expect.objectContaining({
+        resources: [sourceDwarf],
+      }),
+    });
+    // The failed close stays retained in the scope for its owner to retry.
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("propagates a failed companion descriptor close after its staged bytes are confirmed absent", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const stagedName = `target-${sha256.slice(0, 12)}.bin`;
+  const stagedDwarf = join(
+    runtime,
+    `${stagedName}.dSYM`,
+    "Contents",
+    "Resources",
+    "DWARF",
+    stagedName,
+  );
+  controls.closeFailure = (path) => path === stagedDwarf;
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      createGhidraTargetSnapshot(source, runtime, sha256, {
+        platform: "linux",
+        resourceScope: resources,
+      }),
+    ).rejects.toMatchObject({
+      cleanup: expect.objectContaining({ resources: [stagedDwarf] }),
+    });
+    // The staged bundle is gone, so no leftover DWARF is visible to Ghidra.
+    await expect(
+      stat(join(runtime, `${stagedName}.dSYM`)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("refuses admission and removes the staged companion when the source descriptor close fails", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const sourceDwarf = companionDwarfPath(source);
+  const stagedBundle = join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`);
+  controls.closeFailure = (path) => path === sourceDwarf;
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      createGhidraTargetSnapshot(source, runtime, sha256, {
+        platform: "linux",
+        resourceScope: resources,
+      }),
+    ).rejects.toMatchObject({
+      cleanup: expect.objectContaining({ resources: [sourceDwarf] }),
+    });
+    // The already-copied bundle is removed so it cannot outlive the refusal.
+    await expect(stat(stagedBundle)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("refuses to continue without the companion when the staged bundle removal fails", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  const dwarfBytes = Buffer.alloc(4 * 1024 * 1024, 0x64);
+  const dwarf = await writeCompanionDwarf(root, dwarfBytes);
+  let reads = 0;
+  controls.read = (handle) => {
+    const read = handle.read.bind(handle);
+    spies.push(
+      vi
+        .spyOn(handle, "read")
+        .mockImplementation(async (...args: Parameters<typeof read>) => {
+          const result = await read(...args);
+          if (++reads === 1)
+            await writeFile(
+              dwarf,
+              Buffer.concat([dwarfBytes, Buffer.from("!")]),
+            );
+          return result;
+        }),
+    );
+  };
+  const actual =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  const stagedBundle = join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`);
+  const removal = Object.assign(
+    new Error("controlled staged bundle removal failure"),
+    { code: "EACCES", path: stagedBundle },
+  );
+  vi.mocked(rm).mockImplementationOnce(async (path, options) => {
+    if (String(path) === stagedBundle) throw removal;
+    return actual.rm(path, options);
+  });
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      createGhidraTargetSnapshot(source, runtime, sha256, {
+        platform: "linux",
+        resourceScope: resources,
+      }),
+    ).rejects.toMatchObject({ systemCode: "EACCES" });
+    // The companion failure that required the cleanup stays reachable.
+    expect(removal.cause).toBeInstanceOf(RegularFileChangedError);
+    // The leftover bundle stays with the failure for the runtime owner.
+    expect((await stat(stagedBundle)).isDirectory()).toBe(true);
+  } finally {
+    await resources.retryCleanup();
+  }
+});
