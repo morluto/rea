@@ -1,7 +1,4 @@
-import {
-  isHighSurrogate,
-  isLowSurrogate,
-} from "../kernel/hasUnpairedSurrogate.js";
+import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 /** JSON escapes a control code unit using two or six ASCII characters. */
 export const jsonControlEscapeLength = (unit: number): number =>
@@ -26,9 +23,9 @@ export const jsonStringCharacterByteLength = (
   if (unit < 0x20) return jsonControlEscapeLength(unit);
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
-  if (isHighSurrogate(unit))
-    return isLowSurrogate(value.charCodeAt(index + 1)) ? 4 : 6;
-  return isLowSurrogate(unit) ? 6 : 3;
+  if (unit >= 0xd800 && unit <= 0xdfff)
+    return splitsSurrogatePair(value, index + 1) ? 4 : 6;
+  return 3;
 };
 
 /** UTF-8 JSON string bytes without serialization; above budget only establishes overflow. */

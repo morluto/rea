@@ -174,3 +174,59 @@ it.each([
       ]);
   },
 );
+
+it.each([false, true])(
+  "checks a dependency shared by dev tooling and an optional runtime provider (provider installed: %s)",
+  async (providerInstalled) => {
+    const paths = providerInstalled
+      ? [
+          "node_modules/runtime",
+          "node_modules/provider",
+          "node_modules/prebuild",
+        ]
+      : ["node_modules/runtime"];
+    const root = await installed(...paths);
+    const packages = {
+      "": {
+        dependencies: { runtime: "1" },
+        devDependencies: { tooling: "1" },
+        optionalDependencies: { provider: "1" },
+      },
+      "node_modules/runtime": dependency(),
+      "node_modules/tooling": dependency({
+        dev: true,
+        dependencies: { "detect-libc": "2" },
+      }),
+      "node_modules/provider": dependency({
+        optional: true,
+        dependencies: { prebuild: "1" },
+      }),
+      "node_modules/prebuild": dependency({
+        optional: true,
+        dependencies: { "detect-libc": "2" },
+      }),
+      // npm uses devOptional when the same package is in both trees.
+      "node_modules/detect-libc": { version: "2.1.2", devOptional: true },
+    };
+    const result = await portableDependencies(
+      root,
+      { packages },
+      "win32",
+      "x64",
+    ).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    expect(result).toEqual(
+      providerInstalled
+        ? {
+            error: expect.objectContaining({
+              message: expect.stringContaining(
+                "Installed dependency is missing: node_modules/detect-libc",
+              ),
+            }),
+          }
+        : { value: [{ path: "node_modules/runtime", version: "1.0.0" }] },
+    );
+  },
+);

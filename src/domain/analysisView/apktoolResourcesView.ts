@@ -129,7 +129,6 @@ const stringsPage = <Shared extends object>(
       "This decode did not read strings (include_strings false); decode again with include_strings true to page them.",
       "facet",
     );
-  const rows = cachedStringRows(report) ?? buildStringRows(report);
   const locales = filterSet(view.locales);
   if (locales !== undefined) {
     const decoded = new Set(decodedTables(report).map((table) => table.locale));
@@ -159,11 +158,10 @@ const stringsPage = <Shared extends object>(
     ),
     decode_coverage: report.coverage,
   };
-  const project = (row: StringRow) => row;
   const selected = selectByteBoundedViewRowsWithSingleRowFallback(
-    rows,
+    cachedStringRows(report) ?? buildStringRows(report),
     view,
-    { matches, project },
+    { matches, project: (row) => row },
     byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
   return ok(byteBoundedItemsPage(context, selected));

@@ -772,6 +772,15 @@ then goldens captured from real producers. Keep module tests for distinct
 failures or semantics that stronger workflows cannot reliably reproduce.
 Paths, compiled imports, and suite names do not establish test depth.
 
+Keep one public workflow per feature. When both `<name>Cli.test.ts` and
+`<name>Mcp.test.ts` under `tests/` are needed, explain the adapter-specific
+behavior in either file with a line comment such as
+`// distinct-adapter: CLI checks exit codes while MCP checks session cleanup.`
+The architecture guard matches basenames across directories. After consolidating
+an existing pair or documenting its distinct behavior, run
+`node scripts/verify/architecture-guards.mjs --shrink-baselines` to retire it
+from the baseline.
+
 Prune tests that mirror implementation details or duplicate a stronger claim.
 Before deleting a distinct regression, identify the replacement scenario and
 assertions. Preserve malformed formats, cancellation, cleanup, permissions,
@@ -1521,7 +1530,13 @@ revision and selects:
 - the boundary tests of a changed leaf adapter (the owner table in the same
   file), which reach their sources through the built CLI, the MCP server or a
   fake provider process;
-- tests whose text names a changed path.
+- tests whose text names a changed path;
+- for a removed test file, the test-project inventory test
+  (`tests/boundary/filesystem/ciTestProjects.test.ts`) and the tests beside the
+  removed file that scan their directory. A change that only removes tests
+  therefore runs these instead of the complete suite. Coverage thresholds are
+  checked only by full qualification, so add `ci:full` when a removal may lower
+  them.
 
 Verifier scripts (`scripts/verify-*.mjs`, `scripts/verify/**/*.mjs`) and shared
 script libraries (`scripts/lib/*`, when no untraced consumer imports or names

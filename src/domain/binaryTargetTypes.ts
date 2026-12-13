@@ -208,6 +208,8 @@ export interface MipsElfMetadata extends ElfFamilyMetadata {
         readonly relocationCount: number;
         /** The dynamic table declares DF_1_PIE. */
         readonly declaresPie?: true;
+        /** The dynamic table contains DT_SONAME. */
+        readonly declaresSoname?: true;
         readonly relocationTypes: readonly number[];
         readonly symbolRelativeCount: number;
         /** Every PT_LOAD virtual address with its program-header index, in header order. */

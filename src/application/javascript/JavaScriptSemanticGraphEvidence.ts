@@ -103,13 +103,8 @@ export const inferredSemanticEvidence = (
 export const inferredSemanticEvidenceAt = (
   file: JavaScriptArtifactFile,
   location: JavaScriptSourceRange,
-): ApplicationGraphEvidence => ({
-  ...observedSemanticEvidence(file, location),
-  authority: "static-relationship-inference",
-  state: "inferred",
-  confidence: "high",
-  limitations: INFERENCE_LIMITATIONS as string[],
-});
+): ApplicationGraphEvidence =>
+  inferredSemanticEvidence(observedSemanticEvidence(file, location));
 
 /** A built-in operation whose identity is conditional on loader or mutation facts. */
 export const candidateBuiltinSemanticEvidence = (

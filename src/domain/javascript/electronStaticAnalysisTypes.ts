@@ -150,6 +150,8 @@ interface ElectronIpcFindingContext extends ElectronFindingLocation {
   readonly resolution_basis?: "wrapper-substitution";
   /** Electron identity is conditional on an unproved loader. */
   readonly loader_authority?: "candidate";
+  /** Digest of a function written inline in a direct registration. */
+  readonly handler_source_sha256?: string;
   /** Outer syntax invocation when a wrapper produced this underlying IPC call. */
   readonly invocation_location?: JavaScriptSourceRange;
 }

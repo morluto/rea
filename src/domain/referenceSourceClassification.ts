@@ -250,16 +250,7 @@ const filenameIsTest = (filename: string, stem: string): boolean => {
   return stem.endsWith("_test") || stem.endsWith("_spec");
 };
 
-const filenameIsGenerated = (filename: string): boolean => {
-  if (filename.endsWith(".min.js") || filename.endsWith(".min.css"))
-    return true;
-  if (filename.endsWith(".map")) return true;
-  if (filename.endsWith(".lock")) return true;
-  if (filename.endsWith(".d.ts")) return true;
-  if (filename.endsWith(".d.mts")) return true;
-  if (filename.endsWith(".d.cts")) return true;
-  return false;
-};
+const GENERATED_FILENAME_SUFFIX = /\.(?:min\.(?:js|css)|map|lock|d\.[cm]?ts)$/u;
 
 const basenameParts = (filename: string): { base: string; ext: string } => {
   const lastDot = filename.lastIndexOf(".");
@@ -363,7 +354,8 @@ const addFilenameClassifications = (
 ): void => {
   const { base, ext: extension } = basenameParts(filename);
   if (filenameIsTest(filename, base)) classifications.add("test");
-  if (filenameIsGenerated(filename)) classifications.add("generated");
+  if (GENERATED_FILENAME_SUFFIX.test(filename))
+    classifications.add("generated");
   if (MANIFEST_FILENAMES.has(filename)) classifications.add("manifest");
   if (CONFIG_FILENAMES.has(filename)) classifications.add("config");
   if (DOCUMENTATION_EXTENSIONS.has(extension))
