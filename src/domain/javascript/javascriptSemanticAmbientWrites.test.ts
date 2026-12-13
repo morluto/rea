@@ -212,6 +212,8 @@ box.expose;`;
     [["resolve"], source.lastIndexOf("box.trigger")],
   ]);
   expect(loaderEffects(index.bindings.ambientEscapeEffects)).toEqual([
+    [[null], source.indexOf("box.trigger")],
+    [[null], source.lastIndexOf("box.trigger")],
     [[null], source.indexOf("box.expose")],
   ]);
 });
