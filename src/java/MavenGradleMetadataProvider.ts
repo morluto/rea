@@ -2,9 +2,7 @@ import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtif
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   translateArtifactFailure,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
@@ -26,11 +24,8 @@ import {
 import { MAVEN_GRADLE_METADATA_FORMAT } from "./MavenGradleMetadata.errors.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataProviderIdentity.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  offlineArtifactFailureDialect,
-} from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
@@ -45,8 +40,8 @@ export class MavenGradleMetadataProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -80,67 +75,56 @@ const mavenGradleMetadataFailure = (
   input: InspectMavenGradleMetadataInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, {
-        operation: OPERATION,
-        providerId: MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY.id,
-        path: input.path,
-        description: "Maven POM or Gradle module metadata",
-        recognise: (failure) => {
-          const depth = xmlElementDepthConstraint(
-            OPERATION,
-            input.path,
-            failure,
-          );
-          if (depth !== undefined) return depth;
-          if (!isParseLimit(failure, MAVEN_GRADLE_METADATA_FORMAT))
-            return undefined;
-          const { name, maximum, required } = failure.failure.limit;
-          const field = REPORT_LIMIT_FIELDS.find((field) => field === name);
-          const limit =
-            field === undefined
-              ? undefined
-              : mavenGradleReportLimit(field, maximum);
-          return parseLimitConstraint(OPERATION, "memory", failure, {
-            path: input.path,
-            retryable: false,
-            ...(limit === undefined
-              ? {}
-              : {
-                  limit,
-                  remediationAction:
-                    maximum < limit.maximum &&
-                    (required === undefined || required <= limit.maximum)
-                      ? `Pass a larger ${limit.parameter}${required === undefined ? "" : ` (at least ${String(required)})`} on the next call for the same document; no restart is required.`
-                      : `${limit.parameter} cannot exceed ${String(limit.maximum)}, which does not admit this document; select a document within that bound.`,
-                }),
-          });
-        },
-        fileSize: artifactFileSizeConstraintFor(
-          OPERATION,
-          MAVEN_GRADLE_METADATA_FORMAT,
-          () => mavenGradleFileBytesLimit(input.max_file_bytes),
-        ),
-        unclassified: (failure, origin) =>
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure
-            ? translateArtifactFailure(OPERATION, input.path, failure)
-            : new ArtifactOperationError(
-                OPERATION,
-                "io",
-                undefined,
-                errorMessage(failure),
-                { cause: failure },
-              ),
-      }),
-    ),
-    input.path,
-    MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY.id,
-    OPERATION,
+    {
+      operation: OPERATION,
+      providerId: MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY.id,
+      path: input.path,
+      description: "Maven POM or Gradle module metadata",
+      recognise: (failure) => {
+        const depth = xmlElementDepthConstraint(OPERATION, input.path, failure);
+        if (depth !== undefined) return depth;
+        if (!isParseLimit(failure, MAVEN_GRADLE_METADATA_FORMAT))
+          return undefined;
+        const { name, maximum, required } = failure.failure.limit;
+        const field = REPORT_LIMIT_FIELDS.find((field) => field === name);
+        const limit =
+          field === undefined
+            ? undefined
+            : mavenGradleReportLimit(field, maximum);
+        return parseLimitConstraint(OPERATION, "memory", failure, {
+          path: input.path,
+          retryable: false,
+          ...(limit === undefined
+            ? {}
+            : {
+                limit,
+                remediationAction:
+                  maximum < limit.maximum &&
+                  (required === undefined || required <= limit.maximum)
+                    ? `Pass a larger ${limit.parameter}${required === undefined ? "" : ` (at least ${String(required)})`} on the next call for the same document; no restart is required.`
+                    : `${limit.parameter} cannot exceed ${String(limit.maximum)}, which does not admit this document; select a document within that bound.`,
+              }),
+        });
+      },
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        MAVEN_GRADLE_METADATA_FORMAT,
+        () => mavenGradleFileBytesLimit(input.max_file_bytes),
+      ),
+      unclassified: (failure, origin) =>
+        origin === "owned-or-classified" &&
+        failure instanceof ArtifactReaderFailure
+          ? translateArtifactFailure(OPERATION, input.path, failure)
+          : new ArtifactOperationError(
+              OPERATION,
+              "io",
+              undefined,
+              errorMessage(failure),
+              { cause: failure },
+            ),
+    },
     snapshot,
   );
 };

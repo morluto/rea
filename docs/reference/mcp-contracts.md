@@ -1582,7 +1582,9 @@ resource readers remain read-only within the selected bundle.
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
-executable is open, the Evidence subject remains that program.
+executable is open, the Evidence subject names that plist by `source_path` and
+`source_sha256` with format `plist`; a resource-only session keeps a null
+subject.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -2627,7 +2629,10 @@ family exclusions continue to apply.
 ### Tool family advertising scope
 
 Agents pay context for every advertised tool schema, and clients that send
-catalog payloads with each request (see the Claude Code measurements above)
+catalog payloads with each request (see
+[clients with tool limits](../getting-started/client-configuration.md#client-tool-limits)
+and the
+[Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
 the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
 subset of the catalog's tool-family ids (the `tools.families` entries in the

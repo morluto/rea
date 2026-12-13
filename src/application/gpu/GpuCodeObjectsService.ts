@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
   inspectGpuCodeObjectsInputSchema,
   gpuCodeObjectsSchema,
@@ -12,13 +13,7 @@ import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetentio
 import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 /** Shared input, Evidence and retained delivery boundary for CLI, MCP and SDK callers. */
-export class GpuCodeObjectsService {
-  constructor(readonly provider: GpuCodeObjectsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class GpuCodeObjectsService extends ArtifactProviderService<GpuCodeObjectsPort> {
   inspect(
     raw: unknown,
     options?: ExecutionOptions,

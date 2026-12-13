@@ -599,7 +599,9 @@ const outcomeUserMessage = (error: AnalysisError): string => {
       return error.facts.currentRevision === undefined
         ? "The unknown's stored revision does not match expected_revision."
         : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
-    return "Evidence state changed before the update completed. Refresh the current state and try again.";
+    if (error.reason === "invalid-transition")
+      return "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.";
+    return "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.";
   }
   if (error instanceof ConfigurationError)
     return error.settings.length === 0
