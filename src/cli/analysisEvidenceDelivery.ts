@@ -700,6 +700,7 @@ const retainOverBudgetFailure = async (
 ): Promise<JsonValue> => {
   const invocation = cliPublicationInvocation();
   if (
+    invocation.retention === undefined ||
     invocation.hasFilterOutput === true ||
     input.detail === "complete" ||
     input.signal.aborted

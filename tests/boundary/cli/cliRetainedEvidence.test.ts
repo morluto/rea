@@ -28,6 +28,7 @@ import {
   retainedEvidenceDigest,
 } from "../../../src/cli/cliEvidenceRetention.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
+import * as budgetFailure from "../../../src/domain/agentBudgetFailure.js";
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
@@ -643,6 +644,40 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   ).toContain("larger than");
   expect(cappedFailure.details.diagnostics?.evidence_bundle).toBeUndefined();
   expect(await files(smallCap.directory)).toEqual([]);
+});
+
+it("builds over-budget failure Evidence only when retention is enabled", async () => {
+  const buildEvidence = vi.spyOn(budgetFailure, "failureEvidence");
+  onTestFinished(() => {
+    buildEvidence.mockRestore();
+  });
+  const failure = {
+    code: "provider_timeout",
+    message: "Analysis timed out.",
+    category: "timeout",
+    retryable: true,
+    remediation: { action: "Increase the timeout." },
+    details: { diagnostics: { report: "x".repeat(256 * 1024) } },
+  };
+  const publish = () =>
+    publishCliAnalysisEvidence(err(failure), {
+      operation: "inspect_byte_entropy",
+      signal: new AbortController().signal,
+      detail: undefined,
+      evidenceOutput: undefined,
+    });
+
+  expect(await withCliEvidencePublication(publish)).toEqual(failure);
+  expect(buildEvidence).not.toHaveBeenCalled();
+
+  const directory = await createTestTempDirectory(
+    "rea-retain-failure-control-",
+  );
+  await withCliEvidencePublication(publish, {
+    retention: { directory, capBytes: 1024 * 1024 },
+  });
+  expect(buildEvidence).toHaveBeenCalledOnce();
+  expect(await files(directory)).toHaveLength(1);
 });
 
 it("preserves failure facts, source closure, sensitive-path redaction, receipt withdrawal, and cancellation no-publication", async () => {
