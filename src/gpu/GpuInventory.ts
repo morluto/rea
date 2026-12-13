@@ -410,15 +410,12 @@ export class GpuInventory {
             readWorkOnly: (start, length, maximumBytes) => {
               checkGpuRange(size, start, length, maximumBytes);
               if (!parentMetered) this.#reserveWork(length);
-              if (source.readWorkOnly !== undefined)
-                return source.readWorkOnly(
-                  offset + start,
-                  length,
-                  maximumBytes,
-                );
-              return source.readBounded !== undefined
-                ? source.readBounded(offset + start, length, maximumBytes)
-                : source.read(offset + start, length);
+              return this.#readRecognitionChunk(
+                source,
+                offset + start,
+                length,
+                maximumBytes,
+              );
             },
             readPrecharged: (start, length) => {
               checkGpuRange(size, start, length, size);

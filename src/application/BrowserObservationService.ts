@@ -38,7 +38,6 @@ import {
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
-  AnalysisOutputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -56,6 +55,7 @@ import { jsonValueSchema } from "../domain/jsonValue.js";
 import {
   completeProviderEvidence,
   keepIncompleteObservation,
+  parseProviderJsonReport,
 } from "./ProviderOperationExecution.js";
 import {
   browserTargetListSchema,
@@ -304,34 +304,20 @@ const browserEvidence = (
   options: ExecutionOptions,
   evidenceLinks?: readonly string[],
 ): Result<Evidence, AnalysisError> => {
-  const json = jsonValueSchema.safeParse(result);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        operation,
-        "Browser provider returned non-JSON observation data.",
-        {
-          cause: json.error,
-        },
-      ),
-    );
-  // The JSON owner projects only source fields before named schemas inspect them.
-  const report = browserResultSchemas[operation].safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        operation,
-        "Browser provider returned a malformed completed observation.",
-        { cause: report.error },
-      ),
-    );
+  const report = parseProviderJsonReport(
+    operation,
+    result,
+    browserResultSchemas[operation],
+    "Browser provider returned non-JSON observation data.",
+    "Browser provider returned a malformed completed observation.",
+  );
+  if (!report.ok) return report;
   return completeProviderEvidence(
     createBrowserEvidence(
       operation,
       input,
       {
-        source: json.data,
-        facts: report.data,
+        ...report.value,
         ...(evidenceLinks === undefined ? {} : { evidenceLinks }),
       },
       provider,

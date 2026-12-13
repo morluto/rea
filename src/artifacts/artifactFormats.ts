@@ -719,6 +719,11 @@ const NON_ZIP_FORMATS = {
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),
+  // Compiled JavaScript is data to REA: nothing in it is decoded or executed.
+  "hermes-bytecode": described("hermes-bytecode", {
+    ...plain,
+    role: "resource",
+  }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
     absentInventory: "unavailable",
