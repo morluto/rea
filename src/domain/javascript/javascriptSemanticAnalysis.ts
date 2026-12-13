@@ -1292,14 +1292,12 @@ function* collectProgramDefinitionsSteps(
         // declaration itself has no runtime value.
         const ambientFunction =
           t.isTSDeclareFunction(node) && t.isIdentifier(node.id);
-        if (
-          !(
-            ambientNamespaceAncestry(node, state) &&
-            (ambientStructure ||
-              ambientFunction ||
-              !isErasedJavaScriptValueChild(node, parent))
-          )
-        )
+        if (!(
+          ambientNamespaceAncestry(node, state) &&
+          (ambientStructure ||
+            ambientFunction ||
+            !isErasedJavaScriptValueChild(node, parent))
+        ))
           return;
       }
       if (
