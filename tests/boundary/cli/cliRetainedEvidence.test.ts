@@ -231,7 +231,7 @@ it("does not renew or issue a receipt for a retained bundle with a mismatched di
   });
   expect(repeat.evidence_bundle).toBeUndefined();
   expect((await stat(path)).mtimeMs).toBe(old.getTime());
-  expect(await readFile(path)).toEqual(corrupt);
+  expect((await readFile(path)).equals(corrupt)).toBe(true);
 });
 
 it.each([
