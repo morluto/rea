@@ -64,6 +64,12 @@ export const WINDOWS_NATIVE_TARGETS = {
 } as const;
 export type WindowsNativeArchitecture = keyof typeof WINDOWS_NATIVE_TARGETS;
 
+/** Package-relative path to the bundled native addon for an admitted Windows architecture. */
+export const windowsNativeArtifactRelativePath = (
+  architecture: WindowsNativeArchitecture,
+): string =>
+  `native/windows/build/${WINDOWS_NATIVE_TARGETS[architecture].artifact}`;
+
 export type WindowsNativeArtifactEntry<
   A extends WindowsNativeArchitecture = WindowsNativeArchitecture,
 > = {

@@ -31,7 +31,7 @@ export const nativeUiCapabilities = (
   const limitations =
     platform === "win32"
       ? Object.freeze([
-          "Windows observation requires the bundled Windows x64 native addon with UI Automation and WIC support.",
+          "Windows observation requires the bundled Windows native addon matching the host architecture with UI Automation and WIC support.",
         ])
       : platform === "darwin"
         ? Object.freeze([

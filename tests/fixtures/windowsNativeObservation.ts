@@ -14,6 +14,7 @@ export const windowsInspectionDefaults = {
 
 export const windowsObservationAuthority = (
   options: {
+    readonly architecture?: "x64" | "arm64";
     readonly nativeUi?: true;
     readonly processSample?: true;
     readonly protocolStdin?: true;

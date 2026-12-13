@@ -11,6 +11,7 @@ import {
   WINDOWS_NATIVE_TARGETS,
   parseWindowsNativeManifest,
   validateWindowsNativeArtifact,
+  windowsNativeArtifactRelativePath,
   type WindowsNativeArchitecture,
 } from "../domain/windowsNativeArtifact.js";
 import { RuntimeControlUnavailableError } from "../domain/runtimeControlUnavailableError.js";
@@ -100,6 +101,38 @@ const isWindowsNativeArchitecture = (
   architecture: string,
 ): architecture is WindowsNativeArchitecture =>
   Object.hasOwn(WINDOWS_NATIVE_TARGETS, architecture);
+
+const resolvedWindowsNativeArchitecture = (
+  architecture?: string,
+): WindowsNativeArchitecture => {
+  const candidate =
+    architecture ??
+    (HOST_PLATFORM.platform === "win32"
+      ? HOST_PLATFORM.architecture
+      : WINDOWS_NATIVE_ARTIFACT.architecture);
+  return isWindowsNativeArchitecture(candidate)
+    ? candidate
+    : WINDOWS_NATIVE_ARTIFACT.architecture;
+};
+
+/** Package-relative addon path for a validated authority or the current Windows host. */
+export const windowsNativeArtifactPath = (
+  architecture?: WindowsNativeArchitecture,
+): string =>
+  windowsNativeArtifactRelativePath(
+    resolvedWindowsNativeArchitecture(architecture),
+  );
+
+/** Absolute path to the packaged addon for a validated authority or the current Windows host. */
+export const windowsNativeAddonPath = (
+  architecture?: WindowsNativeArchitecture,
+): string =>
+  fileURLToPath(
+    new URL(
+      `../../${windowsNativeArtifactPath(architecture)}`,
+      import.meta.url,
+    ),
+  );
 
 /** Name the host's own artifact, so arm64 recovery does not point at x64. */
 const missingWindowsNativeFileReason = (

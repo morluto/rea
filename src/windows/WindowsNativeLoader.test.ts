@@ -8,6 +8,8 @@ import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   loadWindowsNativeAuthority,
+  windowsNativeAddonPath,
+  windowsNativeArtifactPath,
   windowsNativeFailureRemediation,
   type WindowsNativeLoadHost,
 } from "./WindowsNativeLoader.js";
@@ -622,6 +624,19 @@ describe("packaged Windows native architecture binding", () => {
         authority: { inspection: { architecture: hostArch } },
       });
       expect(current.loads()).toBe(1);
+    },
+  );
+
+  it.each([
+    ["x64", "native/windows/build/rea-windows-x64.node"],
+    ["arm64", "native/windows/build/rea-windows-arm64.node"],
+  ] as const)(
+    "resolves relative and absolute packaged addon paths for %s",
+    (architecture, relativePath) => {
+      expect(windowsNativeArtifactPath(architecture)).toBe(relativePath);
+      expect(windowsNativeAddonPath(architecture).replace(/\\/gu, "/")).toMatch(
+        new RegExp(`/${relativePath.replace(/\./gu, "\\.")}$`, "u"),
+      );
     },
   );
 });

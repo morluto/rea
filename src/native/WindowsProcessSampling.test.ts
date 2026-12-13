@@ -20,7 +20,10 @@ import {
 } from "../domain/native/windowsProcessSampling.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
-import type { WindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
+import {
+  windowsNativeAddonPath,
+  type WindowsNativeAuthority,
+} from "../windows/WindowsNativeLoader.js";
 import {
   createWindowsProcessSampleRuntime,
   type OwnedWindowsProcessSampleWorker,
@@ -1173,4 +1176,38 @@ describe("Windows read-only process sampling", () => {
       0,
     );
   });
+
+  it.each(["x64", "arm64"] as const)(
+    "resolves the matching %s packaged addon path for the Windows process-sampling worker",
+    async (architecture) => {
+      const addonPaths: string[] = [];
+      const launcher: WindowsProcessSampleWorkerLauncher = () => ({
+        resourceId: `windows-process-sample-worker:${architecture}`,
+        request: async (payload) => {
+          addonPaths.push(payload.addonPath);
+          return JSON.stringify({
+            ok: true,
+            result: makeSnapshot(),
+          });
+        },
+        cleanup: async () => ({ cleaned: true, signaled: false }),
+      });
+      const runtime = createWindowsProcessSampleRuntime(
+        {},
+        () =>
+          authorityWith({
+            architecture,
+            processSample: true,
+            protocolStdin: true,
+          }),
+        launcher,
+      );
+      try {
+        await runtime.probe({ pid: 4242 });
+        expect(addonPaths).toEqual([windowsNativeAddonPath(architecture)]);
+      } finally {
+        await runtime.close();
+      }
+    },
+  );
 });

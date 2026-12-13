@@ -18,6 +18,7 @@ import { NATIVE_UI_HELPER_MAX_BUFFER } from "./NativeUiOutputBudget.js";
 
 export interface NativeUiHelperRuntime {
   readonly invoke: NativeUiHelper;
+  readonly helperPath?: () => string;
   readonly cleanupLease: AnalysisCleanupLease;
   readonly signal: AbortSignal;
   readonly deadlineMs: number;
