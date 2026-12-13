@@ -307,7 +307,7 @@ describe("JebProvider observations and failures", () => {
     );
   });
 
-  it("derives partial coverage only from a full engine page", async () => {
+  it("reports complete coverage only for a short page from index 0", async () => {
     const provider = providerWith(
       scriptedConnection({
         get_client_information: {
@@ -340,6 +340,17 @@ describe("JebProvider observations and failures", () => {
     expect(
       jebResultSchemas.list_jeb_units.parse(last.value.result).coverage,
     ).toBe("complete");
+    const later = await provider.execute({
+      operation: "list_jeb_units",
+      input: { count: 4, index: 1 },
+    });
+    if (!later.ok) throw later.error;
+    expect(
+      jebResultSchemas.list_jeb_units.parse(later.value.result).coverage,
+    ).toBe("partial");
+    expect(later.value.limitations).toContain(
+      "This page starts at index 1; units before it are not included.",
+    );
   });
 });
 

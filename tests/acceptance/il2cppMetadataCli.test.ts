@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { parseMetadata } from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
@@ -14,10 +15,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import {
-  analysisViewResultSchema,
-  il2cppMetadataSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { il2cppMetadataSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import {
   createEvidenceBundle,
@@ -454,10 +453,7 @@ cliTest(
           },
           view: { kind: "il2cpp-metadata", collection, offset, limit: 2 },
         });
-        expect(page.isError, JSON.stringify(page)).not.toBe(true);
-        const projected = analysisViewResultSchema.parse(
-          parseEvidence(page.structuredContent).normalized_result,
-        );
+        const projected = evidenceResult(page, analysisViewResultSchema);
         if (projected.kind !== "il2cpp-metadata")
           throw new Error("Wrong IL2CPP page kind");
         expect(projected.counts).toEqual(view.summary.counts);

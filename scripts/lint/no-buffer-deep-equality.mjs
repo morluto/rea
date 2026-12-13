@@ -1,4 +1,4 @@
-import { findBinding } from "./bindings.mjs";
+import { createExpressionUnwrapper, findBinding } from "./bindings.mjs";
 
 const memberName = (node) =>
   node?.type === "MemberExpression" &&
@@ -7,17 +7,13 @@ const memberName = (node) =>
     ? node.property.name
     : null;
 
-const unwrap = (node) => {
-  while (
-    node?.type === "TSAsExpression" ||
-    node?.type === "TSSatisfiesExpression" ||
-    node?.type === "TSNonNullExpression" ||
-    node?.type === "TSTypeAssertion" ||
-    node?.type === "ParenthesizedExpression"
-  )
-    node = node.expression;
-  return node;
-};
+const unwrap = createExpressionUnwrapper(
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "ParenthesizedExpression",
+);
 
 const importedKind = (variable) => {
   const definition = variable?.defs[0];

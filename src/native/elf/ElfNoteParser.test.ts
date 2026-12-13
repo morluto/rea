@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { minimalElfImage } from "../../../tests/fixtures/nativeHeaders.js";
+import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { inspectElfNotesInputSchema } from "../../domain/native/elfNotes.js";
 import {
   decodeElfSectionNameRequest,
@@ -69,17 +71,9 @@ const elf64 = (
   },
   tail?: Buffer,
 ): Buffer => {
-  const header = Buffer.alloc(64);
-  header.write("\x7fELF", 0, "latin1");
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  header.writeUInt16LE(2, 16);
-  header.writeUInt16LE(62, 18);
-  header.writeUInt32LE(1, 20);
+  const header = minimalElfImage();
   header.writeBigUInt64LE(BigInt(fields.phoff ?? 0), 32);
   header.writeBigUInt64LE(BigInt(fields.shoff ?? 0), 40);
-  header.writeUInt16LE(64, 52);
   header.writeUInt16LE(fields.phentsize ?? 56, 54);
   header.writeUInt16LE(fields.phnum ?? 0, 56);
   header.writeUInt16LE(fields.shentsize ?? 64, 58);
@@ -864,14 +858,7 @@ it("reads aliased note tables once and retains each program header's evidence", 
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
   const report = await parseElfNotesFromHandle(
-    {
-      size: bytes.length,
-      prefix: bytes.subarray(0, 64),
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
-    },
+    recordedByteSource(bytes, bytes.subarray(0, 64), reads),
     artifact,
     defaults,
     async () => {},

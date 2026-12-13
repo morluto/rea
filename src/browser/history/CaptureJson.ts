@@ -1,4 +1,5 @@
 import { hexDigitValue } from "../../kernel/hexDigitValue.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 import { Budget } from "../../domain/budget.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import { captureBudgets } from "./CaptureBudgets.js";
@@ -32,23 +33,6 @@ const detachSlice = (
   if (length < 13) return text.slice(start, end);
   const encoding = latin1 ? "latin1" : "utf16le";
   return Buffer.from(text.slice(start, end), encoding).toString(encoding);
-};
-
-const setOwnProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  if (key === "__proto__") {
-    Object.defineProperty(target, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  } else {
-    target[key] = value;
-  }
 };
 
 class StrictCaptureJsonParser {
@@ -344,7 +328,7 @@ class StrictCaptureJsonParser {
       this.#pos++;
       this.#path[depth] = key;
       const value = this.readValue(childDepth);
-      setOwnProperty(result, key, value);
+      setJsonProperty(result, key, value);
       if (this.consumeContainerDelimiter(0x7d)) return result;
     }
   }
@@ -475,7 +459,7 @@ class StrictCaptureJsonParser {
           const typeValue = this.readString(false);
           if (retainedTypes.has(typeValue)) {
             admitMaterialization();
-            setOwnProperty(retainedRoot!, key, typeValue);
+            setJsonProperty(retainedRoot!, key, typeValue);
           } else {
             seenKeys = new Set(Object.keys(retainedRoot!));
             seenKeys.add(key);
@@ -484,11 +468,11 @@ class StrictCaptureJsonParser {
           }
         } else {
           admitMaterialization();
-          setOwnProperty(retainedRoot!, key, this.readValue(1));
+          setJsonProperty(retainedRoot!, key, this.readValue(1));
         }
       } else {
         admitMaterialization();
-        setOwnProperty(retainedRoot!, key, this.readValue(1));
+        setJsonProperty(retainedRoot!, key, this.readValue(1));
       }
       if (this.consumeContainerDelimiter(0x7d)) {
         this.expectEnd();

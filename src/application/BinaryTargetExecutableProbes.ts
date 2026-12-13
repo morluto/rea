@@ -43,10 +43,7 @@ import {
   type MzHeaderEvidence,
   type MzWindowsHeaderObservation,
 } from "../domain/dosMz.js";
-import {
-  validateElfDeclaredRanges,
-  type ElfDeclarationRead,
-} from "../domain/elfDeclaredRanges.js";
+import { validateElfDeclaredRanges } from "../domain/elfDeclaredRanges.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
 import { peOptionalHeaderReadBytes } from "../domain/peOptionalHeader.js";
@@ -56,6 +53,8 @@ import { readXtensaElfDeclarations } from "../domain/xtensaElfDeclarations.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
+import { readArmElfCpuArch } from "./ArmElfAttributes.js";
+import { readElfDeclarations } from "./ElfDeclarationReader.js";
 
 export type ExecutableMetadataFailure =
   | string
@@ -247,7 +246,7 @@ const readElfMetadata = async (
     validateElfDeclaredRanges(bytes, fileSize, {
       sectionRanges: isMips32 ? "observe" : "strict",
     }),
-    signal,
+    () => throwIfTargetResolutionCancelled(signal),
   );
   if (!ranges.ok) return ranges;
   if (parsed.value.architecture === "xtensa")
@@ -259,7 +258,7 @@ const readElfMetadata = async (
           handle,
           bytes,
           readXtensaElfDeclarations(bytes, fileSize),
-          signal,
+          () => throwIfTargetResolutionCancelled(signal),
         )),
       },
     });
@@ -279,10 +278,37 @@ const readElfMetadata = async (
               parsed.value.riscv.type === ET_EXEC ||
               parsed.value.riscv.type === ET_DYN,
           }),
-          signal,
+          () => throwIfTargetResolutionCancelled(signal),
         )),
       },
     });
+  if (parsed.value.architecture === "arm") {
+    // Only the little-endian ELF32 shape has a verified consumer; big-endian
+    // declarations stay uninspected and their lanes refuse on byte order.
+    if (
+      parsed.value.arm.elfClass !== 32 ||
+      parsed.value.arm.byteOrder !== "little"
+    )
+      return parsed;
+    const attributes = await readArmElfCpuArch(handle, parsed.value.arm, () =>
+      throwIfTargetResolutionCancelled(signal),
+    );
+    if (!attributes.ok) return attributes;
+    return ok({
+      ...parsed.value,
+      arm: {
+        ...parsed.value.arm,
+        cpuArch: attributes.value.cpuArch,
+        cpuArchProfile: attributes.value.cpuArchProfile,
+        ...(attributes.value.extensions.length === 0
+          ? {}
+          : { extensions: attributes.value.extensions }),
+        ...(attributes.value.limitations.length === 0
+          ? {}
+          : { limitations: attributes.value.limitations }),
+      },
+    });
+  }
   if (!isMips32) return parsed;
   const { sectionTruncation } = ranges.value;
   if (sectionTruncation?.kind === "truncated_section_payload")
@@ -315,47 +341,6 @@ const readElfMetadata = async (
         : { limitations: declarations.value.limitations }),
     },
   });
-};
-
-/**
- * Satisfy one ELF declaration reader from the admitted descriptor. Every
- * request is at most one 64 KiB chunk, and the reader consumes each chunk
- * before its next request reuses the window.
- */
-const readElfDeclarations = async <T>(
-  handle: FileHandle,
-  prefix: Buffer,
-  steps: Generator<ElfDeclarationRead, T, Buffer>,
-  signal?: AbortSignal,
-): Promise<T> => {
-  let next = steps.next();
-  let window: Buffer | undefined;
-  while (!next.done) {
-    throwIfTargetResolutionCancelled(signal);
-    const { offset, size } = next.value;
-    let bytes: Buffer;
-    if (offset + size <= prefix.length)
-      bytes = prefix.subarray(offset, offset + size);
-    else {
-      window ??= Buffer.allocUnsafe(64 * 1024);
-      bytes = window.subarray(0, size);
-      let length = 0;
-      while (length < size) {
-        const read = await handle.read(
-          bytes,
-          length,
-          size - length,
-          offset + length,
-        );
-        throwIfTargetResolutionCancelled(signal);
-        if (read.bytesRead === 0) break;
-        length += read.bytesRead;
-      }
-      bytes = bytes.subarray(0, length);
-    }
-    next = steps.next(bytes);
-  }
-  return next.value;
 };
 
 const unresolvedMzHeaderFailure = (

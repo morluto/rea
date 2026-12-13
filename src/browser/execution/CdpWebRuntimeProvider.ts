@@ -90,7 +90,6 @@ export class CdpWebRuntimeProvider implements WebRuntimePort {
     group?: string,
   ): Promise<Result<Completed, AnalysisError>> {
     let session: CdpRuntimeSession | undefined;
-    let primary: AnalysisError | undefined;
     let cleanupConfirmed = false;
     const outcome = await runOwned<T>(
       async () => {
@@ -120,11 +119,9 @@ export class CdpWebRuntimeProvider implements WebRuntimePort {
         providerId: this.identity().id,
         operation,
         signal: options.signal,
-        inspectPrimary: (result) => {
-          if (!result.ok) primary = result.error;
-        },
-        close: async () => {
-          const failure = await session?.close(primary, group);
+        close: async (primary) => {
+          const primaryError = primary.ok ? undefined : primary.error;
+          const failure = await session?.close(primaryError, group);
           if (failure !== undefined) throw failure;
           cleanupConfirmed = true;
         },

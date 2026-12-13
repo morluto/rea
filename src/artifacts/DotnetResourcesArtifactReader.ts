@@ -102,7 +102,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     super(path, ".NET resource set", admitted);
   }
 
-  formatMetadata(): DotnetResourcesMetadata | undefined {
+  override formatMetadata(): DotnetResourcesMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({
       ...metadata,
       type_names: [...metadata.type_names],

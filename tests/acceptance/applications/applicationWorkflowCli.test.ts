@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { execFile } from "node:child_process";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
@@ -1636,17 +1637,6 @@ const writeComparisonSources = (
       return applicationRoot;
     }),
   );
-
-// Produce comparison inputs through the shared stateless stdio workflow;
-// each consumer still executes the real CLI with its own authored sources.
-const defaultParserExportComparison = (left: unknown, right: unknown) => ({
-  left,
-  right,
-  left_module_path: "parser.mjs",
-  left_export_name: "default",
-  right_module_path: "parser.mjs",
-  right_export_name: "default",
-});
 
 const analyzeComparisonSources = async (
   root: string,

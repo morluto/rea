@@ -10,6 +10,7 @@ import {
   macosPkgLimitFailure,
   type MacosPkgParseError,
 } from "../../domain/macosPkgFormat.js";
+import { decodePaddedBase64 } from "../../domain/paddedBase64.js";
 import {
   malformedInput,
   ParseFailureError,
@@ -17,7 +18,10 @@ import {
 } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { parseXmlDocumentWithinNodeLimit } from "../../domain/xmlDocument.js";
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  decodeStrictUtf8,
+  decodeUtf8PreservingBomOrNull,
+} from "../../domain/strictUtf8.js";
 import { childElement, childElements, childText } from "./xmlElements.js";
 
 export interface XarChecksumRecord {
@@ -196,10 +200,9 @@ const parseCertificates = (parent: Element): XarCertificateNames[] => {
 };
 
 const parseSignature = (
-  toc: Element,
+  element: Element | undefined,
   tag: "signature" | "x-signature",
 ): XarTocSignature | null => {
-  const element = childElement(toc, tag);
   if (element === undefined) return null;
   const algorithm = element.getAttribute("style")?.trim() || null;
   return {
@@ -216,6 +219,14 @@ const unsafeName = (name: string): boolean =>
   name.includes("\0") ||
   name.includes("/") ||
   name.includes("\\");
+
+const decodeName = (element: Element): string | null => {
+  const text = element.textContent ?? "";
+  if (element.getAttribute("enctype") !== "base64") return text;
+  // xar wraps the encoded text, while the decoded bytes are filename data.
+  const bytes = decodePaddedBase64(text.replace(/[ \t\r\n]+/gu, ""));
+  return bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
+};
 
 interface WalkState {
   readonly files: XarTocFile[];
@@ -246,39 +257,20 @@ const walkFiles = (
       const range = heapRange(ea, "length");
       if (range !== undefined) state.metadataRanges.push(range);
     }
-    const refusalPath = prefix === "" ? null : prefix;
-    const names = childElements(file, "name").map(
-      (element) => element.textContent ?? "",
-    );
-    if (names.length === 0) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(MACOS_PKG_FORMAT, "XAR TOC <file> omits <name>", {
-          field: "name",
-        }),
-      });
-      continue;
-    }
-    if (names.some((name) => name !== names[0])) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          "XAR TOC <file> has conflicting <name> declarations",
-          { field: "name" },
-        ),
-      });
-      continue;
-    }
+    const names = childElements(file, "name").map(decodeName);
     const name = names[0] ?? "";
-    if (unsafeName(name)) {
+    let refusal: string | undefined;
+    if (names.length === 0) refusal = "XAR TOC <file> omits <name>";
+    else if (names.includes(null))
+      refusal = "XAR TOC <name> is not valid base64-encoded UTF-8";
+    else if (names.some((value) => value !== name))
+      refusal = "XAR TOC <file> has conflicting <name> declarations";
+    else if (unsafeName(name))
+      refusal = `XAR TOC file name is not a single relative path component: ${ellipsisExcerpt(name, 128)}`;
+    if (refusal !== undefined) {
       state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          `XAR TOC file name is not a single relative path component: ${ellipsisExcerpt(name, 128)}`,
-          { field: "name" },
-        ),
+        path: prefix === "" ? null : prefix,
+        error: malformedInput(MACOS_PKG_FORMAT, refusal, { field: "name" }),
       });
       continue;
     }
@@ -388,13 +380,18 @@ const parseXarTocDocument = (
   };
   const walked = walkFiles(toc, "", 0, state);
   if (!walked.ok) return walked;
+  const signature = childElement(toc, "signature");
+  const xSignature = childElement(toc, "x-signature");
   const signatures = [
-    parseSignature(toc, "signature"),
-    parseSignature(toc, "x-signature"),
+    parseSignature(signature, "signature"),
+    parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
   // The TOC checksum and each signature blob are stored at declared heap ranges.
-  for (const tag of ["checksum", "signature", "x-signature"]) {
-    const element = childElement(toc, tag);
+  for (const element of [
+    childElement(toc, "checksum"),
+    signature,
+    xSignature,
+  ]) {
     const range =
       element === undefined ? undefined : heapRange(element, "size");
     if (range !== undefined) state.metadataRanges.push(range);
