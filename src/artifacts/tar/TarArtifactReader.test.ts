@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readFile } from "node:fs/promises";
+import { open, readFile, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
 import { buffer } from "node:stream/consumers";
@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../../tests/support/testWait.js";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -784,21 +785,26 @@ describe("tar header edge cases", () => {
   });
 
   it("does not retry a short gzip read after the stream closes", async () => {
-    const firstRead = Promise.withResolvers<void>();
+    const firstRead = phaseGate();
     const carrier = gzipSync(Buffer.from("tar bytes"));
     const positions: number[] = [];
     const handle = {
-      async read(buffer: Buffer, offset: number, length: number, at: number) {
+      read: (async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        at: number,
+      ) => {
         positions.push(at);
-        if (at === 0) await firstRead.promise;
+        if (at === 0) await firstRead.hold();
         const bytesRead = Math.min(at === 0 ? 10 : length, carrier.length - at);
         carrier.copy(buffer, offset, at, at + bytesRead);
         return { bytesRead, buffer };
-      },
+      }) as FileHandle["read"],
     };
     const stream = new GzipTarStream(handle, carrier.length, () => undefined);
     stream.close();
-    firstRead.resolve();
+    firstRead.release();
     await setImmediate();
     expect(positions).toEqual([0]);
   });
