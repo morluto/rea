@@ -264,9 +264,19 @@ export const readZipMemberBytes = async (
   const members: ZipMemberBytes[] = [];
   let spent = 0;
   try {
-    if (opened.directory.zip64) return err(UNREADABLE_ZIP);
+    const { directory } = opened;
+    if (directory.count > directory.records.length)
+      return err(
+        `lists ${String(directory.count)} files, and the scan reads ${String(policy.zip_entries)}`,
+      );
+    const coverage = directory.memberCoverage;
+    if (coverage === undefined)
+      return err(
+        `lists ${String(directory.centralRecordCount)} central directory records, and the scan reads ${String(policy.zip_entries)}`,
+      );
+    if (coverage.zip64) return err(UNREADABLE_ZIP);
     const account = await accountZipMemberRegion(
-      opened.directory.locals,
+      coverage.locals,
       opened.directory.start,
       (offset, length) =>
         Promise.resolve(
@@ -276,16 +286,12 @@ export const readZipMemberBytes = async (
     if (
       !listedMembersCover(
         bytes,
-        opened.directory.locals,
+        coverage.locals,
         account,
         opened.directory.start,
       )
     )
       return err(UNREADABLE_ZIP);
-    if (opened.directory.count > opened.directory.records.length)
-      return err(
-        `lists ${String(opened.directory.count)} files, and the scan reads ${String(policy.zip_entries)}`,
-      );
     for await (const entry of opened.reader.getEntriesGenerator({
       decodeText: decodeZipEntryText,
     })) {

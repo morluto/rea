@@ -36,10 +36,14 @@ export interface ZipDirectory {
   readonly records: readonly Uint8Array[];
   /** Entries the caller keeps. An empty directory is left out, and a directory that carries bytes counts only when requested. */
   readonly count: number;
-  /** Every central record's claim on the bytes before the directory, including entries the caller does not keep. */
-  readonly locals: readonly ZipLocalRecord[];
-  /** A record uses a Zip64 size or offset this scan does not expand, so those claims cannot account for the member region. */
-  readonly zip64: boolean;
+  /** Count of all central records, including empty directories. */
+  readonly centralRecordCount: number;
+  /** Present only when a complete member scan was requested and fits the record budget. */
+  readonly memberCoverage?: {
+    readonly locals: readonly ZipLocalRecord[];
+    /** A local extent needs Zip64 metadata this reader does not expand. */
+    readonly zip64: boolean;
+  };
 }
 
 /** Where the directory ends, how long it is and the offset it declares, from the end record and any Zip64 one. */
@@ -163,7 +167,9 @@ export const scanZipDirectory = (
   const start = located.end - located.size;
   if (start < 0) return undefined;
   const records: Uint8Array[] = [];
-  const locals: ZipLocalRecord[] = [];
+  const locals: ZipLocalRecord[] | undefined = payloadDirectories
+    ? []
+    : undefined;
   let zip64 = false;
   let count = 0;
   let seen = 0;
@@ -193,21 +199,23 @@ export const scanZipDirectory = (
     const uncompressedSize = reader.u32(
       at + ZIP_CENTRAL_HEADER.uncompressedSizeOffset,
     );
-    const localOffset = reader.u32(at + ZIP_CENTRAL_HEADER.localHeaderOffset);
-    if (
-      compressedSize === zip64Sentinel ||
-      uncompressedSize === zip64Sentinel ||
-      localOffset === zip64Sentinel
-    )
-      zip64 = true;
-    locals.push({
-      offset: localOffset,
-      compressedSize,
-      uncompressedSize,
-      crc32: reader.u32(at + 16),
-      zip64: false,
-      dataDescriptor: (reader.u16(at + 8) & 0x8) !== 0,
-    });
+    if (locals !== undefined && locals.length < keep) {
+      const localOffset = reader.u32(at + ZIP_CENTRAL_HEADER.localHeaderOffset);
+      if (
+        compressedSize === zip64Sentinel ||
+        uncompressedSize === zip64Sentinel ||
+        localOffset === zip64Sentinel
+      )
+        zip64 = true;
+      locals.push({
+        offset: localOffset,
+        compressedSize,
+        uncompressedSize,
+        crc32: reader.u32(at + 16),
+        zip64: false,
+        dataDescriptor: (reader.u16(at + 8) & 0x8) !== 0,
+      });
+    }
     const carriesBytes = compressedSize !== 0 || uncompressedSize !== 0;
     if (!directory || (payloadDirectories && carriesBytes)) {
       count += 1;
@@ -222,8 +230,8 @@ export const scanZipDirectory = (
     declaredOffset: located.declaredOffset,
     records,
     count,
-    locals,
-    zip64,
+    centralRecordCount: seen,
+    ...(locals?.length === seen ? { memberCoverage: { locals, zip64 } } : {}),
   };
 };
 

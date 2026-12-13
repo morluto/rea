@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { DESKTOP_VIEW_DEFAULTS } from "../../domain/desktop/desktopViewPolicy.js";
 import { zipArchive } from "../../domain/desktop/zipArchive.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
+import { scanZipDirectory } from "../../domain/desktop/zipDirectory.js";
 import { readZipMemberBytes } from "./DesktopZipView.js";
 
 it("returns the inflated bytes of a deflate member", async () => {
@@ -51,6 +52,29 @@ it("refuses a listing past the file budget instead of skipping the rest", async 
   expect(read).toEqual({
     ok: false,
     error: "lists 2 files, and the scan reads 1",
+  });
+});
+
+it("bounds complete member accounting without collecting claims for an ordinary listing", async () => {
+  const archive = zipArchive([
+    { name: "folder/", method: 0 },
+    { name: "folder/a.txt", data: "value" },
+  ]);
+  const listing = scanZipDirectory(archive, 1);
+  expect(listing).toMatchObject({ count: 1, centralRecordCount: 2 });
+  expect(listing).not.toHaveProperty("memberCoverage");
+
+  const policy = { ...DESKTOP_VIEW_DEFAULTS, zip_entries: 1 };
+  expect(await readZipMemberBytes(archive, { policy })).toEqual({
+    ok: false,
+    error: "lists 2 central directory records, and the scan reads 1",
+  });
+  const complete = await readZipMemberBytes(archive, {
+    policy: { ...policy, zip_entries: 2 },
+  });
+  expect(complete).toMatchObject({
+    ok: true,
+    value: [{ name: "folder/a.txt" }],
   });
 });
 
