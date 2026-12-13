@@ -9,7 +9,7 @@ import {
 } from "../../src/domain/apkSignature/apkSigningBlock.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
-import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/apkSignatureSummarySchema.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -91,16 +91,12 @@ cliTest(
     const error = analysisErrorProjectionSchema.parse(reply.json);
     expect(error).toMatchObject(expected);
     expect(error.remediation.action).toContain("4096");
+    // A damaged signing block is the target's bytes, not the request.
     const malformedExpected = {
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_value",
-            message: expect.stringContaining("pair length out of range"),
-          },
-        ],
+        failure_kind: "malformed",
+        reason: expect.stringContaining("pair length out of range"),
       },
     };
     const malformedReply = await cli.run({

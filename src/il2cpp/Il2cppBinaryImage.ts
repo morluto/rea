@@ -3,6 +3,7 @@ import { binaryMetadataArchitecture } from "../domain/binaryMetadataArchitecture
 import {
   IL2CPP_SLICE_SELECTORS,
   type Il2cppBinaryArchitecture,
+  DEFAULT_IL2CPP_NATIVE_INDEX_BYTES,
 } from "../domain/il2cpp/il2cppMetadata.js";
 import {
   BinaryFormatFailure,
@@ -34,7 +35,6 @@ import {
   ElfPointerRelocationFailure,
   type ElfVirtualPointerWrites,
 } from "../domain/native/elfPointerRelocations.js";
-import { DEFAULT_IL2CPP_NATIVE_INDEX_BYTES } from "../domain/il2cpp/il2cppMetadata.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 
 /** Selection failures name the binary's architecture input and IL2CPP's public spellings. */
@@ -95,9 +95,12 @@ const rejectContainer = (cause: unknown): never => {
       cause.failure.limit.maximum,
       "bytes",
     );
+  // Bytes the native readers do not recognize, or recognize in a form they do
+  // not decode, are outside IL2CPP's binary coverage; only a recognized
+  // container that breaks its format is malformed.
   if (cause instanceof BinaryFormatFailure)
     throw new Il2cppBinaryFormatFailure(
-      cause.kind === "unsupported"
+      cause.kind === "unsupported" || cause.kind === "unrecognized"
         ? "unsupported-container"
         : "malformed-container",
       cause.message,
@@ -358,14 +361,20 @@ export const isExecutable = (image: NativeImage, address: bigint): boolean => {
   }
 };
 
+/**
+ * A slot's loaded pointer: "imported" when the ELF loader binds it to another
+ * object's definition (never an address of this image), "unknown" when its
+ * loader value is otherwise unresolved, null when it is not mapped.
+ */
 export const readSlot = (
   image: NativeImage,
   address: bigint,
-): bigint | "unknown" | null => {
+): bigint | "unknown" | "imported" | null => {
   try {
     if (image.elfPointerOverlay !== undefined) {
       const value = image.elfPointerOverlay.unsignedAt(address, 8);
       if (value !== undefined) return value;
+      if (image.elfPointerOverlay.importedAt(address)) return "imported";
       if (image.elfPointerOverlay.hasWrites(address, 8)) return "unknown";
     }
     // A successful indexed read already excludes zero-fill aliases. Only a

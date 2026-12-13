@@ -20,15 +20,16 @@ import {
 } from "../../fixtures/buildCaptureFakes.js";
 import {
   bundleFolder,
-  callOk,
   expectNoToken,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import {
   INVALID_BUILD_SCREENSHOTS,
   VALID_BUILD_SCREENSHOT,
 } from "../../fixtures/buildScreenshotData.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { z } from "zod";
 import { hasReadableProcDescriptor } from "../../fixtures/desktopDconfHost.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -477,14 +478,27 @@ it("exports a task larger than the old 96 KiB refusal and keeps its prompt", asy
   });
   expect(parseMcpToolError(refused).error).toMatchObject({
     code: "resource_constraint",
+    retryable: false,
     details: {
+      resource: "transport",
       reported_limits: {
         actual_bytes: expect.any(Number),
         max_bytes: LINUX_ARGUMENT_VECTOR_BYTES,
       },
     },
-    remediation: { action: expect.any(String) },
+    remediation: { action: expect.stringMatching(/\S/u) },
   });
+  // The measured argument vector is what exceeded the transport limit.
+  expect(
+    z
+      .object({
+        details: z.object({
+          reported_limits: z.object({ actual_bytes: z.number() }),
+        }),
+      })
+      .parse(parseMcpToolError(refused).error).details.reported_limits
+      .actual_bytes,
+  ).toBeGreaterThan(LINUX_ARGUMENT_VECTOR_BYTES);
 });
 
 it("refuses capture steps out of order and a capture of a bundle's computer", async () => {

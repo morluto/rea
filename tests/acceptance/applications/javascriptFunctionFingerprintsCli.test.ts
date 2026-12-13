@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -29,13 +30,7 @@ cliTest(
   `,
     );
     const analyzed = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        application,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(application),
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);

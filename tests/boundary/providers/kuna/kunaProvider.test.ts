@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
 import { phaseGate } from "../../../support/lifecycleHarness.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
@@ -93,8 +94,15 @@ it("discovers configuration without probing and admits only verified targets", a
     configured.inspectTargetSupport(executable("mach-o", "arm64")).status,
   ).toBe("supported");
   expect(
-    configured.inspectTargetSupport(executable("pe", "x86_64")),
-  ).toMatchObject({ status: "unsupported", code: "target_format_unsupported" });
+    configured.inspectTargetSupport(executable("pe", "x86_64")).status,
+  ).toBe("supported");
+  expect(
+    configured.inspectTargetSupport(executable("pe", "arm64")),
+  ).toMatchObject({
+    status: "unsupported",
+    code: "architecture_unsupported",
+    diagnostics: { target_format: "pe", architecture: "arm64" },
+  });
   expect(
     configured.inspectTargetSupport(executable("mach-o-universal", "arm64")),
   ).toMatchObject({ code: "target_format_unsupported" });
@@ -803,11 +811,12 @@ it("stops the export it alone wanted before reporting itself closed", async () =
   const client = open();
   await run(client, "procedure_pseudo_code", { procedure: "main" });
   await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
-  const pid = (await exportsOf(kuna))[0]?.pid ?? 0;
+  const pid = (await exportsOf(kuna))[0]?.pid;
+  expect(pid).toBeTypeOf("number");
 
   expect(await client.close()).toEqual({ ok: true, value: null });
 
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(await processHasStopped(pid!)).toBe(true);
   expect(await readdir(join(cacheRoot, "staging"))).toEqual([]);
   expect(await client.close()).toEqual({ ok: true, value: null });
   expect(
@@ -837,8 +846,9 @@ it.each([false, true])(
       const call = (await fakeKunaCalls(kuna)).find(
         ({ argv }) => argv[0] === "decompile",
       );
+      expect(call?.pid).toBeTypeOf("number");
       expect(await client.close()).toEqual({ ok: true, value: null });
-      expect(() => process.kill(call?.pid ?? 0, 0)).toThrow();
+      expect(await processHasStopped(call!.pid)).toBe(true);
       expect(await request).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisCancelledError" },

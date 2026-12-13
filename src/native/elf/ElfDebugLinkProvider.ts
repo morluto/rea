@@ -1,42 +1,34 @@
 import {
-  isParseLimit,
-  parseLimitConstraint,
-} from "../../domain/parseFailureAnalysisError.js";
+  readElfArtifact,
+  type ElfArtifactObservation,
+} from "./elfArtifactInspection.js";
+import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   ArtifactReaderFailure,
   completedStableArtifactStream,
-  withStableArtifactHandle,
   streamStableArtifact,
   type StableArtifactStream,
-  artifactFilePrimaryFacts,
   artifactFileCompletion,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_READ_BUDGETS,
   MAX_ELF_DEBUG_CANDIDATE_BYTES,
-  MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES,
-  MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES,
   type ElfDebugLink,
   type InspectElfDebugLinkInput,
 } from "../../domain/native/elfDebugLink.js";
 import { err, ok } from "../../domain/result.js";
 import type { AnalysisPartialObservation } from "../../domain/analysisErrorBase.js";
 import { ELF_DEBUG_LINK_PROVIDER } from "../../domain/investigationProviders.js";
-import {
-  binaryResourceCeiling,
-  BinaryResourceFailure,
-} from "../../domain/binaryContainer.js";
+import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   continueGnuDebuglinkCrc32,
   parseElfDebugLinkFromHandle,
@@ -45,12 +37,10 @@ import {
   verifyElfDebugCandidateCooperative,
   type ElfDebugCandidateFile,
 } from "./ElfDebugLink.js";
-import { ELF_NOTE_TEXT_ALLOWANCE } from "./ElfNoteParser.js";
-import { elfSectionNameBudget } from "../../domain/native/elfSectionNameTable.js";
+import { elfNoteLimitConstraint } from "./elfNoteLimitConstraint.js";
 import { elfReadBudgetLimit } from "../../domain/native/elfReadBudgets.js";
 
 const OPERATION = "inspect_elf_debug_link";
-const HEADER_PREFIX_BYTES = 4096;
 
 type SelectedField = "path" | "candidate_path";
 
@@ -60,8 +50,8 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEBUG_LINK_PROVIDER,
       OPERATION,
     );
@@ -72,35 +62,19 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
     let candidatePhase: CandidatePhase | undefined;
     let candidate: StableArtifactStream | undefined;
     let crc32 = 0;
-    let completedImage: ElfDebugLink | undefined;
-    let observedImage:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
+    const observedImage: ElfArtifactObservation<ElfDebugLink> = {};
     try {
       return await this.#resources.run(async () => {
         field = "path";
-        const image = await withStableArtifactHandle<ElfDebugLink>(
-          input.path,
-          input.max_file_bytes,
-          {
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            onIdentity: (identity) => {
-              observedImage = identity;
-            },
-            onVerifiedResult: (value) => {
-              completedImage = value;
-            },
-          },
-          (handle) =>
+        const image = await readElfArtifact(
+          this.#resources,
+          input,
+          options,
+          observedImage,
+          (handle, artifact) =>
             parseElfDebugLinkFromHandle(
               handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              },
+              artifact,
               input,
               options?.signal,
             ),
@@ -149,17 +123,17 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
           input,
           candidate,
         );
-      else if (completedImage !== undefined) {
+      else if (observedImage.completed !== undefined) {
         retained =
           input.candidate_path === undefined
-            ? completedImage
-            : incompleteCandidateObservation(completedImage);
+            ? observedImage.completed
+            : incompleteCandidateObservation(observedImage.completed);
       }
       return err(
         elfDebugLinkFailure(cause, input, field, {
           retained,
           imageSnapshot:
-            candidatePhase === undefined ? observedImage : undefined,
+            candidatePhase === undefined ? observedImage.identity : undefined,
         }),
       );
     }
@@ -283,34 +257,6 @@ const candidateUnreadable = (cause: unknown): boolean => {
   );
 };
 
-const inputLabel = (field: SelectedField): string =>
-  field === "candidate_path" ? "candidate" : "image";
-
-const inputBudgetRemediation = (
-  boundary: "file-size" | "capacity",
-  input: InspectElfDebugLinkInput,
-  field: SelectedField,
-): string => {
-  const label = inputLabel(field);
-  return boundary === "file-size"
-    ? input.max_file_bytes >= MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES
-      ? `The ${label} exceeds the ${String(MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES)}-byte input ceiling this operation accepts; select a smaller ${label}.`
-      : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes or select a smaller ${label}; the limit is the caller-selected input read budget.`
-    : input.max_entries >= MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES
-      ? `The ${label} exceeds the ${String(MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES)}-entry note-table ceiling this operation accepts; select a smaller ${label}.`
-      : `Raise max_entries above ${String(input.max_entries)} or select a smaller ${label}; the limit is the caller-selected note entry budget.`;
-};
-
-const sectionNameBudgetRemediation = (
-  required: bigint,
-  field: SelectedField,
-): string => {
-  const label = inputLabel(field);
-  return required <= BigInt(MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES)
-    ? `Raise max_file_bytes to at least ${String(required)} bytes to admit the ${label} and its decoded ELF section names.`
-    : `The ${label} and its decoded ELF section names require ${String(required)} bytes, above this operation's ${String(MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES)}-byte maximum; select a ${label} with a smaller section-name table.`;
-};
-
 const selectedPath = (
   input: InspectElfDebugLinkInput,
   field: SelectedField,
@@ -336,10 +282,9 @@ const elfDebugLinkFailure = (
   },
 ) => {
   const path = selectedPath(input, field);
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_DEBUG_LINK_PROVIDER.id,
       operation: OPERATION,
       path,
@@ -347,60 +292,14 @@ const elfDebugLinkFailure = (
         field === "candidate_path" ? "debug file candidate" : "ELF image",
       field,
       fallbackMessage: "ELF debug-link inspection failed.",
-      recognise: (failure) => {
-        const sectionNameBudget = elfSectionNameBudget(failure);
-        if (isParseLimit(failure, "elf") && sectionNameBudget !== undefined)
-          return parseLimitConstraint(OPERATION, "memory", failure, {
-            retryable: false,
-            limit: elfReadBudgetLimit(
-              ELF_DEBUG_LINK_READ_BUDGETS,
-              "max_file_bytes",
-              input.max_file_bytes,
-            ),
-            remediationAction: sectionNameBudgetRemediation(
-              sectionNameBudget.required,
-              field,
-            ),
-          });
-        if (failure instanceof BinaryResourceFailure)
-          return parseLimitConstraint(
-            OPERATION,
-            "memory",
-            failure,
-            fixedAllowanceOptions(
-              "The ELF structural decoding allowance",
-              "parser",
-              binaryResourceCeiling(failure),
-            ),
-          );
-        if (isParseLimit(failure, "elf-notes")) {
-          const entryBudget = failure.failure.limit.name === "max_entries";
-          return parseLimitConstraint(
-            OPERATION,
-            entryBudget ? "capacity" : "memory",
-            failure,
-            entryBudget
-              ? {
-                  retryable: false,
-                  limit: elfReadBudgetLimit(
-                    ELF_DEBUG_LINK_READ_BUDGETS,
-                    "max_entries",
-                    input.max_entries,
-                  ),
-                  remediationAction: inputBudgetRemediation(
-                    "capacity",
-                    input,
-                    field,
-                  ),
-                }
-              : fixedAllowanceOptions(ELF_NOTE_TEXT_ALLOWANCE, "parser", {
-                  limit: failure.failure.limit.maximum,
-                  unit: "bytes",
-                }),
-          );
-        }
-        return undefined;
-      },
+      recognise: (failure) =>
+        nativeStructureConstraint(OPERATION, failure) ??
+        elfNoteLimitConstraint(
+          OPERATION,
+          failure,
+          input,
+          ELF_DEBUG_LINK_READ_BUDGETS,
+        ),
       fileSize: (failure) => {
         const candidate = field === "candidate_path";
         return parseLimitConstraint(
@@ -433,25 +332,11 @@ const elfDebugLinkFailure = (
                   "max_file_bytes",
                   input.max_file_bytes,
                 ),
-                remediationAction: inputBudgetRemediation(
-                  "file-size",
-                  input,
-                  field,
-                ),
               },
         );
       },
-    }),
-  );
-  // Retained before stable-read projection so the decoded report, which
-  // already carries any completed candidate identity, takes precedence.
-  if (retained !== undefined) primary.retainPartialObservation(retained);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    ELF_DEBUG_LINK_PROVIDER.id,
-    OPERATION,
+    },
     imageSnapshot,
+    retained,
   );
 };

@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -17,7 +18,6 @@ import {
 } from "../../src/domain/harmony/harmonyApplication.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
-import { COMPLETE_DETAIL } from "../support/completeDetail.js";
 
 const expectProjectionParity = (
   graph: HarmonyApplicationProjectionResult,
@@ -145,13 +145,7 @@ test("preserves Harmony archive formats through the public CLI/MCP lifecycle", a
       await writeFile(path, bytes);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const cliReply = await cli.run({
-        arguments: [
-          "inspect-artifact",
-          ...COMPLETE_DETAIL,
-          path,
-          "--format",
-          "json",
-        ],
+        arguments: ["inspect-artifact", path, "--format", "json"],
         environment,
       });
       expect(cliReply.exitCode, cliReply.stderr).toBe(0);
@@ -203,9 +197,9 @@ test("preserves Harmony archive formats through the public CLI/MCP lifecycle", a
         name: "project_harmony_application_graph",
         arguments: { inventory_evidence: [inventoryEvidence] },
       });
-      expect(projected.isError, JSON.stringify(projected)).not.toBe(true);
-      const graph = harmonyApplicationProjectionResultSchema.parse(
-        parseEvidence(projected.structuredContent).normalized_result,
+      const graph = evidenceResult(
+        projected,
+        harmonyApplicationProjectionResultSchema,
       );
       expectHarmonyProjection(graph, format, sha256, javascriptPaths);
       const projectionInput = workspace.path("projection-input.json");

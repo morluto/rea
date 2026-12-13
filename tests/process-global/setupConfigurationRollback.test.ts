@@ -155,8 +155,15 @@ import { systemSetupHost } from "../../src/application/SetupHost.js";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { systemUninstallHost } from "../../src/application/Uninstall.js";
 import { ConfigurationError } from "../../src/domain/configurationErrors.js";
+import {
+  ownedPackageCommand,
+  ownedPackageRegistration,
+} from "../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { supportedClientRegistrationProfile } from "../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../fixtures/clientRegistrationProfile.js";
 
 const ownReadHandle = async (path: string) => {
   const owner = new OwnedFileHandle(await open(path, "r"));
@@ -180,14 +187,9 @@ it.each([
     state.rejectRestore = true;
 
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
-      ["rea", "mcp"],
+      ownedPackageCommand,
     );
 
     const backupPath =
@@ -209,7 +211,7 @@ it.each([
       expect(await readFile(firstBackup, "utf8")).toBe(previousBackup);
     expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
       keep: "current",
-      mcpServers: { rea: { command: "rea", args: ["mcp"] } },
+      mcpServers: { rea: ownedPackageRegistration },
     });
   },
 );
@@ -228,14 +230,9 @@ it("does not write config when a recovery copy disappears before verification", 
   };
 
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    },
+    cursorJsonClient(path),
     {},
-    ["rea", "mcp"],
+    ownedPackageCommand,
   );
   expect(published).toBe(false);
   expect(result).toEqual({ status: "failed", reason: "backup" });
@@ -263,14 +260,9 @@ it("does not roll back or remove config when its initial read cleanup fails", as
 
   await expect(
     configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
-      ["rea", "mcp"],
+      ownedPackageCommand,
     ),
   ).rejects.toBe(failure);
   expect(await readFile(path, "utf8")).toBe(original);
@@ -285,14 +277,9 @@ it("retains first-run configuration for manual recovery without deleting by path
   const path = join(root, "client.json");
 
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    },
+    cursorJsonClient(path),
     {},
-    ["rea", "mcp"],
+    ownedPackageCommand,
   );
 
   expect(result).toMatchObject({
@@ -307,7 +294,7 @@ it("retains first-run configuration for manual recovery without deleting by path
   });
   expect(result).not.toHaveProperty("backupPath");
   expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
-    mcpServers: { rea: { command: "rea", args: ["mcp"] } },
+    mcpServers: { rea: ownedPackageRegistration },
   });
 });
 
@@ -337,16 +324,7 @@ it("retains readback cleanup ownership when rollback also fails", async () => {
   );
   let caught: unknown;
   try {
-    await host.configureClient(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
-      {},
-      ["rea", "mcp"],
-    );
+    await host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand);
   } catch (cause: unknown) {
     caught = cause;
   } finally {
@@ -388,14 +366,9 @@ it.each(["existing", "first-run"] as const)(
     };
 
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
-      ["rea", "mcp"],
+      ownedPackageCommand,
     );
 
     expect(await fs.readFile(replacement, "utf8")).toBe(foreign);
@@ -422,14 +395,9 @@ it("retains a replacement regular file when readback fails", async () => {
     fs.rename(replacement, publishedPath);
 
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    },
+    cursorJsonClient(path),
     {},
-    ["rea", "mcp"],
+    ownedPackageCommand,
   );
 
   expect(await fs.readFile(path, "utf8")).toBe(foreign);
@@ -465,16 +433,7 @@ it("retains and retries both readback and publication descriptors after mixed cl
   );
   try {
     await expect(
-      host.configureClient(
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: path,
-          format: "json",
-        },
-        {},
-        ["rea", "mcp"],
-      ),
+      host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
     ).rejects.toBeInstanceOf(ConfigurationError);
     expect(state.publicationHandles).toHaveLength(1);
     expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
@@ -513,14 +472,9 @@ it("rejects a replaced publication even when the replacement passes registration
   };
   expect(
     await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
-      ["rea", "mcp"],
+      ownedPackageCommand,
     ),
   ).toMatchObject({ status: "failed", reason: "conflict" });
   expect(await fs.readFile(path, "utf8")).toBe(foreign);
@@ -541,14 +495,9 @@ it("retains concurrent edits to the published inode rather than overwriting them
     fs.writeFile(publishedPath, edited);
   expect(
     await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
-      ["rea", "mcp"],
+      ownedPackageCommand,
     ),
   ).toMatchObject({ status: "failed", reason: "conflict" });
   expect(await fs.readFile(path, "utf8")).toBe(edited);
@@ -582,16 +531,7 @@ it("does not adopt a descriptor named by an opaque publication close rejection",
   );
   try {
     await expect(
-      host.configureClient(
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: path,
-          format: "json",
-        },
-        {},
-        ["rea", "mcp"],
-      ),
+      host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
     ).rejects.toBeInstanceOf(ConfigurationError);
     state.rejectPublicationClose = false;
     expect(await host.close?.()).toBeUndefined();
@@ -618,8 +558,7 @@ it.each(["symlink", "regular", "valid-readback"] as const)(
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":"original"}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":"original"}\n`;
     const foreign = '{"keep":"replacement"}\n';
     await fs.writeFile(path, original);
     await fs.writeFile(replacement, foreign);
@@ -633,12 +572,7 @@ it.each(["symlink", "regular", "valid-readback"] as const)(
     };
     const host = systemUninstallHost(root);
     try {
-      const result = await host.removeClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      });
+      const result = await host.removeClient(cursorJsonClient(path));
       expect(await fs.readFile(path, "utf8")).toBe(foreign);
       if (kind === "symlink") {
         expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
@@ -660,8 +594,7 @@ it("uninstall retains concurrent edits to the published inode and reports failur
     await vi.importActual<typeof import("node:fs/promises")>(
       "node:fs/promises",
     );
-  const original =
-    '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":"original"}\n';
+  const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":"original"}\n`;
   const edited = '{"keep":"concurrent edit"}\n';
   await fs.writeFile(path, original);
   state.failReadback = false;
@@ -673,12 +606,7 @@ it("uninstall retains concurrent edits to the published inode and reports failur
   };
   const host = systemUninstallHost(root);
   try {
-    const result = await host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    const result = await host.removeClient(cursorJsonClient(path));
     expect(result.status).toBe("failed");
     expect(result.detail).not.toContain("The original was restored");
     expect(await fs.readFile(path, "utf8")).toBe(edited);
@@ -697,7 +625,7 @@ it("uninstall retains both readback and publication owners until cleanup retry",
     );
   await fs.writeFile(
     path,
-    '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}\n',
+    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`,
   );
   const readOwner = await ownReadHandle(path);
   const closeRead = readOwner.handle.close.bind(readOwner.handle);
@@ -715,12 +643,7 @@ it("uninstall retains both readback and publication owners until cleanup retry",
   state.rejectPublicationClose = true;
   const host = systemUninstallHost(root);
   try {
-    const result = await host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    const result = await host.removeClient(cursorJsonClient(path));
     expect(result.status).toBe("failed");
     expect(state.publicationHandles).toHaveLength(1);
     expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
@@ -749,7 +672,7 @@ it("uninstall retains the exact owner of a failed initial config read", async ()
     await vi.importActual<typeof import("node:fs/promises")>(
       "node:fs/promises",
     );
-  const original = '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}\n';
+  const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`;
   await fs.writeFile(path, original);
   const owner = await ownReadHandle(path);
   const close = owner.handle.close.bind(owner.handle);
@@ -766,14 +689,9 @@ it("uninstall retains the exact owner of a failed initial config read", async ()
   });
   const host = systemUninstallHost(root);
   try {
-    expect(
-      await host.inspectClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      }),
-    ).toMatchObject({ status: "failed" });
+    expect(await host.inspectClient(cursorJsonClient(path))).toMatchObject({
+      status: "failed",
+    });
     expect(state.publicationHandles).toHaveLength(0);
     expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
     rejectClose = false;
@@ -801,19 +719,14 @@ it("uninstall close joins a publication already admitted by its host", async () 
     );
   await fs.writeFile(
     path,
-    '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}\n',
+    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`,
   );
   const publication = phaseGate();
   state.afterPublication = async () => {
     await publication.hold();
   };
   const host = systemUninstallHost(root);
-  const removal = host.removeClient({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath: path,
-    format: "json",
-  });
+  const removal = host.removeClient(cursorJsonClient(path));
   let closed = false;
   let closing: ReturnType<NonNullable<typeof host.close>> | undefined;
   try {
@@ -833,14 +746,9 @@ it("uninstall close joins a publication already admitted by its host", async () 
   expect((await removal).status).toBe("failed");
   expect(await closing).toBeUndefined();
   expect(state.publicationHandles[0]!.fd).toBe(-1);
-  await expect(
-    host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    }),
-  ).rejects.toThrow("closed");
+  await expect(host.removeClient(cursorJsonClient(path))).rejects.toThrow(
+    "closed",
+  );
 });
 
 it("preserves physical read origin through failed readback cleanup and rollback", async () => {
@@ -879,14 +787,9 @@ it("preserves physical read origin through failed readback cleanup and rollback"
   const resources = new ArtifactResourceScope();
   try {
     const failure: unknown = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
-      ["rea", "mcp"],
+      ownedPackageCommand,
     ).catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(ClientConfigurationCleanupRollbackFailure);
     if (!(failure instanceof ClientConfigurationCleanupRollbackFailure))
@@ -972,7 +875,7 @@ it("uninstall progresses when a peer leaves a denied-close descriptor pending", 
     );
   await fs.writeFile(
     path,
-    '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}\n',
+    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`,
   );
   await fs.writeFile(other, "{}");
   const owner = await ownReadHandle(other);
@@ -988,12 +891,7 @@ it("uninstall progresses when a peer leaves a denied-close descriptor pending", 
     await publication.hold();
   };
   const host = systemUninstallHost(root);
-  const removal = host.removeClient({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath: path,
-    format: "json",
-  });
+  const removal = host.removeClient(cursorJsonClient(path));
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await publication.reached(removal, "configuration publication");
@@ -1055,8 +953,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`;
     await fs.writeFile(path, original);
     await fs.chmod(path, 0o400);
     await fs.writeFile(foreign, "foreign");
@@ -1069,16 +966,9 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     };
     const host = systemUninstallHost(root);
     try {
-      expect(
-        (
-          await host.removeClient({
-            name: "cursor",
-            registrationProfile: supportedClientRegistrationProfile("cursor"),
-            configPath: path,
-            format: "json",
-          })
-        ).status,
-      ).toBe("failed");
+      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+        "failed",
+      );
       expect(await fs.readFile(foreign, "utf8")).toBe("foreign");
       expect((await fs.lstat(foreign)).mode & 0o777).toBe(0o640);
       expect(await fs.readFile(path, "utf8")).toBe(original);
@@ -1103,24 +993,16 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}\n`;
     await fs.writeFile(path, original);
     await fs.chmod(path, 0o400);
     state.rejectPublicationMode = true;
     state.rejectPublicationClose = true;
     const host = systemUninstallHost(root);
     try {
-      expect(
-        (
-          await host.removeClient({
-            name: "cursor",
-            registrationProfile: supportedClientRegistrationProfile("cursor"),
-            configPath: path,
-            format: "json",
-          })
-        ).status,
-      ).toBe("failed");
+      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+        "failed",
+      );
       expect(state.publicationHandles).toHaveLength(1);
       expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
       expect(await host.close?.()).toBeInstanceOf(AnalysisError);
@@ -1151,18 +1033,12 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":true}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
     await fs.writeFile(path, original);
     await fs.chmod(path, 0o400);
     const host = systemUninstallHost(root);
     try {
-      const result = await host.removeClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      });
+      const result = await host.removeClient(cursorJsonClient(path));
       expect(result.status).toBe("failed");
       expect(result.detail).toContain("The original was restored");
       expect(await fs.readFile(path, "utf8")).toBe(original);
@@ -1190,7 +1066,7 @@ it.each(["setup", "uninstall"] as const)(
     const original =
       operation === "setup"
         ? '{"keep":"original"}\n'
-        : '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":"original"}\n';
+        : `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":"original"}\n`;
     const unrelated = '{"keep":"foreign"}\n';
     await fs.writeFile(path, original);
     await fs.writeFile(foreign, unrelated);
@@ -1204,30 +1080,18 @@ it.each(["setup", "uninstall"] as const)(
       expect(
         (
           await configureClientConfiguration(
-            {
-              name: "cursor",
-              registrationProfile: supportedClientRegistrationProfile("cursor"),
-              configPath: path,
-              format: "json",
-            },
+            cursorJsonClient(path),
             {},
-            ["rea", "mcp"],
+            ownedPackageCommand,
           )
         ).status,
       ).toBe("failed");
     } else {
       const host = systemUninstallHost(root);
       try {
-        expect(
-          (
-            await host.removeClient({
-              name: "cursor",
-              registrationProfile: supportedClientRegistrationProfile("cursor"),
-              configPath: path,
-              format: "json",
-            })
-          ).status,
-        ).toBe("failed");
+        expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+          "failed",
+        );
       } finally {
         await host.close?.();
       }
@@ -1244,24 +1108,13 @@ const runConfigurationChange = async (
   path: string,
 ) => {
   if (operation === "setup")
-    return configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
-      {},
-      ["new-rea", "mcp"],
-    );
+    return configureClientConfiguration(cursorJsonClient(path), {}, [
+      "new-rea",
+      "mcp",
+    ]);
   const host = systemUninstallHost(root);
   try {
-    return await host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    return await host.removeClient(cursorJsonClient(path));
   } finally {
     await host.close?.();
   }
@@ -1281,8 +1134,7 @@ it.each([
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":true}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
     const edited = '{"changed":"by client"}\n';
     await fs.writeFile(path, original);
     state.failReadback = false;
@@ -1314,8 +1166,7 @@ it.each(["setup", "uninstall"] as const)(
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
       );
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":true}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
     const edited = '{"changed":"during staging"}\n';
     await fs.writeFile(path, original);
     state.failReadback = false;
@@ -1368,7 +1219,7 @@ it.each(["setup", "uninstall"] as const)(
       );
     await fs.writeFile(
       path,
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":true}\n',
+      `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`,
     );
     state.failReadback = false;
     state.rejectStageRemoval = true;
@@ -1380,12 +1231,7 @@ it.each(["setup", "uninstall"] as const)(
           )
         : systemUninstallHost(root);
     try {
-      const client = {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json" as const,
-      };
+      const client = cursorJsonClient(path);
       if (operation === "setup") {
         await expect(
           (host as ReturnType<typeof systemSetupHost>).configureClient(
@@ -1393,7 +1239,10 @@ it.each(["setup", "uninstall"] as const)(
             {},
             ["new-rea", "mcp"],
           ),
-        ).rejects.toThrow();
+        ).rejects.toMatchObject({
+          _tag: "ConfigurationError",
+          cleanup: { reason: "injected staging directory removal failure" },
+        });
       } else {
         expect(
           (
@@ -1506,8 +1355,7 @@ it.each(["setup", "uninstall"] as const)(
     await fs.mkdir(selected);
     await fs.mkdir(foreign);
     await fs.symlink(selected, alias, "dir");
-    const original =
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":true}\n';
+    const original = `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`;
     const unrelated = '{"foreign":true}\n';
     await fs.writeFile(join(selected, "client.json"), original);
     await fs.writeFile(join(foreign, "client.json"), unrelated);

@@ -1,3 +1,5 @@
+import { AdmissionError } from "../kernel/AdmissionError.js";
+
 const WABT_ADMISSION_CODES = [
   "incomplete_string",
   "unsupported_escape",
@@ -33,15 +35,7 @@ const WABT_ADMISSION_CODES = [
 export type WabtAdmissionCode = (typeof WABT_ADMISSION_CODES)[number];
 
 /** WABT output or tool-profile admission failure. `code` is the stable identity. */
-export class WabtAdmissionError extends Error {
+export class WabtAdmissionError extends AdmissionError<WabtAdmissionCode> {
   readonly _tag = "WabtAdmissionError";
-
-  constructor(
-    readonly code: WabtAdmissionCode,
-    readonly detail?: Readonly<Record<string, string | number>>,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-    this.name = "WabtAdmissionError";
-  }
+  override name = this._tag;
 }

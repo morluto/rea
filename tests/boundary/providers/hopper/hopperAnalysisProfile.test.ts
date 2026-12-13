@@ -7,11 +7,7 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 import { createInspectionResources } from "../../../fixtures/inspectionResources.js";
 
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
-import {
-  elf,
-  fat,
-  thinMach,
-} from "../../../../src/domain/binaryTarget.fixture.js";
+import { fat, thinMach } from "../../../../src/domain/binaryTarget.fixture.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import {
   hopperLoaderArgsForTarget,
@@ -230,7 +226,7 @@ it.each(["thin", "fat32"] as const)(
 
 const target = (
   format: "mach-o" | "elf" | "pe" | "dos-mz",
-  architecture: "x86" | "x86_64" | "arm" | "arm64",
+  architecture: "x86" | "x86_64" | "arm64",
 ): BinaryTarget =>
   format === "pe"
     ? {

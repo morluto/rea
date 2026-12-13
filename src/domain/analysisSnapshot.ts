@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "./canonicalDigest.js";
+import { canonicalJsonSerializer } from "./canonicalDigest.js";
 import { z } from "zod";
 
 import {
@@ -47,7 +47,7 @@ import {
   ownedJsonObjectSchema,
   type JsonValue,
 } from "./jsonValue.js";
-import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
+import { prefixedDigestSchema } from "./../domain/digests.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
 import {
@@ -228,30 +228,26 @@ const preparedEntryBrand = Symbol("prepared-snapshot-entry");
 export interface PreparedSnapshotEntry {
   readonly [preparedEntryBrand]: true;
 }
-type EntryMetadata = Omit<AnalysisSnapshotEntry, "execution"> & {
-  readonly execution: Omit<
-    AnalysisSnapshotEntry["execution"],
-    "result" | "raw_result"
-  >;
+type EntryMetadata<
+  Entry extends AnalysisSnapshotEntry = AnalysisSnapshotEntry,
+> = Omit<Entry, "execution"> & {
+  readonly execution: Omit<Entry["execution"], "result" | "raw_result">;
 };
-type WorkflowMetadata = Omit<AnalysisSnapshotWorkflowEntry, "execution"> & {
-  readonly execution: Omit<
-    AnalysisSnapshotWorkflowEntry["execution"],
-    "result" | "raw_result"
-  >;
-};
-type PreparedEntry =
-  | {
-      readonly kind: "provider";
-      readonly entry: EntryMetadata;
-      readonly digest: string;
-    }
-  | {
-      readonly kind: "workflow";
-      readonly entry: WorkflowMetadata;
-      readonly digest: string;
-    };
+type WorkflowMetadata = EntryMetadata<AnalysisSnapshotWorkflowEntry>;
+type PreparedEntry = { readonly digest: string } & (
+  | { readonly kind: "provider"; readonly entry: EntryMetadata }
+  | { readonly kind: "workflow"; readonly entry: WorkflowMetadata }
+);
 const preparedEntries = new WeakMap<PreparedSnapshotEntry, PreparedEntry>();
+
+const prepareEntry = <Entry extends AnalysisSnapshotEntry>(entry: Entry) => {
+  const payload: Entry["execution"] = entry.execution;
+  const { result, raw_result, ...execution } = payload;
+  return {
+    entry: { ...entry, execution },
+    digest: snapshotContentDigest(result, raw_result, execution),
+  };
+};
 
 /** Capture a cache entry without retaining a second copy of its full payload. */
 export const prepareSnapshotEntry = (
@@ -261,23 +257,12 @@ export const prepareSnapshotEntry = (
   const handle: PreparedSnapshotEntry = Object.freeze({
     [preparedEntryBrand]: true as const,
   });
-  if (kind === "provider") {
-    const entry = entrySchema.parse(input);
-    const { result, raw_result, ...execution } = entry.execution;
-    preparedEntries.set(handle, {
-      kind,
-      entry: { ...entry, execution },
-      digest: snapshotContentDigest(result, raw_result, execution),
-    });
-  } else {
-    const entry = workflowEntrySchema.parse(input);
-    const { result, raw_result, ...execution } = entry.execution;
-    preparedEntries.set(handle, {
-      kind,
-      entry: { ...entry, execution },
-      digest: snapshotContentDigest(result, raw_result, execution),
-    });
-  }
+  preparedEntries.set(
+    handle,
+    kind === "provider"
+      ? { kind, ...prepareEntry(entrySchema.parse(input)) }
+      : { kind, ...prepareEntry(workflowEntrySchema.parse(input)) },
+  );
   return handle;
 };
 
@@ -371,19 +356,27 @@ const snapshotContentDigest = (
   });
 };
 
+const snapshotEntryContentDigest = (
+  entry: AnalysisSnapshotEntry | AnalysisSnapshotWorkflowEntry,
+): string =>
+  snapshotContentDigest(
+    entry.execution.result,
+    entry.execution.raw_result,
+    entry.execution,
+  );
+
 /** The subject facts a snapshot content digest commits to; the display name is not one. */
 const subjectContent = (subject: Evidence["subject"]) => ({
   identity: subject.identity,
   local_path: subject.local_path,
 });
 
-const evidenceContentDigest = (evidence: Evidence): string => {
-  return contentDigest({
-    ...ownedJsonObjectSchema.parse(evidenceContentMetadata(evidence)),
-    normalized_result: evidence.normalized_result,
-    raw_result: evidence.raw_result,
-  });
-};
+const evidenceContentDigest = (evidence: Evidence): string =>
+  snapshotContentDigest(
+    evidence.normalized_result,
+    evidence.raw_result,
+    evidence,
+  );
 
 interface SnapshotExecution {
   readonly result: JsonValue;
@@ -429,12 +422,9 @@ const snapshotExecutionProjection = (
     subject: execution.subject,
   });
 
-const canonicalJsonValidated = (value: unknown): string => {
-  const encoded = serializeCanonicalValue(value);
-  if (encoded === undefined)
-    throw new TypeError("RFC 8785 canonicalization rejected snapshot data");
-  return encoded;
-};
+const canonicalJsonValidated = canonicalJsonSerializer(
+  "RFC 8785 canonicalization rejected snapshot data",
+);
 
 const canonicalJson = (value: unknown): string =>
   canonicalJsonValidated(jsonValueSchema.parse(value));
@@ -606,7 +596,11 @@ export const snapshotEvidenceForQuery = (
         snapshot,
         workflowEntry,
         getRecordKey,
-        () => (expectedWorkflowKey ??= workflowEntryEvidenceKey(workflowEntry)),
+        () =>
+          (expectedWorkflowKey ??= entryEvidenceKey(
+            workflowEntry,
+            workflowEntry.execution,
+          )),
       );
     if (!matchesEntry && !matchesWorkflow) continue;
     // Entries bind the result, not every part of the Evidence commitment
@@ -727,20 +721,12 @@ const authenticateSnapshot = (
     parsed.entries.map((entry) => ({
       kind: "provider",
       entry,
-      digest: snapshotContentDigest(
-        entry.execution.result,
-        entry.execution.raw_result,
-        entry.execution,
-      ),
+      digest: snapshotEntryContentDigest(entry),
     })),
     parsed.workflow_entries.map((entry) => ({
       kind: "workflow",
       entry,
-      digest: snapshotContentDigest(
-        entry.execution.result,
-        entry.execution.raw_result,
-        entry.execution,
-      ),
+      digest: snapshotEntryContentDigest(entry),
     })),
   );
   return { parsed, restored };
@@ -759,6 +745,18 @@ const sealSnapshot = (snapshot: AnalysisSnapshot): AnalysisSnapshot => {
   validatedSnapshots.set(snapshot, snapshot);
   return snapshot;
 };
+
+const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
+  entry: Entry,
+  evidence: Evidence,
+) => ({
+  ...entry,
+  execution: {
+    ...entry.execution,
+    result: evidence.normalized_result,
+    raw_result: evidence.raw_result,
+  },
+});
 
 const restoreSnapshot = (
   header: Pick<AnalysisSnapshot, "target" | "binding">,
@@ -857,14 +855,7 @@ const restoreSnapshot = (
       "entry",
       entry.operation,
     );
-    return {
-      ...entry,
-      execution: {
-        ...entry.execution,
-        result: evidence.normalized_result,
-        raw_result: evidence.raw_result,
-      },
-    };
+    return restoreEntryPayload(entry, evidence);
   });
   const workflow_entries = workflowRows.map(({ entry, digest }) => {
     const provider = entry.execution.analysis_profile.provider;
@@ -874,19 +865,12 @@ const restoreSnapshot = (
       );
     checkId(entry, true);
     const evidence = find(
-      compositeKey(["derived", workflowEntryQueryKey(entry)]),
+      compositeKey(["derived", entryQueryKey(entry, entry.execution)]),
       digest,
       "workflow entry",
       entry.operation,
     );
-    return {
-      ...entry,
-      execution: {
-        ...entry.execution,
-        result: evidence.normalized_result,
-        raw_result: evidence.raw_result,
-      },
-    };
+    return restoreEntryPayload(entry, evidence);
   });
   return {
     target: header.target,
@@ -968,38 +952,7 @@ const entryEvidenceKey = (
 ): string =>
   compositeKey([
     entryQueryKey(entry, binding),
-    snapshotContentDigest(
-      entry.execution.result,
-      entry.execution.raw_result,
-      entry.execution,
-    ),
-  ]);
-
-const workflowEntryQueryKey = (
-  entry: Pick<AnalysisSnapshotWorkflowEntry, "operation" | "parameters"> & {
-    readonly execution: Pick<
-      AnalysisSnapshotWorkflowEntry["execution"],
-      "provider" | "analysis_profile"
-    >;
-  },
-): string =>
-  contentDigest({
-    operation: entry.operation,
-    parameters: entry.parameters,
-    provider: entry.execution.provider,
-    analysis_profile: entry.execution.analysis_profile,
-  });
-
-const workflowEntryEvidenceKey = (
-  entry: AnalysisSnapshotWorkflowEntry,
-): string =>
-  compositeKey([
-    workflowEntryQueryKey(entry),
-    snapshotContentDigest(
-      entry.execution.result,
-      entry.execution.raw_result,
-      entry.execution,
-    ),
+    snapshotEntryContentDigest(entry),
   ]);
 
 const isWorkflowEvidence = (
@@ -1029,7 +982,7 @@ export const evidenceMatchesWorkflowEntry = (
     snapshot,
     entry,
     () => evidenceMatchKey(evidence),
-    () => workflowEntryEvidenceKey(entry),
+    () => entryEvidenceKey(entry, entry.execution),
   );
 
 const evidenceMatchKey = (evidence: Evidence): string =>
@@ -1052,15 +1005,6 @@ const matchesWorkflowEvidence = (
 ): boolean =>
   isWorkflowEvidence(evidence, snapshot, entry) &&
   recordKey() === expectedKey();
-
-const evidenceContentMetadata = (evidence: Evidence) => {
-  return {
-    limitations: evidence.limitations,
-    relationship_coverage: evidence.relationship_coverage,
-    locations: evidence.locations,
-    subject: subjectContent(evidence.subject),
-  };
-};
 
 /** Serialize a validated snapshot with byte-stable canonical entry ordering. */
 export const serializeAnalysisSnapshot = (snapshot: AnalysisSnapshot): string =>

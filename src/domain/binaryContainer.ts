@@ -8,7 +8,15 @@ import {
 } from "./virtualFileMapping.js";
 import type { PeDataDirectory } from "./peOptionalHeader.js";
 import { decodeLimit, ParseFailureError } from "./parseFailure.js";
-import type { TruncatedExtent } from "./targetFailure.js";
+import type {
+  FormatTargetFailureKind,
+  TruncatedExtent,
+} from "./targetFailure.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
+
+export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
+  prefix.length >= magic.length &&
+  magic.every((byte, index) => prefix[index] === byte);
 
 /** Return whether the leading bytes begin with the 4-byte ELF magic (`\x7fELF`). */
 export const hasElfMagic = (bytes: Uint8Array): boolean =>
@@ -39,11 +47,9 @@ interface BinaryFormatFailureFacts {
 }
 
 /** Distinguish corrupt recognized binaries from containers outside parser coverage. */
-export class BinaryFormatFailure extends ParseFailureError<
-  "malformed" | "truncated" | "unsupported"
-> {
+export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKind> {
   constructor(
-    kind: "malformed" | "truncated" | "unsupported",
+    kind: FormatTargetFailureKind,
     message: string,
     facts: BinaryFormatFailureFacts = {},
   ) {
@@ -68,6 +74,20 @@ export class BinaryFormatFailure extends ParseFailureError<
     return this.failure.kind === "unsupported" && this.failure.undecodedContent;
   }
 }
+
+/** Reject a malformed native structure without more specific source facts. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
+/** Convert an unsigned native field when the host can represent it exactly. */
+export const safeUnsignedBinaryNumber = (value: bigint): number | null =>
+  value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
+
+/** Convert a native field only when the host can represent it exactly. */
+export const exactBinaryNumber = (value: bigint, label: string): number =>
+  safeUnsignedBinaryNumber(value) ??
+  rejectMalformedBinary(`${label} exceeds exact host precision`);
 
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
@@ -96,16 +116,52 @@ export class BinaryResourceFailure extends ParseFailureError<"limit"> {
     message: string,
     allowance: string = boundary,
     readonly unit?: "bytes" | "entries",
+    required?: number | bigint,
   ) {
     super({
       kind: "limit",
       format: "native-binary",
       detail: message,
-      limit: { name: allowance, maximum: maximum_bytes },
+      limit: {
+        name: allowance,
+        maximum: maximum_bytes,
+        ...(required === undefined ? {} : { required }),
+      },
     });
     this.name = "BinaryResourceFailure";
   }
 }
+
+/**
+ * `max_structure_bytes` when omitted: the bytes of one native directory or
+ * load-command table read, and of the section names decoded from it.
+ */
+export const DEFAULT_NATIVE_STRUCTURE_BYTES = 16 * 1024 * 1024;
+
+/** Limit name a `BinaryResourceFailure` carries for `max_structure_bytes`. */
+export const NATIVE_STRUCTURE_LIMIT = "max_structure_bytes";
+
+/** A native table read or decoded section-name set above `max_structure_bytes`. */
+export const nativeStructureFailure = (
+  what: string,
+  requiredBytes: bigint | number,
+  maximumBytes: number,
+): BinaryResourceFailure =>
+  new BinaryResourceFailure(
+    "structure",
+    maximumBytes,
+    `${what} requires ${String(requiredBytes)} bytes, above max_structure_bytes (${String(maximumBytes)})`,
+    NATIVE_STRUCTURE_LIMIT,
+    "bytes",
+    requiredBytes,
+  );
+
+/** Whether a resource failure stopped at `max_structure_bytes`. */
+export const isNativeStructureFailure = (
+  cause: unknown,
+): cause is BinaryResourceFailure =>
+  cause instanceof BinaryResourceFailure &&
+  cause.failure.limit.name === NATIVE_STRUCTURE_LIMIT;
 
 /** The exceeded maximum as fixed-ceiling facts; the unit only when its producer named it. */
 export const binaryResourceCeiling = (
@@ -152,6 +208,12 @@ export const isBinaryFormatOrStringLimitFailure = (
   cause: unknown,
 ): cause is BinaryFormatFailure | BinaryStringReadLimit =>
   cause instanceof BinaryFormatFailure || isBinaryStringReadLimit(cause);
+
+/** Report recognized format and string-read failures, rethrowing all other causes. */
+export const binaryReadFailureMessage = (cause: unknown): string => {
+  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
+  throw cause;
+};
 
 /** Native loader region facts; language-specific fallback selection belongs to consumers. */
 export interface LoadRegion {
@@ -216,6 +278,24 @@ export type ImageSection = {
     }
 );
 
+/**
+ * Whether a section declares that it holds machine instructions: ELF
+ * SHF_EXECINSTR, PE IMAGE_SCN_CNT_CODE or IMAGE_SCN_MEM_EXECUTE, or a Mach-O
+ * S_ATTR_PURE_INSTRUCTIONS or S_ATTR_SOME_INSTRUCTIONS attribute.
+ */
+export const imageSectionHoldsInstructions = (
+  section: ImageSection,
+): boolean => {
+  switch (section.format) {
+    case "elf":
+      return (section.flags & 0x4n) !== 0n;
+    case "pe":
+      return (section.characteristics & 0x20000020) !== 0;
+    case "macho":
+      return (section.flags & 0x80000400) !== 0;
+  }
+};
+
 /** Declared PT_DYNAMIC location, before consumer-specific admission. */
 export interface ElfDynamicSegment {
   readonly offset: bigint;
@@ -261,8 +341,30 @@ export type BinaryContainer = BinaryContainerFacts &
         };
       }
     | { readonly format: "pe" }
-    | { readonly format: "macho"; readonly macho_cpu_type: number }
+    | {
+        readonly format: "macho";
+        readonly macho_cpu_type: number;
+        /** `mach_header.filetype`, such as MH_OBJECT (1) or MH_EXECUTE (2). */
+        readonly macho_file_type: number;
+        /**
+         * Every LC_SEGMENT/LC_SEGMENT_64 in declaration order, including
+         * segments with no file bytes. `load_regions` holds only the
+         * file-backed ones, so whether a segment was declared is read here.
+         */
+        readonly macho_segments: readonly MachoSegmentDeclaration[];
+      }
   );
+
+/** One declared Mach-O segment command, whether or not it has file bytes. */
+export interface MachoSegmentDeclaration {
+  readonly name: string;
+  readonly address: bigint;
+  readonly memory_size: bigint;
+  readonly file_offset: bigint;
+  readonly file_size: bigint;
+  /** Initial VM protection (`initprot`). */
+  readonly protection: number;
+}
 
 /** All declared file-backed image memory, including PE headers at the image base. */
 export const imageFileMappings = (
@@ -321,14 +423,29 @@ export const readInt64At = (
   bytes: Uint8Array,
   offset: number,
   little: boolean,
-): bigint => {
-  const lo = readUint32At(bytes, little ? offset : offset + 4, little);
-  const hi = readInt32At(bytes, little ? offset + 4 : offset, little);
-  return (BigInt(hi) << 32n) | BigInt(lo);
-};
+): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
+
+/** Keep an existing Buffer or share exactly the selected byte span without copying. */
+export const bufferView = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
+  /** Wrap exactly this byte span without copying. */
+  static fromView(
+    bytes: Uint8Array,
+    little: boolean,
+    format: string,
+  ): BinaryReader {
+    return new BinaryReader(
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      little,
+      format,
+    );
+  }
+
   constructor(
     readonly bytes: Buffer,
     readonly little: boolean,
@@ -337,13 +454,7 @@ export class BinaryReader {
   ) {}
 
   #checkRange(offset: number, size: number, label: string): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > this.bytes.length
-    )
+    if (!isSafeByteRange(offset, size) || offset > this.bytes.length)
       throw new BinaryFormatFailure(
         "malformed",
         `${label} range is truncated or outside the file`,
@@ -459,10 +570,16 @@ export class BinaryReader {
     return result;
   }
 
-  table(offset: bigint, count: number, width: number, label: string): number {
+  table(
+    offset: bigint,
+    count: number,
+    width: number,
+    label: string,
+    structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
+  ): number {
     const size = BigInt(count) * BigInt(width);
     const range = this.fileRange(offset, size, label);
-    requireBinaryTableBudget(size, label);
+    requireBinaryTableBudget(size, label, structureBytes);
     return range.offset;
   }
 }
@@ -473,26 +590,21 @@ export const createBinaryReaderCache = (little: boolean, format: string) => {
   return (bytes: Uint8Array): BinaryReader => {
     let reader = readers.get(bytes);
     if (reader === undefined) {
-      const buffer = Buffer.isBuffer(bytes)
-        ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      reader = new BinaryReader(buffer, little, format);
+      reader = new BinaryReader(bufferView(bytes), little, format);
       readers.set(bytes, reader);
     }
     return reader;
   };
 };
 
-/** Reject oversized structural tables before reading their bytes. */
-export const requireBinaryTableBudget = (size: bigint, label: string): void => {
-  if (size > 16n * 1024n * 1024n)
-    throw new BinaryResourceFailure(
-      "structure",
-      16 * 1024 * 1024,
-      `${label} exceeds the 16 MiB structural decoding budget`,
-      "structure",
-      "bytes",
-    );
+/** Reject a structural table above `max_structure_bytes` before reading its bytes. */
+export const requireBinaryTableBudget = (
+  size: bigint,
+  label: string,
+  structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
+): void => {
+  if (size > BigInt(structureBytes))
+    throw nativeStructureFailure(label, size, structureBytes);
 };
 
 /** Admit a declared file span, or mark it unbacked when it leaves the file. */
@@ -737,10 +849,34 @@ export const createFileMappingIndex = (
     offset,
     tryOffset,
     prefix,
-    readCString: (bytes, address, maximumBytes) =>
-      readMappedString(bytes, access, address, maximumBytes),
-    readCStringFromReader: (readPrefix, address, maximumBytes) =>
-      readMappedStringFromReader(readPrefix, access, address, maximumBytes),
+    readCString(bytes, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "buffered",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(bytes.subarray(offset, offset + size));
+      }
+      return step.value;
+    },
+    async readCStringFromReader(readPrefix, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "positional",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(await readPrefix(offset, size));
+      }
+      return step.value;
+    },
   };
 };
 
@@ -775,53 +911,29 @@ interface MappedStringAccess {
   readonly offset: (address: bigint, size: number) => number;
 }
 
-const readMappedString = (
-  bytes: Buffer,
+function* mappedStringReads(
   access: MappedStringAccess,
   address: bigint,
   maximumBytes: number,
-): Buffer => {
+  mode: "buffered" | "positional",
+): Generator<Pick<FileMapping, "offset" | "size">, Buffer, Buffer> {
   const chunks: Buffer[] = [];
   let length = 0;
   while (length <= maximumBytes) {
     const cursor = address + BigInt(length);
-    const { offset, size } = access.rangeAt(cursor, maximumBytes + 1 - length);
-    const chunk = bytes.subarray(offset, offset + size);
-    const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? size : terminator + 1;
-    access.offset(cursor, consumed);
-    if (terminator >= 0) {
-      const tail = chunk.subarray(0, terminator);
-      if (chunks.length === 0) return tail;
-      chunks.push(tail);
-      return Buffer.concat(chunks, length + terminator);
-    }
-    chunks.push(chunk);
-    length += size;
-  }
-  throw binaryStringReadLimit(maximumBytes);
-};
-
-const readMappedStringFromReader = async (
-  readPrefix: (offset: number, maximum: number) => Promise<Buffer>,
-  access: MappedStringAccess,
-  address: bigint,
-  maximumBytes: number,
-): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  while (length <= maximumBytes) {
-    const cursor = address + BigInt(length);
-    const { offset, size } = access.rangeAt(cursor, maximumBytes + 1 - length);
-    const chunk = await readPrefix(offset, size);
-    if (chunk.length === 0 || chunk.length > size)
+    const range = access.rangeAt(cursor, maximumBytes + 1 - length);
+    const chunk = yield range;
+    if (
+      mode === "positional" &&
+      (chunk.length === 0 || chunk.length > range.size)
+    )
       throw new BinaryFormatFailure(
         "truncated",
         "Mapped string reader did not supply an admitted byte prefix",
       );
+    const advance = mode === "positional" ? chunk.length : range.size;
     const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? chunk.length : terminator + 1;
-    access.offset(cursor, consumed);
+    access.offset(cursor, terminator < 0 ? advance : terminator + 1);
     if (terminator >= 0) {
       const tail = chunk.subarray(0, terminator);
       if (chunks.length === 0) return tail;
@@ -829,10 +941,10 @@ const readMappedStringFromReader = async (
       return Buffer.concat(chunks, length + terminator);
     }
     chunks.push(chunk);
-    length += chunk.length;
+    length += advance;
   }
   throw binaryStringReadLimit(maximumBytes);
-};
+}
 
 /** Recognize a wholly zero-filled span while refusing even partial file aliases. */
 export const isZeroFilledSpan = (

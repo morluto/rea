@@ -1,3 +1,4 @@
+import { knownCoverage } from "./coverageAccumulator.js";
 import { buildJavaScriptRouteInventorySteps } from "./javascript/javascriptRouteInventory.js";
 import { completeSemanticSteps } from "./javascript/javascriptSemanticTraversal.js";
 import { RETURNED_REFERENCE_WIDENING_LIMITATION } from "./javascript/javascriptSemanticCoverage.js";
@@ -16,6 +17,7 @@ import {
 } from "./webBundleAnalyzerState.js";
 import {
   webBundleScriptAnalysisSchema,
+  type UnavailableWebScriptAnalysis,
   type WebBundleScriptAnalysis,
 } from "./webBundleScriptAnalysis.js";
 import { appendAll } from "./appendAll.js";
@@ -54,12 +56,7 @@ export const buildCapturedWebBundleAnalysis = (
       },
   );
   const unavailableAnalyses = orderedResults.filter(
-    (
-      result,
-    ): result is Extract<
-      WebBundleScriptAnalysis,
-      { readonly status: "unavailable" }
-    > => result.status === "unavailable",
+    (result) => result.status === "unavailable",
   );
   const accumulator = mergeScriptResults(orderedResults);
   const semanticUnknowns = orderedResults.flatMap((result) =>
@@ -150,8 +147,7 @@ export const buildCapturedWebBundleAnalysis = (
             : [
                 {
                   unit: "script-records" as const,
-                  count: omittedScripts,
-                  reason: captureBudgetReason("script records", omittedScripts),
+                  ...omittedScripts,
                 },
               ]),
           ...(omittedSourceScripts === undefined
@@ -159,11 +155,7 @@ export const buildCapturedWebBundleAnalysis = (
             : [
                 {
                   unit: "script-sources" as const,
-                  count: omittedSourceScripts,
-                  reason: captureBudgetReason(
-                    "script source artifacts",
-                    omittedSourceScripts,
-                  ),
+                  ...omittedSourceScripts,
                 },
               ]),
         ],
@@ -199,12 +191,12 @@ export const buildCapturedWebBundleAnalysis = (
       omittedSourceScripts,
       omittedSourceMaps,
     }),
-    completeness: buildCompleteness({
-      partial,
-      parsedScripts: accumulator.parsedScripts,
-      parseFailures: accumulator.failedScripts.length,
-      visitedNodes: accumulator.visitedNodes,
-    }),
+    completeness: {
+      status: knownCoverage(!partial),
+      parsed_scripts: accumulator.parsedScripts,
+      parse_failures: accumulator.failedScripts.length,
+      visited_ast_nodes: accumulator.visitedNodes,
+    },
     limitations: bundleLimitations(),
   });
 };
@@ -331,39 +323,25 @@ interface UnknownsInput {
   readonly recoveredScripts: readonly string[];
   readonly widenedScripts: readonly string[];
   readonly unresolvedEndpoints: readonly WebBundleCallSite[];
-  readonly unavailableAnalyses: readonly Extract<
-    WebBundleScriptAnalysis,
-    { readonly status: "unavailable" }
-  >[];
+  readonly unavailableAnalyses: readonly UnavailableWebScriptAnalysis[];
   readonly sourceMaps: WebBundleAnalysis["observations"]["source_maps"];
-  readonly omittedScripts: number | null | undefined;
-  readonly omittedSourceScripts: number | null | undefined;
-  readonly omittedSourceMaps: number | null | undefined;
+  readonly omittedScripts: CaptureBudgetOmission | undefined;
+  readonly omittedSourceScripts: CaptureBudgetOmission | undefined;
+  readonly omittedSourceMaps: CaptureBudgetOmission | undefined;
 }
+
+const captureOmissionUnknowns = (
+  dimension: "script_inventory" | "script_source" | "source_maps",
+  omission: CaptureBudgetOmission | undefined,
+): WebBundleAnalysis["unknowns"] =>
+  omission === undefined
+    ? []
+    : [{ dimension, reason: omission.reason, affected_script_keys: [] }];
 
 const buildUnknowns = (input: UnknownsInput): WebBundleAnalysis["unknowns"] => [
   ...input.semanticUnknowns,
-  ...(input.omittedScripts === undefined
-    ? []
-    : [
-        {
-          dimension: "script_inventory",
-          reason: captureBudgetReason("script records", input.omittedScripts),
-          affected_script_keys: [],
-        },
-      ]),
-  ...(input.omittedSourceScripts === undefined
-    ? []
-    : [
-        {
-          dimension: "script_source",
-          reason: captureBudgetReason(
-            "script source artifacts",
-            input.omittedSourceScripts,
-          ),
-          affected_script_keys: [],
-        },
-      ]),
+  ...captureOmissionUnknowns("script_inventory", input.omittedScripts),
+  ...captureOmissionUnknowns("script_source", input.omittedSourceScripts),
   ...(input.unavailable.length === 0
     ? []
     : [
@@ -442,18 +420,7 @@ const buildUnknowns = (input: UnknownsInput): WebBundleAnalysis["unknowns"] => [
           affected_script_keys: [...input.recoveredScripts],
         },
       ]),
-  ...(input.omittedSourceMaps === undefined
-    ? []
-    : [
-        {
-          dimension: "source_maps" as const,
-          reason: captureBudgetReason(
-            "source-map declarations",
-            input.omittedSourceMaps,
-          ),
-          affected_script_keys: [],
-        },
-      ]),
+  ...captureOmissionUnknowns("source_maps", input.omittedSourceMaps),
   ...(input.sourceMaps.status === "not_requested" ||
   input.sourceMaps.status === "included"
     ? []
@@ -471,10 +438,21 @@ const buildUnknowns = (input: UnknownsInput): WebBundleAnalysis["unknowns"] => [
       ]),
 ];
 
+interface CaptureBudgetOmission {
+  readonly count: number | null;
+  readonly reason: string;
+}
+
+const captureBudgetLabels = {
+  scripts: "script records",
+  script_sources: "script source artifacts",
+  source_maps: "source-map declarations",
+} as const;
+
 const captureBudgetOmission = (
   inspection: WebPageInspection,
-  section: "scripts" | "script_sources" | "source_maps",
-): number | null | undefined => {
+  section: keyof typeof captureBudgetLabels,
+): CaptureBudgetOmission | undefined => {
   const exclusions = inspection.completeness.excluded.filter(
     (exclusion) =>
       exclusion.section === section &&
@@ -482,8 +460,13 @@ const captureBudgetOmission = (
       exclusion.count !== 0,
   );
   if (exclusions.length === 0) return undefined;
-  if (exclusions.some(({ count }) => count === null)) return null;
-  return exclusions.reduce((sum, { count }) => sum + (count ?? 0), 0);
+  const count = exclusions.some(({ count }) => count === null)
+    ? null
+    : exclusions.reduce((sum, { count }) => sum + (count ?? 0), 0);
+  return {
+    count,
+    reason: captureBudgetReason(captureBudgetLabels[section], count),
+  };
 };
 
 const groupUnavailableAnalyses = (
@@ -539,22 +522,6 @@ const captureBudgetReason = (label: string, count: number | null): string =>
   count === null
     ? `Capture omitted an unknown number of ${label} because its resource budget was exhausted.`
     : `Capture omitted ${String(count)} ${label} because its resource budget was exhausted.`;
-
-interface CompletenessInput {
-  readonly partial: boolean;
-  readonly parsedScripts: number;
-  readonly parseFailures: number;
-  readonly visitedNodes: number;
-}
-
-const buildCompleteness = (
-  input: CompletenessInput,
-): WebBundleAnalysis["completeness"] => ({
-  status: input.partial ? "partial" : "complete",
-  parsed_scripts: input.parsedScripts,
-  parse_failures: input.parseFailures,
-  visited_ast_nodes: input.visitedNodes,
-});
 
 /**
  * Reported when findings are merged across scripts. Wording may change, but
