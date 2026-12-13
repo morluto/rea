@@ -425,6 +425,13 @@
       "reason": "One NDJSON request frame between the parent and its JavaScript worker carries one source identity. The frame bound is a resource policy; a per-call or setting control is pending."
     }
   },
+  "src/javascript/analysis/JavaScriptAnalysisWorkerProtocol.ts": {
+    "\"The JavaScript static checkpoint allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
+    }
+  },
   "src/kuna/KunaProjectReader.ts": {
     "`Kuna's buffered function-text allowance of ${String(KUNA_FUNCTION_TEXT_BYTES)} bytes`": {
       "class": "pending",

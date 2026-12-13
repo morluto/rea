@@ -99,7 +99,7 @@ import {
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
-  javaScriptCheckpointCeilingRemediation,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerMessageSchema,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
@@ -1357,19 +1357,20 @@ export class JavaScriptAnalysisWorker {
       const transferRemediation =
         javaScriptForwardedTransferRemediation(reported);
       const checkpointBytes = reported?.checkpoint_limit_bytes;
-      const checkpointRemediation =
-        typeof checkpointBytes === "number"
-          ? javaScriptCheckpointCeilingRemediation(checkpointBytes)
-          : undefined;
       const parentBudget =
         reported?.semantic_result_budget_bytes !== undefined ||
         reported?.parent_result_budget_bytes !== undefined;
       const remediationAction =
         transferRemediation ??
-        checkpointRemediation ??
         (parentBudget
           ? JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION
           : undefined);
+      const recovery =
+        transferRemediation === undefined && typeof checkpointBytes === "number"
+          ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
+          : remediationAction === undefined
+            ? undefined
+            : { remediationAction };
       // The member-mutation allowance names its own setting; worker heap
       // and other remediation do not admit the same source.
       if (reportsJavaScriptMemberMutationRefusal(reported))
@@ -1384,7 +1385,7 @@ export class JavaScriptAnalysisWorker {
         response.resource ?? "memory",
         response.message,
         limits,
-        remediationAction === undefined ? undefined : { remediationAction },
+        recovery,
       );
     }
     return new AnalysisOutputError(
