@@ -424,6 +424,7 @@
 * **process:** release empty input views in NDJSON framing ([#19031](https://github.com/morluto/rea/issues/19031)) ([d37c358](https://github.com/morluto/rea/commit/d37c358ae7f155e06595810d3f1cfc0417c35989))
 * **process:** report denied inspection as typed cleanup failures ([#9261](https://github.com/morluto/rea/issues/9261)) ([f5055cd](https://github.com/morluto/rea/commit/f5055cd2ed46a6d3bab28e8f90d82fd9381a5dbe))
 * **process:** restrict allowBatch Windows PATH search to image and batch extensions ([#19178](https://github.com/morluto/rea/issues/19178)) ([a6aee78](https://github.com/morluto/rea/commit/a6aee78bede005e120f21849dfb172ed788d128e))
+* **providers:** state FairPlay ciphertext ranges on results from an encrypted Mach-O slice ([#15175](https://github.com/morluto/rea/issues/15175)) ([e297cdb](https://github.com/morluto/rea/commit/e297cdb5443a5617a84431560982237162befea5))
 * **python:** bound python-pyc pages by bytes ([#18599](https://github.com/morluto/rea/issues/18599)) ([b652fc5](https://github.com/morluto/rea/commit/b652fc54b592ce547365123de3a927dfcd09ca53))
 * **release:** bind every publication preflight to its target branch ([#15232](https://github.com/morluto/rea/issues/15232)) ([8c34914](https://github.com/morluto/rea/commit/8c3491439edefc9492457989d3a13f77fbd16b2c))
 * **release:** confirm npm absence with an exact-version lookup ([#15233](https://github.com/morluto/rea/issues/15233)) ([fbb113b](https://github.com/morluto/rea/commit/fbb113b0d0a15f762ad9492e3c4953b5f5297b60))
