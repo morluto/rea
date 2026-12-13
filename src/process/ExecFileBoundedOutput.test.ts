@@ -2,6 +2,7 @@ import { ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
 
@@ -434,6 +435,17 @@ describe("bounded command descendant stop", () => {
       script.slice(at);
     let signaledAt = 0;
     let sawReady = false;
+    let stopPoll = false;
+    let resolveReady: (() => void) | undefined;
+    let resolveRelease: (() => void) | undefined;
+    const readyAck = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
+    const releaseDeadline = new Promise<void>((resolve) => {
+      resolveRelease = resolve;
+    });
+    let poll: Promise<void> = Promise.resolve();
+    let deadlineTimer: ReturnType<typeof realSetTimeout> | undefined;
     const schedule = realSetTimeout as unknown as (
       handler: () => void,
       timeout?: number,
@@ -442,27 +454,37 @@ describe("bounded command descendant stop", () => {
     timers.mockImplementation(((handler: () => void, timeout?: number) => {
       if (timeout !== deadlineMs || typeof handler !== "function")
         return schedule(handler, timeout);
-      return schedule(() => {
-        void waitForReadyFile(ready).then((seen) => {
+      deadlineTimer = schedule(() => {
+        poll = (async () => {
+          if (stopPoll) return;
+          const seen = await waitForReadyFile(ready);
+          if (stopPoll) return;
           sawReady = seen;
+          resolveReady?.();
+          await releaseDeadline;
+          if (stopPoll) return;
           signaledAt = performance.now();
           handler();
-        });
+        })();
       }, 0);
+      return deadlineTimer;
     }) as unknown as typeof setTimeout);
+    const execution = execFileBoundedOutput(process.execPath, ["-e", marked], {
+      env: { ...process.env, REA_DESCENDANT_READY: ready },
+      limit,
+      timeoutMs: deadlineMs,
+    });
     try {
-      const output = await execFileBoundedOutput(
-        process.execPath,
-        ["-e", marked],
-        {
-          env: { ...process.env, REA_DESCENDANT_READY: ready },
-          limit,
-          timeoutMs: deadlineMs,
-        },
-      );
+      await awaitAcknowledgement(readyAck, execution, "descendant ready");
+      resolveRelease?.();
+      const output = await execution;
       expect(sawReady).toBe(true);
       return { output, stopMs: performance.now() - signaledAt };
     } finally {
+      stopPoll = true;
+      if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
+      resolveRelease?.();
+      await poll;
       timers.mockRestore();
     }
   };
