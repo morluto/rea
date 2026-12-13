@@ -67,8 +67,11 @@ import {
   spawnOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
 import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
+import { ghidraAnalyzerOptionsFile } from "./GhidraAnalyzerOptions.js";
 import {
   ghidraJavaLaunch,
+  type GhidraConfiguredMaxHeap,
   GhidraLaunchSupportError,
 } from "./GhidraJavaLaunch.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
@@ -91,6 +94,10 @@ export interface GhidraLaunchSession {
   readonly runId: string;
   readonly targetPath: string;
   readonly targetSha256: string;
+  /** Universal-file offset of the imported slice; Ghidra offsets are local to it. */
+  readonly targetFileOffsetBase?: number;
+  /** Digest of the slice Ghidra's loader selects from an imported container. */
+  readonly targetSourceSha256?: string;
   readonly providerVersion: string;
   readonly profileDigest: string;
   readonly packedProgram?: import("./GhidraCheckpoint.js").GhidraPackedProgram;
@@ -102,7 +109,7 @@ export type GhidraLaunch = ProviderProcessLaunch & {
   readonly ghidraLogPath: string;
   readonly scriptLogPath: string;
   /** Value supplied to the JVM as -Xmx, not a measurement of effective memory. */
-  readonly configuredMaxHeap?: string;
+  readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
   readonly launchSupport?: readonly GhidraLaunchSupportDiagnostic[];
 };
 
@@ -281,6 +288,8 @@ export interface GhidraHeadlessLauncherOptions {
   readonly languageOverride?: GhidraLanguageOverride;
   /** Auto-analyzers disabled before default auto-analysis, as configured. */
   readonly disabledAnalyzers?: readonly string[];
+  /** Analyzer option overrides committed by the analysis profile. */
+  readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
   /** Per-function native decompiler limit passed to the bridge; absent is unbounded. */
   readonly decompileTimeoutSeconds?: number;
   /** Caller seeds committed by the analysis profile, applied before analysis. */
@@ -330,7 +339,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
     // Set only while the private checkpoint restore runs, so a caller can
     // tell a failed restore from any other launch failure.
     let restoringCheckpoint = false;
-    let configuredMaxHeap: string | undefined;
+    let configuredMaxHeap: GhidraConfiguredMaxHeap | undefined;
     const launchSupport: GhidraLaunchSupportDiagnostic[] = [];
     try {
       if (this.options.configurationDirectoryName === null)
@@ -445,6 +454,12 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           token: session.token,
           run_id: session.runId,
           target_sha256: session.targetSha256,
+          ...(session.targetFileOffsetBase === undefined
+            ? {}
+            : { target_file_offset_base: session.targetFileOffsetBase }),
+          ...(session.targetSourceSha256 === undefined
+            ? {}
+            : { target_source_sha256: session.targetSourceSha256 }),
           provider_version: session.providerVersion,
           profile_digest: session.profileDigest,
           ...(existingProject === undefined ? {} : { existing_project: true }),
@@ -474,6 +489,33 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         await writeGhidraRuntimeFile(
           gamecubeDolSectionPath,
           this.options.gamecubeDol.sectionFile,
+          platform,
+        );
+      }
+      let disabledAnalyzersPath: string | undefined;
+      if (
+        this.options.disabledAnalyzers !== undefined &&
+        this.options.disabledAnalyzers.length > 0
+      ) {
+        disabledAnalyzersPath = join(
+          dirname(paths.descriptorPath),
+          "disabled-analyzers.txt",
+        );
+        await writeGhidraRuntimeFile(
+          disabledAnalyzersPath,
+          `${this.options.disabledAnalyzers.join("\n")}\n`,
+          platform,
+        );
+      }
+      let analyzerOptionsPath: string | undefined;
+      if (this.options.analyzerOptions !== undefined) {
+        analyzerOptionsPath = join(
+          dirname(paths.descriptorPath),
+          "analyzer-options.json",
+        );
+        await writeGhidraRuntimeFile(
+          analyzerOptionsPath,
+          ghidraAnalyzerOptionsFile(this.options.analyzerOptions),
           platform,
         );
       }
@@ -531,9 +573,10 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ? {}
           : { languageOverride: this.options.languageOverride }),
         ...(seedPath === undefined ? {} : { seedPath }),
-        ...(this.options.disabledAnalyzers === undefined
+        ...(disabledAnalyzersPath === undefined
           ? {}
-          : { disabledAnalyzers: this.options.disabledAnalyzers }),
+          : { disabledAnalyzersPath }),
+        ...(analyzerOptionsPath === undefined ? {} : { analyzerOptionsPath }),
       });
       const scriptCommand = ghidraHeadlessCommand({
         environment: this.options.environment,
@@ -748,7 +791,7 @@ const ownedGhidraLaunch = (
   paths: ReturnType<typeof ghidraRuntimePaths>,
   platform: NodeJS.Platform,
   launchSupport: readonly GhidraLaunchSupportDiagnostic[],
-  configuredMaxHeap?: string,
+  configuredMaxHeap?: GhidraConfiguredMaxHeap,
 ): GhidraLaunch => ({
   ...ownedGhidraProcess(spawned, platform),
   projectRoot: paths.projectRoot,
@@ -863,8 +906,10 @@ export interface GhidraHeadlessArgumentOptions {
   readonly languageOverride?: GhidraLanguageOverride;
   /** Bare-hex ElfLoader image base; the loader's default may shift the image. */
   readonly elfImageBase?: string;
-  /** Auto-analyzers disabled by the pre-analysis options script. */
-  readonly disabledAnalyzers?: readonly string[];
+  /** Private runtime file listing auto-analyzers disabled by the pre-analysis options script. */
+  readonly disabledAnalyzersPath?: string;
+  /** Canonical analyzer-option file passed to the pre-analysis options script. */
+  readonly analyzerOptionsPath?: string;
   /** Canonical seed snapshot passed to the pre-analysis seed script. */
   readonly seedPath?: string;
 }
@@ -883,8 +928,13 @@ type ExistingProjectOptions = Pick<
   | "riscvLoadPreparation"
   | "elfImageBase"
   | "seedPath"
-  | "disabledAnalyzers"
-> & { readonly analysisSeeds?: GhidraSeedCommitment };
+  | "disabledAnalyzersPath"
+  | "analyzerOptionsPath"
+> & {
+  readonly analysisSeeds?: GhidraSeedCommitment;
+  readonly disabledAnalyzers?: readonly string[];
+  readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
+};
 
 /** Admit existing-project compatibility before any runtime writes. */
 const validateExistingProjectOptions = (
@@ -921,7 +971,10 @@ const validateExistingProjectOptions = (
     if (
       options.seedPath !== undefined ||
       options.analysisSeeds !== undefined ||
-      (options.disabledAnalyzers?.length ?? 0) > 0
+      (options.disabledAnalyzers?.length ?? 0) > 0 ||
+      options.disabledAnalyzersPath !== undefined ||
+      options.analyzerOptions !== undefined ||
+      options.analyzerOptionsPath !== undefined
     )
       throw new GhidraAdmissionError("existing_project_analysis");
   }
@@ -1170,8 +1223,7 @@ export const ghidraHeadlessArguments = (
         ]),
     // Analyzer options must apply before default auto-analysis and before the
     // post-analysis repair and bridge scripts start serving.
-    ...(options.disabledAnalyzers === undefined ||
-    options.disabledAnalyzers.length === 0
+    ...(options.disabledAnalyzersPath === undefined
       ? []
       : [
           "-preScript",
@@ -1179,7 +1231,17 @@ export const ghidraHeadlessArguments = (
             bridgeDirectory,
             GHIDRA_BRIDGE_SOURCES.analysisOptions,
           ),
-          options.disabledAnalyzers.join(","),
+          options.disabledAnalyzersPath,
+        ]),
+    ...(options.analyzerOptionsPath === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(
+            bridgeDirectory,
+            GHIDRA_BRIDGE_SOURCES.analyzerOptions,
+          ),
+          options.analyzerOptionsPath,
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||

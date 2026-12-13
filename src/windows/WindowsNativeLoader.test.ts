@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { windowsInspectionDefaults } from "../../tests/fixtures/windowsNativeObservation.js";
 import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -45,14 +46,8 @@ const fixture = (
       loads++;
       return {
         call: () => ({
-          abiVersion: 1,
-          nodeApiVersion: 8,
-          architecture: "x64",
+          ...windowsInspectionDefaults,
           filesystem: identity,
-          privateDacl: true,
-          privateBridgeDescriptorAccess: true,
-          atomicJobAssignment: true,
-          killOnOwnerClose: true,
           ...inspectionCapabilities,
         }),
       };

@@ -59,6 +59,7 @@ const harness = () => {
       }),
       options: optionsSchema.parse(options),
       structuredOutput: false,
+      stdoutIsTerminal: false,
     });
   return { runDirectAnalysis, invoke };
 };

@@ -74,13 +74,10 @@ const countBy = <Key extends "type" | "language">(
   key: Key,
 ) => {
   type Row = Record<Key, Identity> & { resource_count: number };
-  const counts = new Map<string, Row>();
+  const counts = new Map<number | string, Row>();
   for (const resource of resources) {
     const identity = resource[key];
-    const id =
-      identity.kind === "id"
-        ? `id:${String(identity.id)}`
-        : `name:${identity.utf16le_hex}`;
+    const id = identity.kind === "id" ? identity.id : identity.utf16le_hex;
     const entry = counts.get(id);
     if (entry === undefined)
       counts.set(id, {

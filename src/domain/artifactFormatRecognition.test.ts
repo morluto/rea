@@ -12,6 +12,7 @@ import {
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
+import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
 import {
   dotnetResourcesFile,
@@ -54,6 +55,8 @@ import {
 } from "./megaDriveRom.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
+import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
+import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 /** A classic iNES header declaring one 16 KiB PRG bank, with no bank bytes. */
 const headerOnlyInes = (): Buffer => {
@@ -131,6 +134,20 @@ it.each([
     reason: row.reason,
     index: expect.any(Number),
   });
+});
+
+it("recognizes a Lua precompiled chunk from its signature", () => {
+  for (const version of ["5.1", "5.2", "5.3", "5.4"] as const)
+    expect(recognize(luaBytecodeChunk({ version }))).toMatchObject(
+      recognizedFormat("lua-bytecode"),
+    );
+  const chunk = luaBytecodeChunk({ version: "5.4" });
+  expect(
+    recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES)),
+  ).toMatchObject(recognizedFormat("lua-bytecode"));
+  expect(
+    recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES - 1)),
+  ).not.toMatchObject(recognizedFormat("lua-bytecode"));
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {
@@ -214,7 +231,6 @@ it("decides an ESP flash layout before the bootloader image it begins with", () 
 
 it("leaves bytes no recognizer claims to the native and named-format routes", () => {
   expect(recognize(Buffer.from("plain text content\n"))).toBeUndefined();
-  expect(recognize(Buffer.from("ANDROID"))).toBeUndefined();
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
@@ -236,6 +252,13 @@ it("recognizes Android boot and vendor boot image prefixes", () => {
       recognizedFormat("android-boot-image"),
     );
 });
+
+it.each(["", "ANDROID", "VNDRBOO", "android!", " ANDROID!", " VNDRBOOT"])(
+  "does not recognize non-matching Android boot image prefix %j",
+  (prefix) => {
+    expect(recognize(Buffer.from(prefix))).toBeUndefined();
+  },
+);
 
 it("recognizes Android DTBO partition table magic prefixes", () => {
   expect(recognize(Buffer.from([0xd7, 0xb7, 0xab, 0x1e]))).toMatchObject(
@@ -406,6 +429,12 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   expect(recognize(mixedAndroidSparseImage())).toMatchObject(
     recognizedFormat("android-sparse-image"),
   );
+});
+
+it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+  const hermes = hermesBytecodeFixture();
+  expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));
+  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
 });
 
 it("recognizes Android super geometry in raw images and templates", () => {

@@ -8,6 +8,7 @@ import {
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  MachoTargetSourceVerificationFailure,
 } from "../resources/index.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { translateNativeCommandFailure } from "./NativeCommandAnalysisError.js";
@@ -53,10 +54,7 @@ import {
 } from "../domain/jsonValue.js";
 import {
   projectPlistValue,
-  nonFiniteRealLimitation,
-  negativeZeroRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
+  projectedScalarLimitations,
 } from "../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
@@ -78,7 +76,6 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { NativeMachoSourceVerificationFailure } from "./NativeMachoSource.js";
 import {
   isParseLimit,
   parseFailureAnalysisError,
@@ -176,11 +173,11 @@ const nativeMachoSourcePrimary = (
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;
   const completed =
-    cause instanceof NativeMachoSourceVerificationFailure
+    cause instanceof MachoTargetSourceVerificationFailure
       ? cause.completed
       : undefined;
   const failed =
-    cause instanceof NativeMachoSourceVerificationFailure &&
+    cause instanceof MachoTargetSourceVerificationFailure &&
     cause.outcome.kind === "failed"
       ? nativeMachoSourcePrimary(
           artifactFilePrimaryFacts(cause.outcome.cause),
@@ -309,7 +306,7 @@ const nativeMachoProducerFailure = (
   cause: unknown,
 ): AnalysisError | undefined => {
   if (cause instanceof AnalysisError) return cause;
-  if (!(cause instanceof NativeMachoSourceVerificationFailure))
+  if (!(cause instanceof MachoTargetSourceVerificationFailure))
     return undefined;
   return cause.outcome.kind === "failed"
     ? nativeMachoProducerFailure(cause.outcome.cause)
@@ -615,18 +612,7 @@ export const parseEntitlements = (
     limitations: [
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
-      ...(projected.nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-      ...(projected.negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(projected.negativeZeroRealCount)]),
-      ...(projected.unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(projected.unknownDateCount)]),
-      ...(projected.unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(projected.unknownScalarCount)]),
+      ...projectedScalarLimitations(projected),
     ],
   };
 };

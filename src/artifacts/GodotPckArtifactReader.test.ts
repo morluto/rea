@@ -1,4 +1,7 @@
-import { collectEntries as list } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries as list,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
@@ -29,7 +32,6 @@ import { openRegularFile } from "../filesystem/RegularFile.js";
 
 import {
   ArtifactReaderFailure,
-  type ArtifactEntry,
   type ArtifactReaderTraversal,
 } from "../resources/ArtifactReader.js";
 import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js";
@@ -331,12 +333,8 @@ describe("GodotPckArtifactReader", () => {
       await withReader(
         buildGodotPck(4, members, { packFlags: flags }),
         async (reader) => {
-          const coverage: unknown[] = [];
-          const entries: ArtifactEntry[] = [];
-          for await (const entry of reader.entries(undefined, {
-            onCoverage: (value) => coverage.push(value),
-          }))
-            entries.push(entry);
+          const { entries, coverage } =
+            await collectEntriesWithCoverage(reader);
           expect(entries).toEqual([]);
           expect(reader.formatMetadata()).toMatchObject({
             directory_status: status,

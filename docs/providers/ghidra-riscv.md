@@ -487,7 +487,8 @@ The lane builds fifteen fixtures from committed freestanding C and assembly sour
 - An RV32 soft-float build of `riscv-float-abi.c` with ESP32-C3's
   `-march=rv32imc_zicsr_zifencei -mabi=ilp32`, and an RV32 single-float build
   with ESP32-H4's `-march=rv32imafc_zicsr_zifencei -mabi=ilp32f`, both typed
-  with DWARF.
+  with DWARF. The soft-float build also links `riscv-noreturn.c` and
+  `riscv-noreturn-proof.S`, each compiled separately with `-mno-relax`.
 - The same objects of each linked with `--strip-all`. Every allocated section
   keeps its address and bytes, so the typed build's symbols locate its
   functions.
@@ -553,6 +554,19 @@ For the soft- and single-float builds the lane also checks:
   single-float build it names no register value that a prototype leaves out.
 - Retained Evidence states the prototype outcome; the stripped builds have no
   function definitions.
+- An LLVM objdump reading finds the call from `rea_riscv_stop_caller` to
+  `rea_riscv_stop`, which DWARF declares no-return, as one `auipc`+`jalr` pair,
+  as in ESP-IDF's calls between flash and IRAM. In the typed soft-float build,
+  Ghidra's Listing ends that computed call, its basic block has no successor,
+  and the caller's terminal-call limitation names `rea_riscv_stop`.
+- The same reading finds the calls of `riscv-noreturn-proof.S`: one whose
+  `auipc` and `jalr` span four instructions, one that spans five, one whose
+  `jalr` a jump also reaches from a second `auipc` with the same target, and
+  one that masks the address with itself twice within four instructions.
+  Ghidra's Listing ends both four-instruction calls in the same way. The other
+  two keep their fallthrough and their reference to `rea_riscv_stop`, and no
+  terminal-call limitation names them, because the repair's proof holds at
+  most four instructions that no other code enters.
 - The unmodelled build is admitted by its headers, then refused over MCP and
   the CLI with the bridge's reason, which names its refused signatures and not
   the `float[2]` or bit-field functions.
@@ -579,9 +593,10 @@ For the ESP layout build the lane checks:
   flash function that ends by calling a `noreturn` function stops at that call.
   A flash function's pseudocode names its DWARF parameters, and an IRAM
   function's call reaches flash code.
-- The outcome states the four moved functions, the entry points the load image
-  reports in the code's range and the one overlay label. Retained Evidence
-  keeps it, and the reopened snapshot lists the same procedures.
+- The MCP results link the session record that states the outcome: the four
+  moved functions, the entry points the load image reports in the code's range
+  and the one overlay label. Retained Evidence keeps it, and the reopened
+  snapshot lists the same procedures.
 - A copy whose reservation is smaller than the code is refused over CLI and
   MCP, with the reservation named. `analyzeHeadless` with a code file offset one
   byte off makes the pre-analysis script refuse, and Ghidra then runs no
