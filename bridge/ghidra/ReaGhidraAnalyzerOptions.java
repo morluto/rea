@@ -3,7 +3,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -16,12 +15,10 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 
 import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
-import ghidra.app.services.Analyzer;
 import ghidra.app.util.headless.HeadlessScript;
 import ghidra.framework.options.OptionType;
 import ghidra.framework.options.Options;
 import ghidra.program.model.listing.Program;
-import ghidra.util.classfinder.ClassSearcher;
 
 /**
  * Set analyzer sub-options before default auto-analysis.
@@ -75,7 +72,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             monitor.checkCancelled();
             Entry entry = entries.get(index);
             if (analysis.getAnalyzer(entry.analyzer()) == null) {
-                if (installed == null) installed = installedAnalyzerNames();
+                if (installed == null) installed = ReaGhidraAnalysisOptions.installedAnalyzerNames();
                 if (!installed.contains(entry.analyzer())) {
                     throw rejected("names " + entry.analyzer() +
                         ", which is not an analyzer in this Ghidra installation");
@@ -234,20 +231,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             : json.substring(0, VALUE_CHARACTERS_SHOWN) + "... (" + json.length() + " characters)";
     }
 
-    /** REA classifies this marker as a configuration error naming the setting. */
     private static IllegalArgumentException rejected(String constraint) {
-        JsonObject rejection = new JsonObject();
-        rejection.addProperty("setting", SETTING);
-        rejection.addProperty("constraint", constraint);
-        return new IllegalArgumentException("REA setting rejected: " + rejection);
-    }
-
-    /** The same analyzer universe AutoAnalysisManager filters by canAnalyze(program). */
-    private static Set<String> installedAnalyzerNames() {
-        Set<String> names = new HashSet<>();
-        for (Analyzer analyzer : ClassSearcher.getInstances(Analyzer.class)) {
-            names.add(analyzer.getName());
-        }
-        return names;
+        return ReaGhidraAnalysisOptions.rejected(SETTING, constraint);
     }
 }

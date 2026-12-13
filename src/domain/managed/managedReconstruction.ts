@@ -312,23 +312,6 @@ const RECONSTRUCTION_LIMITATIONS = [
   "Obfuscated names, decompiler variables, and control-flow restructuring are not treated as proof without separate validation.",
 ];
 
-const buildReconstructionWithoutId = (
-  input: ManagedReconstructionImportRequest,
-  staticEvidence: Evidence,
-  members: ManagedMemberInspection,
-  methods: readonly ImportedMethod[],
-): Omit<ManagedReconstructionImportResult, "reconstruction_id"> => ({
-  phase: "reconstruction-import" as const,
-  executed: false as const,
-  static_observation: buildStaticObservation(staticEvidence, members),
-  decompiler: buildDecompilerRecord(input.decompiler),
-  summary: buildReconstructionSummary(methods),
-  methods: [...methods],
-  notes: input.notes,
-  evidence_links: [staticEvidence.evidence_id],
-  limitations: RECONSTRUCTION_LIMITATIONS,
-});
-
 export interface ResolvedManagedReconstructionImport {
   readonly request: ManagedReconstructionImportRequest;
   readonly staticEvidence: Evidence;
@@ -394,12 +377,21 @@ export const resolveManagedReconstructionImport = (
 export const executeManagedReconstructionImport = (
   resolved: ResolvedManagedReconstructionImport,
 ): ManagedReconstructionImportResult => {
-  const withoutId = buildReconstructionWithoutId(
-    resolved.request,
-    resolved.staticEvidence,
-    resolved.members,
-    resolved.methods,
-  );
+  const { request, staticEvidence, members, methods } = resolved;
+  const withoutId: Omit<
+    ManagedReconstructionImportResult,
+    "reconstruction_id"
+  > = {
+    phase: "reconstruction-import",
+    executed: false,
+    static_observation: buildStaticObservation(staticEvidence, members),
+    decompiler: buildDecompilerRecord(request.decompiler),
+    summary: buildReconstructionSummary(methods),
+    methods: [...methods],
+    notes: request.notes,
+    evidence_links: [staticEvidence.evidence_id],
+    limitations: RECONSTRUCTION_LIMITATIONS,
+  };
   return managedReconstructionImportResultSchema.parse({
     ...withoutId,
     reconstruction_id: `mre_${digestCanonicalValue(

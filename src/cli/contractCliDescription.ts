@@ -63,6 +63,7 @@ import {
   viewOptionHelp,
   withoutDefault,
 } from "./contractCliSchemaProjection.js";
+import { isNumericCore } from "./options.js";
 
 /** Take the target path positionally and resolve it against the caller's cwd. */
 export const singleCallerPath = {
@@ -75,6 +76,13 @@ export const pathWithEvidence = {
   ...singleCallerPath,
   evidenceDelivery: true,
 } as const;
+
+/** Describe an Evidence command whose only CLI field override is its caller path. */
+export const evidencePath = (description: string, pathDescription: string) => ({
+  description,
+  ...pathWithEvidence,
+  fields: { path: { description: pathDescription } },
+});
 
 /** One contract from a contract group, keeping its exact schema types. */
 export const contractNamed = <
@@ -349,7 +357,7 @@ export const describeContractCommand = <
       booleanFlag: value instanceof z.ZodBoolean,
       cliDefault: projected?.default,
       repeatable: value instanceof z.ZodArray,
-      decimal: value instanceof z.ZodNumber,
+      decimal: isNumericCore(value),
       callerPath,
       delivery,
       jsonText,
@@ -443,7 +451,7 @@ export const describeContractCommand = <
             booleanFlag: value instanceof z.ZodBoolean,
             cliDefault: undefined,
             repeatable: value instanceof z.ZodArray,
-            decimal: value instanceof z.ZodNumber,
+            decimal: isNumericCore(value),
             callerPath,
             delivery: false,
             jsonText: false,

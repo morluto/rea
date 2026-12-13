@@ -16,6 +16,16 @@ export const uniqueSorted = <Value extends string>(
   values: readonly Value[],
 ): Value[] => [...new Set(values)].sort(compareUnicodeCodePoints);
 
+/** Sort rows in place by a string field in canonical code-point order. */
+export const sortByStringKey = <
+  Key extends string,
+  Row extends Record<Key, string>,
+>(
+  rows: Row[],
+  key: Key,
+): Row[] =>
+  rows.sort((left, right) => compareUnicodeCodePoints(left[key], right[key]));
+
 /** Index of the first string that does not follow its predecessor in code-point order. */
 export const firstNonIncreasingIndex = (
   values: readonly string[],
@@ -57,13 +67,13 @@ export const uniqueSortedBy = <Value>(
     .map(([, value]) => value);
 };
 
-/** Lexical ordering for identifiers and digests already validated as ASCII. */
-export const compareAsciiStrings = (left: string, right: string): number =>
+/** JavaScript lexical ordering by UTF-16 code unit. */
+export const compareUtf16Strings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
 /** Whether validated ASCII strings are already ordered without duplicates. */
 export const isSortedUniqueAscii = (values: readonly string[]): boolean =>
   values.every(
     (value, index) =>
-      index === 0 || compareAsciiStrings(values[index - 1] ?? "", value) < 0,
+      index === 0 || compareUtf16Strings(values[index - 1] ?? "", value) < 0,
   );

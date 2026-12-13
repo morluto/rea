@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { firmwareSvdEvidenceFields } from "./firmwareSvdEvidence.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -62,13 +63,7 @@ const buildEvidenceObservation = (
 };
 
 /** Shared caller validation, output parsing, and cooperative Evidence provenance for CLI/MCP. */
-export class FirmwareMmioService {
-  constructor(readonly provider: FirmwareMmioPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class FirmwareMmioService extends BinaryDiagnosticService<FirmwareMmioPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
