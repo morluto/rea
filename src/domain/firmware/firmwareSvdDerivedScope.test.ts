@@ -464,4 +464,88 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
       expect(capped.error.kind).toBe("limit");
     }
   });
+
+  it("charges unresolved derivedFrom diagnostic strings against max_svd_expanded_chars before retention", () => {
+    const longMissing = `MISSING_${"X".repeat(32_768)}`;
+    const svd = `<device><peripherals>
+      <peripheral derivedFrom="${longMissing}">
+        <name>P_%s</name><dim>512</dim><dimIncrement>0x100</dimIncrement>
+        <baseAddress>0x40000000</baseAddress>
+      </peripheral>
+    </peripherals></device>`;
+    const cat = parseSvdBitfieldCatalog({
+      svdXml: svd,
+      maxExpandedChars: 200_000,
+    });
+    expect(cat.ok).toBe(false);
+    if (!cat.ok) {
+      expect(cat.error.kind).toBe("limit");
+    }
+  });
+
+  it("preserves enclosing cluster access and width defaults when deriving a nested cluster while honoring explicit overrides", () => {
+    const svd = `<device><size>32</size><access>read-write</access><peripherals>
+      <peripheral>
+        <name>P</name>
+        <baseAddress>0x40000000</baseAddress>
+        <registers>
+          <cluster derivedFrom="A.SUB">
+            <name>B</name>
+            <addressOffset>0x100</addressOffset>
+          </cluster>
+          <cluster derivedFrom="A.SUB">
+            <name>B_OVR</name>
+            <addressOffset>0x200</addressOffset>
+            <access>write-only</access>
+            <size>32</size>
+          </cluster>
+          <cluster>
+            <name>A</name>
+            <addressOffset>0x0</addressOffset>
+            <access>read-only</access>
+            <size>64</size>
+            <cluster>
+              <name>SUB</name>
+              <addressOffset>0x10</addressOffset>
+              <register>
+                <name>R</name>
+                <addressOffset>0x0</addressOffset>
+                <fields>
+                  <field><name>HI</name><bitOffset>40</bitOffset><bitWidth>4</bitWidth></field>
+                </fields>
+              </register>
+            </cluster>
+          </cluster>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const cat = parseSvdBitfieldCatalog({ svdXml: svd });
+    expect(cat.ok).toBe(true);
+    if (!cat.ok) return;
+    expect(cat.value.unresolvedDerivedFrom).toEqual([]);
+    // Source A.SUB.R at 0x40000010 keeps read-only and 64-bit HI field.
+    const src = cat.value.byAddress.get(0x4000_0010n);
+    expect(src?.ambiguous).toBe(false);
+    if (src?.ambiguous === false) {
+      expect(src.spec.registerAccess).toBe("read-only");
+      expect(src.spec.byteWidth).toBe(8);
+      expect(src.spec.fields.map((f) => f.name)).toEqual(["HI"]);
+    }
+    // Derived top-level B.R at 0x40000100 (declared BEFORE A!) inherits A's read-only and 64-bit rules.
+    const copied = cat.value.byAddress.get(0x4000_0100n);
+    expect(copied?.ambiguous).toBe(false);
+    if (copied?.ambiguous === false) {
+      expect(copied.spec.registerAccess).toBe("read-only");
+      expect(copied.spec.byteWidth).toBe(8);
+      expect(copied.spec.fields.map((f) => f.name)).toEqual(["HI"]);
+    }
+    // Explicit override on B_OVR at 0x40000200 supersedes inherited defaults.
+    const overridden = cat.value.byAddress.get(0x4000_0200n);
+    expect(overridden?.ambiguous).toBe(false);
+    if (overridden?.ambiguous === false) {
+      expect(overridden.spec.registerAccess).toBe("write-only");
+      expect(overridden.spec.byteWidth).toBe(4);
+      expect(overridden.spec.fields).toEqual([]);
+    }
+  });
 });

@@ -8,6 +8,7 @@ import type {
 } from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
+  recordUnresolvedDerivedFrom,
   type RawPeriph,
   type ResolvedRegisterEntry,
   type SvdCharBudget,
@@ -352,9 +353,20 @@ function* resolveEnumBlockSteps(
       curr.block.derivedFrom,
     );
     if (next === null || seen.has(next.key)) {
-      state.unresolved.add(
-        `${curr.pName}.${curr.reg.svdPath}.${curr.fName}->${curr.block.derivedFrom}`,
+      const recLim = recordUnresolvedDerivedFrom(
+        state.unresolved,
+        state.budget,
+        [
+          curr.pName,
+          ".",
+          curr.reg.svdPath,
+          ".",
+          curr.fName,
+          "->",
+          curr.block.derivedFrom,
+        ],
       );
+      if (recLim !== null) return err(recLim);
       base = DEFAULT_EMPTY_BLOCK;
       break;
     }

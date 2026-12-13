@@ -61,6 +61,20 @@ export const chargeSvdChars = (
   return null;
 };
 
+/** Charge the full retained diagnostic label length before allocating and adding it to `unresolved`. */
+export const recordUnresolvedDerivedFrom = (
+  unresolved: Set<string>,
+  budget: SvdCharBudget,
+  parts: readonly string[],
+): ParseFailureError<"limit"> | null => {
+  let len = 0;
+  for (const part of parts) len += part.length;
+  const lim = chargeSvdChars(budget, len + 4);
+  if (lim !== null) return lim;
+  unresolved.add(parts.join(""));
+  return null;
+};
+
 export interface RawRegisterEntry {
   readonly regKey: string;
   readonly displayName: string;
@@ -379,9 +393,14 @@ function* finishRegTaskSteps(
         ? (target.scope.localResolved.get(target.raw.regKey) ?? null)
         : null;
   if (rawBase === null || target.kind === "missing") {
-    ctx.unresolved.add(
-      `${scope.periphName}.${raw.svdPath}->${raw.derivedFrom!}`,
-    );
+    const recLim = recordUnresolvedDerivedFrom(ctx.unresolved, ctx.budget, [
+      scope.periphName,
+      ".",
+      raw.svdPath,
+      "->",
+      raw.derivedFrom!,
+    ]);
+    if (recLim !== null) return recLim;
     scope.localResolved.set(raw.regKey, null);
     return null;
   }
@@ -449,7 +468,12 @@ function* stepRegTaskSteps(
   }
   if (scope.localResolved.has(raw.regKey)) return null;
   if (ctx.regVisiting.has(visitKey)) {
-    ctx.unresolved.add(`${scope.periphName}.${raw.svdPath}`);
+    const recLim = recordUnresolvedDerivedFrom(ctx.unresolved, ctx.budget, [
+      scope.periphName,
+      ".",
+      raw.svdPath,
+    ]);
+    if (recLim !== null) return recLim;
     scope.localResolved.set(raw.regKey, null);
     return null;
   }
@@ -469,9 +493,14 @@ function* stepRegTaskSteps(
   );
   if (!pushedRes.ok) return pushedRes.error;
   if (!pushedRes.value) {
-    ctx.unresolved.add(
-      `${scope.periphName}.${raw.svdPath}->${raw.derivedFrom}`,
-    );
+    const recLim = recordUnresolvedDerivedFrom(ctx.unresolved, ctx.budget, [
+      scope.periphName,
+      ".",
+      raw.svdPath,
+      "->",
+      raw.derivedFrom,
+    ]);
+    if (recLim !== null) return recLim;
     scope.localResolved.set(raw.regKey, null);
     return null;
   }
@@ -574,7 +603,10 @@ function* stepPeriphTaskSteps(
         `CMSIS-SVD derivedFrom inheritance cycle detected at <peripheral> ${p.name}.`,
       );
     }
-    ctx.unresolved.add(p.name);
+    const recLim = recordUnresolvedDerivedFrom(ctx.unresolved, ctx.budget, [
+      p.name,
+    ]);
+    if (recLim !== null) return recLim;
     ctx.periphMemo.set(p.name, new Map());
     return null;
   }
@@ -585,7 +617,12 @@ function* stepPeriphTaskSteps(
         `CMSIS-SVD <peripheral> ${p.name} references missing derivedFrom peripheral ${p.derivedFrom}.`,
       );
     }
-    ctx.unresolved.add(`${p.name}->${p.derivedFrom}`);
+    const recLim = recordUnresolvedDerivedFrom(ctx.unresolved, ctx.budget, [
+      p.name,
+      "->",
+      p.derivedFrom,
+    ]);
+    if (recLim !== null) return recLim;
     ctx.periphMemo.set(p.name, new Map());
     return null;
   }

@@ -8,6 +8,7 @@ import type {
 } from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
+  recordUnresolvedDerivedFrom,
   type RawPeriph,
   type ResolvedRegisterEntry,
   type SvdCharBudget,
@@ -272,9 +273,20 @@ function* resolveSingleFieldLocSteps(
     );
     if (hopLim !== null) return err(hopLim);
     if (state.visiting.has(curr.key)) {
-      state.unresolved.add(
-        `${curr.pName}.${curr.reg.svdPath}.${curr.item.name}->${curr.item.derivedFrom}`,
+      const recLim = recordUnresolvedDerivedFrom(
+        state.unresolved,
+        state.budget,
+        [
+          curr.pName,
+          ".",
+          curr.reg.svdPath,
+          ".",
+          curr.item.name,
+          "->",
+          curr.item.derivedFrom,
+        ],
       );
+      if (recLim !== null) return err(recLim);
       baseSpec = null;
       break;
     }
@@ -282,9 +294,20 @@ function* resolveSingleFieldLocSteps(
     chain.push(curr);
     const next = lookupDerivedFieldTarget(state, curr, curr.item.derivedFrom);
     if (next === null) {
-      state.unresolved.add(
-        `${curr.pName}.${curr.reg.svdPath}.${curr.item.name}->${curr.item.derivedFrom}`,
+      const recLim = recordUnresolvedDerivedFrom(
+        state.unresolved,
+        state.budget,
+        [
+          curr.pName,
+          ".",
+          curr.reg.svdPath,
+          ".",
+          curr.item.name,
+          "->",
+          curr.item.derivedFrom,
+        ],
       );
+      if (recLim !== null) return err(recLim);
       baseSpec = null;
       break;
     }

@@ -193,10 +193,21 @@ function* finishClusterNodeTaskSteps(
     ws.budget,
   );
   if (!merged.ok) return merged.error;
+  let inheritedAccess = baseTpl.ownAccess;
+  let inheritedBitWidth = baseTpl.ownBitWidth;
+  for (
+    let anc = task.target!.parent;
+    anc !== null && (inheritedAccess === null || inheritedBitWidth === null);
+    anc = anc.parent
+  ) {
+    const ancTpl = ws.clusterMemo.get(anc.id) ?? anc.tpl;
+    if (inheritedAccess === null) inheritedAccess = ancTpl.ownAccess;
+    if (inheritedBitWidth === null) inheritedBitWidth = ancTpl.ownBitWidth;
+  }
   ws.clusterMemo.set(node.id, {
     ...node.tpl,
-    ownAccess: node.tpl.ownAccess ?? baseTpl.ownAccess,
-    ownBitWidth: node.tpl.ownBitWidth ?? baseTpl.ownBitWidth,
+    ownAccess: node.tpl.ownAccess ?? inheritedAccess,
+    ownBitWidth: node.tpl.ownBitWidth ?? inheritedBitWidth,
     scope: merged.value,
   });
   return null;
@@ -245,8 +256,15 @@ function* stepClusterNodeTaskSteps(
       stack.push({ node: child, target: null, stage: "enter" });
     }
   }
-  if (target !== null && !ws.clusterMemo.has(target.id)) {
-    stack.push({ node: target, target: null, stage: "enter" });
+  if (target !== null) {
+    for (let anc = target.parent; anc !== null; anc = anc.parent) {
+      if (!ws.clusterMemo.has(anc.id) && !ws.visiting.has(anc.id)) {
+        stack.push({ node: anc, target: null, stage: "enter" });
+      }
+    }
+    if (!ws.clusterMemo.has(target.id)) {
+      stack.push({ node: target, target: null, stage: "enter" });
+    }
   }
   return null;
 }
