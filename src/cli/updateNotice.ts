@@ -271,14 +271,15 @@ const scheduleRefresh = (
 };
 
 /**
- * A newer cached version, or undefined. Schedules a detached refresh when the
- * cache is missing or older than a day. Callers ask only for terminal output
+ * A newer cached version, or undefined. Unless disabled, schedule a detached
+ * refresh for a missing or stale cache. Callers ask only for terminal output
  * without an explicit format.
  */
 export const availableUpdate = (
   cli: string,
   version: string,
   environment: UpdateEnvironment,
+  refresh: "if-stale" | "never" = "if-stale",
 ): AvailableUpdate | undefined => {
   if (notificationsDisabled(environment)) return undefined;
   const target = updatePackage(cli, version);
@@ -288,9 +289,10 @@ export const availableUpdate = (
   const cached = readCache(file);
   const checkedAt = Date.now();
   if (
-    cached === undefined ||
-    checkedAt < cached.checkedAt ||
-    checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS
+    refresh === "if-stale" &&
+    (cached === undefined ||
+      checkedAt < cached.checkedAt ||
+      checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS)
   )
     scheduleRefresh(file, checkedAt, cached?.latest, environment);
   if (!cached?.latest || !isNewerVersion(cached.latest, target.current))
