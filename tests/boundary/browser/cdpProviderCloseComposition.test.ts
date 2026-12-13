@@ -1,3 +1,13 @@
+import {
+  cancelledBy,
+  OwnerCancellation,
+} from "../../../src/domain/analysisErrorCore.js";
+import { err } from "../../../src/domain/result.js";
+import { analyzeWebBundleInputSchema } from "../../../src/domain/webBundleAnalysis.js";
+import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import { waitFor } from "../../support/testWait.js";
+
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -90,3 +100,62 @@ it.each(
     expect(composite.cleanupIncomplete).toBe(false);
   },
 );
+
+it("starts analyzer cancellation before waiting for its active provider operation", async () => {
+  const analysis = phaseGate<
+    void,
+    Awaited<ReturnType<IsolatedWebBundleAnalyzer["analyze"]>>
+  >();
+  const closeEntered = phaseArrival();
+  const cancelled = err(
+    cancelledBy("analyze_web_bundle", OwnerCancellation.ownerClosed),
+  );
+  const originalClose = IsolatedWebBundleAnalyzer.prototype.close;
+  vi.spyOn(IsolatedWebBundleAnalyzer.prototype, "analyze").mockImplementation(
+    () => analysis.hold(),
+  );
+  vi.spyOn(IsolatedWebBundleAnalyzer.prototype, "close").mockImplementation(
+    async function (this: IsolatedWebBundleAnalyzer) {
+      closeEntered.arrive();
+      analysis.release(cancelled);
+      await originalClose.call(this);
+    },
+  );
+  const browser = await startFakeCdpBrowser();
+  const provider = new CdpBrowserProvider();
+  const pending = provider.analyzeBundle(
+    analyzeWebBundleInputSchema.parse({
+      cdp_endpoint: browser.endpoint,
+      allowed_origins: [browser.allowedOrigin],
+      target_id: "allowed-page",
+      include_script_sources: true,
+      fetch_source_maps: false,
+      observation_ms: 0,
+    }),
+  );
+  let closing: Promise<void> | undefined;
+  try {
+    await analysis.reached(pending, "active bundle analysis");
+    closing = provider.close();
+    await closeEntered.reached(closing, "analyzer cancellation");
+    expect(await pending).toBe(cancelled);
+    await closing;
+    const methods = browser.commands.map(({ method }) => method);
+    expect(methods).not.toContain("Target.closeTarget");
+    expect(methods).not.toContain("Browser.close");
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    expect((await fetch(browser.endpoint + "/json/version")).ok).toBe(true);
+  } finally {
+    analysis.release(cancelled);
+    await Promise.allSettled([
+      pending,
+      ...(closing === undefined ? [] : [closing]),
+    ]);
+    try {
+      await provider.close();
+    } finally {
+      await browser.close();
+      vi.restoreAllMocks();
+    }
+  }
+});

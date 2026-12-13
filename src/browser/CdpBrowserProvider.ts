@@ -138,13 +138,12 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   }
 
   async #closeResources(): Promise<void> {
-    // Active observations may still hand off a file after its first close fails.
-    while (this.#activeOperations > 0)
-      await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
+    const drained = this.#waitForActiveOperations();
     const outcomes = await Promise.allSettled([
-      this.#owner.close(),
+      drained.then(() => this.#owner.close()),
+      // Closing the analyzer cancels work that may be keeping an operation active.
       this.#bundleAnalyzer.close(),
-      this.#unclosedFiles.retryCleanup(),
+      drained.then(() => this.#unclosedFiles.retryCleanup()),
     ]);
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" ? [outcome.reason as unknown] : [],
@@ -161,6 +160,12 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         { operation: "analyze_web_bundle", causes: failures },
       );
     }
+  }
+
+  async #waitForActiveOperations(): Promise<void> {
+    // An active capture may still hand off a file after its first close fails.
+    while (this.#activeOperations > 0)
+      await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
   }
 
   async #withAdmission<Value>(
