@@ -1385,6 +1385,22 @@ listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
 
+### If a new chat hits its token limit after adding REA
+
+If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
+set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
+above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
+catalog. DSH uses short tool summaries and loads the definitions when an
+agent needs them. Fully restart DSH, start a new chat, and ask your agent
+to use one REA tool.
+
+If your DSH version does not support that option, run
+`npx rea-agents@latest setup --client dsh --tool-families session --no-skill`
+or ask your agent to run it for you. Review the setup plan before applying
+it, then fully restart DSH. This smaller catalog is suitable for testing
+session tools. Use the tool families your task needs, such as `artifact`
+for file identification.
+
 REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
 that a compatible client or gateway can use to group definitions. Those labels
 do not establish support for loading tools during an active task.
