@@ -129,13 +129,13 @@ export const comparePngScreenshots = (
     before: dimensions(before),
     after: dimensions(after),
     channel_threshold: input.channel_threshold,
-    ...metrics,
   };
   if (metrics.status === "identical")
-    return { ...context, limitations: limitations() };
+    return { ...context, ...metrics, limitations: limitations() };
   const changedRegions = grid.regions(outputs.max_regions);
   return {
     ...context,
+    ...metrics,
     changed_regions: changedRegions,
     ...(diffImage === undefined
       ? {}
