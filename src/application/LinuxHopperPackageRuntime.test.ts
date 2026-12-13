@@ -12,6 +12,7 @@ import {
   linuxHopperInstallDisclosure,
   systemLinuxHopperInstallHost,
 } from "./LinuxHopper.js";
+import { setupInstallFailure } from "./SetupInstallFailure.js";
 
 /** Package transactions that install Hopper before any runtime library repair. */
 const debCommands = 2;
@@ -724,11 +725,27 @@ describe("Linux Hopper package failure during drain", () => {
       );
       expect(result.status).toBe("failed");
       if (result.status !== "failed") return;
+      const privileged = !command.mock.calls[0]?.[1].includes("pkexec");
       expect(result.failure.completionWindow).toEqual({
         timeoutMs: 15 * 60_000,
-        signalDelivered: true,
+        signalDelivered: privileged,
       });
       expect(result.failure.censusIncomplete).toBe(true);
+      if (!privileged) {
+        const reported = setupInstallFailure(
+          "authorization_or_package_manager",
+          {
+            packageFailure: result.failure,
+            platform: "linux",
+          },
+        );
+        expect(reported.remediation).toContain(
+          "REA could not confirm delivery of a stop signal.",
+        );
+        expect(reported.remediation).toContain(
+          "The package-manager transaction may still be running.",
+        );
+      }
       expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();
@@ -796,7 +813,7 @@ describe("Linux Hopper package failure during drain", () => {
       if (result.status !== "failed") return;
       expect(result.failure.completionWindow).toEqual({
         timeoutMs: 15 * 60_000,
-        signalDelivered: true,
+        signalDelivered: !command.mock.calls[0]?.[1].includes("pkexec"),
       });
       expect(result.failure.censusIncomplete).toBe(true);
       expect(result.failure.unfinishedDescendants).toEqual([
@@ -837,18 +854,34 @@ describe("Linux Hopper cancellation during a completion window", () => {
         "/tmp/verified-hopper.rpm",
         { signal: controller.signal },
       );
-      expect(result).toMatchObject({
-        status: "cancelled",
-        cause,
-        failure: {
-          exitCode: 124,
-          stderr: "timed out",
-          completionWindow: {
-            timeoutMs: 15 * 60_000,
-            signalDelivered: true,
-          },
-        },
-      });
+      const privileged = !command.mock.calls[0]?.[1].includes("pkexec");
+      expect(result).toMatchObject(
+        privileged
+          ? {
+              status: "cancelled",
+              cause,
+              failure: {
+                exitCode: 124,
+                stderr: "timed out",
+                completionWindow: {
+                  timeoutMs: 15 * 60_000,
+                  signalDelivered: true,
+                },
+              },
+            }
+          : {
+              status: "failed",
+              failure: {
+                exitCode: 124,
+                stderr: "timed out",
+                censusIncomplete: true,
+                completionWindow: {
+                  timeoutMs: 15 * 60_000,
+                  signalDelivered: false,
+                },
+              },
+            },
+      );
       expect(command).toHaveBeenCalledTimes(1);
     } finally {
       command.mockRestore();

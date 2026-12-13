@@ -1040,6 +1040,13 @@ interface PackageCommand {
   readonly args: readonly string[];
   /** True when GNU timeout owns the deadline, including after this process exits. */
   readonly completionBounded: boolean;
+  /**
+   * True when timeout runs as root and can signal the package manager.
+   * A non-root command runs timeout as the user. After pkexec, the package
+   * manager is root, and timeout cannot signal it. Status 124 does not
+   * confirm that stop.
+   */
+  readonly privilegedStop: boolean;
 }
 
 const timeoutCommand = (
@@ -1055,6 +1062,7 @@ const timeoutCommand = (
     ...args,
   ],
   completionBounded: true,
+  privilegedStop: true,
 });
 
 const withPackagePrivilege = (
@@ -1067,7 +1075,10 @@ const withPackagePrivilege = (
   // package manager. GNU timeout is the parent, so the deadline still owns
   // the tree after this process exits, and polkit does not see timeout as
   // the executable being authorized.
-  return timeoutCommand("pkexec", [executable, ...args]);
+  return {
+    ...timeoutCommand("pkexec", [executable, ...args]),
+    privilegedStop: false,
+  };
 };
 
 const debianPythonLibraryCommand = (
@@ -1117,8 +1128,13 @@ const runPackageManagerCommand = async (
     !(command.completionBounded && output.exitCode === 124);
   // An explicit miss means the privileged process may still be running.
   // Omission is not that miss: the caller can still cancel.
-  const stopUndelivered =
-    output.stopped === "timeout" && output.signalDelivered === false;
+  // An unprivileged timeout can exit 124 after signalling pkexec while the
+  // root package manager keeps running. That status does not confirm a stop.
+  const stopConfirmed =
+    output.stopped === "timeout"
+      ? output.signalDelivered === true
+      : command.privilegedStop;
+  const stopUndelivered = windowElapsed && !stopConfirmed;
   const failure: LinuxPackageInstallFailure = {
     command: formatCommandForDisplay(command),
     exitCode: output.exitCode,
@@ -1129,10 +1145,7 @@ const runPackageManagerCommand = async (
       ? {
           completionWindow: {
             timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
-            signalDelivered:
-              output.stopped === "timeout"
-                ? output.signalDelivered === true
-                : true,
+            signalDelivered: stopConfirmed,
           },
         }
       : {}),
