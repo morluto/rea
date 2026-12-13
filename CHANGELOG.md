@@ -4,7 +4,7 @@
 
 ### Features
 
-- Recognize Supabase SDK endpoints and serve captured PostgREST filters with SQL escape and Unicode matching. [#18766](https://github.com/morluto/rea/pull/18766). Thanks @1yash0804.
+- Recognize Supabase SDK endpoints and serve captured PostgREST filters with SQL escape and Unicode matching. [#18766](https://github.com/morluto/rea/pull/18766). Preserve marker-backed RPC inference without treating known local exports as clients. Thanks @1yash0804.
 
 - Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.
 

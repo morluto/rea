@@ -46,6 +46,8 @@ export interface JavaScriptSdkClientSummary {
     readonly source_name: string;
   }[];
   readonly local_exports?: readonly string[];
+  /** Same-source marker candidates whose factory value remains unresolved. */
+  readonly marker_export_candidates?: readonly string[];
   readonly wildcard_reexports?: readonly string[];
   readonly has_sdk_marker: boolean;
 }

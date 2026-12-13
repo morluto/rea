@@ -850,6 +850,7 @@ export const createSupabaseSdkScan = (
     { readonly source_specifier: string; readonly source_name: string }
   >();
   const localExports = new Set<string>();
+  const markerExportCandidates = new Set<string>();
   const wildcardReexports = new Set<string>();
   const rawCalls: CallNode[] = [];
 
@@ -1015,6 +1016,27 @@ export const createSupabaseSdkScan = (
     };
   };
 
+  const recordLocalExport = (
+    name: string,
+    node: t.Node,
+    candidateAllowed = true,
+  ): void => {
+    localExports.add(name);
+    if (!hasSourceMarker || !candidateAllowed) return;
+    const value = resolveStableExpression(node, index);
+    if (value === undefined || !isCallNode(value)) return;
+    const callee = resolveStableExpression(value.callee, index);
+    // A marker can corroborate an opaque factory, but not a known local value
+    // or an unresolved imported factory whose module was never identified.
+    if (
+      callee !== undefined &&
+      t.isIdentifier(callee) &&
+      resolveSemanticBindingState(index.bindings, callee, callee.name) ===
+        undefined
+    )
+      markerExportCandidates.add(name);
+  };
+
   const inspectExports = (node: t.Node): void => {
     if (t.isExportAllDeclaration(node)) {
       wildcardReexports.add(node.source.value);
@@ -1033,7 +1055,7 @@ export const createSupabaseSdkScan = (
               const target = resolveImportTarget(identifier);
               if (target !== undefined)
                 reexportedClients.set(identifier.name, target);
-              else localExports.add(identifier.name);
+              else recordLocalExport(identifier.name, identifier);
             }
           }
         }
@@ -1079,7 +1101,7 @@ export const createSupabaseSdkScan = (
         }
         const target = resolveImportTarget(spec.local);
         if (target !== undefined) reexportedClients.set(exported, target);
-        else localExports.add(exported);
+        else recordLocalExport(exported, spec.local);
       }
       return;
     }
@@ -1091,7 +1113,7 @@ export const createSupabaseSdkScan = (
       }
       const target = resolveImportTarget(node.declaration);
       if (target !== undefined) reexportedClients.set("default", target);
-      else localExports.add("default");
+      else recordLocalExport("default", node.declaration);
       return;
     }
     if (t.isAssignmentExpression(node) && node.operator === "=") {
@@ -1114,7 +1136,16 @@ export const createSupabaseSdkScan = (
       }
       const target = resolveImportTarget(node.right);
       if (target !== undefined) reexportedClients.set(exportName, target);
-      else localExports.add(exportName);
+      else {
+        let root: t.Node = left;
+        while (isMemberNode(root))
+          root = unwrapJavaScriptExpression(root.object).node;
+        const unshadowed =
+          t.isIdentifier(root) &&
+          resolveSemanticBindingState(index.bindings, root, root.name) ===
+            undefined;
+        recordLocalExport(exportName, node.right, unshadowed);
+      }
     }
   };
 
@@ -1683,6 +1714,7 @@ export const createSupabaseSdkScan = (
           source_name: target.source_name,
         }));
       const localExportList = uniqueSorted([...localExports]);
+      const markerCandidateList = uniqueSorted([...markerExportCandidates]);
       const wildcardList = uniqueSorted([...wildcardReexports]);
       const clientSummaries: JavaScriptSdkClientSummary[] =
         hasSourceMarker ||
@@ -1714,6 +1746,9 @@ export const createSupabaseSdkScan = (
                 ...(localExportList.length === 0
                   ? {}
                   : { local_exports: localExportList }),
+                ...(markerCandidateList.length === 0
+                  ? {}
+                  : { marker_export_candidates: markerCandidateList }),
                 ...(wildcardList.length === 0
                   ? {}
                   : { wildcard_reexports: wildcardList }),

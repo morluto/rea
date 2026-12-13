@@ -861,3 +861,157 @@ it.each([
     expect(resolved[1]?.promotedCalls).toEqual([]);
   },
 );
+
+const markerCandidateBundle = (
+  exporter: string,
+  consumer = "customClient.rpc('save_widget')",
+  markerElsewhere = false,
+) => {
+  const sources = [
+    ["src/runtime.js", exporter],
+    [
+      "src/caller.js",
+      'import { customClient } from "./runtime.js"; ' + consumer,
+    ],
+    ...(markerElsewhere
+      ? [["src/marker.js", 'const marker = "PostgrestClient";']]
+      : []),
+  ];
+  return resolveBundleClientSdkFindings(
+    sources.map(([id, source]) => {
+      const facts = analyzeJavaScriptStaticSource(source!);
+      return {
+        id: id!,
+        endpoints: facts.endpoints,
+        sdkClients: facts.sdk_clients ?? [],
+        deferredCalls: facts.deferred_sdk_calls ?? [],
+      };
+    }),
+  )[1]!;
+};
+
+it("retains same-source marker inference only for opaque factory exports", () => {
+  const result = markerCandidateBundle(
+    'const marker = "PostgrestClient"; export const customClient = makeWrapper(runtimeConfig);',
+  );
+  expect(result.promotedCalls).toMatchObject([
+    {
+      resolvedValue: "/rest/v1/rpc/save_widget",
+      binding_evidence: {
+        state: "inferred",
+        origin_source: "unknown",
+        resolved_source: "src/runtime.js",
+      },
+    },
+  ]);
+  expect(
+    markerCandidateBundle(
+      'const marker = "PostgrestClient"; export const customClient = makeWrapper(runtimeConfig);',
+      'customClient.from("widgets").select("*")',
+    ).promotedCalls,
+  ).toEqual([]);
+});
+
+it.each([
+  "export const customClient = { rpc(){ return 1 } };",
+  "export function customClient() {}",
+  "export const customClient = () => 1;",
+  "export const customClient = 42;",
+  "function makeWrapper(){ return { rpc(){ return 1 } } } export const customClient = makeWrapper();",
+  'import makeWrapper from "unknown-wrapper"; export const customClient = makeWrapper(runtimeConfig);',
+  'import knex from "knex"; export const customClient = knex(runtimeConfig);',
+])(
+  "keeps a known or externally unresolved non-client export ineligible: %s",
+  (exporter) => {
+    expect(
+      markerCandidateBundle('const marker = "PostgrestClient"; ' + exporter)
+        .promotedCalls,
+    ).toEqual([]);
+  },
+);
+
+it("does not borrow a marker from a different source unit", () => {
+  expect(
+    markerCandidateBundle(
+      "export const customClient = makeWrapper(runtimeConfig);",
+      undefined,
+      true,
+    ).promotedCalls,
+  ).toEqual([]);
+});
+
+it("requires explicit candidate metadata and keeps wildcard candidates ambiguous", () => {
+  const exporter = analyzeJavaScriptStaticSource(
+    'const marker = "PostgrestClient"; export const customClient = makeWrapper(runtimeConfig);',
+  );
+  const caller = analyzeJavaScriptStaticSource(
+    'import { customClient } from "./runtime.js"; customClient.rpc("save_widget");',
+  );
+  const withoutCandidate = (exporter.sdk_clients ?? []).map(
+    ({ marker_export_candidates: _candidates, ...summary }) => summary,
+  );
+  expect(
+    resolveBundleClientSdkFindings([
+      {
+        id: "src/runtime.js",
+        endpoints: exporter.endpoints,
+        sdkClients: withoutCandidate,
+        deferredCalls: exporter.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/caller.js",
+        endpoints: caller.endpoints,
+        sdkClients: caller.sdk_clients ?? [],
+        deferredCalls: caller.deferred_sdk_calls ?? [],
+      },
+    ])[1]?.promotedCalls,
+  ).toEqual([]);
+  const barrel = analyzeJavaScriptStaticSource(
+    'export * from "./one.js"; export * from "./two.js";',
+  );
+  expect(
+    resolveBundleClientSdkFindings([
+      ...["src/one.js", "src/two.js"].map((id) => ({
+        id,
+        endpoints: exporter.endpoints,
+        sdkClients: exporter.sdk_clients ?? [],
+        deferredCalls: exporter.deferred_sdk_calls ?? [],
+      })),
+      {
+        id: "src/runtime.js",
+        endpoints: barrel.endpoints,
+        sdkClients: barrel.sdk_clients ?? [],
+        deferredCalls: barrel.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/caller.js",
+        endpoints: caller.endpoints,
+        sdkClients: caller.sdk_clients ?? [],
+        deferredCalls: caller.deferred_sdk_calls ?? [],
+      },
+    ])[3]?.promotedCalls,
+  ).toEqual([]);
+});
+
+it("applies the same marker-candidate rule to named CommonJS exports", () => {
+  expect(
+    markerCandidateBundle(
+      'const marker = "PostgrestClient"; exports.customClient = makeWrapper(runtimeConfig);',
+    ).promotedCalls,
+  ).toHaveLength(1);
+  expect(
+    markerCandidateBundle(
+      'const marker = "PostgrestClient"; exports.customClient = { rpc(){ return 1 } };',
+    ).promotedCalls,
+  ).toEqual([]);
+});
+
+it.each([
+  "const exports = {}; exports.customClient = makeWrapper(runtimeConfig);",
+  "const module = { exports: {} }; module.exports.customClient = makeWrapper(runtimeConfig);",
+])("does not infer SDK exports from a shadowed CommonJS root: %s", (source) => {
+  expect(
+    markerCandidateBundle('const marker = "PostgrestClient"; ' + source)
+      .promotedCalls,
+  ).toEqual([]);
+});

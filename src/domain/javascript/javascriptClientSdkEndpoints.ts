@@ -155,7 +155,7 @@ export const resolveBundleClientSdkFindings = <
   >();
   const localExportsByUnit = new Map<
     string,
-    Map<string, ReadonlySet<string>>
+    Map<string, ReadonlyMap<string, boolean>>
   >();
   const wildcardsByUnit = new Map<string, Map<string, readonly string[]>>();
 
@@ -215,7 +215,13 @@ export const resolveBundleClientSdkFindings = <
           byProfile = new Map();
           localExportsByUnit.set(unit.id, byProfile);
         }
-        byProfile.set(summary.profile, new Set(summary.local_exports!));
+        const candidates = new Set(summary.marker_export_candidates);
+        byProfile.set(
+          summary.profile,
+          new Map(
+            summary.local_exports!.map((name) => [name, candidates.has(name)]),
+          ),
+        );
       }
       if ((summary.wildcard_reexports?.length ?? 0) > 0) {
         let byProfile = wildcardsByUnit.get(unit.id);
@@ -269,6 +275,7 @@ export const resolveBundleClientSdkFindings = <
         readonly sourceId: string;
         readonly origin: string | null;
         readonly matchedClient: boolean;
+        readonly markerCandidate?: true;
       }
     >();
     let unresolved = false;
@@ -304,16 +311,17 @@ export const resolveBundleClientSdkFindings = <
       )
         markerUnitId = current.unitId;
       // ECMAScript ResolveExport priority: explicit local declarations shadow wildcards.
-      const localShadows =
-        localExportsByUnit
-          .get(current.unitId)
-          ?.get(profile)
-          ?.has(current.name) === true;
+      const localExports = localExportsByUnit.get(current.unitId)?.get(profile);
+      const localShadows = localExports?.has(current.name) === true;
       if (localShadows) {
         bindings.set(visitKey, {
           sourceId: current.unitId,
           origin: null,
           matchedClient: false,
+          ...(localExports?.get(current.name) === true &&
+          markersByUnitProfile.get(current.unitId)?.has(profile) === true
+            ? { markerCandidate: true as const }
+            : {}),
         });
         continue;
       }
@@ -352,7 +360,9 @@ export const resolveBundleClientSdkFindings = <
     if (unresolved || bindings.size > 1) return { ambiguous: true };
     if (bindings.size === 1) {
       const binding = bindings.values().next().value!;
-      return binding.matchedClient ? binding : undefined;
+      return binding.matchedClient || binding.markerCandidate === true
+        ? binding
+        : undefined;
     }
     return markerUnitId === undefined
       ? undefined
