@@ -88,6 +88,8 @@
 
 - Report a per-file tar extension with no following member as malformed in tar and Debian inventories, preserving entries already read. [#18373](https://github.com/morluto/rea/pull/18373). Thanks @Kazumi565.
 
+- Verify retained CLI Evidence before reusing it or refreshing its age. Report a digest mismatch and keep the rerun instructions available. [#19323](https://github.com/morluto/rea/pull/19323). Thanks @PCTEJA.
+
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
 
 ### Highlights

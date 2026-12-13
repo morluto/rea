@@ -200,6 +200,40 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   );
 });
 
+it("does not renew or issue a receipt for a retained bundle with a mismatched digest", async () => {
+  const { run, serve } = await workspace();
+  const first = await run();
+  const path = first.evidence_bundle!.path;
+  const original = await readFile(path);
+  const old = new Date(Math.floor(Date.now() / 1_000) * 1_000 - 60_000);
+
+  // A parseable but changed file is still an explicit input to the view.
+  await writeFile(path, Buffer.concat([original, Buffer.from("\n")]));
+  await utimes(path, old, old);
+  const viewed = (await serve([
+    "inspect-analysis-view",
+    JSON.stringify(first.delivery.next!.arguments),
+    "--json",
+  ])) as { readonly evidence_id: string };
+  expect(viewed.evidence_id).toEqual(expect.any(String));
+  expect((await stat(path)).mtimeMs).toBe(old.getTime());
+
+  // The cache must detect same-size corruption before claiming the file.
+  const corrupt = Buffer.alloc(original.length, 0);
+  await writeFile(path, corrupt);
+  await utimes(path, old, old);
+  const repeat = await run();
+  expect(repeat.delivery).toMatchObject({
+    retained: "not-retained",
+    retention_failure:
+      "The retained Evidence bundle no longer matches its SHA-256 digest.",
+    rerun: expect.any(Object),
+  });
+  expect(repeat.evidence_bundle).toBeUndefined();
+  expect((await stat(path)).mtimeMs).toBe(old.getTime());
+  expect((await readFile(path)).equals(corrupt)).toBe(true);
+});
+
 it.each([
   "inspect-artifact",
   "inspect-desktop-application",
