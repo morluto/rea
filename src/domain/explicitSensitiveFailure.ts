@@ -368,14 +368,7 @@ const redactFailure = (
       error.reportedLimits === null ? null : diagnostics(error.reportedLimits),
       {
         ...restContext,
-        ...(error.limit !== undefined
-          ? {
-              limit: error.limit,
-              ...(error.retryable === undefined
-                ? {}
-                : { retryable: error.retryable }),
-            }
-          : resourceConstraintRecovery(error, text)),
+        ...resourceConstraintRecovery(error, text),
 
         ...(error.related === undefined ? {} : { related: error.related }),
         ...(error.requestSent === undefined

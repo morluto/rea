@@ -201,14 +201,7 @@ export const reattributedResourceConstraint = (
     error.reportedLimits,
     {
       ...options,
-      ...(error.limit !== undefined
-        ? {
-            limit: error.limit,
-            ...(error.retryable === undefined
-              ? {}
-              : { retryable: error.retryable }),
-          }
-        : resourceConstraintRecovery(error)),
+      ...resourceConstraintRecovery(error),
       ...(error.related === undefined ? {} : { related: error.related }),
       ...(error.requestSent === undefined
         ? {}
@@ -335,32 +328,47 @@ export const sessionSettingConstraint = (
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
   text: (value: string) => string = (value) => value,
-): ResourceConstraintRecovery => {
+): ExclusiveLimitOrRemediation & ResourceConstraintRecovery => {
   const recovery = error.recovery;
-  return recovery.fixedAllowance !== undefined
-    ? {
-        fixedAllowance: {
-          ...recovery.fixedAllowance,
-          name: text(recovery.fixedAllowance.name),
-          ...(recovery.fixedAllowance.narrowing === undefined
+  const mapped =
+    recovery.fixedAllowance !== undefined
+      ? {
+          fixedAllowance: {
+            ...recovery.fixedAllowance,
+            name: text(recovery.fixedAllowance.name),
+            ...(recovery.fixedAllowance.narrowing === undefined
+              ? {}
+              : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+          },
+          ...(recovery.retryable === undefined
             ? {}
-            : { narrowing: text(recovery.fixedAllowance.narrowing) }),
-        },
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      }
-    : {
-        ...(recovery.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(recovery.remediationAction) }),
-        ...(recovery.measuredExhaustion === undefined
-          ? {}
-          : { measuredExhaustion: recovery.measuredExhaustion }),
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      };
+            : { retryable: recovery.retryable }),
+        }
+      : {
+          ...(recovery.remediationAction === undefined
+            ? {}
+            : { remediationAction: text(recovery.remediationAction) }),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        };
+  const limit = error.limit;
+  if (limit === undefined) return mapped;
+  if ("control_kind" in limit && limit.control_kind === "environment")
+    return { ...mapped, limit };
+  return {
+    limit,
+    ...("measuredExhaustion" in recovery &&
+    recovery.measuredExhaustion !== undefined
+      ? { measuredExhaustion: recovery.measuredExhaustion }
+      : {}),
+    ...(recovery.retryable === undefined
+      ? {}
+      : { retryable: recovery.retryable }),
+  };
 };
 
 /**
