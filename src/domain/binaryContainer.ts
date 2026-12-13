@@ -12,6 +12,7 @@ import type {
   FormatTargetFailureKind,
   TruncatedExtent,
 } from "./targetFailure.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
   prefix.length >= magic.length &&
@@ -79,12 +80,14 @@ export function rejectMalformedBinary(message: string): never {
   throw new BinaryFormatFailure("malformed", message);
 }
 
+/** Convert an unsigned native field when the host can represent it exactly. */
+export const safeUnsignedBinaryNumber = (value: bigint): number | null =>
+  value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
+
 /** Convert a native field only when the host can represent it exactly. */
-export const exactBinaryNumber = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    rejectMalformedBinary(`${label} exceeds exact host precision`);
-  return Number(value);
-};
+export const exactBinaryNumber = (value: bigint, label: string): number =>
+  safeUnsignedBinaryNumber(value) ??
+  rejectMalformedBinary(`${label} exceeds exact host precision`);
 
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
@@ -451,13 +454,7 @@ export class BinaryReader {
   ) {}
 
   #checkRange(offset: number, size: number, label: string): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > this.bytes.length
-    )
+    if (!isSafeByteRange(offset, size) || offset > this.bytes.length)
       throw new BinaryFormatFailure(
         "malformed",
         `${label} range is truncated or outside the file`,

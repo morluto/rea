@@ -1,13 +1,12 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   cancelledBy,
   isAborted,
 } from "../../domain/analysisErrorCore.js";
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
 import { admitFilesystemObservationRoots } from "../../process/capture/FilesystemSnapshot.js";
-import { processCaptureOwnershipUnavailableReason } from "../../process/capture/ProcessCaptureCapability.js";
+import { processCaptureOwnershipRefusal } from "../../process/capture/ProcessCaptureCapability.js";
 import { createProcessSensitiveOutput } from "../../process/capture/ProcessSensitiveOutput.js";
 import { resolveProcessScenarioRuntimePaths } from "../../process/capture/ProcessScenarioRuntimeValidation.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -28,16 +27,8 @@ export const prepareProcessScenarioPlan = async (
 ): Promise<Result<ResolvedProcessScenario, AnalysisError>> => {
   if (signal?.aborted === true)
     return err(cancelledBy("capture_process_scenario", signal));
-  const ownershipReason = processCaptureOwnershipUnavailableReason(platform);
-  if (ownershipReason !== undefined)
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        "rea-process",
-        "capture_process_scenario",
-        ownershipReason,
-        { userMessage: ownershipReason },
-      ),
-    );
+  const unsupported = processCaptureOwnershipRefusal(platform);
+  if (unsupported !== undefined) return err(unsupported);
   try {
     const { dry_run: _dryRun, ...resolved } =
       await resolveProcessScenarioRuntimePaths(scenario, environment, platform);

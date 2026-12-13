@@ -37,7 +37,7 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticArrayLiteralLayout } from "./javascriptSemanticArrayLayout.js";
 import {
   readExactJavaScriptLiteral,
@@ -920,9 +920,7 @@ const evaluateObject = (
             },
     });
   }
-  const properties = [...propertiesByName.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.name, right.name),
-  );
+  const properties = sortByStringKey([...propertiesByName.values()], "name");
   return unknownProperties
     ? {
         status: "object",

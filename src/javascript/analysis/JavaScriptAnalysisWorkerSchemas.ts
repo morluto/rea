@@ -77,6 +77,7 @@ const locatedHandler = {
     "dynamic-expression",
   ]),
   handler_location: range,
+  handler_source_sha256: digestSchema.exactOptional(),
 };
 const ipcReceiver = z
   .strictObject({

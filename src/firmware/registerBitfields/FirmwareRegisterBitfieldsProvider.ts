@@ -31,7 +31,7 @@ import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   readAdmittedRange,
   withStableArtifactHandle,
@@ -248,8 +248,8 @@ export class FirmwareRegisterBitfieldsProvider implements FirmwareRegisterBitfie
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_REGISTER_BITFIELDS_PROVIDER,
       OPERATION,
     );

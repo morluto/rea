@@ -2986,6 +2986,140 @@ describe("Objective-C adopted protocol-list count limit", () => {
   );
 });
 
+describe("Objective-C adopted protocol lists continue past an unreadable entry", () => {
+  // FixtureProtocol adopts through the adopted-protocol list at 0xa00. Each
+  // adopted protocol is a 72-byte record with its name at +8 and no method
+  // lists, so only the list reader decides whether it is reached.
+  const adoptedListBytes = (entries: readonly bigint[]) => {
+    const bytes = withProtocolListSection(fixture());
+    bytes.writeBigUInt64LE(base + 0xa00n, 0x750);
+    bytes.writeBigUInt64LE(BigInt(entries.length), 0xa00);
+    for (const [index, entry] of entries.entries())
+      bytes.writeBigUInt64LE(entry, 0xa08 + index * 8);
+    for (const [record, nameOffset, name] of [
+      [0xa40, 0xd00, "AdoptedQ"],
+      [0xc00, 0xd10, "AdoptedR"],
+    ] as const) {
+      bytes.writeBigUInt64LE(base + BigInt(nameOffset), record + 8);
+      bytes.writeUInt32LE(72, record + 64);
+      bytes.write(`${name}\0`, nameOffset);
+    }
+    return bytes;
+  };
+  const bad = 0xffffffffffffffffn;
+  const protocolRecord = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+    name: string,
+  ) => result.objc_protocol_records.find((record) => record.name === name);
+  const listCoverage = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+  ) =>
+    result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+
+  it("reads entries after an unreadable adopted-protocol entry", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptedListBytes([base + 0xa40n, bad, base + 0xc00n]),
+      100,
+      provenance,
+    );
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      adopted_protocols: ["AdoptedQ", "AdoptedR"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(protocolRecord(result, "AdoptedQ")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(protocolRecord(result, "AdoptedR")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol 0x100000740 adopted protocol list: protocol list entry at 0x100000a10:",
+    );
+  });
+
+  it("reads entries after a leading unreadable adopted-protocol entry", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptedListBytes([bad, base + 0xa40n, base + 0xc00n]),
+      100,
+      provenance,
+    );
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      adopted_protocols: ["AdoptedQ", "AdoptedR"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(protocolRecord(result, "AdoptedQ")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(protocolRecord(result, "AdoptedR")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol 0x100000740 adopted protocol list: protocol list entry at 0x100000a08:",
+    );
+  });
+
+  it("reads a class protocol listed after an unreadable entry", () => {
+    // Same root-class preamble as the count-limit tests, so the decode
+    // reason names only the protocol list.
+    const bytes = fixture();
+    bytes.writeUInt32LE(2, 12);
+    bytes.writeUInt32LE(5, 88);
+    bytes.writeUInt32LE(2, 0x300);
+    bytes.writeUInt32LE(3, 0x380);
+    bytes.writeBigUInt64LE(2n, 0x700);
+    bytes.writeBigUInt64LE(bad, 0x708);
+    bytes.writeBigUInt64LE(base + 0x740n, 0x710);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_classes).toMatchObject([
+      {
+        name: "Fixture",
+        protocols: ["FixtureProtocol"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+      { name: "Fixture", is_meta_class: true },
+    ]);
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol list of Fixture: protocol list entry at 0x100000708:",
+    );
+  });
+
+  it("reads a category protocol listed after an unreadable entry", () => {
+    // Categories read through the same list reader (Facets:513). The
+    // category's protocol-list field is at 0xb60; its own methods and
+    // properties must survive the list failure.
+    const bytes = fixture(false, "partial-method");
+    bytes.writeUInt32LE(2, 12);
+    bytes.writeUInt32LE(5, 88);
+    bytes.writeUInt32LE(2, 0x300);
+    bytes.writeUInt32LE(3, 0x380);
+    bytes.writeBigUInt64LE(0n, 0x700);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0xb60);
+    bytes.writeBigUInt64LE(base + 0x600n, 0xb68);
+    bytes.writeBigUInt64LE(2n, 0xa00);
+    bytes.writeBigUInt64LE(bad, 0xa08);
+    bytes.writeBigUInt64LE(base + 0x740n, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        class_name: "Fixture",
+        instance_methods: ["performAction:"],
+        protocols: ["FixtureProtocol"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(result.objc_categories[0]?.properties).toHaveLength(3);
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+  });
+});
+
 describe("Swift type record sections", () => {
   it("lists a noncopyable type recorded in __swift5_types2 beside __swift5_types", () => {
     const bytes = Buffer.alloc(4096);
