@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -161,9 +161,26 @@ describe("Game Boy cartridge boundary", () => {
     });
     const profile = resolved.value.profile;
     if (profile === null) throw new Error("Expected an SM83 profile");
-    await writeFile(join(languages, "sm83.sla"), Buffer.from([1, 2, 3]));
+    const processor = Buffer.alloc(2 * 64 * 1024 + 1, 0x53);
+    await writeFile(join(languages, "sm83.sla"), processor);
+    const definition = await readFile(join(languages, "sm83.ldefs"));
+    const expectedFingerprint = createHash("sha256");
+    for (const [file, bytes] of [
+      ["sm83.ldefs", definition],
+      ["sm83.sla", processor],
+    ] as const) {
+      expectedFingerprint
+        .update(
+          `Ghidra/Processors/SM83/data/languages/${file}\0${bytes.length}\0`,
+        )
+        .update(bytes)
+        .update("\0");
+    }
     const updated = await provider.resolveAnalysisProfile(target);
     if (!updated.ok) throw updated.error;
+    expect(updated.value.profile?.parameters.language_fingerprint).toBe(
+      expectedFingerprint.digest("hex"),
+    );
     expect(updated.value.profile?.digest).not.toBe(profile.digest);
     const stale = provider.createClient(target, profile);
     try {

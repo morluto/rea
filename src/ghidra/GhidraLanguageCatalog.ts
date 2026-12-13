@@ -1,5 +1,5 @@
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
@@ -7,6 +7,7 @@ import {
   malformedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
+import { updateGhidraRegularFileHash } from "./GhidraFileArtifacts.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { parseXmlDocument } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
@@ -291,9 +292,11 @@ export const readGhidraLanguageFingerprint = async (
   if (matching.length === 0) return null;
   const files: string[] = [];
   const visit = async (path: string): Promise<void> => {
-    for (const entry of (await readdir(path, { withFileTypes: true })).sort(
-      (a, b) => a.name.localeCompare(b.name),
-    )) {
+    assertArtifactReadActive(signal);
+    const entries = await readdir(path, { withFileTypes: true });
+    assertArtifactReadActive(signal);
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      assertArtifactReadActive(signal);
       const child = join(path, entry.name);
       if (entry.isDirectory()) await visit(child);
       else if (
@@ -305,18 +308,30 @@ export const readGhidraLanguageFingerprint = async (
   };
   for (const module of [...new Set(matching)].sort()) await visit(module);
   const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(64 * 1024);
   for (const path of files.sort()) {
-    if (signal?.aborted === true)
-      throw new RegularFileOperationCancelled(signal.reason);
     const relative = path.slice(installDir.length + 1).replaceAll("\\", "/");
-    const bytes = await readFile(path);
-    hash
-      .update(relative)
-      .update("\0")
-      .update(String(bytes.length))
-      .update("\0")
-      .update(bytes)
-      .update("\0");
+    await withArtifactRegularFile(
+      path,
+      resources,
+      signal,
+      async (descriptor) => {
+        hash
+          .update(relative)
+          .update("\0")
+          .update(String(descriptor.initial.size))
+          .update("\0");
+        await updateGhidraRegularFileHash(
+          descriptor,
+          path,
+          hash,
+          buffer,
+          signal,
+        );
+        assertArtifactReadActive(signal);
+        hash.update("\0");
+      },
+    );
   }
   return hash.digest("hex");
 };
