@@ -932,14 +932,21 @@ VM size, whose VM range leaves the address space, or whose segment or section
 file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
-range adds a limitation naming its input-file bytes, because disassembly,
-decompilation, strings and references derived from them do not describe
-program code. Encryption is read through the same regular-file descriptor
-that `inspect_macho` binds for its load-command reads, whose SHA-256 must match
-the session target before and after the native tools run, or the call reports
-`artifact_changed`. A target that cannot be opened, or a symlinked, non-regular
-or changing target, fails the call instead of reporting tool facts without an
-encryption status.
+range adds a limitation naming its input-file bytes and its declared VM ranges,
+because disassembly, decompilation, strings and references derived from them do
+not describe program code. Encryption is read through the same regular-file
+descriptor that `inspect_macho` binds for its load-command reads, whose SHA-256
+must match the session target before and after the native tools run, or the
+call reports `artifact_changed`. A target that cannot be opened, or a
+symlinked, non-regular or changing target, fails the call instead of reporting
+tool facts without an encryption status.
+
+Ghidra, Hopper, IDA and Kuna results on a Mach-O target carry the same
+limitation for the analyzed slice. VM ranges appear only for a fresh Ghidra
+import of a thin file; other programs state input-file offsets only, with the
+reason their addresses are not established, and when the engine chose a slice
+from a universal file itself, which slice it loaded is stated as unknown.
+Ready-only answers wait until the provider's encryption read has completed.
 
 Hopper's `address_to_file_offset` combines the native image-relative mapping with
 original-file coordinates only after checking the source against the session's
