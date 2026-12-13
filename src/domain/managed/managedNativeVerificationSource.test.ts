@@ -5,6 +5,7 @@ import { MANAGED_NATIVE_VERIFICATION_EXAMPLE } from "../../contracts/managed/man
 import { createEvidence, type Evidence } from "../evidence.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 import { nativeExportsSchema } from "../native/nativeExports.js";
+import { verifyManagedNativeVerificationSource } from "./managedNativeVerification.js";
 import { readManagedNativeVerificationSource } from "./managedNativeVerificationSource.js";
 
 const PROVIDER = {
@@ -166,6 +167,15 @@ describe("managed/native verification source", () => {
     expect(native?.symbols.map((s) => [s.name, s.address, s.source])).toEqual([
       ["open_native", "0x180002000", "native-export"],
     ]);
+    expect(
+      verifyManagedNativeVerificationSource(source.value).pinvoke_imports.map(
+        ({ status, basis, matched_native }) => [
+          status,
+          basis,
+          matched_native?.address,
+        ],
+      ),
+    ).toEqual([["verified", "exact-export-name", "0x180002000"]]);
   });
 
   it("accepts inspect_native_exports ELF Evidence", () => {

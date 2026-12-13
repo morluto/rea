@@ -68,7 +68,8 @@ const readNativeObservation = (
   const read = readEvidence(raw);
   if (!read.ok) return read;
   const evidence = read.value;
-  const format = evidenceFileTarget(evidence)?.format;
+  const target = evidenceFileTarget(evidence);
+  const format = target?.format;
   const platform: ManagedNativePlatform = isMachOFormat(format)
     ? "mach-o"
     : format === "pe" || format === "elf"
@@ -119,16 +120,11 @@ const readNativeObservation = (
   if (evidence.operation === "inspect_native_exports") {
     // #15342: PE/ELF export inventories are the documented native Evidence for
     // non-Apple platforms; refusing them left P/Invoke verification unsupported.
-    const payload = readEvidencePayload(
-      nativeExportsSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const payload = readEvidenceResult(nativeExportsSchema, evidence);
     if (!payload.ok) return payload;
     const report = payload.value;
     // The inventory belongs to one file; Evidence whose subject is a different
     // file must not lend its exports to that subject's verification.
-    const target = evidenceFileTarget(evidence);
     if (target !== undefined && target.sha256 !== report.artifact.sha256)
       return err(
         inputFailure(
