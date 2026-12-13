@@ -3053,6 +3053,7 @@
 * **lint:** share raw file-handle close expectations ([#16436](https://github.com/morluto/rea/issues/16436)) ([1a66acd](https://github.com/morluto/rea/commit/1a66acd6447b31862668221604dc9119f929707c))
 * **lint:** share repository project fixture execution ([#15923](https://github.com/morluto/rea/issues/15923)) ([18e2808](https://github.com/morluto/rea/commit/18e2808013e2101ebc63dcbc30d424e32c0d1e00))
 * **linux:** share utmp record defaults ([#16420](https://github.com/morluto/rea/issues/16420)) ([3df45ce](https://github.com/morluto/rea/commit/3df45ce8168231a0c3a2dcbb9095b1e46ad60604))
+* **macho:** preserve incomplete import provenance through oversized delivery ([#19300](https://github.com/morluto/rea/issues/19300)) ([59867ac](https://github.com/morluto/rea/commit/59867acc9333bcaff47a9d52bd2bfa5ce06bf02d))
 * **macho:** reuse lipo output fixtures ([#15461](https://github.com/morluto/rea/issues/15461)) ([0e7bb9e](https://github.com/morluto/rea/commit/0e7bb9e18e70333c014971631f4a4b148385b853))
 * **macho:** share analysis view page fixtures ([#17088](https://github.com/morluto/rea/issues/17088)) ([8a58154](https://github.com/morluto/rea/commit/8a58154f6ae47edb96ecbed01d744cb2ae12e02a))
 * **macho:** share chained fixup parser fixtures ([#16612](https://github.com/morluto/rea/issues/16612)) ([26bbb44](https://github.com/morluto/rea/commit/26bbb443b1be7c7eb4d3983dbaf3a1a278f2b4a4))
