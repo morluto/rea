@@ -1,11 +1,22 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { macosMajorVersion } from "../domain/macosVersion.js";
+import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscovery.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
+import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
+import type { HopperInstallFailureReason } from "./SetupInstallFailure.js";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { downloadHopperPackage } from "./HopperDownload.js";
+import { ArtifactReaderFailure } from "../resources/index.js";
+import {
+  downloadHopperPackage,
+  type HopperDownload,
+  type HopperRequestFailure,
+} from "./HopperDownload.js";
+import { isAbortOf } from "../process/SignalAbort.js";
 import {
   inspectLinuxHopperPythonRuntime,
   linuxHopperPythonUnavailable,
@@ -28,11 +39,94 @@ import {
   type VerifiedLinuxHopperPackage,
   type VerifiedLinuxHopperLauncher,
 } from "./LinuxHopperPublisher.js";
-
-export type { LinuxPackageFamily } from "./HopperReleaseFeed.js";
+import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLauncherVerification.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Package-manager output retained per stream without stopping the command. */
 const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
+/**
+ * The only host architecture the published Linux packages declare: `dpkg-deb`
+ * reports `Architecture: amd64`, the RPM lead is `x86_64`, and `.PKGINFO` has
+ * `arch = x86_64`.
+ */
+const SUPPORTED_RELEASE_ARCHITECTURE: NodeJS.Architecture = "x64";
+
+/** Hosts the automated Linux Hopper installer supports, for remediation text. */
+export const LINUX_HOPPER_SETUP_HOSTS =
+  "an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy";
+
+/** Whether `rea setup` can install Hopper on this host at all, per platform. */
+export type HopperSetupSupport =
+  | { readonly supported: true }
+  | {
+      readonly supported: "unknown";
+      /** What setup must still verify before it can install. */
+      readonly check: "release-minimum-macos";
+    }
+  | { readonly supported: false; readonly remediation: string };
+
+/**
+ * Decide automated Hopper installation once from host facts, so setup
+ * planning and doctor advice agree. An unknown or unparseable macOS version
+ * and an unidentified Linux distribution are not eligible; the macOS advice
+ * then reports that its version is unknown instead of naming a version floor
+ * the host may already meet. macOS 12 is REA's own floor; the selected Hopper
+ * release's minimum is unknown until the installer reads it.
+ */
+export const hopperSetupSupport = (
+  platform: NodeJS.Platform,
+  macosVersion: string | undefined,
+  linuxDistribution: LinuxDistribution | undefined,
+): HopperSetupSupport => {
+  if (platform === "darwin") {
+    const major = macosMajorVersion(macosVersion);
+    if (major === undefined)
+      return {
+        supported: false,
+        remediation:
+          "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+      };
+    return major >= 12
+      ? { supported: "unknown", check: "release-minimum-macos" }
+      : { supported: false, remediation: "Upgrade to macOS 12 or newer." };
+  }
+  if (platform === "linux")
+    return linuxDistribution?.hopperSetupSupported === true
+      ? { supported: true }
+      : {
+          supported: false,
+          remediation:
+            unsupportedLinuxHopperSetupRemediation(linuxDistribution),
+        };
+  return {
+    supported: false,
+    remediation: `${unsupportedHopperHostAdvice(platform).reason} Run rea setup without --install-hopper. ${unsupportedHopperHostAdvice(platform).alternative}.`,
+  };
+};
+
+/**
+ * Name the detected Linux host, then the hosts that can install Hopper.
+ * An unreadable distribution stays an explicit unknown rather than looking
+ * like a supported host that failed later.
+ */
+export const unsupportedLinuxHopperSetupRemediation = (
+  distribution: LinuxDistribution | undefined,
+): string => {
+  const requirement = `Automated Hopper setup requires ${LINUX_HOPPER_SETUP_HOSTS}; configure an existing supported provider instead.`;
+  if (distribution === undefined)
+    return `This Linux distribution could not be read. ${requirement}`;
+  const version =
+    distribution.versionId === undefined ? "" : ` ${distribution.versionId}`;
+  const family =
+    distribution.packageFamily === undefined
+      ? ""
+      : `, ${distribution.packageFamily} packages`;
+  const architecture =
+    distribution.architecture === undefined
+      ? ""
+      : ` on ${distribution.architecture}`;
+  return `This host reports ${distribution.id}${version}${family}${architecture}. ${requirement}`;
+};
 
 /** Package mutations disclosed before a Linux Hopper installation. */
 export interface LinuxHopperInstallDisclosure {
@@ -67,19 +161,22 @@ export const linuxHopperInstallDisclosure = (
             ),
           ]
         : []),
-    ].map(({ executable, args }) => formatCommandForDisplay(executable, args)),
+    ].map(formatCommandForDisplay),
   };
 };
 
 interface LinuxDistributionIdentity {
   readonly id: string;
   readonly versionId?: string;
+  /** Architecture used to decide whether the pinned Hopper package applies. */
+  readonly architecture?: NodeJS.Architecture;
 }
 
 /**
  * Parsed Linux distribution information used for package selection.
  *
- * `hopperSetupSupported` is the automated Hopper installer's tested list. It is
+ * `hopperSetupSupported` is the automated Hopper installer's tested list,
+ * restricted to hosts whose architecture matches the pinned package. It is
  * narrower than the hosts where REA itself runs, which {@link supportsReaHost}
  * answers from the package family.
  */
@@ -104,12 +201,6 @@ export type LinuxDistribution = LinuxDistributionIdentity &
 export const supportsReaHost = (
   distribution: LinuxDistribution | undefined,
 ): boolean => distribution?.packageFamily !== undefined;
-
-/** Download response kept independent of Node's global fetch implementation. */
-export interface LinuxHopperDownload {
-  readonly ok: boolean;
-  readonly bytes: Uint8Array;
-}
 
 /** One failed package-manager command, with the output that explains it. */
 export interface LinuxPackageInstallFailure {
@@ -148,7 +239,7 @@ export interface LinuxHopperInstallHost {
   download(
     url: string,
     options: { readonly signal?: AbortSignal },
-  ): Promise<LinuxHopperDownload>;
+  ): Promise<HopperDownload>;
   createTemporaryDirectory(): Promise<string>;
   writeArchive(path: string, bytes: Uint8Array): Promise<void>;
   installPackage(
@@ -175,6 +266,32 @@ export interface LinuxHopperInstallHost {
   close?(): Promise<void>;
 }
 
+interface LinuxHopperOperationFailure {
+  readonly operation:
+    | HopperInstallFailureReason
+    | "access"
+    | "dependencies"
+    | "hash";
+  readonly detail: string;
+  readonly path?: string;
+  readonly systemCode?: string;
+}
+
+const operationFailure = (
+  operation: LinuxHopperOperationFailure["operation"],
+  cause: unknown,
+  path?: string,
+): LinuxHopperOperationFailure => {
+  const code: unknown =
+    cause instanceof Error ? Reflect.get(cause, "code") : undefined;
+  return {
+    operation,
+    detail: errorMessage(cause),
+    ...(path === undefined ? {} : { path }),
+    ...(typeof code === "string" ? { systemCode: code } : {}),
+  };
+};
+
 /** Structured outcome for every expected Linux installation failure. */
 export type LinuxHopperInstallResult =
   | ({ readonly status: "installed"; readonly launcherPath: string } & {
@@ -186,7 +303,10 @@ export type LinuxHopperInstallResult =
         | "unsupported_host"
         | "release_metadata"
         | "download"
+        | "archive_write"
+        | "launcher_inspection"
         | "integrity"
+        | "launcher_digest_mismatch"
         | "authorization_or_package_manager"
         | "launcher_missing"
         | "runtime_dependencies"
@@ -205,8 +325,17 @@ export type LinuxHopperInstallResult =
       readonly verificationFailure?: HopperReleaseError;
       /** System-interpreter inspection, kept separate from package-manager output. */
       readonly pythonRuntimeFailure?: LinuxHopperPythonError;
+      /** The operation that threw, retained separately from its outcome class. */
+      readonly operationFailure?: LinuxHopperOperationFailure;
+      /** The vendor request (feed, package or key) whose transport failure stopped setup. */
+      readonly download?: HopperRequestFailure;
       /** Original caller cancellation, without flattening its value into text. */
       readonly cancellationReason?: unknown;
+      /**
+       * Host classification that refused automated setup. Absent when
+       * os-release could not be read.
+       */
+      readonly distribution?: LinuxDistribution;
     } & { readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure });
 
 /** Failed removal of an owned temporary install directory. */
@@ -228,20 +357,25 @@ export class LinuxHopperTemporaryCleanupOwner {
 
   async retry(
     cleanup: (path: string) => Promise<void>,
-  ): Promise<string | undefined> {
+  ): Promise<AnalysisCleanupObservation | undefined> {
     const failures: string[] = [];
     for (const path of this.pending.keys()) {
       try {
         await cleanup(path);
         this.pending.delete(path);
       } catch (cause: unknown) {
-        const reason = cause instanceof Error ? cause.message : String(cause);
+        const reason = errorMessage(cause);
         failures.push(
           `Linux Hopper temporary cleanup failed for ${path}: ${reason}`,
         );
       }
     }
-    return failures.length === 0 ? undefined : failures.join("; ");
+    return failures.length === 0
+      ? undefined
+      : {
+          reason: failures.join("; "),
+          resources: [...this.pending.keys()],
+        };
   }
 }
 
@@ -250,10 +384,23 @@ export type LinuxHopperLauncherStatus =
   | "missing"
   | "runtime_dependencies"
   | "unsupported_hopper_build"
-  | "cleanup_failed";
+  | "cleanup_failed"
+  | {
+      readonly status: "inspection_failed";
+      readonly operation: "access" | "dependencies" | "hash";
+      readonly detail: string;
+      readonly path: string;
+      readonly systemCode?: string;
+    };
 
-/** Parse an os-release document without executing its shell syntax. */
-export const parseLinuxDistribution = (text: string): LinuxDistribution => {
+/**
+ * Parse an os-release document without executing its shell syntax, and
+ * classify automated Hopper setup for the host architecture.
+ */
+export const parseLinuxDistribution = (
+  text: string,
+  architecture: NodeJS.Architecture,
+): LinuxDistribution => {
   const fields = new Map<string, string>();
   for (const line of text.split("\n")) {
     const match = /^([A-Z_]+)=(.*)$/u.exec(line.trim());
@@ -275,6 +422,7 @@ export const parseLinuxDistribution = (text: string): LinuxDistribution => {
   const packageFamily = packageFamilyFor(id, fields.get("ID_LIKE"));
   const hopperSetupSupported =
     packageFamily !== undefined &&
+    architecture === SUPPORTED_RELEASE_ARCHITECTURE &&
     (id === "arch" ||
       id === "cachyos" ||
       (id === "omarchy" && packageFamily === "arch") ||
@@ -283,6 +431,7 @@ export const parseLinuxDistribution = (text: string): LinuxDistribution => {
       (id === "nobara" && versionAtLeast(versionId, 44)));
   const identity = {
     id,
+    architecture,
     ...(versionId === undefined ? {} : { versionId }),
   };
   return hopperSetupSupported
@@ -290,12 +439,15 @@ export const parseLinuxDistribution = (text: string): LinuxDistribution => {
     : { ...identity, packageFamily, hopperSetupSupported: false };
 };
 
-/** Read and classify the current Linux distribution. */
-export const readLinuxDistribution = async (): Promise<
-  LinuxDistribution | undefined
-> => {
+/** Read and classify the current Linux distribution on a host architecture. */
+export const readLinuxDistribution = async (
+  architecture: NodeJS.Architecture,
+): Promise<LinuxDistribution | undefined> => {
   try {
-    return parseLinuxDistribution(await readFile("/etc/os-release", "utf8"));
+    return parseLinuxDistribution(
+      await readFile("/etc/os-release", "utf8"),
+      architecture,
+    );
   } catch (cause: unknown) {
     // best-effort cleanup: optional host probing; unknown distribution means unsupported.
     void cause;
@@ -305,7 +457,7 @@ export const readLinuxDistribution = async (): Promise<
 
 /** Download, verify, install, and read back the official Hopper Linux package. */
 export const installLinuxHopper = async (
-  host: LinuxHopperInstallHost = systemLinuxHopperInstallHost(process.env),
+  host: LinuxHopperInstallHost,
   options: {
     readonly signal?: AbortSignal;
   } = {},
@@ -314,9 +466,16 @@ export const installLinuxHopper = async (
     return cancelledInstall(options.signal?.reason);
   const distribution = await host.distribution();
   if (distribution?.hopperSetupSupported !== true)
-    return { status: "failed", reason: "unsupported_host" };
+    return {
+      status: "failed",
+      reason: "unsupported_host",
+      ...(distribution === undefined ? {} : { distribution }),
+    };
   let temporary: string | undefined;
   let result: LinuxHopperInstallResult;
+  let stage: Extract<LinuxHopperInstallResult, { status: "failed" }>["reason"] =
+    "release_metadata";
+  let operationPath: string | undefined;
   try {
     result = await (async (): Promise<LinuxHopperInstallResult> => {
       const selected = await host.release(
@@ -324,20 +483,32 @@ export const installLinuxHopper = async (
         options.signal,
       );
       if (!selected.ok)
+        return publisherFailure(
+          selected.error,
+          selected.error.reason === "cancelled"
+            ? "cancelled"
+            : "release_metadata",
+        );
+      const release = selected.value;
+      stage = "download";
+      const archiveDownload = await host.download(release.filename, options);
+      if (!archiveDownload.ok)
         return {
           status: "failed",
-          verificationFailure: selected.error,
-          reason:
-            selected.error.reason === "cancelled"
-              ? "cancelled"
-              : "release_metadata",
+          reason: "download",
+          download: { request: "package", ...archiveDownload.error },
         };
-      const release = selected.value;
-      const archiveDownload = await host.download(release.filename, options);
-      if (!archiveDownload.ok) return { status: "failed", reason: "download" };
+      stage = "archive_write";
       temporary = await host.createTemporaryDirectory();
-      const archive = join(temporary, `hopper.${distribution.packageFamily}`);
-      await host.writeArchive(archive, archiveDownload.bytes);
+      // Linux package paths stay POSIX even when this host is exercised from
+      // a non-Linux test process.
+      const archive = posix.join(
+        temporary,
+        `hopper.${distribution.packageFamily}`,
+      );
+      operationPath = archive;
+      await host.writeArchive(archive, archiveDownload.value);
+      stage = "publisher_verification_failed";
       const verified = await host.verifyArchive(
         distribution.packageFamily,
         release,
@@ -345,30 +516,27 @@ export const installLinuxHopper = async (
         options.signal,
       );
       if (!verified.ok)
-        return {
-          status: "failed",
-          verificationFailure: verified.error,
-          reason:
-            verified.error.reason === "cache_missing"
-              ? "verification_unavailable"
-              : verified.error.reason,
-        };
+        return publisherFailure(
+          verified.error,
+          verified.error.reason === "cache_missing"
+            ? "verification_unavailable"
+            : verified.error.reason,
+        );
       const retained = await host.retainVerifiedArchive(
         verified.value,
         archive,
         options.signal,
       );
       if (!retained.ok)
-        return {
-          status: "failed",
-          verificationFailure: retained.error,
-          reason:
-            retained.error.reason === "cache_missing"
-              ? "verification_unavailable"
-              : retained.error.reason,
-        };
+        return publisherFailure(
+          retained.error,
+          retained.error.reason === "cache_missing"
+            ? "verification_unavailable"
+            : retained.error.reason,
+        );
       if (isAborted(options.signal))
         return cancelledInstall(options.signal?.reason);
+      stage = "authorization_or_package_manager";
       const install = await host.installPackage(
         distribution.packageFamily,
         archive,
@@ -388,11 +556,19 @@ export const installLinuxHopper = async (
           reason: "runtime_dependencies",
           pythonRuntimeFailure: install.failure,
         };
+      stage = "launcher_inspection";
       const launcherPath = "/opt/hopper/bin/Hopper";
+      operationPath = launcherPath;
       const launcherStatus = await host.launcherStatus(
         launcherPath,
         release.main_exe_hash,
       );
+      if (typeof launcherStatus !== "string")
+        return {
+          status: "failed",
+          reason: "launcher_inspection",
+          operationFailure: launcherStatus,
+        };
       if (launcherStatus !== "ready")
         return {
           status: "failed",
@@ -402,20 +578,14 @@ export const installLinuxHopper = async (
       return { status: "installed", launcherPath };
     })();
   } catch (cause: unknown) {
+    const cancelled = isAbortOf(cause, options.signal);
     result = {
       status: "failed",
-      reason:
-        isAborted(options.signal) || isAbortCause(cause)
-          ? "cancelled"
-          : "download",
+      reason: cancelled ? "cancelled" : stage,
+      operationFailure: operationFailure(stage, cause, operationPath),
+      ...(cancelled ? { cancellationReason: options.signal?.reason } : {}),
     };
   }
-  if (
-    result.status === "failed" &&
-    result.reason === "cancelled" &&
-    isAborted(options.signal)
-  )
-    result = { ...result, cancellationReason: options.signal?.reason };
   if (temporary === undefined) return result;
   try {
     await host.cleanup(temporary);
@@ -425,41 +595,24 @@ export const installLinuxHopper = async (
       ...result,
       cleanupFailure: {
         path: temporary,
-        reason: cause instanceof Error ? cause.message : String(cause),
+        reason: errorMessage(cause),
       },
     };
   }
 };
 
-/** Canonical launcher path for a legacy user-local Linux Hopper installation. */
-export const linuxHopperLauncherPath = (home: string): string =>
-  join(home, ".local/share/rea/hopper/bin/Hopper");
-
-/** REA's managed Linux install path, preferred when no explicit launcher is set. */
-export const REA_MANAGED_LINUX_HOPPER_LAUNCHER = "/opt/hopper/bin/Hopper";
-
-/** Other system-wide Hopper paths used by package installations. */
-export const systemLinuxHopperLauncherCandidates: readonly string[] = [
-  "/opt/hopper-v4/bin/hopper",
-  "/usr/bin/hopper",
-];
-
-/** Probe REA-managed and user-local installs before arbitrary system builds. */
-export const linuxHopperLauncherCandidates = (
-  home: string,
-): readonly string[] => [
-  REA_MANAGED_LINUX_HOPPER_LAUNCHER,
-  linuxHopperLauncherPath(home),
-  ...systemLinuxHopperLauncherCandidates,
-];
-
-/** Compose package-manager and linker checks from the selected caller environment. */
+/**
+ * Compose package-manager and linker checks from the selected caller
+ * environment. The distribution comes from the caller's host-fact owner, so
+ * installation follows the same architecture classification as the plan.
+ */
 export const systemLinuxHopperInstallHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
+  distribution: LinuxHopperInstallHost["distribution"],
 ): LinuxHopperInstallHost => {
   const publisher = systemLinuxHopperPublisher(environment);
   return {
-    distribution: readLinuxDistribution,
+    distribution,
     release: (family, signal) => publisher.currentRelease(family, signal),
     download: downloadHopperPackage,
     createTemporaryDirectory: () => mkdtemp(join(tmpdir(), "rea-hopper-")),
@@ -471,8 +624,10 @@ export const systemLinuxHopperInstallHost = (
     retainVerifiedArchive: (verified, archive, signal) =>
       publisher.retainVerifiedArchive(verified, archive, signal),
     async launcherStatus(path, expectedSha256) {
+      let operation: "access" | "dependencies" | "hash" = "access";
       try {
         await access(path);
+        operation = "dependencies";
         const linked = await execFileOutput("ldd", [path], {
           env: environment,
         });
@@ -480,6 +635,7 @@ export const systemLinuxHopperInstallHost = (
           !linuxSharedLibrariesAvailable(`${linked.stdout}\n${linked.stderr}`)
         )
           return "runtime_dependencies";
+        operation = "hash";
         return (await publisher.hashLauncher(path)) === expectedSha256
           ? "ready"
           : "unsupported_hopper_build";
@@ -492,16 +648,23 @@ export const systemLinuxHopperInstallHost = (
             cause.cleanup !== undefined)
         )
           return "cleanup_failed";
-        // best-effort cleanup: optional launcher probing; unreadable means missing.
-        void cause;
-        return "missing";
+        if (
+          operation === "access" &&
+          cause instanceof Error &&
+          "code" in cause &&
+          cause.code === "ENOENT"
+        )
+          return "missing";
+        return {
+          status: "inspection_failed",
+          ...operationFailure(operation, cause, path),
+          operation,
+          path,
+        };
       }
     },
     cleanup: (path) => rm(path, { recursive: true, force: true }),
-    close: async () => {
-      await publisher.close();
-      await retryLinuxHopperPublisherCleanup();
-    },
+    close: () => closePublisherAndRetainedScopes(publisher),
   };
 };
 
@@ -510,7 +673,10 @@ export const systemLinuxHopperPublisher = (
 ): LinuxHopperPublisher =>
   new LinuxHopperPublisher(
     environment,
-    async () => (await readLinuxDistribution())?.packageFamily,
+    // Only the package family is read here; it does not depend on the
+    // architecture that gates automated setup.
+    async () =>
+      (await readLinuxDistribution(HOST_PLATFORM.architecture))?.packageFamily,
   );
 
 /** Read-only authentication; persistent package retention belongs to approved setup. */
@@ -522,8 +688,7 @@ export const inspectLinuxHopperLauncher = async (
   const publisher = systemLinuxHopperPublisher(environment);
   const result = await publisher.inspectLauncher(path, signal);
   try {
-    await publisher.close();
-    await retryLinuxHopperPublisherCleanup();
+    await closePublisherAndRetainedScopes(publisher);
     return result;
   } catch (cause: unknown) {
     return err(
@@ -539,6 +704,26 @@ export const inspectLinuxHopperLauncher = async (
       ),
     );
   }
+};
+
+/** The Linux launcher authentication production composition gives the Hopper provider. */
+export const LINUX_HOPPER_LAUNCHER_VERIFICATION: LinuxHopperLauncherVerification =
+  {
+    inspect: inspectLinuxHopperLauncher,
+    retryCleanup: retryLinuxHopperPublisherCleanup,
+  };
+
+/** The publisher retains a failed close before throwing; retry every retained owner. */
+const closePublisherAndRetainedScopes = async (
+  publisher: LinuxHopperPublisher,
+): Promise<void> => {
+  try {
+    await publisher.close();
+  } catch {
+    // The following producer-owned drain includes this scope and earlier ones.
+    // Its result reports the resources still unresolved after every attempt.
+  }
+  await retryLinuxHopperPublisherCleanup();
 };
 
 /** Interpret ldd output conservatively so a present but broken launcher is unhealthy. */
@@ -616,8 +801,17 @@ const installSystemPackage = async (
   return { status: "installed" };
 };
 
-const isAborted = (signal: AbortSignal | undefined): boolean =>
-  signal?.aborted === true;
+/** Retain the publisher's error and any vendor request facts it observed. */
+const publisherFailure = (
+  error: HopperReleaseError,
+  reason: Exclude<HopperReleaseError["reason"], "cache_missing">,
+): LinuxHopperInstallResult => ({
+  status: "failed",
+  reason,
+  verificationFailure: error,
+  ...(reason === "cancelled" ? { cancellationReason: error.cause } : {}),
+  ...(error.download === undefined ? {} : { download: error.download }),
+});
 
 const cancelledInstall = (cause: unknown): LinuxHopperInstallResult => ({
   status: "failed",
@@ -665,7 +859,7 @@ const runPackageManagerCommand = async (
     : {
         status: "failed",
         failure: {
-          command: formatCommandForDisplay(command.executable, command.args),
+          command: formatCommandForDisplay(command),
           exitCode: output.exitCode,
           // Preserve the separately captured streams and truncation marker.
           stdout: output.stdout,
@@ -676,18 +870,15 @@ const runPackageManagerCommand = async (
 };
 
 /** Preserve argument boundaries in a command shown to the user. */
-export const formatCommandForDisplay = (
-  executable: string,
-  args: readonly string[],
-): string =>
-  [executable, ...args]
+const formatCommandForDisplay = (command: PackageCommand): string =>
+  [command.executable, ...command.args]
     .map((part) =>
       /^[A-Za-z0-9_./:@%+=,-]+$/u.test(part) ? part : JSON.stringify(part),
     )
     .join(" ");
 
 /** Select the native package manager and authorization boundary without shell evaluation. */
-export const linuxPackageManagerCommands = (
+const linuxPackageManagerCommands = (
   family: LinuxPackageFamily,
   archive: string,
   isRoot: boolean,
@@ -706,7 +897,12 @@ export const linuxPackageManagerCommands = (
         : ["xorg-server-xvfb", "xorg-xauth", "python", "libx11", "libxtst"];
   const commands =
     family === "deb"
-      ? [["apt-get", "install", "-y", archive, ...runtimeDependencies]]
+      ? [
+          // apt-get install upgrades listed packages that are already
+          // installed, so dependencies are not named as upgrade targets.
+          ["apt-get", "install", "-y", "--no-upgrade", ...runtimeDependencies],
+          ["apt-get", "install", "-y", archive],
+        ]
       : family === "rpm"
         ? [["dnf", "install", "-y", archive, ...runtimeDependencies]]
         : [
@@ -737,8 +933,4 @@ const packageFamilyFor = (
 const versionAtLeast = (
   version: string | undefined,
   minimum: number,
-): boolean =>
-  version !== undefined &&
-  Number.parseInt(version.split(".")[0] ?? "0", 10) >= minimum;
-const isAbortCause = (cause: unknown): boolean =>
-  cause instanceof Error && cause.name === "AbortError";
+): boolean => version !== undefined && Number.parseInt(version, 10) >= minimum;

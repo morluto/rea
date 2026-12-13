@@ -1,8 +1,18 @@
 #!/usr/bin/env node
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
+import {
+  assertCanonicalOutput,
+  canonicalOutputSchema,
+} from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
+import { captureAddressSpaceVerifier } from "./lib/capture-verifier-address-space.mjs";
+import {
+  requireMcpEvidenceBundle,
+  requireMcpOutput,
+  requireMcpToolError,
+} from "./lib/mcp-verifier-results.mjs";
 import { estimateTokenCount } from "tokenx";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFile, writeFile, readdir, mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,10 +20,16 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { PrivateRuntimeRoot } from "../dist/process/PrivateRuntimeRoot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
-import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "linux")
   throw new Error(
@@ -24,7 +40,7 @@ if (!isAbsolute(process.env.REA_TSHARK_COMMAND ?? ""))
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-const root = await PrivateRuntimeRoot.create({
+const root = await VerifierFixture.open({
   prefix: "rea-capture-verifier-",
 });
 const path = join(root.path, "network with spaces.pcap");
@@ -36,7 +52,9 @@ const environment = {
   TMP: root.path,
   TEMP: root.path,
 };
-const client = new Client({ name: "packet-capture-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "packet-capture-verifier", version: "1" }),
+);
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [entrypoint, "mcp"],
@@ -94,61 +112,38 @@ const source = pcap(1, [
 const bluetoothSource = pcap(187, [Buffer.from("01030c00", "hex")]);
 let cases = 0;
 const discoveryMeasurements = [];
-const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
-  .split("\n")
-  .find((line) => line.startsWith("Max address space "))
-  ?.trim()
-  .match(/^Max address space\s+(\S+)\s+(\S+)\s+bytes$/u);
-assert.ok(inheritedAddressSpace);
-const expectedAddressSpace = Math.min(
-  1073741824,
-  ...inheritedAddressSpace
-    .slice(1)
-    .map((value) => (value === "unlimited" ? Infinity : Number(value))),
+const verifyAddressSpace = await captureAddressSpaceVerifier(
+  process.env.REA_TSHARK_COMMAND,
+  process.env.REA_TSHARK_PRLIMIT_COMMAND,
 );
 
-let primaryError;
-try {
+// The root is removed only after the client and transport confirm.
+root.releaseAfter(() => client.close());
+root.releaseAfter(() => transport.close());
+await withVerifierFixture(root, async () => {
   await writeFile(path, source);
   await writeFile(bluetooth, bluetoothSource);
   await client.connect(transport);
   const tool = (await client.listTools()).tools.find(
     ({ name }) => name === "inspect_packet_capture",
   );
-  assert.ok(tool?.outputSchema);
+  assert.ok(tool);
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   assert.ok(ajv.validateSchema(tool.inputSchema));
-  assert.ok(ajv.validateSchema(tool.outputSchema));
+  assert.ok(ajv.validateSchema(canonicalOutputSchema(tool.name)));
   const inspect = async (input) => {
     const response = await client.callTool({
       name: tool.name,
       arguments: input,
     });
-    assert.notEqual(response.isError, true, JSON.stringify(response));
-    assert.ok(
-      ajv.validate(tool.outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
+    assertCanonicalOutput(ajv, tool, response);
+    const evidence = parseEvidence(
+      requireMcpOutput(response, "inspect_packet_capture"),
     );
-    const evidence = parseEvidence(response.structuredContent);
     const report = evidence.normalized_result;
-    assert.equal(
-      report.artifact.sha256,
-      createHash("sha256")
-        .update(await readFile(input.path))
-        .digest("hex"),
-    );
+    assert.equal(report.artifact.sha256, await sha256File(input.path));
     assert.equal(report.hardware_acquisition, "not-performed");
-    assert.equal(report.limits.address_space_bytes, expectedAddressSpace);
-    assert.equal(report.tool.configured_path, process.env.REA_TSHARK_COMMAND);
-    assert.equal(
-      report.resource_limiter.configured_path,
-      process.env.REA_TSHARK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit",
-    );
-    assert.ok(
-      report.resource_limiter.arguments.includes(
-        `--as=${expectedAddressSpace}:${expectedAddressSpace}`,
-      ),
-    );
+    verifyAddressSpace(report);
     assert.equal(report.configuration, "private-empty-personal-profile");
     const flags = Object.entries(input)
       .filter(([key]) => key !== "path")
@@ -178,12 +173,22 @@ try {
         )
       ).stdout,
     );
-    assert.deepEqual(parseEvidence(cli), evidence);
-    const bundle = await client.callTool({
-      name: "get_evidence_bundle",
-      arguments: {},
-    });
-    assert.ok(JSON.stringify(bundle).includes(evidence.evidence_id));
+    const { caller_input_path: callerInputPath, ...cliShared } =
+      parseEvidence(cli);
+    assert.equal(callerInputPath, input.path);
+    assert.equal(Object.hasOwn(evidence, "caller_input_path"), false);
+    assert.deepEqual(cliShared, evidence);
+    const bundle = requireMcpEvidenceBundle(
+      await client.callTool({
+        name: "get_evidence_bundle",
+        arguments: {},
+      }),
+    );
+    assert.ok(
+      bundle.records.some(
+        (record) => record.evidence_id === evidence.evidence_id,
+      ),
+    );
     cases++;
     return report;
   };
@@ -260,10 +265,10 @@ try {
   const pcapTool = (await client.listTools()).tools.find(
     (t) => t.name === "inspect_pcap_capture",
   );
-  assert.ok(pcapTool?.outputSchema);
+  assert.ok(pcapTool);
   const pcapAjv = new Ajv2020({ strict: false, validateFormats: false });
   assert.ok(pcapAjv.validateSchema(pcapTool.inputSchema));
-  assert.ok(pcapAjv.validateSchema(pcapTool.outputSchema));
+  assert.ok(pcapAjv.validateSchema(canonicalOutputSchema(pcapTool.name)));
   for (const capturePath of [path, bluetooth]) {
     const capinfosOutput = (
       await execute(
@@ -299,26 +304,32 @@ try {
       name: pcapTool.name,
       arguments: { path: capturePath, detail: "summary" },
     });
-    assert.notEqual(response.isError, true, JSON.stringify(response));
     assert.ok(
-      pcapAjv.validate(pcapTool.outputSchema, response.structuredContent),
+      pcapAjv.validate(
+        canonicalOutputSchema(pcapTool.name),
+        response.structuredContent,
+      ),
       pcapAjv.errorsText(),
     );
-    const summary = parseEvidence(response.structuredContent).normalized_result;
+    const summary = parseEvidence(
+      requireMcpOutput(response, "inspect_pcap_capture"),
+    ).normalized_result;
     assert.equal(summary.summary.capture_start, expectedCaptureStart);
     assert.equal(summary.summary.capture_end, expectedCaptureEnd);
-    assert.equal(
-      summary.summary.target.sha256,
-      createHash("sha256")
-        .update(await readFile(capturePath))
-        .digest("hex"),
-    );
+    assert.equal(summary.summary.target.sha256, await sha256File(capturePath));
     const cli = parseEvidence(
       JSON.parse(
         (
           await execute(
             process.execPath,
-            [entrypoint, "inspect-pcap-capture", capturePath, "--json"],
+            [
+              entrypoint,
+              ...(await completeEvidenceCliArguments([
+                "inspect-pcap-capture",
+                capturePath,
+                "--json",
+              ])),
+            ],
             { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
           )
         ).stdout,
@@ -337,10 +348,9 @@ try {
         view: { kind: "pcap", facet: "protocols", limit: 10 },
       },
     });
-    assert.notEqual(page.isError, true, JSON.stringify(page));
     assert.equal(
-      parseEvidence(page.structuredContent).normalized_result
-        .parent_evidence_id,
+      parseEvidence(requireMcpOutput(page, "inspect_analysis_view"))
+        .normalized_result.parent_evidence_id,
       source.evidence_id,
     );
     cases++;
@@ -362,27 +372,24 @@ try {
       name: tool.name,
       arguments: input,
     });
-    assert.equal(response.isError, true);
+    requireMcpToolError(response);
     await client.ping();
     cases++;
   }
   await writeFile(path, "not a capture");
-  assert.equal(
-    (
-      await client.callTool({
-        name: tool.name,
-        arguments: { path, fields: ["frame.number"] },
-      })
-    ).isError,
-    true,
+  requireMcpToolError(
+    await client.callTool({
+      name: tool.name,
+      arguments: { path, fields: ["frame.number"] },
+    }),
   );
   cases++;
   const discovery = (await client.listTools()).tools.find(
     ({ name }) => name === "inspect_packet_fields",
   );
-  assert.ok(discovery?.outputSchema);
+  assert.ok(discovery);
   assert.ok(ajv.validateSchema(discovery.inputSchema));
-  assert.ok(ajv.validateSchema(discovery.outputSchema));
+  assert.ok(ajv.validateSchema(canonicalOutputSchema(discovery.name)));
   const nativeProfile = join(root.path, "native-profile");
   await mkdir(nativeProfile);
   const native = (
@@ -408,12 +415,10 @@ try {
       name: discovery.name,
       arguments: input,
     });
-    assert.notEqual(response.isError, true, JSON.stringify(response));
-    assert.ok(
-      ajv.validate(discovery.outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
+    assertCanonicalOutput(ajv, discovery, response);
+    const evidence = parseEvidence(
+      requireMcpOutput(response, "inspect_packet_fields"),
     );
-    const evidence = parseEvidence(response.structuredContent);
     const report = evidence.normalized_result;
     const kind = input.kind ?? "protocols";
     const query = (input.query ?? "").toLowerCase();
@@ -453,6 +458,8 @@ try {
       returned: expectedPage.length,
       has_more:
         Math.max(0, expectedMatches.length - offset) > expectedPage.length,
+      // Verified selections fit one page; the page budget is covered by boundary tests.
+      record_budget_reached: false,
     });
     discoveryMeasurements.push({
       input,
@@ -510,15 +517,7 @@ try {
     "network with spaces.pcap",
     "paged.pcap",
   ]);
-} catch (cause) {
-  primaryError = cause;
-  throw cause;
-} finally {
-  await closeVerifierResources(
-    [() => client.close(), () => transport.close(), () => root.close()],
-    primaryError,
-  );
-}
+});
 console.log(
   JSON.stringify(
     {

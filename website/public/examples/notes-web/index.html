@@ -9,7 +9,24 @@
       content="A small Notes app for the REA browser and network analysis guide."
     />
     <title>Notes — REA browser example</title>
-    <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml" />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#0b0e11" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#0b0e11" : "#ffffff";
+      })();
+    </script>
+    <script defer src="../../assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
     <link rel="stylesheet" href="../../assets/styles.css" />
     <script src="export.js" defer></script>
     <script src="../../assets/main.js" defer></script>

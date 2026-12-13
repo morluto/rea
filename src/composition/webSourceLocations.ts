@@ -5,8 +5,9 @@ import { SourceMapDecoder } from "../javascript/sourceMaps/SourceMapDecoder.js";
 /** Compose local source/map analysis without import-time reads or process acquisition. */
 export const createWebSourceLocationService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
+  reuseCodec = false,
 ): WebSourceLocationService =>
   new WebSourceLocationService(
     new LocalWebSourceLocationArtifacts(),
-    new SourceMapDecoder({ environment }),
+    new SourceMapDecoder({ environment }, reuseCodec),
   );
