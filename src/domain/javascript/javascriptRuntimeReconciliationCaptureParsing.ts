@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   browserAllowedOriginsSchema,
   browserEndpointSchema,
+  inspectorEndpointSchema,
   recordedBrowserObservationEndpointSchema,
 } from "../browserObservation.js";
 import {
@@ -257,7 +258,7 @@ const assertV8RuntimeParameters = (
   const parameters = parseInputAtPath(
     z
       .object({
-        inspector_endpoint: browserEndpointSchema,
+        inspector_endpoint: inspectorEndpointSchema,
         target_id: z.string().min(1),
         runtime_kind: javascriptRuntimeKindSchema.optional(),
       })
