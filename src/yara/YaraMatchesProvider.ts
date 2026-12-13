@@ -26,7 +26,7 @@ import {
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   assertStableArtifactState,
-  closeArtifactResources,
+  closeArtifactScope,
   completedStableArtifactObservation,
   projectStableArtifactFailure,
   type RequestField,
@@ -544,8 +544,8 @@ export class YaraMatchesProvider implements YaraMatchesPort {
 
   /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       YARA_PROVIDER_IDENTITY,
       OPERATION,
     );

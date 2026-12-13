@@ -4,6 +4,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { expect, it, vi } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 
 import {
   freezeJsonSnapshot,
@@ -43,6 +44,12 @@ import {
 } from "./analysisViewRequest.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  NATIVE_INVENTORY_OPERATIONS,
+  NATIVE_OBSERVATION_OPERATIONS,
+} from "../native/nativeOperations.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
 
@@ -330,6 +337,42 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
   expect(silent.value).toMatchObject({
     summary: { facet_availability: null, counts: { comments: 0 } },
   });
+});
+
+it("requires each retained view operation's declared parent Evidence predicate", () => {
+  const analysisParents = new Set<string>([
+    ...NATIVE_OBSERVATION_OPERATIONS,
+    ...NATIVE_INVENTORY_OPERATIONS,
+    "analyze_function",
+    "procedure_references",
+    "procedure_pseudo_code",
+    "inspect_native_instruction",
+    "trace_feature",
+    "batch_decompile",
+  ]);
+  const requiredPredicate = (operation: string) => {
+    const result = projectAnalysisView(
+      { ...nativeParent(), operation, predicateType: "rea.unrelated" },
+      { kind: "summary" },
+    );
+    if (result.ok || !(result.error instanceof AnalysisInputError))
+      return undefined;
+    const [issue] = result.error.issues;
+    return issue?.path.join(".") === "source.predicate_type"
+      ? issue.expected
+      : undefined;
+  };
+  for (const operation of Object.keys(RETAINED_VIEW_OPERATIONS))
+    expect({ operation, predicate: requiredPredicate(operation) }).toEqual({
+      operation,
+      predicate:
+        operation === "match_native_functions"
+          ? "rea.native-function-matching"
+          : analysisParents.has(operation)
+            ? "rea.analysis"
+            : undefined,
+    });
+  expect(requiredPredicate("unregistered_operation")).toBeUndefined();
 });
 
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
@@ -1329,20 +1372,14 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
   ).toBe(false);
 });
 
-const complete = <Value>(steps: Generator<void, Value>): Value => {
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 it("reuses authenticated graphs while rejecting malformed metadata and imported companions", () => {
   const analysis = analysisViewJavaScriptAnalysis();
   const { graph_id: _applicationId, ...application } = analysis.graph;
-  const graph = complete(
+  const graph = completeSteps(
     createImmutableJavaScriptApplicationGraphSteps(application),
   );
   const { graph_id: _semanticId, ...semantic } = analysis.semantic_graph;
-  const semanticGraph = complete(
+  const semanticGraph = completeSteps(
     sealTransferredJavaScriptSemanticGraphSteps({
       ...semantic,
       application_graph_id: graph.graph_id,

@@ -1,6 +1,7 @@
 import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import {
   DT_FLAGS,
   DT_FLAGS_1,
@@ -604,13 +605,7 @@ const checkElfRange = (
   size: number,
   label: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
-    offset > fileSize
-  )
+  if (!isSafeByteRange(offset, size) || offset > fileSize)
     throw new BinaryFormatFailure(
       "malformed",
       `${label} range is truncated or outside the file`,

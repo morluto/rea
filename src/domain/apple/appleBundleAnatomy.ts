@@ -2,13 +2,12 @@ import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 
 import { addToMapSet } from "../addToMapSet.js";
+import { isMachOFormat } from "../binaryTargetTypes.js";
 import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { APPLE_BUNDLE_EXTENSION } from "./appleBundleTypes.js";
 
 const pathSchema = z.string().min(1);
-
-const MACH_O_FORMATS: readonly string[] = ["mach-o", "mach-o-universal"];
 
 /** One application root or nested bundle classified by path convention. */
 export const appleBundleSchema = z.strictObject({
@@ -38,10 +37,6 @@ export const appleBundleSchema = z.strictObject({
 type Bundle = z.infer<typeof appleBundleSchema>;
 
 type Entry = Pick<ProjectedInventoryEntry, "path" | "kind" | "component">;
-
-/** Report whether an inventory format is a thin or universal Mach-O. */
-export const isMachOFormat = (format: string): boolean =>
-  MACH_O_FORMATS.includes(format);
 
 /** AppleDouble metadata written beside archived files (`._name`, `__MACOSX/`). */
 export const isSidecar = (path: string): boolean => {
@@ -274,12 +269,6 @@ const bundleRole = (bundle: string): Bundle["role"] => {
   return "nested-application";
 };
 
-/** Files directly inside one directory; nested bundles are deeper paths. */
-const directFiles = (directory: string, tree: Tree): Entry[] =>
-  [...(tree.files.get(directory)?.values() ?? [])].sort((left, right) =>
-    compare(left.path, right.path),
-  );
-
 /** Select applicable entry kinds before applying Apple's case preference. */
 const namedDirectory = (
   tree: Tree,
@@ -321,26 +310,25 @@ const infoPlistPath = (
   return namedFile(tree, directory, "Info.plist") ?? resourcePlist;
 };
 
+/** Files directly inside one directory; nested bundles are deeper paths. */
 const executableCandidates = (
   directories: readonly string[],
   layout: Bundle["layout"],
   tree: Tree,
 ): string[] =>
-  directories
-    .flatMap((directory) => {
-      const executableDirectory =
-        layout === "macos-deep"
-          ? namedDirectory(tree, directory, "MacOS")
-          : directory;
-      return executableDirectory === null
-        ? []
-        : directFiles(executableDirectory, tree);
-    })
-    .filter(
-      ({ component }) =>
-        component !== undefined && isMachOFormat(component.format),
-    )
-    .map(({ path }) => path);
+  directories.flatMap((directory) => {
+    const executableDirectory =
+      layout === "macos-deep"
+        ? namedDirectory(tree, directory, "MacOS")
+        : directory;
+    if (executableDirectory === null) return [];
+    const files = tree.files.get(executableDirectory)?.values() ?? [];
+    const paths: string[] = [];
+    for (const { path, component } of files)
+      if (component !== undefined && isMachOFormat(component.format))
+        paths.push(path);
+    return paths.sort(compare);
+  });
 
 const signingPaths = (directories: readonly string[], tree: Tree): string[] =>
   directories

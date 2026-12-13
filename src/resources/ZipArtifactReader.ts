@@ -505,9 +505,11 @@ const projectZipEntry = (
       : "file";
   const sourcePath = zipEntryPath(entry);
   const path = withoutCurrentDirectoryPrefix(sourcePath);
-  // Root directory markers carry no inventory occurrence. A file with this
+  // Root directory markers carry no inventory occurrence: `./`, `.`, and the
+  // POSIX root `/` that some packagers record. A file or symlink with this
   // spelling is still passed to the shared path validator and rejected there.
-  if (kind === "directory" && (path === "" || path === ".")) return undefined;
+  if (kind === "directory" && (path === "" || path === "." || path === "/"))
+    return undefined;
   return {
     path,
     ...(path === sourcePath ? {} : { sourcePath }),

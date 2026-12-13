@@ -30,6 +30,7 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const SNAPSHOT_PATH = "__node_sea__/snapshot";
 const CODE_CACHE_PATH = "__node_sea__/code-cache";
@@ -48,14 +49,9 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     private readonly limits: NodeSeaReaderLimits = DEFAULT_NODE_SEA_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      "Node SEA",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    this.#admission = admission;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Node SEA", source);
+    this.#admission = format;
   }
 
   override formatMetadata(): NodeSeaMetadata | undefined {

@@ -23,6 +23,22 @@ import {
 } from "./mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
+/** Compare one procedure's mapped memory bytes with the bounded file slice. */
+export async function assertGhidraMappedBytes(call, targetPath, address) {
+  const mapping = await call("address_to_file_offset", { address });
+  const length = 16;
+  const memory = await call("read_bytes", { address, length });
+  const sourceBytes = await readFile(targetPath);
+  assert.equal(memory.returned_bytes, length);
+  assert.equal(
+    memory.bytes_hex,
+    sourceBytes
+      .subarray(mapping.file_offset, mapping.file_offset + length)
+      .toString("hex"),
+  );
+  return sourceBytes;
+}
+
 /** Exercise file coordinates through public CLI/MCP using the source-owned PE fixture. */
 export async function verifyGhidraFileOffsets(
   targetPath,
