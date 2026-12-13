@@ -12,13 +12,9 @@ import {
 import type { WebNetworkCapture } from "../webNetworkCapture.js";
 import { filterSet } from "./selectViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { ok } from "../result.js";
-import {
-  ANALYSIS_VIEW_PAGE_BYTES,
-  analysisViewPageTooLarge,
-} from "./analysisViewErrors.js";
-import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { analysisViewPageTooLarge } from "./analysisViewErrors.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
@@ -126,19 +122,14 @@ const fieldSelection = (
   view: Extract<Request, { collection: "fields" }>,
   reusable: boolean,
 ): FieldSelection | undefined => {
-  if (
-    view.frame_indices === undefined &&
-    view.field_ids === undefined &&
-    view.field_numbers === undefined &&
-    view.schema_names === undefined
-  )
-    return undefined;
-  const key = JSON.stringify([
+  const selectors = [
     view.frame_indices,
     view.field_ids,
     view.field_numbers,
     view.schema_names,
-  ]);
+  ];
+  if (selectors.every((value) => value === undefined)) return undefined;
+  const key = JSON.stringify(selectors);
   const cached = reusable ? fieldQueries.get(report) : undefined;
   if (cached?.key === key) return cached;
   // Selector strings must fit within one 8-byte reference per retained field.
@@ -205,9 +196,7 @@ export const projectProtobufCapturePage = <
   const ordinals = filterSet(view.record_ordinals);
   const pointers = filterSet(view.body_pointers);
   const frames =
-    "frame_indices" in view && view.frame_indices !== undefined
-      ? new Set(view.frame_indices)
-      : undefined;
+    view.collection === "frames" ? filterSet(view.frame_indices) : undefined;
   const mandatory = Object.keys(mandatoryFields[view.collection]);
   const fields = view.fields;
   let total = 0;
@@ -224,14 +213,16 @@ export const projectProtobufCapturePage = <
       "The selected Protobuf projection cannot fit in one analysis-view page.",
       { collection: view.collection },
     );
-  let pageBytes = viewPageBytesWithDigest({
-    ...envelope,
-    items: [],
-    source_status: "complete", // Reserve the longest possible status.
-    coverage: PLACEHOLDER_COVERAGE,
-  } as unknown as JsonValue);
-  if (pageBytes > ANALYSIS_VIEW_PAGE_BYTES) return tooLarge();
-  let byteLimited = false;
+  const budget = createRowByteBudget(
+    {
+      ...envelope,
+      items: [],
+      source_status: "complete", // Reserve the longest possible status.
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue,
+    "reject",
+  );
+  if (!budget.envelopeFits) return tooLarge();
   let sourceStatus: "complete" | "partial" | "unknown" =
     report.protobuf_coverage?.status === "partial"
       ? "partial"
@@ -256,7 +247,7 @@ export const projectProtobufCapturePage = <
           : selectFields(decoding, selection);
     const from = Math.max(0, view.offset - total);
     const to = Math.min(rows.length, view.offset + view.limit - total);
-    for (let index = from; index < to && !byteLimited; index++) {
+    for (let index = from; index < to && budget.canAdmitMore(); index++) {
       const source = rows[index]!;
       const row: Record<string, unknown> =
         view.collection === "bodies"
@@ -282,18 +273,11 @@ export const projectProtobufCapturePage = <
           projected[key] = row[key];
       for (const key of mandatory)
         if (Object.hasOwn(row, key)) projected[key] = row[key];
-      const rowBytes =
-        jsonValueByteLength(
-          projected as JsonValue,
-          ANALYSIS_VIEW_PAGE_BYTES - pageBytes,
-        ) + Number(items.length > 0);
-      if (pageBytes + rowBytes > ANALYSIS_VIEW_PAGE_BYTES) {
+      if (!budget.admit(projected as JsonValue)) {
         if (items.length === 0) return tooLarge();
         // Keep counting matches and collecting source coverage across later bodies.
-        byteLimited = true;
         break;
       }
-      pageBytes += rowBytes;
       items.push(projected);
     }
     total += rows.length;

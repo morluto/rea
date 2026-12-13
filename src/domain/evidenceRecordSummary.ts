@@ -5,6 +5,7 @@ import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   evidenceLocalTarget,
   evidenceSchema,
+  indexEvidenceById,
   type Evidence,
 } from "./evidence.js";
 import type { EvidenceBundle } from "./evidenceBundle.js";
@@ -187,9 +188,8 @@ function* matchingEvidenceRecords(
   }
 }
 
-/** A record's distinct direct links; the Evidence schema does not deduplicate them. */
-const directLinksOf = ({ evidence_links: links }: Evidence): string[] =>
-  uniqueSorted(links);
+const nextOffset = (end: number, matching: number): number | null =>
+  end < matching ? end : null;
 
 interface EvidenceRecordPage {
   readonly offset?: number | undefined;
@@ -214,7 +214,7 @@ export const summarizeEvidenceBundle = (
   let directLinks = 0;
   let missingDirectLinks = 0;
   for (const { evidence, native } of matchingEvidenceRecords(bundle, filters)) {
-    for (const link of directLinksOf(evidence)) {
+    for (const link of new Set(evidence.evidence_links)) {
       directLinks += 1;
       if (!retained.has(link)) missingDirectLinks += 1;
     }
@@ -252,10 +252,7 @@ export const summarizeEvidenceBundle = (
           page: {
             offset,
             limit,
-            next_offset:
-              offset + records.length < matchingRecords
-                ? offset + records.length
-                : null,
+            next_offset: nextOffset(offset + records.length, matchingRecords),
           },
         }
       : {}),
@@ -361,7 +358,6 @@ const recordSelection = (
   const missing = records.flatMap(({ evidence_links: links }) =>
     links.filter((link) => !hasEvidence(link)),
   );
-  const end = offset + records.length;
   return {
     kind: "evidence-record-selection",
     filters: selectedFilters(filters),
@@ -369,7 +365,7 @@ const recordSelection = (
     matching_records: matching,
     offset,
     limit,
-    next_offset: end < matching ? end : null,
+    next_offset: nextOffset(offset + records.length, matching),
     records,
     missing_evidence_links: uniqueSorted(missing),
     limitations: [...EVIDENCE_RECORD_SELECTION_LIMITATIONS],
@@ -462,9 +458,7 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const retained = new Map(
-    bundle.records.map((record) => [record.evidence_id, record]),
-  );
+  const retained = indexEvidenceById(bundle.records);
   const examined = new Set<string>();
   const pending: Evidence[] = [];
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
@@ -491,7 +485,7 @@ export const inspectEvidenceLinks = (
   for (const evidence of bundle.records) {
     const id = evidence.evidence_id;
     if (!examined.has(id)) continue;
-    for (const link of directLinksOf(evidence)) {
+    for (const link of uniqueSorted(evidence.evidence_links)) {
       const status = retained.has(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
       if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
@@ -503,7 +497,6 @@ export const inspectEvidenceLinks = (
       matchingLinks += 1;
     }
   }
-  const end = offset + rows.length;
   return {
     kind: "evidence-link-inspection",
     filters: selectedFilters(filters),
@@ -526,7 +519,7 @@ export const inspectEvidenceLinks = (
     offset,
     limit,
     matching_links: matchingLinks,
-    next_offset: end < matchingLinks ? end : null,
+    next_offset: nextOffset(offset + rows.length, matchingLinks),
     rows,
     limitations: [
       ...EVIDENCE_LINK_INSPECTION_LIMITATIONS,

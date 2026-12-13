@@ -331,26 +331,19 @@ describe("historical calls-only reconstruction changes", () => {
 describe("function reconstruction call coverage", () => {
   it("preserves complete call diagnostics while passing equal call claims", () => {
     const diagnostic = "Indirect calls remain unresolved.";
-    const leftWithDiagnostic = source("a", {
-      relationshipCoverage: {
-        status: "complete",
-        diagnostics: [diagnostic],
-        discovery: {
-          callers: { status: "complete" },
-          callees: { status: "complete" },
+    const sourceWithDiagnostic = (digit: string) =>
+      source(digit, {
+        relationshipCoverage: {
+          status: "complete",
+          diagnostics: [diagnostic],
+          discovery: {
+            callers: { status: "complete" },
+            callees: { status: "complete" },
+          },
         },
-      },
-    });
-    const rightWithDiagnostic = source("b", {
-      relationshipCoverage: {
-        status: "complete",
-        diagnostics: [diagnostic],
-        discovery: {
-          callers: { status: "complete" },
-          callees: { status: "complete" },
-        },
-      },
-    });
+      });
+    const leftWithDiagnostic = sourceWithDiagnostic("a");
+    const rightWithDiagnostic = sourceWithDiagnostic("b");
     const observed = compareFunctions(
       functionSnapshotFixture(leftWithDiagnostic),
       functionSnapshotFixture(rightWithDiagnostic),

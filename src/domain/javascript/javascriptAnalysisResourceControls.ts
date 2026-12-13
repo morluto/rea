@@ -1,4 +1,5 @@
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 import {
   JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
   javaScriptSemanticPrecisionSchema,
@@ -116,22 +117,6 @@ const semanticAdjustment = (
     ? `${name} is already ${String(value)}, the maximum ${String(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM)}. Do not increase it further.`
     : `${name} is ${String(value)} (default ${String(fallback)}; an integer from 1 to ${String(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM)})`;
 
-/** The per-call control of one semantic retention ceiling. */
-const semanticCeilingControl = (
-  parameter: string,
-  value: number,
-  fallback: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: value,
-  unit: "count",
-  minimum: 1,
-  maximum: JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM,
-  default_value: fallback,
-  applies_at: "next_call",
-});
-
 /**
  * Name the caller arguments for one semantic retention ceiling.
  * Coverage limits list both effective values. The limitation and the
@@ -186,7 +171,16 @@ export const javaScriptSemanticCeilingCoverage = (
   const raising = reachedControls.length === 1 ? "Raising it" : "Raising them";
   const limitation = `Semantic ${kind === "nodes" ? "node" : "unknown"} retention reached ${reachedText}. Set ${names} on the next analyze_javascript_application call; coverage.controls records ${reachedControls.length === 1 ? "it" : "them"}. The change applies to that next analysis and does not restart the worker or the REA server. ${raising} does not raise ${control.doesNotRaise}. Coverage reports the same effective values as ${control.ceiling} and ${control.fileCeiling}.`;
   const controls = reachedControls.map((item) =>
-    semanticCeilingControl(item.name, item.value, item.fallback),
+    parameterBudgetLimit(
+      item.name,
+      {
+        unit: "count",
+        minimum: 1,
+        maximum: JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM,
+        default_value: item.fallback,
+      },
+      item.value,
+    ),
   );
   return { limits, controls, limitation };
 };

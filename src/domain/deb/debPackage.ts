@@ -11,7 +11,7 @@ import {
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
 
@@ -215,12 +215,7 @@ export const debArchiveCompressionFromName = (
 /** Epoch, upstream, and Debian revision as Debian Policy splits them; missing parts stay null. */
 export const parseDebianVersion = (
   raw: string,
-): {
-  readonly raw: string;
-  readonly epoch: number | null;
-  readonly upstream: string;
-  readonly revision: string | null;
-} => {
+): Readonly<NonNullable<z.output<typeof versionSchema>>> => {
   const trimmed = raw.trim();
   const colon = trimmed.indexOf(":");
   const epochText = colon === -1 ? null : trimmed.slice(0, colon);
@@ -232,13 +227,11 @@ export const parseDebianVersion = (
       : /^\d+$/u.test(epochText)
         ? Number(epochText)
         : null;
-  if (dash === -1)
-    return { raw: trimmed, epoch, upstream: rest, revision: null };
   return {
     raw: trimmed,
     epoch,
-    upstream: rest.slice(0, dash),
-    revision: rest.slice(dash + 1),
+    upstream: dash === -1 ? rest : rest.slice(0, dash),
+    revision: dash === -1 ? null : rest.slice(dash + 1),
   };
 };
 
@@ -543,11 +536,7 @@ const md5CrossCheckSchema = z
 
 /** Observed .deb identity, relationships, scripts, and tar inventory; unknowns stay null. */
 export const debPackageSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   ar: z.strictObject({
     magic: z.literal("!<arch>\n"),
     format_version: nullableText,

@@ -17,10 +17,8 @@ import {
   analyzeJavaScriptDirectory,
   parseApplicationResult,
 } from "../../support/cli/javascriptApplication.js";
-import {
-  analysisViewResultSchema,
-  javascriptApplicationSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { javascriptApplicationSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/javascriptApplicationSummarySchema.js";
 
 const sourcePositionSchema = z.object({ line: z.number(), column: z.number() });
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;

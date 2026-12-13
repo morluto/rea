@@ -5,11 +5,10 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { buildMultiPayload, buildUImage } from "../fixtures/uimage.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 cliTest(
   "inspects and extracts a uImage through the compiled CLI",
@@ -57,10 +56,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     const expectedArtifacts = [
       ["image-0.bin", partA],

@@ -17,6 +17,7 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import type { AnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
 import type { Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   cliCommandForOperation,
   type CliCommandEntry,
@@ -59,11 +60,6 @@ const projectedCommand = (
 export const projectCliAnalysisResult = <Value>(
   result: Result<Value, JsonValue>,
 ): Value | JsonValue => (result.ok ? result.value : result.error);
-
-export const isObject = (
-  value: JsonValue | undefined,
-): value is Record<string, JsonValue> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 const orderedOperations = (
   operations: readonly CliCommandOperation[],
@@ -115,9 +111,9 @@ export const projectCliInputFields = <Output>(
 ): Output => {
   const error = output as JsonValue;
   if (
-    !isObject(error) ||
+    !isRecord(error) ||
     typeof error.code !== "string" ||
-    !isObject(error.details)
+    !isRecord(error.details)
   )
     return output;
   const operations =
@@ -151,16 +147,13 @@ export const projectCliCommandOutput = <Output>(
   context: CliCommandOutputProjectionContext,
 ): Output => {
   const candidate = output as JsonValue;
-  if (!isObject(candidate)) return output;
-  if (typeof candidate.code === "string" && isObject(candidate.details))
+  if (!isRecord(candidate)) return output;
+  if (typeof candidate.code === "string" && isRecord(candidate.details))
     return projectErrorRecord(candidate, context) as Output;
-  if (
-    isObject(candidate.error) &&
-    typeof candidate.error.code === "string" &&
-    isObject(candidate.error.details)
-  ) {
-    const nested = projectErrorRecord(candidate.error, context);
-    return nested === candidate.error
+  const { error } = candidate;
+  if (isRecord(error) && typeof error.code === "string") {
+    const nested = projectErrorRecord(error, context);
+    return nested === error
       ? output
       : ({ ...candidate, error: nested } as Output);
   }
@@ -172,10 +165,10 @@ const projectErrorRecord = (
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> => {
   const { details } = error;
-  if (!isObject(details)) return error;
+  if (!isRecord(details)) return error;
   const operations = orderedOperations(context.operations, details.operation);
   const limit =
-    isObject(details.limit) && Object.hasOwn(details.limit, "cli_flag")
+    isRecord(details.limit) && Object.hasOwn(details.limit, "cli_flag")
       ? undefined
       : flaggedLimit(details.limit, operations);
   const relatedFlags = Object.hasOwn(details, "related_cli_flags")
@@ -218,7 +211,7 @@ const isTargetFailureKind = (
 const targetInputFields = (details: Record<string, JsonValue>): string[] =>
   Array.isArray(details.inputs)
     ? details.inputs.flatMap((input) =>
-        isObject(input) && typeof input.field === "string" ? [input.field] : [],
+        isRecord(input) && typeof input.field === "string" ? [input.field] : [],
       )
     : [];
 
@@ -236,7 +229,7 @@ const cliConflictRemediation = (
     details.operation !== binding.operation ||
     details.failure_kind !== "conflict" ||
     typeof details.format !== "string" ||
-    !isObject(remediation) ||
+    !isRecord(remediation) ||
     typeof remediation.action !== "string"
   )
     return undefined;
@@ -288,7 +281,7 @@ const cliTargetFailureRemediation = (
   // is the cleanup's, so its `io` text is left as produced; the other kinds
   // still rewrite when the action starts with that table text.
   if (
-    !isObject(remediation) ||
+    !isRecord(remediation) ||
     typeof remediation.action !== "string" ||
     !isTargetFailureKind(details.failure_kind) ||
     typeof details.format !== "string" ||
@@ -354,7 +347,7 @@ const cliInputSchemaRemediation = (
   const { remediation } = error;
   if (
     typeof details.operation !== "string" ||
-    !isObject(remediation) ||
+    !isRecord(remediation) ||
     typeof remediation.action !== "string"
   )
     return undefined;
@@ -387,7 +380,7 @@ const projectedSecondaryFailures = (
   if (!Array.isArray(secondary) || secondary.length === 0) return undefined;
   let changed = false;
   const mapped = secondary.map((item) => {
-    if (!isObject(item) || typeof item.code !== "string") return item;
+    if (!isRecord(item) || typeof item.code !== "string") return item;
     const next = projectErrorRecord(item, context);
     if (next !== item) changed = true;
     return next;
@@ -446,7 +439,7 @@ const renamedIssues = (
     return undefined;
   let changed = false;
   const issues = details.issues.map((issue) => {
-    if (!isObject(issue) || !Array.isArray(issue.path)) return issue;
+    if (!isRecord(issue) || !Array.isArray(issue.path)) return issue;
     const field = issue.path[0];
     if (typeof field !== "string" || !Object.hasOwn(binding.fields, field))
       return issue;
@@ -472,7 +465,7 @@ const renamedTargetInputs = (
     return undefined;
   let changed = false;
   const inputs = details.inputs.map((input) => {
-    if (!isObject(input) || typeof input.field !== "string") return input;
+    if (!isRecord(input) || typeof input.field !== "string") return input;
     const alias = Object.hasOwn(binding.fields, input.field)
       ? binding.fields[input.field]
       : undefined;
@@ -489,7 +482,7 @@ const renamedTargetInputs = (
  * select.
  */
 const limitParameter = (limit: JsonValue | undefined): string | undefined =>
-  isObject(limit) &&
+  isRecord(limit) &&
   typeof limit.parameter === "string" &&
   (limit.control_kind === "parameter" || typeof limit.setting === "string")
     ? limit.parameter
@@ -532,23 +525,32 @@ const cliFlagForOperations = (
  */
 export const cliRefusalSpelling = (
   context: CliCommandOutputProjectionContext,
-): AnalysisRefusalSpelling => ({
-  callerLifetime: "invocation",
-  control: (parameter, operation) => {
-    const operations = orderedOperations(context.operations, operation);
-    const flag = cliFlagForOperations(parameter, operations);
-    if (flag === undefined) return parameter;
-    return operations.some(({ flags }) => flags[parameter] === flag)
-      ? flag
-      : `${parameter} (in ${flag})`;
-  },
-  call: (operation) => {
-    const command = projectedCommand(context, operation);
-    return command === undefined
-      ? `the next ${operation} call`
-      : `the next ${command} run`;
-  },
-});
+): AnalysisRefusalSpelling => {
+  const controls = orderedOperations(context.operations, undefined);
+  return {
+    operationLabel: (operation) => projectedCommand(context, operation),
+    callerLifetime: "invocation",
+    control: (parameter, operation) => {
+      const operations = orderedOperations(context.operations, operation);
+      const flag = cliFlagForOperations(parameter, operations);
+      if (flag === undefined) return parameter;
+      return operations.some(({ flags }) => flags[parameter] === flag)
+        ? flag
+        : `${parameter} (in ${flag})`;
+    },
+    call: (operation) => {
+      const command = projectedCommand(context, operation);
+      return command === undefined
+        ? `the next ${operation} call`
+        : `the next ${command} run`;
+    },
+    providerSelection: (providerId) => {
+      const provider = cliFlagForOperations("provider_id", controls);
+      if (provider === undefined) return undefined;
+      return `${provider} ${providerId}`;
+    },
+  };
+};
 
 /** The reported per-call control with the flag that sets it. */
 const flaggedLimit = (
@@ -560,7 +562,7 @@ const flaggedLimit = (
     parameter === undefined
       ? undefined
       : cliFlagForOperations(parameter, operations);
-  return flag === undefined || !isObject(limit)
+  return flag === undefined || !isRecord(limit)
     ? undefined
     : { ...limit, cli_flag: flag };
 };
@@ -648,9 +650,7 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
       cannotSatisfy(value, nested),
     );
   if (def.type !== "object") return false;
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    return true;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return true;
   const shape = def.shape as Record<string, z.ZodType>;
   const strict =
     (def.catchall as z.ZodType | undefined)?._zod.def.type === "never";
@@ -658,10 +658,10 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
   return (
     Object.entries(shape).some(
       ([key, field]) =>
-        field._zod.optin === undefined && !Object.hasOwn(record, key),
+        field._zod.optin === undefined && !Object.hasOwn(value, key),
     ) ||
-    (strict && Object.keys(record).some((key) => !Object.hasOwn(shape, key))) ||
-    literals.some(([key, values]) => !values.has(record[key] as never))
+    (strict && Object.keys(value).some((key) => !Object.hasOwn(shape, key))) ||
+    literals.some(([key, values]) => !values.has(value[key] as never))
   );
 };
 
@@ -716,16 +716,10 @@ const recordedControlValues = (
       if (option !== undefined) pending.push([value, option]);
     } else if (def.type === "array" && Array.isArray(value)) {
       for (const item of value) pending.push([item, def.element as z.ZodType]);
-    } else if (
-      def.type === "object" &&
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
+    } else if (def.type === "object" && isRecord(value)) {
       const shape = def.shape as Record<string, z.ZodType>;
-      const record = value as Record<string, unknown>;
       for (const [key, field] of Object.entries(shape))
-        if (Object.hasOwn(record, key)) pending.push([record[key], field]);
+        if (Object.hasOwn(value, key)) pending.push([value[key], field]);
     }
   }
   return found;
@@ -742,9 +736,9 @@ export const failurePartialObservation = (
   operation: string,
 ): Record<string, JsonValue> | undefined => {
   const failure = output as JsonValue;
-  if (!isObject(failure) || !isObject(failure.details)) return undefined;
+  if (!isRecord(failure) || !isRecord(failure.details)) return undefined;
   const partial = failure.details.partial_observation;
-  return isObject(partial) && partial.operation === operation
+  return isRecord(partial) && partial.operation === operation
     ? partial
     : undefined;
 };

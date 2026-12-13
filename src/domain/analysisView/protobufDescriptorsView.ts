@@ -1,19 +1,9 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { protobufDescriptorsSchema } from "../managed/protobufDescriptors.js";
-import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { boundedList } from "../boundedList.js";
-import { excerptEnd } from "../excerpt.js";
+import { createSummaryTextBound, omissionNotice } from "./analysisViewText.js";
 
 /** Files listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_FILES = 32;
@@ -50,84 +40,54 @@ export const protobufDescriptorsSummarySchema = protobufDescriptorsSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(protobufDescriptorsSchema);
-
 /** Summarize retained descriptor recovery without reading the assembly again. */
-export const projectProtobufDescriptorsView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Protobuf descriptor Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  let textTruncated = false;
-  const bound = (value: string): string => {
-    if (value.length <= SUMMARY_TEXT_UNITS) return value;
-    textTruncated = true;
-    return value.slice(0, excerptEnd(value, SUMMARY_TEXT_UNITS));
-  };
-  const listed = boundedList(report.descriptors, SUMMARY_FILES);
-  const missing = boundedList(report.missing_dependencies, SUMMARY_MISSING);
-  const summary = {
-    artifact: report.artifact,
-    coverage: report.coverage,
-    missing_dependencies: missing.items.map(bound),
-    missing_dependency_count: report.missing_dependencies.length,
-    files: listed.items.map((descriptor) => ({
-      file: bound(descriptor.file),
-      package: bound(descriptor.package),
-      source: descriptor.source,
-      message_count: descriptor.message_types.length,
-      service_count: descriptor.services.length,
-      method_count: descriptor.services.reduce(
-        (total, { methods }) => total + methods.length,
-        0,
-      ),
-    })),
-    file_count: report.descriptors.length,
-    descriptor_set:
-      report.descriptor_set === null
-        ? null
-        : {
-            bytes: report.descriptor_set.bytes,
-            sha256: report.descriptor_set.sha256,
-          },
-    rejected_count: report.rejected.length,
-    text_truncated: textTruncated,
-    limitation_count: report.limitations.length,
-  };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
-    summary,
-    summary.file_count,
-  );
-  const required = [
-    ...(listed.omitted > 0
-      ? [
-          `The summary omits ${String(listed.omitted)} of ${String(report.descriptors.length)} files; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-        ]
-      : []),
-    ...(missing.omitted > 0
-      ? [
-          `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-        ]
-      : []),
-    ...(textTruncated
-      ? [
-          `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
-        ]
-      : []),
-  ];
-  return ok({
-    ...viewParentIdentity(parent, "recover_protobuf_descriptors"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations, required),
-    unknowns: [],
-    ...fields,
-  });
-};
+export const projectProtobufDescriptorsView = createSummaryReportProjector(
+  protobufDescriptorsSchema,
+  "Protobuf descriptor Evidence supports the summary view.",
+  (parent, view, report) => {
+    const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
+    const listed = boundedList(report.descriptors, SUMMARY_FILES);
+    const missing = boundedList(report.missing_dependencies, SUMMARY_MISSING);
+    const summary = {
+      artifact: report.artifact,
+      coverage: report.coverage,
+      missing_dependencies: missing.items.map((name) => text.clip(name)),
+      missing_dependency_count: report.missing_dependencies.length,
+      files: listed.items.map((descriptor) => ({
+        file: text.clip(descriptor.file),
+        package: text.clip(descriptor.package),
+        source: descriptor.source,
+        message_count: descriptor.message_types.length,
+        service_count: descriptor.services.length,
+        method_count: descriptor.services.reduce(
+          (total, { methods }) => total + methods.length,
+          0,
+        ),
+      })),
+      file_count: report.descriptors.length,
+      descriptor_set:
+        report.descriptor_set === null
+          ? null
+          : {
+              bytes: report.descriptor_set.bytes,
+              sha256: report.descriptor_set.sha256,
+            },
+      rejected_count: report.rejected.length,
+      text_truncated: text.truncated,
+      limitation_count: report.limitations.length,
+    };
+    const { evidenceId } = parent;
+    const required = [
+      ...omissionNotice(listed, "files", evidenceId, "omits"),
+      ...omissionNotice(missing, "missing imports", evidenceId),
+      ...text.truncationNotice(evidenceId),
+    ];
+    return artifactSummaryView(parent, view, {
+      operation: "recover_protobuf_descriptors",
+      summary,
+      examined: summary.file_count,
+      reportLimitations: report.limitations,
+      requiredLimitations: required,
+    });
+  },
+);

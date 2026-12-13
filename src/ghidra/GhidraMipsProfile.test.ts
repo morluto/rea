@@ -1002,6 +1002,49 @@ describe("MIPS32 shared-image profile", () => {
       },
     });
   });
+  it("admits a library carrying both an interpreter and a SONAME without admitting PIE", async () => {
+    const sharedLoad = {
+      status: "complete",
+      declaresSoname: true,
+      relocationCount: 0,
+      relocationTypes: [],
+      symbolRelativeCount: 0,
+      loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
+      prelinkBase: null,
+    } as const;
+    const value = library({ hasInterpreter: true, sharedLoad });
+    const { profile, client } = await session(value, undefined);
+    expect(profile.parameters.mips_elf).toMatchObject({
+      has_interpreter: true,
+      shared_load: { declares_soname: true },
+    });
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(health.value.limitations).toContainEqual(
+      expect.stringContaining("both PT_INTERP and DT_SONAME"),
+    );
+    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+    expect(
+      ghidra.inspectTargetSupport(
+        library({
+          hasInterpreter: true,
+          sharedLoad: { ...sharedLoad, declaresPie: true },
+        }),
+      ).status,
+    ).toBe("unsupported");
+    expect(
+      ghidra.inspectTargetSupport(
+        library({
+          hasInterpreter: true,
+          sharedLoad: { ...sharedLoad, relocationTypes: [2] },
+        }),
+      ),
+    ).toMatchObject({
+      status: "unsupported",
+      reason: expect.stringContaining("dynamic relocation types"),
+    });
+  });
+
   it("reports GOT and TLS limitations only when TLS slots are declared", async () => {
     const withTls = await session(library(), undefined);
     const health = await withTls.client.execute("health", {});

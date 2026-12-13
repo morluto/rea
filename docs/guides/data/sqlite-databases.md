@@ -197,6 +197,18 @@ unavailable. It does not assume an inaccessible sidecar is absent. Use the
 application's supported consistent offline export or copy workflow to place
 the complete known file set at a shorter path.
 
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained `summary` otherwise: database and WAL identity, engine,
+encoding, schema scope and object counts, and the selected row window
+(table, column count, returned rows, order and next offset) without cell
+values. `detail: "complete"` always returns everything. `inspect_analysis_view`
+kind `evidence-json` pages the complete record without reopening the database,
+so its offsets page the retained result, while `row_offset` selects new
+database rows. The CLI accepts
+`--detail summary --evidence_output /absolute/path/sqlite.json` to save the
+complete Evidence and print the summary.
+
 MCP also applies its configured response budget to the complete Evidence
 envelope. If delivery exceeds that budget, it reports a transport constraint
 with guidance for exporting retained Evidence, requesting a matching larger

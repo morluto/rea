@@ -22,6 +22,9 @@ export const cookieMetadata = (
   encryptionMarker: boolean,
 ): PyInstallerMetadata => {
   const version = cookiePythonVersion(cookie.pythonVersion);
+  const counts = { "runtime-option": 0, dependency: 0 };
+  for (const { role } of entries)
+    if (role === "runtime-option" || role === "dependency") counts[role]++;
   return {
     kind: "pyinstaller",
     layout_version: cookie.layout,
@@ -31,12 +34,8 @@ export const cookieMetadata = (
     toc_offset: cookie.tocOffset,
     toc_size: cookie.tocLength,
     entry_count: entries.length,
-    runtime_option_count: entries.filter(
-      (entry) => entry.role === "runtime-option",
-    ).length,
-    external_dependency_count: entries.filter(
-      (entry) => entry.role === "dependency",
-    ).length,
+    runtime_option_count: counts["runtime-option"],
+    external_dependency_count: counts.dependency,
     python_version_raw: cookie.pythonVersion,
     python_major: version?.major ?? null,
     python_minor: version?.minor ?? null,

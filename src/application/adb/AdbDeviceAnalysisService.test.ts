@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../../tests/fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../ports/AnalysisProvider.js";
 import type { AdbRequest } from "../../domain/adb/adbDeviceAnalysis.js";
 import { chmod, readFile } from "node:fs/promises";
@@ -106,9 +107,7 @@ it("rejects an unknown operation before any effect", async () => {
 
 it("composes observed Evidence with the caller parameters inline", async () => {
   const port: RequestAnalysisPort<AdbRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       expect(request).toEqual({
