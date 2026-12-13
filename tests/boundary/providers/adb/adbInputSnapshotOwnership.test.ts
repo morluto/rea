@@ -3,10 +3,7 @@ import { lstat, open, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 
-import {
-  AdbProvider,
-  type AdbProviderOptions,
-} from "../../../../src/adb/AdbProvider.js";
+import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
 import {
   execFileBytes,
   execFileOutput,
