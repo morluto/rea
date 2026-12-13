@@ -1,5 +1,8 @@
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
-import { hasElfMagic } from "../../domain/binaryContainer.js";
+import {
+  hasElfMagic,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import { hasDosMzMagic } from "../../domain/dosMz.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 import {
@@ -495,13 +498,9 @@ const locateElfNotes = async (
   const { programs: programDeclarations, sections: sectionDeclarations } =
     raw.value;
   const phoff =
-    programDeclarations.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-      ? Number(programDeclarations.offset)
-      : undefined;
+    safeUnsignedBinaryNumber(programDeclarations.offset) ?? undefined;
   const shoff =
-    sectionDeclarations.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-      ? Number(sectionDeclarations.offset)
-      : undefined;
+    safeUnsignedBinaryNumber(sectionDeclarations.offset) ?? undefined;
   const phentsize = programDeclarations.width;
   const phnum = programDeclarations.count;
   const shentsize = sectionDeclarations.width;
@@ -521,14 +520,9 @@ const locateElfNotes = async (
     alignment: bigint,
   ): Promise<void> => {
     const note = {
-      offset:
-        offset <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(offset) : undefined,
-      length:
-        length <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(length) : undefined,
-      align:
-        alignment <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(alignment)
-          : undefined,
+      offset: safeUnsignedBinaryNumber(offset) ?? undefined,
+      length: safeUnsignedBinaryNumber(length) ?? undefined,
+      align: safeUnsignedBinaryNumber(alignment) ?? undefined,
     };
     const scanned = await scanElfNoteTable(
       carrier,

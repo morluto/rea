@@ -48,6 +48,10 @@ export class EvidenceIntegrityError extends AnalysisError {
   }
 }
 
+/** Publish the same integrity diagnostic to the caller. */
+export const integrityError = (message: string): EvidenceIntegrityError =>
+  new EvidenceIntegrityError(message, { userMessage: message });
+
 /** A valid snapshot belongs to a different target, provider, or analysis profile. */
 export class AnalysisSnapshotMismatchError extends EvidenceIntegrityError {
   constructor(

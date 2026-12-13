@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { OciImageLayoutPort } from "../../ports/oci/OciImageLayoutPort.js";
 import type {
@@ -18,24 +19,15 @@ import {
 } from "../../domain/oci/imageLayoutEvidence.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import {
-  executeArtifactInspection,
-  type ArtifactInspectionPort,
-} from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class OciImageLayoutService {
-  constructor(readonly provider: OciImageLayoutPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class OciImageLayoutService extends ArtifactProviderService<OciImageLayoutPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    const provider: ArtifactInspectionPort<
+    const provider: inspection.ArtifactInspectionPort<
       InspectOciImageLayoutInput,
       OciImageLayout
     > = {
@@ -46,7 +38,7 @@ export class OciImageLayoutService {
         return result;
       },
     };
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: INSPECT_OCI_IMAGE_LAYOUT_OPERATION,
         inputSchema: inspectOciImageLayoutInputSchema,
@@ -55,9 +47,7 @@ export class OciImageLayoutService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "OCI image layout provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (report, identity, parameters) =>
           createOciImageLayoutEvidence(
             identity,

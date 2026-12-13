@@ -2,9 +2,11 @@ import { mcpRegistrationOptionsSchema } from "../contracts/mcpRegistration.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 
 import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
-import { readCliOutputArguments, renderCliDocument } from "./cliOutput.js";
-import { jsonLinesErrorRecord } from "./jsonLines.js";
-import { renderFailure } from "./outputEnvelope.js";
+import {
+  readCliOutputArguments,
+  structuredOutputRequested,
+} from "./cliOutput.js";
+import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import type { CliInstance } from "./types.js";
@@ -53,6 +55,7 @@ export const reportUnknownMcpSubcommand = (
   name: string,
   global: CliGlobalArguments,
   options: ServeOptions,
+  stdoutIsTerminal: boolean,
 ): boolean => {
   const started = performance.now();
   const { arguments: arguments_, command } = global;
@@ -92,33 +95,20 @@ export const reportUnknownMcpSubcommand = (
     commandIndex: 1,
     suggestion,
   });
-  const diagnostic = { ...failure, cta };
-  const format =
-    output.format === "csv" || output.format === "tsv" ? "json" : output.format;
   (options.stdout ?? ((value: string) => process.stdout.write(value)))(
-    // REA's document renderer owns JSON layout and Markdown escaping.
-    output.formatExplicit
-      ? renderCliDocument(
-          format === "jsonl" ? jsonLinesErrorRecord(diagnostic) : diagnostic,
-          format,
-          process.stdout.isTTY === true,
-        )
-      : renderFailure(
-          failure,
-          {
-            command: displayCommand,
-            duration: `${Math.round(performance.now() - started)}ms`,
-          },
-          cta,
-          {
-            format: "toon",
-            human: process.stdout.isTTY === true,
-            fullOutput: false,
-            tokenCount: false,
-            tokenLimit: undefined,
-            tokenOffset: undefined,
-          },
-        ),
+    renderFailure(
+      failure,
+      {
+        command: displayCommand,
+        duration: `${Math.round(performance.now() - started)}ms`,
+      },
+      cta,
+      cliFailurePresentation(
+        output,
+        stdoutIsTerminal && !structuredOutputRequested(output),
+      ),
+      stdoutIsTerminal,
+    ),
   );
   // Set the exit code rather than exiting, so piped stdout drains first.
   if (options.exit !== undefined) options.exit(1);

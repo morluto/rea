@@ -410,6 +410,40 @@ it("retains Worker URL references through their separate URL-aware producer", ()
   expect(analysis.role_paths).toEqual([]);
 });
 
+// Node reads `options.eval` as a truthiness test: any falsy value loads the
+// URL filename, and any truthy value rejects it with ERR_INVALID_ARG_VALUE.
+it.each([
+  ["no options", "", true],
+  ["an explicit false", ", { eval: false }", true],
+  ["a falsy number", ", { eval: 0 }", true],
+  ["a falsy string", ', { eval: "" }', true],
+  ["a null", ", { eval: null }", true],
+  ["a true", ", { eval: true }", false],
+  ["a truthy number", ", { eval: 1 }", false],
+  ["a dynamic value", ", { eval: enabled }", false],
+  ["a spread", ", { ...options }", false],
+] as const)(
+  "resolves a Node Worker URL only when its options leave eval falsy: %s",
+  (_label, options, resolves) => {
+    const expression = `new Worker(new URL("./worker.js", import.meta.url)${options})`;
+    const analysis = analyzeCommonJsStaticFixture(`
+      import { Worker } from "node:worker_threads";
+      ${expression};
+    `);
+
+    expect(analysis.parse_error_count).toBe(0);
+    expect(
+      analysis.references
+        .filter(({ kind }) => kind === "worker")
+        .map(({ specifier, expression }) => ({ specifier, expression })),
+    ).toEqual(
+      resolves
+        ? [{ specifier: "./worker.js", expression: null }]
+        : [{ specifier: null, expression }],
+    );
+  },
+);
+
 const analyzePathConsumers = (expression: string) => {
   const property = `preload: ${expression}`;
   const genericPrefix =

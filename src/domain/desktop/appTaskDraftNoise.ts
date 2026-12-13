@@ -398,28 +398,24 @@ const upkeepOf = (
   noise: (pointer: string) => NoiseReason | undefined,
 ) => {
   const added = new Set(change.added);
-  const gained = (pointer: string) =>
-    ends.format(ends.final, pointer) === "xml" &&
-    added.has(pointer) &&
-    attributeKeyOf(pointer) === "loext:tab-stop-distance" &&
-    pointer.startsWith("/entries/[name=styles.xml]/view/") &&
-    [ends.baseline, ends.final].every((view) =>
-      isXmlElement(
-        resolvePointer(
-          view,
-          ownerOfAttribute(pointer),
-          ends.format(view, ownerOfAttribute(pointer)),
-        ),
-      ),
+  const pointers = [...change.added, ...change.changed, ...change.removed];
+  const gained = (pointer: string) => {
+    if (
+      ends.format(ends.final, pointer) !== "xml" ||
+      !added.has(pointer) ||
+      attributeKeyOf(pointer) !== "loext:tab-stop-distance" ||
+      !pointer.startsWith("/entries/[name=styles.xml]/view/")
+    )
+      return false;
+    const owner = ownerOfAttribute(pointer);
+    return [ends.baseline, ends.final].every((view) =>
+      isXmlElement(resolvePointer(view, owner, ends.format(view, owner))),
     );
+  };
   const edited = new Set<string>();
   /** How many elements of an entry gained one attribute key. One gain is an edit; a repeated gain is the app filling a default in. */
   const filled = new Map<string, Map<string, number>>();
-  for (const pointer of [
-    ...change.added,
-    ...change.changed,
-    ...change.removed,
-  ]) {
+  for (const pointer of pointers) {
     const [entry] = ENTRY_VIEW.exec(pointer) ?? [];
     if (entry === undefined || noise(pointer) !== undefined) continue;
     const key = attributeKeyOf(pointer);
@@ -455,11 +451,7 @@ const upkeepOf = (
     );
   };
   // The user's edit is elsewhere when a change no other rule calls noise lies outside the styles.
-  const elsewhere = [
-    ...change.added,
-    ...change.changed,
-    ...change.removed,
-  ].some(
+  const elsewhere = pointers.some(
     (pointer) =>
       noise(pointer) === undefined &&
       !styled(pointer) &&

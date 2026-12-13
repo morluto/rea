@@ -48,22 +48,6 @@ const compositionKeyword = (
   });
 
 /**
- * Follow one local `$ref`, the same hop SDK 2.4.0 uses when it decides a
- * typeless union is an object. An unresolved reference stays unknown so the
- * caller can keep a widening fallback.
- */
-const resolvedCompositionMember = (
-  member: Record<string, unknown>,
-  references: JsonSchemaReferences,
-): Record<string, unknown> | undefined => {
-  if (typeof member.$ref !== "string") return member;
-  const target = references.resolve(references.rootScope, member.$ref);
-  return target.kind === "target" && isSchemaObject(target.value)
-    ? target.value
-    : undefined;
-};
-
-/**
  * Shallow-reduce one alternative. Its own root guidance stays; the composition
  * root carries the reduced-form notice once.
  */
@@ -71,8 +55,14 @@ const shallowCompositionMember = (
   member: Record<string, unknown>,
   references: JsonSchemaReferences,
 ): Record<string, unknown> | undefined => {
-  const resolved = resolvedCompositionMember(member, references);
-  if (resolved === undefined) return undefined;
+  // Follow the SDK's single local reference hop for object composition members.
+  let resolved = member;
+  if (typeof member.$ref === "string") {
+    const target = references.resolve(references.rootScope, member.$ref);
+    if (target.kind !== "target" || !isSchemaObject(target.value))
+      return undefined;
+    resolved = target.value;
+  }
   if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
     return jsonValueSchema();
   const reduced = reduceToShallowProperties(
@@ -82,8 +72,9 @@ const shallowCompositionMember = (
   );
   const own =
     typeof resolved.description === "string" ? resolved.description : undefined;
-  const { description: _description, ...shape } = reduced;
-  return own === undefined ? shape : { ...shape, description: own };
+  delete reduced.description;
+  if (own !== undefined) reduced.description = own;
+  return reduced;
 };
 
 /**

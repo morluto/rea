@@ -18,6 +18,7 @@ import {
   AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
@@ -92,20 +93,15 @@ export class ApktoolWorkspace {
                     "APK size exceeded the observed size during snapshot copying",
                   );
                 hash.update(value);
-                let offset = 0;
-                while (offset < value.length) {
-                  assertArtifactReadActive(signal);
-                  const written = await destination.write(
-                    value,
-                    offset,
-                    value.length - offset,
-                  );
-                  if (written.bytesWritten === 0)
-                    throw new AnalysisProtocolError(
+                await writeFileHandleChunk(
+                  destination,
+                  value,
+                  () =>
+                    new AnalysisProtocolError(
                       "APK snapshot write made no progress",
-                    );
-                  offset += written.bytesWritten;
-                }
+                    ),
+                  () => assertArtifactReadActive(signal),
+                );
               }
               const final = await source.stat();
               if (

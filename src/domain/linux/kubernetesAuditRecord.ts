@@ -2,6 +2,7 @@ import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "../artifactReaderLimits.js";
 import { isHostLimitFailure } from "../parseFailure.js";
+import { detachText } from "../../kernel/detachText.js";
 
 /**
  * Containers kept for the summary are at most three deep (the record, `user`,
@@ -25,6 +26,7 @@ const ROOT_STRINGS = new Set([
   "verb",
   "userAgent",
   "requestReceivedTimestamp",
+  "stageTimestamp",
 ]);
 const OBJECT_REF_STRINGS = new Set(["resource", "namespace", "name"]);
 
@@ -58,16 +60,15 @@ export type KubernetesAuditLineParse =
       readonly value: Record<string, unknown>;
       /** True when the tokenizer stopped before the record's closing brace. */
       readonly depthLimited: boolean;
-      /** A kept string or list was dropped because it exceeded the text budget. */
+      /** A request string or list exceeded the tokenizer's text budget. */
       readonly budgetOmitted: boolean;
+      /** A timestamp string on this stage exceeded the tokenizer's text budget. */
+      readonly timestampOmitted: boolean;
       /** The verb text was dropped by that budget. */
       readonly verbOmitted: boolean;
     }
   | { readonly kind: "syntax" }
   | { readonly kind: "nesting" };
-
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 export const isTokenizerDepth = (cause: unknown): boolean =>
   cause instanceof Error &&
@@ -123,8 +124,15 @@ export const parseKubernetesAuditLine = (
     "object:namespace",
     "object:name",
   ]);
-  const budgetOmitted = (): boolean =>
-    [...budgetOmittedFields].some((key) => REQUEST_OMISSION_KEYS.has(key));
+  const omissions = () => ({
+    budgetOmitted: [...budgetOmittedFields].some((key) =>
+      REQUEST_OMISSION_KEYS.has(key),
+    ),
+    timestampOmitted:
+      budgetOmittedFields.has("root:requestReceivedTimestamp") ||
+      budgetOmittedFields.has("root:stageTimestamp"),
+    verbOmitted: budgetOmittedFields.has("root:verb"),
+  });
   const listKeyOf = (
     frame: Frame | undefined,
   ): StringList["key"] | undefined => {
@@ -185,10 +193,10 @@ export const parseKubernetesAuditLine = (
         return;
       }
       frame.bytes += cost;
-      frame.values.push(detachedText(entry));
+      frame.values.push(detachText(entry));
       return;
     }
-    const kept = detachedText(entry);
+    const kept = detachText(entry);
     if (frame?.kind === "root" && pendingKey !== undefined)
       value[pendingKey] = kept;
     else if (frame?.kind === "user" && pendingKey === "username") {
@@ -527,8 +535,7 @@ export const parseKubernetesAuditLine = (
           kind: "event",
           value: publish(),
           depthLimited: true,
-          budgetOmitted: budgetOmitted(),
-          verbOmitted: budgetOmittedFields.has("root:verb"),
+          ...omissions(),
         }
       : { kind: "nesting" };
   try {
@@ -568,7 +575,6 @@ export const parseKubernetesAuditLine = (
     kind: "event",
     value: publish(),
     depthLimited: false,
-    budgetOmitted: budgetOmitted(),
-    verbOmitted: budgetOmittedFields.has("root:verb"),
+    ...omissions(),
   };
 };

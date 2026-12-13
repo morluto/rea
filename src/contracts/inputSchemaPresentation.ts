@@ -6,12 +6,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
   schemaPointerSteps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 
 /**
@@ -157,14 +157,17 @@ const inputGroup = (
 };
 
 /** The literal values a property schema admits, when it admits only literals. */
-const literalValues = (schema: unknown): readonly unknown[] | undefined =>
-  !isObject(schema)
-    ? undefined
-    : Object.hasOwn(schema, "const")
-      ? [schema.const]
-      : Array.isArray(schema.enum)
-        ? schema.enum
-        : undefined;
+const literalValues = (
+  branch: Readonly<Record<string, unknown>>,
+  name: string,
+): readonly unknown[] | undefined => {
+  const schema = isObject(branch.properties)
+    ? branch.properties[name]
+    : undefined;
+  if (!isObject(schema)) return undefined;
+  if (Object.hasOwn(schema, "const")) return [schema.const];
+  return Array.isArray(schema.enum) ? schema.enum : undefined;
+};
 
 /**
  * State each input group, naming the values of every required literal
@@ -173,16 +176,13 @@ const literalValues = (schema: unknown): readonly unknown[] | undefined =>
  */
 const inputGroups = (
   branches: readonly Readonly<Record<string, unknown>>[],
+  required: readonly string[],
 ): readonly string[] => {
   const shapes = branches.map((branch) => inputGroup(branch));
   const distinct = [...new Set(shapes)];
   if (distinct.length < 2) return distinct;
-  const selectors = sharedRequiredProperties(branches).filter((name) =>
-    branches.every(
-      (branch) =>
-        isObject(branch.properties) &&
-        literalValues(branch.properties[name]) !== undefined,
-    ),
+  const selectors = required.filter((name) =>
+    branches.every((branch) => literalValues(branch, name) !== undefined),
   );
   return distinct.map((shape) => {
     const members = branches.filter((_, index) => shapes[index] === shape);
@@ -192,10 +192,7 @@ const inputGroups = (
         [
           ...new Set(
             members.flatMap((branch) =>
-              (isObject(branch.properties)
-                ? (literalValues(branch.properties[name]) ?? [])
-                : []
-              ).map((value) =>
+              (literalValues(branch, name) ?? []).map((value) =>
                 typeof value === "string" ? value : JSON.stringify(value),
               ),
             ),
@@ -233,7 +230,7 @@ const omitNestedDefaults = (
   for (const [key, value] of Object.entries(schema)) {
     const childPath = trackPaths ? [...path, key] : path;
     if (trackPaths && kept.has(JSON.stringify(childPath))) {
-      setOwnSchemaProperty(output, key, value);
+      setJsonProperty(output, key, value);
       continue;
     }
     if (key === "default") continue;
@@ -241,7 +238,7 @@ const omitNestedDefaults = (
     if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
       for (const [name, child] of Object.entries(value)) {
-        setOwnSchemaProperty(
+        setJsonProperty(
           mapped,
           name,
           omitNestedDefaults(
@@ -258,7 +255,7 @@ const omitNestedDefaults = (
     ) {
       projected = omitNestedDefaults(value, kept, childPath);
     }
-    setOwnSchemaProperty(output, key, projected);
+    setJsonProperty(output, key, projected);
   }
   return output;
 };
@@ -367,7 +364,7 @@ const flattenRootObjectUnion = (
     ...branches.map((branch) => requiredProperties(branch).length),
   );
   // Groups that differ only in property values add no caller guidance.
-  const groups = inputGroups(branches);
+  const groups = inputGroups(branches, required);
   const description = [
     typeof rest.description === "string" ? rest.description : undefined,
     groups.length > 1

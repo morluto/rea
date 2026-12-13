@@ -31,8 +31,8 @@ for (const bits of [32, 64] as const) {
       if (declarations.ok) throw new Error("Expected invalid MZ declarations");
       expect(() => readPeImage(bytes)).toThrow(
         expect.objectContaining({
-          kind: "malformed",
-          message: declarations.error,
+          kind: "unrecognized",
+          message: "Missing DOS MZ signature",
         }),
       );
     },

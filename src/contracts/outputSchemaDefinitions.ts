@@ -3,9 +3,9 @@ import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Schema = Record<string, unknown>;
 
@@ -251,7 +251,7 @@ const hoistLargeAlternatives = (
         )
           return rebuilt;
         const name = freshName();
-        setOwnSchemaProperty(hoisted, name, rebuilt);
+        setJsonProperty(hoisted, name, rebuilt);
         hasHoisted = true;
         return { $ref: `${prefix}${name}` };
       },
@@ -266,7 +266,7 @@ const hoistLargeAlternatives = (
     if (rebuilt !== body) {
       if (rebuiltDefinitions === undefined)
         rebuiltDefinitions = { ...definitions };
-      setOwnSchemaProperty(rebuiltDefinitions, name, rebuilt);
+      setJsonProperty(rebuiltDefinitions, name, rebuilt);
     }
   }
   const rebuiltRoot = visit(root, keyword) as Schema;
@@ -408,19 +408,19 @@ const runMergeRound = (
     if (existing === undefined) {
       state.firstByBody.set(text, name);
       state.bodyText.set(name, text);
-    } else if (state.order.get(name)! < state.order.get(existing)!) {
-      state.firstByBody.set(text, name);
-      state.bodyText.set(name, text);
-      state.bodyText.delete(existing);
-      state.live.delete(existing);
-      nextMerged.set(existing, name);
-      state.finalAlias.set(existing, name);
-    } else {
-      state.bodyText.delete(name);
-      state.live.delete(name);
-      nextMerged.set(name, existing);
-      state.finalAlias.set(name, existing);
+      continue;
     }
+    const nameWins = state.order.get(name)! < state.order.get(existing)!;
+    const winner = nameWins ? name : existing;
+    const loser = nameWins ? existing : name;
+    if (nameWins) {
+      state.firstByBody.set(text, winner);
+      state.bodyText.set(winner, text);
+    }
+    state.bodyText.delete(loser);
+    state.live.delete(loser);
+    nextMerged.set(loser, winner);
+    state.finalAlias.set(loser, winner);
   }
   return nextMerged;
 };
@@ -437,22 +437,22 @@ const mergeIdenticalDefinitions = (
 ): Schema => {
   const definitions = root[keyword] as Schema;
   const state = seedMergeState(definitions, prefix);
-  let roundMerged: Map<string, string> = new Map(state.finalAlias);
+  // Each round finishes reading its incoming aliases before recording new ones.
+  let roundMerged = state.finalAlias;
   while (roundMerged.size > 0)
     roundMerged = runMergeRound(state, roundMerged, prefix);
   if (state.finalAlias.size === 0) return root;
-  const resolvedAlias = new Map<string, string>();
   for (const [loser, initial] of state.finalAlias) {
     let target = initial;
     while (state.finalAlias.has(target)) target = state.finalAlias.get(target)!;
-    resolvedAlias.set(loser, target);
+    state.finalAlias.set(loser, target);
   }
   const mergedDefinitions: Schema = {};
   for (const [name, body] of state.live)
-    setOwnSchemaProperty(mergedDefinitions, name, body);
+    setJsonProperty(mergedDefinitions, name, body);
   const redirectedRoot = redirectWithAliases(
     root,
-    resolvedAlias,
+    state.finalAlias,
     prefix,
     undefined,
     keyword,

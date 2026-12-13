@@ -1,6 +1,7 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { ghidraSeedReportSchema } from "./GhidraAnalysisSeeds.js";
 import { ghidraDisabledAnalyzerReportSchema } from "./GhidraDisabledAnalyzers.js";
+import { ghidraAnalyzerOptionReportSchema } from "./GhidraAnalyzerOptions.js";
 import { z } from "zod";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -106,6 +107,7 @@ const sessionInfoSchema = z
     analysis_extensions: z.array(ghidraExtensionResultSchema).optional(),
     analysis_seeds: ghidraSeedReportSchema.optional(),
     disabled_analyzers: ghidraDisabledAnalyzerReportSchema.optional(),
+    analyzer_options: ghidraAnalyzerOptionReportSchema.optional(),
     mips_soft_float_storage: z
       .object({
         policy: z.literal(GHIDRA_MIPS_SOFT_FLOAT_STORAGE),

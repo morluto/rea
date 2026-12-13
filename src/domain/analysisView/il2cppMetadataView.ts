@@ -1,5 +1,11 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -7,7 +13,7 @@ import {
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { JsonValue } from "../jsonValue.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import {
   il2cppMetadataImageSchema,
   il2cppMetadataMemberSchema,
@@ -36,10 +42,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const createStateCountsSchema = () =>
@@ -265,6 +267,7 @@ type CollectionRows = Omit<Report, "binary"> & {
 };
 type Rows = CollectionRows[Request["collection"]];
 type Row = NonNullable<Rows>[number];
+type IndexedRow = { index: number } & Record<string, JsonValue>;
 
 const rowsFor = (
   report: Report,
@@ -291,8 +294,6 @@ interface CheckedReport {
 const readMetadataReport = createAnalysisViewResultReader(
   il2cppMetadataParentSchema,
 );
-// The validated immutable report owns its derived counts for its lifetime.
-const checkedReports = new WeakMap<object, CheckedReport>();
 
 const countStates = (
   rows: readonly { readonly state: string }[] | null | undefined,
@@ -307,20 +308,12 @@ const countStates = (
   return counts;
 };
 
-const parseMetadataReport = (
-  parent: AnalysisViewParent,
-): Result<CheckedReport, AnalysisError> => {
-  const parsed = readMetadataReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checkedReports.get(report) : undefined;
-  if (cached !== undefined) return ok(cached);
+const buildMetadataFacts = (report: Report): CheckedReport => {
   const rowCount = (collection: Request["collection"]) =>
     rowsFor(report, collection)?.length ?? null;
   const methodAddresses =
     report.binary == null ? undefined : report.method_addresses;
-  const checked = {
+  return {
     report,
     counts: {
       sections: report.sections.length,
@@ -349,28 +342,20 @@ const parseMetadataReport = (
       generic_method_issues: rowCount("generic_method_issues"),
     },
   };
-  if (reusable) checkedReports.set(report, checked);
-  return ok(checked);
 };
+const cachedMetadataFacts = cachedImmutableJsonIndex(buildMetadataFacts);
 
-const selectFields = (
-  row: Row,
-  index: number,
-  fields: Set<string> | undefined,
-) => {
-  const item: { index: number } & Record<string, JsonValue> = { index };
-  const values: Readonly<Record<string, JsonValue>> = row;
-  for (const key of Object.keys(values)) {
-    const value = values[key];
-    if (value !== undefined && (fields === undefined || fields.has(key)))
-      item[key] = value;
-  }
-  return item;
+const parseMetadataReport = (
+  parent: AnalysisViewParent,
+): Result<CheckedReport, AnalysisError> => {
+  const parsed = readMetadataReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  return ok(cachedMetadataFacts(report) ?? buildMetadataFacts(report));
 };
 
 /** Compile caller selections once; large batches do not multiply per-row work. */
 const selection = (view: Request, report: Report) => {
-  const names = filterSet("names" in view ? view.names : undefined);
   const owners = filterSet(
     "declaring_types" in view ? view.declaring_types : undefined,
   );
@@ -382,7 +367,11 @@ const selection = (view: Request, report: Report) => {
       ? view.addresses?.map((value) => BigInt(value).toString(16))
       : undefined,
   );
-  const states = filterSet<string>(hasAddressFilters ? view.states : undefined);
+  const matchText = matchingViewFields<Record<string, unknown>>([
+    ["state", hasAddressFilters ? view.states : undefined],
+    ["name", "names" in view ? view.names : undefined],
+    ["namespace", view.collection === "types" ? view.namespaces : undefined],
+  ]);
   const methods = filterSet(
     view.collection === "parameters" ||
       view.collection === "parameter_types" ||
@@ -398,9 +387,6 @@ const selection = (view: Request, report: Report) => {
       : view.collection === "parameter_types"
         ? report.parameters?.[index]?.method
         : undefined;
-  const namespaces = filterSet(
-    view.collection === "types" ? view.namespaces : undefined,
-  );
   const imageIndices =
     view.collection === "types" ? view.image_indices : undefined;
   const ranges: { start: number; end: number }[] = [];
@@ -436,10 +422,8 @@ const selection = (view: Request, report: Report) => {
       moduleImages,
       issueRows,
       addresses,
-      states,
-      names,
+      matchText,
       owners,
-      namespaces,
       methods,
       imageIndices,
     ].every((filter) => filter === undefined)
@@ -460,21 +444,10 @@ const selection = (view: Request, report: Report) => {
         !addresses.has(BigInt(row.address).toString(16)))
     )
       return false;
-    if (states !== undefined && (!("state" in row) || !states.has(row.state)))
-      return false;
-    if (
-      names !== undefined &&
-      (!("name" in row) || row.name === null || !names.has(row.name))
-    )
-      return false;
+    if (matchText !== undefined && !matchText(row)) return false;
     if (
       owners !== undefined &&
       (!("declaring_type" in row) || !owners.has(row.declaring_type))
-    )
-      return false;
-    if (
-      namespaces !== undefined &&
-      (!("namespace" in row) || !namespaces.has(row.namespace))
     )
       return false;
     if (methods !== undefined) {
@@ -584,16 +557,10 @@ export const projectIl2cppMetadataView = (
                           registration)(generic_methods),
                 }),
           }))(report.binary);
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...identity,
-        ...(binary === undefined ? {} : { binary }),
-        counts,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...identity,
+      ...(binary === undefined ? {} : { binary }),
+      counts,
     });
   }
   const rows = rowsFor(report, view.collection);
@@ -609,20 +576,14 @@ export const projectIl2cppMetadataView = (
     );
   const matches = selection(view, report);
   const selectedFields = filterSet<string>(view.fields);
-  const project = (row: Row, index: number) =>
-    selectFields(row, index, selectedFields);
-  const { rows: items, total } = selectViewRows(
-    rows,
-    view,
-    matches,
-    project,
-    filterSet(view.indices),
-  );
-  return ok({
+  const project = (row: Row, index: number): IndexedRow => {
+    if (selectedFields === undefined) return { index, ...row };
+    return { index, ...pickSourceOrderedFields(row, selectedFields) };
+  };
+  const context = {
     kind: "il2cpp-metadata" as const,
     view,
     ...shared,
-    items,
     metadata_version: report.metadata_version,
     ...(report.binary == null
       ? {}
@@ -635,6 +596,13 @@ export const projectIl2cppMetadataView = (
           },
         }),
     counts,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    { matches, project, candidateIndices: filterSet(view.indices) },
+    context,
+    `IL2CPP metadata ${view.collection}`,
+  );
+  return ok({ ...context, ...page });
 };

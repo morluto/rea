@@ -50,6 +50,9 @@ const summary = {
   inner_class_raw_names: [],
 };
 
+const unexpectedClassInventory = () =>
+  Promise.reject(new Error("unexpected class inventory call"));
+
 const engine = {
   name: "jadx",
   version: JADX_RELEASE.version,
@@ -270,8 +273,7 @@ it.each(nestedClassRequests)(
     const fullName = "fixture.Outer.Worker";
     const selected = summary.methods[1]!;
     const tools: JadxToolPort = {
-      listClasses: () =>
-        Promise.reject(new Error("unexpected class inventory call")),
+      listClasses: () => unexpectedClassInventory(),
       text: () => Promise.reject(new Error("unexpected text call")),
       json: (name, input) => {
         calls.push({ name, ...input });
@@ -332,8 +334,7 @@ it("rejects a nested class when neither producer identity matches the requested 
   await expect(
     analyzeJadxRequest(
       {
-        listClasses: () =>
-          Promise.reject(new Error("unexpected class inventory call")),
+        listClasses: () => unexpectedClassInventory(),
         text: () => Promise.reject(new Error("unexpected text call")),
         json: () =>
           Promise.resolve({
@@ -647,8 +648,7 @@ it("requires explicit direct invoke coverage state in result evidence", () => {
 
 it("publishes exact DEX prototypes instead of discarding bridge metadata", async () => {
   const tools: JadxToolPort = {
-    listClasses: () =>
-      Promise.reject(new Error("unexpected class inventory call")),
+    listClasses: () => unexpectedClassInventory(),
     json: () => Promise.resolve(summary),
     text: () => Promise.reject(new Error("unexpected text call")),
   };
@@ -708,8 +708,7 @@ const constantFields = [
 const inspectClassWithFields = (fields: JsonValue[]) =>
   analyzeJadxRequest(
     {
-      listClasses: () =>
-        Promise.reject(new Error("unexpected class inventory call")),
+      listClasses: () => unexpectedClassInventory(),
       json: () =>
         Promise.resolve({ ...summary, field_count: fields.length, fields }),
       text: () => Promise.reject(new Error("unexpected text call")),
@@ -883,8 +882,7 @@ it.each([
     };
     await analyzeJadxRequest(
       {
-        listClasses: () =>
-          Promise.reject(new Error("unexpected class inventory call")),
+        listClasses: () => unexpectedClassInventory(),
         json: (name, args) => {
           calls.push({ name, ...args });
           return Promise.resolve(reply(name));
@@ -911,8 +909,7 @@ it.each([
 it("traces only the selected overloaded method and checks the producer identity", async () => {
   const calls: Record<string, unknown>[] = [];
   const tools: JadxToolPort = {
-    listClasses: () =>
-      Promise.reject(new Error("unexpected class inventory call")),
+    listClasses: () => unexpectedClassInventory(),
     json: (name, input) => {
       calls.push({ name, ...input });
       if (name === "get_class_summary") return Promise.resolve(summary);
@@ -999,8 +996,7 @@ it("rejects an ambiguous method and a producer response for a different overload
     items: [],
   };
   const tools: JadxToolPort = {
-    listClasses: () =>
-      Promise.reject(new Error("unexpected class inventory call")),
+    listClasses: () => unexpectedClassInventory(),
     json: (name) =>
       Promise.resolve(name === "get_class_summary" ? summary : xrefs),
     text: () => Promise.reject(new Error("unexpected text call")),
@@ -1046,8 +1042,7 @@ const invokeSite = {
 const traceWithReference = (fields: Record<string, unknown>) =>
   analyzeJadxRequest(
     {
-      listClasses: () =>
-        Promise.reject(new Error("unexpected class inventory call")),
+      listClasses: () => unexpectedClassInventory(),
       json: (name) =>
         Promise.resolve(
           name === "get_class_summary"
@@ -1183,8 +1178,7 @@ it.each([
     await expect(
       analyzeJadxRequest(
         {
-          listClasses: () =>
-            Promise.reject(new Error("unexpected class inventory call")),
+          listClasses: () => unexpectedClassInventory(),
           json: () => Promise.resolve(invalidSummary),
           text: () => Promise.reject(new Error("unexpected text call")),
         },
@@ -1268,8 +1262,7 @@ const obfuscatedSummary = {
 const obfuscatedTools = (
   reply: JsonValue = obfuscatedSummary,
 ): JadxToolPort => ({
-  listClasses: () =>
-    Promise.reject(new Error("unexpected class inventory call")),
+  listClasses: () => unexpectedClassInventory(),
   text: () => Promise.reject(new Error("unexpected text call")),
   json: (name, input) =>
     Promise.resolve(

@@ -145,8 +145,8 @@ export const openSeedDocument = (
       ? undefined
       : `${home}/${seedPath}`;
   };
-  const retargetValue = (value: string): string => {
-    const parsed = homePathOf(
+  const capturedPathOf = (value: string) =>
+    homePathOf(
       value,
       home,
       facts.workingDirectory,
@@ -155,6 +155,8 @@ export const openSeedDocument = (
       facts.mapOutside,
       facts.mapTraversal,
     );
+  const retargetValue = (value: string): string => {
+    const parsed = capturedPathOf(value);
     if (parsed === undefined) return value;
     const absolute =
       "seedPath" in parsed
@@ -223,15 +225,7 @@ export const openSeedDocument = (
         argument.startsWith("-") && equals > 0
           ? argument.slice(equals + 1)
           : argument;
-      return homePathOf(
-        value,
-        home,
-        facts.workingDirectory,
-        namesCaptured,
-        isCapturedSeed,
-        facts.mapOutside,
-        facts.mapTraversal,
-      );
+      return capturedPathOf(value);
     })
     .map((path) =>
       path === undefined

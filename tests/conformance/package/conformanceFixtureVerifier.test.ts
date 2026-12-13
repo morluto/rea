@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,12 +11,11 @@ import {
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
+import { sha256 } from "../../support/sha256.js";
 import { waitFor } from "../../support/testWait.js";
 import { removeTestWorkspace } from "../../support/workspace/workspaceFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const digest = (bytes: string | Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
 const verifier = fileURLToPath(
   new URL("../../../scripts/verify-conformance-fixtures.mjs", import.meta.url),
 );
@@ -134,9 +132,9 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux").each([
       fixtures.push({
         name,
         artifact,
-        artifactSha256: digest(bytes),
-        sources: [{ path, sha256: digest(content) }],
-        sourceSha256: digest(`${path}\0${digest(content)}\n`),
+        artifactSha256: sha256(bytes),
+        sources: [{ path, sha256: sha256(content) }],
+        sourceSha256: sha256(`${path}\0${sha256(content)}\n`),
         expectations: {
           symbols: [`${prefix}rea_version_entry`],
           ...(mode === "fragment"
