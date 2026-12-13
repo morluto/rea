@@ -31,16 +31,17 @@ Root `format_metadata` has kind `compound-file`:
 | `stream_count`              | Directory entries of stream type                                                |
 | `storage_count`             | Directory entries of storage type                                               |
 | `root_storage_count`        | Root storage records reached                                                    |
-| `unallocated_entry_count`   | Trailing directory slots with type 0                                            |
-| `orphan_entry_count`        | Entries not reachable from the root tree                                        |
+| `unallocated_entry_count`   | Directory slots with declared type 0                                            |
+| `orphan_entry_count`        | Nonzero-type entries unreachable from the root tree                             |
 | `unreadable_entry_count`    | Entries declaring an object type the format does not define                     |
 | `broken_chain_count`        | Chains that leave the file, revisit a sector or stop short of the declared size |
 | `unlisted_fat_sector_count` | FAT sectors the header count does not list in the DIFAT                         |
 
 ## Entry facts
 
-Each reachable directory entry is one occurrence with kind
-`compound-file-entry`:
+Each nonzero-type entry after the root has `compound-file-entry` metadata.
+An undefined type still carries its original type byte. A detached record of
+that type counts toward both `unreadable_entry_count` and `orphan_entry_count`.
 
 | Field                                    | Meaning                                                                      |
 | ---------------------------------------- | ---------------------------------------------------------------------------- |
@@ -48,7 +49,7 @@ Each reachable directory entry is one occurrence with kind
 | `role`                                   | `storage`, `stream`, `root-storage` or `undefined-type`                      |
 | `declared_type`                          | The type byte as stored                                                      |
 | `declared_name`                          | The declared name, or null when its length or encoding is invalid            |
-| `parent_index`                           | Directory entry that owns this one, or null for the root                     |
+| `parent_index`                           | Parent directory index, or null for a detached entry                         |
 | `left_sibling`, `right_sibling`, `child` | Tree links, null when free                                                   |
 | `starting_sector`                        | First sector of a stream, or null                                            |
 | `stream_size`                            | Declared stream size in bytes, or null                                       |

@@ -126,6 +126,12 @@ export type CompoundFileEntryType =
   | "stream"
   | "root-storage";
 
+/** Entry zero is the carrier. Only declared type zero denotes an unused slot. */
+export const isCompoundFileMember = (
+  index: number,
+  declaredType: number,
+): boolean => index !== 0 && declaredType !== 0;
+
 export interface CompoundFileDirectoryEntry {
   /** Zero-based ordinal of this entry in the directory stream. */
   readonly index: number;
@@ -1019,21 +1025,13 @@ export const parseCompoundFile = (
     limitations.push(
       `${String(depthLimited)} storage(s) nest deeper than ${String(MAX_TREE_DEPTH)} levels; their descendant paths are not resolved`,
     );
-  const orphanCount = raw.filter(
-    (entry, index) =>
-      index !== rootIndex && entry.type !== "unknown" && !visited.has(index),
-  ).length;
-  if (orphanCount !== 0)
-    limitations.push(
-      `${String(orphanCount)} directory entr(ies) are not reachable from the root storage and have no path`,
-    );
-
   // Only the canonical root and ordinary streams have stream allocation
   // semantics; an ordinary storage's size and start fields are stale, and an
   // extra type-5 record is not the root the format fixes at entry 0.
   const allocationBearing = (entry: RawEntry, index: number): boolean =>
     entry.type === "stream" ||
     (entry.type === "root-storage" && index === rootIndex);
+  let orphanCount = 0;
   let brokenChains = 0;
   let overlappingChains = 0;
   let sharedChains = 0;
@@ -1046,6 +1044,10 @@ export const parseCompoundFile = (
   let fragmentedChains = 0;
   const entries: CompoundFileDirectoryEntry[] = raw.map((entry, index) => {
     const parent = parents.get(index) ?? null;
+    // Undefined nonzero types are retained as metadata. Reachability depends
+    // on the tree link, even when the declared type has no defined role.
+    if (parent === null && isCompoundFileMember(index, entry.declaredType))
+      orphanCount += 1;
     const path = paths.get(index) ?? null;
     const startingSector = isMarker(entry.startingSector)
       ? null
@@ -1158,6 +1160,11 @@ export const parseCompoundFile = (
     };
   });
 
+  if (orphanCount !== 0)
+    limitations.push(
+      `${String(orphanCount)} directory entr(ies) are not reachable from the root storage and have no path`,
+    );
+
   if (overlappingChains !== 0)
     limitations.push(
       `${String(overlappingChains)} stream(s) reach sectors the FAT, DIFAT, mini FAT or directory already owns; their byte ranges are left unresolved rather than reading container structure as content`,
@@ -1201,8 +1208,6 @@ export const parseCompoundFile = (
     stream_count: streamCount,
     storage_count: storageCount,
     root_storage_count: rootStorageCount,
-    // Only a declared type 0 is unallocated; a type the format does not define
-    // is counted once, in `unreadable_entry_count`.
     unallocated_entry_count: unallocatedCount,
     orphan_entry_count: orphanCount,
     unreadable_entry_count: unreadableCount,

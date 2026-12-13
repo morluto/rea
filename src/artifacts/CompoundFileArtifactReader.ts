@@ -11,6 +11,7 @@ import {
   COMPOUND_FILE_FIXED_LIMITS,
   COMPOUND_FILE_PATH_ALLOWANCE,
   createCompoundFileDecoder,
+  isCompoundFileMember,
   type CompoundFileChainProblem,
   type CompoundFileDirectoryEntry,
   type CompoundFileImage,
@@ -219,10 +220,8 @@ export class CompoundFileArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const image = await this.#decode(signal);
-    // Entry 0 is the carrier. Type 0 denotes unused capacity, not a record
-    // that will keep an ordinal or any other path in the inventory.
-    const publishable = image.entries.filter(
-      (entry) => entry.index !== 0 && entry.declaredType !== 0,
+    const publishable = image.entries.filter((entry) =>
+      isCompoundFileMember(entry.index, entry.declaredType),
     );
     // Directory entries are keyed by their source ordinal, not by path: a
     // damaged tree can hold two entries with the same logical path, and one
@@ -568,33 +567,6 @@ const entryMetadata = (
 
 const toArtifactEntry = (entry: CompoundFileDirectoryEntry): ArtifactEntry => {
   const path = entry.path;
-  // Preserve noncanonical root records and undefined directory types as
-  // declarations. Neither can own a child tree.
-  if (entry.type === "root-storage" || entry.type === "unknown")
-    return {
-      path: path ?? "",
-      kind: "metadata",
-      declaredSize:
-        entry.type === "unknown" && entry.streamSizeRepresentable
-          ? entry.streamSize
-          : null,
-      compressedSize: null,
-      executable: false,
-      encrypted: false,
-      byteOffset: null,
-      declaredIntegrity: null,
-      unpacked: false,
-      limitations: [
-        entry.type === "root-storage"
-          ? "This record declares a root storage outside directory entry 0. Its name and links are listed without granting it ownership of a subtree."
-          : "This entry declares an object type the format does not define, so it is listed as a declaration without a role.",
-      ],
-      ...(entry.name === null || entry.name === path
-        ? {}
-        : { sourcePath: entry.name }),
-      formatMetadata: entryMetadata(entry),
-      adapterKey: `compound-file/${String(entry.index)}`,
-    };
   const unnamed = path === null && entry.name === null;
   const limitation = (): string[] => {
     if (unnamed)
@@ -616,6 +588,32 @@ const toArtifactEntry = (entry: CompoundFileDirectoryEntry): ArtifactEntry => {
     entry.name !== null && (path === null || entry.name !== path)
       ? { sourcePath: entry.name }
       : {};
+  // Preserve noncanonical root records and undefined directory types as
+  // declarations. Neither can own a child tree.
+  if (entry.type === "root-storage" || entry.type === "unknown")
+    return {
+      path: path ?? "",
+      kind: "metadata",
+      declaredSize:
+        entry.type === "unknown" && entry.streamSizeRepresentable
+          ? entry.streamSize
+          : null,
+      compressedSize: null,
+      executable: false,
+      encrypted: false,
+      byteOffset: null,
+      declaredIntegrity: null,
+      unpacked: false,
+      limitations: [
+        ...limitation(),
+        entry.type === "root-storage"
+          ? "This record declares a root storage outside directory entry 0. Its name and links are listed without granting it ownership of a subtree."
+          : "This entry declares an object type the format does not define, so it is listed as a declaration without a role.",
+      ],
+      ...sourceName,
+      formatMetadata: entryMetadata(entry),
+      adapterKey: `compound-file/${String(entry.index)}`,
+    };
   if (entry.type === "storage") {
     return {
       path: path ?? "",

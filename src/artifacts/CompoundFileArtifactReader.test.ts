@@ -569,26 +569,50 @@ it("keeps an entry that declares no usable name", async () => {
   );
 });
 
-it("lists an entry whose declared type is not defined as metadata", async () => {
-  const inventory = await scanCanonicalArtifactInventory(
-    await write(
-      "odd-type.automaticDestinations-ms",
-      compoundFile({
-        entries: rootWith(1, [{ name: "Odd", type: 3, start: 2, size: 512 }]),
-      }),
-    ),
+it("retains undefined types and counts only the detached record as an orphan", async () => {
+  const path = await write(
+    "odd-type.automaticDestinations-ms",
+    compoundFile({
+      // The fourth slot is unused. Only entry 1 is linked from the root.
+      entries: rootWith(1, [
+        { name: "Odd", type: 3, start: 2, size: 512 },
+        { name: "Detached", type: 3, start: 2, size: 512 },
+      ]),
+    }),
   );
-  // The parser counts this record as one the format does not define, so it must
-  // be listed rather than silently dropped at the inventory boundary.
+  const inventory = await scanCanonicalArtifactInventory(path);
   const listed = inventory.occurrences.find(
     (row) => row.logical_path === "Odd",
   );
   expect(listed?.format_metadata).toMatchObject({
     role: "undefined-type",
     declared_type: 3,
+    parent_index: 0,
   });
   expect(listed?.limitations).toContainEqual(
     expect.stringMatching(/object type the format does not define/u),
+  );
+  const detached = inventory.occurrences.find(
+    (row) => row.logical_path === "entry-2",
+  );
+  expect(detached).toMatchObject({
+    entry_kind: "metadata",
+    format_metadata: {
+      role: "undefined-type",
+      declared_type: 3,
+      parent_index: null,
+    },
+  });
+  expect(detached?.limitations).toContainEqual(
+    expect.stringMatching(/not reachable from the root storage/u),
+  );
+  expect(await rootMetadata(inventory, path)).toMatchObject({
+    unreadable_entry_count: 2,
+    unallocated_entry_count: 1,
+    orphan_entry_count: 1,
+  });
+  expect(inventory.limitations).toContainEqual(
+    expect.stringMatching(/not reachable from the root storage/u),
   );
 });
 
