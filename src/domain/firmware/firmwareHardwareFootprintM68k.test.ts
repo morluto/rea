@@ -464,15 +464,15 @@ describe("firmwareHardwareFootprint RISC-V MMIO follow-up window sizing", () => 
       ).toBe(false);
     }
 
-    // 5) Confirmed Cortex-M vector slots (e.g. NMI 0x08004841 whose low halfword looks like `ldr r0,[pc,#260]`)
+    // 5) Confirmed Cortex-M vector slots (including slots after an erased 0xFFFFFFFF NOR-flash entry)
     //    are excluded from Thumb instruction scanning so unused data at 0x110 is not invented as an RCC aperture.
-    const vecImg = Buffer.alloc(0x120, 0);
+    const vecImg = Buffer.alloc(0x130, 0);
     vecImg.writeUInt32LE(0x2001_0000, 0x00); // InitialSP
     vecImg.writeUInt32LE(0x0800_0101, 0x04); // Reset -> 0x100
-    vecImg.writeUInt32LE(0x0800_4841, 0x08); // NMI: low halfword 0x4841 decodes as ldr r0, [pc, #260] -> 0x110
-    vecImg.writeUInt32LE(0x0800_0101, 0x0c); // HardFault
+    vecImg.writeUInt32LE(0xffff_ffff, 0x08); // erased NOR flash slot
+    vecImg.writeUInt32LE(0x0800_4841, 0x0c); // valid Thumb HardFault handler whose low halfword looks like ldr r0, [pc, #260] -> 0x114
     vecImg.writeUInt16LE(0x4770, 0x100); // bx lr
-    vecImg.writeUInt32LE(0x4002_3800, 0x110); // unused RCC address literal
+    vecImg.writeUInt32LE(0x4002_3800, 0x114); // unused RCC address literal
     const vecRes = inspectFootprintSlice(vecImg, {
       artifactPath: "/fw/cortexm_nmi_vec.bin",
       artifactSha256: "b".repeat(64),

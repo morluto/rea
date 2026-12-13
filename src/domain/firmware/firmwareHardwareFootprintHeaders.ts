@@ -34,7 +34,7 @@ export const measureCortexMVectorTableBytes = (spec: {
   for (let off = 8; off + 4 <= maxEnd; off += 4) {
     const w = readUint32At(spec.scanBytes, off, true);
     if (w === undefined) break;
-    if (w === 0) continue;
+    if (w === 0 || w === 0xffff_ffff) continue;
     if ((w & 1) === 0) break;
     const target = BigInt((w & ~1) >>> 0);
     if (target < 8n) break;
