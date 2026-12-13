@@ -530,16 +530,27 @@ their own status. `open_binary` keeps the refusal described above.
 
 ```bash
 rea update
+rea uninstall --dry-run
+rea uninstall --dry-run --purge-data --json
 rea uninstall
 rea uninstall --purge-data
 ```
+
+Add `--dry-run` to preview the selected registrations, managed skill files and
+optional data without making backups, editing settings or removing files. You
+can also preview a project with `rea uninstall --project <directory> --dry-run`.
+A successful preview reports `planned`. Look for `would_remove` next to the
+items that would change. A registration removal only edits the REA entry in
+the listed configuration file. The real run checks the files again and may
+still fail if a backup or write cannot be completed.
 
 Uninstall preserves Hopper, Node.js, Evidence files, captures, unrelated skills
 and other MCP servers. Uninstall and `--purge-data` leave the saved provider
 settings file `rea.json` in place and can run when it is malformed. Purging
 removes REA's legacy cache and state under
 `~/.rea`, the default Kuna cache (`~/Library/Caches/rea/kuna` on macOS or
-`${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), and Linux Hopper release
+`${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), the macOS process helper
+cache at `~/Library/Caches/rea/process-helper`, and Linux Hopper release
 archives under `${XDG_CACHE_HOME:-~/.cache}/rea/hopper-releases`. Other cache
 namespaces remain intact. A caller-selected `REA_KUNA_CACHE_DIR` is retained
 and reported because REA cannot establish ownership of its entire contents.

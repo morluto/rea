@@ -22,6 +22,7 @@ import {
   aggregateUninstallStatus,
   item,
   type ManagedPathStats,
+  type UninstallAccess,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
@@ -31,7 +32,7 @@ export const purgeSelectedData = async (
   home: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<readonly UninstallItem[]> => {
   const items: UninstallItem[] = [];
   const directories: string[] = [];
@@ -132,7 +133,7 @@ export const purgeSelectedData = async (
  * inaccessible parent, or `..` without a realpath to judge it).
  */
 const existingRealpath = async (
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   path: string,
 ): Promise<string[] | undefined> => {
   if (fileSystem.realpath === undefined)
@@ -147,7 +148,7 @@ const existingRealpath = async (
 
 const purgeManagedData = async (
   root: string,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   names: readonly string[],
 ): Promise<readonly UninstallItem[]> => {
   try {
@@ -187,7 +188,7 @@ const purgeManagedData = async (
 const removeManagedPath = async (
   path: string,
   name: string,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<UninstallItem> => {
   try {
     const stats = await fileSystem.stat(path);
@@ -197,6 +198,7 @@ const removeManagedPath = async (
         "retained",
         "REA did not remove this item because its managed path is a symbolic link. Verify the link target before removing it manually.",
       );
+    if (fileSystem.dryRun) return plannedRemoval(name, path);
     await fileSystem.remove(path);
     return item(name, "removed", `Removed ${path}.`);
   } catch (cause: unknown) {
@@ -210,9 +212,16 @@ const removeManagedPath = async (
   }
 };
 
+const plannedRemoval = (name: string, path: string): UninstallItem => ({
+  name,
+  status: "would_remove",
+  path,
+  detail: `Would remove ${path}.`,
+});
+
 export const removeManagedSkills = async (
   home: string,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
   writeBlocker?: (path: string) => string | undefined,
@@ -238,6 +247,16 @@ export const removeManagedSkills = async (
     ),
   );
   const status = aggregateUninstallStatus(results);
+  if (fileSystem.dryRun)
+    return {
+      name: "skill",
+      status,
+      detail: "Preview of managed skill files.",
+      actions: results.flatMap(
+        ({ name, actions, ...action }) =>
+          actions ?? [{ ...action, detail: `${name}: ${action.detail}` }],
+      ),
+    };
   return item(
     "skill",
     status,
@@ -253,7 +272,7 @@ export const removeManagedSkills = async (
 export const inspectManagedSkill = async (
   path: string,
   name: string,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<UninstallItem | undefined> => {
   let root: ManagedPathStats;
   try {
@@ -298,7 +317,7 @@ export const inspectManagedSkill = async (
 const removeManagedSkill = async (
   path: string,
   name: string,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   writeBlocker?: (path: string) => string | undefined,
 ): Promise<UninstallItem> => {
   const inspection = await inspectManagedSkill(path, name, fileSystem);
@@ -334,11 +353,18 @@ const removeManagedSkill = async (
     );
     results.push(manifest);
     const directories =
-      manifest.status === "removed"
+      !fileSystem.dryRun && manifest.status === "removed"
         ? await removeEmptyManagedDirectories(path, name, fileSystem)
         : undefined;
     if (directories !== undefined) results.push(directories);
   }
+  if (fileSystem.dryRun)
+    return {
+      name,
+      status: aggregateUninstallStatus(results),
+      detail: `Preview of ${path}.`,
+      actions: results.map(({ name: _destination, ...action }) => action),
+    };
   const failed = results.find(({ status }) => status === "failed");
   if (failed !== undefined)
     return item(name, "failed", results.map(({ detail }) => detail).join(" "));
@@ -402,7 +428,7 @@ const removeManagedSkillFile = async (
   root: string,
   relativePath: string,
   name: string,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<UninstallItem> => {
   const segments = relativePath.split(/[\\/]/u);
   let parent = root;
@@ -452,6 +478,7 @@ const removeManagedSkillFile = async (
       "retained",
       `Managed path is not a regular file: ${target}.`,
     );
+  if (fileSystem.dryRun) return plannedRemoval(name, target);
   try {
     await fileSystem.remove(target, false);
     return item(name, "removed", `Removed ${target}.`);

@@ -142,6 +142,26 @@ cliTest(
     expect(incompatible.exitCode, incompatible.stdout).toBe(1);
     expect(await readFile(piPath, "utf8")).toBe(piOriginal);
 
+    const preview = await run(root, "--project", project, "--dry-run");
+    expect(preview.exitCode, preview.stdout).toBe(0);
+    expect(preview.json).toMatchObject({
+      status: "planned",
+      items: expect.arrayContaining(
+        [piPath, openCodePath, sharedPath].map((path) =>
+          expect.objectContaining({
+            status: "would_remove",
+            configuration_path: path,
+          }),
+        ),
+      ),
+    });
+    expect(await readFile(piPath, "utf8")).toBe(piOriginal);
+    expect(await readFile(openCodePath, "utf8")).toBe(openCodeOriginal);
+    expect(await readFile(sharedPath, "utf8")).toBe(sharedOriginal);
+    await expect(readFile(`${piPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
     const selected = await run(root, "--project", project);
     expect(selected.exitCode, selected.stdout).toBe(0);
     expect(selected.json).toMatchObject({
