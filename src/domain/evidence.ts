@@ -300,15 +300,20 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
+const evidenceIdIssue = (record: EvidenceSchemaValue) => {
+  const { evidence_id: evidenceId, ...withoutId } = record;
+  if (computeEvidenceId(withoutId) === evidenceId) return undefined;
+  return {
+    code: "custom" as const,
+    path: ["evidence_id"],
+    message: "Evidence semantic identifier does not match its record",
+  };
+};
+
 const authenticatedEvidenceSchema = evidenceSchema.superRefine(
   (evidence, context) => {
-    const { evidence_id: evidenceId, ...withoutId } = evidence;
-    if (computeEvidenceId(withoutId) !== evidenceId)
-      context.addIssue({
-        code: "custom",
-        path: ["evidence_id"],
-        message: "Evidence semantic identifier does not match its record",
-      });
+    const issue = evidenceIdIssue(evidence);
+    if (issue !== undefined) context.addIssue(issue);
   },
 );
 
@@ -318,6 +323,11 @@ export type Evidence<Result extends JsonValue = JsonValue> =
   EvidenceSchemaValue & {
     readonly normalized_result: Result;
   };
+
+/** Retain first-seen ID order and the last record for each ID. */
+export const indexEvidenceById = (records: readonly Evidence[]) =>
+  new Map(records.map((record) => [record.evidence_id, record]));
+
 const immutableEvidenceSnapshots = new WeakMap<object, Evidence>();
 const immutableResultSchema = z
   .custom<JsonValue>(isImmutableJsonSnapshot)
@@ -671,15 +681,8 @@ export const authenticateParsedEvidence = (
   const immutable = immutableEvidenceSnapshots.get(record);
   if (immutable !== undefined) return immutable;
   admitEvidenceRecordFormat(record);
-  const { evidence_id: evidenceId, ...withoutId } = record;
-  if (computeEvidenceId(withoutId) !== evidenceId)
-    throw new z.ZodError([
-      {
-        code: "custom",
-        path: ["evidence_id"],
-        message: "Evidence semantic identifier does not match its record",
-      },
-    ]);
+  const issue = evidenceIdIssue(record);
+  if (issue !== undefined) throw new z.ZodError([issue]);
   if (!seal) return record;
   return rememberImmutableEvidence(freezeOwnedJsonTreeSnapshot(record));
 };

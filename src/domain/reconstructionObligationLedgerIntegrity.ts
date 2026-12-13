@@ -1,5 +1,5 @@
 import { uniqueSorted } from "./canonicalOrdering.js";
-import { CoverageAccumulator } from "./coverageAccumulator.js";
+import { knownCoverage } from "./coverageAccumulator.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { obligationCategories } from "./reconstructionObligationCategories.js";
@@ -68,11 +68,9 @@ export const reconstructionObligationLedgerStatus = (
 
 export const reconstructionObligationCoverage = (
   limitations: readonly string[],
-): ReconstructionObligationLedger["coverage"] => {
-  const coverage = new CoverageAccumulator().recordComplete();
-  for (const limitation of limitations) coverage.recordOmission(limitation);
-  return { status: coverage.finalizeKnown() };
-};
+): ReconstructionObligationLedger["coverage"] => ({
+  status: knownCoverage(limitations.length === 0),
+});
 
 export const reconstructionObligationReports = (
   obligations: readonly ReconstructionObligation[],

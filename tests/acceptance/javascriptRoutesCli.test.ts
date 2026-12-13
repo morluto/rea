@@ -8,7 +8,7 @@ import { metroContext } from "../fixtures/javascriptMetroContext.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/summarySchemas/javascriptRoutesSummarySchema.js";
 
 const routeViewFromEvidence = (evidence: unknown) =>
   javaScriptRoutesViewResultSchema.parse(

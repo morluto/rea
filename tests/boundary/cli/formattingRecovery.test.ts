@@ -3,6 +3,7 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
   captureOutput,
   captureResultOutput,
+  failingDestination,
 } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
@@ -88,16 +89,12 @@ it.each([
 ] as const)(
   "retains the committed receipt when $format cannot encode output (token window: $window)",
   async ({ format, value, window }) => {
-    const { destination, text: readOutput } = captureOutput();
     const receipt = { path: "/authored/retained.json", bytes: 123 };
-    const output = createCliResultOutput(
-      parseCliOutputArguments([
-        "--format",
-        format,
-        ...(window ? ["--token-limit", "1000"] : []),
-      ]),
-      destination,
-    );
+    const { output, text: readOutput } = captureResultOutput([
+      "--format",
+      format,
+      ...(window ? ["--token-limit", "1000"] : []),
+    ]);
     if (output === undefined) throw new Error("Missing output owner");
     await withCliEvidencePublication(async () => {
       recordCliEvidencePublication(receipt);
@@ -223,11 +220,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments([]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write(formattingFailureValue(cause), metadata),
@@ -241,11 +234,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json"]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write({ result: "completed" }, { ...metadata }),
@@ -254,6 +243,31 @@ describe("CLI formatting recovery outcomes", () => {
     expect(output?.failed).toBe(true);
     expect(await output?.recoverFormattingFailure(cause)).toBe(false);
   });
+
+  it.each([
+    { code: "ENOSPC", retryable: true },
+    { code: "EDQUOT", retryable: true },
+    { code: "EFBIG", retryable: false },
+  ] as const)(
+    "classifies TOON $code staging exhaustion",
+    async ({ code, retryable }) => {
+      const cause = Object.assign(new Error("TOON staging failed"), { code });
+      const { output } = captureResultOutput(["--format", "toon"]);
+      if (output === undefined) throw new Error("Missing output owner");
+
+      expect(await output.write(formattingFailureValue(cause), metadata)).toBe(
+        true,
+      );
+      expect(output.error).toMatchObject({
+        code: "resource_constraint",
+        retryable,
+        details: {
+          resource: "capacity",
+          reported_limits: { system_code: code },
+        },
+      });
+    },
+  );
 
   it("retains the original failure identity and ignores large details on recovery", async () => {
     const { output, text: readOutput } = captureResultOutput([]);
@@ -393,8 +407,20 @@ describe("CLI formatting capacity recovery for each presentation", () => {
                 }
               : {}),
           },
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "fixture",
+            allowance: "The JavaScript runtime single-string length limit",
+            allowance_kind: "output",
+          },
         },
       });
+      expect(output.error?.remediation.action).toContain(
+        "This refusal may leave a completed report or Evidence record to retrieve",
+      );
+      expect(output.error?.remediation.action).toContain(
+        "complete CLI JSON can stream the result without this allowance",
+      );
       const text = readOutput();
       expect(text).toContain("resource_constraint");
       expect(text).toContain("--format json");

@@ -1,5 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
@@ -281,7 +282,7 @@ const mayHaveAmpSettings = (path: string): boolean => {
     lstatSync(path);
     return true;
   } catch (cause: unknown) {
-    return !isAbsentClientConfigPath(cause);
+    return !isMissingPathError(cause);
   }
 };
 
@@ -304,7 +305,7 @@ const ampWorkspaceSettingsPath = (
       lstatSync(marker);
       return ok([nearest ?? fallback]);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unknown_project_root",
           scope: "project",
@@ -340,7 +341,7 @@ const devinProjectConfigurationPaths = (
         lstatSync(path);
         return ok(directories.reverse().flatMap(filesIn));
       } catch (cause: unknown) {
-        if (!isAbsentClientConfigPath(cause))
+        if (!isMissingPathError(cause))
           return err({
             kind: "unknown_project_root",
             scope: "project",
@@ -647,7 +648,6 @@ export const clineSettingsDirectory =
       "settings",
     );
   };
-export const clineVscodeSettingsDirectory = clineSettingsDirectory("Code");
 
 /** Flathub's Zed (`dev.zed.Zed`) gets this XDG_CONFIG_HOME inside its sandbox. */
 const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
@@ -1218,25 +1218,18 @@ export const kiloLayeredLocation = async (
   }
 };
 
-/** Candidate layers when relative paths leave the location unresolved. */
-export const kiloCandidatePaths = (
-  context: ClientPathContext,
-): readonly string[] => {
-  try {
-    return kiloDefaultLocation(kiloTableContext(context)).configPaths;
-  } catch (cause: unknown) {
-    kiloPathFailure(cause);
-    return [];
-  }
-};
+const kiloPathList =
+  (field: "configPaths" | "discoveryPaths") =>
+  (context: ClientPathContext): readonly string[] => {
+    try {
+      return kiloDefaultLocation(kiloTableContext(context))[field];
+    } catch (cause: unknown) {
+      kiloPathFailure(cause);
+      return [];
+    }
+  };
 
-export const kiloDiscoveryPaths = (
-  context: ClientPathContext,
-): readonly string[] => {
-  try {
-    return kiloDefaultLocation(kiloTableContext(context)).discoveryPaths;
-  } catch (cause: unknown) {
-    kiloPathFailure(cause);
-    return [];
-  }
-};
+/** Candidate configuration layers in Kilo's load order. */
+export const kiloCandidatePaths = kiloPathList("configPaths");
+
+export const kiloDiscoveryPaths = kiloPathList("discoveryPaths");

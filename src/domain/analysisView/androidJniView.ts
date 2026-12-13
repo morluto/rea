@@ -26,6 +26,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
@@ -38,7 +39,7 @@ import {
   pickSourceOrderedFields,
 } from "./selectViewRows.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 
@@ -90,19 +91,17 @@ type JniReport = z.output<typeof reportSchema>;
 const rowBytes = (row: object): number =>
   jsonValueByteLength(row as unknown as JsonValue);
 
-/** Leading rows within the preview's count and byte allowance. */
-const previewRows = <Row extends object>(
+/** Keep the leading rows admitted within the summary preview limit. */
+const previewRows = <Row>(
   rows: readonly Row[],
-  bytes: number,
-): Row[] => {
-  const kept: Row[] = [];
-  let used = 0;
+  admit: (row: Row) => boolean,
+) => {
+  const preview: Row[] = [];
   for (const row of boundedList(rows, SUMMARY_PREVIEW).items) {
-    used += rowBytes(row);
-    if (used > bytes) break;
-    kept.push(row);
+    if (!admit(row)) break;
+    preview.push(row);
   }
-  return kept;
+  return preview;
 };
 
 /**
@@ -149,17 +148,12 @@ const previewRelations = (report: JniReport) => {
     for (const id of addedDeclarations) declarationIds.add(id);
     return true;
   };
-  const selectedIds: string[] = [];
-  for (const id of boundedList(report.selected_declaration_ids, SUMMARY_PREVIEW)
-    .items) {
-    if (!admit({ id }, [], [id])) break;
-    selectedIds.push(id);
-  }
-  const bindings: JniReport["bindings"] = [];
-  for (const binding of boundedList(report.bindings, SUMMARY_PREVIEW).items) {
-    if (!admit(binding, binding.candidate_ids, [binding.declaration_id])) break;
-    bindings.push(binding);
-  }
+  const selectedIds = previewRows(report.selected_declaration_ids, (id) =>
+    admit({ id }, [], [id]),
+  );
+  const bindings = previewRows(report.bindings, (binding) =>
+    admit(binding, binding.candidate_ids, [binding.declaration_id]),
+  );
   return {
     selectedIds,
     bindings,
@@ -191,9 +185,7 @@ export const projectAndroidJniView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_operation: "inspect_android_jni_bindings" as const,
-    parent_evidence_id: parent.evidenceId,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: report.apk,
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
@@ -213,7 +205,11 @@ export const projectAndroidJniView = (
   if (view.kind === "summary") {
     const { selectedIds, bindings, candidates, declarations } =
       previewRelations(report);
-    const libraries = previewRows(report.libraries, PREVIEW_BYTES.libraries);
+    let libraryBytes = 0;
+    const libraries = previewRows(report.libraries, (row) => {
+      libraryBytes += rowBytes(row);
+      return libraryBytes <= PREVIEW_BYTES.libraries;
+    });
     const counts = {
       declarations: report.declarations.length,
       selected_declarations: report.selected_declaration_ids.length,
@@ -273,8 +269,6 @@ export const projectAndroidJniView = (
         library_inventory: report.library_inventory,
         selection: report.selection,
       },
-      items: [],
-      coverage: PLACEHOLDER_COVERAGE,
     };
     const pick = <Row extends object>(
       source: readonly Row[],
@@ -288,11 +282,7 @@ export const projectAndroidJniView = (
           project,
           candidateIndices: indices,
         },
-        {
-          parentEvidenceId: parent.evidenceId,
-          envelope: envelope as unknown as JsonValue,
-          facet: `JNI ${view.collection}`,
-        },
+        itemsPageOwner(parent.evidenceId, `JNI ${view.collection}`, envelope),
       );
       if (!selected.ok) return selected;
       const { rows, total } = selected.value;

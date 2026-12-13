@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { ANDROID_DTBO_MAGIC } from "../../../src/domain/firmware/androidDtboFormat.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import {
@@ -44,10 +44,7 @@ it("inventories and extracts an Android DTBO image through compiled MCP", async 
     const reply = await call("inspect_artifact", {
       artifact_limits: { android_dtbo: { entry_count: 2 } },
     });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.effective_limits?.android_dtbo?.entry_count).toBe(2);
     expect(inventory.coverage.status).toBe("complete");
@@ -88,10 +85,7 @@ it("inventories and extracts an Android DTBO image through compiled MCP", async 
     ]);
 
     const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(result.containment_verified).toBe(true);
     expect(result.cleanup).toMatchObject({
@@ -131,10 +125,7 @@ it("reports explicit compression and FDT-magic limitations for v1 DTBO entries v
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     const reply = await call("inspect_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({

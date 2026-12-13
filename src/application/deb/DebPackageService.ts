@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -9,18 +10,12 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_deb_package";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class DebPackageService {
-  constructor(readonly provider: DebPackagePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class DebPackageService extends ArtifactProviderService<DebPackagePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -39,20 +34,9 @@ export class DebPackageService {
           report.coverage.ar_members <= input.max_ar_members &&
           report.coverage.control_entries <= input.max_control_entries &&
           report.coverage.data_entries <= input.max_data_entries,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            callerAnalysisParameters(rawInput)(parameters),
-            [
-              {
-                kind: "file-offset-range",
-                start: 0,
-                end: value.artifact.bytes,
-              },
-            ],
-          ),
+        buildEvidence: observedWholeFileEvidenceFor(OPERATION, (parameters) =>
+          callerAnalysisParameters(rawInput)(parameters),
+        ),
       },
       rawInput,
       options,

@@ -38,6 +38,7 @@ import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js"
 import { decodeLimit, isHostLimitFailure } from "../domain/parseFailure.js";
 import { isParseLimit } from "../domain/parseFailureAnalysisError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 
 export interface WebBundleScriptAnalyzer {
   (
@@ -203,19 +204,11 @@ const analyzeJob = async (
               },
             );
           hash.update(chunk);
-          let offset = 0;
-          while (offset < chunk.length) {
-            const written = await handle.write(
-              chunk,
-              offset,
-              chunk.length - offset,
-            );
-            if (written.bytesWritten === 0)
-              throw new Error(
-                "Web bundle worker result write made no progress",
-              );
-            offset += written.bytesWritten;
-          }
+          await writeFileHandleChunk(
+            handle,
+            chunk,
+            () => new Error("Web bundle worker result write made no progress"),
+          );
         }
       },
     );

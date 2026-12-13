@@ -1,4 +1,5 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { SelectorRecovery } from "./selectorRecovery.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type { AmbiguousSelector } from "./analysisRefusal.js";
@@ -417,6 +418,13 @@ export type AnalysisInputErrorOptions = AnalysisErrorOptions &
         readonly conformsToInputContract: true;
         readonly userMessage: string;
         readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly selectorRecovery: SelectorRecovery;
+        readonly remediationAction?: never;
         readonly ambiguousSelector?: never;
       }
     | {

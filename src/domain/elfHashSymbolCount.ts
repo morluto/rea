@@ -18,7 +18,7 @@ export type ElfHashCountFailure =
 
 /** Yields between bounded steps so each driver owns scheduling and cancellation. */
 export type ElfGnuHashCountWalk = Generator<
-  void,
+  undefined,
   Result<number | null, ElfHashCountFailure>,
   void
 >;
@@ -175,7 +175,7 @@ export function* readElfGnuHashSymbolCount(
   let next = steps.next();
   while (!next.done) {
     if (next.value === undefined) {
-      yield;
+      yield undefined;
       next = steps.next(checkpoint);
     } else next = steps.next(read(next.value));
   }

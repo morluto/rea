@@ -18,6 +18,12 @@ import {
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
+import { SCREENSHOT_REGION_PIXEL_VISIT_BUDGET } from "./screenshotRegion.js";
+import {
+  estimateScreenshotRegionBytes,
+  admitScreenshotRegions,
+  compareScreenshotRegions,
+} from "./screenshotRegionDiff.js";
 
 interface DecodedPng {
   readonly width: number;
@@ -44,15 +50,29 @@ const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 export const comparePngScreenshots = (
   input: CompareWebScreenshotsInput,
 ): WebScreenshotDiff => {
-  admitEncodedInputPair(input.before, input.after);
+  const regionMetadataBytes =
+    input.regions === undefined
+      ? undefined
+      : estimateScreenshotRegionBytes(input.regions);
+  admitEncodedInputPair(input.before, input.after, regionMetadataBytes);
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
-  admitPngPair(beforePlan, afterPlan);
+  admitPngPair(beforePlan, afterPlan, regionMetadataBytes);
+  if (input.regions !== undefined)
+    admitScreenshotRegions(
+      beforePlan,
+      afterPlan,
+      input.regions,
+      input.max_region_pixel_visits ??
+        SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
+    );
   const before = decodePng(beforePlan, "retained");
   const after = decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
+      changed_bounds: null,
+      ...(input.regions === undefined ? {} : { region_diffs: null }),
       before: dimensions(before),
       after: dimensions(after),
       channel_threshold: input.channel_threshold,
@@ -63,44 +83,17 @@ export const comparePngScreenshots = (
       mean_absolute_channel_delta: null,
       limitations: limitations(),
     };
-  let changedPixels = 0;
-  let maximumDelta = 0;
-  let totalDelta = 0;
-  for (let offset = 0; offset < before.rgba.length; offset += 4) {
-    let changed = false;
-    for (let channel = 0; channel < 4; channel += 1) {
-      const delta = Math.abs(
-        (before.rgba[offset + channel] ?? 0) -
-          (after.rgba[offset + channel] ?? 0),
-      );
-      totalDelta += delta;
-      maximumDelta = Math.max(maximumDelta, delta);
-      if (delta > input.channel_threshold) changed = true;
-    }
-    if (changed) changedPixels += 1;
-  }
-  const pixels = before.width * before.height;
-  const context = {
+  return {
     before: dimensions(before),
     after: dimensions(after),
     channel_threshold: input.channel_threshold,
-    compared_pixels: pixels,
-    maximum_channel_delta: maximumDelta,
-    mean_absolute_channel_delta: totalDelta / (pixels * 4),
     limitations: limitations(),
-  };
-  if (changedPixels === 0)
-    return {
-      ...context,
-      status: "identical",
-      changed_pixels: 0,
-      changed_ratio: 0,
-    };
-  return {
-    ...context,
-    status: "different",
-    changed_pixels: changedPixels,
-    changed_ratio: changedPixels / pixels,
+    ...compareScreenshotRegions(
+      before,
+      after,
+      input.channel_threshold,
+      input.regions,
+    ),
   };
 };
 
@@ -269,18 +262,26 @@ const decodePng = (
 const admitEncodedInputPair = (
   before: WebScreenshotArtifact,
   after: WebScreenshotArtifact,
+  regionMetadataBytes = 0n,
 ): void => {
-  const sourceBytes = BigInt(before.bytes) + BigInt(after.bytes);
+  const sourceBytes =
+    BigInt(before.bytes) + BigInt(after.bytes) + regionMetadataBytes;
   if (sourceBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
-    throw pngWorkingMemoryError(sourceBytes, null, null);
+    throw pngWorkingMemoryError(sourceBytes, null, null, regionMetadataBytes);
 };
 
-const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
+const admitPngPair = (
+  before: ParsedPng,
+  after: ParsedPng,
+  regionMetadataBytes = 0n,
+): void => {
   // Input buffers remain live for both plans. For each decode, count the
   // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
   // result and any separate RGBA allocation. The first frame has exactly sized
   // pixels; the temporary RGBA frame reuses its inflated rows.
-  const inputBytes = BigInt(before.bytes.byteLength + after.bytes.byteLength);
+  const inputBytes =
+    BigInt(before.bytes.byteLength + after.bytes.byteLength) +
+    regionMetadataBytes;
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
     const compressedBytes = current.compressed.reduce(
       (total, chunk) => total + BigInt(chunk.byteLength),
@@ -301,7 +302,12 @@ const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
     estimate(after, before),
   ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
   if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
-    throw pngWorkingMemoryError(estimateBytes, before, after);
+    throw pngWorkingMemoryError(
+      estimateBytes,
+      before,
+      after,
+      regionMetadataBytes,
+    );
 };
 
 const inflateBufferAllowance = (expectedRawBytes: bigint): bigint => {
@@ -338,6 +344,7 @@ const pngWorkingMemoryError = (
   estimateBytes: bigint,
   before: Pick<ParsedPng, "width" | "height"> | null,
   after: Pick<ParsedPng, "width" | "height"> | null,
+  regionMetadataBytes = 0n,
 ) =>
   new AnalysisResourceConstraintError(
     "compare_web_screenshots",
@@ -347,6 +354,9 @@ const pngWorkingMemoryError = (
       boundary: "png-screenshot-comparison",
       estimated_working_memory_bytes: estimateBytes.toString(),
       maximum_working_memory_bytes: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+      ...(regionMetadataBytes === 0n
+        ? {}
+        : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
       before_dimensions:
         before === null ? null : { width: before.width, height: before.height },
       after_dimensions:
@@ -359,7 +369,9 @@ const pngWorkingMemoryError = (
         limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
         unit: "bytes",
         narrowing:
-          "Capture smaller screenshots or reduce their viewport dimensions.",
+          regionMetadataBytes === 0n
+            ? "Capture smaller screenshots or reduce their viewport dimensions."
+            : "Capture smaller screenshots or compare fewer regions.",
       },
     ),
   );

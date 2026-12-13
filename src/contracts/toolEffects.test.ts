@@ -189,3 +189,13 @@ it("advertises inspect_macho's temporary private operand filesystem writes", () 
     launchesProcess: true,
   });
 });
+
+it("advertises search_instructions with search_bytes' evidence-only effects", () => {
+  const contract = contractNamed("search_instructions");
+  expect(contract?.effects).toEqual(contractNamed("search_bytes")?.effects);
+  expect(contract?.effects).toMatchObject({
+    mutatesTarget: false,
+    mayDiscardData: false,
+  });
+  expect(contract?.annotations.destructiveHint).toBe(false);
+});
