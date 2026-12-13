@@ -46,6 +46,7 @@ import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
   ByteSourceZipReader,
+  Zip64TailReader,
   isZipFileEntry,
   readBoundedZipMember,
   throwZipPackageFailure,
@@ -580,7 +581,7 @@ const parsePackageFile = async (
 
 /** Central-directory listing of one ZIP source under the entry budget. */
 const listZip = async (
-  reader: ZipReader<undefined>,
+  reader: ZipReader<unknown>,
   source: ByteSource,
   budget: EntryBudget,
   signal: AbortSignal | undefined,
@@ -701,7 +702,7 @@ const parseSetup = async (
   );
   const payloadSha256 = await sha256Of(bundle, context.signal);
   const reader = new ZipReader(
-    new ByteSourceZipReader(bundle, context.artifact.path),
+    new Zip64TailReader(new ByteSourceZipReader(bundle, context.artifact.path)),
     ZIP_READER_OPTIONS,
   );
   try {

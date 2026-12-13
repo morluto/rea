@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
+import { optionalZip64Archive } from "../../tests/fixtures/optionalZip64.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   inspectSquirrelPackageInputSchema,
@@ -577,6 +578,18 @@ it.each([
     expect(report.coverage.status).toBe("partial");
   },
 );
+
+it("reads a bundle that ends in an optional ZIP64 tail", async () => {
+  // zip.js alone misplaces the directory for some first-record lengths.
+  const { bundle } = await squirrelBundle();
+  const { bytes } = optionalZip64Archive(bundle, { firstRecordBytes: 76 });
+  const report = reportOf(
+    await inspectFile("Setup.exe", squirrelSetupImage(bytes)),
+  );
+  expect(report.packages).toHaveLength(1);
+  expect(report.releases?.entries).toHaveLength(1);
+  expect(report.coverage.status).toBe("complete");
+});
 
 it("keeps the packages it read when a bundled RELEASES is not UTF-8", async () => {
   const pkg = await squirrelFullPackage();
