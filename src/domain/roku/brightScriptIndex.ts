@@ -1,3 +1,4 @@
+import { RokuReportBudget } from "./RokuReportBudget.js";
 import { ROKU_NETWORK_OBJECTS, type RokuPackage } from "./rokuPackage.js";
 
 type SourceFile = RokuPackage["source_files"][number];
@@ -70,29 +71,33 @@ const splitCode = (line: string): { code: string; masked: string } => {
 };
 
 /**
- * Where each `(` on a line closes and where its first two top-level commas
+ * Where each observed call's `(` closes and where its first two top-level commas
  * are, found in one pass over the string-blanked line so a line of many
  * nested or unclosed calls stays linear.
  */
 type CallShape = { close: number; commas: number[] };
 
-const callShapes = (masked: string): Map<number, CallShape> => {
+const callShapes = (
+  masked: string,
+  relevant: ReadonlySet<number>,
+): Map<number, CallShape> => {
   const shapes = new Map<number, CallShape>();
-  const open: { at: number; paren: boolean; commas: number[] }[] = [];
+  if (relevant.size === 0) return shapes;
+  const open: { at: number; retained: boolean; commas: number[] }[] = [];
   let inString = false;
   for (let at = 0; at < masked.length; at++) {
     const char = masked[at]!;
     if (char === '"') inString = !inString;
     if (inString) continue;
     if (char === "(" || char === "[" || char === "{")
-      open.push({ at, paren: char === "(", commas: [] });
+      open.push({ at, retained: char === "(" && relevant.has(at), commas: [] });
     else if (char === ")" || char === "]" || char === "}") {
       const top = open.pop();
-      if (top?.paren === true && char === ")")
+      if (top?.retained === true && char === ")")
         shapes.set(top.at, { close: at, commas: top.commas });
     } else if (char === ",") {
       const top = open.at(-1);
-      if (top !== undefined && top.commas.length < 2) top.commas.push(at);
+      if (top?.retained === true && top.commas.length < 2) top.commas.push(at);
     }
   }
   return shapes;
@@ -159,10 +164,18 @@ export const indexBrightScript = (
   path: string,
   text: string,
   bytes: number,
+  budget = new RokuReportBudget(),
 ): SourceFile => {
   const functions: IndexedFunction[] = [];
   const observeField: SourceFile["observe_field"] = [];
   const networkUses: SourceFile["network_uses"] = [];
+  const source = budget.retain<SourceFile>({
+    path,
+    bytes,
+    functions,
+    observe_field: observeField,
+    network_uses: networkUses,
+  });
   let current:
     | { fn: IndexedFunction; depth: number; seen: Set<string> }
     | undefined;
@@ -185,7 +198,7 @@ export const indexBrightScript = (
         depth: 1,
         seen: new Set(),
       };
-      functions.push(current.fn);
+      budget.append(functions, current.fn);
       scanFrom = named[0].length;
     }
     const body = masked.slice(scanFrom);
@@ -196,40 +209,42 @@ export const indexBrightScript = (
         const folded = name.toLowerCase();
         if (KEYWORDS.has(folded) || current.seen.has(folded)) continue;
         current.seen.add(folded);
-        current.fn.calls.push(name);
+        budget.append(current.fn.calls, name);
       }
     }
-    const shapes = callShapes(masked);
-    for (const match of masked.matchAll(OBSERVE)) {
+    const observes = [...masked.matchAll(OBSERVE)];
+    const creates = [...masked.matchAll(CREATE_OBJECT)];
+    const relevant = new Set(
+      [...observes, ...creates].map(
+        (match) => match.index + match[0].length - 1,
+      ),
+    );
+    const shapes = callShapes(masked, relevant);
+    for (const match of observes) {
       const [field, handler] = callLiterals(
         code,
         shapes,
         match.index + match[0].length - 1,
       );
-      observeField.push({ line: lineNumber, field, handler });
+      budget.append(observeField, { line: lineNumber, field, handler });
     }
-    for (const match of masked.matchAll(CREATE_OBJECT)) {
+    for (const match of creates) {
       const [name] = callLiterals(
         code,
         shapes,
         match.index + match[0].length - 1,
       );
       const object = NETWORK_BY_NAME.get(name?.toLowerCase() ?? "");
-      if (object !== undefined) networkUses.push({ line: lineNumber, object });
+      if (object !== undefined)
+        budget.append(networkUses, { line: lineNumber, object });
     }
     if (current !== undefined) {
       current.depth -= [...body.matchAll(END)].length;
       if (current.depth <= 0) {
-        current.fn.end_line = lineNumber;
+        current.fn.end_line = budget.replace(current.fn.end_line, lineNumber);
         current = undefined;
       }
     }
   }
-  return {
-    path,
-    bytes,
-    functions,
-    observe_field: observeField,
-    network_uses: networkUses,
-  };
+  return source;
 };

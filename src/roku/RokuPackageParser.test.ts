@@ -1,3 +1,4 @@
+import { RokuReportBudget } from "../domain/roku/RokuReportBudget.js";
 import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -498,3 +499,120 @@ it("indexes a line of deeply nested calls in linear time", () => {
   const file = indexBrightScript("source/a.brs", line, line.length);
   expect(file.network_uses).toEqual([{ line: 2, object: "roUrlTransfer" }]);
 }, 5_000);
+
+it.each(["plain", "😀"])(
+  "uses the XML owner's component line after a %s comment",
+  async (prefix) => {
+    const report = await parse(
+      await rokuPackageFixture({
+        "components/HomeScene.xml": null,
+        "components/BaseScene.xml":
+          '<?xml version="1.0"?>\n<!-- ' +
+          prefix +
+          ' <component name="Old"> -->\n\n<component name="BaseScene" extends="Scene" />\n',
+      }),
+    );
+    expect(report.components).toMatchObject([{ name: "BaseScene", line: 4 }]);
+  },
+);
+
+it("keeps component Main functions without declaring them application entry points", async () => {
+  const report = await parse(
+    await rokuPackageFixture({
+      "components/Local.brs": "sub Main()\nend sub\n",
+    }),
+  );
+  expect(
+    report.source_files.find(({ path }) => path === "components/Local.brs")
+      ?.functions,
+  ).toMatchObject([{ name: "Main" }]);
+  expect(report.entry_points.map(({ path }) => path)).toEqual([
+    "source/main.brs",
+  ]);
+});
+
+it("counts malformed manifest warnings in the report budget", async () => {
+  const bytes = await rokuPackageFixture({
+    manifest: "bad line\n".repeat(100),
+  });
+  await expect(parse(bytes, { max_report_bytes: 2048 })).rejects.toMatchObject({
+    failure: {
+      kind: "limit",
+      limit: { name: "max_report_bytes", maximum: 2048 },
+    },
+  });
+  const report = await parse(bytes, { max_report_bytes: 64 * 1024 });
+  expect(
+    report.limitations.filter((line) => line.startsWith("Manifest line ")),
+  ).toHaveLength(100);
+});
+
+it("counts derived component facts and admits the exact complete JSON size", async () => {
+  const bytes = await rokuPackageFixture({
+    "components/BaseScene.xml":
+      '<component name="BaseScene" extends="HomeScene"/>',
+    "components/Duplicate.xml":
+      '<component name="HomeScene" extends="BaseScene"/>',
+  });
+  const report = await parse(bytes);
+  expect(report.duplicate_component_names).toEqual(["HomeScene"]);
+  expect(report.extends_cycles).toHaveLength(1);
+  const size = Buffer.byteLength(JSON.stringify(report));
+  expect(await parse(bytes, { max_report_bytes: size })).toEqual(report);
+  await expect(
+    parse(bytes, { max_report_bytes: size - 1 }),
+  ).rejects.toMatchObject({
+    failure: { kind: "limit", limit: { name: "max_report_bytes" } },
+  });
+});
+
+it("stops indexing declarations when the report cannot retain the next row", () => {
+  class CountingBudget extends RokuReportBudget {
+    rows = 0;
+    override append<T>(values: T[], value: T): void {
+      super.append(values, value);
+      this.rows++;
+    }
+  }
+  const budget = new CountingBudget(1024);
+  const text = "sub F()\nend sub\n".repeat(1000);
+  expect(() =>
+    indexBrightScript("source/many.brs", text, text.length, budget),
+  ).toThrow(/report budget/u);
+  expect(budget.rows).toBeGreaterThan(0);
+  expect(budget.rows).toBeLessThan(20);
+});
+
+it("keeps irrelevant parentheses out of the retained report", () => {
+  const text = [
+    "sub A()",
+    "(".repeat(1000) + "1" + ")".repeat(1000),
+    "end sub",
+  ].join("\n");
+  const file = indexBrightScript("source/a.brs", text, text.length);
+  expect(
+    indexBrightScript(
+      "source/a.brs",
+      text,
+      text.length,
+      new RokuReportBudget(Buffer.byteLength(JSON.stringify(file))),
+    ),
+  ).toEqual(file);
+  expect(file.observe_field).toEqual([]);
+  expect(file.network_uses).toEqual([]);
+});
+
+it("uses the XML owner's line positions for CRLF comments", async () => {
+  const report = await parse(
+    await rokuPackageFixture({
+      "components/HomeScene.xml": null,
+      "components/BaseScene.xml": [
+        '<?xml version="1.0"?>',
+        "<!-- emoji: 🦊 -->",
+        "",
+        '<component name="BaseScene" extends="Scene" />',
+      ].join("\r\n"),
+    }),
+  );
+  expect(report.components).toMatchObject([{ name: "BaseScene", line: 4 }]);
+});

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { rokuPackageSchema } from "../../../src/domain/roku/rokuPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -107,17 +109,94 @@ mcpTest(
           network_use_count: 2,
         },
       });
-      const complete = await client.callTool({
-        name: "inspect_roku_package",
-        arguments: { path, detail: "complete" },
-      });
+      const chunks: string[] = [];
+      let offset = 0;
+      for (;;) {
+        const response = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: view.parent_evidence_id,
+            },
+            view: { kind: "evidence-json", offset, limit: 2048 },
+          },
+        });
+        expect(response.isError, JSON.stringify(response.content)).not.toBe(
+          true,
+        );
+        const page = z
+          .object({
+            normalized_result: z.object({
+              kind: z.literal("evidence-json"),
+              parent_evidence_id: z.literal(view.parent_evidence_id),
+              text: z.string(),
+              coverage: z.object({ next_offset: z.number().nullable() }),
+            }),
+          })
+          .parse(response.structuredContent).normalized_result;
+        chunks.push(page.text);
+        if (page.coverage.next_offset === null) break;
+        expect(page.coverage.next_offset).toBeGreaterThan(offset);
+        offset = page.coverage.next_offset;
+      }
       const evidence = completeRokuEvidenceSchema.parse(
-        complete.structuredContent,
+        JSON.parse(chunks.join("")),
       );
+
       expect(evidence.evidence_id).toBe(view.parent_evidence_id);
       expect(evidence.normalized_result.contents).toHaveLength(
         view.summary.content_count,
       );
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
+  "refuses unretained manifest warnings and recovers when the caller raises the limit",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const root = await createTestTempDirectory("rea-roku-mcp-budget-");
+      const path = join(root, "channel.zip");
+      await writeFile(
+        path,
+        await rokuPackageFixture({ manifest: "bad line\n".repeat(100) }),
+      );
+      const refused = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, max_report_bytes: 2048 },
+      });
+      expect(refused.isError).toBe(true);
+      expect(parseMcpToolError(refused).error).toMatchObject({
+        details: {
+          limit: { parameter: "max_report_bytes", effective_value: 2048 },
+        },
+      });
+      const response = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, max_report_bytes: 64 * 1024 },
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const report = completeRokuEvidenceSchema.parse(
+        response.structuredContent,
+      ).normalized_result;
+      expect(
+        report.limitations.filter((line) => line.startsWith("Manifest line ")),
+      ).toHaveLength(100);
+      const size = Buffer.byteLength(JSON.stringify(report));
+      const exact = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, max_report_bytes: size },
+      });
+      expect(exact.isError, JSON.stringify(exact.content)).not.toBe(true);
+      const short = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, max_report_bytes: size - 1 },
+      });
+      expect(short.isError).toBe(true);
     } finally {
       await session.close();
     }

@@ -49,8 +49,7 @@ import {
 } from "../domain/roku/rokuPackage.js";
 import { parseRokuManifest } from "../domain/roku/rokuManifest.js";
 import { indexBrightScript } from "../domain/roku/brightScriptIndex.js";
-import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import { RokuReportBudget } from "../domain/roku/RokuReportBudget.js";
 
 type Component = RokuPackage["components"][number];
 type Unparsed = RokuPackage["unparsed_members"][number];
@@ -179,20 +178,6 @@ export const resolveRokuScriptUri = (
   return normalized;
 };
 
-// Blank comments, CDATA and processing instructions (keeping newlines), so a
-// `<component` written inside them is not taken for the root tag.
-const markupOnly = (text: string): string =>
-  text.replace(
-    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/gu,
-    (match) => match.replace(/[^\n]/gu, " "),
-  );
-
-const lineOf = (text: string, index: number): number => {
-  let line = 1;
-  for (let at = 0; at < index; at++) if (text.charCodeAt(at) === 10) line++;
-  return line;
-};
-
 type ComponentParse =
   | { readonly component: Component }
   | { readonly reason: Unparsed["reason"] }
@@ -203,11 +188,11 @@ const parseComponent = (
   text: string,
   presentPaths: ReadonlySet<string>,
   maximumNodes: number,
+  budget: RokuReportBudget,
 ): ComponentParse => {
-  const normalized = text.replace(/\r\n?/gu, "\n");
   // Every XML node takes at least one source byte, so the caller's source
   // budget also bounds the node count; there is no separate node ceiling.
-  const parsed = parseXmlDocumentWithinNodeLimit(normalized, {
+  const parsed = parseXmlDocumentWithinNodeLimit(text, {
     maximumNodes,
     lineEndings: "normalize",
   });
@@ -224,62 +209,57 @@ const parseComponent = (
   if (name === null)
     return { limitation: ROKU_LIMITATIONS.unnamedComponent(path) };
   const iface = xmlFirstChildNamed(root, "interface");
-  const scripts: Component["scripts"] = [];
-  let inline = 0;
+  const component = budget.retain<Component>({
+    name,
+    extends: xmlTrimmedAttribute(root, "extends"),
+    extends_component: false,
+    path,
+    line: root.lineNumber ?? null,
+    interface_fields: [],
+    interface_functions: [],
+    scripts: [],
+    inline_scripts: 0,
+  });
   for (const script of xmlChildrenNamed(root, "script")) {
     const uri = script.getAttribute("uri");
     if (uri === null) {
-      inline++;
+      component.inline_scripts = budget.replace(
+        component.inline_scripts,
+        component.inline_scripts + 1,
+      );
       continue;
     }
     const resolved = resolveRokuScriptUri(uri.trim(), path);
-    scripts.push({
+    budget.append(component.scripts, {
       uri,
       path: resolved === "" ? null : resolved,
       present: resolved !== null && presentPaths.has(resolved),
     });
   }
-  const start = /<component\b/u.exec(markupOnly(normalized));
-  return {
-    component: {
-      name,
-      extends: xmlTrimmedAttribute(root, "extends"),
-      extends_component: false,
-      path,
-      line: start === null ? null : lineOf(normalized, start.index),
-      interface_fields:
-        iface === undefined
-          ? []
-          : xmlChildrenNamed(iface, "field").flatMap((field) => {
-              const id = xmlTrimmedAttribute(field, "id");
-              return id === null
-                ? []
-                : [
-                    {
-                      id,
-                      type: xmlTrimmedAttribute(field, "type"),
-                      on_change: xmlTrimmedAttribute(field, "onChange"),
-                      always_notify: xmlTrimmedAttribute(field, "alwaysNotify"),
-                      alias: xmlTrimmedAttribute(field, "alias"),
-                    },
-                  ];
-            }),
-      interface_functions:
-        iface === undefined
-          ? []
-          : xmlChildrenNamed(iface, "function").flatMap((fn) => {
-              const fnName = xmlTrimmedAttribute(fn, "name");
-              return fnName === null ? [] : [fnName];
-            }),
-      scripts,
-      inline_scripts: inline,
-    },
-  };
+  if (iface !== undefined) {
+    for (const field of xmlChildrenNamed(iface, "field")) {
+      const id = xmlTrimmedAttribute(field, "id");
+      if (id !== null)
+        budget.append(component.interface_fields, {
+          id,
+          type: xmlTrimmedAttribute(field, "type"),
+          on_change: xmlTrimmedAttribute(field, "onChange"),
+          always_notify: xmlTrimmedAttribute(field, "alwaysNotify"),
+          alias: xmlTrimmedAttribute(field, "alias"),
+        });
+    }
+    for (const fn of xmlChildrenNamed(iface, "function")) {
+      const fnName = xmlTrimmedAttribute(fn, "name");
+      if (fnName !== null) budget.append(component.interface_functions, fnName);
+    }
+  }
+  return { component };
 };
 
 /** Each `extends` cycle among package components, once, from its least name. */
 export const rokuExtendsCycles = (
   components: readonly Pick<Component, "name" | "extends">[],
+  budget = new RokuReportBudget(),
 ): string[][] => {
   const parent = new Map<string, string | null>();
   for (const component of components)
@@ -304,7 +284,10 @@ export const rokuExtendsCycles = (
         let least = 0;
         for (let index = 1; index < cycle.length; index++)
           if (cycle[index]! < cycle[least]!) least = index;
-        cycles.push([...cycle.slice(least), ...cycle.slice(0, least)]);
+        budget.append(cycles, [
+          ...cycle.slice(least),
+          ...cycle.slice(0, least),
+        ]);
         break;
       }
       position.set(at, chain.length);
@@ -380,27 +363,51 @@ export const parseRokuPackage = async (
             (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
           ),
     );
-    limitations.push(...listing.limitations);
+    const budget = new RokuReportBudget(input.max_report_bytes);
+    const report = budget.retain<RokuPackage>({
+      artifact,
+      manifest: null,
+      identity: null,
+      manifest_entries: [],
+      components: [],
+      duplicate_component_names: [],
+      extends_cycles: [],
+      source_files: [],
+      entry_points: [],
+      contents: [],
+      member_kind_counts: emptyKindCounts(),
+      unparsed_members: [],
+      duplicate_paths: [],
+      coverage: {
+        status: listing.status,
+        entries: 0,
+        examined_source_bytes: 0,
+      },
+      limitations,
+    });
+    for (const limitation of listing.limitations)
+      budget.append(limitations, limitation);
     const files: InventoriedMember[] = [];
-    const contents: RokuPackage["contents"] = [];
+    const contents = report.contents;
     const pathCounts = new Map<string, number>();
-    const kindCounts = emptyKindCounts();
+    const kindCounts = report.member_kind_counts;
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
       const path = rokuPackageLogicalPath(sourceName);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
-        limitations.push(
+        budget.append(
+          limitations,
           `ZIP member ${JSON.stringify(sourceName)}: ${limitation}`,
         );
       const traverses = rokuPackagePathTraverses(sourceName);
       const kind = rokuPackagePathKind(path);
       pathCounts.set(path, (pathCounts.get(path) ?? 0) + 1);
-      kindCounts[kind] += 1;
+      kindCounts[kind] = budget.replace(kindCounts[kind], kindCounts[kind] + 1);
       const encrypted = entry.encrypted === true;
       files.push({ entry, sourceName, path, kind, traverses, encrypted });
-      contents.push({
+      budget.append(contents, {
         name: sourceName,
         path,
         uncompressed_size: zipMemberSize(entry.uncompressedSize),
@@ -410,13 +417,18 @@ export const parseRokuPackage = async (
         traverses,
       });
     }
-    const duplicatePaths = [...pathCounts.entries()]
-      .filter(([, count]) => count > 1)
-      .map(([path]) => path);
-    for (const path of duplicatePaths)
-      limitations.push(ROKU_LIMITATIONS.duplicatePath(path));
+    const duplicatePaths = report.duplicate_paths;
+    for (const [path, count] of pathCounts) {
+      if (count <= 1) continue;
+      budget.append(duplicatePaths, path);
+      budget.append(limitations, ROKU_LIMITATIONS.duplicatePath(path));
+    }
+    report.coverage.entries = budget.replace(
+      report.coverage.entries,
+      contents.length,
+    );
     const presentPaths = new Set(files.map((file) => file.path));
-    const unparsed: Unparsed[] = [];
+    const unparsed = report.unparsed_members;
     const reported = new Set<string>();
     // Members the parser cannot read are reported once, whatever their kind.
     const refuse = (
@@ -427,8 +439,8 @@ export const parseRokuPackage = async (
       const key = `${file.path}\u0000${reason}`;
       if (reported.has(key)) return;
       reported.add(key);
-      unparsed.push({ path: file.path, kind: file.kind, reason });
-      if (limitation !== undefined) limitations.push(limitation);
+      budget.append(unparsed, { path: file.path, kind: file.kind, reason });
+      if (limitation !== undefined) budget.append(limitations, limitation);
     };
     const readable = (file: InventoriedMember): boolean => {
       if (file.traverses)
@@ -441,37 +453,14 @@ export const parseRokuPackage = async (
       return false;
     };
 
-    // Package-controlled source can declare far more rows than its decoded
-    // bytes suggest, so each fact group is measured before the report keeps
-    // it and the read is refused rather than truncated.
-    let reportBytes = 0;
-    const retain = <T>(value: T): T => {
-      reportBytes += jsonValueByteLength(
-        value as JsonValue,
-        input.max_report_bytes - reportBytes + 1,
-      );
-      if (reportBytes > input.max_report_bytes)
-        throw decodeLimit(
-          ROKU_PACKAGE_FORMAT,
-          `Roku package facts exceed the ${String(input.max_report_bytes)}-byte report budget.`,
-          {
-            name: "max_report_bytes",
-            maximum: input.max_report_bytes,
-            required: reportBytes,
-          },
-        );
-      return value;
-    };
-    retain(contents);
-
-    let manifest: RokuPackage["manifest"] = null;
-    let identity: RokuPackage["identity"] = null;
-    let manifestEntries: RokuPackage["manifest_entries"] = [];
     const manifestFile = files.find((file) => file.kind === "manifest");
     if (manifestFile === undefined)
-      limitations.push(ROKU_LIMITATIONS.noManifest);
+      budget.append(limitations, ROKU_LIMITATIONS.noManifest);
     else if (!readable(manifestFile))
-      manifest = { path: "manifest", bytes: null };
+      report.manifest = budget.replace(report.manifest, {
+        path: "manifest",
+        bytes: null,
+      });
     else {
       const decoded = await readMemberBytes(
         manifestFile.entry,
@@ -480,21 +469,21 @@ export const parseRokuPackage = async (
         "Selected manifest",
         "max_manifest_bytes",
       );
-      manifest = { path: "manifest", bytes: decoded.length };
+      report.manifest = budget.replace(report.manifest, {
+        path: "manifest",
+        bytes: decoded.length,
+      });
       const text = decodeText(decoded);
       if (text === undefined)
         refuse(manifestFile, "not_utf8", ROKU_LIMITATIONS.manifestNotUtf8);
       else {
-        const parsed = parseRokuManifest(text);
-        identity = parsed.identity;
-        manifestEntries = retain(parsed.entries);
-        for (const limitation of parsed.limitations)
-          limitations.push(limitation);
+        const parsed = parseRokuManifest(text, budget, limitations);
+        report.identity = parsed.identity;
+        report.manifest_entries = parsed.entries;
       }
     }
 
     const expansion = new Budget(artifactExpansionBudgetBytes(bytes.length));
-    let examined = 0;
     // Decode one source member within its own budget and the package's
     // total decode budget; a member that does not fit is listed, not parsed.
     const readSource = async (
@@ -547,17 +536,20 @@ export const parseRokuPackage = async (
         throw cause;
       }
       expansion.chargeOverCommitting(decoded.length);
-      examined += decoded.length;
+      report.coverage.examined_source_bytes = budget.replace(
+        report.coverage.examined_source_bytes,
+        report.coverage.examined_source_bytes + decoded.length,
+      );
       const text = decodeText(decoded);
       if (text === undefined)
         refuse(file, "not_utf8", ROKU_LIMITATIONS.notUtf8(file.path));
       return text;
     };
 
-    const components: Component[] = [];
-    const sourceFiles: RokuPackage["source_files"] = [];
+    const components = report.components;
+    const sourceFiles = report.source_files;
     for (const file of files) {
-      if (file.kind === "nested_archive") {
+      if (file.kind === "nested_archive" && readable(file)) {
         refuse(
           file,
           "nested_archive",
@@ -568,8 +560,9 @@ export const parseRokuPackage = async (
       if (file.kind === "brightscript") {
         const text = await readSource(file);
         if (text !== undefined)
-          sourceFiles.push(
-            retain(indexBrightScript(file.path, text, Buffer.byteLength(text))),
+          budget.appendRetained(
+            sourceFiles,
+            indexBrightScript(file.path, text, Buffer.byteLength(text), budget),
           );
         continue;
       }
@@ -586,6 +579,7 @@ export const parseRokuPackage = async (
         text,
         presentPaths,
         input.max_source_bytes,
+        budget,
       );
       if ("reason" in parsed)
         refuse(
@@ -595,11 +589,12 @@ export const parseRokuPackage = async (
             ? ROKU_LIMITATIONS.xmlDepthLimit(file.path)
             : ROKU_LIMITATIONS.malformedXml(file.path),
         );
-      else if ("limitation" in parsed) limitations.push(parsed.limitation);
+      else if ("limitation" in parsed)
+        budget.append(limitations, parsed.limitation);
       else {
-        components.push(retain(parsed.component));
+        budget.appendRetained(components, parsed.component);
         if (parsed.component.inline_scripts > 0)
-          limitations.push(ROKU_LIMITATIONS.inlineScripts(file.path));
+          budget.append(limitations, ROKU_LIMITATIONS.inlineScripts(file.path));
       }
     }
 
@@ -609,53 +604,43 @@ export const parseRokuPackage = async (
       if (paths === undefined) byName.set(component.name, [component.path]);
       else paths.push(component.path);
     }
-    const duplicateNames = [...byName.entries()]
-      .filter(([, paths]) => paths.length > 1)
-      .map(([name, paths]) => {
-        limitations.push(ROKU_LIMITATIONS.duplicateComponent(name, paths));
-        return name;
-      });
-    const linked = components.map((component) => ({
-      ...component,
-      extends_component:
+    for (const [name, paths] of byName) {
+      if (paths.length <= 1) continue;
+      budget.append(report.duplicate_component_names, name);
+      budget.append(
+        limitations,
+        ROKU_LIMITATIONS.duplicateComponent(name, paths),
+      );
+    }
+    for (const component of components)
+      component.extends_component = budget.replace(
+        component.extends_component,
         component.extends !== null && byName.has(component.extends),
-    }));
-    const cycles = rokuExtendsCycles(linked);
-    for (const cycle of cycles)
-      limitations.push(ROKU_LIMITATIONS.extendsCycle([...cycle, cycle[0]!]));
+      );
+    report.extends_cycles = rokuExtendsCycles(components, budget);
+    for (const cycle of report.extends_cycles)
+      budget.append(
+        limitations,
+        ROKU_LIMITATIONS.extendsCycle([...cycle, cycle[0]!]),
+      );
 
-    const entryPoints: RokuPackage["entry_points"] = sourceFiles.flatMap(
-      (file) =>
-        file.functions
-          .filter((fn) =>
-            (ROKU_ENTRY_POINT_NAMES as readonly string[]).includes(
-              fn.name.toLowerCase(),
-            ),
+    for (const file of sourceFiles) {
+      if (!file.path.toLowerCase().startsWith("source/")) continue;
+      for (const fn of file.functions) {
+        if (
+          (ROKU_ENTRY_POINT_NAMES as readonly string[]).includes(
+            fn.name.toLowerCase(),
           )
-          .map((fn) => ({ name: fn.name, path: file.path, line: fn.line })),
-    );
-
-    return {
-      artifact,
-      manifest,
-      identity,
-      manifest_entries: manifestEntries,
-      components: linked,
-      duplicate_component_names: duplicateNames,
-      extends_cycles: cycles,
-      source_files: sourceFiles,
-      entry_points: entryPoints,
-      contents,
-      member_kind_counts: kindCounts,
-      unparsed_members: unparsed,
-      duplicate_paths: duplicatePaths,
-      coverage: {
-        status: listing.status,
-        entries: contents.length,
-        examined_source_bytes: examined,
-      },
-      limitations,
-    };
+        )
+          budget.append(report.entry_points, {
+            name: fn.name,
+            path: file.path,
+            line: fn.line,
+          });
+      }
+    }
+    budget.verify(report);
+    return report;
   } finally {
     await reader.close().catch(() => undefined);
   }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Count all retained Roku package facts against the caller's report budget, preserve XML source line positions, and keep component-local functions out of channel entry points. [#17064](https://github.com/morluto/rea/pull/17064).
+
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
 
 ### Highlights
