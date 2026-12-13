@@ -665,8 +665,8 @@ export class PlaywrightScenarioStorage {
   ): Promise<void> {
     if (this.#closed) return;
     // Newly auto-attached targets block renderer replies until
-    // Runtime.runIfWaitingForDebugger, so pipeline setup and resume together
-    // unless canAccessOpener requires pre-resume seeding on initial about:blank.
+    // Runtime.runIfWaitingForDebugger, so pipeline setup and resume together.
+    // The private script pause owns seeding, including existing opener contexts.
     const setup = [
       target.send("Page.enable"),
       target.send("Runtime.enable"),
@@ -674,6 +674,7 @@ export class PlaywrightScenarioStorage {
       target.send("Page.addScriptToEvaluateOnNewDocument", {
         worldName: this.#sourceUrl,
         source: `(() => {\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`,
+        runImmediately: canAccessOpener,
       }),
       target.send("Target.setAutoAttach", {
         autoAttach: true,
@@ -682,48 +683,12 @@ export class PlaywrightScenarioStorage {
         filter: [{ type: "iframe", exclude: false }, { exclude: true }],
       }),
     ];
-    if (!waitingForDebugger || !canAccessOpener) {
-      await Promise.all([
-        ...setup,
-        ...(waitingForDebugger
-          ? [target.send("Runtime.runIfWaitingForDebugger")]
-          : []),
-      ]);
-      return;
-    }
-
-    await Promise.all(setup);
-    let primaryFailure: unknown;
-    let hasPrimaryFailure = false;
-    try {
-      await this.seedInitialContexts(target);
-    } catch (cause: unknown) {
-      primaryFailure = cause;
-      hasPrimaryFailure = true;
-    }
-    let resumeFailure: unknown;
-    try {
-      await withPlaywrightExecutionBoundary(
-        () =>
-          target.send(
-            "Runtime.runIfWaitingForDebugger",
-            undefined,
-            STORAGE_CLEANUP_TIMEOUT_MS,
-          ),
-        STORAGE_CLEANUP_TIMEOUT_MS,
-      );
-    } catch (cause: unknown) {
-      resumeFailure = cause;
-    }
-    if (hasPrimaryFailure && resumeFailure !== undefined)
-      throw new AggregateError(
-        [primaryFailure, resumeFailure],
-        "Storage initialization and target resume both failed",
-        { cause: primaryFailure },
-      );
-    if (this.signal?.aborted === true && resumeFailure === undefined) return;
-    if (hasPrimaryFailure) throw primaryFailure;
-    if (resumeFailure !== undefined) throw resumeFailure;
+    await Promise.all([
+      ...setup,
+      ...(waitingForDebugger
+        ? [target.send("Runtime.runIfWaitingForDebugger")]
+        : []),
+    ]);
   }
 
   private sendObserved<M extends CdpCommand>(
@@ -875,25 +840,6 @@ export class PlaywrightScenarioStorage {
             "protocol_error",
             { cause },
           );
-  }
-
-  private seedInitialContexts(target: StorageTarget): Promise<void> {
-    if (this.#closed || target.contexts.size === 0) return Promise.resolve();
-    this.#generation += 1;
-    const step = this.#work.then(async () => {
-      for (const context of target.contexts.values()) {
-        if (this.#closed) return;
-        await this.seedContext(target, context, (expression) =>
-          this.sendObserved(target, "Runtime.evaluate", {
-            contextId: context.id,
-            expression,
-            returnByValue: true,
-          }),
-        );
-      }
-    });
-    this.#work = step.catch(() => undefined);
-    return step;
   }
 
   private async seedPausedFrame(

@@ -770,6 +770,35 @@ class FakeBrowserCdp implements StorageBrowserConnection {
         sessionId,
       );
     }
+    if (
+      method === "Page.addScriptToEvaluateOnNewDocument" &&
+      sessionId !== undefined &&
+      this.initialContextSessions.has(sessionId) &&
+      (params as { readonly runImmediately?: boolean }).runImmediately === true
+    ) {
+      const worldName = (params as { readonly worldName: string }).worldName;
+      this.emitEvent(
+        "Debugger.scriptParsed",
+        {
+          scriptId: "initial-seed-script",
+          executionContextId: 9,
+          url: worldName,
+        },
+        sessionId,
+      );
+      this.emitEvent(
+        "Debugger.paused",
+        {
+          callFrames: [
+            {
+              callFrameId: "initial-seed-frame",
+              location: { scriptId: "initial-seed-script" },
+            },
+          ],
+        },
+        sessionId,
+      );
+    }
     const result = admitCdpReply(
       method,
       this.resultFor(method),
@@ -1381,69 +1410,93 @@ it("fails closed in launch mode if storageCdpEndpoint is missing", async () => {
   });
 });
 
-it("seeds canAccessOpener initial about:blank contexts before resuming and still resumes on denial", async () => {
-  const origin = "https://storage.example.test";
-  const browserCdp = new FakeBrowserCdp();
-  browserCdp.initialContextSessions.add("wopen-popup-session");
-  browserCdp.frameTree = {
-    frame: { id: "wopen-popup-session-frame", securityOrigin: origin },
-  };
-  const { owner, contextApi } = await createLaunchedStorage(browserCdp);
-  if (owner === undefined) throw new Error("Expected storage owner");
+it.each([false, true])(
+  "seeds opener contexts through the private pause while setup is blocked (early context: %s)",
+  async (earlyContext) => {
+    const origin = "https://storage.example.test";
+    const browserCdp = new FakeBrowserCdp();
+    if (earlyContext)
+      browserCdp.initialContextSessions.add("wopen-popup-session");
+    browserCdp.frameTree = {
+      frame: { id: "wopen-popup-session-frame", securityOrigin: origin },
+    };
+    const { owner, contextApi } = await createLaunchedStorage(browserCdp);
+    if (owner === undefined) throw new Error("Expected storage owner");
 
-  browserCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "wopen-popup-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "wopen-popup-target",
-      type: "page",
-      browserContextId: "ctx-1",
-      canAccessOpener: true,
-    },
-  });
-  contextApi.emit("page", new FakePage("wopen-popup-target"));
-  await owner.settle();
+    browserCdp.holdMethod = "Page.enable";
+    browserCdp.emitEvent("Target.attachedToTarget", {
+      sessionId: "wopen-popup-session",
+      waitingForDebugger: true,
+      targetInfo: {
+        targetId: "wopen-popup-target",
+        type: "page",
+        browserContextId: "ctx-1",
+        canAccessOpener: true,
+      },
+    });
+    contextApi.emit("page", new FakePage("wopen-popup-target"));
+    expect(
+      browserCdp.calls.some(
+        (call) =>
+          call.sessionId === "wopen-popup-session" &&
+          call.method === "Runtime.runIfWaitingForDebugger",
+      ),
+    ).toBe(true);
+    if (!earlyContext) emitFlatSeedPause(browserCdp, "wopen-popup-session", "");
+    browserCdp.releaseHeldReplies();
+    await owner.settle();
 
-  const popupMethods = browserCdp.calls
-    .filter((c) => c.sessionId === "wopen-popup-session")
-    .map((c) => c.method);
-  expect(popupMethods).toContain("Runtime.evaluate");
-  expect(popupMethods.indexOf("Runtime.evaluate")).toBeLessThan(
-    popupMethods.indexOf("Runtime.runIfWaitingForDebugger"),
-  );
-  expect(owner.limitations()).toEqual([]);
-  await owner.close();
+    const popupMethods = browserCdp.calls
+      .filter((c) => c.sessionId === "wopen-popup-session")
+      .map((c) => c.method);
+    expect(popupMethods).toContain("Debugger.evaluateOnCallFrame");
+    expect(
+      popupMethods.indexOf("Runtime.runIfWaitingForDebugger"),
+    ).toBeLessThan(popupMethods.indexOf("Debugger.evaluateOnCallFrame"));
+    expect(popupMethods.indexOf("Debugger.evaluateOnCallFrame")).toBeLessThan(
+      popupMethods.indexOf("Debugger.resume"),
+    );
+    expect(owner.limitations()).toEqual([]);
+    await owner.close();
 
-  const deniedCdp = new FakeBrowserCdp();
-  deniedCdp.initialContextSessions.add("denied-wopen-session");
-  deniedCdp.frameTree = {
-    frame: { id: "denied-wopen-session-frame", securityOrigin: origin },
-  };
-  deniedCdp.evaluateException = { text: "SecurityError: storage denied" };
-  const { owner: deniedOwner } = await createLaunchedStorage(deniedCdp);
-  deniedCdp.emitEvent("Target.attachedToTarget", {
-    sessionId: "denied-wopen-session",
-    waitingForDebugger: true,
-    targetInfo: {
-      targetId: "denied-wopen-target",
-      type: "page",
-      browserContextId: "ctx-1",
-      canAccessOpener: true,
-    },
-  });
-  await expect(deniedOwner?.settle()).rejects.toMatchObject({
-    _tag: "BrowserObservationError",
-    reason: "protocol_error",
-  });
-  expect(
-    deniedCdp.calls.some(
-      (c) =>
-        c.sessionId === "denied-wopen-session" &&
-        c.method === "Runtime.runIfWaitingForDebugger",
-    ),
-  ).toBe(true);
-  await deniedOwner?.close();
-});
+    const deniedCdp = new FakeBrowserCdp();
+    deniedCdp.initialContextSessions.add("denied-wopen-session");
+    deniedCdp.frameTree = {
+      frame: { id: "denied-wopen-session-frame", securityOrigin: origin },
+    };
+    deniedCdp.evaluateException = { text: "SecurityError: storage denied" };
+    const { owner: deniedOwner } = await createLaunchedStorage(deniedCdp);
+    deniedCdp.emitEvent("Target.attachedToTarget", {
+      sessionId: "denied-wopen-session",
+      waitingForDebugger: true,
+      targetInfo: {
+        targetId: "denied-wopen-target",
+        type: "page",
+        browserContextId: "ctx-1",
+        canAccessOpener: true,
+      },
+    });
+    await expect(deniedOwner?.settle()).rejects.toMatchObject({
+      _tag: "BrowserObservationError",
+      reason: "protocol_error",
+    });
+    expect(
+      deniedCdp.calls.some(
+        (c) =>
+          c.sessionId === "denied-wopen-session" &&
+          c.method === "Runtime.runIfWaitingForDebugger",
+      ),
+    ).toBe(true);
+    expect(
+      deniedCdp.calls.some(
+        (call) =>
+          call.sessionId === "denied-wopen-session" &&
+          call.method === "Debugger.resume",
+      ),
+    ).toBe(true);
+    await deniedOwner?.close();
+  },
+);
 
 it("releases a popup identity session that closes itself during lookup", async () => {
   const browserCdp = new FakeBrowserCdp();

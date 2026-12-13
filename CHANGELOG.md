@@ -26,7 +26,7 @@
 
 ### Fixes
 
-- Seed launched browser popups before their first script, match coverage by target identity, and retain initialization when named blank windows are reused across origins. [#19368](https://github.com/morluto/rea/pull/19368). Thanks @imawais004.
+- Seed launched browser popups before their first script, match coverage by target identity, and retain initialization when named blank windows are reused across origins. [#19368](https://github.com/morluto/rea/pull/19368). Seed opener-accessible popup storage through the private script pause without blocking renderer startup. Thanks @imawais004.
 
 - Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
 
