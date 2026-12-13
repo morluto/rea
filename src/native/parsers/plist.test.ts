@@ -1047,6 +1047,8 @@ it("projects a declared CarPlay scene from XML and binary plists", () => {
           delegate_class_name: "MyCarPlaySceneDelegate",
         },
       ],
+      scenes_total: 1,
+      scenes_truncated: false,
       supports_dashboard_navigation_scene: true,
       supports_instrument_cluster_navigation_scene: false,
       instrument_cluster_navigation_scene_options_declared: false,
@@ -1058,6 +1060,17 @@ it("projects a declared CarPlay scene from XML and binary plists", () => {
   if (!plain.ok) throw plain.error;
   expect(plain.value.carplay.declared).toBe(false);
   expect(plain.value.carplay.scenes).toEqual([]);
+  const dataOptions = parsePlistXml(
+    "<plist><dict><key>UIApplicationSceneManifest</key><dict>" +
+      "<key>CPInstrumentClusterNavigationSceneOptions</key><data>AA==</data>" +
+      "</dict></dict></plist>",
+  );
+  if (!dataOptions.ok) throw dataOptions.error;
+  expect(dataOptions.value.carplay.declared).toBeNull();
+  expect(
+    dataOptions.value.carplay
+      .instrument_cluster_navigation_scene_options_declared,
+  ).toBeNull();
 });
 
 it.each([

@@ -226,16 +226,23 @@ const projectPlistJsonAttempt = (
 ): Result<ParsedPlist, PlistParseError> => {
   let numbers: ReturnType<typeof nativePlistNumbers>;
   let negativeZeroRealCount = 0;
+  const wrappedScalars = new WeakSet<object>();
   const project = (item: unknown, depth: number): unknown => {
     if (depth > MAX_NATIVE_PLIST_NESTING_DEPTH)
       throw new PlistNestingLimitError(MAX_NATIVE_PLIST_NESTING_DEPTH);
     // A plist integer has no signed zero, so -0 can only come from a real.
     if (typeof item === "number" && Object.is(item, -0)) {
       negativeZeroRealCount += 1;
-      return negativeZeroReal();
+      const wrapped = negativeZeroReal();
+      wrappedScalars.add(wrapped);
+      return wrapped;
     }
-    if (item instanceof PlistJsonIntegerLiteral)
-      return numbers.project(item.value, item.digits);
+    if (item instanceof PlistJsonIntegerLiteral) {
+      const projected = numbers.project(item.value, item.digits);
+      if (projected !== null && typeof projected === "object")
+        wrappedScalars.add(projected);
+      return projected;
+    }
     if (Array.isArray(item))
       return item.map((child) => project(child, depth + 1));
     if (item !== null && typeof item === "object")
@@ -264,7 +271,7 @@ const projectPlistJsonAttempt = (
   return ok({
     value,
     bundle: projectPlistBundle(value),
-    carplay: projectCarPlayInfoPlist(value),
+    carplay: projectCarPlayInfoPlist(value, wrappedScalars),
     limitations: [
       ...negativeZeroLimitations(negativeZeroRealCount),
       ...numbers.limitations(),
@@ -320,6 +327,7 @@ const projectPlistXml = (
   let projected: ProjectedPlistValue;
   let literals: PlistNumberLiterals;
   let duplicateKeys: PlistDuplicateKeys;
+  const wrappedScalars = new WeakSet<object>();
   try {
     const decoded = parseXmlPropertyList(
       output,
@@ -329,7 +337,7 @@ const projectPlistXml = (
     duplicateKeys = decoded.duplicateKeys;
     projected = projectPlistValue(
       decoded.value,
-      undefined,
+      (scalar) => wrappedScalars.add(scalar),
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
   } catch (cause: unknown) {
@@ -341,10 +349,13 @@ const projectPlistXml = (
   const value = mapJsonNumbers(projected.value, (item) =>
     literals.integers.has(item) ? numbers.project(item) : item,
   );
+  // Project before integer remapping replaces wrapper objects; the wrapped
+  // set above identifies exactly the wrappers this projection created.
+  const carplay = projectCarPlayInfoPlist(projected.value, wrappedScalars);
   return ok({
     value,
     bundle: projectPlistBundle(value),
-    carplay: projectCarPlayInfoPlist(value),
+    carplay,
     limitations: [
       ...projectedScalarLimitations(projected),
       ...numbers.limitations(),
@@ -382,9 +393,11 @@ export const parsePlistBinary = (
       exactIntegers: true,
     });
     const decodedIntegers: string[] = [];
+    const wrappedScalars = new WeakSet<object>();
     const projected = projectPlistValue(
       decoded.value,
       (wrapped) => {
+        wrappedScalars.add(wrapped);
         if (
           wrapped.$plist_type === "integer" &&
           typeof wrapped.decimal === "string"
@@ -393,6 +406,7 @@ export const parsePlistBinary = (
       },
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
+    const carplay = projectCarPlayInfoPlist(projected.value, wrappedScalars);
     const numbers = createPlistNumberProjection(
       withoutDecodedPlistIntegers(decoded.numberLiterals, decodedIntegers),
     );
@@ -400,7 +414,7 @@ export const parsePlistBinary = (
     return ok({
       value,
       bundle: projectPlistBundle(value),
-      carplay: projectCarPlayInfoPlist(value),
+      carplay,
       limitations: [
         ...projectedScalarLimitations(projected),
         ...(expansion.datePrecisionOverlapCount === 0

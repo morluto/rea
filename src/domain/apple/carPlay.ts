@@ -8,7 +8,10 @@ import { asRecord } from "../../kernel/isRecord.js";
  * declarations; neither establishes a runtime CarPlay session or the templates
  * an app presents. A `null` where a boolean is expected means the source
  * declared the key in a shape other than the Boolean Apple specifies, so the
- * declaration remains unknown rather than absent.
+ * declaration remains unknown rather than absent. `wrappedScalars` identifies
+ * projected plist scalar wrappers by producer identity, so a data or date
+ * value is never mistaken for a source dictionary. Retained scene records
+ * are bounded; the complete plist remains available beside this projection.
  */
 
 /** CarPlay app categories an entitlement can declare. */
@@ -48,10 +51,19 @@ const carPlaySceneSchema = z.strictObject({
 export const carPlayInfoPlistSchema = z.strictObject({
   declared: z.boolean().nullable(),
   scenes: z.array(carPlaySceneSchema),
+  scenes_total: z.number().int().min(0),
+  scenes_truncated: z.boolean(),
   supports_dashboard_navigation_scene: z.boolean().nullable(),
   supports_instrument_cluster_navigation_scene: z.boolean().nullable(),
   instrument_cluster_navigation_scene_options_declared: z.boolean().nullable(),
 });
+
+/**
+ * Derived scene records retained in one report. Real apps declare a handful
+ * of configurations per role; the total is counted before any record is
+ * created so a compact array cannot expand the result without bound.
+ */
+const MAX_RETAINED_SCENE_RECORDS = 32;
 
 export type CarPlayInfoPlist = z.infer<typeof carPlayInfoPlistSchema>;
 export type CarPlayScene = z.infer<typeof carPlaySceneSchema>;
@@ -162,22 +174,32 @@ const CARPLAY_ENTITLEMENTS: readonly CarPlayEntitlementSpec[] = [
  * can also be declared dynamically in code; absence here only means this
  * plist declares none.
  */
-export const projectCarPlayInfoPlist = (value: unknown): CarPlayInfoPlist => {
-  const root = asRecord(value);
+export const projectCarPlayInfoPlist = (
+  value: unknown,
+  wrappedScalars?: WeakSet<object>,
+): CarPlayInfoPlist => {
+  const root = dictionaryOf(value, wrappedScalars);
   const noManifest: CarPlayInfoPlist = {
     declared: false,
     scenes: [],
+    scenes_total: 0,
+    scenes_truncated: false,
     supports_dashboard_navigation_scene: false,
     supports_instrument_cluster_navigation_scene: false,
     instrument_cluster_navigation_scene_options_declared: false,
   };
   if (root === undefined || !Object.hasOwn(root, "UIApplicationSceneManifest"))
     return noManifest;
-  const manifest = asRecord(root.UIApplicationSceneManifest);
+  const manifest = dictionaryOf(
+    root.UIApplicationSceneManifest,
+    wrappedScalars,
+  );
   if (manifest === undefined)
     return {
       declared: null,
       scenes: [],
+      scenes_total: 0,
+      scenes_truncated: false,
       supports_dashboard_navigation_scene: null,
       supports_instrument_cluster_navigation_scene: null,
       instrument_cluster_navigation_scene_options_declared: null,
@@ -193,15 +215,28 @@ export const projectCarPlayInfoPlist = (value: unknown): CarPlayInfoPlist => {
   const options = manifestOptions(
     manifest,
     "CPInstrumentClusterNavigationSceneOptions",
+    wrappedScalars,
   );
-  const configurations = asRecord(manifest.UISceneConfigurations);
-  const scenes: CarPlayScene[] = [];
-  if (configurations !== undefined) {
+  const configurations = dictionaryOf(
+    manifest.UISceneConfigurations,
+    wrappedScalars,
+  );
+  let scenesTotal = 0;
+  if (configurations !== undefined)
     for (const role of carPlaySceneRoles) {
       if (!Object.hasOwn(configurations, role)) continue;
       const declared = configurations[role];
+      scenesTotal += Array.isArray(declared) ? declared.length : 1;
+    }
+  const scenes: CarPlayScene[] = [];
+  if (configurations !== undefined)
+    for (const role of carPlaySceneRoles) {
+      if (scenes.length >= MAX_RETAINED_SCENE_RECORDS) break;
+      if (!Object.hasOwn(configurations, role)) continue;
+      const declared = configurations[role];
       for (const entry of Array.isArray(declared) ? declared : [declared]) {
-        const configuration = asRecord(entry);
+        if (scenes.length >= MAX_RETAINED_SCENE_RECORDS) break;
+        const configuration = dictionaryOf(entry, wrappedScalars);
         scenes.push({
           role,
           configuration_name:
@@ -219,9 +254,8 @@ export const projectCarPlayInfoPlist = (value: unknown): CarPlayInfoPlist => {
         });
       }
     }
-  }
   const declared =
-    scenes.length > 0 ||
+    scenesTotal > 0 ||
     supportsDashboard === true ||
     supportsInstrumentCluster === true ||
     options === true
@@ -236,6 +270,8 @@ export const projectCarPlayInfoPlist = (value: unknown): CarPlayInfoPlist => {
   return {
     declared,
     scenes,
+    scenes_total: scenesTotal,
+    scenes_truncated: scenes.length < scenesTotal,
     supports_dashboard_navigation_scene: supportsDashboard,
     supports_instrument_cluster_navigation_scene: supportsInstrumentCluster,
     instrument_cluster_navigation_scene_options_declared: options,
@@ -249,8 +285,9 @@ export const projectCarPlayInfoPlist = (value: unknown): CarPlayInfoPlist => {
  */
 export const projectCarPlayEntitlements = (
   value: unknown,
+  wrappedScalars?: WeakSet<object>,
 ): CarPlayEntitlements => {
-  const record = asRecord(value);
+  const record = dictionaryOf(value, wrappedScalars);
   if (record === undefined)
     return {
       status: "unknown",
@@ -274,13 +311,14 @@ export const projectCarPlayEntitlements = (
       (entry) => entry.category === category && entry.enabled === true,
     ),
   );
+  // Unknown stays unknown: a present but non-Boolean video entitlement
+  // reports null, and only an absent key reports false.
+  const video = entitlements.find((entry) => entry.category === "video");
   return {
     status: "observed",
     entitlements,
     categories,
-    video_supported: entitlements.some(
-      (entry) => entry.category === "video" && entry.enabled === true,
-    ),
+    video_supported: video === undefined ? false : video.enabled,
   };
 };
 
@@ -298,9 +336,21 @@ const declaredBoolean = (
 const manifestOptions = (
   record: Readonly<Record<string, unknown>>,
   key: string,
+  wrappedScalars: WeakSet<object> | undefined,
 ): boolean | null => {
   if (!Object.hasOwn(record, key)) return false;
-  return asRecord(record[key]) === undefined ? null : true;
+  return dictionaryOf(record[key], wrappedScalars) === undefined ? null : true;
+};
+
+/** A source dictionary, excluding projected scalar wrappers by identity. */
+const dictionaryOf = (
+  value: unknown,
+  wrappedScalars: WeakSet<object> | undefined,
+): Record<string, unknown> | undefined => {
+  const record = asRecord(value);
+  return record === undefined || wrappedScalars?.has(record)
+    ? undefined
+    : record;
 };
 
 const stringField = (

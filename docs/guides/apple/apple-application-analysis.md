@@ -187,7 +187,10 @@ the templates the app presents, or support in a particular vehicle.
   `supports_dashboard_navigation_scene`,
   `supports_instrument_cluster_navigation_scene`, and
   `instrument_cluster_navigation_scene_options_declared` (the presence of
-  `CPInstrumentClusterNavigationSceneOptions`). The recognized roles are
+  `CPInstrumentClusterNavigationSceneOptions`). At most 32 scene records are
+  retained; `scenes_total` counts every declared entry under the recognized
+  roles and `scenes_truncated` says when records were omitted (the complete
+  plist remains in the result's `value`). The recognized roles are
   `CPTemplateApplicationSceneSessionRoleApplication`,
   `CPTemplateApplicationDashboardSceneSessionRoleApplication`, and
   `CPTemplateApplicationInstrumentClusterSceneSessionRoleApplication`.
@@ -223,7 +226,10 @@ Limits of the two declarations:
 - Scenes may be declared dynamically in code instead of in Info.plist, so
   `declared: false` means only that this plist declares no CarPlay scene.
 - An entitlement key whose value is not a Boolean is reported with
-  `enabled: null` and is not counted in `categories`.
+  `enabled: null` and is not counted in `categories`; for the video key this
+  also leaves `video_supported: null` rather than false. A plist scalar
+  (such as data) where a dictionary is expected likewise stays unknown
+  instead of looking like a dictionary.
 - When codesign returns no entitlements for the inspected slice, the
   signature result reports `status: "unknown"` and `video_supported: null`
   rather than no CarPlay support. An observed empty entitlements dictionary

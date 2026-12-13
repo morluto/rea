@@ -71,6 +71,8 @@ describe("projectCarPlayInfoPlist", () => {
           delegate_class_name: "MyCarPlayInstrumentClusterSceneDelegate",
         },
       ],
+      scenes_total: 3,
+      scenes_truncated: false,
       supports_dashboard_navigation_scene: true,
       supports_instrument_cluster_navigation_scene: true,
       instrument_cluster_navigation_scene_options_declared: false,
@@ -88,6 +90,8 @@ describe("projectCarPlayInfoPlist", () => {
       expect(projectCarPlayInfoPlist(value)).toEqual({
         declared: false,
         scenes: [],
+        scenes_total: 0,
+        scenes_truncated: false,
         supports_dashboard_navigation_scene: false,
         supports_instrument_cluster_navigation_scene: false,
         instrument_cluster_navigation_scene_options_declared: false,
@@ -154,6 +158,8 @@ describe("projectCarPlayInfoPlist", () => {
     expect(projected).toEqual({
       declared: null,
       scenes: [],
+      scenes_total: 0,
+      scenes_truncated: false,
       supports_dashboard_navigation_scene: null,
       supports_instrument_cluster_navigation_scene: null,
       instrument_cluster_navigation_scene_options_declared: null,
@@ -166,6 +172,8 @@ describe("projectCarPlayInfoPlist", () => {
     ).toEqual({
       declared: null,
       scenes: [],
+      scenes_total: 0,
+      scenes_truncated: false,
       supports_dashboard_navigation_scene: null,
       supports_instrument_cluster_navigation_scene: null,
       instrument_cluster_navigation_scene_options_declared: null,
@@ -182,6 +190,47 @@ describe("projectCarPlayInfoPlist", () => {
     expect(projected.instrument_cluster_navigation_scene_options_declared).toBe(
       true,
     );
+  });
+
+  it("bounds retained scene records and counts the rest first", () => {
+    const projected = projectCarPlayInfoPlist({
+      UIApplicationSceneManifest: {
+        UISceneConfigurations: {
+          CPTemplateApplicationSceneSessionRoleApplication: Array.from(
+            { length: 40 },
+            () => 0,
+          ),
+        },
+      },
+    });
+    expect(projected.declared).toBe(true);
+    expect(projected.scenes).toHaveLength(32);
+    expect(projected.scenes_total).toBe(40);
+    expect(projected.scenes_truncated).toBe(true);
+  });
+
+  it("does not mistake projected scalar wrappers for dictionaries", () => {
+    const dataWrapper = { $plist_type: "data", base64: "AA==" };
+    const wrappedScalars = new WeakSet<object>([dataWrapper]);
+    expect(
+      projectCarPlayInfoPlist(
+        { UIApplicationSceneManifest: dataWrapper },
+        wrappedScalars,
+      ),
+    ).toMatchObject({ declared: null, scenes_total: 0 });
+    expect(
+      projectCarPlayInfoPlist(
+        {
+          UIApplicationSceneManifest: {
+            CPInstrumentClusterNavigationSceneOptions: dataWrapper,
+          },
+        },
+        wrappedScalars,
+      ),
+    ).toMatchObject({
+      declared: null,
+      instrument_cluster_navigation_scene_options_declared: null,
+    });
   });
 });
 
@@ -299,6 +348,37 @@ describe("projectCarPlayEntitlements", () => {
       entitlements: [],
       categories: [],
       video_supported: false,
+    });
+  });
+
+  it("keeps video_supported unknown for a non-Boolean video entitlement", () => {
+    const projected = projectCarPlayEntitlements({
+      "com.apple.developer.carplay-video": 1,
+    });
+    expect(projected.entitlements).toEqual([
+      {
+        entitlement: "com.apple.developer.carplay-video",
+        category: "video",
+        deprecated: false,
+        enabled: null,
+      },
+    ]);
+    expect(projected.categories).toEqual([]);
+    expect(projected.video_supported).toBeNull();
+  });
+
+  it("does not mistake a wrapped scalar for an entitlements dictionary", () => {
+    const dataWrapper = { $plist_type: "data", base64: "AA==" };
+    expect(
+      projectCarPlayEntitlements(
+        dataWrapper,
+        new WeakSet<object>([dataWrapper]),
+      ),
+    ).toEqual({
+      status: "unknown",
+      entitlements: [],
+      categories: [],
+      video_supported: null,
     });
   });
 });

@@ -5,7 +5,6 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { NativeCommandCapture } from "../providers/NativeCommandRunner.js";
-import { projectCarPlayEntitlements } from "../domain/apple/carPlay.js";
 import {
   codeSignArchitectures,
   isNativeOperation,
@@ -168,6 +167,12 @@ describe("parseEntitlements", () => {
   it("returns null value with no limitations when no XML plist envelope exists", () => {
     expect(parseEntitlements("Executable=/app/bin\n")).toEqual({
       value: null,
+      carplay: {
+        status: "unknown",
+        entitlements: [],
+        categories: [],
+        video_supported: null,
+      },
       limitations: [],
     });
   });
@@ -213,7 +218,7 @@ describe("parseEntitlements", () => {
       "<key>com.apple.security.app-sandbox</key><true/>",
       "</dict></plist>",
     ].join("\n");
-    expect(projectCarPlayEntitlements(parseEntitlements(xml).value)).toEqual({
+    expect(parseEntitlements(xml).carplay).toEqual({
       status: "observed",
       entitlements: [
         {
@@ -232,11 +237,7 @@ describe("parseEntitlements", () => {
       categories: ["audio", "video"],
       video_supported: true,
     });
-    expect(
-      projectCarPlayEntitlements(
-        parseEntitlements("Executable=/app/bin\n").value,
-      ),
-    ).toEqual({
+    expect(parseEntitlements("Executable=/app/bin\n").carplay).toEqual({
       status: "unknown",
       entitlements: [],
       categories: [],
