@@ -3804,88 +3804,122 @@ describe("decompile_all pseudocode representation", () => {
     });
   });
 
-  it("resumes legacy journal records that omit pseudocode language and representation fields", async () => {
-    const procedures = [
-      { address: "0x1000", name: "existing" },
-      { address: "0x2000", name: "pending" },
-    ];
-    const out = directory();
-    const first = harness({ procedures });
-    const created = await run(first.tools, out, { limit: 1 });
-    expect(created.ok).toBe(true);
+  it.each(["recorded", "unrecorded", "edited before resume"] as const)(
+    "resumes a legacy function file (%s)",
+    async (legacyState) => {
+      const procedures = [
+        { address: "0x1000", name: "existing-é" },
+        { address: "0x2000", name: "pending" },
+      ];
+      const out = directory();
+      const first = harness({ procedures });
+      const created = await run(first.tools, out, { limit: 1 });
+      expect(created.ok).toBe(true);
 
-    // Rewrite the file and its journal row as an earlier version wrote them:
-    // no representation header lines, the old disclosure line, and a digest of
-    // those bytes.
-    const legacyPath = join(out, "functions/0x1000.c");
-    const legacyFile = (await readFile(legacyPath, "utf8"))
-      .split("\n")
-      .filter(
-        (line) =>
-          !line.startsWith("// pseudocode_language:") &&
-          !line.startsWith("// pseudocode_representation:") &&
-          !line.startsWith("// pseudocode_source:"),
-      )
-      .map((line) =>
-        line.startsWith("// pseudocode: ")
-          ? "// pseudocode: provider-specific; not original source"
-          : line,
-      )
-      .join("\n");
-    expect(legacyFile).toContain(
-      "// pseudocode: provider-specific; not original source\n",
-    );
-    expect(legacyFile).not.toContain("resume-stable");
-    await writeFile(legacyPath, legacyFile, "utf8");
-    const journalPath = join(out, DECOMPILE_DIRECTORY_JOURNAL_NAME);
-    const lines = (await readFile(journalPath, "utf8"))
-      .trimEnd()
-      .split("\n")
-      .map((line) => {
-        const parsed = JSON.parse(line) as Record<string, unknown>;
-        delete parsed.pseudocode_language;
-        delete parsed.pseudocode_representation;
-        if (parsed.address === "0x1000")
-          parsed.sha256 = sha256Hex(Buffer.from(legacyFile, "utf8"));
-        return JSON.stringify(parsed);
+      // Rewrite the file and its journal row as an earlier version wrote them:
+      // no representation header lines, the old disclosure line, and a digest of
+      // those bytes.
+      const legacyPath = join(out, "functions/0x1000.c");
+      const legacyFile = (await readFile(legacyPath, "utf8"))
+        .split("\n")
+        .filter(
+          (line) =>
+            !line.startsWith("// pseudocode_language:") &&
+            !line.startsWith("// pseudocode_representation:") &&
+            !line.startsWith("// pseudocode_source:"),
+        )
+        .map((line) =>
+          line.startsWith("// pseudocode: ")
+            ? "// pseudocode: provider-specific; not original source"
+            : line,
+        )
+        .join("\n");
+      expect(legacyFile).toContain(
+        "// pseudocode: provider-specific; not original source\n",
+      );
+      expect(legacyFile).not.toContain("resume-stable");
+      const existingText =
+        legacyState === "edited before resume"
+          ? `${legacyFile}\n// user edit`
+          : legacyFile;
+      await writeFile(legacyPath, existingText, "utf8");
+      const journalPath = join(out, DECOMPILE_DIRECTORY_JOURNAL_NAME);
+      const lines = (await readFile(journalPath, "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          delete parsed.pseudocode_language;
+          delete parsed.pseudocode_representation;
+          if (parsed.address === "0x1000")
+            parsed.sha256 = sha256Hex(Buffer.from(legacyFile, "utf8"));
+          return JSON.stringify(parsed);
+        });
+      const retainedLines =
+        legacyState === "recorded" ? lines : lines.slice(0, 1);
+      await writeFile(journalPath, `${retainedLines.join("\n")}\n`, "utf8");
+
+      const nextPort = harness({ procedures }).port;
+      const next: AnalysisOperationPort = {
+        execute: (operation, parameters, options) =>
+          operation === "procedure_pseudo_code"
+            ? nextPort.execute(operation, parameters, options).then((result) =>
+                result.ok
+                  ? ok({
+                      ...result.value,
+                      pseudocodeRepresentation: {
+                        language: "rust-language",
+                        representation: "standalone-decompile",
+                      },
+                    })
+                  : result,
+              )
+            : nextPort.execute(operation, parameters, options),
+      };
+      const resumed = await run(new EnhancedTools(next), out, { resume: true });
+      expect(resumed.ok).toBe(true);
+      if (!resumed.ok) return;
+      const edited = legacyState === "edited before resume";
+      expect(resumed.value).toMatchObject({
+        counts: { written: 1, skipped: edited ? 0 : 1, failed: edited ? 1 : 0 },
       });
-    await writeFile(journalPath, `${lines.join("\n")}\n`, "utf8");
-
-    const nextPort = harness({ procedures }).port;
-    const next: AnalysisOperationPort = {
-      execute: (operation, parameters, options) =>
-        operation === "procedure_pseudo_code"
-          ? Promise.resolve(
-              ok(
-                createAnalysisExecution("fn pending() {}", provider, {
-                  analysisProfile: profile,
-                  pseudocodeRepresentation: { language: "rust-language" },
-                }),
-              ),
-            )
-          : nextPort.execute(operation, parameters, options),
-    };
-    const resumed = await run(new EnhancedTools(next), out, { resume: true });
-    expect(resumed.ok).toBe(true);
-    if (!resumed.ok) return;
-    expect(resumed.value).toMatchObject({
-      counts: { written: 1, skipped: 1, failed: 0 },
-    });
-    expect(await readFile(legacyPath, "utf8")).toBe(legacyFile);
-    const index = await readIndex(out);
-    const existing = index.functions.find(
-      ({ address }) => address === "0x1000",
-    );
-    const pending = index.functions.find(({ address }) => address === "0x2000");
-    expect(existing).not.toHaveProperty("pseudocode_language");
-    expect(pending).toMatchObject({
-      status: "written",
-      pseudocode_language: "rust-language",
-    });
-    expect(await readFile(join(out, "functions/0x2000.c"), "utf8")).toContain(
-      "// pseudocode_language: rust-language",
-    );
-  });
+      expect(await readFile(legacyPath, "utf8")).toBe(existingText);
+      const index = await readIndex(out);
+      const existing = index.functions.find(
+        ({ address }) => address === "0x1000",
+      );
+      const pending = index.functions.find(
+        ({ address }) => address === "0x2000",
+      );
+      if (edited) {
+        expect(existing).toMatchObject({
+          status: "failed",
+          failure: { code: "output_exists" },
+        });
+      } else {
+        expect(existing).toMatchObject({
+          status: "written",
+          sha256: sha256Hex(legacyFile),
+        });
+        expect(existing).not.toHaveProperty("pseudocode_language");
+        expect(existing).not.toHaveProperty("pseudocode_representation");
+      }
+      if (legacyState === "unrecorded")
+        expect(existing).toMatchObject({
+          provider_source: {
+            status: "unknown",
+            reason: "existing_file_origin_unknown",
+          },
+        });
+      expect(pending).toMatchObject({
+        status: "written",
+        pseudocode_language: "rust-language",
+      });
+      expect(await readFile(join(out, "functions/0x2000.c"), "utf8")).toContain(
+        "// pseudocode_language: rust-language",
+      );
+    },
+  );
 
   it("keeps representation facts on the pre-retry record when the independent retry fails with a deadline", async () => {
     const procedures = [{ address: "0x1000", name: "retry_target" }];

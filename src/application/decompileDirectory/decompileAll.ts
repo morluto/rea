@@ -56,7 +56,7 @@ import {
 } from "./exportTree.js";
 import {
   bodyRecord,
-  functionFileText,
+  encodeFunctionFile,
   type FunctionBody,
 } from "./functionFile.js";
 import {
@@ -213,6 +213,7 @@ export const decompileAll = async (
       progress,
       limit: input.limit,
       retryFailed: input.retry_failed,
+      resume: input.resume,
       state,
     });
     limitations = exportLimitations(
@@ -443,6 +444,7 @@ interface PublishInput {
   readonly progress: ProgressReporter | undefined;
   readonly limit: number | undefined;
   readonly retryFailed: DecompileDirectoryInput["retry_failed"];
+  readonly resume: boolean;
   readonly state: PublishState;
 }
 
@@ -488,6 +490,7 @@ type AttemptOutcome =
       readonly kind: "file";
       readonly relativePath: string;
       readonly bytes: Buffer;
+      readonly legacyDigest: () => string;
       /** Staging runs while later functions are decompiled. */
       readonly staged: Promise<StagedExportFile>;
       readonly body: FunctionBody;
@@ -755,6 +758,7 @@ const settle = async (
       outcome.relativePath,
       outcome.bytes,
       await outcome.staged,
+      input.resume ? outcome.legacyDigest : undefined,
     );
     if (committed.status === "error") return committed.error;
     if (committed.status === "conflict" || committed.status === "io") {
@@ -793,7 +797,10 @@ const settle = async (
           committed.status === "matched"
             ? { status: "unknown", reason: "existing_file_origin_unknown" }
             : outcome.providerSource,
-        ...pseudocodeRepresentationFields(outcome.pseudocodeRepresentation),
+        // The original file had no representation metadata to recover.
+        ...(committed.status === "matched" && committed.format === "legacy"
+          ? {}
+          : pseudocodeRepresentationFields(outcome.pseudocodeRepresentation)),
         body: bodyRecord(outcome.body),
         // The header may truncate; the journal keeps the complete list.
         ...(outcome.caveats.length === 0
@@ -1206,23 +1213,20 @@ const observeOne = async (input: {
       kind: "stopped",
       error: cancelledBy("decompile_all", input.signal),
     });
-  const bytes = Buffer.from(
-    functionFileText({
-      procedure: input.procedure,
-      body: body.fact,
-      identity: input.identity,
-      providerSource: observationSource,
-      pseudocodeRepresentation: decompiled.value.pseudocodeRepresentation,
-      limitations: caveats,
-      pseudocode,
-    }),
-    "utf8",
-  );
+  const file = encodeFunctionFile({
+    procedure: input.procedure,
+    body: body.fact,
+    identity: input.identity,
+    providerSource: observationSource,
+    pseudocodeRepresentation: decompiled.value.pseudocodeRepresentation,
+    limitations: caveats,
+    pseudocode,
+  });
   return attempt({
     kind: "file",
     relativePath: input.session.pathFor(input.procedure.address),
-    bytes,
-    staged: input.session.stageFunctionFile(bytes),
+    ...file,
+    staged: input.session.stageFunctionFile(file.bytes),
     body: body.fact,
     caveats,
     providerSource: observationSource,
