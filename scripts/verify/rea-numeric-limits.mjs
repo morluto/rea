@@ -1256,6 +1256,12 @@ const restartOnlyBounds = (owners) => {
       exportedNumber(owners.limits, "MINIMUM_MCP_TOOLS_LIST_PAGE_BYTES"),
       exportedNumber(owners.limits, "MAXIMUM_MCP_TOOLS_LIST_PAGE_BYTES"),
     ),
+    bound(
+      "REA_PROCESS_TABLE_MAX_BYTES",
+      exportedNumber(owners.processTable, "DEFAULT_PROCESS_TABLE_MAX_BYTES"),
+      exportedNumber(owners.processTable, "MINIMUM_PROCESS_TABLE_MAX_BYTES"),
+      exportedNumber(owners.processTable, "MAXIMUM_PROCESS_TABLE_MAX_BYTES"),
+    ),
     bound("REA_RECONNECT_TIMEOUT_SECONDS", seconds, seconds, seconds),
     bound(
       "REA_SWIFTC_COMPILE_TIMEOUT_MS",
@@ -1315,6 +1321,7 @@ export const loadExportedNumericLimitBounds = async () => {
     mcpInput,
     mcpResponse,
     startupTimeout,
+    processTable,
     ghidraCancelGrace,
     ghidraCheckpointSaveWait,
     sdk,
@@ -1330,6 +1337,7 @@ export const loadExportedNumericLimitBounds = async () => {
     source("../../src/config/mcpInputBudget.ts"),
     source("../../src/config/mcpResponseBudget.ts"),
     source("../../src/config/providerStartupTimeout.ts"),
+    source("../../src/config/processTableOutputBudget.ts"),
     source("../../src/config/ghidraCancelGrace.ts"),
     source("../../src/config/ghidraCheckpointSaveWait.ts"),
     import("@modelcontextprotocol/server"),
@@ -1344,6 +1352,7 @@ export const loadExportedNumericLimitBounds = async () => {
     mcpInput,
     mcpResponse,
     startupTimeout,
+    processTable,
     ghidraCancelGrace,
     ghidraCheckpointSaveWait,
     sdk,
@@ -1353,6 +1362,10 @@ export const loadExportedNumericLimitBounds = async () => {
     bounds: [...analysisSettingBounds(settings.ANALYSIS_SETTINGS), ...restart],
     names: {
       "Number.MAX_SAFE_INTEGER": Number.MAX_SAFE_INTEGER,
+      MAXIMUM_PROCESS_TABLE_MAX_BYTES: exportedNumber(
+        processTable,
+        "MAXIMUM_PROCESS_TABLE_MAX_BYTES",
+      ),
       MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: exportedNumber(
         limits,
         "MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS",
