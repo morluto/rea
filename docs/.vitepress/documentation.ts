@@ -21,6 +21,11 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute(
+        "Windows portable preparation",
+        "/portable-windows",
+        "getting-started/",
+      ),
+      guideAtRoute(
         "Client configuration and troubleshooting",
         "/client-configuration",
         "getting-started/",
@@ -64,87 +69,74 @@ export const documentationSections = [
   {
     text: "Native binaries",
     items: [
-      {
-        text: "Differential verification with an external oracle",
-        source:
-          "guides/native/differential-verification-with-external-oracle.md",
-        route: "/differential-verification-with-external-oracle",
-      },
-      {
-        text: "Native binary investigation",
-        source: "guides/native/native-investigation.md",
-        route: "/native-investigation",
-      },
-      {
-        text: "Go binary build metadata",
-        source: "guides/native/go-binaries.md",
-        route: "/go-binaries",
-      },
-      {
-        text: "DWARF compile units",
-        source: "guides/native/dwarf-units.md",
-        route: "/dwarf-units",
-      },
-      {
-        text: "Native toolchain identification",
-        source: "guides/native/native-toolchain.md",
-        route: "/native-toolchain",
-      },
-      {
-        text: "Offline binary diagnostics",
-        source: "guides/native/binary-diagnostics.md",
-        route: "/binary-diagnostics",
-      },
-      {
-        text: "YARA rule matches",
-        source: "guides/native/yara-matches.md",
-        route: "/yara-matches",
-      },
-      {
-        text: "ELF separate debug files",
-        source: "guides/native/elf-debug-link.md",
-        route: "/elf-debug-link",
-      },
-      {
-        text: "ELF and Mach-O initializer functions",
-        source: "guides/native/native-initializers.md",
-        route: "/native-initializers",
-      },
-      {
-        text: "ELF unwind function ranges",
-        source: "guides/native/elf-unwind-ranges.md",
-        route: "/elf-unwind-ranges",
-      },
-      {
-        text: "Mach-O function starts",
-        source: "guides/native/macho-function-starts.md",
-        route: "/macho-function-starts",
-      },
-      {
-        text: "Linux kernel build config",
-        source: "guides/native/kernel-build-config.md",
-        route: "/kernel-build-config",
-      },
-      {
-        text: "UniFFI libraries",
-        source: "guides/native/uniffi-libraries.md",
-        route: "/uniffi-libraries",
-      },
-      {
-        text: "Recorded crash evidence",
-        source: "guides/native/recorded-crashes.md",
-        route: "/recorded-crashes",
-      },
-      {
-        text: "Windows Shell Link shortcuts",
-        source: "guides/native/windows-shortcut.md",
-        route: "/windows-shortcut",
-      },
-      {
-        text: "Acquired NTFS metadata",
-        source: "guides/native/ntfs-metadata.md",
-        route: "/ntfs-metadata",
-      },
+      guideAtRoute(
+        "Differential verification with an external oracle",
+        "/differential-verification-with-external-oracle",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Native binary investigation",
+        "/native-investigation",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Go binary build metadata",
+        "/go-binaries",
+        "guides/native/",
+      ),
+      guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
+      guideAtRoute(
+        "Native toolchain identification",
+        "/native-toolchain",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Offline binary diagnostics",
+        "/binary-diagnostics",
+        "guides/native/",
+      ),
+      guideAtRoute("YARA rule matches", "/yara-matches", "guides/native/"),
+      guideAtRoute(
+        "ELF separate debug files",
+        "/elf-debug-link",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "ELF and Mach-O initializer functions",
+        "/native-initializers",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "ELF unwind function ranges",
+        "/elf-unwind-ranges",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Mach-O function starts",
+        "/macho-function-starts",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Linux kernel build config",
+        "/kernel-build-config",
+        "guides/native/",
+      ),
+      guideAtRoute("UniFFI libraries", "/uniffi-libraries", "guides/native/"),
+      guideAtRoute(
+        "Recorded crash evidence",
+        "/recorded-crashes",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Windows Shell Link shortcuts",
+        "/windows-shortcut",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Acquired NTFS metadata",
+        "/ntfs-metadata",
+        "guides/native/",
+      ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
@@ -155,72 +147,68 @@ export const documentationSections = [
         "PE TLS callbacks and load configuration",
         "/pe-load-config",
       ),
-      {
-        text: "PE x64 exception-directory function ranges",
-        source: "guides/native/pe-unwind-ranges.md",
-        route: "/pe-unwind-ranges",
-      },
-      {
-        text: "PE overlay",
-        source: "guides/native/pe-overlay.md",
-        route: "/pe-overlay",
-      },
+      guideAtRoute(
+        "PE x64 exception-directory function ranges",
+        "/pe-unwind-ranges",
+        "guides/native/",
+      ),
+      guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute(
         "Match native functions across builds",
         "/native-function-matching",
       ),
       guideAtRoute("Rust binary dependency metadata", "/rust-binaries"),
-      {
-        text: "LabVIEW RSRC containers",
-        source: "guides/native/labview-analysis.md",
-        route: "/labview-analysis",
-      },
+      guideAtRoute(
+        "LabVIEW RSRC containers",
+        "/labview-analysis",
+        "guides/native/",
+      ),
       guideAtRoute("Static CUDA and HIP code objects", "/gpu-code-objects"),
     ],
   },
   {
     text: "JavaScript and Electron",
     items: [
-      {
-        text: "JavaScript Application Graph",
-        source: "guides/javascript/javascript-application-graph.md",
-        route: "/javascript-application-graph",
-      },
-      {
-        text: "Cross-layer JavaScript application workflows",
-        source: "guides/javascript/javascript-application-workflows.md",
-        route: "/javascript-application-workflows",
-      },
-      {
-        text: "JavaScript artifact reconstruction",
-        source: "guides/javascript/javascript-artifact-reconstruction.md",
-        route: "/javascript-artifact-reconstruction",
-      },
-      {
-        text: "JavaScript source recovery",
-        source: "guides/javascript/javascript-recovery.md",
-        route: "/javascript-recovery",
-      },
-      {
-        text: "Passive Node and Electron runtime observation",
-        source: "guides/javascript/javascript-runtime-observation.md",
-        route: "/javascript-runtime-observation",
-      },
-      {
-        text: "JavaScript static/runtime reconciliation",
-        source: "guides/javascript/javascript-runtime-reconciliation.md",
-        route: "/javascript-runtime-reconciliation",
-      },
-      {
-        text: "Electron file-page observation",
-        source: "guides/javascript/electron-observation.md",
-        route: "/electron-observation",
-      },
-      {
-        text: "V8 code cache inspection",
-        source: "guides/javascript/v8-code-cache.md",
-        route: "/v8-code-cache",
-      },
+      guideAtRoute(
+        "JavaScript Application Graph",
+        "/javascript-application-graph",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "Cross-layer JavaScript application workflows",
+        "/javascript-application-workflows",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "JavaScript artifact reconstruction",
+        "/javascript-artifact-reconstruction",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "JavaScript source recovery",
+        "/javascript-recovery",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "Passive Node and Electron runtime observation",
+        "/javascript-runtime-observation",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "JavaScript static/runtime reconciliation",
+        "/javascript-runtime-reconciliation",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "Electron file-page observation",
+        "/electron-observation",
+        "guides/javascript/",
+      ),
+      guideAtRoute(
+        "V8 code cache inspection",
+        "/v8-code-cache",
+        "guides/javascript/",
+      ),
       guideAtRoute("Electron fuse state", "/electron-fuses"),
       guideAtRoute(
         "Static JavaScript route inventory",
@@ -234,68 +222,68 @@ export const documentationSections = [
   {
     text: "Browser and captured websites",
     items: [
-      {
-        text: "Website observation with CDP",
-        source: "guides/web/browser-observation.md",
-        route: "/browser-observation",
-      },
-      {
-        text: "Browser scenario contract",
-        source: "guides/web/browser-scenario-contract.md",
-        route: "/browser-scenario-contract",
-      },
-      {
-        text: "Website runtime source attribution",
-        source: "guides/web/web-runtime.md",
-        route: "/web-runtime",
-      },
-      {
-        text: "Historical web network captures",
-        source: "guides/web/web-network-captures.md",
-        route: "/web-network-captures",
-      },
+      guideAtRoute(
+        "Website observation with CDP",
+        "/browser-observation",
+        "guides/web/",
+      ),
+      guideAtRoute(
+        "Browser scenario contract",
+        "/browser-scenario-contract",
+        "guides/web/",
+      ),
+      guideAtRoute(
+        "Website runtime source attribution",
+        "/web-runtime",
+        "guides/web/",
+      ),
+      guideAtRoute(
+        "Historical web network captures",
+        "/web-network-captures",
+        "guides/web/",
+      ),
       guideAtRoute("HTTP/3 capture lab", "/http3-capture-lab"),
-      {
-        text: "Captured website source locations",
-        source: "guides/web/web-source-location.md",
-        route: "/web-source-location",
-      },
-      {
-        text: "Captured website module relationships",
-        source: "guides/web/website-module-trace.md",
-        route: "/website-module-trace",
-      },
-      {
-        text: "Captured website scripts and static JavaScript analysis",
-        source: "guides/web/website-script-export.md",
-        route: "/website-script-export",
-      },
+      guideAtRoute(
+        "Captured website source locations",
+        "/web-source-location",
+        "guides/web/",
+      ),
+      guideAtRoute(
+        "Captured website module relationships",
+        "/website-module-trace",
+        "guides/web/",
+      ),
+      guideAtRoute(
+        "Captured website scripts and static JavaScript analysis",
+        "/website-script-export",
+        "guides/web/",
+      ),
       guideAtRoute("Offline Playwright traces", "/playwright-traces"),
     ],
   },
   {
     text: "Android applications",
     items: [
-      {
-        text: "Static Android APK analysis",
-        source: "guides/android/android-analysis.md",
-        route: "/android-analysis",
-      },
-      {
-        text: "Apktool resource decoding",
-        source: "guides/android/apktool-resource-analysis.md",
-        route: "/apktool-resource-analysis",
-      },
-      {
-        text: "ADB device inspection and acquisition",
-        source: "guides/android/adb-device-analysis.md",
-        route: "/adb-device-analysis",
-      },
-      {
-        text: "Flutter build identification",
-        source: "guides/android/flutter-analysis.md",
-        route: "/flutter-analysis",
-      },
+      guideAtRoute(
+        "Static Android APK analysis",
+        "/android-analysis",
+        "guides/android/",
+      ),
+      guideAtRoute(
+        "Apktool resource decoding",
+        "/apktool-resource-analysis",
+        "guides/android/",
+      ),
+      guideAtRoute(
+        "ADB device inspection and acquisition",
+        "/adb-device-analysis",
+        "guides/android/",
+      ),
+      guideAtRoute(
+        "Flutter build identification",
+        "/flutter-analysis",
+        "guides/android/",
+      ),
       guideAtRoute(
         "Android boot and vendor_boot images",
         "/android-boot-image",
@@ -307,48 +295,40 @@ export const documentationSections = [
   {
     text: "Apple applications",
     items: [
-      {
-        text: "Apple Application Inventory Projection",
-        source: "guides/apple/apple-application-analysis.md",
-        route: "/apple-application-analysis",
-      },
+      guideAtRoute(
+        "Apple Application Inventory Projection",
+        "/apple-application-analysis",
+        "guides/apple/",
+      ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
     ],
   },
   {
     text: ".NET assemblies",
     items: [
-      {
-        text: "Managed-code analysis",
-        source: "guides/managed/managed-code-analysis.md",
-        route: "/managed-code-analysis",
-      },
-      {
-        text: "NuGet packages",
-        source: "guides/managed/nuget-nupkg.md",
-        route: "/nuget-nupkg",
-      },
-      {
-        text: "VS Code extension packages",
-        source: "guides/managed/vsix-package.md",
-        route: "/vsix-package",
-      },
+      guideAtRoute(
+        "Managed-code analysis",
+        "/managed-code-analysis",
+        "guides/managed/",
+      ),
+      guideAtRoute("NuGet packages", "/nuget-nupkg", "guides/managed/"),
+      guideAtRoute(
+        "VS Code extension packages",
+        "/vsix-package",
+        "guides/managed/",
+      ),
       guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
-      {
-        text: ".NET resource sets",
-        source: "guides/managed/dotnet-resources.md",
-        route: "/dotnet-resources",
-      },
-      {
-        text: "WPF BAML documents",
-        source: "guides/managed/baml.md",
-        route: "/baml",
-      },
-      {
-        text: "Protobuf descriptors in .NET assemblies",
-        source: "guides/managed/protobuf-descriptors.md",
-        route: "/protobuf-descriptors",
-      },
+      guideAtRoute(
+        ".NET resource sets",
+        "/dotnet-resources",
+        "guides/managed/",
+      ),
+      guideAtRoute("WPF BAML documents", "/baml", "guides/managed/"),
+      guideAtRoute(
+        "Protobuf descriptors in .NET assemblies",
+        "/protobuf-descriptors",
+        "guides/managed/",
+      ),
       {
         text: "Feature inventory of .NET assemblies",
         source: "guides/managed/feature-inventory.md",
@@ -360,75 +340,59 @@ export const documentationSections = [
   {
     text: "Firmware",
     items: [
-      {
-        text: "Firmware analysis",
-        source: "guides/firmware/firmware-analysis.md",
-        route: "/firmware-analysis",
-      },
-      {
-        text: "Firmware interrupt and trap vector tables",
-        source: "guides/firmware/firmware-vector-tables.md",
-        route: "/firmware-vector-tables",
-      },
-      {
-        text: "Firmware CPU and load-base candidates",
-        source: "guides/firmware/firmware-architecture-candidates.md",
-        route: "/firmware-architecture-candidates",
-      },
-      {
-        text: "Firmware MMIO access disassembly",
-        source: "guides/firmware/firmware-mmio.md",
-        route: "/firmware-mmio",
-      },
-      {
-        text: "Non-MMIO hardware instruction channels",
-        source: "guides/firmware/hardware-instruction-channels.md",
-        route: "/hardware-instruction-channels",
-      },
-      {
-        text: "Android OTA update payloads",
-        source: "guides/firmware/android-ota-payload.md",
-        route: "/android-ota-payload",
-      },
-      {
-        text: "Android Verified Boot vbmeta images",
-        source: "guides/firmware/android-vbmeta.md",
-        route: "/android-vbmeta",
-      },
-      {
-        text: "Android sparse images",
-        source: "guides/firmware/android-sparse-image.md",
-        route: "/android-sparse-image",
-      },
-      {
-        text: "UBI images",
-        source: "guides/firmware/ubi-images.md",
-        route: "/ubi-images",
-      },
+      guideAtRoute(
+        "Firmware analysis",
+        "/firmware-analysis",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Firmware interrupt and trap vector tables",
+        "/firmware-vector-tables",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Firmware CPU and load-base candidates",
+        "/firmware-architecture-candidates",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Firmware MMIO access disassembly",
+        "/firmware-mmio",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Non-MMIO hardware instruction channels",
+        "/hardware-instruction-channels",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Android OTA update payloads",
+        "/android-ota-payload",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Android Verified Boot vbmeta images",
+        "/android-vbmeta",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "Android sparse images",
+        "/android-sparse-image",
+        "guides/firmware/",
+      ),
+      guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
-      {
-        text: "ESP-IDF NVS partitions",
-        source: "guides/firmware/esp-nvs.md",
-        route: "/esp-nvs",
-      },
+      guideAtRoute("ESP-IDF NVS partitions", "/esp-nvs", "guides/firmware/"),
       guideAtRoute("ESP images", "/esp-image"),
       guideAtRoute("U-Boot FIT images", "/fit-images"),
-      {
-        text: "Qualcomm MBN images",
-        source: "guides/firmware/qualcomm-mbn-images.md",
-        route: "/qualcomm-mbn-images",
-      },
-      {
-        text: "Image4 containers",
-        source: "guides/apple/image4-containers.md",
-        route: "/image4-containers",
-      },
-      {
-        text: "MCUboot images",
-        source: "guides/firmware/mcuboot-images.md",
-        route: "/mcuboot-images",
-      },
+      guideAtRoute(
+        "Qualcomm MBN images",
+        "/qualcomm-mbn-images",
+        "guides/firmware/",
+      ),
+      guideAtRoute("Image4 containers", "/image4-containers", "guides/apple/"),
+      guideAtRoute("MCUboot images", "/mcuboot-images", "guides/firmware/"),
       guideAtRoute("Intel HEX and S-record images", "/hex-records"),
       guideAtRoute("UF2 and DfuSe images", "/uf2-dfuse"),
       guideAtRoute("U-Boot legacy uImage containers", "/uimage"),
@@ -438,31 +402,31 @@ export const documentationSections = [
   {
     text: "Container images",
     items: [
-      {
-        text: "OCI image layouts",
-        source: "guides/artifacts/oci-image-layout.md",
-        route: "/oci-image-layout",
-      },
+      guideAtRoute(
+        "OCI image layouts",
+        "/oci-image-layout",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
     text: "Audit logs",
     items: [
-      {
-        text: "Kubernetes audit logs",
-        source: "guides/artifacts/kubernetes-audit-logs.md",
-        route: "/kubernetes-audit-logs",
-      },
+      guideAtRoute(
+        "Kubernetes audit logs",
+        "/kubernetes-audit-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
     text: "HarmonyOS packages",
     items: [
-      {
-        text: "Static HarmonyOS package inventory",
-        source: "guides/harmony/harmony-analysis.md",
-        route: "/harmony-analysis",
-      },
+      guideAtRoute(
+        "Static HarmonyOS package inventory",
+        "/harmony-analysis",
+        "guides/harmony/",
+      ),
     ],
   },
   {
@@ -538,116 +502,105 @@ export const documentationSections = [
   {
     text: "WebAssembly",
     items: [
-      {
-        text: "Offline WebAssembly artifacts",
-        source: "guides/wasm/wasm-artifacts.md",
-        route: "/wasm-artifacts",
-      },
+      guideAtRoute(
+        "Offline WebAssembly artifacts",
+        "/wasm-artifacts",
+        "guides/wasm/",
+      ),
     ],
   },
   {
     text: "EVM contracts",
     items: [
-      {
-        text: "Offline EVM bytecode",
-        source: "guides/evm/evm-bytecode.md",
-        route: "/evm-bytecode",
-      },
+      guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
     ],
   },
   {
     text: "Databases and recorded packets",
     items: [
-      {
-        text: "SQLite database snapshots",
-        source: "guides/data/sqlite-databases.md",
-        route: "/sqlite-databases",
-      },
-      {
-        text: "Recorded packet capture inspection",
-        source: "guides/data/packet-captures.md",
-        route: "/packet-captures",
-      },
-      {
-        text: "Packet capture summaries",
-        source: "guides/data/pcap-analysis.md",
-        route: "/pcap-analysis",
-      },
-      {
-        text: "Offline Windows event logs",
-        source: "guides/data/evtx-archives.md",
-        route: "/evtx-archives",
-      },
+      guideAtRoute(
+        "SQLite database snapshots",
+        "/sqlite-databases",
+        "guides/data/",
+      ),
+      guideAtRoute(
+        "Recorded packet capture inspection",
+        "/packet-captures",
+        "guides/data/",
+      ),
+      guideAtRoute(
+        "Packet capture summaries",
+        "/pcap-analysis",
+        "guides/data/",
+      ),
+      guideAtRoute(
+        "Offline Windows event logs",
+        "/evtx-archives",
+        "guides/data/",
+      ),
     ],
   },
   {
     text: "Process capture and instrumentation",
     items: [
-      {
-        text: "Process capture",
-        source: "guides/runtime/process-capture.md",
-        route: "/process-capture",
-      },
-      {
-        text: "Frida instrumentation",
-        source: "guides/runtime/frida-instrumentation.md",
-        route: "/frida-instrumentation",
-      },
+      guideAtRoute("Process capture", "/process-capture", "guides/runtime/"),
+      guideAtRoute(
+        "Frida instrumentation",
+        "/frida-instrumentation",
+        "guides/runtime/",
+      ),
     ],
   },
   {
     text: "Provider setup and formats",
     items: [
-      {
-        text: "Ghidra provider semantics",
-        source: "providers/ghidra-provider.md",
-        route: "/ghidra-provider",
-      },
-      {
-        text: "DOS MZ and COM analysis with Ghidra",
-        source: "providers/ghidra-dos.md",
-        route: "/ghidra-dos",
-      },
-      {
-        text: "Optional NativeAOT metadata recovery",
-        source: "providers/ghidra-nativeaot.md",
-        route: "/ghidra-nativeaot",
-      },
-      {
-        text: "MIPS ELF analysis through Ghidra",
-        source: "providers/ghidra-mips.md",
-        route: "/ghidra-mips",
-      },
-      {
-        text: "PSP static ELF analysis through Ghidra",
-        source: "providers/ghidra-psp.md",
-        route: "/ghidra-psp",
-      },
-      {
-        text: "RISC-V ELF analysis through Ghidra",
-        source: "providers/ghidra-riscv.md",
-        route: "/ghidra-riscv",
-      },
-      {
-        text: "Windows Ghidra P0",
-        source: "providers/windows-ghidra-p0.md",
-        route: "/windows-ghidra-p0",
-      },
-      {
-        text: "Headerless raw-binary analysis with Ghidra",
-        source: "providers/raw-binary.md",
-        route: "/raw-binary",
-      },
-      {
-        text: "IDA provider",
-        source: "providers/ida-provider.md",
-        route: "/ida-provider",
-      },
-      {
-        text: "JEB instrumentation and analysis",
-        source: "providers/jeb-analysis.md",
-        route: "/jeb-analysis",
-      },
+      guideAtRoute(
+        "Ghidra provider semantics",
+        "/ghidra-provider",
+        "providers/",
+      ),
+      guideAtRoute(
+        "DOS MZ and COM analysis with Ghidra",
+        "/ghidra-dos",
+        "providers/",
+      ),
+      guideAtRoute(
+        "Optional NativeAOT metadata recovery",
+        "/ghidra-nativeaot",
+        "providers/",
+      ),
+      guideAtRoute(
+        "MIPS ELF analysis through Ghidra",
+        "/ghidra-mips",
+        "providers/",
+      ),
+      guideAtRoute(
+        "PSP static ELF analysis through Ghidra",
+        "/ghidra-psp",
+        "providers/",
+      ),
+      guideAtRoute(
+        "RISC-V ELF analysis through Ghidra",
+        "/ghidra-riscv",
+        "providers/",
+      ),
+      guideAtRoute(
+        "32-bit ARM (armhf) analysis through Ghidra",
+        "/ghidra-arm",
+        "providers/",
+      ),
+      guideAtRoute("Windows Ghidra P0", "/windows-ghidra-p0", "providers/"),
+      guideAtRoute(
+        "Headerless raw-binary analysis with Ghidra",
+        "/raw-binary",
+        "providers/",
+      ),
+      guideAtRoute("IDA provider", "/ida-provider", "providers/"),
+      guideAtRoute(
+        "JEB instrumentation and analysis",
+        "/jeb-analysis",
+        "providers/",
+      ),
       guideAtRoute("GameCube DOL analysis through Ghidra", "/ghidra-dol"),
       guideAtRoute("PowerPC ELF analysis through Ghidra", "/ghidra-ppc"),
       guideAtRoute("Kuna provider", "/kuna-provider"),
@@ -688,36 +641,24 @@ export const documentationSections = [
         source: "reference/rea-limit-inventory.md",
         route: "/design/rea-limit-inventory",
       },
-      {
-        text: "MCP tool design",
-        source: "development/tool-design.md",
-        route: "/tool-design",
-      },
-      {
-        text: "Adding an artifact format",
-        source: "development/artifact-formats.md",
-        route: "/artifact-formats",
-      },
-      {
-        text: "Testing REA",
-        source: "development/testing.md",
-        route: "/testing",
-      },
-      {
-        text: "Client and agent verification",
-        source: "development/client-verification.md",
-        route: "/client-verification",
-      },
-      {
-        text: "Reconstruction readiness conformance",
-        source: "development/reconstruction-readiness.md",
-        route: "/reconstruction-readiness",
-      },
-      {
-        text: "Releasing REA",
-        source: "development/releasing.md",
-        route: "/releasing",
-      },
+      guideAtRoute("MCP tool design", "/tool-design", "development/"),
+      guideAtRoute(
+        "Adding an artifact format",
+        "/artifact-formats",
+        "development/",
+      ),
+      guideAtRoute("Testing REA", "/testing", "development/"),
+      guideAtRoute(
+        "Client and agent verification",
+        "/client-verification",
+        "development/",
+      ),
+      guideAtRoute(
+        "Reconstruction readiness conformance",
+        "/reconstruction-readiness",
+        "development/",
+      ),
+      guideAtRoute("Releasing REA", "/releasing", "development/"),
       guideAtRoute("Testing lanes and provider verification", "/testing-lanes"),
       guideAtRoute(
         "Measure MCP catalog costs in Codex",
@@ -729,21 +670,21 @@ export const documentationSections = [
   {
     text: "Release migrations",
     items: [
-      {
-        text: "Upgrading from REA 6.1 to 6.2",
-        source: "migrations/migration-6.2.md",
-        route: "/migration-6.2",
-      },
+      guideAtRoute(
+        "Upgrading from REA 6.1 to 6.2",
+        "/migration-6.2",
+        "migrations/",
+      ),
     ],
   },
   {
     text: "Signal recordings",
     items: [
-      {
-        text: "Recorded signal inspection",
-        source: "guides/signals/signal-recordings.md",
-        route: "/signal-recordings",
-      },
+      guideAtRoute(
+        "Recorded signal inspection",
+        "/signal-recordings",
+        "guides/signals/",
+      ),
     ],
   },
 ];

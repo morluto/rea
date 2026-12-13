@@ -12,10 +12,7 @@ import {
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import {
-  parseCdpWorkerTarget,
-  workerTargetOwnership,
-} from "./CdpWorkerTarget.js";
+import { observedWorkerTarget } from "./CdpWorkerTarget.js";
 import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
 export const electronFrameSections = [
@@ -57,23 +54,10 @@ export const captureElectronWorkers = async (input: {
   const { targetInfos } = result.value;
   for (const entry of targetInfos) {
     throwIfElectronInspectionCancelled(input.signal);
-    const parsed = parseCdpWorkerTarget(entry);
-    if (!parsed.ok) {
-      input.completeness.exclude("workers", "invalid_protocol_value");
-      continue;
-    }
-    const target = parsed.value;
-    if (target.kind === "non_worker") continue;
-    const ownership = workerTargetOwnership(
-      target,
-      input.target.id,
-      input.frameIds,
-    );
-    if (ownership !== "selected") {
-      input.completeness.exclude(
-        "workers",
-        ownership === "unknown" ? "unattributed_target" : "out_of_target_scope",
-      );
+    const target = observedWorkerTarget(entry, input.target.id, input.frameIds);
+    if (target === undefined) continue;
+    if (typeof target === "string") {
+      input.completeness.exclude("workers", target);
       continue;
     }
     const path = await authorizedElectronFile(

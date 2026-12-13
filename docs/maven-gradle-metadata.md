@@ -91,7 +91,10 @@ spelling and identify their dependency and constraint rows. Duplicate names
 fail as malformed metadata (see below). Variant dependencies are `origin`
 `variant-dependencies`; `dependencyConstraints` are `origin`
 `variant-constraints`. Rich versions keep `requires`, `prefers`, `strictly`,
-and `rejects`. A variant whose category is `platform` or `enforced-platform`
+and `rejects`. When present, Gradle group and module coordinates and the
+version in `component` or `available-at` must be strings. Other JSON types,
+including explicit `null`, are malformed. Omitted coordinates remain `null`.
+A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be

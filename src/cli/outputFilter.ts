@@ -19,26 +19,32 @@ export type OutputFilterPath = readonly OutputFilterSegment[];
 export interface OutputFilterError {
   readonly kind:
     | "unclosed_slice"
+    | "unexpected_slice_close"
     | "extra_slice_bounds"
     | "invalid_slice_bound"
     | "invalid_array_index";
 }
 
-/** Split on commas outside `[...]`; an empty last path is dropped. */
-const splitPaths = (expression: string): string[] => {
+/** Split on commas outside `[...]` and record unmatched closing brackets. */
+const splitPaths = (expression: string) => {
   const paths: string[] = [];
   let current = "";
-  let depth = 0;
+  let inSlice = false;
+  let unexpectedClose = false;
   for (const character of expression) {
-    if (character === "[") depth += 1;
-    else if (character === "]") depth -= 1;
-    if (character === "," && depth === 0) {
+    // parsePath closes a slice at its first ], including legacy doubled [.
+    if (character === "[") inSlice = true;
+    else if (character === "]") {
+      unexpectedClose ||= !inSlice;
+      inSlice = false;
+    }
+    if (character === "," && !inSlice) {
       paths.push(current);
       current = "";
     } else current += character;
   }
   if (current !== "") paths.push(current);
-  return paths;
+  return { paths, unexpectedClose };
 };
 
 const keySegments = (text: string): OutputFilterSegment[] =>
@@ -93,11 +99,12 @@ const parsePath = (
 export const parseOutputFilter = (
   expression: string,
 ): Result<OutputFilterPath[], OutputFilterError> => {
+  const { paths: texts, unexpectedClose } = splitPaths(expression);
   const paths: OutputFilterPath[] = [];
-  for (const text of splitPaths(expression)) {
+  for (const text of texts) {
     const path = parsePath(text);
     if (!path.ok) return path;
     paths.push(path.value);
   }
-  return ok(paths);
+  return unexpectedClose ? err({ kind: "unexpected_slice_close" }) : ok(paths);
 };

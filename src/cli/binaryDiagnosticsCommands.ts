@@ -11,9 +11,8 @@ import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDia
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import {
-  callerPathHelp,
   contractNamed,
-  pathEvidenceHelp,
+  evidencePath,
   pathWithEvidence,
   singleCallerPath,
 } from "./contractCliDescription.js";
@@ -44,10 +43,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_notes"),
-    callerPathHelp(
-      "Inspect ELF PT_NOTE and SHT_NOTE identities without executing the image",
-      "Local ELF32/ELF64 image",
-    ),
+    {
+      description:
+        "Inspect ELF PT_NOTE and SHT_NOTE identities without executing the image",
+      ...singleCallerPath,
+      fields: { path: { description: "Local ELF32/ELF64 image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -154,10 +155,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_unwind_ranges"),
-    callerPathHelp(
-      "Inspect ELF unwind function ranges without executing the image",
-      "Local ELF32/ELF64 image",
-    ),
+    {
+      description:
+        "Inspect ELF unwind function ranges without executing the image",
+      ...singleCallerPath,
+      fields: { path: { description: "Local ELF32/ELF64 image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -170,10 +173,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_unwind_ranges"),
-    callerPathHelp(
-      "Inspect x64 PE exception-directory function ranges without executing the image",
-      "Local PE32+ image",
-    ),
+    {
+      description:
+        "Inspect x64 PE exception-directory function ranges without executing the image",
+      ...singleCallerPath,
+      fields: { path: { description: "Local PE32+ image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -234,10 +239,17 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_kernel_module"),
-    callerPathHelp(
-      "Inspect Linux kernel module metadata without executing the module",
-      "Local ELF32/ELF64 kernel module or compressed .ko container",
-    ),
+    {
+      description:
+        "Inspect Linux kernel module metadata without executing the module",
+      ...singleCallerPath,
+      fields: {
+        path: {
+          description:
+            "Local ELF32/ELF64 kernel module or compressed .ko container",
+        },
+      },
+    },
     inspectWithService(
       async () =>
         (
@@ -250,10 +262,17 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_kernel_build_config"),
-    callerPathHelp(
-      "Inspect a Linux kernel image's version banner and embedded build config without executing it",
-      "Local vmlinux ELF, raw Image, x86 bzImage/zImage, or configs.ko",
-    ),
+    {
+      description:
+        "Inspect a Linux kernel image's version banner and embedded build config without executing it",
+      ...singleCallerPath,
+      fields: {
+        path: {
+          description:
+            "Local vmlinux ELF, raw Image, x86 bzImage/zImage, or configs.ko",
+        },
+      },
+    },
     inspectWithService(
       async () =>
         (
@@ -266,10 +285,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_load_config"),
-    callerPathHelp(
-      "Inspect PE TLS callbacks and load configuration without executing the image",
-      "Local PE32/PE32+ image",
-    ),
+    {
+      description:
+        "Inspect PE TLS callbacks and load configuration without executing the image",
+      ...singleCallerPath,
+      fields: { path: { description: "Local PE32/PE32+ image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -282,10 +303,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_overlay"),
-    callerPathHelp(
-      "Report bytes appended after a PE image, including a certificate-table split",
-      "Local PE32/PE32+ image",
-    ),
+    {
+      description:
+        "Report bytes appended after a PE image, including a certificate-table split",
+      ...singleCallerPath,
+      fields: { path: { description: "Local PE32/PE32+ image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -298,10 +321,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_binary_hardening"),
-    callerPathHelp(
-      "Inspect ELF, PE, and Mach-O hardening without executing the image",
-      "Local ELF, PE, or Mach-O image",
-    ),
+    {
+      description:
+        "Inspect ELF, PE, and Mach-O hardening without executing the image",
+      ...singleCallerPath,
+      fields: { path: { description: "Local ELF, PE, or Mach-O image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -341,10 +366,12 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_certificates"),
-    callerPathHelp(
-      "Inspect PE Authenticode certificate table identities without verifying signatures",
-      "Local PE32/PE32+ image",
-    ),
+    {
+      description:
+        "Inspect PE Authenticode certificate table identities without verifying signatures",
+      ...singleCallerPath,
+      fields: { path: { description: "Local PE32/PE32+ image" } },
+    },
     inspectWithService(
       async () =>
         (
@@ -357,7 +384,7 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_imports"),
-    pathEvidenceHelp(
+    evidencePath(
       "Inspect PE import and delay-load table identities without executing the image",
       "Local PE32/PE32+ image",
     ),
@@ -373,10 +400,14 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_windows_shortcut"),
-    callerPathHelp(
-      "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
-      "Local Windows Shell Link (.lnk) file",
-    ),
+    {
+      description:
+        "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
+      ...singleCallerPath,
+      fields: {
+        path: { description: "Local Windows Shell Link (.lnk) file" },
+      },
+    },
     inspectWithService(
       async () =>
         (
@@ -389,7 +420,7 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_uniffi_library"),
-    pathEvidenceHelp(
+    evidencePath(
       "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
       "Local PE or ELF library",
     ),
@@ -405,7 +436,7 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_resources"),
-    pathEvidenceHelp(
+    evidencePath(
       "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
       "Local PE32/PE32+ image",
     ),
@@ -450,7 +481,7 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_native_exports"),
-    pathEvidenceHelp(
+    evidencePath(
       "Inspect PE or ELF image's export table without executing it",
       "Local PE or ELF image",
     ),
@@ -466,7 +497,7 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_dependencies"),
-    pathEvidenceHelp(
+    evidencePath(
       "Inspect ELF needed libraries and required symbol versions without executing the image",
       "Local ELF32/ELF64 ET_EXEC or ET_DYN image",
     ),

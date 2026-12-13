@@ -1,9 +1,7 @@
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   withStableArtifactHandle,
   yieldArtifactRead,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
@@ -12,8 +10,7 @@ import {
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { NATIVE_TOOLCHAIN_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   classifyToolchainMarkers,
@@ -23,7 +20,6 @@ import {
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
 import { err, ok } from "../../domain/result.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
 import { readBinaryContainerFromReader } from "../../domain/native/readBinaryContainer.js";
@@ -48,8 +44,8 @@ export class NativeToolchainProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_TOOLCHAIN_PROVIDER,
       OPERATION,
     );
@@ -144,10 +140,9 @@ const nativeToolchainFailure = (
   input: IdentifyNativeToolchainInput,
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NATIVE_TOOLCHAIN_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -156,9 +151,7 @@ const nativeToolchainFailure = (
       recognise: (failure) => {
         if (failure instanceof ZstandardFrameAllowanceError)
           return projectZstandardFrameAllowance(OPERATION, failure);
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
-        return undefined;
+        return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
         parseLimitConstraint(
@@ -175,14 +168,7 @@ const nativeToolchainFailure = (
             limit: nativeToolchainFileLimit(input.max_file_bytes),
           },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NATIVE_TOOLCHAIN_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

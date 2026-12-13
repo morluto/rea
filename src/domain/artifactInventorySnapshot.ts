@@ -6,7 +6,7 @@ import type {
 } from "./artifactGraph.js";
 
 /** Immutable inventory produced by one complete artifact scan. */
-export interface ArtifactInventorySnapshot {
+export type ArtifactInventorySnapshot = {
   readonly manifest: ArtifactInventoryResult["manifest"];
   readonly root_digest?: ArtifactInventoryResult["root_digest"];
   readonly nodes: readonly ArtifactNode[];
@@ -19,4 +19,4 @@ export interface ArtifactInventorySnapshot {
   readonly ines?: ArtifactInventoryResult["ines"];
   readonly coverage: ArtifactInventoryCoverage;
   readonly limitations: readonly string[];
-}
+};

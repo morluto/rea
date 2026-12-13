@@ -17,7 +17,9 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -194,6 +196,7 @@ const resolveHumanFailureProjection = (
 
 /** Optional executable-owned result surface for one CLI invocation. */
 export interface CliResultOutput {
+  readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
   readonly error: AnalysisErrorProjection | undefined;
@@ -311,11 +314,25 @@ export const createCliResultOutput = (
         },
         {
           cause: formattingCause,
-          retryable: false,
-          remediationAction:
-            stagingCapacity === undefined
-              ? "Use --format json to stream the complete result, or narrow it with --filter-output. Token limits are applied after formatting and cannot avoid this constraint."
-              : "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
+          ...(stagingCapacity === undefined
+            ? fixedAllowanceOptions(
+                "The JavaScript runtime single-string length limit",
+                "output",
+                {
+                  limit: constants.MAX_STRING_LENGTH,
+                  unit: "code_units",
+                  narrowing:
+                    "Use --format json to stream the complete result, or narrow it with --filter-output; token limits are applied after formatting and cannot avoid this constraint.",
+                },
+              )
+            : {
+                measuredExhaustion: true as const,
+                ...(stagingCapacity === "EFBIG"
+                  ? { retryable: false as const }
+                  : {}),
+                remediationAction:
+                  "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
+              }),
         },
       ),
       completed.receipt,
@@ -410,6 +427,9 @@ export const createCliResultOutput = (
     }
   };
   return {
+    get isTerminal() {
+      return isTerminalOutput(destination);
+    },
     get handled() {
       return handled;
     },
@@ -684,17 +704,14 @@ export const createCliResultOutput = (
           options.tokenOffset,
         )
       : undefined;
+    // Bare output keeps null and falls back to an empty object for omitted values.
     const document = options.fullOutput
       ? envelopeFailed
         ? errorDocument
         : filtered === undefined
           ? { ok: true, meta }
           : { ok: true, data: filtered, meta }
-      : // A selected null is a value; only a selection with no JSON value
-        // falls back to the empty document.
-        filtered === undefined ||
-          typeof filtered === "function" ||
-          typeof filtered === "symbol"
+      : isJsonOmittedValue(filtered)
         ? {}
         : filtered;
     if (options.tokenCount) {
@@ -730,10 +747,16 @@ export const createCliResultOutput = (
               formatted_characters: characters,
               max_string_characters: constants.MAX_STRING_LENGTH,
             },
-            {
-              remediationAction:
-                "Remove --token-count to stream the complete JSON result, or narrow it with --filter-output.",
-            },
+            fixedAllowanceOptions(
+              "The JavaScript runtime single-string length limit",
+              "output",
+              {
+                limit: constants.MAX_STRING_LENGTH,
+                unit: "code_units",
+                narrowing:
+                  "Remove --token-count to stream the complete JSON result, or narrow it with --filter-output.",
+              },
+            ),
           ),
         ),
       );
@@ -1114,14 +1137,11 @@ const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
   let result: unknown[] | undefined;
   for (let index = 0; index < source.length; index += 1) {
     const value: unknown = source[index];
-    const normalized =
-      value === undefined ||
-      typeof value === "function" ||
-      typeof value === "symbol"
-        ? null
-        : Array.isArray(value)
-          ? normalizeJsonArrayValues(value)
-          : value;
+    const normalized = isJsonOmittedValue(value)
+      ? null
+      : Array.isArray(value)
+        ? normalizeJsonArrayValues(value)
+        : value;
     if (normalized !== value) {
       result ??= source.slice();
       result[index] = normalized;
