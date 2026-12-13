@@ -479,7 +479,12 @@ const verifyLaunchPopupStorage = async (executable, origin) => {
   const profilesBefore = await scenarioProfiles();
   const captured = (await runScenarioCli(written)).normalized_result;
   assert.equal(captured.completeness.status, "complete");
-  assert.equal(captured.events.items.filter((event) => event.kind === "popup-opened").length, 1, "The second write must reuse the original named popup");
+  assert.equal(
+    captured.events.items.filter((event) => event.kind === "popup-opened")
+      .length,
+    1,
+    "The second write must reuse the original named popup",
+  );
   const firstReads = captured.events.items
     .filter(
       (event) =>
