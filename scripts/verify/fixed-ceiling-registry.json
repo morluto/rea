@@ -269,11 +269,11 @@
   "src/desktop/BuildComputerController.ts": {
     "\"The Linux single-argument transport allowance\"": {
       "class": "protocol",
-      "reason": "Linux MAX_ARG_STRLEN bounds one execve argument; REA does not own the kernel's transport, and the controller source is split to fit it."
+      "reason": "REA checks the controller script against Linux MAX_ARG_STRLEN for a 4 KiB page, excluding the terminating NUL."
     },
     "\"The Linux command argument vector allowance\"": {
       "class": "protocol",
-      "reason": "Linux ARG_MAX bounds the whole argument vector the kernel counts with the environment; REA does not own that transport limit."
+      "reason": "REA uses a conservative Linux argument-vector ceiling and leaves room for the environment counted by the kernel."
     }
   },
   "src/domain/analysisErrorCore.ts": {
