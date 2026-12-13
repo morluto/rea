@@ -103,13 +103,59 @@ export const javascriptBootstrapAt = (
   return undefined;
 };
 
-/**
- * Whether a loader call in the bootstrap body runs at startup, given its
- * ancestors from the body or one of its statements. A call in another function
- * runs only when that function is called. Webpack runs an entry that waits for
- * split chunks in a `loader.O(result, chunkIds, fn)` (onChunksLoaded) callback,
- * and some targets run startup inside the `loader.x = fn` startup function.
- */
+/** Return a directly evaluated value from a startup statement. */
+const startupStatementValue = (
+  statement: t.Node | undefined,
+): t.Expression | undefined => {
+  if (t.isVariableDeclaration(statement) && statement.declarations.length === 1)
+    return statement.declarations[0]?.init ?? undefined;
+  if (!t.isExpressionStatement(statement)) return undefined;
+  const expression = statement.expression;
+  return t.isAssignmentExpression(expression, { operator: "=" }) &&
+    t.isIdentifier(expression.left)
+    ? expression.right
+    : expression;
+};
+
+const startupMemberBinding = (
+  member: t.Node,
+  key: string,
+  state: JavaScriptSemanticAnalysisState,
+): string | undefined =>
+  t.isMemberExpression(member) &&
+  t.isIdentifier(member.object) &&
+  semanticStaticPropertyKey(member.property, member.computed) === key
+    ? identifierBindingId(state, member.object)
+    : undefined;
+
+/** Match the adjacent startup dispatch in the same statement list. */
+const hasStartupDispatch = (
+  wrapper: t.CallExpression | t.AssignmentExpression,
+  key: "x" | "O",
+  member: t.Node,
+  loaderBindingIds: ReadonlySet<string>,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const binding = startupMemberBinding(member, key, state);
+  if (binding === undefined || !loaderBindingIds.has(binding)) return false;
+  let statement: t.Node | undefined = wrapper;
+  while (statement !== undefined && !t.isStatement(statement))
+    statement = state.parentsByNode.get(statement);
+  if (statement === undefined || startupStatementValue(statement) !== wrapper)
+    return false;
+  const block = state.parentsByNode.get(statement);
+  if (!t.isBlockStatement(block) || !t.isStatement(statement)) return false;
+  const index = block.body.indexOf(statement);
+  if (index < 0) return false;
+  const dispatch = startupStatementValue(block.body[index + 1]);
+  return (
+    t.isCallExpression(dispatch) &&
+    startupMemberBinding(dispatch.callee, key, state) === binding &&
+    (key === "x" || dispatch.arguments.length <= 1)
+  );
+};
+
+/** Match loader calls reached through directly evidenced Webpack startup dispatch. */
 export const runsAtBootstrapStartup = (
   ancestors: readonly t.Node[],
   loaderBindingIds: ReadonlySet<string>,
@@ -118,25 +164,26 @@ export const runsAtBootstrapStartup = (
   ancestors.every((node, index) => {
     if (!t.isFunction(node)) return true;
     const parent = ancestors[index - 1];
-    const wrapper =
-      t.isCallExpression(parent) && parent.arguments[2] === node
-        ? { member: parent.callee, key: "O" }
-        : t.isAssignmentExpression(parent, { operator: "=" }) &&
-            parent.right === node
-          ? { member: parent.left, key: "x" }
-          : undefined;
-    return (
-      wrapper !== undefined &&
-      t.isMemberExpression(wrapper.member) &&
-      t.isIdentifier(wrapper.member.object) &&
-      loaderBindingIds.has(
-        identifierBindingId(state, wrapper.member.object) ?? "",
-      ) &&
-      semanticStaticPropertyKey(
-        wrapper.member.property,
-        wrapper.member.computed,
-      ) === wrapper.key
-    );
+    if (t.isCallExpression(parent) && parent.arguments[2] === node)
+      return hasStartupDispatch(
+        parent,
+        "O",
+        parent.callee,
+        loaderBindingIds,
+        state,
+      );
+    if (
+      t.isAssignmentExpression(parent, { operator: "=" }) &&
+      parent.right === node
+    )
+      return hasStartupDispatch(
+        parent,
+        "x",
+        parent.left,
+        loaderBindingIds,
+        state,
+      );
+    return false;
   });
 
 const dispatchedTableBinding = (

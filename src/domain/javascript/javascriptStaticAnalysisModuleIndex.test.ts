@@ -311,27 +311,37 @@ it("only attributes bootstrap entries to the recovered loader binding", () => {
   ]);
 });
 
-// Webpack 5 runs an entry that waits for split chunks in an onChunksLoaded
-// (`O`) callback. Targets that load chunks with `require`, such as Electron
-// main, run that callback inside the startup function (`x`). Loader calls in
-// other functions, including another object's `x`, are not entries.
+// Startup entries need a dispatch on the recovered loader.
+const queuedWebpackEntry =
+  'var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));';
+const drainedWebpackEntry = `${queuedWebpackEntry}
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`;
+const webpackStartupFunction = `__webpack_require__.x = () => {
+    ${drainedWebpackEntry}
+    return __webpack_exports__;
+  };`;
+
 it.each([
+  ["an onChunksLoaded callback followed by a drain", drainedWebpackEntry, true],
   [
-    "an onChunksLoaded callback",
-    `var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));
-    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
-  ],
-  [
-    "the startup function",
-    `__webpack_require__.x = () => {
-      var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));
-      __webpack_exports__ = __webpack_require__.O(__webpack_exports__);
-      return __webpack_exports__;
-    };
+    "the dispatched startup function",
+    `${webpackStartupFunction}
     var __webpack_exports__ = __webpack_require__.x();`,
+    true,
   ],
-])("recovers a webpack entry run from %s", (_label, startup) => {
-  const analysis = analyzeJavaScriptStaticSource(`(() => {
+  ["registration without a drain", queuedWebpackEntry, false],
+  ["a startup function without dispatch", webpackStartupFunction, false],
+  [
+    "a startup function replaced before dispatch",
+    `${webpackStartupFunction}
+    __webpack_require__.x = () => {};
+    __webpack_require__.x();`,
+    false,
+  ],
+] as const)(
+  "tracks webpack startup entries from %s",
+  (_label, startup, runs) => {
+    const analysis = analyzeJavaScriptStaticSource(`(() => {
     var __webpack_modules__ = {
       17: (module) => { module.exports = require("electron"); }
     };
@@ -348,14 +358,15 @@ it.each([
     runtime.x = (id) => __webpack_require__(id);
     ${startup}
   })();`);
-  expect(analysis.bundler_registrations).toMatchObject([
-    {
-      runtime_require_name: "__webpack_require__",
-      entry_module_keys: ["17"],
-      unknown_entry_module_keys: 0,
-    },
-  ]);
-});
+    expect(analysis.bundler_registrations).toMatchObject([
+      {
+        runtime_require_name: "__webpack_require__",
+        entry_module_keys: runs ? ["17"] : [],
+        unknown_entry_module_keys: 0,
+      },
+    ]);
+  },
+);
 
 it("preserves first insertion precedence and inclusive interval bounds", () => {
   const nested = new JavaScriptModuleRangeIndex(100);
