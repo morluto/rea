@@ -25,10 +25,12 @@ import {
   type WebBundleAnalysisAdmission,
 } from "./IsolatedWebBundleAnalyzer.js";
 import { sourceMapsWithCaptureExclusions } from "../domain/webSourceMapCoverage.js";
-import type {
-  AnalyzeWebBundleInput,
-  WebBundleAnalysis,
-  WebSourceMaps,
+import {
+  webSourceMapFetchPartialObservationSchema,
+  type AnalyzeWebBundleInput,
+  type WebBundleAnalysis,
+  type WebSourceMaps,
+  type WebBundleAcquisitionPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webObservationSessionSchema,
@@ -87,6 +89,7 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 const CLEANUP_DOMAINS = [
   "Network",
   "Debugger",
@@ -101,7 +104,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
   #activeOperations = 0;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #idleWaiters = new Set<() => void>();
 
   readonly #memberMutationAllowance: () => Result<
@@ -126,11 +129,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#closeResources().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return await this.#closePromise;
+    return await this.#closeAttempt.run(() => this.#closeResources());
   }
 
   async #closeResources(): Promise<void> {
@@ -307,21 +306,19 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           options.signal,
         );
         if (!fetched.ok) {
-          const partial = fetched.error.partialObservation;
-          if (
-            partial !== undefined &&
-            "kind" in partial &&
-            partial.kind === "web-source-map-fetch"
-          )
+          const partial = webSourceMapFetchPartialObservationSchema.safeParse(
+            fetched.error.partialObservation,
+          );
+          if (partial.success)
             fetched.error.partialObservation = {
               kind: "web-bundle-acquisition",
               inspection: captured.inspection,
               source_maps: sourceMapsWithCaptureExclusions(
-                partial.source_maps,
+                partial.data.source_maps,
                 captured.inspection.completeness.excluded,
               ),
               analysis_status: "not_performed",
-            };
+            } satisfies WebBundleAcquisitionPartialObservation;
           else fetched.error.retainPartialObservation(captured.inspection);
           return err(fetched.error);
         }

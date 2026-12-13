@@ -1,3 +1,4 @@
+import { compareUtf16Strings as order } from "../canonicalOrdering.js";
 import {
   coverageStatusSchema,
   knownCoverageStatusSchema,
@@ -287,7 +288,6 @@ export type JavaScriptRouteCaptureOmission = NonNullable<
   z.infer<typeof javaScriptRouteGapSchema>["capture_omission"]
 > & { readonly reason: string };
 const routeId = (path: string): string => lookupId("jsr", path);
-const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const ranks = { low: 0, medium: 1, high: 2 } as const;
 const classify = (
   path: string,

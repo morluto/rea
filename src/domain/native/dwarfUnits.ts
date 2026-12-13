@@ -59,10 +59,6 @@ export const dwarfDecompressedLimit = (effectiveValue: number) =>
 export const MAX_INSPECT_DWARF_UNITS_LIMIT = 256;
 /** Default page size. */
 export const DEFAULT_INSPECT_DWARF_UNITS_LIMIT = 32;
-/** Maximum unit index a caller may request. */
-export const MAX_DWARF_UNIT_OFFSET = 100_000;
-/** Walk cap. A stop at this count is not a complete census when bytes remain. */
-export const MAX_DWARF_UNITS = 100_000;
 /** Abbreviations admitted from one table, and retained across cached tables. */
 export const MAX_DWARF_ABBREV_ENTRIES = 8192;
 /** Attributes admitted on one abbreviation. */
@@ -282,7 +278,7 @@ export const inspectDwarfUnitsInputSchema = z.strictObject({
     .number()
     .int()
     .min(0)
-    .max(MAX_DWARF_UNIT_OFFSET)
+    .max(Number.MAX_SAFE_INTEGER)
     .default(0)
     .describe("Index of the first compile unit to return"),
   limit: z
@@ -327,8 +323,13 @@ export const dwarfUnitsSchema = z
     units: z.array(unitSchema).max(MAX_INSPECT_DWARF_UNITS_LIMIT),
     total_units: safeInt,
     page: z.strictObject({
-      offset: z.number().int().min(0).max(MAX_DWARF_UNIT_OFFSET),
+      offset: safeInt,
       limit: z.number().int().min(1).max(MAX_INSPECT_DWARF_UNITS_LIMIT),
+      next_offset: safeInt
+        .nullable()
+        .describe(
+          "Offset of the next page of framed units, or null when this page reaches total_units",
+        ),
     }),
     coverage: z.strictObject({
       status: coverageStatusSchema,
@@ -356,6 +357,16 @@ export const dwarfUnitsSchema = z
         "units",
         "Unit page length does not match offset, limit, and total_units",
       );
+    const pageEnd = report.page.offset + report.units.length;
+    if (
+      report.page.next_offset !==
+      (pageEnd < report.total_units ? pageEnd : null)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["page", "next_offset"],
+        message: "next_offset must follow this page while units remain",
+      });
     if (
       report.coverage.status !== "complete" &&
       report.coverage.reason === null

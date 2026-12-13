@@ -385,12 +385,10 @@ const compareReferencedStrings = (
       limitations.add(
         `Typed string metadata is unavailable at source offset ${offset}.`,
       );
-    if (leftRow.content === null || rightRow.content === null) {
-      if (leftRow.content !== null || rightRow.content !== null)
-        limitations.add(
-          `Referenced string content is unavailable on one side at source offset ${offset}.`,
-        );
-    }
+    if ((leftRow.content === null) !== (rightRow.content === null))
+      limitations.add(
+        `Referenced string content is unavailable on one side at source offset ${offset}.`,
+      );
   }
   return { changed, limitations: [...limitations] };
 };

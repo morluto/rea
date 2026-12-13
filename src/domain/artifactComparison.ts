@@ -1,6 +1,6 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
@@ -891,10 +891,7 @@ const compareRelations = (
   right: readonly string[] | undefined,
 ): FactComparison => {
   if (left === undefined || right === undefined) return "unknown";
-  if (left.length !== right.length) return "changed";
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return "changed";
-  return "unchanged";
+  return sameOrderedStrings(left, right) ? "unchanged" : "changed";
 };
 
 const summarize = (

@@ -84,6 +84,7 @@ export const rowSuggestions = (
     )
       continue;
     const old = previousTable ?? { ...table, rows: [] };
+    const tableLocation = { file, table: name };
     // Judge the predicate after volatile values are omitted, using the same
     // matching semantics as the evaluator rather than raw row positions.
     const push = (
@@ -104,7 +105,7 @@ export const rowSuggestions = (
           ? countTaskRows(old.columns, previousRows, where) === 0
           : countTaskRows(table.columns, table.rows, where) === 0
       )
-        suggestions.push({ kind, file, table: name, where });
+        suggestions.push({ kind, ...tableLocation, where });
     };
     const oldRows = indexRows(old);
     const newRows = indexRows(table);
@@ -130,26 +131,19 @@ export const rowSuggestions = (
       const previous = countTaskRows(old.columns, old.rows, where);
       const count = countTaskRows(table.columns, table.rows, where);
       if (previous === count) continue;
-      if (count === 0)
-        suggestions.push({ kind: "row_absent", file, table: name, where });
-      else if (previous === 0)
-        suggestions.push({ kind: "row_present", file, table: name, where });
-      else
-        suggestions.push({
-          kind: "row_count",
-          file,
-          table: name,
-          where,
-          equals: count,
-        });
+      const kind =
+        count === 0
+          ? "row_absent"
+          : previous === 0
+            ? "row_present"
+            : "row_count";
+      if (kind === "row_count")
+        suggestions.push({ kind, ...tableLocation, where, equals: count });
+      else suggestions.push({ kind, ...tableLocation, where });
     }
-    if (old.rows.length !== table.rows.length)
-      suggestions.push({
-        kind: "row_count",
-        file,
-        table: name,
-        equals: table.rows.length,
-      });
+    const equals = table.rows.length;
+    if (old.rows.length !== equals)
+      suggestions.push({ kind: "row_count", ...tableLocation, equals });
   }
   return suggestions;
 };

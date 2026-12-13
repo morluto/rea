@@ -14,6 +14,7 @@ import {
   absoluteCallerPath,
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
@@ -183,20 +184,13 @@ export class IdaWorkspace {
       if (end > start) {
         const admitted = bytes.subarray(start - position, end - position);
         inputHash.update(admitted);
-        let offset = 0;
-        while (offset < admitted.length) {
-          assertArtifactReadActive(signal);
-          const { bytesWritten } = await input.write(
-            admitted,
-            offset,
-            admitted.length - offset,
-          );
-          if (bytesWritten === 0)
-            throw new AnalysisProtocolError(
-              "IDA input copy write made no progress",
-            );
-          offset += bytesWritten;
-        }
+        await writeFileHandleChunk(
+          input,
+          admitted,
+          () =>
+            new AnalysisProtocolError("IDA input copy write made no progress"),
+          () => assertArtifactReadActive(signal),
+        );
         assertArtifactReadActive(signal);
       }
       position += observed.bytesRead;
