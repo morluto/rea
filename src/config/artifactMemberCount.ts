@@ -64,7 +64,8 @@ export const runtimeArtifactMemberCount = (
 /**
  * Member count for a ZIP reader whose caller has no `artifact_limits` field.
  * `environment` is the launch environment selected for this runtime.
- * Flutter APK inventory, Playwright trace import, and SAZ decoding use this.
+ * Flutter APK inventory, Playwright trace import, SAZ decoding and PyTorch
+ * checkpoint inspection use this.
  */
 export const operationZipMemberCount = (
   environment: Readonly<Record<string, string | undefined>>,

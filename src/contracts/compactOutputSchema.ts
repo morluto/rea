@@ -48,22 +48,6 @@ const compositionKeyword = (
   });
 
 /**
- * Follow one local `$ref`, the same hop SDK 2.4.0 uses when it decides a
- * typeless union is an object. An unresolved reference stays unknown so the
- * caller can keep a widening fallback.
- */
-const resolvedCompositionMember = (
-  member: Record<string, unknown>,
-  references: JsonSchemaReferences,
-): Record<string, unknown> | undefined => {
-  if (typeof member.$ref !== "string") return member;
-  const target = references.resolve(references.rootScope, member.$ref);
-  return target.kind === "target" && isSchemaObject(target.value)
-    ? target.value
-    : undefined;
-};
-
-/**
  * Shallow-reduce one alternative. Its own root guidance stays; the composition
  * root carries the reduced-form notice once.
  */
@@ -71,8 +55,14 @@ const shallowCompositionMember = (
   member: Record<string, unknown>,
   references: JsonSchemaReferences,
 ): Record<string, unknown> | undefined => {
-  const resolved = resolvedCompositionMember(member, references);
-  if (resolved === undefined) return undefined;
+  // Follow the SDK's single local reference hop for object composition members.
+  let resolved = member;
+  if (typeof member.$ref === "string") {
+    const target = references.resolve(references.rootScope, member.$ref);
+    if (target.kind !== "target" || !isSchemaObject(target.value))
+      return undefined;
+    resolved = target.value;
+  }
   if (resolved.type !== "object" && !isSchemaObject(resolved.properties))
     return jsonValueSchema();
   const reduced = reduceToShallowProperties(
@@ -82,8 +72,9 @@ const shallowCompositionMember = (
   );
   const own =
     typeof resolved.description === "string" ? resolved.description : undefined;
-  const { description: _description, ...shape } = reduced;
-  return own === undefined ? shape : { ...shape, description: own };
+  delete reduced.description;
+  if (own !== undefined) reduced.description = own;
+  return reduced;
 };
 
 /**
@@ -128,11 +119,11 @@ const reduceObjectComposition = (
  * retaining that identity would misstate what the advertised document is.
  * References are already inlined, so no identity is needed to resolve them.
  */
-const withoutContentBoundIdentity = (
+const inlineOutput = (
   schema: Record<string, unknown>,
-): Record<string, unknown> => {
+): CompactedOutputSchema => {
   const { $id: _id, $anchor: _anchor, ...advertised } = schema;
-  return advertised;
+  return { schema: advertised, presentation: "inline" };
 };
 
 /**
@@ -151,10 +142,7 @@ export const compactAdvertisedOutputSchema = (
     references,
   });
   if (inline !== undefined && schemaDepth(inline) <= COMPACT_SCHEMA_MAX_DEPTH)
-    return {
-      schema: withoutContentBoundIdentity(inline),
-      presentation: "inline",
-    };
+    return inlineOutput(inline);
   // An inlined schema that only exceeds the depth limit keeps every fitting
   // branch. Pruning returns nothing when widening a child under oneOf or not
   // could reject a valid result.
@@ -165,10 +153,7 @@ export const compactAdvertisedOutputSchema = (
       schemaDepth(pruned) <= COMPACT_SCHEMA_MAX_DEPTH &&
       serializedBytes(pruned) <= budgetBytes
     )
-      return {
-        schema: withoutContentBoundIdentity(pruned),
-        presentation: "inline",
-      };
+      return inlineOutput(pruned);
   }
   // SDK 2.4.0 stamps `type: "object"` on a `$ref` union before this projection
   // sees it. That union has no root `properties`; keep each alternative's
@@ -182,14 +167,12 @@ export const compactAdvertisedOutputSchema = (
     keyword === undefined
       ? undefined
       : reduceObjectComposition(schema, keyword, references);
-  const composedSchema =
-    composed === undefined ? undefined : withoutContentBoundIdentity(composed);
   if (
-    composedSchema !== undefined &&
-    serializedBytes(composedSchema) <= budgetBytes &&
-    schemaDepth(composedSchema) <= COMPACT_SCHEMA_MAX_DEPTH
+    composed !== undefined &&
+    serializedBytes(composed) <= budgetBytes &&
+    schemaDepth(composed) <= COMPACT_SCHEMA_MAX_DEPTH
   )
-    return { schema: composedSchema, presentation: "reduced" };
+    return { schema: composed, presentation: "reduced" };
   // Every REA output contract is an object at the root. A non-object root still
   // advertises an accepting shape rather than a projection that could reject
   // valid canonical output.
@@ -198,10 +181,7 @@ export const compactAdvertisedOutputSchema = (
       ? reduceToShallowProperties(schema, OUTPUT_REDUCED_ANNOTATION, references)
       : jsonValueSchema();
   if (serializedBytes(reduced) <= budgetBytes)
-    return {
-      schema: withoutContentBoundIdentity(reduced),
-      presentation: "reduced",
-    };
+    return { schema: reduced, presentation: "reduced" };
   // A root description can itself be large; keep the advertisement inside the
   // budget instead of carrying it into a shape with no nested detail left.
   const minimal = reduceToShallowProperties(

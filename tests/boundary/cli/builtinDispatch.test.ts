@@ -117,6 +117,7 @@ it.for([false, true])(
           tokenLimit: undefined,
           tokenOffset: undefined,
         },
+        false,
       );
     expect(Number(render(true))).toBe(estimateTokenCount(render(false)));
   },
@@ -212,6 +213,7 @@ it.for([false, true])(
         tokenLimit: 5,
         tokenOffset: 1000,
       },
+      false,
     );
     expect(output).toMatch(/\[truncated: showing tokens (\d+)–\1 of \1\]/u);
     expect(output).not.toContain("nextOffset");

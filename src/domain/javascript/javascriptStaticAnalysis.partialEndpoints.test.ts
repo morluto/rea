@@ -10,19 +10,18 @@ const endpoints = (source: string) =>
     resolution: endpoint.resolution,
   }));
 
+const expectedNetworkEndpoint = (
+  value: string,
+  mechanism: string,
+  resolution: "partial" | undefined,
+) => ({ kind: "network", value, mechanism, resolution });
+
 it.each(["window.Request", "globalThis.Request", "self.Request"])(
   "resolves an inline literal URL from the built-in %s constructor",
   (constructor) => {
     expect(
       endpoints(`fetch(new ${constructor}("/api/chat", { method: "POST" }));`),
-    ).toEqual([
-      {
-        kind: "network",
-        value: "/api/chat",
-        mechanism: "call:fetch",
-        resolution: undefined,
-      },
-    ]);
+    ).toEqual([expectedNetworkEndpoint("/api/chat", "call:fetch", undefined)]);
   },
 );
 
@@ -30,12 +29,11 @@ it.each(["globalThis.fetch", "self.fetch", "fetch?."])(
   "resolves an inline Request URL passed to %s",
   (callee) => {
     expect(endpoints(`${callee}(new Request(\`/api/chat\`));`)).toEqual([
-      {
-        kind: "network",
-        value: "/api/chat",
-        mechanism: `call:${callee.replace("?.", "")}`,
-        resolution: undefined,
-      },
+      expectedNetworkEndpoint(
+        "/api/chat",
+        `call:${callee.replace("?.", "")}`,
+        undefined,
+      ),
     ]);
   },
 );
@@ -82,24 +80,9 @@ it("resolves unchanged lexical strings and object properties", () => {
         fetch(config.url);
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "/items",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
-    {
-      kind: "network",
-      value: "/direct",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
-    {
-      kind: "network",
-      value: "/accounts",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
+    expectedNetworkEndpoint("/items", "call:fetch", undefined),
+    expectedNetworkEndpoint("/direct", "call:fetch", undefined),
+    expectedNetworkEndpoint("/accounts", "call:fetch", undefined),
   ]);
 });
 
@@ -113,30 +96,25 @@ it("resolves unchanged URL objects and aliases using URL serialization", () => {
         fetch(relative);
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "https://example.com/",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
-    {
-      kind: "network",
-      value: "https://api.example.test/items",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
+    expectedNetworkEndpoint("https://example.com/", "call:fetch", undefined),
+    expectedNetworkEndpoint(
+      "https://api.example.test/items",
+      "call:fetch",
+      undefined,
+    ),
   ]);
 });
 
 it("keeps an interpolated request expression verbatim", () => {
   expect(
     endpoints("fetch(`https://${hosts['a@b']}/items/${id}`);"),
-  ).toContainEqual({
-    kind: "network",
-    value: "`https://${hosts['a@b']}/items/${id}`",
-    mechanism: "call:fetch",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint(
+      "`https://${hosts['a@b']}/items/${id}`",
+      "call:fetch",
+      "partial",
+    ),
+  );
 });
 
 it("keeps writes to a config property partial instead of resolving its initializer", () => {
@@ -146,12 +124,9 @@ it("keeps writes to a config property partial instead of resolving its initializ
         config.url = "https://new.example.test";
         fetch(config.url);
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: "config.url",
-    mechanism: "call:fetch",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint("config.url", "call:fetch", "partial"),
+  );
 });
 
 it("keeps a reassigned endpoint binding partial", () => {
@@ -161,12 +136,9 @@ it("keeps a reassigned endpoint binding partial", () => {
         endpoint = "https://new.example.test";
         fetch(endpoint);
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: "endpoint",
-    mechanism: "call:fetch",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint("endpoint", "call:fetch", "partial"),
+  );
 });
 
 it("does not resolve an endpoint from a declaration after the request", () => {
@@ -175,14 +147,7 @@ it("does not resolve an endpoint from a declaration after the request", () => {
         fetch(endpoint);
         const endpoint = "https://api.example.test/items";
       `),
-  ).toEqual([
-    {
-      kind: "network",
-      value: "endpoint",
-      mechanism: "call:fetch",
-      resolution: "partial",
-    },
-  ]);
+  ).toEqual([expectedNetworkEndpoint("endpoint", "call:fetch", "partial")]);
 });
 
 it("keeps URLSearchParams mutations partial", () => {
@@ -192,12 +157,9 @@ it("keeps URLSearchParams mutations partial", () => {
         socket.searchParams.set("token", token);
         new WebSocket(socket);
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: "socket",
-    mechanism: "call:WebSocket",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint("socket", "call:WebSocket", "partial"),
+  );
 });
 
 it("resolves a URL object against a literal base", () => {
@@ -207,12 +169,11 @@ it("resolves a URL object against a literal base", () => {
         new WebSocket(socket);
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "wss://api.example.test/socket",
-      mechanism: "call:WebSocket",
-      resolution: undefined,
-    },
+    expectedNetworkEndpoint(
+      "wss://api.example.test/socket",
+      "call:WebSocket",
+      undefined,
+    ),
   ]);
 });
 
@@ -223,12 +184,11 @@ it("resolves an unchanged URL object's toString target", () => {
         new WebSocket(socket.toString());
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "wss://api.example.test/socket",
-      mechanism: "call:WebSocket",
-      resolution: undefined,
-    },
+    expectedNetworkEndpoint(
+      "wss://api.example.test/socket",
+      "call:WebSocket",
+      undefined,
+    ),
   ]);
 });
 
@@ -253,14 +213,7 @@ it.each([
         const socket = new URL("wss://api.example.test/socket");
         new WebSocket(${target});
       `),
-  ).toEqual([
-    {
-      kind: "network",
-      value: target,
-      mechanism: "call:WebSocket",
-      resolution: "partial",
-    },
-  ]);
+  ).toEqual([expectedNetworkEndpoint(target, "call:WebSocket", "partial")]);
 });
 
 it("keeps a URL object partial when its base is unresolved", () => {
@@ -269,12 +222,9 @@ it("keeps a URL object partial when its base is unresolved", () => {
         const socket = new URL("/socket", apiOrigin);
         new WebSocket(socket);
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: "socket",
-    mechanism: "call:WebSocket",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint("socket", "call:WebSocket", "partial"),
+  );
 });
 
 it("keeps URL aliases partial after a member mutation", () => {
@@ -285,12 +235,7 @@ it("keeps URL aliases partial after a member mutation", () => {
         alias.hostname = "new.example.test";
         fetch(socket);
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: "socket",
-    mechanism: "call:fetch",
-    resolution: "partial",
-  });
+  ).toContainEqual(expectedNetworkEndpoint("socket", "call:fetch", "partial"));
 });
 
 it("keeps an escaped URL object partial", () => {
@@ -300,12 +245,9 @@ it("keeps an escaped URL object partial", () => {
         configure(socket);
         new WebSocket(socket);
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: "socket",
-    mechanism: "call:WebSocket",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint("socket", "call:WebSocket", "partial"),
+  );
 });
 
 it("retains dynamic targets on known global fetch receivers", () => {
@@ -316,24 +258,9 @@ it("retains dynamic targets on known global fetch receivers", () => {
         self.fetch(endpoint);
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "endpoint",
-      mechanism: "call:window.fetch",
-      resolution: "partial",
-    },
-    {
-      kind: "network",
-      value: "endpoint",
-      mechanism: "call:globalThis.fetch",
-      resolution: "partial",
-    },
-    {
-      kind: "network",
-      value: "endpoint",
-      mechanism: "call:self.fetch",
-      resolution: "partial",
-    },
+    expectedNetworkEndpoint("endpoint", "call:window.fetch", "partial"),
+    expectedNetworkEndpoint("endpoint", "call:globalThis.fetch", "partial"),
+    expectedNetworkEndpoint("endpoint", "call:self.fetch", "partial"),
   ]);
 });
 
@@ -348,12 +275,11 @@ it("does not treat a locally bound fetch function as a network API", () => {
 
 it("keeps exact literal targets exact", () => {
   expect(endpoints('fetch("https://api.example.test/items");')).toEqual([
-    {
-      kind: "network",
-      value: "https://api.example.test/items",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
+    expectedNetworkEndpoint(
+      "https://api.example.test/items",
+      "call:fetch",
+      undefined,
+    ),
   ]);
 });
 
@@ -364,29 +290,14 @@ it("resolves inline Request constructor targets with literal URLs", () => {
         window.fetch(new Request("/api/window"));
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "/api/chat",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
-    {
-      kind: "network",
-      value: "/api/window",
-      mechanism: "call:window.fetch",
-      resolution: undefined,
-    },
+    expectedNetworkEndpoint("/api/chat", "call:fetch", undefined),
+    expectedNetworkEndpoint("/api/window", "call:window.fetch", undefined),
   ]);
 });
 
 it("keeps Request calls without new partial", () => {
   expect(endpoints('fetch(Request("/api/stream"));')).toEqual([
-    {
-      kind: "network",
-      value: 'Request("/api/stream")',
-      mechanism: "call:fetch",
-      resolution: "partial",
-    },
+    expectedNetworkEndpoint('Request("/api/stream")', "call:fetch", "partial"),
   ]);
 });
 
@@ -397,14 +308,7 @@ it("resolves unchanged Request objects and aliases", () => {
         const alias = req;
         fetch(alias);
       `),
-  ).toEqual([
-    {
-      kind: "network",
-      value: "/api/chat",
-      mechanism: "call:fetch",
-      resolution: undefined,
-    },
-  ]);
+  ).toEqual([expectedNetworkEndpoint("/api/chat", "call:fetch", undefined)]);
 });
 
 it("keeps Request objects partial when called with toString", () => {
@@ -414,12 +318,7 @@ it("keeps Request objects partial when called with toString", () => {
         fetch(req.toString());
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: "req.toString()",
-      mechanism: "call:fetch",
-      resolution: "partial",
-    },
+    expectedNetworkEndpoint("req.toString()", "call:fetch", "partial"),
   ]);
 });
 
@@ -432,24 +331,17 @@ it("keeps Request targets partial on non-fetch network APIs", () => {
         navigator.sendBeacon(new Request("https://api.example.test/beacon"));
       `),
   ).toEqual([
-    {
-      kind: "network",
-      value: 'new Request("wss://host/direct")',
-      mechanism: "call:WebSocket",
-      resolution: "partial",
-    },
-    {
-      kind: "network",
-      value: "socketReq",
-      mechanism: "call:WebSocket",
-      resolution: "partial",
-    },
-    {
-      kind: "network",
-      value: 'new Request("https://api.example.test/beacon")',
-      mechanism: "call:navigator.sendBeacon",
-      resolution: "partial",
-    },
+    expectedNetworkEndpoint(
+      'new Request("wss://host/direct")',
+      "call:WebSocket",
+      "partial",
+    ),
+    expectedNetworkEndpoint("socketReq", "call:WebSocket", "partial"),
+    expectedNetworkEndpoint(
+      'new Request("https://api.example.test/beacon")',
+      "call:navigator.sendBeacon",
+      "partial",
+    ),
   ]);
 });
 
@@ -460,10 +352,11 @@ it("keeps Request objects partial when Request is locally shadowed", () => {
           fetch(new Request("/api/shadowed"));
         }
       `),
-  ).toContainEqual({
-    kind: "network",
-    value: 'new Request("/api/shadowed")',
-    mechanism: "call:fetch",
-    resolution: "partial",
-  });
+  ).toContainEqual(
+    expectedNetworkEndpoint(
+      'new Request("/api/shadowed")',
+      "call:fetch",
+      "partial",
+    ),
+  );
 });

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { DEBUGGER_SESSION_STOP_CODES } from "../domain/debuggerSessionErrors.js";
+import {
+  DEBUGGER_SESSION_STOP_CODES,
+  INFERIOR_DISPOSITIONS,
+} from "../domain/debuggerSessionErrors.js";
 
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import type { ToolContract } from "./toolContractTypes.js";
@@ -36,7 +39,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Start a persistent Rizin debugger for one selected target/backend. Linux and a caller-selected TTY for inferior stdin/stdout/stderr are required; the target may use that terminal after detach. Startup suppresses user settings/scripts while retaining plugins. Detach requires verified output sinks, no target access to the debugger command stream, and dbg.exitkills=false. Capabilities depend on the installed backend. This shared-server operation retires binary analysis: close Ghidra explicitly first, then reopen the binary after effects settle.",
+      "Start a persistent Rizin debugger for one selected target/backend. Linux and a caller-selected TTY for inferior stdin/stdout/stderr are required; the target may use that terminal after detach. Startup suppresses user settings/scripts while retaining plugins. Detach requires verified output sinks, no target access to the debugger command stream, and dbg.exitkills=false. Capabilities depend on the installed backend. This shared-server operation retires binary analysis: call close_binary first if Ghidra is active, then reopen the binary after effects settle.",
     inputSchema: z.strictObject({
       path: absoluteLocalPathStringSchema,
       inferior_tty: absoluteLocalPathStringSchema,
@@ -71,7 +74,7 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Run one unrestricted command in a persistent Rizin debugger; it can access target state, plugins, shell, files and network. Returns raw/interleaved session output as Evidence. Output/frame limits stop the owned debugger and retain partial output with output_truncated and unknown completion. Prequeued unsolicited frames refuse the call because correlation is ambiguous. This shared-server operation retires binary analysis: close Ghidra explicitly first, then reopen the binary after effects settle.",
+      "Run one unrestricted command in a persistent Rizin debugger; it can access target state, plugins, shell, files and network. Returns raw/interleaved session output as Evidence. Output/frame limits stop the owned debugger and retain partial output with output_truncated and unknown completion. Prequeued unsolicited frames refuse the call because correlation is ambiguous. This shared-server operation retires binary analysis: call close_binary first if Ghidra is active, then reopen the binary after effects settle.",
     inputSchema: z.strictObject({
       session_id: sessionId,
       command: z
@@ -145,9 +148,11 @@ export const RIZIN_DEBUG_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Close the REA-owned Rizin debugger after verifying no inferior remains, detaching one with a verified caller-selected TTY output sink, or terminating the debugger when a desynchronized command transport cannot resynchronize. A detached target may continue running, read from and write to that TTY; a target whose detach was not verified may keep running with unknown state and output route. REA never signals an inferior based on PID or path. In a shared MCP server, this admitted close retires any active binary-analysis session; after target effects have settled, call open_binary before further analysis. Close an active Ghidra session explicitly first.",
+      "Close the REA-owned Rizin debugger after verifying no inferior remains, detaching one with a verified caller-selected TTY output sink, or terminating the debugger when a desynchronized command transport cannot resynchronize. A detached target may continue running, read from and write to that TTY; a target whose detach was not verified may keep running with unknown state and output route. REA never signals an inferior based on PID or path. target_state reports what cleanup established: none_observed, detached, exited, or unknown when the debugger was terminated without a verified detach. In a shared MCP server, this admitted close retires any active binary-analysis session; after target effects have settled, call open_binary before further analysis. If Ghidra is active, call close_binary first.",
     inputSchema: z.strictObject({ session_id: sessionId }),
-    outputSchema: z.strictObject({ target_state: z.literal("unknown") }),
+    outputSchema: z.strictObject({
+      target_state: z.enum(INFERIOR_DISPOSITIONS),
+    }),
     examples: [
       {
         title: "Close Rizin debugger",

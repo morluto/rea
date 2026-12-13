@@ -5,6 +5,10 @@ import {
   serializeGrokConfiguration,
 } from "./ClientConfigurationToml.js";
 import {
+  serializeVibeConfiguration,
+  VibeConfigurationEditError,
+} from "./VibeConfigurationToml.js";
+import {
   GooseConfigurationYamlError,
   parseGooseConfigurationYaml,
   stringifyGooseConfigurationYaml,
@@ -66,6 +70,19 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
+/** The native server entry's environment member for this configuration dialect. */
+export const clientConfigurationEnvironmentKey = (
+  dialect: ClientRegistrationDialect,
+): ClientConfigurationDocument["environmentKey"] =>
+  dialect === "opencode" ||
+  dialect === "opencode_v2" ||
+  dialect === "fx" ||
+  dialect === "kilo"
+    ? "environment"
+    : dialect === "goose"
+      ? "envs"
+      : "env";
+
 /** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
@@ -89,15 +106,31 @@ export interface ClientConfigurationDocument {
    * still loads them, and a native entry with the same name takes precedence.
    */
   readonly legacyServers: Record<string, unknown>;
+  /**
+   * Earlier rows with the same server name in array-backed dialects (such as
+   * Mistral Vibe's `[[mcp_servers]]`) that are shadowed by the last row in
+   * `servers`. Parsed once at the document boundary for setup, uninstall, and
+   * doctor.
+   */
+  readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
 
 /**
- * Configuration a client reads from an environment variable instead of a file.
- * It is the client's highest-precedence layer, and REA never writes it.
+ * A client's highest-precedence layer, which REA never writes: configuration
+ * from an environment variable, or system files above the user's.
  */
 export interface ClientInlineConfiguration {
-  readonly origin: "KILO_CONFIG_CONTENT";
-  readonly parsed: ClientConfigurationDocument;
+  /** The environment variable or file that names this layer to the user. */
+  readonly origin: string;
+  /** The file supplying the layer; absent for an environment variable. */
+  readonly path?: string;
+  /** Why messages must not present these files as administrator-owned. */
+  readonly caution?: string;
+  /** In load order; several files stay separate until the whole merge. */
+  readonly documents: readonly (ClientConfigurationDocument & {
+    /** The file a document came from, when REA may only read it. */
+    readonly readOnlyPath?: string;
+  })[];
 }
 
 /** Return the top-level object used for MCP server registrations by a client. */
@@ -107,6 +140,7 @@ export const clientConfigurationServersKey = (
   switch (format) {
     case "toml":
     case "grok":
+    case "vibe":
     case "hermes":
       return "mcp_servers";
     case "opencode":
@@ -203,6 +237,7 @@ const CLIENT_CONFIGURATION_READERS = {
   zcode_fallback: { ...STRICT_JSON_READER, emptyFile: "reject" },
   toml: { syntax: "toml" },
   grok: { syntax: "toml" },
+  vibe: { syntax: "toml" },
   goose: { syntax: "yaml", parse: parseGooseConfigurationYaml },
   // Hermes stores MCP servers in `mcp_servers` inside a YAML document.
   hermes: { syntax: "yaml", parse: parseHermesConfigurationYaml },
@@ -339,6 +374,7 @@ const readClientDocument = (
   if (format === "zcode_fallback") return parseZcodeFallbackConfiguration(text);
   if (format === "dsh") return parseDshCordisDocument(text);
   const { document, requiresRewrite } = parseDocument(text, format);
+  if (format === "vibe") return parseVibeConfigurationDocument(document);
   if (
     format === "copilot_cli_project" &&
     !Object.hasOwn(document, "mcpServers")
@@ -373,12 +409,7 @@ const readClientDocument = (
         legacyServers: {},
       };
   }
-  const environmentKey =
-    format === "opencode" || format === "fx" || format === "kilo"
-      ? "environment"
-      : format === "goose"
-        ? "envs"
-        : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
@@ -439,7 +470,8 @@ const readClientDocument = (
 type NativeDocumentError =
   | CordisDocumentError
   | GooseConfigurationYamlError
-  | HermesConfigurationEditError;
+  | HermesConfigurationEditError
+  | VibeConfigurationEditError;
 
 interface NativeDocumentFailure {
   readonly kind: "document";
@@ -450,7 +482,8 @@ interface NativeDocumentFailure {
 const isNativeDocumentError = (cause: unknown): cause is NativeDocumentError =>
   cause instanceof CordisDocumentError ||
   cause instanceof GooseConfigurationYamlError ||
-  cause instanceof HermesConfigurationEditError;
+  cause instanceof HermesConfigurationEditError ||
+  cause instanceof VibeConfigurationEditError;
 
 export type ClientConfigurationParseFailure =
   | NativeDocumentFailure
@@ -533,6 +566,49 @@ export const clientServerForEdit = (
       ? effectiveClientServer(parsed, name)
       : undefined;
 
+/** Mistral Vibe stores named server rows in a `[[mcp_servers]]` array of tables. */
+const parseVibeConfigurationDocument = (
+  document: Record<string, unknown>,
+): ClientConfigurationDocument => {
+  if (
+    document.enable_mcp !== undefined &&
+    typeof document.enable_mcp !== "boolean"
+  )
+    throw new ClientConfigurationShapeError(
+      'Mistral Vibe CLI setting "enable_mcp" must be a boolean',
+    );
+  const raw = document.mcp_servers;
+  const servers: Record<string, unknown> = Object.create(null);
+  const duplicates: Record<string, unknown[]> = Object.create(null);
+  if (raw !== undefined) {
+    if (!Array.isArray(raw))
+      throw new ClientConfigurationShapeError(
+        '"mcp_servers" must be an array of tables',
+      );
+    for (const entry of raw) {
+      const table = requireObject(entry, 'Each "mcp_servers" entry');
+      if (typeof table.name !== "string" || table.name.trim().length === 0)
+        throw new ClientConfigurationShapeError(
+          'Each "mcp_servers" entry must define a non-empty string "name"',
+        );
+      if (Object.hasOwn(servers, table.name))
+        (duplicates[table.name] ??= []).push(servers[table.name]);
+      servers[table.name] = table;
+    }
+  }
+  return {
+    document,
+    servers,
+    serversPath: ["mcp_servers"],
+    dialect: "vibe",
+    environmentKey: "env",
+    legacyServers: {},
+    ...(Object.keys(duplicates).length === 0
+      ? {}
+      : { duplicateServers: duplicates }),
+  };
+};
+
 /**
  * Return `parsed.document` with `servers` at its server table. A legacy OpenCode
  * V1 member named in `removeLegacy` is removed beside a native V2 table. The
@@ -554,6 +630,8 @@ export const withClientServers = (
           platform,
         })
       : editDshDocument(parsed);
+  if (parsed.dialect === "vibe")
+    return withVibeServers(parsed.document, servers);
   if (parsed.serversPath.length === 0) return { ...servers };
   const [key = "", nested] = parsed.serversPath;
   if (nested === undefined) return { ...parsed.document, [key]: servers };
@@ -571,6 +649,37 @@ export const withClientServers = (
   )
     delete outer[removeLegacy];
   return { ...parsed.document, [key]: { ...outer, [nested]: servers } };
+};
+
+const withVibeServers = (
+  document: Record<string, unknown>,
+  servers: Record<string, unknown>,
+): Record<string, unknown> => {
+  const key = PRODUCT_IDENTITY.mcpServerKey;
+  const existing = Array.isArray(document.mcp_servers)
+    ? document.mcp_servers
+    : [];
+  const next: unknown[] = [];
+  let inserted = false;
+  const desired = Object.hasOwn(servers, key) ? servers[key] : undefined;
+  for (const item of existing) {
+    const table = clientConfigurationRecordSchema.safeParse(item);
+    if (table.success && table.data.name === key) {
+      if (desired !== undefined && !inserted) {
+        next.push(desired);
+        inserted = true;
+      }
+      continue;
+    }
+    next.push(item);
+  }
+  if (desired !== undefined && !inserted) next.push(desired);
+  if (next.length === 0) {
+    const { mcp_servers: removed, ...rest } = document;
+    void removed;
+    return rest;
+  }
+  return { ...document, mcp_servers: next };
 };
 
 /** Read the value at a key path, or `undefined` when any member is absent. */
@@ -731,6 +840,13 @@ export const shadowedClientServers = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): ShadowedClientServers => {
+  // Vibe stores named rows in an array, so duplicate `name` rows can shadow
+  // earlier ones in the same document.
+  if (parsed.dialect === "vibe")
+    return {
+      servers: parsed.duplicateServers?.[name] ?? [],
+      legacyServers: [],
+    };
   // TOML rejects repeated keys, Hermes parses YAML with unique keys, and the
   // Harness owner edits REA's entry by id rather than through a server table.
   if (
@@ -1043,6 +1159,8 @@ const editClientDocument = (
     return ok(serializeCodexConfiguration(document, originalText));
   if (format === "grok")
     return ok(serializeGrokConfiguration(document, originalText));
+  if (format === "vibe")
+    return ok(serializeVibeConfiguration(document, originalText));
   if (format === "hermes")
     return ok(serializeHermesConfiguration(document, originalText));
   if (format === "goose") {
@@ -1172,6 +1290,13 @@ export const clientRegistrationLauncherEntry = (
       return { type: "stdio", command: executable, args };
     case "commandcode":
       return { transport: "stdio", command: executable, args };
+    case "vibe":
+      return {
+        name: PRODUCT_IDENTITY.mcpServerKey,
+        transport: "stdio",
+        command: executable,
+        args,
+      };
     default:
       return { command: executable, args };
   }
@@ -1195,18 +1320,11 @@ export const clientRegistrationEntry = (
               description: "",
               envs: {},
               enabled: true,
-              timeout: 300,
             }
           : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
             ? { enabled: true }
             : {};
-  const environmentKey = ["opencode", "opencode_v2", "fx", "kilo"].includes(
-    format,
-  )
-    ? "environment"
-    : format === "goose"
-      ? "envs"
-      : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),
     ...defaults,

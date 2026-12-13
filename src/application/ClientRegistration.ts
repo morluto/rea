@@ -9,24 +9,21 @@ import { jsonRecordSchema } from "../domain/jsonRecord.js";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  MCP_STARTUP_POLICY,
-  recommendedMcpToolTimeoutMs,
-  recommendedMcpToolTimeoutSeconds,
-  type McpToolTimeoutInputs,
-} from "../config/mcpStartupPolicy.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import {
   clientServerForcedEnabled,
   clientServerListedDisabled,
   clientRegistrationEntry,
   clientRegistrationLauncherEntry,
+  clientConfigurationSyntaxName,
   clientServerRowsReplace,
   openCodeDisabled,
   type ClientConfigurationDocument,
   type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
-import type { SetupClient } from "./SupportedClients.js";
+import { clientDeadlines, type SetupClient } from "./SupportedClients.js";
+import { planClientDeadlines } from "./ClientDeadlines.js";
 import {
   stdioSelectingFields,
   type ClientRegistrationTarget,
@@ -37,7 +34,8 @@ import {
   type ClientRegistrationCommandIdentity,
 } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
-import { dshToolCallTimeout } from "./DshCordisPatch.js";
+import { dshDeadlineValue } from "./DshCordisPatch.js";
+import { clientRegistrationCommandLookup } from "./ClientRegistrationEnvironment.js";
 
 const tomlTimeoutSchema = z.union([
   z.number().positive(),
@@ -217,12 +215,12 @@ export const clientRegistrationOwnership = (
     dialect: client.format ?? "json",
     profile: client.registrationProfile,
   });
-  return parsed.ok
-    ? classifyClientRegistrationCommand(
-        [parsed.value.command, ...parsed.value.args],
-        currentCommandPath,
-      )
-    : "unknown";
+  if (!parsed.ok) return "unknown";
+  return classifyClientRegistrationCommand(
+    [parsed.value.command, ...parsed.value.args],
+    currentCommandPath,
+    clientRegistrationCommandLookup(value, client),
+  );
 };
 
 /** Explain the same ownership admission decision in setup and doctor. */
@@ -259,7 +257,7 @@ export const parseClientRegistrationPolicy = (
     const parsed = registrationSchema
       .pick({ command: true, args: true, serverName: true, transport: true })
       .extend({
-        toolCallTimeoutMs: z.unknown().transform(dshToolCallTimeout).optional(),
+        toolCallTimeoutMs: z.unknown().transform(dshDeadlineValue).optional(),
       })
       .strip()
       .safeParse(value);
@@ -567,40 +565,18 @@ export const refreshClientRegistration = (
     existing.enable === false
   )
     registration.enable = false;
-  if (
-    (client.name === "codex" && !hasPositiveCodexStartupTimeout(existing)) ||
-    (client.name === "grok_build" &&
-      positiveTimeout(existing.startup_timeout_sec) === undefined)
-  )
-    registration.startup_timeout_sec = BigInt(
-      MCP_STARTUP_POLICY.codexStartupTimeoutSeconds,
-    );
-  if (client.name === "codex")
-    registration.tool_timeout_sec =
-      positiveTimeout(existing.tool_timeout_sec) ??
-      BigInt(recommendedMcpToolTimeoutSeconds(timeoutInputs));
-  if (client.name === "kimi") {
-    registration.startupTimeoutMs =
-      positiveTimeout(existing.startupTimeoutMs) ??
-      MCP_STARTUP_POLICY.kimiStartupTimeoutMs;
-    registration.toolTimeoutMs =
-      positiveTimeout(existing.toolTimeoutMs) ??
-      recommendedMcpToolTimeoutMs(timeoutInputs);
-  }
+  for (const { write } of planClientDeadlines(
+    clientDeadlines(client),
+    existing,
+    timeoutInputs,
+  ))
+    if (write !== undefined)
+      registration[write.setting.key] =
+        // TOML integers and floating-point values have distinct native types.
+        dialect !== "opencode_v2" &&
+        dialect !== "unsupported" &&
+        clientConfigurationSyntaxName(dialect) === "TOML"
+          ? BigInt(write.value)
+          : write.value;
   return ok(registration);
 };
-
-const positiveTimeout = (value: unknown): number | bigint | undefined => {
-  // TOML integers and floating-point values have distinct native types.
-  if (typeof value === "bigint") return value > 0n ? value : undefined;
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
-};
-
-/** Codex selects seconds when present, otherwise milliseconds. */
-export const hasPositiveCodexStartupTimeout = (
-  entry: Readonly<Record<string, unknown>>,
-): boolean =>
-  positiveTimeout(entry.startup_timeout_sec ?? entry.startup_timeout_ms) !==
-  undefined;

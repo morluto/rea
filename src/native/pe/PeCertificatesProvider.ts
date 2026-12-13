@@ -5,9 +5,7 @@ import {
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
   ArtifactResourceScope,
@@ -28,8 +26,7 @@ import {
   type PeCertificateDecodeAllowance,
 } from "./PeCertificateAsn1.js";
 import { parsePeCertificatesFromHandle } from "./PeCertificateParser.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_pe_certificates";
 const PE_HEADER_PREFIX_BYTES = 4096;
@@ -40,8 +37,8 @@ export class PeCertificatesProvider implements PeCertificatesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_CERTIFICATES_PROVIDER,
       OPERATION,
     );
@@ -145,80 +142,73 @@ const peCertificatesFailure = (
   input: InspectPeCertificatesInput,
   observed?: { readonly sha256: string; readonly bytes: number },
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, {
-        operation: OPERATION,
-        providerId: PE_CERTIFICATES_PROVIDER.id,
-        path: input.path,
-        description: "PE image",
-        fallbackMessage: "PE certificate inspection failed.",
-        recognise: (failure, origin) => {
-          const reported = {
-            max_file_bytes: input.max_file_bytes,
-            max_entries: input.max_entries,
-          };
-          const readBudget = artifactReadBudgetConstraint(
+    {
+      operation: OPERATION,
+      providerId: PE_CERTIFICATES_PROVIDER.id,
+      path: input.path,
+      description: "PE image",
+      fallbackMessage: "PE certificate inspection failed.",
+      recognise: (failure, origin) => {
+        const reported = {
+          max_file_bytes: input.max_file_bytes,
+          max_entries: input.max_entries,
+        };
+        const readBudget = artifactReadBudgetConstraint(
+          OPERATION,
+          failure,
+          reported,
+        );
+        if (readBudget !== undefined) return readBudget;
+        if (
+          origin === "owned-or-classified" &&
+          failure instanceof ArtifactReaderFailure &&
+          failure.reason === "limit" &&
+          failure.boundary === "file-size"
+        )
+          return artifactFileCeilingConstraint(
             OPERATION,
             failure,
+            {
+              name: "The PE whole-file ceiling (32-bit file offsets)",
+              bytes: PE_FILE_CEILING_BYTES,
+            },
             reported,
           );
-          if (readBudget !== undefined) return readBudget;
-          if (
-            origin === "owned-or-classified" &&
-            failure instanceof ArtifactReaderFailure &&
-            failure.reason === "limit" &&
-            failure.boundary === "file-size"
-          )
-            return artifactFileCeilingConstraint(
-              OPERATION,
-              failure,
-              {
-                name: "The PE whole-file ceiling (32-bit file offsets)",
-                bytes: PE_FILE_CEILING_BYTES,
-              },
-              reported,
-            );
-          if (
-            origin === "owned-or-classified" &&
-            failure instanceof PeCertificateAsn1Failure &&
-            failure.exhausted !== null
-          )
-            return decoderAllowanceFailure(failure, failure.exhausted);
-          if (
-            origin === "owned-or-classified" &&
-            failure instanceof ArtifactReaderFailure &&
-            failure.reason === "limit"
-          )
-            return new AnalysisResourceConstraintError(
-              OPERATION,
-              failure.boundary ?? "memory",
-              failure.message,
-              {
-                max_file_bytes: input.max_file_bytes,
-                max_entries: input.max_entries,
-              },
-              {
-                cause: failure,
-                ...(failure.boundary === undefined ||
-                failure.boundary === "memory"
-                  ? {}
-                  : {
-                      retryable: false,
-                      remediationAction: entryBudgetRemediation(input),
-                    }),
-              },
-            );
-          return undefined;
-        },
-      }),
-    ),
-    input.path,
-    PE_CERTIFICATES_PROVIDER.id,
-    OPERATION,
+        if (
+          origin === "owned-or-classified" &&
+          failure instanceof PeCertificateAsn1Failure &&
+          failure.exhausted !== null
+        )
+          return decoderAllowanceFailure(failure, failure.exhausted);
+        if (
+          origin === "owned-or-classified" &&
+          failure instanceof ArtifactReaderFailure &&
+          failure.reason === "limit"
+        )
+          return new AnalysisResourceConstraintError(
+            OPERATION,
+            failure.boundary ?? "memory",
+            failure.message,
+            {
+              max_file_bytes: input.max_file_bytes,
+              max_entries: input.max_entries,
+            },
+            {
+              cause: failure,
+              ...(failure.boundary === undefined ||
+              failure.boundary === "memory"
+                ? {}
+                : {
+                    retryable: false,
+                    remediationAction: entryBudgetRemediation(input),
+                  }),
+            },
+          );
+        return undefined;
+      },
+    },
     observed,
   );
 };

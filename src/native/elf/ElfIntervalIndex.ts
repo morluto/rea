@@ -10,18 +10,6 @@ export interface IndexedInterval<T> {
 const compareBig = (left: bigint, right: bigint): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-/** First index whose boundary is at least `key`. */
-const lowerBound = (boundaries: readonly bigint[], key: bigint): number => {
-  let low = 0;
-  let high = boundaries.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (boundaries[middle]! < key) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-};
-
 /**
  * Builds a lookup that returns, for any key, the highest-priority interval
  * containing it (`prefer(a, b) < 0` means `a` wins). Overlaps are resolved
@@ -54,9 +42,10 @@ export const buildIntervalIndex = <T>(
   const ordered = [...usable].sort((left, right) =>
     prefer(left.value, right.value),
   );
+  // Both endpoints are exact keys in the deduplicated boundary array.
   for (const interval of ordered) {
-    const last = lowerBound(boundaries, interval.high);
-    let segment = find(lowerBound(boundaries, interval.low));
+    const last = lastAtOrBelow(boundaries, interval.high);
+    let segment = find(lastAtOrBelow(boundaries, interval.low));
     while (segment < last) {
       owners[segment] = interval.value;
       next[segment] = segment + 1;

@@ -19,6 +19,7 @@ import {
 } from "./ClientConfigurationDocument.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import {
+  throwCleanupFailure,
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
@@ -26,9 +27,11 @@ import {
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationFileError,
   type ProjectConfigurationReadOptions,
+  inlineCaution,
 } from "./ClientConfigurationFiles.js";
 import { replaceClientRegistrationLauncher } from "./ClientRegistration.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
+import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { McpRegistrationClient } from "./McpRegistrationCatalog.js";
 import { readRegularFileTextSnapshot } from "../process/RegularFileRead.js";
@@ -42,8 +45,24 @@ const registrationLocation = (client: McpRegistrationClient) => ({
 const configurationLayerFailure = (
   error: ClientConfigurationFileError,
 ): Result<never, ConfigurationError> => {
-  if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
+  throwCleanupFailure(error);
   return err(new ConfigurationError(error.detail));
+};
+
+const verifyOpenCodeRegistrationPolicy = async (
+  setupClient: McpRegistrationClient["setupClient"],
+  platform: NodeJS.Platform,
+): Promise<Result<void, ConfigurationError>> => {
+  if (setupClient?.name !== "opencode") return ok(undefined);
+  const policy = await readOpenCodePolicyBlock(
+    setupClient,
+    platform,
+    undefined,
+  );
+  if (!policy.ok) return configurationLayerFailure(policy.error);
+  return policy.value === undefined
+    ? ok(undefined)
+    : err(new ConfigurationError(policy.value));
 };
 
 const registrationDocumentFailure = (
@@ -147,6 +166,7 @@ export const prepareRegistration = async (
       desired.value,
       undefined,
       launcherEnvironment,
+      platform,
     );
     if (!policy.ok) return configurationLayerFailure(policy.error);
     if (policy.value !== undefined)
@@ -247,7 +267,7 @@ const admitEffectiveLauncher = (
     return err(
       new ConfigurationError(
         admitted.ok
-          ? `A higher-priority configuration${overridePath === undefined ? "" : ` at ${overridePath}`} overrides the selected stdio launcher. Update that source before registering this command.`
+          ? `A higher-priority configuration${overridePath === undefined ? "" : ` at ${overridePath}`} overrides the selected stdio launcher. Update that source before registering this command.${inlineCaution(client)}`
           : admitted.error.cause.message,
         {
           ...(admitted.ok ? {} : { cause: admitted.error.cause }),
@@ -278,6 +298,11 @@ const verifyProjectLauncher = async (
   if (client.scope !== "project" || client.projectConfiguration === undefined)
     return ok(undefined);
   const project = client.projectConfiguration;
+  const policy = await verifyOpenCodeRegistrationPolicy(
+    project.userClient,
+    platform,
+  );
+  if (!policy.ok) return policy;
   const effective = await readEffectiveClientRegistrationConfiguration(
     project.userClient,
     undefined,
@@ -315,6 +340,11 @@ export const verifyEffectiveRegistration = async (
   targetText: string,
 ): Promise<Result<void, ConfigurationError>> => {
   const { client, launcher, platform } = prepared;
+  const policy = await verifyOpenCodeRegistrationPolicy(
+    client.setupClient,
+    platform,
+  );
+  if (!policy.ok) return policy;
   const parsed = parseClientConfiguration(targetText, client.format);
   if (!parsed.ok) return registrationDocumentFailure(client, parsed.error);
   const layers = await readClientConfigurationFiles(

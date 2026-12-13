@@ -10,6 +10,10 @@ import type {
   TerminalFrame,
   ProcessSample,
 } from "../../domain/process/processCapture.js";
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+} from "../../kernel/hasUnpairedSurrogate.js";
 
 export type BoundedProcessTextNormalization =
   | {
@@ -78,11 +82,6 @@ const createUtf8ByteCounter = (maxBytes: number) => {
   };
 };
 
-const isHighSurrogate = (code: number): boolean =>
-  code >= 0xd800 && code <= 0xdbff;
-const isLowSurrogate = (code: number): boolean =>
-  code >= 0xdc00 && code <= 0xdfff;
-
 const boundedRegexReplace = (
   value: string,
   matcher: RegExp,
@@ -125,34 +124,26 @@ const boundedLiteralReplace = (
   replacement: string,
   maxBytes: number,
 ): BoundedStageResult => {
+  if (pattern === replacement) return { state: "unchanged", value };
   const byteCounter = createUtf8ByteCounter(maxBytes);
-  let cursor = 0;
   if (pattern === "") {
-    if (replacement === "") return { state: "unchanged", value };
     for (let index = 0; index < value.length; index += 1) {
       byteCounter.add(replacement);
       byteCounter.add(value.slice(index, index + 1));
     }
     byteCounter.add(replacement);
-    const bytes = byteCounter.finish();
-    if (bytes > maxBytes) return { state: "over_budget" };
-    return {
-      state: "bounded",
-      value: value.replaceAll(pattern, () => replacement),
-      utf8Bytes: bytes,
-    };
+  } else {
+    let cursor = 0;
+    let index = value.indexOf(pattern, cursor);
+    if (index === -1) return { state: "unchanged", value };
+    while (index !== -1) {
+      byteCounter.add(value.slice(cursor, index));
+      byteCounter.add(replacement);
+      cursor = index + pattern.length;
+      index = value.indexOf(pattern, cursor);
+    }
+    byteCounter.add(value.slice(cursor));
   }
-  if (pattern === replacement) return { state: "unchanged", value };
-
-  let index = value.indexOf(pattern, cursor);
-  if (index === -1) return { state: "unchanged", value };
-  while (index !== -1) {
-    byteCounter.add(value.slice(cursor, index));
-    byteCounter.add(replacement);
-    cursor = index + pattern.length;
-    index = value.indexOf(pattern, cursor);
-  }
-  byteCounter.add(value.slice(cursor));
   const bytes = byteCounter.finish();
   if (bytes > maxBytes) return { state: "over_budget" };
   return {

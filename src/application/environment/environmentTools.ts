@@ -111,10 +111,12 @@ const environmentToolAnnotations = ({
 /** Agent-context budget for each captured display sample, excluding its provenance notice. */
 const DESCRIPTION_SAMPLE_BYTES = 1024;
 
-/** Whether a rendered sample fits the display budget. Callers' `show` never shortens its input. */
-const sampleFits = (shown: string): boolean =>
-  shown.length <= DESCRIPTION_SAMPLE_BYTES &&
-  Buffer.byteLength(shown, "utf8") <= DESCRIPTION_SAMPLE_BYTES;
+/** Measure a rendered sample only when its code-unit count can fit. */
+const sampleBytes = (shown: string, maximum = DESCRIPTION_SAMPLE_BYTES) => {
+  if (shown.length > maximum) return undefined;
+  const bytes = Buffer.byteLength(shown, "utf8");
+  return bytes <= maximum ? bytes : undefined;
+};
 
 /**
  * A display prefix is explicitly separate from the complete identity held by the Evidence named.
@@ -127,19 +129,16 @@ const describeText = (
   holder = "manifest Evidence",
   show: (shown: string) => string = (shown) => shown,
 ): string => {
-  if (
-    text.length <= DESCRIPTION_SAMPLE_BYTES &&
-    Buffer.byteLength(text, "utf8") <= DESCRIPTION_SAMPLE_BYTES
-  ) {
+  if (sampleBytes(text) !== undefined) {
     const shown = show(text);
-    if (sampleFits(shown)) return shown;
+    if (sampleBytes(shown) !== undefined) return shown;
   }
   let low = 0;
   let high = Math.min(text.length, DESCRIPTION_SAMPLE_BYTES);
   let best = 0;
   while (low <= high) {
     const mid = (low + high) >> 1;
-    if (sampleFits(show(text.slice(0, mid)))) {
+    if (sampleBytes(show(text.slice(0, mid))) !== undefined) {
       best = mid;
       low = mid + 1;
     } else high = mid - 1;
@@ -156,17 +155,13 @@ export const describeList = <Value>(
 ): string => {
   if (count === 0) return "none";
   const sample: string[] = [];
-  let bytes = 0;
+  let remaining = DESCRIPTION_SAMPLE_BYTES;
   for (const value of values) {
     const text = display(value);
-    const remaining =
-      DESCRIPTION_SAMPLE_BYTES - bytes - (sample.length === 0 ? 0 : 2);
-    // UTF-8 takes at least as many bytes as JS code units. Reject long values
-    // without encoding or scanning their entire contents just to size a sample.
-    if (text.length > remaining) break;
-    const textBytes = Buffer.byteLength(text, "utf8");
-    if (textBytes > remaining) break;
-    bytes += textBytes + (sample.length === 0 ? 0 : 2);
+    const available = remaining - (sample.length === 0 ? 0 : 2);
+    const textBytes = sampleBytes(text, available);
+    if (textBytes === undefined) break;
+    remaining = available - textBytes;
     sample.push(text);
   }
   const listed = sample.join(", ");
@@ -301,26 +296,21 @@ export const environmentToolArguments = (
   body = WRITE_METHODS.has(tool.method),
 ): EnvironmentToolArguments => {
   const taken = new Set<string>();
-  const path = new Map<string, string>();
-  for (const [index, param] of tool.params.entries()) {
-    const preferred =
-      param.name.length <= MAX_ARGUMENT_NAME_CHARS
-        ? param.name
-        : `path_${String(index + 1)}`;
-    const argument = freeName(taken, preferred, "path_");
-    taken.add(argument);
-    path.set(param.name, argument);
-  }
-  const query = new Map<string, string>();
-  for (const [index, name] of tool.query_parameter_names.entries()) {
+  const reserveName = (name: string, index: number, prefix: string): string => {
     const preferred =
       name.length <= MAX_ARGUMENT_NAME_CHARS
         ? name
-        : `query_${String(index + 1)}`;
-    const argument = freeName(taken, preferred, "query_");
+        : `${prefix}${String(index + 1)}`;
+    const argument = freeName(taken, preferred, prefix);
     taken.add(argument);
-    query.set(name, argument);
-  }
+    return argument;
+  };
+  const path = new Map<string, string>();
+  for (const [index, param] of tool.params.entries())
+    path.set(param.name, reserveName(param.name, index, "path_"));
+  const query = new Map<string, string>();
+  for (const [index, name] of tool.query_parameter_names.entries())
+    query.set(name, reserveName(name, index, "query_"));
   return {
     path,
     query,

@@ -132,12 +132,13 @@ const observeWindowsHeader = (
   if (bytes.length < 64)
     return fileSize >= 64 ? { state: "header-needed" } : { state: "absent" };
   const reader = new BinaryReader(bytes, true, "dos-mz");
+  const fields = declarations ?? fixedDosMzDeclarations(reader);
   const {
     headerBytes,
     relocationCount,
     relocationTableOffset: tableStart,
     relocationTableEnd: tableEnd,
-  } = declarations ?? fixedDosMzDeclarations(reader);
+  } = fields;
   const offset = reader.u32(60);
   const inlineSignature =
     offset !== 0 && offset < bytes.length
@@ -161,10 +162,7 @@ const observeWindowsHeader = (
     // reads e_lfanew alone, so only a complete "PE\0\0" there declares a
     // PE image, requested when the prefix does not hold it.
     const dosOwnsPointer =
-      tableStart >= 28 &&
-      dosMzDeclaredImageByteLength(
-        declarations ?? fixedDosMzDeclarations(reader),
-      ).ok;
+      tableStart >= 28 && dosMzDeclaredImageByteLength(fields).ok;
     if (dosOwnsPointer || offset === 0) return { state: "absent" };
     if (signature === "PE") return { state: "declared", offset, signature };
     return signature === "unobserved" &&

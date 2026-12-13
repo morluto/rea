@@ -29,6 +29,7 @@ const foreign = (
  */
 export default targetFailureReaders([
   foreign("inspect_python_pyc", "malformed", "python-pyc"),
+  foreign("inspect_baml", "malformed", "baml"),
   foreign("inspect_deb_package", "malformed", "deb"),
   foreign("inspect_rust_binary", "unrecognized", "native-binary"),
   foreign("inspect_go_binary", "unrecognized", "native-binary"),

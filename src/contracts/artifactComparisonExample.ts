@@ -13,7 +13,13 @@ import type {
 import { createEvidence } from "../domain/evidence.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 
-const inventory = (digit: string) => {
+const provider = {
+  id: "rea-artifact",
+  name: "REA artifact graph",
+  version: "1",
+} as const;
+
+const inventoryEvidence = (path: string, digit: string) => {
   const sha = digit.repeat(64);
   const artifactId = artifactIdForContent(sha);
   const nodes: ArtifactNode[] = [
@@ -59,7 +65,7 @@ const inventory = (digit: string) => {
     edges,
     contradictions: integrityContradictions,
   });
-  return jsonValueSchema.parse({
+  const result = jsonValueSchema.parse({
     manifest: {
       manifest_id: artifactManifestId(artifactId, graphSha256),
       root_artifact_id: artifactId,
@@ -78,36 +84,17 @@ const inventory = (digit: string) => {
     coverage: { scope: "root", status: "complete" },
     limitations: [],
   });
+  return createEvidence({ path, sha256: sha, format: "file" }, provider, {
+    operation: "inventory_artifact",
+    parameters: {},
+    result,
+    confidence: "observed",
+    authority: "shipped-artifact",
+  });
 };
-
-const provider = {
-  id: "rea-artifact",
-  name: "REA artifact graph",
-  version: "1",
-} as const;
 
 /** Canonical complete inputs used to advertise artifact comparison. */
 export const ARTIFACT_COMPARISON_EXAMPLE = {
-  left: createEvidence(
-    { path: "fixture-left", sha256: "0".repeat(64), format: "file" },
-    provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory("0"),
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  ),
-  right: createEvidence(
-    { path: "fixture-right", sha256: "1".repeat(64), format: "file" },
-    provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory("1"),
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  ),
+  left: inventoryEvidence("fixture-left", "0"),
+  right: inventoryEvidence("fixture-right", "1"),
 } as const;

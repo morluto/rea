@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  graphComparisonInput,
   artifactEvidence,
   completeCoverage,
   fixtureNode,
@@ -77,23 +78,14 @@ const graph = (
   };
 };
 const compare = (
-  left: ReturnType<typeof graph>,
-  right: ReturnType<typeof graph>,
+  peers: Parameters<typeof graph>[1],
+  options?: Parameters<typeof graph>[2],
 ) => {
-  const result = compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: `ev_${"1".repeat(64)}`,
-      rootArtifactSha256: "a".repeat(64),
-      graph: left.graph,
-    },
-    right: {
-      evidenceId: `ev_${"2".repeat(64)}`,
-      rootArtifactSha256: "b".repeat(64),
-      graph: right.graph,
-    },
-    leftNativeEvidence: [],
-    rightNativeEvidence: [],
-  });
+  const left = graph("a".repeat(64), "ambiguous");
+  const right = graph("b".repeat(64), peers, options);
+  const result = compareJavaScriptApplicationVersions(
+    graphComparisonInput(left.graph, right.graph),
+  );
   const item = result.items.find(
     (item) => item.left_node_id === left.main.node_id,
   );
@@ -104,10 +96,7 @@ const compare = (
 it.each(["ambiguous", "unmatched"] as const)(
   "keeps %s neighbor alignment unknown despite complete inventories",
   (peers) => {
-    const { result, item } = compare(
-      graph("a".repeat(64), "ambiguous"),
-      graph("b".repeat(64), peers),
-    );
+    const { result, item } = compare(peers);
     expect(item).toMatchObject({
       status: "unknown",
       dimensions: [],
@@ -146,10 +135,7 @@ it.each(["ambiguous", "unmatched"] as const)(
 it.each([{ relation: "invokes" as const }, { direction: "in" as const }])(
   "retains positive relation/direction differences beside unknown peer identity %j",
   (options) => {
-    const { item } = compare(
-      graph("a".repeat(64), "ambiguous"),
-      graph("b".repeat(64), "ambiguous", options),
-    );
+    const { item } = compare("ambiguous", options);
     expect(item).toMatchObject({
       status: "changed",
       dimensions: ["relationships"],
@@ -161,10 +147,7 @@ it.each([{ relation: "invokes" as const }, { direction: "in" as const }])(
 );
 
 it("preserves definite content change alongside unresolved relationships", () => {
-  const { item } = compare(
-    graph("a".repeat(64), "ambiguous"),
-    graph("b".repeat(64), "ambiguous", { content: "8".repeat(64) }),
-  );
+  const { item } = compare("ambiguous", { content: "8".repeat(64) });
   expect(item).toMatchObject({
     status: "changed",
     dimensions: ["content", "properties"],
@@ -178,10 +161,7 @@ it("preserves definite content change alongside unresolved relationships", () =>
 it.each(["imports", "invokes"] as const)(
   "keeps partial inventory and neighbor identity uncertainty distinct (%s)",
   (relation) => {
-    const { result, item } = compare(
-      graph("a".repeat(64), "ambiguous"),
-      graph("b".repeat(64), "ambiguous", { partial: true, relation }),
-    );
+    const { result, item } = compare("ambiguous", { partial: true, relation });
     expect(item).toMatchObject({
       status: "unknown",
       dimensions:

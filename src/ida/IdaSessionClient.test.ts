@@ -547,7 +547,17 @@ describe("attached IDA input identity and validation", () => {
       expect(await realpath(producer.inputPath)).not.toBe(
         await realpath(privateInput),
       );
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisOutputError",
+          diagnostics: {
+            identity_check: "opened_input",
+            reason:
+              "IDA opened a different input than the private admitted target copy.",
+          },
+        },
+      });
       expect(producer.calls.some(({ name }) => name === "list_funcs")).toBe(
         false,
       );

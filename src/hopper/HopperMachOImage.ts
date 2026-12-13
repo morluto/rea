@@ -94,12 +94,8 @@ const defaultHopperMachOImageResolutionFileSystem: HopperMachOImageResolutionFil
     open,
   };
 
-/** Validate the selected Mach-O image without depending on Apple's lipo tool. */
-export const resolveHopperMachOImage = async (
-  target: BinaryTarget & { readonly kind: "executable" },
-  options: HopperMachOImageResolutionOptions,
-): Promise<Result<HopperMachOImage, AnalysisError>> => {
-  const invalid = (reason: string, cause?: unknown) =>
+const rejectHopperMachOImage =
+  (target: BinaryTarget) => (reason: string, cause?: unknown) =>
     err(
       new BinaryTargetError(
         target.path,
@@ -107,6 +103,13 @@ export const resolveHopperMachOImage = async (
         cause === undefined ? undefined : { cause },
       ),
     );
+
+/** Validate the selected Mach-O image without depending on Apple's lipo tool. */
+export const resolveHopperMachOImage = async (
+  target: BinaryTarget & { readonly kind: "executable" },
+  options: HopperMachOImageResolutionOptions,
+): Promise<Result<HopperMachOImage, AnalysisError>> => {
+  const invalid = rejectHopperMachOImage(target);
   if (options.signal?.aborted)
     return err(cancelledBy("open_binary", options.signal));
   if (target.format !== "mach-o" && target.format !== "mach-o-universal")
@@ -277,14 +280,7 @@ const inspectHopperMachOImage = async (
   file: FileHandle,
   signal: AbortSignal | undefined,
 ): Promise<Result<HopperMachOImage, HopperMachOImageResolutionError>> => {
-  const invalid = (reason: string, cause?: unknown) =>
-    err(
-      new BinaryTargetError(
-        target.path,
-        reason,
-        cause === undefined ? undefined : { cause },
-      ),
-    );
+  const invalid = rejectHopperMachOImage(target);
   const stats = await file.stat();
   if (!stats.isFile())
     return invalid(

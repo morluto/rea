@@ -1259,14 +1259,13 @@ export const traverseDataEffects = (
   });
 };
 
+type DataEffectArgument =
+  | t.CallExpression["arguments"][number]
+  | t.JSXNamespacedName;
+
 /** Resolve one direct identifier argument to a lexical binding. */
 export const dataEffectArgumentBindingId = (
-  node:
-    | t.Expression
-    | t.SpreadElement
-    | t.JSXNamespacedName
-    | t.ArgumentPlaceholder
-    | undefined,
+  node: DataEffectArgument | undefined,
   state: JavaScriptSemanticAnalysisState,
 ): string | null =>
   t.isIdentifier(node)
@@ -1279,12 +1278,7 @@ export const dataEffectArgumentBindingId = (
  * JavaScript string, so it stays dynamic.
  */
 export const dataEffectLiteralString = (
-  node:
-    | t.Expression
-    | t.SpreadElement
-    | t.JSXNamespacedName
-    | t.ArgumentPlaceholder
-    | undefined,
+  node: DataEffectArgument | undefined,
 ): string | null => stringValue(node) ?? null;
 
 /** Read a member callee from call or construction syntax. */

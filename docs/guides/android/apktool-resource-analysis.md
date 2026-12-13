@@ -51,10 +51,13 @@ is not a security recommendation. REA does not fetch advisories at runtime.
 On Windows, a `.bat` or `.cmd` launcher (such as Chocolatey's `apktool.bat`)
 runs through an explicit `cmd.exe /d /s /c` call. That call has no AutoRun,
 no delayed expansion, and quotes every argument. A launcher path that
-contains `"`, `%`, `^`, `!`, `&`, `|`, `<` or `>` is reported as
-`not_configured` instead of being passed to `cmd.exe`. If REA's temporary
-decode paths contain those characters, decoding through a batch launcher
-reports `capability_unavailable`.
+contains a quote, a line break, or a percent expansion is not passed to
+`cmd.exe`. Inspection reports `not_configured`. Decoding reports
+`configuration_invalid`. A percent span that appears only after the quoted
+tokens are joined is refused the same way. Quoted `&`, `^`, and `!` are
+passed through. If REA's temporary decode paths contain a quote, a line
+break, or a percent expansion, decoding through a batch launcher reports
+`configuration_invalid`.
 
 ## Answer an analyst question
 
