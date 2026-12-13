@@ -2,7 +2,11 @@ import { posix } from "node:path";
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as t from "@babel/types";
 import { isRecord } from "../../kernel/isRecord.js";
-import { isJavaScriptSourcePath } from "./javascriptArtifactFiles.js";
+import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
+import {
+  isJavaScriptGrammarPath,
+  isJavaScriptSourcePath,
+} from "./javascriptArtifactFiles.js";
 import { ParseFailureError } from "../parseFailure.js";
 import { javaScriptDefinitionExpression } from "./javascriptAstValues.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
@@ -272,16 +276,6 @@ const restoreOmittedArguments = (
     .sort((a, b) => a - b);
   if (commas.length === 0) return;
 
-  const countBefore = (offset: number): number => {
-    let low = 0;
-    let high = commas.length;
-    while (low < high) {
-      const mid = low + Math.floor((high - low) / 2);
-      if (commas[mid]! < offset) low = mid + 1;
-      else high = mid;
-    }
-    return low;
-  };
   // Recovery in Babel 8.1.2 represented each omission with an explicit null.
   const appendOmissions = (slots: (t.Node | null)[], count: number): void => {
     for (let i = 0; i < count; i++) slots.push(null);
@@ -296,8 +290,8 @@ const restoreOmittedArguments = (
         return;
       const start = node.typeArguments?.end ?? node.callee.end;
       if (start == null || node.end == null) return;
-      let cursor = countBefore(start);
-      const end = countBefore(node.end);
+      let cursor = lowerBoundNumber(commas, start);
+      const end = lowerBoundNumber(commas, node.end);
       if (cursor === end) return;
 
       // Only gaps between argument spans belong to this list. A diagnostic
@@ -305,9 +299,12 @@ const restoreOmittedArguments = (
       const slots: typeof node.arguments = [];
       for (const argument of node.arguments) {
         if (argument.start == null || argument.end == null) return;
-        appendOmissions(slots, countBefore(argument.start) - cursor);
+        appendOmissions(
+          slots,
+          lowerBoundNumber(commas, argument.start) - cursor,
+        );
         slots.push(argument);
-        cursor = countBefore(argument.end);
+        cursor = lowerBoundNumber(commas, argument.end);
       }
       appendOmissions(slots, end - cursor);
       if (slots.length !== node.arguments.length) node.arguments = slots;
@@ -509,7 +506,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  *
  * - `dts:true` only for `.d.ts/.d.mts/.d.cts` ambient declarations;
  *   ordinary `.ts` keeps the missing-initializer diagnostic.
- * - `.js/.jsx/.mjs/.cjs` use JavaScript grammar with JSX. TypeScript reads
+ * - `.js/.jsbundle/.jsx/.mjs/.cjs` use JavaScript grammar with JSX. TypeScript reads
  *   some valid JavaScript differently (`c?x=>(a):y=>(b)` as a return type,
  *   `a<b>(c)` as a generic call), so it must not select their meaning.
  * - JSX enabled for `.tsx` and unknown paths; disabled for plain
@@ -524,7 +521,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  */
 const parserPluginsForPath = (sourcePath?: string): ParserPlugin[] => {
   const path = sourcePath ?? "";
-  if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path)) return javaScriptPlugins();
+  if (isJavaScriptGrammarPath(path)) return javaScriptPlugins();
   const suffix = typeScriptSourceSuffix.exec(path)?.groups;
   const jsx = suffix?.jsx !== undefined;
   const dts = suffix?.declaration !== undefined && !jsx;

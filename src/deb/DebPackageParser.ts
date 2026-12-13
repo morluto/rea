@@ -1,3 +1,5 @@
+import { trimTrailing } from "../kernel/trimEdges.js";
+import { matchesMagic } from "../domain/binaryContainer.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
@@ -48,7 +50,7 @@ import {
   DebPackageCapacityFailure,
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
-import { decodeXz } from "./xzDecoder.js";
+import { decodeXz, hasXzMagic } from "./xzDecoder.js";
 
 /** A refusal a member walk returns with the facts it read before stopping. */
 type DebPackageReadFailure =
@@ -71,7 +73,6 @@ const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
     `ar member name of ${String(length)} bytes exceeds the ${String(MAX_AR_MEMBER_NAME_BYTES)}-byte name limit.`,
   );
 
-const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const BZ2_MAGIC = Buffer.from("BZh", "ascii");
 /** Fixed Zstandard decoder window: 2^27 bytes, matching the ZIP/ELF decoders. */
@@ -138,13 +139,6 @@ const tarText = (
 ): { readonly text: string; readonly undecodable: boolean } => {
   const end = bytes.indexOf(0);
   return tarValueText(end === -1 ? bytes : bytes.subarray(0, end));
-};
-
-const looksLike = (bytes: Uint8Array, magic: Uint8Array): boolean => {
-  if (bytes.length < magic.length) return false;
-  for (let i = 0; i < magic.length; i++)
-    if (bytes[i] !== magic[i]) return false;
-  return true;
 };
 
 /** Decimal text such as a control field value; NUL is not a terminator. */
@@ -227,15 +221,11 @@ const paxId = (value: string | undefined): number | undefined => {
   return Number.isSafeInteger(id) ? id : undefined;
 };
 
-/** Drop trailing `/` by a backward scan; an unanchored regex retries per slash. */
-const trimTrailingSlashes = (name: string): string => {
-  let end = name.length;
-  while (end > 0 && name.charCodeAt(end - 1) === 0x2f) end -= 1;
-  return name.slice(0, end);
-};
-
 const logicalTarPath = (name: string): string =>
-  trimTrailingSlashes(name.replace(/^(?:\.\/)+/u, ""));
+  trimTrailing(
+    name.replace(/^(?:\.\/)+/u, ""),
+    (character) => character === "/",
+  );
 
 type ParsedArMember = DebArMember & { readonly bytes: Uint8Array };
 
@@ -391,6 +381,8 @@ type TarParse = {
   readonly error?: DebPackageReadFailure;
   /** Entry names or link targets that are not UTF-8. */
   readonly undecodableNames: number;
+  /** Non-zero bytes after the end-of-archive marker, never inventoried. */
+  readonly trailingNonZeroBytes: number;
 };
 
 type PaxKey = (typeof PAX_KEYS)[number];
@@ -416,7 +408,12 @@ const parseTar = (
 ): TarParse => {
   const entries: DebTarEntry[] = [];
   const files = new Map<string, Uint8Array>();
-  const result = { entries, files, undecodableNames: 0 };
+  const result = {
+    entries,
+    files,
+    undecodableNames: 0,
+    trailingNonZeroBytes: 0,
+  };
   let offset = 0;
   let longname: ReturnType<typeof tarText> | undefined;
   let longlink: ReturnType<typeof tarText> | undefined;
@@ -424,11 +421,27 @@ const parseTar = (
   // fresh keys cannot grow or repeatedly copy an object.
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
+  let pendingMemberHeader: number | undefined;
+  const finish = (): TarParse =>
+    pendingMemberHeader === undefined
+      ? result
+      : {
+          ...result,
+          error: new DebPackageFormatFailure(
+            "malformed",
+            `Tar per-file extension at offset ${String(pendingMemberHeader)} in ${memberName} has no following member.`,
+          ),
+        };
   const paxUndecodable = new Set<string>();
   // Global (g) records apply to every later entry; per-file (x) records only
   // to the next one, and override global values for it.
   const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   const globalUndecodable = new Set<string>();
+  // An empty local record suppresses the inherited value for this entry.
+  const paxText = (key: PaxKey): string | undefined => {
+    const local = pax[key];
+    return local === "" ? undefined : (local ?? globalPax[key]);
+  };
   // Global numeric fields are parsed once per global record, not per entry:
   // a long global value would otherwise be rescanned for every later row.
   let globalUid: number | undefined;
@@ -439,7 +452,11 @@ const parseTar = (
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
     const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
-    if (isZeroBlock(header)) return result;
+    if (isZeroBlock(header)) {
+      for (const byte of bytes.subarray(offset + TAR_BLOCK_BYTES))
+        if (byte !== 0) result.trailingNonZeroBytes += 1;
+      return finish();
+    }
     if (!tarHeaderChecksumMatches(header))
       return {
         ...result,
@@ -463,10 +480,12 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
     // A PAX size record (local `x` overriding inherited global `g`) overrides
     // the following entry's header size field; reading or skipping by the
-    // header field would desynchronize the stream.
+    // header field would desynchronize the stream. An empty local record
+    // masks the global size for this member and restores the header field.
+    const localSize = pax.size;
     let size: number | null;
-    if (!extension && pax.size !== undefined) {
-      const parsedSize = paxId(pax.size);
+    if (!extension && localSize !== undefined && localSize !== "") {
+      const parsedSize = paxId(localSize);
       if (parsedSize === undefined)
         return {
           ...result,
@@ -476,7 +495,11 @@ const parseTar = (
           ),
         };
       size = parsedSize;
-    } else if (!extension && globalSize !== undefined) {
+    } else if (
+      !extension &&
+      localSize === undefined &&
+      globalSize !== undefined
+    ) {
       if (globalSize === "invalid")
         return {
           ...result,
@@ -506,7 +529,8 @@ const parseTar = (
     const rawName = tarText(header.subarray(0, 100));
     const headerName =
       prefix.text.length > 0 ? `${prefix.text}/${rawName.text}` : rawName.text;
-    const rawPath = pax.path ?? globalPax.path ?? longname?.text ?? headerName;
+    const paxPath = paxText("path");
+    const rawPath = paxPath ?? longname?.text ?? headerName;
     const storedSize = extension
       ? size
       : tarStoredDataBytes(typeFlag, rawPath, size);
@@ -521,6 +545,7 @@ const parseTar = (
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader = offset;
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -629,24 +654,22 @@ const parseTar = (
           `global PAX text repeated into ${memberName} entries exceeds the selected ${byteBudget.resource} budget of ${String(byteBudget.maximum)} at offset ${String(offset)}.`,
         ),
       };
-    const fileFields = { ...globalPax, ...pax };
-    const undecodableField = (key: string) =>
-      pax[key as keyof typeof pax] !== undefined
+    const undecodableField = (key: PaxKey) =>
+      pax[key] !== undefined
         ? paxUndecodable.has(key)
         : globalUndecodable.has(key);
-    const path = logicalTarPath(
-      fileFields.path ?? longname?.text ?? headerName,
-    );
+    const path = logicalTarPath(rawPath);
     const headerLink = tarText(header.subarray(157, 257));
-    const linkText = fileFields.linkpath ?? longlink?.text ?? headerLink.text;
+    const paxLink = paxText("linkpath");
+    const linkText = paxLink ?? longlink?.text ?? headerLink.text;
     const link = linkText.length === 0 ? null : linkText;
     const nameUndecodable =
-      fileFields.path !== undefined
+      paxPath !== undefined
         ? undecodableField("path")
         : (longname?.undecodable ??
           (rawName.undecodable || prefix.undecodable));
     const linkUndecodable =
-      fileFields.linkpath !== undefined
+      paxLink !== undefined
         ? undecodableField("linkpath")
         : (longlink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
@@ -660,10 +683,10 @@ const parseTar = (
       (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
       nonNegativeTarNumber(header.subarray(116, 124));
     const user = nonempty(
-      fileFields.uname ?? trimField(ascii(header.subarray(265, 297))),
+      paxText("uname") ?? trimField(ascii(header.subarray(265, 297))),
     );
     const group = nonempty(
-      fileFields.gname ?? trimField(ascii(header.subarray(297, 329))),
+      paxText("gname") ?? trimField(ascii(header.subarray(297, 329))),
     );
     const type = isTarDirectoryHeader(typeFlag, rawPath)
       ? "directory"
@@ -685,6 +708,7 @@ const parseTar = (
     longlink = undefined;
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
+    pendingMemberHeader = undefined;
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
@@ -698,7 +722,7 @@ const parseTar = (
         `${memberName} ends inside a tar block at offset ${String(Math.min(offset, bytes.length))}.`,
       ),
     };
-  return result;
+  return finish();
 };
 
 const detectCompression = (
@@ -708,9 +732,9 @@ const detectCompression = (
   const fromName = debArchiveCompressionFromName(name);
   if (fromName !== "unknown" && fromName !== "none") return fromName;
   if (isGzip(bytes)) return "gzip";
-  if (looksLike(bytes, ZSTD_MAGIC)) return "zstd";
-  if (looksLike(bytes, XZ_MAGIC)) return "xz";
-  if (looksLike(bytes, BZ2_MAGIC)) return "bzip2";
+  if (matchesMagic(bytes, ZSTD_MAGIC)) return "zstd";
+  if (hasXzMagic(bytes)) return "xz";
+  if (matchesMagic(bytes, BZ2_MAGIC)) return "bzip2";
   return fromName === "none" ? "none" : "unknown";
 };
 
@@ -1156,21 +1180,20 @@ export const parseDebPackage = async (
   ): DebPackage => {
     const dataEntries = dataTar?.entries ?? [];
     const controlEntries = controlTar?.entries.length ?? 0;
-    const snapshot = finalStatus === undefined;
+    const snapshot = <Row>(rows: Row[]): Row[] =>
+      finalStatus === undefined ? [...rows] : rows;
     return {
       artifact,
       ar: {
         magic: "!<arch>\n",
         format_version,
-        members: snapshot ? [...members] : members,
-        extra_member_names: snapshot
-          ? [...extra_member_names]
-          : extra_member_names,
+        members: snapshot(members),
+        extra_member_names: snapshot(extra_member_names),
       },
       control,
-      data_entries: snapshot ? [...dataEntries] : dataEntries,
+      data_entries: snapshot(dataEntries),
       md5sums_cross_check: md5sumsCrossCheck,
-      issues: snapshot ? [...issues] : issues,
+      issues: snapshot(issues),
       coverage: {
         status: finalStatus ?? "partial",
         ar_members: members.length,
@@ -1179,10 +1202,17 @@ export const parseDebPackage = async (
         examined_control_bytes,
         examined_data_bytes,
       },
-      limitations: snapshot ? [...limitations] : limitations,
+      limitations: snapshot(limitations),
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
+  // Recorded per member so a later member's failure keeps it in the partial.
+  const noteTrailingBytes = (tar: TarParse, memberName: string): void => {
+    if (tar.trailingNonZeroBytes > 0)
+      limitations.push(
+        `${String(tar.trailingNonZeroBytes)} non-zero byte(s) follow the tar end-of-archive marker in ${memberName}; they were not inventoried.`,
+      );
+  };
   try {
     if (controlMember !== undefined) {
       const expanded = await expandArchive(
@@ -1197,6 +1227,7 @@ export const parseDebPackage = async (
         controlMember.name,
         { resource: "max_control_bytes", maximum: input.max_control_bytes },
       );
+      noteTrailingBytes(controlTar, controlMember.name);
       if (controlTar.entries.length > 0 || controlTar.files.size > 0) {
         const parsedControl = parseControl(controlTar, issues, limitations);
         control = parsedControl.control;
@@ -1217,6 +1248,7 @@ export const parseDebPackage = async (
         resource: "max_data_bytes",
         maximum: input.max_data_bytes,
       });
+      noteTrailingBytes(dataTar, dataMember.name);
       if (dataTar.error !== undefined) attachPartial(dataTar.error, report());
     }
   } catch (cause: unknown) {
@@ -1293,7 +1325,9 @@ export const parseDebPackage = async (
     extra_member_names.length === 0 &&
     format_version !== null &&
     controlFilePresent &&
-    dataMember !== undefined
+    dataMember !== undefined &&
+    (controlTar?.trailingNonZeroBytes ?? 0) === 0 &&
+    (dataTar?.trailingNonZeroBytes ?? 0) === 0
       ? "complete"
       : "partial";
   return report(status, md5sums_cross_check);

@@ -34,6 +34,28 @@ describe("cooperative canonical JSON digest", () => {
     },
   );
 
+  it.each(values.map((value) => ({ value })))(
+    "counts the exact UTF-8 bytes it hashes (%#)",
+    ({ value }) => {
+      const parsed = jsonValueSchema.parse(value);
+      const counted = { bytes: 0 };
+      expect(completeSteps(canonicalJsonDigestSteps(parsed, counted))).toBe(
+        digestCanonicalValue(value),
+      );
+      expect(counted.bytes).toBe(Buffer.byteLength(JSON.stringify(parsed)));
+    },
+  );
+
+  it.prop([fc.jsonValue()])(
+    "counts native serialization bytes across JSON values",
+    (value) => {
+      const parsed = jsonValueSchema.parse(value);
+      const counted = { bytes: 0 };
+      completeSteps(canonicalJsonDigestSteps(parsed, counted));
+      expect(counted.bytes).toBe(Buffer.byteLength(JSON.stringify(parsed)));
+    },
+  );
+
   it("supports repeated references without treating them as cycles", () => {
     const shared = { nested: ["value"] };
     const value = { a: shared, b: shared };

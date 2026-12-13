@@ -284,16 +284,8 @@ it("keeps provider tools available after one request reaches its deadline", asyn
     clientIdentity: { name: "request-timeout", version: "1" },
     serverOptions: { environment: {}, logger: silentLogger },
   });
-  const availability = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(reply.structuredContent)
-        .result.tool_availability,
-    );
-  };
+  const availability = async () =>
+    expandToolAvailability((await readStatus(client)).tool_availability);
   try {
     expect(
       (await client.callTool({ name: "open_binary", arguments: { path } }))
@@ -472,16 +464,8 @@ const connectScripted = async (options: {
     (await client.callTool({ name, arguments: arguments_ })).isError === true
       ? "error"
       : "ok";
-  const tools = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(reply.structuredContent)
-        .result.tool_availability,
-    );
-  };
+  const tools = async () =>
+    expandToolAvailability((await readStatus(client)).tool_availability);
   const availability = async (names: readonly string[]) => {
     const advertised = await tools();
     return Object.fromEntries(

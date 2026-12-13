@@ -2,7 +2,10 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, vi } from "vitest";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
-import { registerArtifactCommands } from "../../../src/cli/artifactCommands.js";
+import {
+  registerAppleBundleCommands,
+  registerInventoryCommands,
+} from "../../../src/cli/artifactCommands.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
 import { registerCoreNativeCommands } from "../../../src/cli/coreNativeCommands.js";
 import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
@@ -33,7 +36,8 @@ const registry = () => {
       }) as const,
   );
   const cli = createCommandCli();
-  registerArtifactCommands(cli, silentLogger, runProviderAnalysis, {});
+  registerInventoryCommands(cli, silentLogger, runProviderAnalysis);
+  registerAppleBundleCommands(cli, silentLogger, runProviderAnalysis);
   registerCoreBinaryCommands(cli, silentLogger, runDirectAnalysis, {});
   registerCoreNativeCommands(cli, silentLogger, runDirectAnalysis);
   registerManagedCommands(cli, silentLogger, {
@@ -76,6 +80,7 @@ const commands: readonly (readonly string[])[] = [
   ["instructions", "0x1000"],
   ["search", "name"],
   ["search-bytes", "00"],
+  ["search-instructions", "--scalar", "0x2a"],
   ["inspect-native-load-image"],
   ["read-bytes", "0x1000"],
   ["address-to-file-offset", "0x1000"],

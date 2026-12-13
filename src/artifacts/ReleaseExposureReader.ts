@@ -31,7 +31,7 @@ import {
   readStableArtifact,
   withStableArtifactHandle,
   type StableArtifactHandle,
-  closeArtifactResources,
+  closeArtifactScope,
   readerIntegrityFailure,
   hashStableRootArtifactHandle,
   createAsarHeaderSignatureProbe,
@@ -241,8 +241,8 @@ export class ReleaseExposureReader implements ReleaseExposurePort {
   ) {}
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       RELEASE_EXPOSURE_PROVIDER,
       OPERATION,
     );
@@ -1753,9 +1753,9 @@ const examineHtmlScripts = (
   source: string,
   complete: boolean,
 ): void => {
-  const { baseHref, scripts, inlineScripts, inlineScriptCount } =
+  const { scripts, inlineScripts, inlineScriptCount } =
     htmlArtifactReferences(source);
-  for (const { scriptPath, scriptType } of scripts)
+  for (const { scriptPath, scriptType, baseHref } of scripts)
     if (scriptType !== null)
       noteScriptReference(state, member, scriptPath, baseHref, complete);
   for (const script of inlineScripts)

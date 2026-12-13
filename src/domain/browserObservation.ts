@@ -73,7 +73,7 @@ export const isLiteralLoopbackHostname = (hostname: string): boolean =>
   hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 
 const HTTP_ENDPOINT_MESSAGE =
-  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
+  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution or Electron tools";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
 /** The refusal names both accepted endpoint forms; the value is not echoed. */
 const BROWSER_OBSERVATION_ENDPOINT_MESSAGE =
@@ -371,4 +371,19 @@ export const browserUrlTargetIdentity = (
 /** Normalize endpoint candidates without discarding local query or fragment data. */
 export const sanitizeEndpointCandidate = (value: string): string => {
   return sanitizeBrowserUrl(value).url;
+};
+
+/**
+ * Remove URL userinfo from text that opens with a URL authority. A fragment
+ * such as `https://user:secret@`, the start of a URL whose host comes later,
+ * is not yet a URL that `sanitizeBrowserUrl` can parse.
+ */
+export const removeTransportCredentials = (text: string): string => {
+  // Userinfo ends at an `@`; skip the URL parse for the many texts without one.
+  if (!text.includes("@")) return text;
+  const { credentials } = parseRecordedTransportUrl(text);
+  if (credentials === null) return text;
+  return credentials === "ambiguous"
+    ? sanitizeBrowserUrl(text).url
+    : `${text.slice(0, credentials.start)}${text.slice(credentials.end)}`;
 };

@@ -1,5 +1,6 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
+  reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_PROSE,
   supportsJavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
@@ -25,9 +26,10 @@ import type {
   DoctorProviderProbeHost,
   StaticDoctorProviderSettings,
 } from "./Doctor.js";
-import type {
-  DoctorCheck,
-  DoctorProviderInspection,
+import {
+  MAC_HOPPER_PYTHON_SETTINGS,
+  type DoctorCheck,
+  type DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
 import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
@@ -85,11 +87,22 @@ const collectProviderDiagnostics = async (
         const location = await findHopper(providerHost, configuration);
         if (!location.ok) return { hopperFailure: location.error };
         const hopperPath = location.value;
+        const hopperLinkerCheck =
+          providerHost.platform === "linux" && hopperPath !== undefined
+            ? await providerHost.linuxHopperLinkerCheck?.(hopperPath)
+            : undefined;
+        if (hopperLinkerCheck?.ok === false)
+          return { hopperPath, hopperLinkerCheck };
         const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
           optionalHopperVersionCheck(providerHost, hopperPath, configuration),
-          optionalHopperDemoCheck(providerHost, hopperPath),
+          optionalHopperDemoCheck(providerHost, hopperPath, configuration),
         ]);
-        return { hopperPath, hopperVersionCheck, hopperDemoCheck };
+        return {
+          hopperPath,
+          hopperLinkerCheck,
+          hopperVersionCheck,
+          hopperDemoCheck,
+        };
       })(),
       Promise.resolve(providerHost.providerInspections?.(clients)),
       ilspyFailure === undefined
@@ -97,8 +110,13 @@ const collectProviderDiagnostics = async (
         : Promise.resolve(ilspyFailure),
     ]);
 
-  const { hopperPath, hopperVersionCheck, hopperDemoCheck, hopperFailure } =
-    hopperOutcome;
+  const {
+    hopperPath,
+    hopperLinkerCheck,
+    hopperVersionCheck,
+    hopperDemoCheck,
+    hopperFailure,
+  } = hopperOutcome;
   // Setup eligibility is read from the same host facts setup planning reads.
   const hopperSupport =
     hopperFailure === undefined && hopperPath === undefined
@@ -115,6 +133,7 @@ const collectProviderDiagnostics = async (
   const checks = [
     hopperFailure ?? hopperCheck(providerHost, hopperPath, hopperSupport),
   ];
+  if (hopperLinkerCheck !== undefined) checks.push(hopperLinkerCheck);
   const timeout = optionalHopperStartupTimeoutCheck(
     providerHost,
     configuration,
@@ -143,6 +162,11 @@ const collectProviderDiagnostics = async (
             configuration,
             "REA_ILSPY_CMD_PATH",
             configuredIlspyCmdPath,
+          ),
+          ...staticSetting(
+            configuration,
+            "REA_WABT_BIN_DIRECTORY",
+            configuration.environment.REA_WABT_BIN_DIRECTORY,
           ),
         };
   return {
@@ -206,7 +230,11 @@ const staticSetting = (
   configured: string | undefined,
   discovered?: string,
 ): StaticDoctorProviderSettings => {
-  if (configuration.failure !== undefined) return {};
+  if (
+    configuration.failure !== undefined ||
+    configuration.unresolved?.has(name) === true
+  )
+    return {};
   const value = configured ?? discovered;
   if (value === undefined) return {};
   const source =
@@ -226,24 +254,16 @@ export const nodeCheck = ({
     remediation: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
     classification: "missing_dependency",
   } as const;
-  const isNode = runtime.id === "node";
-  return {
-    ...check(
-      "node",
-      supportsJavaScriptRuntime(runtime),
-      isNode
-        ? runtime.version
-        : `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
-      failure,
-    ),
-    details: isNode
-      ? { runtime: "node", version: runtime.version }
-      : {
-          runtime: "bun",
-          version: runtime.version,
-          node_compatibility_version: runtime.nodeCompatibilityVersion,
-        },
-  };
+  const result = check(
+    "node",
+    supportsJavaScriptRuntime(runtime),
+    runtime.id === "node"
+      ? runtime.version
+      : `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
+    failure,
+  );
+  const { id, ...details } = reportedRuntimeVersion(runtime);
+  return { ...result, details: { runtime: id, ...details } };
 };
 
 const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
@@ -480,10 +500,21 @@ const optionalHopperVersionCheck = async (
 const optionalHopperDemoCheck = async (
   host: DoctorProviderProbeHost,
   hopperPath: string | undefined,
-): Promise<DoctorCheck | undefined> =>
-  host.platform !== "linux" || hopperPath === undefined
-    ? undefined
-    : host.linuxDemoRuntimeCheck();
+  configuration: DoctorProviderConfiguration | undefined,
+): Promise<DoctorCheck | undefined> => {
+  if (hopperPath === undefined) return undefined;
+  if (host.platform === "linux") return host.linuxDemoRuntimeCheck();
+  if (host.platform !== "darwin" || host.macHopperPythonCheck === undefined)
+    return undefined;
+  // The probe would fall back to another HOME or developer directory.
+  const unresolved = firstUnresolvedSetting(
+    configuration,
+    () => MAC_HOPPER_PYTHON_SETTINGS,
+  );
+  return unresolved === undefined
+    ? host.macHopperPythonCheck(hopperPath)
+    : unresolvedSettingCheck("hopper-python", unresolved);
+};
 
 const optionalIlspyCheck = async (
   host: DoctorProviderProbeHost,

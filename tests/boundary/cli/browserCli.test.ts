@@ -1,3 +1,4 @@
+import { normalizedResult } from "../../support/cli/cliResult.js";
 import { afterEach, describe, expect } from "vitest";
 import { z } from "zod";
 
@@ -842,12 +843,6 @@ const screenshotArtifact = (value: unknown): Record<string, unknown> => {
   )
     throw new TypeError("Missing CLI screenshot artifact");
   return value.normalized_result.artifact;
-};
-
-const normalizedResult = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value) || !isRecord(value.normalized_result))
-    throw new TypeError("Missing CLI normalized result");
-  return value.normalized_result;
 };
 
 const redirectCapture = (

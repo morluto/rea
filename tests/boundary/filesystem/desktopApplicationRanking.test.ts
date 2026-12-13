@@ -1,5 +1,3 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
@@ -9,6 +7,7 @@ import {
   buildNativePeFixture,
 } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFile as put } from "../../support/workspace/writeFixtureFiles.js";
 
 const inspect = async (path: string) => {
   const service = createDesktopApplicationService();
@@ -19,11 +18,6 @@ const inspect = async (path: string) => {
   } finally {
     await service.close();
   }
-};
-const put = async (root: string, path: string, bytes: Buffer | string) => {
-  const destination = join(root, path);
-  await mkdir(join(destination, ".."), { recursive: true });
-  await writeFile(destination, bytes);
 };
 
 const nativePe = (): Buffer => buildNativePeFixture({ references: [] });

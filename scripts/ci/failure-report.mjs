@@ -15,7 +15,7 @@ import {
   staticCheckArtifactName,
   validRepoPath,
 } from "./artifacts.mjs";
-import { createGhApiRequest } from "./github-api.mjs";
+import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
 import { parseAttemptJobs } from "./job-timings.mjs";
 import { normalizeWorkflowRun } from "./workflow-run.mjs";
 
@@ -44,7 +44,7 @@ export async function reportCiFailures({
     throw new Error("defaultBranch is required");
   if (
     !batchManifest ||
-    batchManifest.repository !== repository ||
+    !sameGitHubRepository(batchManifest.repository, repository) ||
     !Array.isArray(batchManifest.runs)
   )
     throw new Error("timing manifest repository or runs are invalid");

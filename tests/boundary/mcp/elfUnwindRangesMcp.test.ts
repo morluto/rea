@@ -9,20 +9,17 @@ import {
   elfUnwindFixture,
 } from "../../../src/native/elf/ElfUnwindTables.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const address = (value: number): string => `0x${value.toString(16)}`;
 
 fileInspectionTest(
   "advertises inspect_elf_unwind_ranges and reads FDE ranges",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_elf_unwind_ranges",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_elf_unwind_ranges");
     const root = await createTestTempDirectory("rea-elf-unwind-mcp-");
     const path = join(root, "program");
     await writeFile(path, elfUnwindFixture());

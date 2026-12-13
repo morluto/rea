@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { knownCoverage } from "../coverageAccumulator.js";
 import {
@@ -47,6 +48,7 @@ import {
   semanticProjectedBindingFacts,
   traverseDataEffects as traverseWithContext,
   type DataEffectTraversalContext as TraversalContext,
+  createDataEffectTraversalContext,
 } from "./javascriptSemanticDataEffectHelpers.js";
 import {
   isIntrinsicGlobalReference,
@@ -80,12 +82,7 @@ export const collectJavaScriptSemanticDataEffects = (
   state: JavaScriptSemanticAnalysisState,
   callables: readonly JavaScriptSemanticCallable[],
 ): DataEffectAnalysis => {
-  const context: TraversalContext = {
-    state,
-    callableIds: new Set(callables.map(({ callableId }) => callableId)),
-    callableStack: [],
-    ancestors: [],
-  };
+  const context = createDataEffectTraversalContext(state, callables);
   // Candidates that depend on no other collector share one traversal.
   const configurations = collectConfigurations(context);
   const candidateRequests = collectRequests(context);
@@ -461,11 +458,8 @@ const collectResponseConsumers = (
         ({ bindingId }) => bindingId,
       ),
     ];
-    for (const bindingId of bindingIds) {
-      const existing = requestsByBinding.get(bindingId) ?? [];
-      existing.push(request);
-      requestsByBinding.set(bindingId, existing);
-    }
+    for (const bindingId of bindingIds)
+      appendToMapList(requestsByBinding, bindingId, request);
   }
   const output: JavaScriptSemanticRequestOperation[] = [];
   const visit = (node: t.Node): void => {

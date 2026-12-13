@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -11,17 +12,14 @@ import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -218,16 +216,29 @@ const scriptRow = ({
   return { ...metadata, source: { included: true, artifact } };
 };
 
-const selectRows = (
+const projectCollectionPage = <Context extends { parent_evidence_id: string }>(
   report: WebPageInspection,
   view: Exclude<WebPageView, { collection: "script-source" }>,
+  context: Context,
 ) => {
   const page = <Row, Item>(
     rows: readonly Row[],
     section: z.output<typeof webPageSectionSchema>,
     matches: ((row: Row) => boolean) | undefined,
     project: (row: Row) => Item,
-  ) => ({ section, ...selectViewRows(rows, view, matches, project) });
+  ) => {
+    const envelope = { ...context, kind: "web-page" as const, view, section };
+    return ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project },
+        envelope,
+        `web-page ${view.collection}`,
+      ),
+    });
+  };
   switch (view.collection) {
     case "dom": {
       const { nodes, ...dom } = report.dom;
@@ -307,13 +318,7 @@ export const projectWebPageView = (
     ],
   };
   if (selected.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: selected,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, selected, summarize(report));
   // Every page keeps the capture's completeness and its section's context,
   // so an empty or short page still says whether the section was observed.
   const context = { ...shared, completeness: report.completeness };
@@ -345,12 +350,5 @@ export const projectWebPageView = (
       coverage: text.value.coverage,
     });
   }
-  const { section, ...rows } = selectRows(report, selected);
-  return ok({
-    ...context,
-    kind: "web-page" as const,
-    view: selected,
-    section,
-    ...selectedViewPage(selected.offset, rows),
-  });
+  return projectCollectionPage(report, selected, context);
 };

@@ -16,24 +16,10 @@ import {
 } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
-import {
-  cliProcessEnvironment,
-  definedCliEnvironment,
-} from "../../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
-const cliSession = createCliCommandSession();
-afterAll(() => cliSession.close());
-const cliSessionEnvironment = definedCliEnvironment(
-  cliProcessEnvironment(undefined),
-);
-const runSharedCli = (arguments_: readonly string[]) =>
-  cliSession.run({
-    arguments: arguments_,
-    cwd: process.cwd(),
-    environment: cliSessionEnvironment,
-  });
+const runSharedCli = createSharedCliRunner(afterAll);
 const nul = "/tmp/selected\0filename";
 const electron = {
   executable_path: "/tmp/Electron",

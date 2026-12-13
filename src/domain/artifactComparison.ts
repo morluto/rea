@@ -1,10 +1,11 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
   artifactOccurrenceRelationshipCoverage,
+  artifactRootOccurrence,
   type ArtifactNode,
   type ArtifactOccurrence,
 } from "./artifactGraph.js";
@@ -12,6 +13,7 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import {
   ArtifactInventoryCarrierError,
+  declaresCompleteInventory,
   hasCompleteInventoryCoverage,
   parseArtifactInventoryEvidence,
   type InventorySet,
@@ -244,19 +246,14 @@ const comparisonCoverage = (left: InventorySet, right: InventorySet) => {
   const sameScope = left.coverage.scope === right.coverage.scope;
   const rootCoverageComplete =
     sameScope &&
-    left.complete &&
-    right.complete &&
-    left.coverage.status === "complete" &&
-    right.coverage.status === "complete";
+    declaresCompleteInventory(left) &&
+    declaresCompleteInventory(right);
   const entryCoverageComplete =
     rootCoverageComplete && left.coverage.scope === "container-entries";
   const fullyCovered =
-    sameScope &&
-    hasCompleteInventoryCoverage(left, left.coverage.scope) &&
-    hasCompleteInventoryCoverage(right, right.coverage.scope) &&
+    rootCoverageComplete &&
     (entryCoverageComplete ||
-      (rootCoverageComplete &&
-        left.manifest.occurrence_count === 1 &&
+      (left.manifest.occurrence_count === 1 &&
         right.manifest.occurrence_count === 1));
   return {
     sameScope,
@@ -340,8 +337,8 @@ const retainedComparisonInventory = (input: unknown): InventorySet => {
 const compareOccurrences = (
   left: InventorySet,
   right: InventorySet,
-  leftByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
-  rightByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
+  leftByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
+  rightByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   evidenceLinks: readonly string[],
   coverage: { readonly root: boolean; readonly entries: boolean },
 ): {
@@ -370,9 +367,7 @@ const compareOccurrences = (
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
   const rightRelationsFor = relationsForOccurrence(right);
-  const paths = [
-    ...new Set([...leftByPath.keys(), ...rightByPath.keys()]),
-  ].sort(compareUnicodeCodePoints);
+  const paths = uniqueSorted([...leftByPath.keys(), ...rightByPath.keys()]);
   const output: ArtifactChange[] = [];
   let hasAmbiguousDuplicatePaths = false;
   let hasUnknownAsarPacking = false;
@@ -443,15 +438,8 @@ const compareOccurrences = (
   };
 };
 
-const occurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, ArtifactOccurrence[]> => {
-  const output = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    appendToMapList(output, occurrence.logical_path, occurrence);
-  }
-  return output;
-};
+const occurrencesByPath = (occurrences: readonly ArtifactOccurrence[]) =>
+  groupByNonNullKey(occurrences, ({ logical_path }) => logical_path);
 
 interface ClassifyPathInput {
   readonly metadata: OccurrenceMetadata;
@@ -481,19 +469,13 @@ const classifyPresence = (
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
   const covered = input.absenceCovered;
-  if (input.leftOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "added" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  if (input.rightOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "removed" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  return null;
+  const leftMissing = input.leftOccurrence === undefined;
+  if (!leftMissing && input.rightOccurrence !== undefined) return null;
+  return {
+    ...base,
+    classification: covered ? (leftMissing ? "added" : "removed") : "unknown",
+    dimensions: [covered ? "content" : "availability"],
+  };
 };
 
 const classifyIntegrity = (
@@ -736,14 +718,14 @@ const occurrenceMetadata = (
     right.format_metadata?.kind === "tar-entry";
   // When both byte observations exist, compare the link through that owner.
   // Historical TAR evidence still contributes its decoded link declaration.
-  const leftFormat =
-    bothTarLinkTargets && left.format_metadata?.kind === "tar-entry"
-      ? { ...left.format_metadata, link_name: null }
-      : left?.format_metadata;
-  const rightFormat =
-    bothTarLinkTargets && right.format_metadata?.kind === "tar-entry"
-      ? { ...right.format_metadata, link_name: null }
-      : right?.format_metadata;
+  const declaration = (occurrence: ArtifactOccurrence | undefined) => {
+    const metadata = occurrence?.format_metadata;
+    return formatMetadataDeclaration(
+      bothTarLinkTargets && metadata?.kind === "tar-entry"
+        ? { ...metadata, link_name: null }
+        : metadata,
+    );
+  };
   return {
     asarPacking: compareAsarPacking(left?.unpacked, right?.unpacked),
     encryption: left?.encrypted === right?.encrypted ? "unchanged" : "changed",
@@ -752,10 +734,7 @@ const occurrenceMetadata = (
       right,
       options.compareDirectorySourceNames,
     ),
-    ...compareFormatDeclarations(
-      formatMetadataDeclaration(leftFormat),
-      formatMetadataDeclaration(rightFormat),
-    ),
+    ...compareFormatDeclarations(declaration(left), declaration(right)),
   };
 };
 
@@ -880,7 +859,6 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const values = output.get(path);
     const projection = canonicalJson({
       parent_logical_path: parent?.logical_path ?? null,
       // Containment roots are path-normalized to avoid graph-wide deltas, but
@@ -896,8 +874,7 @@ const relationsForOccurrence = (
       logical_path: occurrence.logical_path,
       producer: edge.producer,
     });
-    if (values === undefined) output.set(path, [projection]);
-    else values.push(projection);
+    appendToMapList(output, path, projection);
   }
   for (const values of output.values()) values.sort(compareUnicodeCodePoints);
   return (occurrence) => {
@@ -914,10 +891,7 @@ const compareRelations = (
   right: readonly string[] | undefined,
 ): FactComparison => {
   if (left === undefined || right === undefined) return "unknown";
-  if (left.length !== right.length) return "changed";
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return "changed";
-  return "unchanged";
+  return sameOrderedStrings(left, right) ? "unchanged" : "changed";
 };
 
 const summarize = (
@@ -1029,12 +1003,8 @@ const applyRootHashChange = (
     };
     return;
   }
-  const leftRoot = left.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
-  const rightRoot = right.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
+  const leftRoot = artifactRootOccurrence(left);
+  const rightRoot = artifactRootOccurrence(right);
   changes.push({
     classification: "changed",
     logical_path: ".",
