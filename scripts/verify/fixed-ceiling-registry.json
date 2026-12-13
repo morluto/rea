@@ -266,6 +266,16 @@
       "reason": "Reports the Debian parser's named ar name, tar extension, relationship alternative, Zstandard window, or XZ dictionary allowance using the parser's maximum."
     }
   },
+  "src/desktop/BuildComputerController.ts": {
+    "\"The Linux single-argument transport allowance\"": {
+      "class": "protocol",
+      "reason": "REA checks the controller script against Linux MAX_ARG_STRLEN for a 4 KiB page, excluding the terminating NUL."
+    },
+    "\"The Linux command argument vector allowance\"": {
+      "class": "protocol",
+      "reason": "REA uses a conservative Linux argument-vector ceiling and leaves room for the environment counted by the kernel."
+    }
+  },
   "src/domain/analysisErrorCore.ts": {
     "text(recovery.fixedAllowance.name)": {
       "class": "forwarding",
@@ -416,6 +426,18 @@
       "class": "pending",
       "issue": 14235,
       "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
+    }
+  },
+  "src/javascript/analysis/JavaScriptAnalysisTransfer.ts": {
+    "\"The JavaScript transfer record allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds one serialized module or graph fact (8 MiB) in the transfer file between the JavaScript worker and its parent. It is a resource policy awaiting a caller control."
+    },
+    "\"The JavaScript transfer file allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds one source's complete serialized facts at 2 GiB, the highest value the parent's offered result budget can raise the transfer file to. It is a resource policy awaiting a caller control."
     }
   },
   "src/javascript/analysis/JavaScriptAnalysisWorker.ts": {
@@ -601,6 +623,12 @@
     "ceiling.name": {
       "class": "forwarding",
       "reason": "Relays the whole-file identity ceiling its caller names: 4 GiB minus one byte for the PE-only readers and the Mach-O function-starts reader, whose file offsets (PE fields, LC_FUNCTION_STARTS and LC_DATA_IN_CODE dataoff, FAT32 slice offsets) are 32-bit (format), and the 512 MiB artifact-size bound of the hardening and exports result schemas. max_file_bytes, a per-call parameter with details.limit, bounds what the readers read."
+    }
+  },
+  "src/server/toolResultEncoding.ts": {
+    "\"The MCP response single-string allowance\"": {
+      "class": "representation",
+      "reason": "One MCP text reply is materialized as one JavaScript string, so a reply is bounded by REA's reserved limit 1024 code units under Node's MAX_STRING_LENGTH; neither the response budget nor host memory raises it."
     }
   },
   "src/sqlite/SqliteDatabaseFailures.ts": {
