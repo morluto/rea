@@ -103,6 +103,7 @@
 
 ### Bug Fixes
 
+* **adb:** read wireless serials that contain spaces ([#19334](https://github.com/morluto/rea/issues/19334)) ([bbbd7db](https://github.com/morluto/rea/commit/bbbd7dbc10145233485328bda879eb2fb1d67ab3))
 * **adb:** refuse device directories before pulling ([#15433](https://github.com/morluto/rea/issues/15433)) ([cad578e](https://github.com/morluto/rea/commit/cad578e74a637f01cf45a4954f9bda7eaedbea86))
 * **adb:** report listing pages as facts instead of partial coverage ([#15620](https://github.com/morluto/rea/issues/15620)) ([d59cfed](https://github.com/morluto/rea/commit/d59cfed040cc5190d584745d97c5d8c5b2700378))
 * **adb:** validate resolved launcher identity before starting apps ([#15420](https://github.com/morluto/rea/issues/15420)) ([4e4ad4c](https://github.com/morluto/rea/commit/4e4ad4cba3b24d65067596730848a94a048dedbe))
@@ -299,6 +300,7 @@
 * **evidence:** route web script export and WASM comparison through shared Evidence inputs ([#15385](https://github.com/morluto/rea/issues/15385)) ([fbfcad3](https://github.com/morluto/rea/commit/fbfcad3152af4eab7ad57dbc296316047a539d05))
 * **evm:** bound retained interface function pages by bytes ([#19089](https://github.com/morluto/rea/issues/19089)) ([4764adb](https://github.com/morluto/rea/commit/4764adb798e986f5f7a67a9cb9ad5ba8ce2dd126))
 * **evm:** separate host and limiter refusal remediation from error messages ([#16354](https://github.com/morluto/rea/issues/16354)) ([2fd5b0d](https://github.com/morluto/rea/commit/2fd5b0d666d83730d65a0ec253a8fbe1b96a9a56))
+* **evtx:** report partial coverage for unexamined chunk bytes ([#19398](https://github.com/morluto/rea/issues/19398)) ([fbedcea](https://github.com/morluto/rea/commit/fbedcea582a9a8e37ebb177916072f4628fe35db))
 * **evtx:** treat zero-filled slots after the declared chunks as unused ([#15621](https://github.com/morluto/rea/issues/15621)) ([5b5d66d](https://github.com/morluto/rea/commit/5b5d66dcfc552fda17c02987424bad594b1c44e6)), refs [#15611](https://github.com/morluto/rea/issues/15611)
 * **firmware:** bound competing peripheral names in ambiguous CMSIS-SVD anomalies ([9b8eb0b](https://github.com/morluto/rea/commit/9b8eb0b07e4421ac225806335fe5c189e44400e7))
 * **firmware:** bound esp-nvs pages by bytes ([#19040](https://github.com/morluto/rea/issues/19040)) ([8aaabac](https://github.com/morluto/rea/commit/8aaabac79f0b50ee663f6b753dde5c1d5caeb089))
@@ -461,6 +463,7 @@
 * **release:** confirm npm absence with an exact-version lookup ([#15233](https://github.com/morluto/rea/issues/15233)) ([fbb113b](https://github.com/morluto/rea/commit/fbb113b0d0a15f762ad9492e3c4953b5f5297b60))
 * **release:** preserve migration diagrams during release-note verification ([#19034](https://github.com/morluto/rea/issues/19034)) ([63c5d72](https://github.com/morluto/rea/commit/63c5d726bb14863336cb55830cc7723c8b6d654c))
 * **release:** recover verified versions after npm advances ([#15234](https://github.com/morluto/rea/issues/15234)) ([4886a40](https://github.com/morluto/rea/commit/4886a406f9c86f7a286ea20cc1a9b46c2bfd3913))
+* **release:** update the Cursor skill version pin with releases ([#17050](https://github.com/morluto/rea/issues/17050)) ([9f90a42](https://github.com/morluto/rea/commit/9f90a425aa360f9ad7515cca5d773855aeab04ab))
 * **resources:** refuse Windows names ending in a dot or space ([#15653](https://github.com/morluto/rea/issues/15653)) ([61f1ded](https://github.com/morluto/rea/commit/61f1dede46378364c6b182a192fa793a5f9258b4))
 * **rizin:** report close during server shutdown as an owner-closed cancellation ([#15440](https://github.com/morluto/rea/issues/15440)) ([34f6ac1](https://github.com/morluto/rea/commit/34f6ac1ec3d993385fbb8e9dab3e59422e06e6b8))
 * **rizin:** restrict asm_bits to 4, 8, 16, 32 or 64 ([#10005](https://github.com/morluto/rea/issues/10005)) ([92eab9d](https://github.com/morluto/rea/commit/92eab9d3501c4a205a90d42dd114ed79d4f906a9))
@@ -2674,6 +2677,7 @@
 * show the star history chart under the contributors ([#16931](https://github.com/morluto/rea/issues/16931)) ([2576839](https://github.com/morluto/rea/commit/2576839f0d54cf90d15b73d708a2e6c320ba2494))
 * **skill:** document UEFI, Android view, and budget refusal workflows ([#17452](https://github.com/morluto/rea/issues/17452)) ([9747d80](https://github.com/morluto/rea/commit/9747d80a75833594973c08d3f193290e451b8dbe)), refs [#17389](https://github.com/morluto/rea/issues/17389)
 * **skill:** explain target failure recovery ([#18191](https://github.com/morluto/rea/issues/18191)) ([269a039](https://github.com/morluto/rea/commit/269a039855375b2d29054657ca5a368eab481893))
+* **skill:** flag hidden-window throttling in passive browser observation ([#3124](https://github.com/morluto/rea/issues/3124)) ([bae0f23](https://github.com/morluto/rea/commit/bae0f23d2a05971d9eb2bb5ebe075efe1ee9c36d))
 * **skill:** pass --detail complete in JS CLI recipe ([#18502](https://github.com/morluto/rea/issues/18502)) ([a0c65f2](https://github.com/morluto/rea/commit/a0c65f23dec85c1091c374f54ffb051d892b02a2))
 * **skill:** replace the staged workflow with the rules it encodes ([#10374](https://github.com/morluto/rea/issues/10374)) ([296410b](https://github.com/morluto/rea/commit/296410b97761729dd0b76bb451ee43596287f5d9))
 * **skills:** add a bug fix skill and update tool design and test audit skills ([#15400](https://github.com/morluto/rea/issues/15400)) ([1fd22f9](https://github.com/morluto/rea/commit/1fd22f9783c4fa23dffbd1ff59dff7f060242c52))
