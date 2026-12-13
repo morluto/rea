@@ -79,10 +79,6 @@ const lookupSymbolName = (native: NativeSymbol): string | null =>
 const sameSymbolName = (expected: string, native: NativeSymbol): boolean =>
   expected === lookupSymbolName(native);
 
-/** Both export inventories (Mach-O dlsym view, PE/ELF export tables) establish a verified name match. */
-const isExportInventory = (native: NativeSymbol): boolean =>
-  native.source === "macho-export" || native.source === "native-export";
-
 type ModuleCompatibility = "match" | "mismatch" | "unknown";
 
 const moduleFilename = (
@@ -393,9 +389,10 @@ const matchPinvoke = (
     return {
       match: {
         status: "verified",
-        basis: isExportInventory(selected)
-          ? "exact-export-name"
-          : "exact-function-name",
+        basis:
+          selected.source === "macho-export"
+            ? "exact-export-name"
+            : "exact-function-name",
         confidence: "observed",
         matched_native: selected,
         candidates,
