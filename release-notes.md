@@ -140,6 +140,7 @@
 * **android-ota:** report bytes beyond the declared payload ([#15113](https://github.com/morluto/rea/issues/15113)) ([18dfe17](https://github.com/morluto/rea/commit/18dfe174253e20dff692f6cc89c2f97d4c31417d))
 * **android:** advertise portable DEX descriptor patterns ([#15392](https://github.com/morluto/rea/issues/15392)) ([1c00958](https://github.com/morluto/rea/commit/1c00958431c4b3d691e2607890473acabe12cbb3))
 * **android:** declare Android mapping and JNI fixed allowances ([#15183](https://github.com/morluto/rea/issues/15183)) ([31cec30](https://github.com/morluto/rea/commit/31cec30f51fb59b28a1849a67d09ab79b1c40094))
+* **android:** disable JVM perf data for JADX Java launches ([#3772](https://github.com/morluto/rea/issues/3772)) ([ad44193](https://github.com/morluto/rea/commit/ad441936092ed05e3e8e8290e74f96ddccbc6d20))
 * **api-contract:** report structured retained-facts allowance ([#15256](https://github.com/morluto/rea/issues/15256)) ([3f62602](https://github.com/morluto/rea/commit/3f6260249cdba6e665264308e48bc9d5daaeb049))
 * **apktool:** name apktool.yml when an Apktool 3 string escape is invalid ([#15530](https://github.com/morluto/rea/issues/15530)) ([8e4e067](https://github.com/morluto/rea/commit/8e4e06704fa4c66045b38f02f088a9c799e7cec9))
 * **apktool:** preserve oversized retained resource strings ([#18609](https://github.com/morluto/rea/issues/18609)) ([a0cbab7](https://github.com/morluto/rea/commit/a0cbab74dacbede5d4308989a217ed32e33eec67))
