@@ -652,12 +652,14 @@ volume table checks, reassembly rules and verification scope.
 ## Inspect SquashFS images
 
 `inspect-artifact` / `extract-artifact` recognize a SquashFS 4.0
-little-endian image by its `hsqs` superblock, including one nested in a UBI
-volume, FIT image or archive member, and read it on every host without
-Binwalk or Unblob. Directories, regular files and symlinks become
-occurrences with their modes, ids and link counts; gzip, Zstandard and LZ4
-file contents are streamed on extraction. An xz, LZMA or LZO image keeps its
-superblock facts with a named limitation. See
+little-endian image by its `hsqs` superblock at offset 0 and read it on every
+host without Binwalk or Unblob. When a UBI volume, FIT image or archive member
+contains a SquashFS image, inventory identifies it by its superblock as a
+single entry; extract it from the outer container, then open the extracted
+image directly to list or extract its contents. Directories, regular files and
+symlinks become occurrences with their modes, ids and link counts; gzip,
+Zstandard and LZ4 file contents are streamed on extraction. An xz, LZMA or LZO
+image keeps its superblock facts with a named limitation. See
 [SquashFS images](squashfs-images.md) for variants, validation and
 verification scope.
 
