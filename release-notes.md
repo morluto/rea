@@ -190,6 +190,7 @@
 * **browser:** disclose unobserved out-of-process frame coverage ([#18556](https://github.com/morluto/rea/issues/18556)) ([78765fc](https://github.com/morluto/rea/commit/78765fc7d15e28bf86da9cdd22d7493a80403bd3))
 * **browser:** name inspect_web_page when HTTP-only CDP fields reject ws ([#15880](https://github.com/morluto/rea/issues/15880)) ([105eec1](https://github.com/morluto/rea/commit/105eec1a8514e28e4e72bd44c0458e84727a4daa))
 * **browser:** redact literal credentials in browser scenarios unless retained ([#15347](https://github.com/morluto/rea/issues/15347)) ([2d17481](https://github.com/morluto/rea/commit/2d1748117e42d9d724cebcf74f9b1d534e76c410))
+* **browser:** reject overdue Electron action completions ([#19298](https://github.com/morluto/rea/issues/19298)) ([beffc15](https://github.com/morluto/rea/commit/beffc15d2c4e79fc4b4d0f4d4d22c5bf8b741737))
 * **build:** detect different locked dependency archives at the same version ([#19035](https://github.com/morluto/rea/issues/19035)) ([aa669a4](https://github.com/morluto/rea/commit/aa669a480bc57e8049fde0b2c05f8d660eea4769))
 * **bun:** accept the four-byte PE section length ([#16996](https://github.com/morluto/rea/issues/16996)) ([fa743ff](https://github.com/morluto/rea/commit/fa743ffc9a5dfa62b75a4a31e040ae3bec6e6166))
 * **bun:** charge a linked bytecode payload once ([#16980](https://github.com/morluto/rea/issues/16980)) ([c73f231](https://github.com/morluto/rea/commit/c73f23119d88529713f2c58f1cab067acf408a20))
@@ -330,6 +331,7 @@
 * **javascript:** keep window-scoped IPC pairs unknown across edits ([bb90145](https://github.com/morluto/rea/commit/bb9014560ee7f1ffa18cd1b1bd7b7a0b064d1797))
 * **javascript:** match unchanged IPC handlers across application versions ([9dfebb7](https://github.com/morluto/rea/commit/9dfebb77d35b249d320e02f86f5bc6c4232f4363))
 * **javascript:** name callables assigned to static properties ([#15297](https://github.com/morluto/rea/issues/15297)) ([4489924](https://github.com/morluto/rea/commit/44899242654699f2f0f7a7f85f2fc1a9a37efc4e))
+* **javascript:** name the worker request frame allowance as fixed ([#19366](https://github.com/morluto/rea/issues/19366)) ([d223150](https://github.com/morluto/rea/commit/d223150cf101d18786778ad12a33b9a7e6f2cf86))
 * **javascript:** recover webpack chunks with array module tables ([#13829](https://github.com/morluto/rea/issues/13829)) ([aeca62b](https://github.com/morluto/rea/commit/aeca62b117abc3b9677ad3f9384749e2339994a3))
 * **javascript:** resolve Electron paths held in definite constants ([#9540](https://github.com/morluto/rea/issues/9540)) ([fafde7b](https://github.com/morluto/rea/commit/fafde7b243fae4ef808d6cbe13780420536721d5))
 * **javascript:** retain import edges through cyclic mutation aliases ([#15279](https://github.com/morluto/rea/issues/15279)) ([eeba69c](https://github.com/morluto/rea/commit/eeba69c9aae30c4cbd36426a042ccf44ec9d1216))
@@ -452,6 +454,8 @@
 * **uefi:** bound retained extraction pages by bytes ([#19080](https://github.com/morluto/rea/issues/19080)) ([0e66b9d](https://github.com/morluto/rea/commit/0e66b9d0a41764ff990f98577deece22e9b158b4))
 * **uefi:** bound retained firmware map pages by bytes ([#19048](https://github.com/morluto/rea/issues/19048)) ([2c1a2a7](https://github.com/morluto/rea/commit/2c1a2a744983c577492f826ead9ab3c2d2529413))
 * **uefi:** name the output budget and depth limit that stopped extraction ([#15434](https://github.com/morluto/rea/issues/15434)) ([9b471ab](https://github.com/morluto/rea/commit/9b471ab6cad24dc192bdf8c02e4a190e267cf99e)), refs [#15343](https://github.com/morluto/rea/issues/15343)
+* **uf2:** recognize RP2350-E10 workaround completeness ([#19142](https://github.com/morluto/rea/issues/19142)) ([fc4ac05](https://github.com/morluto/rea/commit/fc4ac051499bfe40886179cba37c55bf5f0b37b8))
+* **uf2:** recognize standalone RP2350-E10 prefixes ([fc4ac05](https://github.com/morluto/rea/commit/fc4ac051499bfe40886179cba37c55bf5f0b37b8))
 * **unityfs:** keep coverage unknown when bytes follow the declared bundle ([#17720](https://github.com/morluto/rea/issues/17720)) ([5f4a91c](https://github.com/morluto/rea/commit/5f4a91c29999b6c19ee09f2a31cab8405ee3cfdd)), refs [#17718](https://github.com/morluto/rea/issues/17718)
 * **unknowns:** default omitted record_unknown guidance fields ([#15814](https://github.com/morluto/rea/issues/15814)) ([bbd556e](https://github.com/morluto/rea/commit/bbd556e01481b0e175fffc2e51d322b718868e94))
 * **unknowns:** describe invalid derived unknowns and history conflicts by what happened ([4692342](https://github.com/morluto/rea/commit/46923420d14d36b78a5f6d63205805031fa5de57))
@@ -481,6 +485,7 @@
 * **windows:** reject native addons with unusable delay-import tables ([#15216](https://github.com/morluto/rea/issues/15216)) ([608378c](https://github.com/morluto/rea/commit/608378c3112d146d6256653ceb3977932ffebd14))
 * **windows:** report the ACE count a private DACL check observed ([#14450](https://github.com/morluto/rea/issues/14450)) ([0985a6b](https://github.com/morluto/rea/commit/0985a6b053ae65932cf718040bd3b660a7a75bd5))
 * **yara:** resolve the yara command before copying the scanned file ([#15386](https://github.com/morluto/rea/issues/15386)) ([77ba430](https://github.com/morluto/rea/commit/77ba430ffb8518709d7894302b03ba9f2ad7bddc))
+* **zip:** read consistent optional ZIP64 tails ([#19148](https://github.com/morluto/rea/issues/19148)) ([b7377db](https://github.com/morluto/rea/commit/b7377dbdc1341fc0c0ba3d28c4793b7fd51f1046))
 
 
 ### Performance Improvements
@@ -531,6 +536,7 @@
 * **source-maps:** reuse the codec across MCP calls ([#15748](https://github.com/morluto/rea/issues/15748)) ([700bd09](https://github.com/morluto/rea/commit/700bd0952f2200b9a094350760589817f760fad8))
 * **tar:** avoid copying global PAX metadata for each member ([#18055](https://github.com/morluto/rea/issues/18055)) ([7813e3d](https://github.com/morluto/rea/commit/7813e3db5fb3de0c090cd22333559a71c8f2b2d3))
 * **tar:** resolve local PAX values without copying global metadata ([7813e3d](https://github.com/morluto/rea/commit/7813e3db5fb3de0c090cd22333559a71c8f2b2d3))
+* **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
 * **zip:** use the bundled decoder for small deflated members ([#15753](https://github.com/morluto/rea/issues/15753)) ([b67c7b0](https://github.com/morluto/rea/commit/b67c7b0eca9c28bafad5bd57c77773c1b8eedc43))
 
 
@@ -868,6 +874,7 @@
 * **cli:** share application workflow registration ([#15872](https://github.com/morluto/rea/issues/15872)) ([76259e7](https://github.com/morluto/rea/commit/76259e71cd67d5db3f103c8ae0e7dce03a053364))
 * **cli:** share bare flag assignment ([#15845](https://github.com/morluto/rea/issues/15845)) ([7e5531e](https://github.com/morluto/rea/commit/7e5531ec3c24a7e12a19fc1a442be398d91f342f))
 * **cli:** share binary diagnostics path declarations ([#15810](https://github.com/morluto/rea/issues/15810)) ([3cb459d](https://github.com/morluto/rea/commit/3cb459d8ad6332b2552d34a5b8d0577fe5208262))
+* **cli:** share caller path help definitions ([#18587](https://github.com/morluto/rea/issues/18587)) ([bd3234e](https://github.com/morluto/rea/commit/bd3234e4de2250895743868e6807c01125413ddb))
 * **cli:** share command index insertion ([#16279](https://github.com/morluto/rea/issues/16279)) ([6dddf4c](https://github.com/morluto/rea/commit/6dddf4c9a8f4f94152f16e0640dff96678d4517f))
 * **cli:** share CSV and TSV field encoding ([#16546](https://github.com/morluto/rea/issues/16546)) ([476313f](https://github.com/morluto/rea/commit/476313f15b40d31fe44e326f81b7551e0664694f))
 * **cli:** share CSV and TSV validation errors ([#18653](https://github.com/morluto/rea/issues/18653)) ([3910433](https://github.com/morluto/rea/commit/3910433418f559affb7993f42dea150aca50cfae))
