@@ -7,6 +7,7 @@ import {
 } from "./virtualFileMapping.js";
 import {
   PE_CODEVIEW_PREFIX_BYTES,
+  type ArmElfMetadata,
   type BinaryArchitecture,
   type ElfFamilyMetadata,
   type HeaderArchitecture,
@@ -26,8 +27,8 @@ import {
   readPeOptionalHeaderIdentity,
   readPeOptionalHeaderDirectory,
   readPeOptionalHeaderStructure,
+  type PeOptionalHeaderStructure,
 } from "./peOptionalHeader.js";
-import type { PeOptionalHeaderFacts } from "./peMachine.js";
 import { readPeCoffHeader } from "./peCoffHeader.js";
 import { readPeSectionHeader } from "./peSectionHeader.js";
 import { isStrictUtf8 } from "./strictUtf8.js";
@@ -38,7 +39,11 @@ import {
   type MzHeaderEvidence,
   type MzWindowsHeaderSignatureEvidence,
 } from "./dosMz.js";
-import { decodePeMachine, readPeOptionalHeader } from "./peMachine.js";
+import {
+  decodePeMachine,
+  readPeOptionalHeader,
+  type PeOptionalHeaderFacts,
+} from "./peMachine.js";
 import {
   classifyFatContainerEvidence,
   fatSliceOverlapReason,
@@ -70,6 +75,12 @@ export type ExecutableMetadata =
     }
   | {
       readonly format: "elf";
+      readonly architecture: "arm";
+      readonly availableArchitectures: readonly "arm"[];
+      readonly arm: ArmElfMetadata;
+    }
+  | {
+      readonly format: "elf";
       readonly architecture: "riscv";
       readonly availableArchitectures: readonly "riscv"[];
       readonly riscv: RiscvElfMetadata;
@@ -98,7 +109,7 @@ export type ExecutableMetadata =
       readonly universalSlice?: never;
     }
   | {
-      readonly format: "mach-o" | "elf" | "dos-mz" | "dos-com";
+      readonly format: "mach-o" | "dos-mz" | "dos-com";
       readonly architecture: HeaderArchitecture;
       readonly availableArchitectures: readonly HeaderArchitecture[];
       readonly universalSlice?: never;
@@ -110,6 +121,14 @@ export type ExecutableMetadata =
       readonly universalSlice: UniversalMachOSlice;
       readonly universalSlices: readonly UniversalMachOSliceIdentity[];
       readonly universalContainerKind: "fat32" | "fat64";
+    }
+  | {
+      readonly format: "elf";
+      readonly architecture: Exclude<HeaderArchitecture, "arm">;
+      readonly availableArchitectures: readonly Exclude<
+        HeaderArchitecture,
+        "arm"
+      >[];
     }
   | {
       readonly format: "pe";
@@ -527,14 +546,22 @@ const parseElf = (
 ): Result<ExecutableMetadata, string> => {
   const fixedHeader = readElfFixedHeader(bytes, fileSize);
   if (!fixedHeader.ok) return fixedHeader;
-  const { elfClass, byteOrder, architecture, machine, type, flags } =
-    fixedHeader.value;
+  const {
+    elfClass,
+    byteOrder,
+    architecture,
+    machine,
+    type,
+    flags,
+    headerSize,
+  } = fixedHeader.value;
   if (architecture === null)
     return err(`unsupported ELF architecture: e_machine ${String(machine)}`);
   if (
     architecture === "mips" ||
     architecture === "riscv" ||
-    architecture === "powerpc"
+    architecture === "powerpc" ||
+    architecture === "arm"
   ) {
     const metadata: ElfFamilyMetadata = {
       elfClass,
@@ -556,12 +583,19 @@ const parseElf = (
           availableArchitectures: [architecture],
           mips: metadata,
         })
-      : ok({
-          format: "elf",
-          architecture,
-          availableArchitectures: [architecture],
-          riscv: metadata,
-        });
+      : architecture === "riscv"
+        ? ok({
+            format: "elf",
+            architecture,
+            availableArchitectures: [architecture],
+            riscv: metadata,
+          })
+        : ok({
+            format: "elf",
+            architecture,
+            availableArchitectures: [architecture],
+            arm: { ...metadata, headerSize },
+          });
   }
   if (architecture === "hexagon")
     return ok({
@@ -623,15 +657,17 @@ export const parseMzExecutableMetadata = (
     : parsed;
 };
 
+interface PeRecordStructure {
+  readonly machine: number;
+  readonly characteristics: number;
+  readonly optionalHeader: PeOptionalHeaderStructure;
+}
+
 /** Parse the CPU-agnostic PE structure needed by inventory classification. */
 export const parsePeRecordStructure = (
   record: Buffer,
 ): Result<
-  {
-    readonly machine: number;
-    readonly characteristics: number;
-    readonly optionalHeader: Buffer;
-  },
+  PeRecordStructure,
   | {
       readonly kind: "incomplete";
       readonly requiredBytes: number;
@@ -695,12 +731,12 @@ export const parsePeRecordStructure = (
       message: parsed.error.message,
     });
   }
-  return ok({ machine, characteristics, optionalHeader });
+  return ok({ machine, characteristics, optionalHeader: parsed.value });
 };
 
-/** Parse a bounded PE signature, COFF record, and optional header without I/O. */
+/** Admit a bounded PE record, using its parsed structure when already available. */
 export const parsePeRecordFacts = (
-  record: Buffer,
+  record: Buffer | PeRecordStructure,
   codeView: PeCodeViewRecord | undefined,
 ): Result<
   {
@@ -709,21 +745,23 @@ export const parsePeRecordFacts = (
   },
   string
 > => {
-  const structure = parsePeRecordStructure(record);
+  const structure = Buffer.isBuffer(record)
+    ? parsePeRecordStructure(record)
+    : ok(record);
   if (!structure.ok) return err(structure.error.message);
   const {
     machine: machineType,
     characteristics,
     optionalHeader,
   } = structure.value;
-  const machine = decodePeMachine(machineType);
-  if (machine === undefined)
-    return err(
-      `unsupported PE architecture (COFF machine 0x${machineType.toString(16).padStart(4, "0")})`,
-    );
   const facts = readPeOptionalHeader(optionalHeader, machineType);
   if (!facts.ok) return err(facts.error.message);
-  if (facts.value.machine === null) return err("unsupported PE architecture");
+  if (facts.value.machine === null)
+    return err(
+      decodePeMachine(machineType) === undefined
+        ? `unsupported PE architecture (COFF machine 0x${machineType.toString(16).padStart(4, "0")})`
+        : "unsupported PE architecture",
+    );
   const { architecture } = facts.value.machine;
   return ok({
     optionalHeader: facts.value,

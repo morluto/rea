@@ -108,9 +108,8 @@ export const generatedIdsInAdditions = (
   return found;
 };
 
-/** Count checks a JSON file's draft suggests, and count guards it offers. */
+/** Count checks a JSON file's draft suggests. */
 const MAX_COUNTS = 2;
-const MAX_COUNT_GUARDS = 1;
 /** Pointers a note lists. */
 const MAX_LISTED = 5;
 
@@ -268,7 +267,6 @@ export const jsonCounts = (
     // generation-cap: suggested count checks
     .slice(0, MAX_COUNTS);
   // Edits stop at the first guard, and each list is read once, however many records they touch.
-  const guards: Suggestion[] = [];
   const tried = new Set<string>();
   for (const pointer of change.changed) {
     const segments = pointer.split("/");
@@ -281,14 +279,11 @@ export const jsonCounts = (
       const arrays = namedArrays(list);
       if (arrays?.seed === undefined) continue;
       const seed = memberCount(arrays.seed);
-      if (seed > 1 && seed === memberCount(arrays.end)) {
-        guards.push(countOf(file, counted, seed));
-        break;
-      }
+      if (seed > 1 && seed === memberCount(arrays.end))
+        return { checks, guards: [countOf(file, counted, seed)] };
     }
-    if (guards.length === MAX_COUNT_GUARDS) break;
   }
-  return { checks, guards };
+  return { checks, guards: [] };
 };
 
 /** A record added whole that a pointer goes through: the innermost array holding a record on its way, the record's segment and place there, the path into it, and its like records, those of its kind (`kindOf`), at each end. */

@@ -141,10 +141,7 @@ describe("input issue projection", () => {
             message: "Supply either left or right",
           });
       });
-    const parsed = schema.safeParse({});
-    if (parsed.success) throw new Error("expected invalid input");
-
-    expect(projectInputIssues(parsed.error.issues, {})).toEqual([
+    expect(projectRejectedInput(schema, {})).toEqual([
       {
         path: [],
         reason: "invalid_value",
@@ -479,9 +476,7 @@ describe("discriminated union input issue projection", () => {
         operations: z.string().optional(),
       }),
     ]);
-    const project = (input: Record<string, unknown>) =>
-      projectRejectedInput(schema, input);
-    expect(project({ detail: "bogus" })).toEqual([
+    expect(projectRejectedInput(schema, { detail: "bogus" })).toEqual([
       {
         path: ["detail"],
         reason: "invalid_value",
@@ -501,7 +496,9 @@ describe("discriminated union input issue projection", () => {
       { path: ["endpoint"], reason: "unknown_argument" },
     ]);
     // A field only the other alternative declares still selects it.
-    expect(project({ detail: "bogus", operations: "q" })).toEqual([
+    expect(
+      projectRejectedInput(schema, { detail: "bogus", operations: "q" }),
+    ).toEqual([
       { path: ["format"], reason: "invalid_value", expected: ["sdl"] },
       {
         path: ["detail"],
@@ -526,9 +523,7 @@ describe("discriminated union input issue projection", () => {
         z.strictObject({ left: z.string(), right: z.string() }),
       ]),
     });
-    const project = (input: Record<string, unknown>) =>
-      projectRejectedInput(schema, input);
-    expect(project({ sources: {}, pair: {} })).toEqual([
+    expect(projectRejectedInput(schema, { sources: {}, pair: {} })).toEqual([
       {
         path: ["sources"],
         reason: "missing_argument",
@@ -547,7 +542,10 @@ describe("discriminated union input issue projection", () => {
     ]);
     // Another failure selects the alternative the input chose instead.
     expect(
-      project({ sources: { members: 1 }, pair: { before: "a", after: "b" } }),
+      projectRejectedInput(schema, {
+        sources: { members: 1 },
+        pair: { before: "a", after: "b" },
+      }),
     ).toEqual([
       {
         path: ["sources", "members"],

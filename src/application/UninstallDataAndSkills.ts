@@ -15,7 +15,7 @@ import { linuxHopperReleaseCacheDirectory } from "./LinuxHopperCacheDirectory.js
 import {
   isManagedSkillManifest,
   MANAGED_SKILL_FILES,
-  skillDestinationSelection,
+  type SkillDestination,
 } from "./SetupSkill.js";
 
 import {
@@ -211,29 +211,13 @@ const removeManagedPath = async (
 };
 
 export const removeManagedSkills = async (
-  home: string,
+  destinations: readonly SkillDestination[],
   fileSystem: UninstallFileSystem,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
   writeBlocker?: (path: string) => string | undefined,
 ): Promise<UninstallItem> => {
-  const selection = skillDestinationSelection(
-    home,
-    undefined,
-    environment,
-    platform,
-  );
-  if (selection.issues.length > 0)
-    return item(
-      "skill",
-      "failed",
-      selection.issues
-        .map(({ path, detail }) => `${detail} (${path})`)
-        .join(" "),
-    );
   // Every destination shares one summary item; preserve both client and path.
   const results = await Promise.all(
-    selection.destinations.map(({ client, path }) =>
+    destinations.map(({ client, path }) =>
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );

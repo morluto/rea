@@ -58,6 +58,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import type { ProcessInspectionDiagnostic } from "../../process/ProcessOwnership.js";
@@ -426,9 +427,16 @@ export class JavaScriptAnalysisWorker {
           "transport",
           `Source identity for ${file.path} exceeds the ${String(DEFAULTS.protocolBytes)}-byte worker request ceiling. This release has no runtime override.`,
           { worker_request_bytes: DEFAULTS.protocolBytes },
-          {
-            remediationAction: `This release has no runtime override for the ${String(DEFAULTS.protocolBytes)}-byte JavaScript worker request ceiling. Raising max_heap_mb does not raise it. Repeating the unchanged request fails the same way.`,
-          },
+          fixedAllowanceOptions(
+            "The JavaScript worker request frame allowance",
+            "bytes",
+            {
+              limit: DEFAULTS.protocolBytes,
+              unit: "bytes",
+              narrowing:
+                "Analyze a source whose identity frame fits the allowance; raising max_heap_mb does not raise it.",
+            },
+          ),
         );
       const stdin = supervisor.launch.process.stdin;
       if (stdin === undefined || stdin === null)
@@ -681,32 +689,21 @@ export class JavaScriptAnalysisWorker {
     if (
       this.#applicationProjectionFailure !== undefined ||
       this.#revokedStaticProjections.length > 0
-    )
+    ) {
+      const projectionFields = {
+        ...(this.#applicationProjectionFailure === undefined
+          ? {}
+          : {
+              applicationProjectionFailure: this.#applicationProjectionFailure,
+            }),
+        ...(this.#revokedStaticProjections.length === 0
+          ? {}
+          : { revokedStaticProjections: this.#revokedStaticProjections }),
+      };
       return result.ok
-        ? ok({
-            ...result.value,
-            ...(this.#applicationProjectionFailure === undefined
-              ? {}
-              : {
-                  applicationProjectionFailure:
-                    this.#applicationProjectionFailure,
-                }),
-            ...(this.#revokedStaticProjections.length === 0
-              ? {}
-              : { revokedStaticProjections: this.#revokedStaticProjections }),
-          })
-        : err({
-            ...result.error,
-            ...(this.#applicationProjectionFailure === undefined
-              ? {}
-              : {
-                  applicationProjectionFailure:
-                    this.#applicationProjectionFailure,
-                }),
-            ...(this.#revokedStaticProjections.length === 0
-              ? {}
-              : { revokedStaticProjections: this.#revokedStaticProjections }),
-          });
+        ? ok({ ...result.value, ...projectionFields })
+        : err({ ...result.error, ...projectionFields });
+    }
     return result;
   }
 

@@ -105,13 +105,6 @@ export type ItemAnalysisView = z.output<typeof itemViewSchema>;
 export type PageAnalysisView = z.output<typeof pageViewSchema>;
 export type NativeFacetAnalysisView = z.output<typeof nativeViewSchema>;
 
-/** Views that group a capture's records into tools. */
-export type GroupingViewKind =
-  | "api-surface"
-  | "environment-manifest"
-  | "environment-state"
-  | "environment-coverage";
-
 /**
  * View request already admitted by analysisViewRequestSchema.
  * Projectors use this supertype so they do not import the request union.

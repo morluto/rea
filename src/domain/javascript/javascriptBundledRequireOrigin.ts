@@ -256,19 +256,26 @@ const isCanonicalGetter = (
     parameter.name,
   );
   const body = write.right.body;
+  if (parameterBinding === undefined || !t.isConditionalExpression(body))
+    return false;
+  const { bindingId } = parameterBinding;
+  const { test, consequent, alternate } = body;
   return (
-    parameterBinding !== undefined &&
-    t.isConditionalExpression(body) &&
-    t.isLogicalExpression(body.test, { operator: "&&" }) &&
-    sameBinding(body.test.left, parameterBinding.bindingId, state) &&
-    t.isMemberExpression(body.test.right) &&
+    t.isLogicalExpression(test, { operator: "&&" }) &&
+    sameBinding(test.left, bindingId, state) &&
+    t.isMemberExpression(test.right) &&
+    semanticStaticPropertyKey(test.right.property, test.right.computed) ===
+      "__esModule" &&
+    sameBinding(test.right.object, bindingId, state) &&
+    isParameterlessArrow(consequent) &&
+    t.isMemberExpression(consequent.body) &&
     semanticStaticPropertyKey(
-      body.test.right.property,
-      body.test.right.computed,
-    ) === "__esModule" &&
-    sameBinding(body.test.right.object, parameterBinding.bindingId, state) &&
-    getterReturnsDefault(body.consequent, parameterBinding.bindingId, state) &&
-    getterReturnsModule(body.alternate, parameterBinding.bindingId, state)
+      consequent.body.property,
+      consequent.body.computed,
+    ) === "default" &&
+    sameBinding(consequent.body.object, bindingId, state) &&
+    isParameterlessArrow(alternate) &&
+    sameBinding(alternate.body, bindingId, state)
   );
 };
 
@@ -327,26 +334,10 @@ const sameBinding = (
 ): boolean =>
   t.isIdentifier(node) && identifierBindingId(state, node) === bindingId;
 
-const getterReturnsDefault = (
+const isParameterlessArrow = (
   node: t.Node,
-  bindingId: string,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  t.isArrowFunctionExpression(node) &&
-  node.params.length === 0 &&
-  t.isMemberExpression(node.body) &&
-  semanticStaticPropertyKey(node.body.property, node.body.computed) ===
-    "default" &&
-  sameBinding(node.body.object, bindingId, state);
-
-const getterReturnsModule = (
-  node: t.Node,
-  bindingId: string,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  t.isArrowFunctionExpression(node) &&
-  node.params.length === 0 &&
-  sameBinding(node.body, bindingId, state);
+): node is t.ArrowFunctionExpression =>
+  t.isArrowFunctionExpression(node) && node.params.length === 0;
 
 const bootstrapExternals = (
   call: t.CallExpression,
