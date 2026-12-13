@@ -18,6 +18,8 @@
 
 ### ⚠ BREAKING CHANGES
 
+- Make the ELF debug-link candidate byte budget caller-selectable and retain decoded image Evidence when it refuses a candidate. The default candidate cap is now 256 MiB; pass max_candidate_bytes explicitly for larger files. [#14863](https://github.com/morluto/rea/pull/14863). Thanks @Plastic-time.
+
 - Report unknown release exposure as `null` in `summary.no_exposure_observed_in_assessed_checks` when no check was assessed. Consumers must accept the nullable value. [#15133](https://github.com/morluto/rea/pull/15133). Thanks @lennartorlando.
 
 - Recognize React Native JavaScript bundles and report Hermes bytecode as unanalyzed JavaScript with partial coverage. Consumers with a fixed artifact-format list must accept `hermes-bytecode` or regenerate from the updated tool schema. [#15135](https://github.com/morluto/rea/pull/15135). Thanks @lennartorlando.
