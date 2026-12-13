@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **javascript:** report React Native bundles, including Hermes bytecode, as application JavaScript ([#15135](https://github.com/morluto/rea/issues/15135))
 * **nuget:** dependency_groups[].dependencies[].development_dependency is removed. Read identity.development_dependency instead.
 * **sqlite:** inspect_sqlite_database with detail omitted now returns its retained summary when complete Evidence exceeds the agent result budget in a session that can page it. Pass detail "complete" (CLI --detail complete) for complete inline delivery.
 * **rizin:** restrict asm_bits to 4, 8, 16, 32 or 64 ([#10005](https://github.com/morluto/rea/issues/10005))
@@ -341,6 +342,7 @@
 * **javascript:** name static checkpoint ceiling as fixed allowance ([#19345](https://github.com/morluto/rea/issues/19345)) ([84ba0eb](https://github.com/morluto/rea/commit/84ba0ebd98da4cbe575f39d095407445394f4eba))
 * **javascript:** name the worker request frame allowance as fixed ([#19366](https://github.com/morluto/rea/issues/19366)) ([d223150](https://github.com/morluto/rea/commit/d223150cf101d18786778ad12a33b9a7e6f2cf86))
 * **javascript:** recover webpack chunks with array module tables ([#13829](https://github.com/morluto/rea/issues/13829)) ([aeca62b](https://github.com/morluto/rea/commit/aeca62b117abc3b9677ad3f9384749e2339994a3))
+* **javascript:** report React Native bundles, including Hermes bytecode, as application JavaScript ([#15135](https://github.com/morluto/rea/issues/15135)) ([cfd989e](https://github.com/morluto/rea/commit/cfd989e7ad02c0c1826eae2bd1d6d34b2cdd4fe0))
 * **javascript:** resolve Electron paths held in definite constants ([#9540](https://github.com/morluto/rea/issues/9540)) ([fafde7b](https://github.com/morluto/rea/commit/fafde7b243fae4ef808d6cbe13780420536721d5))
 * **javascript:** retain import edges through cyclic mutation aliases ([#15279](https://github.com/morluto/rea/issues/15279)) ([eeba69c](https://github.com/morluto/rea/commit/eeba69c9aae30c4cbd36426a042ccf44ec9d1216))
 * **javascript:** scope candidate this event receivers ([#4656](https://github.com/morluto/rea/issues/4656)) ([1794085](https://github.com/morluto/rea/commit/17940852ed2a3123e950e3a8f085ad1fc00ee52d))
