@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -17,6 +17,15 @@ import {
   JavaScriptSourceAnalysisCache,
   javaScriptSourceAnalysisCacheKey,
 } from "./JavaScriptSourceAnalysisCache.js";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    readFile: vi.fn(actual.readFile),
+    rename: vi.fn(actual.rename),
+  };
+});
 
 const makeSourceFile = (
   path: string,
@@ -38,6 +47,14 @@ const sampleResult = (text: string): JavaScriptAnalyzedSource => ({
   module: null,
   projection: null,
 });
+
+const deferred = <T = void>() => {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+};
 
 describe("JavaScriptSourceAnalysisCache", () => {
   it("changes cache key when any result-affecting input changes", () => {
@@ -131,6 +148,59 @@ describe("JavaScriptSourceAnalysisCache", () => {
     await cache.close();
     expect(cache.directory).toBeUndefined();
     await expect(lstat(dir!)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps the replacement when an overlapping cache read misses the old file", async () => {
+    const fs =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    const cache = new JavaScriptSourceAnalysisCache();
+    const key = "e".repeat(64);
+    const first = sampleResult('fetch("https://first.example");');
+    const second = sampleResult('fetch("https://second.example");');
+    const readStarted = deferred();
+    const oldFileRemoved = deferred();
+    const readFailed = deferred<unknown>();
+    try {
+      await cache.set(key, first);
+      const firstMeta = cache.peek(key);
+      expect(firstMeta).toBeDefined();
+      const entryPath = firstMeta!.path;
+
+      // Use real reads and renames, delaying only their submission to fix the order.
+      vi.mocked(readFile).mockImplementationOnce(async (...args) => {
+        readStarted.resolve();
+        await oldFileRemoved.promise;
+        try {
+          return await fs.readFile(...args);
+        } catch (cause: unknown) {
+          readFailed.resolve(cause);
+          throw cause;
+        }
+      });
+      vi.mocked(rename).mockImplementationOnce(async (...args) => {
+        oldFileRemoved.resolve();
+        await expect(readFailed.promise).resolves.toMatchObject({
+          code: "ENOENT",
+        });
+        await fs.rename(...args);
+      });
+
+      const staleRead = cache.get(key);
+      await readStarted.promise;
+      await cache.set(key, second);
+      expect(await staleRead).toBeUndefined();
+      const replacementMeta = cache.peek(key);
+      expect(replacementMeta?.path).toBe(entryPath);
+      expect(replacementMeta?.sha256).not.toBe(firstMeta!.sha256);
+      await expect(lstat(entryPath)).resolves.toMatchObject({
+        size: replacementMeta!.bytes,
+      });
+      expect(await cache.get(key)).toEqual(second);
+    } finally {
+      await cache.close();
+    }
   });
 
   it("skips worker execution on repeated scope checkouts and routes cache hits through worker admission", async () => {

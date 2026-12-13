@@ -324,7 +324,8 @@ export class JavaScriptSourceAnalysisCache {
     key: string,
     meta: JavaScriptSourceCacheEntryMetadata,
   ): Promise<void> {
-    if (this.#entries.get(key) === meta) this.#entries.delete(key);
+    if (this.#entries.get(key) !== meta) return;
+    this.#entries.delete(key);
     await unlink(meta.path).catch(() => undefined);
   }
 
