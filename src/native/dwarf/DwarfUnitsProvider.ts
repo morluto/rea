@@ -1,9 +1,7 @@
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   withStableArtifactHandle,
   yieldArtifactRead,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
@@ -12,8 +10,7 @@ import {
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { DWARF_UNITS_PROVIDER } from "../../domain/investigationProviders.js";
 import {
@@ -27,7 +24,6 @@ import { err, ok } from "../../domain/result.js";
 import {
   binaryResourceCeiling,
   BinaryResourceFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
@@ -60,11 +56,7 @@ export class DwarfUnitsProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      DWARF_UNITS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, DWARF_UNITS_PROVIDER, OPERATION);
   }
 
   async inspect(
@@ -183,7 +175,14 @@ const buildReport = (
     omissions: located.omissions,
     units: walked.units,
     total_units: walked.total_units,
-    page: { offset: input.offset, limit: input.limit },
+    page: {
+      offset: input.offset,
+      limit: input.limit,
+      next_offset:
+        input.offset + walked.units.length < walked.total_units
+          ? input.offset + walked.units.length
+          : null,
+    },
     coverage,
     limitations: limitationsFor(located, coverage, absence),
   };
@@ -255,10 +254,9 @@ const dwarfUnitsFailure = (
   input: InspectDwarfUnitsInput,
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: DWARF_UNITS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -273,8 +271,8 @@ const dwarfUnitsFailure = (
             retryable: false,
             limit: dwarfDecompressedLimit(failure.failure.limit.maximum),
           });
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
+        const structure = nativeStructureConstraint(OPERATION, failure);
+        if (structure !== undefined) return structure;
         if (
           failure instanceof BinaryResourceFailure &&
           failure.failure.limit.name === DWARF_RETAINED_SECTIONS_LIMIT
@@ -306,14 +304,7 @@ const dwarfUnitsFailure = (
             limit: dwarfUnitsFileLimit(input.max_file_bytes),
           },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    DWARF_UNITS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

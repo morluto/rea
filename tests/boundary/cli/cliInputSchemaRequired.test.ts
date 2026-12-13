@@ -213,11 +213,10 @@ describe("CLI advertised input schemas", () => {
     expect(args({})).toBe(false);
     expect(options({})).toBe(true);
     expect(options({ limit: 0 })).toBe(false);
-    expect(advertised.args?.properties?.["archive"]).toMatchObject({
-      default: ".",
-    });
+    expect(advertised.args?.properties?.["archive"]).not.toHaveProperty(
+      "default",
+    );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
-      default: 20_000,
       anyOf: expect.arrayContaining([
         expect.objectContaining({ type: "integer", minimum: 1 }),
       ]),
@@ -237,7 +236,7 @@ describe("CLI advertised input schemas", () => {
       "Usage: rea inspect-keyed-archive <path> [archive] [options]",
     );
     expect(help.stdout).toContain(
-      "archive  Relative archive path when the target is a bundle (default: .)",
+      "archive  Relative archive path (required for bundles; omit for a standalone archive)",
     );
   });
 

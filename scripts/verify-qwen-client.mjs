@@ -28,7 +28,7 @@ import {
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import {
   createQwenSkillReadback,
   hasQwenSuccessfulResult,
@@ -40,6 +40,11 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-qwen-client-",
 });
@@ -258,6 +263,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             JSON.parse(artifact.toString("utf8")),
             target,
+            toolContract,
           );
           evidenceSeen = true;
           await writeFile(
@@ -275,6 +281,7 @@ await withVerifierCleanup(async () => {
             const { evidence } = await assertClientJavaScriptFixtureEvidence(
               candidate,
               target,
+              toolContract,
             );
             evidenceSeen = true;
             await writeFile(

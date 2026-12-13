@@ -23,6 +23,7 @@ import {
   type ExportWebScriptsInput,
   type ExportedWebScript,
   type WebScriptExportResult,
+  type WebScriptExportPartialObservation,
 } from "../domain/webScriptExport.js";
 import {
   isolatedWebScriptPath,
@@ -153,7 +154,10 @@ export const publishWebScripts = async (
             : `Publication failed (${message(cause)}); rollback failed (${message(cleanupCause)}). Remove the residual output directory before retrying.`;
           const partialObservation =
             tree.published && result !== undefined
-              ? ({ kind: "web-script-export", result } as const)
+              ? ({
+                  kind: "web-script-export",
+                  result,
+                } satisfies WebScriptExportPartialObservation)
               : undefined;
           if (cancellation !== undefined) {
             const cancelled = cancelledBy(

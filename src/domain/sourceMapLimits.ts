@@ -74,14 +74,13 @@ export const sourceMapBudgetLimit = (
   field: SourceMapLimitField,
   effectiveValue: number,
   requiredValue?: number,
-): AnalysisParameterLimit => ({
-  ...parameterBudgetLimit(
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
     `source_map_limits.${field}`,
     SOURCE_MAP_BUDGETS[field],
     effectiveValue,
-  ),
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
-});
+    requiredValue,
+  );
 
 const optionalBudget = (budget: ParameterBudget) =>
   z.int().min(budget.minimum).max(budget.maximum).exactOptional();

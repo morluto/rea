@@ -18,8 +18,11 @@ import {
   type Known,
 } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import {
+  sortByStringKey,
+  uniqueSorted,
+  uniqueSortedBy,
+} from "../canonicalOrdering.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
 interface ReconciledGraphInput {
@@ -79,10 +82,11 @@ export const reconciliationInputCoverage = (
   };
 };
 
-/** Combined graph plus omissions introduced while merging its observations. */
+/** Combined graph, input coverage and omissions introduced during projection. */
 export interface ReconciledApplicationGraphProjection {
   readonly graph: JavaScriptApplicationGraph;
   readonly omittedGraphItems: number;
+  readonly inputCoverage: GraphCoverageFacts["inputCoverage"];
 }
 
 /** Merge source graphs, runtime nodes, and inferred mappings into one valid JAG. */
@@ -93,19 +97,19 @@ export const buildReconciledApplicationGraph = (
     ...input.layers.flatMap(({ graph }) => graph.nodes),
     ...input.runtime.nodes,
   ]);
-  const allEdges = uniqueEdges([
+  const allEdges = [
     ...input.layers.flatMap(({ graph }) => graph.edges),
     ...input.runtime.edges,
     ...input.reconciliationEdges,
-  ]);
-  const bounded = boundGraphContent(input, merged, allEdges);
-  const facts = graphCoverageFacts(input, bounded.omittedItems);
+  ];
+  const content = projectGraphContent(input, merged, allEdges);
+  const facts = graphCoverageFacts(input);
   const graph = createJavaScriptApplicationGraph({
     schema: "JavaScriptApplicationGraph",
-    root_node_ids: bounded.rootNodeIds,
-    nodes: bounded.nodes,
-    edges: bounded.edges,
-    coverage: graphCoverage(input, facts, bounded.nodes.length),
+    root_node_ids: content.rootNodeIds,
+    nodes: content.nodes,
+    edges: content.edges,
+    coverage: graphCoverage(input, facts, content.nodes.length),
     limitations: uniqueSorted([
       ...input.layers.flatMap(({ graph }) => graph.limitations),
       "Runtime presence is bounded to passive capture windows and does not prove feature execution.",
@@ -130,11 +134,12 @@ export const buildReconciledApplicationGraph = (
   });
   return {
     graph,
-    omittedGraphItems: bounded.omittedItems,
+    omittedGraphItems: 0,
+    inputCoverage: facts.inputCoverage,
   };
 };
 
-const boundGraphContent = (
+const projectGraphContent = (
   input: ReconciledGraphInput,
   nodes: readonly ApplicationNode[],
   edges: readonly ApplicationEdge[],
@@ -142,28 +147,18 @@ const boundGraphContent = (
   readonly rootNodeIds: string[];
   readonly nodes: ApplicationNode[];
   readonly edges: ApplicationEdge[];
-  readonly omittedItems: number;
 } => {
-  const allRoots = preferredRootIds(input);
-  const rootNodeIds = allRoots;
-  const sortedNodes = [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
-  const retainedNodes = sortedNodes;
+  const rootNodeIds = preferredRootIds(input);
+  const retainedNodes = sortByStringKey([...nodes], "node_id");
   const retainedIds = new Set(retainedNodes.map(({ node_id: id }) => id));
-  const retainedEdges = [...edges]
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.edge_id, right.edge_id),
-    )
-    .filter(
-      ({ source_node_id: source, target_node_id: target }) =>
-        retainedIds.has(source) && retainedIds.has(target),
-    );
+  const retainedEdges = uniqueSortedBy(edges, ({ edge_id }) => edge_id).filter(
+    ({ source_node_id: source, target_node_id: target }) =>
+      retainedIds.has(source) && retainedIds.has(target),
+  );
   return {
     rootNodeIds,
     nodes: retainedNodes,
     edges: retainedEdges,
-    omittedItems: 0,
   };
 };
 
@@ -182,12 +177,9 @@ const preferredRootIds = (input: ReconciledGraphInput): string[] => {
 
 const graphCoverageFacts = (
   input: ReconciledGraphInput,
-  omittedNodeObservations: number,
 ): GraphCoverageFacts => {
   const projectionOmissions =
-    input.runtime.omittedEntities +
-    input.omittedReconciliationItems +
-    omittedNodeObservations;
+    input.runtime.omittedEntities + input.omittedReconciliationItems;
   const captureTruncated = input.captures.some(({ inspection }) =>
     inspection.completeness.conditions.includes("truncated"),
   );
@@ -258,7 +250,3 @@ const graphCoverage = (
     limits,
   };
 };
-
-const uniqueEdges = (edges: readonly ApplicationEdge[]): ApplicationEdge[] => [
-  ...new Map(edges.map((edge) => [edge.edge_id, edge])).values(),
-];

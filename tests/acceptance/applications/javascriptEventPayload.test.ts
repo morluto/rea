@@ -6,7 +6,10 @@ import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
-import { analyzeJavaScriptDirectoryWithMcpEvidence } from "../../support/cli/javascriptApplication.js";
+import {
+  analyzeJavaScriptDirectoryWithMcpEvidence,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -124,13 +127,7 @@ cliTest(
       'export const load = async () => (await fetch("")).json();\n',
     );
     const analyzed = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(root),
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
     const application = toolContract(

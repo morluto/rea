@@ -5,16 +5,53 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
+import { projectView } from "../../fixtures/projectAnalysisView.js";
 import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
+const consoleMessage = (index: number, textBytes: number) =>
+  `fixture-log-${index}:${"a".repeat(textBytes)}`;
 /** A page whose console emits `count` events, one error among them. */
-const consolePage = (count: number) =>
+const consolePage = (count: number, textBytes: number) =>
   startFakeCdpBrowser({
-    commandEvents: consoleEvents(count, "error"),
+    commandEvents:
+      textBytes === 0
+        ? consoleEvents(count, "error")
+        : (command, origin) => {
+            if (command.method !== "Runtime.enable") return undefined;
+            const session =
+              command.sessionId === undefined
+                ? {}
+                : { sessionId: command.sessionId };
+            return Array.from({ length: count }, (_, index) => ({
+              ...session,
+              method: "Runtime.consoleAPICalled",
+              params: {
+                type: index === count - 1 ? "error" : "log",
+                timestamp: index + 1,
+                args:
+                  textBytes === 0
+                    ? []
+                    : [
+                        {
+                          type: "string",
+                          value: consoleMessage(index, textBytes),
+                        },
+                      ],
+                stackTrace: {
+                  callFrames: [
+                    { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
+                  ],
+                },
+              },
+            }));
+          },
   });
 
-const connect = async (count: number) => {
-  const browser = await consolePage(count);
+const connect = async (count: number, textBytes = 0) => {
+  const browser = await consolePage(count, textBytes);
   onTestFinished(() => browser.close());
   const { client } = await createApplicationMcpHarness({
     serverOptions: { browserObservation: new CdpBrowserProvider() },
@@ -89,6 +126,108 @@ it("returns a small page capture inline when detail is omitted", async () => {
   expect(inline).toMatchObject({
     operation: "inspect_web_page",
     normalized_result: { console: { events: [{}, {}] } },
+  });
+});
+
+it("fits the default console view to its byte allowance and preserves every matching event", async () => {
+  const count = 72;
+  const textBytes = 20_000;
+  const { call, page } = await connect(count, textBytes);
+  const summary = await call("inspect_web_page", {
+    ...page,
+    include_console_text: true,
+  });
+  const parent = summary.evidence_links[0];
+  if (parent === undefined) throw new Error("Expected a retained parent");
+  const readPage = async (offset: number) => {
+    const evidence = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parent },
+      view: { kind: "web-page", collection: "console", types: ["log"], offset },
+    });
+    const view = analysisViewResultSchema.parse(evidence.normalized_result);
+    if (view.kind !== "web-page") throw new Error("Expected a web-page view");
+    expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return view;
+  };
+  const first = await readPage(0);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected a continuation offset");
+  expect(next).toBe(first.items.length);
+  expect(next).toBeLessThan(64);
+  expect(first.coverage.total).toBe(count - 1);
+
+  const second = await readPage(next);
+  expect(second.coverage).toMatchObject({
+    total: count - 1,
+    next_offset: null,
+    exhausted: true,
+  });
+  expect(second.completeness).toEqual(first.completeness);
+  expect(second.section).toEqual(first.section);
+  expect([...first.items, ...second.items]).toMatchObject(
+    Array.from({ length: count - 1 }, (_, index) => ({
+      type: "log",
+      timestamp: index + 1,
+      text_capture: {
+        values: [{ argument_index: 0, text: consoleMessage(index, textBytes) }],
+      },
+    })),
+  );
+});
+
+it("continues across a retained console event larger than the page allowance", async () => {
+  const { call, page } = await connect(3, 20);
+  const evidence = await call("inspect_web_page", {
+    ...page,
+    detail: "complete",
+    include_console_text: true,
+  });
+  const report = webPageInspectionSchema.parse(evidence.normalized_result);
+  const event = report.console.events[1]!;
+  const text = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const events = [
+    report.console.events[0]!,
+    {
+      ...event,
+      text_capture: {
+        ...event.text_capture,
+        values: [{ argument_index: 0, type: "string", text }],
+      },
+    },
+    report.console.events[2]!,
+  ];
+  const source = {
+    evidenceId: evidence.evidence_id,
+    operation: "inspect_web_page",
+    predicateType: "fixture",
+    normalizedResult: { ...report, console: { ...report.console, events } },
+    limitations: [],
+  };
+  const read = (offset: number) =>
+    projectView(source, {
+      kind: "web-page",
+      collection: "console",
+      offset,
+      limit: 3,
+    });
+  expect(read(0)).toMatchObject({
+    items: [{ timestamp: 1 }],
+    coverage: { total: 3, next_offset: 1 },
+  });
+  expect(read(1)).toMatchObject({
+    items: [
+      {
+        timestamp: 2,
+        text_capture: { values: [{ argument_index: 0, type: "string", text }] },
+      },
+    ],
+    coverage: { total: 3, next_offset: 2 },
+  });
+  expect(read(2)).toMatchObject({
+    items: [{ timestamp: 3 }],
+    coverage: { total: 3, next_offset: null },
   });
 });
 

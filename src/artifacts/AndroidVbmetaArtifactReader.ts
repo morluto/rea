@@ -19,7 +19,7 @@ import {
   artifactParseFailure,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -47,21 +47,19 @@ export class AndroidVbmetaArtifactReader extends PositionalArtifactReader<Androi
     this.#limits = limits;
   }
 
-  formatMetadata(): AndroidVbmetaMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<AndroidVbmetaMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const headerBytes = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
       this.format,
       handle,
-      0,
-      Math.min(initial.size, AVB_HEADER_SIZE),
       initial.size,
       signal,
+    );
+    const headerBytes = await readBytes(
+      0,
+      Math.min(initial.size, AVB_HEADER_SIZE),
     );
     this.assertOpen(signal);
     const extent = androidVbmetaImageExtent(
@@ -70,14 +68,7 @@ export class AndroidVbmetaArtifactReader extends PositionalArtifactReader<Androi
       this.#limits,
     );
     if (!extent.ok) throw parseFailure(extent.error);
-    const imageBytes = await readArtifactFileBytes(
-      this.format,
-      handle,
-      0,
-      extent.value.imageSize,
-      initial.size,
-      signal,
-    );
+    const imageBytes = await readBytes(0, extent.value.imageSize);
     this.assertOpen(signal);
     const parsed = parseAndroidVbmeta(imageBytes, initial.size, this.#limits);
     if (!parsed.ok) throw parseFailure(parsed.error);

@@ -63,6 +63,9 @@ import {
   completeJavaScriptAnalysisSteps,
 } from "./JavaScriptAnalysisControl.js";
 
+/** One update per selected source and per worker stage of that source. */
+const JAVASCRIPT_SOURCE_PROGRESS_STREAM = "javascript_sources";
+
 /** Application-layer result retaining local diagnostics outside the canonical graph. */
 export interface JavaScriptArtifactReconstructionResult extends Readonly<
   Omit<
@@ -246,6 +249,7 @@ export const reconstructJavaScriptArtifact = async (
               completed: 0,
               total: 1,
               message: `${ast ? "Parsing and projecting" : "Processing metadata for"} ${file.path} (${String(completed + 1)}/${String(total)})`,
+              stream: JAVASCRIPT_SOURCE_PROGRESS_STREAM,
             });
             assertReconstructionActive(signal);
           },
@@ -257,6 +261,7 @@ export const reconstructJavaScriptArtifact = async (
               completed: 0,
               total: 1,
               message: `JavaScript worker ${phase}: ${file.path}`,
+              stream: JAVASCRIPT_SOURCE_PROGRESS_STREAM,
             });
             assertReconstructionActive(signal);
           },

@@ -240,6 +240,16 @@ The Ghidra analysis profile versions this incoming-reference coverage. Reopen
 the target without an older snapshot and save a fresh snapshot to acquire it;
 the older snapshot's Evidence bundle remains readable with this facet unavailable.
 
+On Ghidra Cortex-M programs (`ARM:LE:32:Cortex`, `ARM:BE:32:Cortex`,
+`ARM:LE:32:v8-m`, `ARM:BE:32:v8-m`), each reference in `references` and
+`incoming_references` whose target is a 32-bit address in the default address
+space also carries `mmio`: the `region_kind` and `attribution_basis` of the
+target from the architecture memory map, plus the `architectural_block` name
+for the Cortex-M private peripheral bus. This is address-map convention, not
+a peripheral profile, and not proof that the device maps a peripheral there;
+`other` means outside every known region. Other processors, other address
+spaces and IDA results omit `mmio`.
+
 Compact incoming, outgoing instruction and call-target references preserve the source
 address, operand index, DATA/READ/WRITE classification, primary status, provider
 `provenance`, and reference `source` (for Ghidra: `analysis`, `default`, `imported`
@@ -303,12 +313,18 @@ exhausted, remains unresolved.
 pseudocode file per analyzed function and returns only a manifest: counts, the
 output directory, capped failure reasons, provider identity, and the
 analysis-profile digest. The manifest and `decompile-index.json` do not contain
-pseudocode. Each file records the provider name, canonical address, inclusive
-body ranges when `procedure_info` supplies them, and the `procedure_info` and
-pseudocode limitations for that function. Header values are abbreviated to
-2,000 characters per value and the joined limitation line to 4,000 characters;
-the index retains the complete selected names, addresses, provider facts and
-caveats. Failure details retain at most 32 rows within 2,048 JSON-encoded
+pseudocode. Function files use resume-stable `.c` naming that does not establish
+C syntax; providers may emit Rust-like or other provider-specific pseudocode.
+Each file header records the provider name, canonical address, inclusive
+body ranges when `procedure_info` supplies them, the provider-reported
+`pseudocode_language`, `pseudocode_representation`, and `pseudocode_source`
+(`unavailable` when the provider does not establish them), and the
+`procedure_info` and pseudocode limitations for that function. Header values are
+abbreviated to 2,000 characters per value and the joined limitation line to 4,000
+characters; the index retains the complete selected names, addresses, provider
+facts (`provider_source`, and optional `pseudocode_language` and
+`pseudocode_representation` when established), and caveats. Failure details
+retain at most 32 rows within 2,048 JSON-encoded
 UTF-8 bytes; names may be omitted to keep complete addresses and reasons. The
 index retains every failure and its complete observed name.
 The manifest reports the procedure-inventory limitations of the current call in
@@ -832,8 +848,9 @@ sessions resolve relative selections from the bundle root with the same path
 semantics as executable sessions; the reported source path retains those
 selected segments. `source_sha256` identifies the stable bytes used for
 classification, decoding, and any native conversion. In an executable session the
-Evidence subject remains the open program, the same binding as other
-bundle-resource observations. A resource-only session keeps a null subject.
+Evidence subject names the plist that was read: its `source_path`,
+`source_sha256`, and format `plist`, not the open program. A resource-only
+session keeps a null subject.
 For either bundle session, the selected plist must resolve inside the opened
 bundle. Use `rea inspect-plist <path>` or open the plist itself in MCP when
 it resides outside the bundle.
@@ -922,14 +939,21 @@ VM size, whose VM range leaves the address space, or whose segment or section
 file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
-range adds a limitation naming its input-file bytes, because disassembly,
-decompilation, strings and references derived from them do not describe
-program code. Encryption is read through the same regular-file descriptor
-that `inspect_macho` binds for its load-command reads, whose SHA-256 must match
-the session target before and after the native tools run, or the call reports
-`artifact_changed`. A target that cannot be opened, or a symlinked, non-regular
-or changing target, fails the call instead of reporting tool facts without an
-encryption status.
+range adds a limitation naming its input-file bytes and its declared VM ranges,
+because disassembly, decompilation, strings and references derived from them do
+not describe program code. Encryption is read through the same regular-file
+descriptor that `inspect_macho` binds for its load-command reads, whose SHA-256
+must match the session target before and after the native tools run, or the
+call reports `artifact_changed`. A target that cannot be opened, or a
+symlinked, non-regular or changing target, fails the call instead of reporting
+tool facts without an encryption status.
+
+Ghidra, Hopper, IDA and Kuna results on a Mach-O target carry the same
+limitation for the analyzed slice. VM ranges appear only for a fresh Ghidra
+import of a thin file; other programs state input-file offsets only, with the
+reason their addresses are not established, and when the engine chose a slice
+from a universal file itself, which slice it loaded is stated as unknown.
+Ready-only answers wait until the provider's encryption read has completed.
 
 Hopper's `address_to_file_offset` combines the native image-relative mapping with
 original-file coordinates only after checking the source against the session's
@@ -1136,8 +1160,8 @@ complete observation.
   selects a well-formed or supported artifact and reopens that target.
   An unreadable adopted-protocol sublist leaves its class, category or
   `objc_protocol_records` entry available with partial decode status and
-  `protocol_list_unreadable`. Independently decoded metadata and any readable
-  protocol-name prefix remain available; an empty partial list does not
+  `protocol_list_unreadable`. Independently decoded metadata and every
+  readable protocol name remain available; an empty partial list does not
   establish that its owner adopts no protocols. Existing list and record
   limits remain in effect. Reader v3 uses a new analysis profile; snapshots
   bound to reader v2 are incompatible and must be regenerated for this recovery.
@@ -1186,6 +1210,16 @@ complete observation.
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
   the field's type, so its size is reported as unknown too.
+  Metadata strings are read to their NUL terminator within the image's file
+  mappings. Strings shorter than 4,096 bytes have no further allowance.
+  Longer strings share 4,096 characters per `max_records`: a record whose
+  distinct long strings would pass that fails with the
+  `metadata_string_characters` limit. The result may repeat as many characters
+  of long strings, counted once for each row or coverage reason that copies a
+  name or encoding. When it would repeat more, the image is decoded again
+  without long strings, so each record that needs one fails with the same
+  limit and the other records remain. A larger `max_records` raises the
+  allowance.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1991,6 +2025,27 @@ Inspect `searched` for page coverage and skipped uninitialized blocks. A
 missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
+
+## Find code that uses a constant
+
+Use `search_instructions` when you know a value or an instruction idiom but not
+where the code uses it: an error code, ioctl number, port, table size or magic
+such as `0x5a827999`, or `cpuid`, `rdtsc`, `svc #0x80` or an `mrs` of
+`TPIDR_EL0`. For example, `{"scalar":"0x5a827999"}` returns each instruction
+whose decoded immediate equals that value, with its address, containing
+function, mnemonic, operands and bytes. Combine criteria to narrow it:
+`{"mnemonic":"^svc$","mode":"regex","operand":"0x80"}`. The CLI equivalent is
+`rea search-instructions ./program --scalar 0x5a827999 --provider ghidra`.
+
+Select `procedure` to search one function, or `start`/`end` for an inclusive
+window. Continue with `next_cursor` until `complete` is true; `truncated: true`
+means the instruction budget stopped the page. Only disassembled instructions
+are searched, and a constant split across instructions is not reconstructed, so
+a missing match is not proof of absence. Follow up a match with
+`inspect_native_instruction` or `analyze_function` at the returned address. See
+[Ghidra instruction search](../../providers/ghidra-provider.md#instruction-search)
+for matching and coverage semantics. This query never executes or modifies the
+target.
 
 ### Name and import selectors
 

@@ -7,7 +7,7 @@ import {
   isPlaceholder,
 } from "./attributeRank.js";
 import { MAX_INSIDE_STEPS, spellCondition } from "./viewSelector.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
 /** A field naming a JSON record, as TreeLine's `uid`: `id`, `uid`, `uuid`, `guid`, `key`, or a name ending in `_id`, `-id` or `Id`. */
 const ID_FIELD = /^(?:_?id|uid|uuid|guid|key)$|[_-]id$|[a-z]Id$/u;
@@ -41,9 +41,7 @@ const namesEach = (members: readonly JsonValue[], key: string) => {
 /** The string at a path of keys inside a record, as a `>` condition reads a JSON record. */
 const stringAt = (record: JsonValue, path: readonly string[]) => {
   let found: JsonValue | undefined = record;
-  for (const key of path)
-    found =
-      isRecord(found) && Object.hasOwn(found, key) ? found[key] : undefined;
+  for (const key of path) found = isRecord(found) ? own(found, key) : undefined;
   return typeof found === "string" ? found : undefined;
 };
 
@@ -220,22 +218,20 @@ export const pairRecordsById = (
   const idOf = (member: JsonValue) =>
     isRecord(member) ? String(member[key]) : "";
   const counts = { newer: tally(newer), older: tally(older) };
-  const partnersOf = (
-    members: readonly JsonValue[],
-    others: readonly JsonValue[],
-  ) => {
-    const where = new Map(others.map((other, index) => [idOf(other), index]));
-    return members.map((member) => where.get(idOf(member)));
-  };
-  const partners = {
-    newer: partnersOf(newer, older),
-    older: partnersOf(older, newer),
-  };
+  const olderById = new Map(
+    older.map((member, index) => [idOf(member), index]),
+  );
+  const olderPartners = Array<number | undefined>(older.length).fill(undefined);
+  const newerPartners = newer.map((member, index) => {
+    const partner = olderById.get(idOf(member));
+    if (partner !== undefined) olderPartners[partner] = index;
+    return partner;
+  });
   const idKey = (member: JsonValue) => `[${key}=${idOf(member)}]`;
   // A kept member is named from its newer version, so both versions key it alike.
   const generatedSelectors = new Set<string>();
   const newerKeys = newer.map((member, index) => {
-    const partner = partners.newer[index];
+    const partner = newerPartners[index];
     if (!isGeneratedId(idOf(member))) return idKey(member);
     if (partner !== undefined)
       return (
@@ -248,15 +244,15 @@ export const pairRecordsById = (
     return selector;
   });
   const olderKeys = older.map((member, index) => {
-    const partner = partners.older[index];
+    const partner = olderPartners[index];
     if (partner !== undefined) return newerKeys[partner] ?? idKey(member);
     return isGeneratedId(idOf(member))
       ? (nameOf(member, counts.older, counts.newer) ?? String(index))
       : idKey(member);
   });
   return {
-    newer: { keys: newerKeys, partners: partners.newer },
-    older: { keys: olderKeys, partners: partners.older },
+    newer: { keys: newerKeys, partners: newerPartners },
+    older: { keys: olderKeys, partners: olderPartners },
     generatedIds: { field: key, selectors: generatedSelectors },
   };
 };

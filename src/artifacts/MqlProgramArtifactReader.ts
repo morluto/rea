@@ -1,4 +1,6 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
@@ -13,16 +15,12 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
-  malformedArtifact,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
 /** Stored bytes of the body or a resource, whose encoding REA does not decode. */
@@ -36,6 +34,7 @@ const OPAQUE_ENTRY =
  */
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
+  protected override readonly malformedEntryLabel = "MQL program region";
 
   readonly #expandedBytes: number | undefined;
 
@@ -47,19 +46,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ) {
     super(path, "MQL program", admitted);
     this.#expandedBytes = expandedBytes;
-  }
-
-  formatMetadata(): MqlProgramMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "mql-program",
-      `MQL program region ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(
@@ -108,24 +94,14 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
       (total, region) => total + region.length,
       0,
     );
-    if (declaredBytes > expansionBudget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
+    admitArtifactExpansion(declaredBytes, expansionBudget);
     return {
       entries: layout.regions.map((region) =>
         positionalRegionEntry(region, "mql-program", region.metadata, [
           OPAQUE_ENTRY,
         ]),
       ),
-      coverage: {
-        status: layout.limitations.length === 0 ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
+      coverage: readerCoverageFromLimitations([...layout.limitations]),
       formatMetadata: layout.metadata,
     };
   }

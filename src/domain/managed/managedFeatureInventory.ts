@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
   parameterBudgetLimit,
@@ -100,11 +100,7 @@ const guidLiteralSchema = z.strictObject({
 });
 
 export const managedFeatureInventorySchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   enums: z.array(enumSchema),
   enum_arguments: z.array(enumArgumentSchema),
   guid_literals: z.array(guidLiteralSchema),

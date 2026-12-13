@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -137,6 +138,7 @@ const matchMembers = <Item extends Declared>(
   exactBasis: "exact-il-signature" | "field-signature",
   allowRemap: boolean,
 ) => {
+  const structuralKey = ({ structuralKey }: Keyed<Item>) => structuralKey;
   const structural = exactBasis === "exact-il-signature";
   const rounds: MatchRound<Item>[] = [
     { basis: exactBasis, key: declaredAs(({ exactKey }) => exactKey) },
@@ -150,10 +152,8 @@ const matchMembers = <Item extends Declared>(
     rounds.push({
       basis: "structural-method-shape",
       // An unresolved owner has no declared shape match to prove.
-      key: declaredAs((keyed) =>
-        keyed.identityUnavailable ? null : keyed.structuralKey,
-      ),
-      competitionKey: ({ structuralKey }) => structuralKey,
+      key: declaredAs(structuralKey),
+      competitionKey: structuralKey,
     });
   rounds.push({
     basis: exactBasis,
@@ -163,8 +163,8 @@ const matchMembers = <Item extends Declared>(
   if (structural)
     rounds.push({
       basis: "structural-method-shape",
-      key: ({ structuralKey }) => (allowRemap ? structuralKey : null),
-      competitionKey: ({ structuralKey }) => structuralKey,
+      key: allowRemap ? structuralKey : () => null,
+      competitionKey: structuralKey,
       remap: true,
     });
   return matchByKeys<Item>({ left, right, rounds });
@@ -238,13 +238,13 @@ const matchByKeys = <Item extends Declared>({
       round.remap === true
         ? ownerlessContested([openLeft, openRight], competitionKey)
         : new Set<string>();
-    const leftGroups = groupBy(
+    const leftGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openLeft, unpairedRight, competitionKey, remapContested)
         : openLeft.filter(declarable),
       round.key,
     );
-    const rightGroups = groupBy(
+    const rightGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openRight, unpairedLeft, competitionKey, remapContested)
         : openRight.filter(declarable),
@@ -322,8 +322,8 @@ const unresolvedSignatureAmbiguities = <Item extends Declared>(
 ): Ambiguous<Item>[] => {
   const key = (member: Keyed<Item>): string =>
     competitionIdentityKey(member, member.signatureId) ?? "";
-  const leftGroups = groupBy(left, key);
-  const rightGroups = groupBy(right, key);
+  const leftGroups = groupByNonNullKey(left, key);
+  const rightGroups = groupByNonNullKey(right, key);
   const groups: Ambiguous<Item>[] = [];
   for (const [signature, leftItems] of leftGroups) {
     const rightItems = rightGroups.get(signature);
@@ -417,21 +417,6 @@ const declaredCandidates = <Item extends Declared>(
     const key = competitionIdentityKey(member, keyOf(member));
     return key === null || !contested.has(key);
   };
-};
-
-const groupBy = <Item>(
-  items: readonly Item[],
-  keyOf: (item: Item) => string | null,
-): Map<string, readonly Item[]> => {
-  const grouped = new Map<string, Item[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    if (key === null) continue;
-    const bucket = grouped.get(key) ?? [];
-    bucket.push(item);
-    grouped.set(key, bucket);
-  }
-  return grouped;
 };
 
 /**

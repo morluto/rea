@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { execFile } from "node:child_process";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
@@ -18,7 +19,10 @@ import {
   type CliCommandSession,
 } from "../../support/cli/cliCommandSession.js";
 import { definedCliEnvironment } from "../../support/cli/cliFixture.js";
-import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
+import {
+  parseApplicationResult,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 
 import {
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -1063,13 +1067,7 @@ describe("Webpack factory CommonJS export keys", () => {
       normalized_result: javascriptApplicationAnalysisResultSchema,
     });
     const cliEvidence = applicationEvidenceSchema.parse(
-      await runCli([
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ]),
+      await runCli(javascriptDirectoryCliArguments(root)),
     );
     const client = await connectedMcpClient();
     const response = await client.callTool({
@@ -1639,17 +1637,6 @@ const writeComparisonSources = (
       return applicationRoot;
     }),
   );
-
-// Produce comparison inputs through the shared stateless stdio workflow;
-// each consumer still executes the real CLI with its own authored sources.
-const defaultParserExportComparison = (left: unknown, right: unknown) => ({
-  left,
-  right,
-  left_module_path: "parser.mjs",
-  left_export_name: "default",
-  right_module_path: "parser.mjs",
-  right_export_name: "default",
-});
 
 const analyzeComparisonSources = async (
   root: string,
