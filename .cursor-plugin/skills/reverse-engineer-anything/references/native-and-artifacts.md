@@ -1350,6 +1350,17 @@ leave `payload.bin` stored. Extract an unencrypted `payload.bin` and open it as
 `raw-binary` at the post-header slot address. See
 [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md).
 
+Intel SPI Flash Descriptor images (`0x0FF0A55A` at offset `0x10` after 16
+`0xFF` bytes on ICH8+/PCH, or at `0x00` on ICH7) use `inspect_artifact`,
+`extract_artifact`, and `compare_artifacts` (`intel-ifd`). Root metadata
+decodes IFD v1/v2 `FLMAP`/`FLCOMP`/`FLREG`/`FLMSTR`/`FLUMAP1` tables,
+cross-region Host/ME/GbE/EC read/write permissions (`security.descriptor_locked`,
+`me_region_host_readable`, `me_can_write_bios`), JEDEC VSCC entries, and
+bounded BIOS (`uefi`/`coreboot-cbfs`) and Intel ME (`$FPT`) probes. Extract
+`regions/01_bios.bin` with `extract_artifact` and pass it to
+`inspect_uefi_firmware` when `bios_region_payload_hint` is `uefi`. See
+[Intel SPI Flash Descriptor (IFD) images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/intel-ifd.md).
+
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
 partition table, dynamic groups and signature counts. Signatures are not

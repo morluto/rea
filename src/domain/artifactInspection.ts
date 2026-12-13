@@ -496,6 +496,38 @@ const formatProbes = (
         ]
       : [];
   }
+  if (format === "intel-ifd") {
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
+    if (rootMeta?.kind !== "intel-ifd") return [];
+    const hasBios = inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "intel-ifd-entry" &&
+        row.format_metadata.region_type === "bios",
+    );
+    const hasNonDescriptorRegion = inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "intel-ifd-entry" &&
+        row.format_metadata.region_type !== "flash-descriptor",
+    );
+    const probes: ArtifactInspectionResult["next_probes"] = [];
+    if (hasNonDescriptorRegion) {
+      probes.push({
+        operation: "extract_artifact",
+        rationale:
+          "Extract declared SPI flash regions (such as regions/01_bios.bin, regions/02_me.bin, or regions/08_ec.bin) with extract_artifact into a fresh owned directory for region-specific firmware analysis.",
+        authority: "artifact-bytes",
+      });
+    }
+    if (hasBios && rootMeta.security.bios_region_payload_hint === "uefi") {
+      probes.push({
+        operation: "inspect_uefi_firmware",
+        rationale:
+          "Extract regions/01_bios.bin with extract_artifact, then run inspect_uefi_firmware to enumerate its UEFI Firmware Volumes, FFS files, PE/TE modules, and NVRAM variables.",
+        authority: "artifact-bytes",
+      });
+    }
+    return probes;
+  }
   if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);

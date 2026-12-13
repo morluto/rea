@@ -682,6 +682,17 @@ See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
 fields, plaintext digest checks, encrypted payload handling and raw-binary
 hand-off.
 
+Inventory and extract an Intel SPI Flash Descriptor (`0x0FF0A55A`) flash dump:
+
+```sh
+rea inspect-artifact ./spi_flash_dump.bin --json
+rea extract-artifact ./spi_flash_dump.bin --json
+```
+
+See [Intel SPI Flash Descriptor (IFD) images](../guides/firmware/intel-ifd.md)
+for IFD v1/v2 region slicing, `FLMSTR` access-control decoding, and UEFI BIOS
+hand-off.
+
 Inspect local model declarations without loading weights:
 
 ```bash
