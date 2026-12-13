@@ -935,11 +935,13 @@ The Hopper launcher action used by REA creates a document from an executable;
 its supported command-line interface does not attach to an already-open
 document. While another live REA session owns the same target and loader
 profile, a second session reports the owning run ID instead of opening a
-duplicate document. On macOS, closing the owning REA session releases this guard;
-Hopper keeps its document open. A later REA session can therefore open another
-document for the same target. REA does not currently identify, focus, or reuse
-that existing GUI document, and the supported launcher exposes no attach or
-reuse action for it.
+duplicate document. On macOS, normal MCP server shutdown leaves the Hopper
+document open and releases this guard if cleanup is confirmed. A document backed
+by a REA-prepared image closes with that image. Explicitly closing or switching
+the target also closes its bound document. If a document remains open after
+shutdown, a later REA session can open another document for the same target.
+The supported launcher exposes no action to attach to, focus, or reuse the
+existing document.
 
 REA currently declines saved Hopper database (`.hop`) targets on macOS because
 the native `open database` launch route does not run REA's bridge script. To
@@ -1230,11 +1232,13 @@ An external GUI's helper exit does not establish that the GUI itself exited.
 For cursor navigation, string decoding, symbol-name limits, and regex matching,
 see [Hopper analysis behavior](../guides/native/native-investigation.md#hopper-analysis-behavior).
 
-Closing or switching a target closes its bound Hopper document, shuts down REA's
-bridge and removes its temporary socket directory. The macOS Hopper application
-and unrelated documents remain open; the owned Linux demo application stops.
-A `cleanup_incomplete`
-result identifies resources whose cleanup could not be verified.
+Explicitly closing or switching a target closes its bound Hopper document.
+Normal MCP server shutdown keeps the macOS document open unless it uses a
+REA-prepared image. In both cases REA shuts down the bridge and removes the
+temporary socket directory. The macOS Hopper application and unrelated
+documents remain open. The owned Linux demo application stops. A
+`cleanup_incomplete` result identifies resources whose cleanup could not be
+verified.
 REA retains unresolved cleanup ownership and any confirmed shutdown phases.
 After addressing the reported failure, retry `close_binary` on the same
 connection. Unconfirmed document or process cleanup retains the target/application

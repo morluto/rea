@@ -986,9 +986,9 @@ were not examined. Raising `max_heap_mb`, `analysis_timeout_ms` or
 `semantic_precision` alone does not admit the same source.
 
 Byte, entry, path, and graph-shape bounds are hard limits. The parse deadline is
-checked before and between bounded parsing and traversal phases; the synchronous
-Babel and JSON parser calls cannot be preempted mid-call, so their input byte
-bounds remain the hard protection for an individual call.
+checked before and between bounded parsing and traversal phases. Inside an
+analyzer process, synchronous Babel and JSON calls have no cancellation
+checkpoint. Input byte limits bound what each call receives.
 
 Byte-identical assets share a content-digest node. Every distinct observation
 and inventoried containment edge is retained. If parsing or artifact safety
@@ -1005,9 +1005,9 @@ queries use per-file range indexes, while call sites use exact-range lookups.
 Existing node budgets and coverage reporting remain in effect.
 
 Progress identifies the source file being parsed and projected. Cancellation is
-checked between files and throughout result transfer. The owned analyzer can
-be stopped while its synchronous parser or semantic extractor is active;
-the CLI/MCP process remains available for control requests.
+checked between files and throughout result transfer. The parent CLI or MCP
+process can also stop the owned analyzer process while it is parsing or
+extracting semantics. The parent remains available for control requests.
 
 Graph and Evidence identifiers hash canonical JSON incrementally, without
 assembling a single string for the whole graph. The canonical bytes and existing
