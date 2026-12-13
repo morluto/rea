@@ -509,10 +509,14 @@ total; historical saved views remain valid.
 `procedure_address`, `procedure_callees`, `procedure_callers`,
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
-[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes the first 64 recorded
-observations, exact source parameters and provider/profile identity, relationship
-coverage where recorded, and the retained complete parent's ID. Continue with
-`view: {"kind":"native-observation","offset":64,"limit":64}`. Array positions
+[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes up to the first 64 recorded
+observations within the analysis-view page byte budget (continuing via
+`coverage.next_offset`), exact source parameters and provider/profile identity, relationship
+coverage where recorded, and the retained complete parent's ID. Continue from
+`coverage.next_offset` (for example `view: {"kind":"native-observation","offset":64,"limit":64}`). Both `native-observation`
+and `native-context` pages fit the analysis-view page byte budget, so a page may
+end before `limit` and continue via `coverage.next_offset`, while a single row
+exceeding the budget returns on its own for transport delivery. Array positions
 retain `source_index`; graph rows additionally retain their original `level`.
 Graph pages order levels by Unicode code point and keep original row order within
 each level. A recorded empty level is a `status: "empty-level"` row with
@@ -1578,7 +1582,9 @@ resource readers remain read-only within the selected bundle.
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
-executable is open, the Evidence subject remains that program.
+executable is open, the Evidence subject names that plist by `source_path` and
+`source_sha256` with format `plist`; a resource-only session keeps a null
+subject.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -2623,7 +2629,10 @@ family exclusions continue to apply.
 ### Tool family advertising scope
 
 Agents pay context for every advertised tool schema, and clients that send
-catalog payloads with each request (see the Claude Code measurements above)
+catalog payloads with each request (see
+[clients with tool limits](../getting-started/client-configuration.md#client-tool-limits)
+and the
+[Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
 the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
 subset of the catalog's tool-family ids (the `tools.families` entries in the

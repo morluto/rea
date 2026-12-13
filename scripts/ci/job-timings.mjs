@@ -257,21 +257,20 @@ function normalizeStep(step) {
     typeof step.name !== "string"
   )
     throw new Error("GitHub jobs API contains a malformed job step");
-  if (step.conclusion === "skipped")
-    return {
-      name: step.name,
-      conclusion: "skipped",
-      costKey: null,
-      duration: unknownDuration("step was skipped"),
-    };
-  const cost = STEP_COSTS.find(
-    ({ pattern, names }) => names?.has(step.name) || pattern.test(step.name),
-  );
+  const skipped = step.conclusion === "skipped";
+  const cost = skipped
+    ? undefined
+    : STEP_COSTS.find(
+        ({ pattern, names }) =>
+          names?.has(step.name) || pattern.test(step.name),
+      );
   return {
     name: step.name,
-    conclusion: stringOrNull(step.conclusion),
+    conclusion: skipped ? "skipped" : stringOrNull(step.conclusion),
     costKey: cost?.key ?? null,
-    duration: duration(step.started_at, step.completed_at),
+    duration: skipped
+      ? unknownDuration("step was skipped")
+      : duration(step.started_at, step.completed_at),
   };
 }
 

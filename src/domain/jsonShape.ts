@@ -95,18 +95,15 @@ export const inferJsonShape = (
     max_depth_observed: 0,
     properties: [],
   });
-  let requiredBytesAtLeast = serializedBytes;
   const capacity = (): Result<never, JsonShapeFailure> =>
     err({
       kind: "capacity",
       maximumBytes,
-      requiredBytesAtLeast,
+      requiredBytesAtLeast: serializedBytes,
     });
   const reserve = (bytes: number): boolean => {
-    requiredBytesAtLeast = serializedBytes + bytes;
-    if (requiredBytesAtLeast > maximumBytes) return false;
-    serializedBytes = requiredBytesAtLeast;
-    return true;
+    serializedBytes += bytes;
+    return serializedBytes <= maximumBytes;
   };
   if (serializedBytes > maximumBytes) return capacity();
   const rootShape: ShapeNode = {
@@ -260,16 +257,10 @@ export const parseJsonObject = (
 export const jsonValueType = (value: unknown): JsonValueType => {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
-  switch (typeof value) {
-    case "string":
-      return "string";
-    case "number":
-      return "number";
-    case "boolean":
-      return "boolean";
-    default:
-      return "object";
-  }
+  const type = typeof value;
+  return type === "string" || type === "number" || type === "boolean"
+    ? type
+    : "object";
 };
 
 /** Reverse sibling order for the traversal stack; array elements sort first. */

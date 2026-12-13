@@ -1,7 +1,10 @@
+/** The character filter shared by Frida runtime validation and advertised schemas. */
+export const FRIDA_REMOTE_ADDRESS_CHARSET = /^[^?@#\x2f\s\x00-\x1f\x7f]+$/u;
+
 /** Accept a Frida host address, optionally with a TCP port, without URL credentials or paths. */
 export const isValidFridaRemoteAddress = (address: string): boolean => {
   if (address.length === 0 || address.length > 2048) return false;
-  if (/[?@#\s\u0000-\u001f\u007f/]/u.test(address)) return false;
+  if (!FRIDA_REMOTE_ADDRESS_CHARSET.test(address)) return false;
   if (address.endsWith(":")) return false;
   try {
     const parsed = new URL(`tcp://${address}`);

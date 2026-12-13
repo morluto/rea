@@ -74,31 +74,26 @@ const collectSourceClosure = (
   const omitted: SourceClosureOmission[] = [];
   let omittedCount = 0;
   let inlineBytes = options.inlineRecords ? SOURCE_CLOSURE_INLINE_BYTES : 0;
-  const omit = (
-    evidenceId: string,
-    reason: SourceClosureOmission["reason"],
-  ) => {
-    omittedCount += 1;
-    if (omitted.length < SOURCE_CLOSURE_LISTED_OMISSIONS)
-      omitted.push({ evidence_id: evidenceId, reason });
-  };
   for (const evidenceId of closure) {
     if (evidenceId === observation.evidence_id) continue;
     const inObservation = embedded.get(evidenceId);
     const record = inObservation ?? held.get(evidenceId);
-    if (record === undefined) {
-      omit(evidenceId, "not_captured");
-      continue;
+    if (record !== undefined) {
+      for (const link of record.evidence_links) closure.add(link);
+      if (inObservation !== undefined) continue;
+      const bytes = jsonValueByteLength(record, inlineBytes);
+      if (bytes <= inlineBytes) {
+        records.push(record);
+        inlineBytes -= bytes;
+        continue;
+      }
     }
-    for (const link of record.evidence_links) closure.add(link);
-    if (inObservation !== undefined) continue;
-    const bytes = jsonValueByteLength(record, inlineBytes);
-    if (bytes > inlineBytes) {
-      omit(evidenceId, "not_inlined");
-      continue;
-    }
-    records.push(record);
-    inlineBytes -= bytes;
+    omittedCount += 1;
+    if (omitted.length < SOURCE_CLOSURE_LISTED_OMISSIONS)
+      omitted.push({
+        evidence_id: evidenceId,
+        reason: record === undefined ? "not_captured" : "not_inlined",
+      });
   }
   if (closure.size === 1 && inspection.ok) return undefined;
   return {

@@ -381,6 +381,12 @@ export const sampleWindowsProcess = async (
     }
   };
 
+  const cancelSample = (message: string, cause?: unknown) => {
+    extraTruncated = true;
+    extraGaps.push(message);
+    return err(cancelError(cause).retainPartialObservation(buildReport()));
+  };
+
   const runSampling = async (): Promise<
     Result<WindowsProcessSamplingResult, AnalysisError>
   > => {
@@ -400,9 +406,7 @@ export const sampleWindowsProcess = async (
     if (initialProbe.value.process_exited) exitedDuringSampling = true;
 
     if (isAborted()) {
-      extraTruncated = true;
-      extraGaps.push("Sampling was cancelled after the initial snapshot");
-      return err(cancelError().retainPartialObservation(buildReport()));
+      return cancelSample("Sampling was cancelled after the initial snapshot");
     }
 
     // Subsequent interval samples until duration_ms, max_samples, or observed process exit.
@@ -423,18 +427,15 @@ export const sampleWindowsProcess = async (
       try {
         await delay(sleepMs, signal);
       } catch (cause: unknown) {
-        extraTruncated = true;
-        extraGaps.push(
+        return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
+          cause,
         );
-        return err(cancelError(cause).retainPartialObservation(buildReport()));
       }
       if (isAborted()) {
-        extraTruncated = true;
-        extraGaps.push(
+        return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
         );
-        return err(cancelError().retainPartialObservation(buildReport()));
       }
 
       const willBeFinal =
@@ -468,11 +469,9 @@ export const sampleWindowsProcess = async (
         break;
       }
       if (isAborted()) {
-        extraTruncated = true;
-        extraGaps.push(
+        return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
         );
-        return err(cancelError().retainPartialObservation(buildReport()));
       }
     }
 
@@ -488,11 +487,9 @@ export const sampleWindowsProcess = async (
       initialProbe.value.modules_available
     ) {
       if (isAborted()) {
-        extraTruncated = true;
-        extraGaps.push(
+        return cancelSample(
           "Sampling was cancelled before final module delta enumeration",
         );
-        return err(cancelError().retainPartialObservation(buildReport()));
       }
       const finalModProbe = await invokeProbe(false, true);
       if (!finalModProbe.ok) {
@@ -520,11 +517,9 @@ export const sampleWindowsProcess = async (
           gaps: finalModProbe.value.gaps,
         };
         if (isAborted()) {
-          extraTruncated = true;
-          extraGaps.push(
+          return cancelSample(
             "Sampling was cancelled after final module delta enumeration",
           );
-          return err(cancelError().retainPartialObservation(buildReport()));
         }
       }
     }

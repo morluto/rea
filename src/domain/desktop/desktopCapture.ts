@@ -143,8 +143,7 @@ export const checkpointTaken = (
       (left, right) =>
         left.rank - right.rank ||
         (left.path < right.path ? -1 : left.path > right.path ? 1 : 0),
-    )
-    .map(({ path }) => relative(path));
+    );
   const changedFiles = boundedList(files, MAX_ACKNOWLEDGED_FILES);
   return {
     kind: "checkpoint",
@@ -158,7 +157,7 @@ export const checkpointTaken = (
       (sum, file) => sum + file.size,
       0,
     ),
-    changed_files: [...changedFiles.items],
+    changed_files: changedFiles.items.map(({ path }) => relative(path)),
     more_changed_files: changedFiles.omitted,
   };
 };
