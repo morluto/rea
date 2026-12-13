@@ -56,7 +56,7 @@ export const nativeParameterListSchema = z.strictObject({
   variadic: z
     .boolean()
     .describe(
-      "Whether the provider's prototype accepts variable arguments after the listed parameters. No storage is reported for them. false reports the selected prototype, not proof that the original source function is fixed-arity.",
+      "Whether the provider's prototype is variadic. With signature basis, variable arguments follow the listed fixed parameters. With recovered basis, the fixed prefix may be incomplete. No storage is reported for variable arguments. false reports the selected prototype, not proof that the original source function is fixed-arity.",
     ),
 });
 

@@ -42,8 +42,10 @@ Ghidra's `native_api.parameter_list` says where `parameters` came from and
 whether the function takes variable arguments. `basis: "signature"` means a
 stored, non-default signature fixes those parameters; `basis: "recovered"`
 means the decompiler inferred them from uses and may have missed some.
-`variadic: true` means the prototype accepts arguments after the listed ones;
-no storage is reported for them, and `inspect_native_api` names them as a
+`variadic: true` records a variadic prototype. With a signature basis, variable
+arguments follow the listed fixed parameters. With a recovered basis, fixed
+parameters may also be missing, so their count stays unknown. No storage is
+reported for variable arguments, and `inspect_native_api` names them as a
 residual unknown. Evidence recorded before this field existed, and providers
 that do not report it, omit it, so parameter completeness stays unknown.
 
