@@ -24,7 +24,7 @@ const crc32Hex = z.string().regex(/^[0-9a-f]{8}$/u);
 export const MAX_INSPECT_KERNEL_MODULE_FILE_BYTES = 536870912;
 /**
  * Hard ceiling on decoded .modinfo, __versions, CONFIG_EXTENDED_MODVERSIONS,
- * __ksymtab_strings, and __kcrctab* entries plus listed file-backed __ksymtab*
+ * __ksymtab_strings entries plus listed file-backed __ksymtab*
  * sections combined.
  */
 export const MAX_INSPECT_KERNEL_MODULE_ENTRIES = 65536;
@@ -80,10 +80,7 @@ export const MAX_KERNEL_MODULE_RAW_BYTES = 4096;
  * unsigned long and a 56-byte name.
  */
 export const KERNEL_MODULE_VERSION_ENTRY_BYTES = 64;
-/**
- * Fixed CRC width in bytes for `__kcrctab`, `__kcrctab_gpl`, and
- * `CONFIG_EXTENDED_MODVERSIONS` `__version_ext_crcs`.
- */
+/** Fixed CRC width for CONFIG_EXTENDED_MODVERSIONS __version_ext_crcs. */
 export const KERNEL_MODULE_CRC32_ENTRY_BYTES = 4;
 /** `struct module_signature` is 12 bytes, with sig_len big-endian. */
 export const MODULE_SIGNATURE_INFO_BYTES = 12;
@@ -133,7 +130,7 @@ export const KERNEL_MODULE_KSYMTAB_STRING_ENTRY_REASONS = [
 ] as const;
 
 export const KERNEL_MODULE_KCRCTAB_SECTION_REASONS = [
-  "kcrctab_size_not_multiple",
+  "kcrctab_layout_unsupported",
   "kcrctab_section_compressed",
   "kcrctab_section_not_file_backed",
 ] as const;
@@ -313,7 +310,7 @@ const kcrctabEntrySchema = z.strictObject({
 
 const kcrctabSectionSchema = z.strictObject({
   status: sectionStatus,
-  entry_bytes: z.literal(KERNEL_MODULE_CRC32_ENTRY_BYTES),
+  entry_bytes: z.literal(KERNEL_MODULE_CRC32_ENTRY_BYTES).nullable(),
   location: range.nullable(),
   sha256: digestSchema.nullable(),
   entries: z.array(kcrctabEntrySchema),
@@ -383,7 +380,7 @@ export const inspectKernelModuleInputSchema = z.strictObject({
     .max(KERNEL_MODULE_READ_BUDGETS.max_entries.maximum)
     .default(KERNEL_MODULE_READ_BUDGETS.max_entries.default_value)
     .describe(
-      "Maximum decoded .modinfo, __versions, extended modversions, __ksymtab_strings, and __kcrctab* entries plus file-backed __ksymtab* sections; exceeding the budget fails without partial success",
+      "Maximum decoded .modinfo, __versions, extended modversions, __ksymtab_strings, entries plus file-backed __ksymtab* sections; exceeding the budget fails without partial success",
     ),
   max_modinfo_key_bytes: z
     .int()

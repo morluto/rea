@@ -820,7 +820,7 @@ The workflow reports ordered `.modinfo` keys (duplicate `alias` and `parm`
 entries preserved), `__versions` and `CONFIG_EXTENDED_MODVERSIONS`
 (`__version_ext_names` and `__version_ext_crcs`) symbol CRCs, presence of
 `.gnu.linkonce.this_module` and `__ksymtab*` sections, decoded
-`__ksymtab_strings` and `__kcrctab` / `__kcrctab_gpl` `u32` CRCs, observed
+__ksymtab_strings and raw __kcrctab / __kcrctab_gpl section ranges and digests, observed
 `.init.text` and `.exit.text` sizes, and an appended signature trailer.
 `struct module` is not decoded, `struct kernel_symbol` PREL32/pointer relocations
 are not resolved, and the signature is not validated. Other ELF types are not

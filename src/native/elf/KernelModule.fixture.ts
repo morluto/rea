@@ -47,7 +47,7 @@ export const moduleSignatureTrailer = (
   );
 };
 
-/** Encode an array of u32 CRCs in ELF byte order (`__kcrctab*`, `__version_ext_crcs`). */
+/** Encode known u32 records, including __version_ext_crcs, in ELF byte order. */
 export const crc32Array = (
   crcs: readonly number[],
   little: boolean,

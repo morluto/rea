@@ -562,8 +562,8 @@ it.each([
     });
     const report = await parse(bytes);
     expect(report.coverage).toEqual({
-      status: "complete",
-      examined_entries: 16,
+      status: "partial",
+      examined_entries: 13,
     });
     expect(report.ksymtab?.sections.map((section) => section.name)).toEqual([
       "__ksymtab",
@@ -585,14 +585,42 @@ it.each([
       ["EXPORT_NS", "observed", false],
       ["gpl_fn", "observed", false],
     ]);
-    expect(
-      report.ksymtab?.kcrctab?.entries.map((entry) => entry.crc_hex),
-    ).toEqual(["12345678"]);
-    expect(
-      report.ksymtab?.kcrctab_gpl?.entries.map((entry) => entry.crc_hex),
-    ).toEqual(["deadbeef", "0000cafe"]);
+    for (const [table, bytes] of [
+      [report.ksymtab?.kcrctab, kcrctab],
+      [report.ksymtab?.kcrctab_gpl, kcrctabGpl],
+    ] as const) {
+      expect(table).toMatchObject({
+        status: "unsupported",
+        entry_bytes: null,
+        entries: [],
+        reason: "kcrctab_layout_unsupported",
+        location: { bytes: bytes.length },
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+    }
     expect(report.limitations.join("\n")).toContain("PREL32");
     expect(report.limitations.join("\n")).toContain("relocations");
+  },
+);
+
+it.each([
+  ["legacy unsigned-long", Buffer.from("7856341200000000", "hex")],
+  ["relative reference", Buffer.from("fcffffff", "hex")],
+  ["unrelocated placeholder", Buffer.alloc(4)],
+])(
+  "retains an unproven %s export CRC layout without decoding it",
+  async (_name, bytes) => {
+    const report = await parse(kernelModuleFixture({ kcrctab: bytes }));
+    expect(report.ksymtab?.kcrctab).toMatchObject({
+      status: "unsupported",
+      entry_bytes: null,
+      entries: [],
+      reason: "kcrctab_layout_unsupported",
+      location: { bytes: bytes.length },
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+    expect(report.modinfo?.status).toBe("present");
+    expect(report.coverage.status).toBe("partial");
   },
 );
 
@@ -635,8 +663,9 @@ it("handles malformed, oversized, compressed, unbacked, and over-budget __ksymta
     },
   ]);
   expect(report.ksymtab?.kcrctab).toMatchObject({
-    status: "malformed",
-    reason: "kcrctab_size_not_multiple",
+    status: "unsupported",
+    entry_bytes: null,
+    reason: "kcrctab_layout_unsupported",
     entries: [],
   });
   expect(report.limitations.join("\n")).toContain(
@@ -695,7 +724,8 @@ it("handles malformed, oversized, compressed, unbacked, and over-budget __ksymta
   await expect(
     parse(
       kernelModuleFixture({
-        kcrctab: crc32Array([1, 2, 3, 4], true),
+        versionExtNames: Buffer.from("a\0b\0c\0d\0", "latin1"),
+        versionExtCrcs: crc32Array([1, 2, 3, 4], true),
       }),
       { max_entries: 11 },
     ),
@@ -920,15 +950,15 @@ it("charges mismatched CONFIG_EXTENDED_MODVERSIONS work against max_entries befo
     ksymtab: null,
     versionExtNames: Buffer.from("a\0b\0c\0d\0", "latin1"),
     versionExtCrcs: crc32Array([1, 2, 3], true),
-    kcrctab: crc32Array([10, 20, 30, 40], true),
+    ksymtabStrings: Buffer.from("a\0b\0c\0d\0", "latin1"),
   });
-  for (const max_entries of [4, 7]) {
+  for (const max_entries of [4, 8]) {
     await expect(parse(moreNamesBytes, { max_entries })).rejects.toMatchObject({
       reason: "limit",
       boundary: "capacity",
     });
   }
-  const withinBudget = await parse(moreNamesBytes, { max_entries: 8 });
+  const withinBudget = await parse(moreNamesBytes, { max_entries: 9 });
   expect(withinBudget.extended_versions).toMatchObject({
     status: "malformed",
     reason: "version_ext_count_mismatch",
@@ -936,10 +966,10 @@ it("charges mismatched CONFIG_EXTENDED_MODVERSIONS work against max_entries befo
     crcs_section: { count: 3 },
     entries: [],
   });
-  expect(withinBudget.ksymtab?.kcrctab?.entries).toHaveLength(4);
+  expect(withinBudget.ksymtab?.strings?.entries).toHaveLength(4);
   expect(withinBudget.coverage).toEqual({
     status: "partial",
-    examined_entries: 4,
+    examined_entries: 5,
   });
 
   const fewerNamesBytes = kernelModuleFixture({
@@ -948,42 +978,58 @@ it("charges mismatched CONFIG_EXTENDED_MODVERSIONS work against max_entries befo
     ksymtab: null,
     versionExtNames: Buffer.from("a\0b\0c\0", "latin1"),
     versionExtCrcs: crc32Array([1, 2, 3, 4], true),
-    kcrctab: crc32Array([10, 20, 30, 40], true),
+    ksymtabStrings: Buffer.from("a\0b\0c\0d\0", "latin1"),
   });
   await expect(
-    parse(fewerNamesBytes, { max_entries: 7 }),
+    parse(fewerNamesBytes, { max_entries: 8 }),
   ).rejects.toMatchObject({
     reason: "limit",
     boundary: "capacity",
   });
-  const fewerWithinBudget = await parse(fewerNamesBytes, { max_entries: 8 });
-  expect(fewerWithinBudget.ksymtab?.kcrctab?.entries).toHaveLength(4);
+  const fewerWithinBudget = await parse(fewerNamesBytes, { max_entries: 9 });
+  expect(fewerWithinBudget.ksymtab?.strings?.entries).toHaveLength(4);
   expect(fewerWithinBudget.coverage).toEqual({
     status: "partial",
-    examined_entries: 4,
+    examined_entries: 5,
   });
 });
 
-it.each(["__ksymtab_strings", "__version_ext_names"] as const)(
-  "checkpoints and honors abort signals while scanning NUL padding in %s",
-  async (sectionName) => {
+it.each(
+  (["__ksymtab_strings", "__version_ext_names"] as const).flatMap(
+    (sectionName) =>
+      (["padding", "terminated", "unterminated", "excess"] as const)
+        .filter(
+          (kind) => kind !== "excess" || sectionName === "__version_ext_names",
+        )
+        .map((kind) => ({ sectionName, kind })),
+  ),
+)(
+  "checkpoints and honors abort signals during $kind scans in $sectionName",
+  async ({ sectionName, kind }) => {
     const padding = Buffer.alloc(131_072);
+    const longName = Buffer.alloc(131_072, 97);
+    const longRecord =
+      kind === "unterminated"
+        ? longName
+        : Buffer.concat([longName, Buffer.from([0])]);
     const bytes = kernelModuleFixture({
       modinfo: null,
       versions: null,
       ksymtab: null,
       ...(sectionName === "__ksymtab_strings"
         ? {
-            ksymtabStrings: Buffer.concat([
-              padding,
-              Buffer.from("exported\0", "latin1"),
-            ]),
+            ksymtabStrings:
+              kind === "padding"
+                ? Buffer.concat([padding, Buffer.from("exported\0", "latin1")])
+                : longRecord,
           }
         : {
-            versionExtNames: Buffer.concat([
-              Buffer.from("printk\0", "latin1"),
-              padding,
-            ]),
+            versionExtNames:
+              kind === "padding"
+                ? Buffer.concat([Buffer.from("printk\0", "latin1"), padding])
+                : kind === "excess"
+                  ? Buffer.concat([Buffer.from("printk\0"), longRecord])
+                  : longRecord,
             versionExtCrcs: crc32Array([0xdeadbeef], true),
           }),
       kcrctab: crc32Array([0x12345678], true),
@@ -1045,7 +1091,7 @@ it.each(["__ksymtab_strings", "__version_ext_names"] as const)(
         }
         release.resolve();
         const report = kernelModuleSchema.parse(await pending);
-        expect(checkpoints).toBeGreaterThanOrEqual(2);
+        expect(checkpoints).toBeGreaterThanOrEqual(kind === "padding" ? 2 : 1);
         return report;
       } finally {
         release.resolve();
@@ -1055,17 +1101,42 @@ it.each(["__ksymtab_strings", "__version_ext_names"] as const)(
 
     await runWithPause(true);
     const completed = await runWithPause(false);
-    expect(
-      completed?.ksymtab?.kcrctab?.entries.map((entry) => entry.crc_hex),
-    ).toEqual(["12345678"]);
-    if (sectionName === "__ksymtab_strings") {
-      expect(
-        completed?.ksymtab?.strings?.entries.map((entry) => entry.value),
-      ).toEqual(["exported"]);
+    expect(completed?.ksymtab?.kcrctab).toMatchObject({
+      status: "unsupported",
+      entry_bytes: null,
+      entries: [],
+      reason: "kcrctab_layout_unsupported",
+      sha256: createHash("sha256")
+        .update(crc32Array([0x12345678], true))
+        .digest("hex"),
+    });
+    if (kind === "padding") {
+      if (sectionName === "__ksymtab_strings")
+        expect(
+          completed?.ksymtab?.strings?.entries.map((entry) => entry.value),
+        ).toEqual(["exported"]);
+      else
+        expect(
+          completed?.extended_versions?.entries.map((entry) => entry.name),
+        ).toEqual(["printk"]);
+    } else if (sectionName === "__ksymtab_strings") {
+      expect(completed?.ksymtab?.strings?.entries[0]).toMatchObject({
+        value: null,
+        status: kind === "unterminated" ? "malformed" : "observed",
+        omitted: kind !== "unterminated",
+      });
     } else {
-      expect(
-        completed?.extended_versions?.entries.map((entry) => entry.name),
-      ).toEqual(["printk"]);
+      expect(completed?.extended_versions).toMatchObject({
+        status: kind === "excess" ? "malformed" : "present",
+        reason: kind === "excess" ? "version_ext_count_mismatch" : null,
+      });
+      if (kind === "unterminated") {
+        expect(completed?.extended_versions?.entries[0]).toMatchObject({
+          status: "malformed",
+          reason: "version_ext_name_unterminated",
+        });
+        expect(completed?.coverage.status).toBe("partial");
+      }
     }
   },
 );

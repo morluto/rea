@@ -229,8 +229,8 @@ describe("kernel module stable filesystem boundary", () => {
       if (!result.ok) throw result.error;
       const report = kernelModuleSchema.parse(result.value.normalized_result);
       expect(report.coverage).toEqual({
-        status: "complete",
-        examined_entries: 14,
+        status: "partial",
+        examined_entries: 12,
       });
       expect(report.extended_versions?.entries).toMatchObject([
         { index: 0, crc_hex: "11223344", name: "printk", status: "observed" },
@@ -239,12 +239,22 @@ describe("kernel module stable filesystem boundary", () => {
       expect(
         report.ksymtab?.strings?.entries.map((entry) => entry.value),
       ).toEqual(["pub_sym", "NS_DEMO"]);
-      expect(
-        report.ksymtab?.kcrctab?.entries.map((entry) => entry.crc_hex),
-      ).toEqual(["aabbccdd"]);
-      expect(
-        report.ksymtab?.kcrctab_gpl?.entries.map((entry) => entry.crc_hex),
-      ).toEqual(["eeff0011"]);
+      expect(report.ksymtab?.kcrctab).toMatchObject({
+        status: "unsupported",
+        entry_bytes: null,
+        entries: [],
+        reason: "kcrctab_layout_unsupported",
+        location: { bytes: 4 },
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      });
+      expect(report.ksymtab?.kcrctab_gpl).toMatchObject({
+        status: "unsupported",
+        entry_bytes: null,
+        entries: [],
+        reason: "kcrctab_layout_unsupported",
+        location: { bytes: 4 },
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      });
     } finally {
       await service.close();
     }

@@ -271,29 +271,23 @@ it("validates ksymtab strings, kcrctab, and extended_versions invariants and ret
         reason: null,
       },
       kcrctab: {
-        status: "present",
-        entry_bytes: 4,
+        status: "unsupported",
+        entry_bytes: null,
         location: { offset: 168, bytes: 4 },
         sha256: digest,
-        entries: [
-          {
-            index: 0,
-            location: { offset: 168, bytes: 4 },
-            crc_hex: "abcdef01",
-          },
-        ],
-        reason: null,
+        entries: [],
+        reason: "kcrctab_layout_unsupported",
       },
       kcrctab_gpl: {
         status: "absent",
-        entry_bytes: 4,
+        entry_bytes: null,
         location: null,
         sha256: null,
         entries: [],
         reason: null,
       },
     },
-    coverage: { status: "complete", examined_entries: 3 },
+    coverage: { status: "partial", examined_entries: 2 },
   };
   const validResult = await new KernelModuleService({
     identity,
@@ -311,7 +305,25 @@ it("validates ksymtab strings, kcrctab, and extended_versions invariants and ret
     );
 
   const invalidCases: KernelModule[] = [
-    { ...validExtended, coverage: { status: "complete", examined_entries: 2 } },
+    {
+      ...validExtended,
+      ksymtab: {
+        ...validExtended.ksymtab!,
+        kcrctab: { ...validExtended.ksymtab!.kcrctab!, entry_bytes: 4 },
+      },
+    },
+    {
+      ...validExtended,
+      ksymtab: {
+        ...validExtended.ksymtab!,
+        kcrctab: {
+          ...validExtended.ksymtab!.kcrctab!,
+          location: { offset: 511, bytes: 4 },
+        },
+      },
+    },
+
+    { ...validExtended, coverage: { status: "partial", examined_entries: 1 } },
     {
       ...validExtended,
       ksymtab: {

@@ -295,19 +295,25 @@ cliTest(
         (entry) => entry.value,
       ),
     ).toEqual(["my_export", "MY_NS"]);
-    expect(
-      evidence.normalized_result.ksymtab?.kcrctab?.entries.map(
-        (entry) => entry.crc_hex,
-      ),
-    ).toEqual(["feedface"]);
-    expect(
-      evidence.normalized_result.ksymtab?.kcrctab_gpl?.entries.map(
-        (entry) => entry.crc_hex,
-      ),
-    ).toEqual(["cafebabe"]);
+    expect(evidence.normalized_result.ksymtab?.kcrctab).toMatchObject({
+      status: "unsupported",
+      entry_bytes: null,
+      entries: [],
+      reason: "kcrctab_layout_unsupported",
+      location: { bytes: 4 },
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
+    expect(evidence.normalized_result.ksymtab?.kcrctab_gpl).toMatchObject({
+      status: "unsupported",
+      entry_bytes: null,
+      entries: [],
+      reason: "kcrctab_layout_unsupported",
+      location: { bytes: 4 },
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
     expect(evidence.normalized_result.coverage).toEqual({
-      status: "complete",
-      examined_entries: 14,
+      status: "partial",
+      examined_entries: 12,
     });
   },
 );

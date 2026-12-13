@@ -5,7 +5,7 @@ selected local ELF32/ELF64 relocatable object (`.ko`) without executing it.
 That metadata is the `.modinfo` key/value strings, classic `__versions` and
 `CONFIG_EXTENDED_MODVERSIONS` (`__version_ext_names` and `__version_ext_crcs`)
 symbol CRCs, `.gnu.linkonce.this_module` and `__ksymtab*` section presence,
-decoded `__ksymtab_strings` and `__kcrctab` / `__kcrctab_gpl` entries, the
+decoded `__ksymtab_strings` and stored export-CRC table ranges, the
 observed file sizes of `.init.text` and `.exit.text`, and an optional appended
 signature trailer. It does not require a Linux host or the `modinfo` program.
 
@@ -64,18 +64,16 @@ file range is reported and the payload is not inflated.
 version and is not decoded. File-backed `__ksymtab*` sections are listed in
 section-header order by name and file range. Sections that are `SHT_NOBITS` or
 leave the file are counted in one limitation without their names.
-`ksymtab.strings` decodes NUL-terminated exported symbol and namespace strings
-from `__ksymtab_strings` in section order (skipping NUL padding), while
-`ksymtab.kcrctab` and `ksymtab.kcrctab_gpl` decode 4-byte `u32` CRC arrays in
-ELF byte order from `__kcrctab` and `__kcrctab_gpl`. Because
-`struct kernel_symbol` entries in `__ksymtab*` use kernel-version-specific
-PREL32 or pointer-sized ELF relocations that this workflow does not resolve,
-`ksymtab.strings` entries and `ksymtab.kcrctab` / `ksymtab.kcrctab_gpl` CRCs
-are not paired to each other or to symbol/namespace roles, and legacy
-`unsigned long` or pre-relocation placeholder values are not distinguished.
-`.init.text` and `.exit.text` report the
-observed file-backed size. A compressed payload reports the stored size and a
-limitation that the decoded size is unknown.
+ksymtab.strings decodes NUL-terminated exported symbol and namespace strings
+from __ksymtab_strings in section order, skipping NUL padding.
+ksymtab.kcrctab and ksymtab.kcrctab_gpl retain their stored file ranges and
+SHA-256 digests, but report null entry_bytes, empty entries, and unsupported
+layout. Kernel versions can store literal CRCs, native-width words, or relative
+references; the section name and byte length do not establish which applies.
+This workflow does not resolve those relocations or assign symbol, namespace,
+or GPL-visibility roles to the strings.
+The .init.text and .exit.text sections report their observed file-backed sizes.
+A compressed payload reports its stored size with a limitation that the decoded size is unknown.
 
 The signature trailer is the 28-byte magic `~Module signature appended~\n`
 preceded by a 12-byte `module_signature` (`algo`, `hash`, `id_type`,
@@ -102,7 +100,7 @@ relocations, or certificate chains were decoded.
 
 The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 8192 decoded `.modinfo`, `__versions`, `extended_versions`, `__ksymtab_strings`,
-and `__kcrctab` / `__kcrctab_gpl` entries plus listed `__ksymtab*` sections are
+entries plus listed `__ksymtab*` sections are
 scanned by default (65536 maximum, including mismatched `extended_versions`
 records whose paired rows are withheld); `coverage.examined_entries` counts
 returned rows and sections. Exceeding that budget fails with no partial success.
@@ -142,9 +140,8 @@ entries. `SHT_NOBITS` or a declared range that leaves the file is
 (`modinfo_section_compressed`, `versions_section_compressed`,
 `ksymtab_strings_section_compressed`, `kcrctab_section_compressed`,
 `version_ext_names_compressed`, `version_ext_crcs_compressed`). An unterminated
-entry in `__ksymtab_strings` is `ksymtab_string_unterminated`. A `__kcrctab` or
-`__kcrctab_gpl` section whose size is not a multiple of 4 bytes is closed with
-`kcrctab_size_not_multiple`. For `CONFIG_EXTENDED_MODVERSIONS`, a missing pair
+entry in `__ksymtab_strings` is `ksymtab_string_unterminated`. An uncompressed export-CRC table reports
+`kcrctab_layout_unsupported` because its word layout is unproven. For `CONFIG_EXTENDED_MODVERSIONS`, a missing pair
 section is `version_ext_names_missing` or `version_ext_crcs_missing`, a CRC
 section not divisible by 4 is `version_ext_crcs_size_not_multiple`, a count
 mismatch between CRCs and names closes paired output with

@@ -311,27 +311,23 @@ const ksymtabStringsConsistent = (
 const kcrctabConsistent = (
   table: NonNullable<NonNullable<KernelModule["ksymtab"]>["kcrctab"]>,
 ): boolean => {
-  if (
-    table.entry_bytes !== KERNEL_MODULE_CRC32_ENTRY_BYTES ||
-    !entrySectionConsistent(table)
-  )
-    return false;
-  const tableLocation = table.location;
-  if (
-    table.status === "present" &&
-    (tableLocation === null ||
-      tableLocation.bytes !==
-        table.entries.length * KERNEL_MODULE_CRC32_ENTRY_BYTES)
-  )
-    return false;
-  return table.entries.every(
-    (entry, index) =>
-      entry.index === index &&
-      entry.location.bytes === KERNEL_MODULE_CRC32_ENTRY_BYTES &&
-      tableLocation !== null &&
-      insideRange(tableLocation)(entry.location) &&
-      entry.location.offset ===
-        tableLocation.offset + index * KERNEL_MODULE_CRC32_ENTRY_BYTES,
+  if (table.entry_bytes !== null || table.entries.length !== 0) return false;
+  if (table.status === "absent" || table.status === "unknown")
+    return (
+      table.location === null && table.sha256 === null && table.reason === null
+    );
+  if (table.status === "malformed")
+    return (
+      table.reason === "kcrctab_section_not_file_backed" &&
+      table.location === null &&
+      table.sha256 === null
+    );
+  return (
+    table.status === "unsupported" &&
+    (table.reason === "kcrctab_section_compressed" ||
+      table.reason === "kcrctab_layout_unsupported") &&
+    table.location !== null &&
+    table.sha256 !== null
   );
 };
 

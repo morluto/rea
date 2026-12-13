@@ -136,22 +136,16 @@ it("accepts strictly additive ksymtab strings, kcrctab, and extended_versions fi
           reason: null,
         },
         kcrctab: {
-          status: "present",
-          entry_bytes: 4,
+          status: "unsupported",
+          entry_bytes: null,
           location: { offset: 84, bytes: 4 },
           sha256: digest,
-          entries: [
-            {
-              index: 0,
-              location: { offset: 84, bytes: 4 },
-              crc_hex: "01020304",
-            },
-          ],
-          reason: null,
+          entries: [],
+          reason: "kcrctab_layout_unsupported",
         },
         kcrctab_gpl: {
           status: "absent",
-          entry_bytes: 4,
+          entry_bytes: null,
           location: null,
           sha256: null,
           entries: [],

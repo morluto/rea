@@ -383,8 +383,9 @@ A missing section is observed absence when section names are known, not proof
 the module never carried that metadata. `.gnu.linkonce.this_module` is reported
 as present or absent; `struct module` stays unknown because its layout changes
 with the kernel version. `struct kernel_symbol` PREL32 and pointer relocations
-are not resolved, so `__ksymtab_strings` and `__kcrctab*` entries are reported
-in section order without pairing symbol names, namespaces, or GPL visibility.
+are not resolved. __ksymtab_strings are reported in section order without assigning
+symbol, namespace, or GPL-visibility roles. The unproven __kcrctab* layouts
+retain section ranges and digests without decoded CRC entries.
 The PKCS#7 range
 and its SHA-256 are observed; certificate, signer, and digest coverage remain
 unvalidated. An absent trailer is not proof the module is unsigned in another

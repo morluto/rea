@@ -69,8 +69,8 @@ const rawHex = (bytes: Buffer): string | null =>
 const baseLimitations = (): Limitations => [
   "This workflow does not execute the module, resolve imported symbols, or validate an appended signature.",
   "struct module in .gnu.linkonce.this_module is kernel-version specific and is not decoded.",
-  "struct kernel_symbol records in __ksymtab* use kernel-version-specific PREL32 or pointer relocations that are not resolved, so decoded __ksymtab_strings entries and __kcrctab / __kcrctab_gpl u32 CRCs are reported in section order without pairing symbol names, namespaces, or GPL visibility.",
-  "__kcrctab and __kcrctab_gpl are decoded as 4-byte u32 CRCs in ELF byte order; legacy unsigned-long layouts and pre-relocation placeholder values are not distinguished.",
+  "struct kernel_symbol records in __ksymtab* use kernel-version-specific PREL32 or pointer relocations that are not resolved, so decoded __ksymtab_strings are not assigned symbol, namespace, or GPL-visibility roles.",
+  "__kcrctab and __kcrctab_gpl retain stored ranges and digests without interpreting their unproven CRC or relocation layout.",
   "Both classic __versions and CONFIG_EXTENDED_MODVERSIONS (__version_ext_names paired with __version_ext_crcs u32 CRCs) are decoded; their absence in this ELF image does not prove another container or kernel config lacks symbol versioning.",
   "Metadata strings use a byte-preserving Latin1 projection; their original text encoding is unobserved.",
 ];
@@ -611,6 +611,26 @@ const decodeU32CrcEntries = (
   return entries;
 };
 
+const findNextNul = async (
+  bytes: Buffer,
+  start: number,
+  checkpoint: { next: number },
+  pause: () => Promise<void>,
+): Promise<number> => {
+  let at = start;
+  while (at < bytes.length) {
+    if (at >= checkpoint.next) {
+      await pause();
+      checkpoint.next = at + STRING_SCAN_CHECKPOINT_BYTES;
+    }
+    const stop = Math.min(bytes.length, checkpoint.next);
+    const relative = bytes.subarray(at, stop).indexOf(0);
+    if (relative >= 0) return at + relative;
+    at = stop;
+  }
+  return -1;
+};
+
 const advancePastNulPadding = async (
   bytes: Buffer,
   start: number,
@@ -691,7 +711,7 @@ const parseKsymtabStrings = async (
       at = await advancePastNulPadding(stored, at, checkpoint, pause);
       if (at >= stored.length) break;
     }
-    const end = stored.indexOf(0, at);
+    const end = await findNextNul(stored, at, checkpoint, pause);
     const terminated = end >= 0;
     const stop = terminated ? end : stored.length;
     const textBytes = stored.subarray(at, stop);
@@ -729,13 +749,8 @@ const parseKcrctabSection = async (
   section: ElfSection | undefined,
   label: "__kcrctab" | "__kcrctab_gpl",
   fileLength: number,
-  little: boolean,
   use: SectionUse,
-  examined: EntryBudget,
-  maxEntries: number,
 ): Promise<NonNullable<NonNullable<Report["ksymtab"]>["kcrctab"]>> => {
-  type Kcrctab = NonNullable<NonNullable<Report["ksymtab"]>["kcrctab"]>;
-  const entryBytes = KERNEL_MODULE_CRC32_ENTRY_BYTES;
   const loc = locateStoredSection(
     section,
     fileLength,
@@ -745,43 +760,33 @@ const parseKcrctabSection = async (
   if (!loc.ready) {
     if (loc.status === "malformed")
       use.limitations.push(
-        `${label} is declared but not file-backed, so exported symbol CRCs could not be read.`,
+        label +
+          " is declared but not file-backed, so its stored bytes could not be read.",
       );
-    return { status: loc.status, entry_bytes: entryBytes, ...loc.report };
+    return { status: loc.status, entry_bytes: null, ...loc.report };
   }
-  if (!loc.compressed && loc.location.bytes % entryBytes === 0)
-    exceeds(examined.scanned + loc.location.bytes / entryBytes, maxEntries);
   const stored = await readSourceRange(
     source,
     loc.location.offset,
     loc.location.bytes,
   );
-  const finish = (
-    status: Kcrctab["status"],
-    reason: Kcrctab["reason"],
-    entries: Kcrctab["entries"] = [],
-  ): Kcrctab => ({
-    status,
-    entry_bytes: entryBytes,
+  const reason = loc.compressed
+    ? "kcrctab_section_compressed"
+    : "kcrctab_layout_unsupported";
+  use.limitations.push(
+    loc.compressed
+      ? label + " is stored compressed and is not inflated."
+      : label +
+          " layout is unproven: literal CRCs, native-width words and relative references are not distinguished.",
+  );
+  return {
+    status: "unsupported",
+    entry_bytes: null,
     location: loc.location,
     sha256: sha256Hex(stored),
-    entries,
+    entries: [],
     reason,
-  });
-  if (loc.compressed) {
-    use.limitations.push(`${label} is stored compressed and is not inflated.`);
-    return finish("unsupported", "kcrctab_section_compressed");
-  }
-  if (stored.length % entryBytes !== 0) {
-    use.limitations.push(
-      `${label} byte size (${String(stored.length)}) is not a multiple of ${String(entryBytes)}; CRC entries were withheld.`,
-    );
-    return finish("malformed", "kcrctab_size_not_multiple");
-  }
-  const entries = decodeU32CrcEntries(stored, loc.location.offset, little);
-  examined.scanned += entries.length;
-  examined.returned += entries.length;
-  return finish("present", null, entries);
+  };
 };
 
 type ExtendedVersions = NonNullable<Report["extended_versions"]>;
@@ -1028,7 +1033,7 @@ const scanExtendedVersionNames = async (
       await pause();
       checkpoint.next = at + STRING_SCAN_CHECKPOINT_BYTES;
     }
-    const end = namesStored.indexOf(0, at);
+    const end = await findNextNul(namesStored, at, checkpoint, pause);
     const terminated = end >= 0;
     const stop = terminated ? end : namesStored.length;
     spans.push({
@@ -1049,7 +1054,7 @@ const scanExtendedVersionNames = async (
       at = await advancePastNulPadding(namesStored, at, checkpoint, pause);
       if (at >= namesStored.length) break;
     }
-    const end = namesStored.indexOf(0, at);
+    const end = await findNextNul(namesStored, at, checkpoint, pause);
     extraNames += 1;
     exceeds(examined.scanned + crcCount + extraNames, maxEntries);
     if (end < 0) break;
@@ -1524,20 +1529,14 @@ export const parseKernelModuleFromHandle = async (
     prepared.kcrctabSection,
     "__kcrctab",
     source.size,
-    little,
     prepared.use,
-    prepared.examined,
-    input.max_entries,
   );
   const kcrctabGpl = await parseKcrctabSection(
     source,
     prepared.kcrctabGplSection,
     "__kcrctab_gpl",
     source.size,
-    little,
     prepared.use,
-    prepared.examined,
-    input.max_entries,
   );
   const signature = await parseSignatureFromSource(source, signal);
   return finalizeKernelModule(

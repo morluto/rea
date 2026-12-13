@@ -283,9 +283,14 @@ fileInspectionTest(
       crc_hex: "abcdef12",
       status: "observed",
     });
-    expect(
-      evidence.normalized_result.ksymtab?.kcrctab?.entries[0]?.crc_hex,
-    ).toBe("01020304");
+    expect(evidence.normalized_result.ksymtab?.kcrctab).toMatchObject({
+      status: "unsupported",
+      entry_bytes: null,
+      entries: [],
+      reason: "kcrctab_layout_unsupported",
+      location: { bytes: 4 },
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
     expect(evidence.normalized_result.ksymtab?.strings?.entries[0]?.value).toBe(
       "exported_sym",
     );
