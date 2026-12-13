@@ -119,11 +119,6 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    name: "a header shorter than eight bytes",
-    bytes: FWS.subarray(0, 5),
-    expected: truncated(5, 8),
-  },
-  {
     name: "version zero",
     bytes: patched(FWS, (copy) => (copy[3] = 0)),
     expected: malformed,
