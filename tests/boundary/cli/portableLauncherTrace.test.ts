@@ -1,6 +1,6 @@
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect } from "vitest";
+import { prepareLauncherProbe } from "../../fixtures/portableLauncher.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
@@ -14,21 +14,9 @@ const WINDOWS_POWERSHELL = join(
 
 const createLauncherFixture = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-portable-trace-");
-  await mkdir(join(root, "runtime"), { recursive: true });
-  await mkdir(join(root, "app", "scripts"), { recursive: true });
-  await copyFile(process.execPath, join(root, "runtime", "node.exe"));
-  await copyFile(
-    join(process.cwd(), "scripts", "lib", "portable-node-bootstrap.mjs"),
-    join(root, "runtime", "launch.mjs"),
-  );
-  await copyFile(
-    join(process.cwd(), "scripts", "lib", "portable-launcher.ps1"),
-    join(root, "rea.ps1"),
-  );
-  await writeFile(
-    join(root, "app", "scripts", "rea.mjs"),
+  await prepareLauncherProbe(
+    root,
     'console.error(JSON.stringify({ portable_pipe_fixture: { event: "fixture_started" } }));\n',
-    "utf8",
   );
   return root;
 };
