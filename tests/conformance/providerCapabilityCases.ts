@@ -196,6 +196,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   rustBinary: { cases: ["tests/acceptance/rustBinaryCli.test.ts"] },
   signalRecording: { cases: ["tests/boundary/mcp/signalRecordingMcp.test.ts"] },
+  solanaProgram: { cases: ["tests/boundary/mcp/solanaProgramMcp.test.ts"] },
   sqliteDatabase: { cases: ["tests/acceptance/sqliteDatabaseCli.test.ts"] },
   v8CodeCache: { cases: ["tests/acceptance/v8CodeCacheCli.test.ts"] },
   wasmArtifact: { cases: ["tests/boundary/mcp/wasmArtifactMcp.test.ts"] },

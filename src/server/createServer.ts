@@ -196,6 +196,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    solanaProgram,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -485,6 +486,7 @@ export const createServer = (
         v8CodeCache,
         wasmArtifact,
         apkSignature,
+        solanaProgram,
         sqliteDatabase,
         packetCapture,
         signalRecording,
