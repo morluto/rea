@@ -5,7 +5,10 @@ import { getHeapStatistics } from "node:v8";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  type ResourceConstraintRecovery,
+} from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { Deadline } from "../domain/deadline.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
@@ -76,18 +79,29 @@ export const guestFileAnswerCeiling = (): number => heapQuarter();
 export const guestFileAnswerWorkingBytes = (answerCeiling: number): number =>
   Math.floor(answerCeiling / GUEST_FILE_ANSWER_COPIES);
 
-const guestFileAnswerLimits = (
+const guestFileAnswerError = (
   fileBytes: number,
   files: number,
   answerCeiling: number,
-): Readonly<Record<string, JsonValue>> => ({
-  guest_file_bytes: fileBytes,
-  file_count: files,
-  answer_ceiling_bytes: answerCeiling,
-  answer_working_bytes: guestFileAnswerWorkingBytes(answerCeiling),
-  answer_copies: GUEST_FILE_ANSWER_COPIES,
-  ceiling_source: GUEST_FILE_ANSWER_SOURCE,
-});
+  remediation: string,
+  limits: Readonly<Record<string, JsonValue>>,
+  recovery: ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    "data/get",
+    "memory",
+    remediation,
+    {
+      guest_file_bytes: fileBytes,
+      file_count: files,
+      answer_ceiling_bytes: answerCeiling,
+      answer_working_bytes: guestFileAnswerWorkingBytes(answerCeiling),
+      answer_copies: GUEST_FILE_ANSWER_COPIES,
+      ceiling_source: GUEST_FILE_ANSWER_SOURCE,
+      ...limits,
+    },
+    recovery,
+  );
 
 /**
  * Refuse a data/get whose base64 answer, counted once for each copy the parse
@@ -103,14 +117,12 @@ export const guestFileAnswerRefusal = (
   const workingBytes = guestFileAnswerWorkingBytes(answerCeiling);
   if (answerBytes <= workingBytes) return undefined;
   const remediation = `This data/get answer is limited to ${String(workingBytes)} wire bytes, one quarter of this process's V8 heap divided by ${String(GUEST_FILE_ANSWER_COPIES)} copies held while the answer is parsed (source ${GUEST_FILE_ANSWER_SOURCE}; the heap quarter is ${String(answerCeiling)} bytes). The computer reported ${String(fileBytes)} file bytes across ${String(files)} paths, which expand to ${String(answerBytes)} bytes once each file is base64 and its envelope is counted. The reported size does not raise the ceiling. Restart REA with a larger Node --max-old-space-size so this heap quarter covers the answer.`;
-  return new AnalysisResourceConstraintError(
-    "data/get",
-    "memory",
+  return guestFileAnswerError(
+    fileBytes,
+    files,
+    answerCeiling,
     remediation,
-    {
-      ...guestFileAnswerLimits(fileBytes, files, answerCeiling),
-      answer_bytes: answerBytes,
-    },
+    { answer_bytes: answerBytes },
     fixedAllowanceOptions(
       "The AgentEnv guest-file answer working allowance",
       "report",
@@ -152,14 +164,12 @@ const retainGuestFiles = (
   const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. Correct the guest's file-size report before trying again.`;
   return {
     ok: false,
-    error: new AnalysisResourceConstraintError(
-      "data/get",
-      "memory",
+    error: guestFileAnswerError(
+      reportedBytes,
+      files,
+      answerCeiling,
       remediation,
-      {
-        ...guestFileAnswerLimits(reportedBytes, files, answerCeiling),
-        decoded_file_bytes: decodedBytes,
-      },
+      { decoded_file_bytes: decodedBytes },
       { remediationAction: remediation, retryable: false },
     ),
   };
