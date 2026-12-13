@@ -22,7 +22,6 @@ import {
   isLegacyMipsAdmission,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
-  isGhidraMipsGnuFloatTarget,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
@@ -86,19 +85,6 @@ export const ghidraPinnedLanguage = (
   ghidraArmLanguageOverride(target) ??
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
-
-/** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
-export const ghidraEffectiveImportLanguage = (
-  target: BinaryTarget,
-  configured: GhidraLanguageOverride | undefined,
-  pinned: GhidraLanguageOverride | undefined,
-): GhidraLanguageOverride | undefined =>
-  configured !== undefined &&
-  configured.compilerSpecId === undefined &&
-  pinned?.languageId === configured.languageId &&
-  isGhidraMipsGnuFloatTarget(target)
-    ? pinned
-    : (configured ?? pinned);
 
 /** Policy conflicts belong to the selected settings, not to the target's support. */
 const languageOverrideConflict = (
@@ -299,11 +285,7 @@ export const resolveGhidraAnalysisProfile = async (
         pinnedLanguage,
       ),
     );
-  const selectedLanguage = ghidraEffectiveImportLanguage(
-    target,
-    languageOverride,
-    pinnedLanguage,
-  );
+  const selectedLanguage = languageOverride ?? pinnedLanguage;
   // DOS imports already force an admitted loader, language, and context.
   if (dos && languageOverride !== undefined)
     return Promise.resolve(

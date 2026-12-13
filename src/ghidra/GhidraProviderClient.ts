@@ -43,7 +43,6 @@ import {
   ghidraSeedLimitations,
 } from "./GhidraAnalysisSeeds.js";
 import {
-  ghidraEffectiveImportLanguage,
   ghidraPinnedLanguage,
   ghidraProfileDisabledAnalyzers,
   ghidraProfileLanguageOverride,
@@ -65,7 +64,6 @@ import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
-  ghidraMipsGnuFloatLimitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
   ghidraMipsElfImageBaseCommitment,
@@ -561,11 +559,7 @@ export const createGhidraProviderClient = (input: {
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,
-      ghidraEffectiveImportLanguage(
-        target,
-        config.ghidraLanguageOverride,
-        targetLanguage,
-      ),
+      config.ghidraLanguageOverride ?? targetLanguage,
     )
   )
     return err(
@@ -683,10 +677,9 @@ export const createGhidraProviderClient = (input: {
           "Floating-point ABI semantics are unverified for this recordless legacy admission.",
         ]
       : []),
-    ...ghidraMipsGnuFloatLimitations(target),
-    // The header-only release 1 profile carries no floating-point commitment.
-    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header" &&
-    committedProfile.parameters.mips_fp_abi_basis === undefined
+    // Admission to this basis already required an inspected absence of the
+    // ABI flags record, so the profile basis alone decides the limitation.
+    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header"
       ? [
           "The ELF header declares o32. No ABI flags record was found; the default compiler specification does not verify floating-point argument or return storage.",
         ]

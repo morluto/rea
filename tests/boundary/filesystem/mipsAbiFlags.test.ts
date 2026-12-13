@@ -413,11 +413,11 @@ it("keeps absent ABI declarations unknown and refuses provider admission", async
   assert.match(
     ghidraMipsUnsupportedReason(target({ ...metadata(), abiFlags: null })) ??
       "",
-    /requires an explicit, supported GNU floating-point ABI attribute/u,
+    /inspected ABI/u,
   );
   assert.match(
     ghidraMipsUnsupportedReason(target(metadata())) ?? "",
-    /ABI flags record has not been inspected/u,
+    /inspected ABI/u,
   );
 });
 it("rejects contradictory program and section ABI declarations", async () => {
@@ -548,10 +548,7 @@ it("keeps missing ABI data unknown through the public target resolver", async ()
   bytes.writeUInt32LE(0, 172);
   const resolved = await resolveFixture(bytes);
   assert.equal(resolved.mips.abiFlags, null);
-  assert.match(
-    ghidraMipsUnsupportedReason(resolved) ?? "",
-    /requires an explicit, supported GNU floating-point ABI attribute/u,
-  );
+  assert.match(ghidraMipsUnsupportedReason(resolved) ?? "", /inspected ABI/u);
 });
 
 it("refuses a declared out-of-file ABI payload before specialized ABI inspection", async () => {
@@ -618,7 +615,7 @@ it.each([
   [1, null],
   [5, null],
   [2, /GNU floating-point ABI attribute/u],
-  [3, /GNU soft-float declaration without a MIPS ABI flags record/u],
+  [3, /GNU floating-point ABI attribute/u],
 ] as const)(
   "applies recordless admission to GNU FP value %i",
   async (fpAbi, reason) => {
