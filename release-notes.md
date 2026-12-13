@@ -236,6 +236,7 @@
 * **cli:** verify retained Evidence digest before reuse ([#19323](https://github.com/morluto/rea/issues/19323)) ([db17610](https://github.com/morluto/rea/commit/db1761055abe40ce2383eaba6582e8a6ae7d0e1b))
 * **comparison:** retain function CFG entry identity ([#14082](https://github.com/morluto/rea/issues/14082)) ([4dccd4d](https://github.com/morluto/rea/commit/4dccd4d252a88a1d479ce92cc86d866904c125ee))
 * **config:** leave environment WABT directory admission to the WASM lane ([75b8a9f](https://github.com/morluto/rea/commit/75b8a9f9ebcd55d3e56cf9d1d112e03c0f347e61))
+* **config:** refuse edits when the backup path is not a regular file ([#19401](https://github.com/morluto/rea/issues/19401)) ([e8edbef](https://github.com/morluto/rea/commit/e8edbefca2f98ed4a6973f2ae99bbfbeb834fe5a))
 * **config:** validate target and loader options before printing MCP registrations ([#9279](https://github.com/morluto/rea/issues/9279)) ([66f0882](https://github.com/morluto/rea/commit/66f0882ece9c4c7b96d7d5633a9622dee27d7de4))
 * **conformance:** validate paired fixture count expectations ([#14125](https://github.com/morluto/rea/issues/14125)) ([81384ec](https://github.com/morluto/rea/commit/81384ecfdc58ea132a0b773d3bf91bdd8e50e7ab))
 * **contracts:** advertise the Frida remote address character set ([#6350](https://github.com/morluto/rea/issues/6350)) ([9a266aa](https://github.com/morluto/rea/commit/9a266aa991b1be57630cf3e6797141298d52e3cc))
