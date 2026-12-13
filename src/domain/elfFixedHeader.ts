@@ -110,7 +110,8 @@ export const admitElfFixedHeaderFacts = (
     flags: facts.flags,
     osAbi: facts.osAbi,
     abiVersion: facts.abiVersion,
-    architecture: elfArchitecture(facts.machine, facts.elfClass) ?? null,
+    architecture:
+      elfArchitecture(facts.machine, facts.elfClass, facts.byteOrder) ?? null,
   });
 };
 
@@ -121,6 +122,7 @@ export const admitElfFixedHeaderFacts = (
 export const elfArchitecture = (
   machine: number,
   elfClass?: 32 | 64,
+  byteOrder?: "little" | "big",
 ): ElfArchitecture | undefined => {
   switch (machine) {
     case 3:
@@ -137,6 +139,8 @@ export const elfArchitecture = (
       return elfClass === 64 ? "powerpc" : undefined;
     case 40:
       return "arm";
+    case 43: // EM_SPARCV9 has one header-driven language only for ELF64 BE.
+      return elfClass === 64 && byteOrder === "big" ? "sparc" : undefined;
     case 164: // EM_HEXAGON: Qualcomm Hexagon DSP (QDSP6).
       return "hexagon";
     case 94: // EM_XTENSA: Tensilica Xtensa.

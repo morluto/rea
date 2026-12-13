@@ -217,6 +217,7 @@ const HOPPER_ARCHITECTURE_FLAGS = {
   powerpc: null,
   m68k: "raw-only",
   hexagon: null,
+  sparc: null,
   xtensa: null,
   "8051": "raw-only",
 } as const satisfies Record<BinaryArchitecture, string | null>;

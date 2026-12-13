@@ -98,6 +98,11 @@ export type ExecutableMetadata =
     }
   | {
       readonly format: "elf";
+      readonly architecture: "sparc";
+      readonly availableArchitectures: readonly "sparc"[];
+    }
+  | {
+      readonly format: "elf";
       readonly architecture: "xtensa";
       readonly availableArchitectures: readonly "xtensa"[];
       readonly xtensa: XtensaElfMetadata;
@@ -598,6 +603,12 @@ const parseElf = (
           });
   }
   if (architecture === "hexagon")
+    return ok({
+      format: "elf",
+      architecture,
+      availableArchitectures: [architecture],
+    });
+  if (architecture === "sparc")
     return ok({
       format: "elf",
       architecture,

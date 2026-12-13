@@ -34,6 +34,7 @@ export const BINARY_ARCHITECTURES = [
   "powerpc",
   "m68k",
   "hexagon",
+  "sparc",
   "xtensa",
   "8051",
 ] as const;
@@ -131,6 +132,7 @@ export const HEADER_ARCHITECTURE_EXCLUSIONS = [
   ...ELF_METADATA_ARCHITECTURES,
   ...RAW_ONLY_ARCHITECTURES,
   "hexagon",
+  "sparc",
   "arm64_32",
 ] as const satisfies readonly BinaryArchitecture[];
 
@@ -457,6 +459,7 @@ export type BinaryTarget =
       readonly powerpc: ElfFamilyMetadata;
     })
   | ElfFamilyTarget<"hexagon">
+  | ElfFamilyTarget<"sparc">
   | (ElfFamilyTarget<"xtensa"> & {
       /** The header does not identify the core configuration. */
       readonly xtensa: XtensaElfMetadata;

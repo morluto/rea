@@ -69,6 +69,7 @@ const IDA_ARCHITECTURES = {
   powerpc: "ghidra",
   m68k: "unsupported",
   hexagon: "ghidra",
+  sparc: "ghidra",
   xtensa: "unsupported",
   "8051": "unsupported",
 } as const satisfies Record<

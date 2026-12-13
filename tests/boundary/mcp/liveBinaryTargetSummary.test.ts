@@ -56,6 +56,12 @@ const targets: readonly BinaryTarget[] = [
   {
     ...executable,
     format: "elf",
+    architecture: "sparc",
+    availableArchitectures: ["sparc"],
+  },
+  {
+    ...executable,
+    format: "elf",
     architecture: "xtensa",
     availableArchitectures: ["xtensa"],
     xtensa: elf,
@@ -123,6 +129,16 @@ const targets: readonly BinaryTarget[] = [
   })),
 ];
 const impossible = [
+  ...(
+    [
+      "pe",
+      "mach-o",
+      "mach-o-universal",
+      "dos-mz",
+      "dos-com",
+      "raw-binary",
+    ] as const
+  ).map((format) => ({ kind: "executable", format, architecture: "sparc" })),
   ...(["pe", "mach-o", "mach-o-universal", "dos-mz", "dos-com"] as const).map(
     (format) => ({ kind: "executable", format, architecture: "xtensa" }),
   ),
