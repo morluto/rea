@@ -1,3 +1,4 @@
+import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
@@ -10,6 +11,30 @@ import { artifactInspectionResultSchema } from "../../src/domain/artifactInspect
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+cliTest.for([
+  "https://git-lfs.github.com/spec/v1",
+  "https://hawser.github.com/spec/v1",
+  "http://git-media.io/v/2",
+])(
+  "reports Git LFS pointer version %s at the artifact inspection boundary",
+  async (version, { cli }) => {
+    const root = await createTestTempDirectory("rea-lfs-pointer-cli-");
+    const path = join(root, "texture.ktx2");
+    const oid = `sha256:${"a".repeat(64)}`;
+    await writeFile(path, `version ${version}\noid ${oid}\nsize 261536\n`);
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      details: {
+        diagnostics: { git_lfs: { oid, size_bytes: "261536" } },
+      },
+      remediation: { action: expect.stringContaining("materialized file") },
+    });
+  },
+);
 
 cliTest
   .skipIf(process.platform === "win32")
@@ -55,7 +80,9 @@ cliTest
       ],
     });
     expect(projection.exitCode, projection.stdout + projection.stderr).toBe(0);
-    expect(parseEvidence(projection.json).subject?.format).toBe("apk");
+    expect(fileIdentity(parseEvidence(projection.json).subject).format).toBe(
+      "apk",
+    );
     const extracted = await cli.run({
       arguments: ["extract-artifact", selected, "--json"],
     });

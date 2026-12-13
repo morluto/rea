@@ -5,17 +5,16 @@ import { fitFixture } from "../../src/artifacts/fit/FitImage.fixture.js";
 import {
   cells,
   dtString,
-} from "../../src/firmware/devicetree/Devicetree.fixture.js";
-import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
+} from "../../src/domain/firmware/devicetree.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it("compares FIT declarations while preserving layout independence and unknowns", async () => {
   const root = await createTestTempDirectory("rea-fit-comparison-");
-  const { call } = await connectLocalToolsMcp({
+  const { call, compare } = await connectArtifactComparisonMcp({
     REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
     REA_MCP_TOOL_FAMILIES: "artifact,application,session",
   });
@@ -79,13 +78,6 @@ it("compares FIT declarations while preserving layout independence and unknowns"
     const response = await call("inspect_artifact", {});
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     return parseEvidence(response.structuredContent);
-  };
-  const compare = async (left: Evidence, right: Evidence) => {
-    const response = await call("compare_artifacts", { left, right });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    return artifactComparisonResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
   };
   const occurrence = (evidence: Evidence) => {
     const inspection = artifactInspectionResultSchema.parse(

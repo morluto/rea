@@ -80,6 +80,13 @@ below its block count is present at the same count of addresses. If some numbers
 appear at more addresses than others, a copy may have lost a block, so coverage
 is unknown and a limitation names the group.
 
+Raspberry Pi picotool deliberately prepends one RP2350-E10 workaround block
+whose number is 0 and declared block count is 2. Blocks matching picotool's
+[`check_abs_block`](https://github.com/raspberrypi/picotool/blob/2041936441b48a3cc53ae3da9e805229fe8f4e18/elf2uf2/elf2uf2.cpp#L139-L150)
+are complete on their own. The reader preserves their bytes and payload regions
+and explains this exception in a limitation. A group containing an ordinary
+absolute block still needs its declared block numbers.
+
 ## UF2 facts, limitations and failures
 
 | Situation                                                     | Outcome                                                                                        |
@@ -127,13 +134,13 @@ its declaration, so the same bytes moved to another device memory are
 
 Root `format_metadata` (`dfuse`) records:
 
-| Field                                                | Meaning                                                                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `image_size`, `target_count`                         | `DFUImageSize` and `bTargets` from the prefix                                   |
-| `element_count`, `empty_element_count`, `data_bytes` | All elements, elements of 0 bytes (which have no entry), and element data bytes |
-| `overlapping_element_count`                          | Elements that overlap an earlier element of the same alternate setting          |
-| `device_version`, `product_id`, `vendor_id`          | `bcdDevice`, `idProduct` and `idVendor` from the suffix                         |
-| `suffix_crc`, `computed_crc`                         | The stored `dwCRC`, and the same CRC computed over every byte before it         |
+| Field                                                | Meaning                                                                                     |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `image_size`, `target_count`                         | `DFUImageSize` and `bTargets` from the prefix                                               |
+| `element_count`, `empty_element_count`, `data_bytes` | All elements, elements of 0 bytes (which have no entry), and element data bytes             |
+| `overlapping_element_count`                          | Elements that overlap an earlier element in address order within the same alternate setting |
+| `device_version`, `product_id`, `vendor_id`          | `bcdDevice`, `idProduct` and `idVendor` from the suffix                                     |
+| `suffix_crc`, `computed_crc`                         | The stored `dwCRC`, and the same CRC computed over every byte before it                     |
 
 Recognition already requires `bVersion` 1 and `bcdDFU` `0x011A`, so they are
 not repeated. The DFU suffix CRC is CRC-32 without the final inversion, as

@@ -5,6 +5,8 @@ import { safeParseJson } from "./safeJson.js";
 import { jsonStringByteLength } from "./jsonStringByteLength.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import { err, ok, type Result } from "./result.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 const jsonValueTypeSchema = z.enum([
   "object",
@@ -80,17 +82,9 @@ export const inferJsonShape = (
     throw new RangeError(
       "JSON shape byte allowance must be a non-negative safe integer",
     );
-  let text: string;
-  try {
-    text =
-      typeof source === "string"
-        ? source
-        : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-            source,
-          );
-  } catch {
-    return err({ kind: "invalid-json" });
-  }
+  const text =
+    typeof source === "string" ? source : decodeUtf8PreservingBomOrNull(source);
+  if (text === null) return err({ kind: "invalid-json" });
   const parsed = safeParseJson(text);
   if (!parsed.ok) return err({ kind: "invalid-json" });
   const root = parsed.value;
@@ -101,18 +95,15 @@ export const inferJsonShape = (
     max_depth_observed: 0,
     properties: [],
   });
-  let requiredBytesAtLeast = serializedBytes;
   const capacity = (): Result<never, JsonShapeFailure> =>
     err({
       kind: "capacity",
       maximumBytes,
-      requiredBytesAtLeast,
+      requiredBytesAtLeast: serializedBytes,
     });
   const reserve = (bytes: number): boolean => {
-    requiredBytesAtLeast = serializedBytes + bytes;
-    if (requiredBytesAtLeast > maximumBytes) return false;
-    serializedBytes = requiredBytesAtLeast;
-    return true;
+    serializedBytes += bytes;
+    return serializedBytes <= maximumBytes;
   };
   if (serializedBytes > maximumBytes) return capacity();
   const rootShape: ShapeNode = {
@@ -266,20 +257,11 @@ export const parseJsonObject = (
 export const jsonValueType = (value: unknown): JsonValueType => {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
-  switch (typeof value) {
-    case "string":
-      return "string";
-    case "number":
-      return "number";
-    case "boolean":
-      return "boolean";
-    default:
-      return "object";
-  }
+  const type = typeof value;
+  return type === "string" || type === "number" || type === "boolean"
+    ? type
+    : "object";
 };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Reverse sibling order for the traversal stack; array elements sort first. */
 const orderedChildren = (node: ShapeNode): ShapeNode[] =>

@@ -1,35 +1,30 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
+import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
 import {
   nativeExportsSchema,
   peNativeExportsSchema as pe,
   elfNativeExportsSchema as elf,
   type NativeExports,
 } from "../native/nativeExports.js";
-import { err, ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  assertOwnedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
 const issue = pe.shape.issues.element;
+const fieldsByFormat = { pe: peRow.keyof(), elf: elfRow.keyof() };
 const sourceIndex = { source_index: z.int().nonnegative() };
-const page = {
-  kind: z.literal("native-exports"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const page = analysisViewPageFields("native-exports");
 
 /** Exact names preserve all versions/aliases; indices are scoped to the complete parent. */
 export const nativeExportsViewRequestSchema = z.discriminatedUnion(
@@ -44,8 +39,13 @@ export const nativeExportsViewRequestSchema = z.discriminatedUnion(
         .describe(
           "Exact PE names, or UTF-8 ELF source names. ELF display fallbacks and names with unknown encoding are not identities; use indices for those rows. Omitted includes all names; [] matches none.",
         ),
+      name_prefixes: namePrefixesSchema(
+        "PE names or UTF-8 ELF source names; ELF names that are not valid UTF-8 never match",
+      ),
       indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(z.union([peRow.keyof(), elfRow.keyof()])).optional(),
+      fields: z
+        .array(z.union([fieldsByFormat.pe, fieldsByFormat.elf]))
+        .optional(),
     }),
     z.strictObject({
       ...page,
@@ -57,19 +57,7 @@ export const nativeExportsViewRequestSchema = z.discriminatedUnion(
 
 export const nativeExportsViewItemsSchema = z.union([
   z.array(peRow.partial().extend(sourceIndex)),
-  z.array(
-    elfRow.partial().extend({
-      ...sourceIndex,
-      // Historical defaults normalize complete source rows, never omitted columns.
-      name_bytes_base64: elfRow.shape.name_bytes_base64
-        .removeDefault()
-        .optional(),
-      name_utf8_decodable: elfRow.shape.name_utf8_decodable
-        .removeDefault()
-        .optional(),
-      visibility: elfRow.shape.visibility.removeDefault().optional(),
-    }),
-  ),
+  z.array(elfRow.partial().extend(sourceIndex)),
   z.array(issue.extend(sourceIndex)),
 ]);
 
@@ -84,180 +72,117 @@ export const nativeExportsSummarySchema = z.discriminatedUnion("format", [
   elf.omit({ exports: true, issues: true, limitations: true }).extend(counts),
 ]);
 
-const readReport = createAnalysisViewResultReader(nativeExportsSchema);
+type ExportRow = NativeExports["exports"][number];
 
-/** Read selected export facts without reopening the artifact or reinterpreting its tables. */
-export const projectNativeExportsView = (
-  parent: AnalysisViewParent,
-  view: AdmittedView,
-) => {
-  const invalid = (message: string) =>
-    err(
-      analysisViewInputError([
-        { path: ["view"], reason: "invalid_value", message },
-      ]),
-    );
-  if (view.kind !== "summary" && view.kind !== "native-exports")
-    return invalid(
-      "Native export Evidence supports summary and native-exports views.",
-    );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof nativeExportsViewRequestSchema>
-  >(view, "summary", "native-exports");
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const { exports, issues, limitations, ...identity } = report;
-  const summary = {
-    ...identity,
-    export_count: exports.length,
-    issue_count: issues.length,
-    limitation_count: limitations.length,
-  };
-  const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_native_exports" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
-    unknowns:
-      report.coverage.status === "complete"
-        ? []
-        : [
-            report.coverage.reason ??
-              "Export-table coverage is incomplete; no-match pages do not prove absence.",
-          ],
-  };
-  if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(exports.length, exports.length),
-    });
-  const indices =
-    view.indices === undefined ? undefined : new Set(view.indices);
-  if (view.collection === "issues") {
-    const selected =
-      indices === undefined
-        ? {
-            rows: issues
-              .slice(view.offset, view.offset + view.limit)
-              .map((row, index) => ({
-                ...row,
-                source_index: view.offset + index,
-              })),
-            total: issues.length,
-          }
-        : selectViewRows(
-            issues,
-            view,
-            (_, index) => indices.has(index),
-            (row, source_index) => ({ ...row, source_index }),
-          );
-    return ok({
-      ...shared,
-      kind: "native-exports" as const,
-      view,
-      exports: summary,
-      items: selected.rows,
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
-  }
-  const allowed =
-    report.format === "pe" ? peRow.keyof().options : elfRow.keyof().options;
-  const fields =
-    view.fields === undefined ? allowed : [...new Set(view.fields)];
-  const allowedFields: readonly string[] = allowed;
-  if (fields.some((field) => !allowedFields.includes(field)))
-    return invalid(
-      `Selected export fields do not belong to ${report.format}; available fields: ${allowed.join(", ")}.`,
-    );
-  const names = view.names === undefined ? undefined : new Set(view.names);
+/**
+ * Match exact names and name prefixes with the identity rules of each format.
+ * ELF identities are bytes: a non-ASCII name compares its exact UTF-8 bytes,
+ * and a name that is not valid UTF-8 has no text to match.
+ */
+const exportNameMatcher = (
+  selectedNames: readonly string[] | undefined,
+  prefixes: readonly string[] | undefined,
+): ((row: ExportRow) => boolean) | undefined => {
+  const names = filterSet(selectedNames);
+  const matchesTextName = nameFilter(names, prefixes);
+  if (matchesTextName === undefined) return undefined;
   const encodedNames =
     names === undefined
       ? undefined
       : new Set(
-          [...names].flatMap((name) => {
-            const bytes = Buffer.from(name, "utf8");
-            return bytes.toString("utf8") === name
-              ? [bytes.toString("base64")]
-              : [];
-          }),
+          [...names].flatMap((name) =>
+            hasUnpairedSurrogate(name)
+              ? []
+              : [Buffer.from(name, "utf8").toString("base64")],
+          ),
         );
-  if (
-    names !== undefined &&
-    names.size > 0 &&
-    report.format === "elf" &&
-    report.exports.some(
-      (row) =>
-        row.name_utf8_decodable === null ||
-        (row.name_utf8_decodable &&
-          row.name_bytes_base64 === null &&
-          !/^[\x00-\x7f]*$/u.test(row.name)),
-    )
-  )
-    shared.unknowns.push(
-      "Some ELF names lack retained encoding facts and cannot be matched by UTF-8 identity; select their source indices. A no-match page does not establish their absence.",
+  // An unpaired surrogate has no exact UTF-8 bytes to compare.
+  const prefixBytes = prefixes?.flatMap((prefix) =>
+    hasUnpairedSurrogate(prefix) ? [] : [Buffer.from(prefix, "utf8")],
+  );
+  return (row) => {
+    if (!("name_utf8_decodable" in row)) return matchesTextName(row.name);
+    if (!row.name_utf8_decodable) return false;
+    const encoded = row.name_bytes_base64;
+    if (encoded === null) return matchesTextName(row.name);
+    if (encodedNames?.has(encoded) === false) return false;
+    if (prefixBytes === undefined) return true;
+    const bytes = Buffer.from(encoded, "base64");
+    return prefixBytes.some(
+      (prefix) =>
+        bytes.length >= prefix.length &&
+        bytes.subarray(0, prefix.length).equals(prefix),
     );
-  // A projected decoded name still carries its exact bytes and encoding qualification.
-  const columns = new Set<string>(fields);
-  if (report.format === "elf" && columns.has("name")) {
-    columns.add("name_bytes_base64");
-    columns.add("name_utf8_decodable");
-  }
-  const rows: readonly NativeExports["exports"][number][] = exports;
-  const projectRow = (
-    row: NativeExports["exports"][number],
-    source_index: number,
-  ) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(([key]) => columns.has(key)),
-    ),
-    source_index,
-  });
-  // Unfiltered pages use the owner's original order directly; no whole-table scan.
-  const selected =
-    names === undefined && indices === undefined
-      ? {
-          rows: rows
-            .slice(view.offset, view.offset + view.limit)
-            .map((row, index) => projectRow(row, view.offset + index)),
-          total: rows.length,
-        }
-      : selectViewRows(
+  };
+};
+
+/** Read selected export facts without reopening the artifact or reinterpreting its tables. */
+export const projectNativeExportsView = createReportProjector(
+  nativeExportsSchema,
+  ["summary", "native-exports"],
+  "Native export Evidence supports summary and native-exports views.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof nativeExportsViewRequestSchema>,
+    report,
+  ) => {
+    const { exports, issues, limitations, ...identity } = report;
+    const summary = {
+      ...identity,
+      export_count: exports.length,
+      issue_count: issues.length,
+      limitation_count: limitations.length,
+    };
+    const shared = {
+      ...artifactReportContext(parent, "inspect_native_exports", report),
+      unknowns:
+        report.coverage.status === "complete"
+          ? []
+          : [
+              report.coverage.reason ??
+                "Export-table coverage is incomplete; no-match pages do not prove absence.",
+            ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, summary, exports.length);
+    const details = { exports: summary };
+    const candidateIndices = filterSet(view.indices);
+    const owner = itemsPageOwner(
+      parent.evidenceId,
+      `native export ${view.collection}`,
+      { ...shared, kind: view.kind, view, ...details },
+    );
+    const deliverPage = <Row, Item>(
+      rows: readonly Row[],
+      project: (row: Row, sourceIndex: number) => Item,
+      matches?: (row: Row) => boolean,
+    ) =>
+      selectedReportView(
+        shared,
+        view,
+        details,
+        selectByteBoundedViewRowsWithSingleRowFallback(
           rows,
           view,
-          (row, index) =>
-            (indices === undefined || indices.has(index)) &&
-            (names === undefined ||
-              ("name_utf8_decodable" in row
-                ? row.name_utf8_decodable === true &&
-                  (row.name_bytes_base64 !== null
-                    ? encodedNames!.has(row.name_bytes_base64)
-                    : /^[\x00-\x7f]*$/u.test(row.name) && names.has(row.name))
-                : row.name !== null && names.has(row.name))),
-          projectRow,
-        );
-  return ok({
-    ...shared,
-    kind: "native-exports" as const,
-    view,
-    exports: summary,
-    items: selected.rows,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
-};
+          { matches, project, candidateIndices },
+          owner,
+        ),
+      );
+    if (view.collection === "issues") return deliverPage(issues, indexedRow);
+    const allowed: readonly string[] = fieldsByFormat[report.format].options;
+    if (view.fields?.some((field) => !allowed.includes(field)))
+      return invalidAnalysisView(
+        `Selected export fields do not belong to ${report.format}; available fields: ${allowed.join(", ")}.`,
+      );
+    // A projected decoded name still carries its exact bytes and encoding qualification.
+    const columns = new Set<string>(view.fields ?? allowed);
+    if (report.format === "elf" && columns.has("name")) {
+      columns.add("name_bytes_base64");
+      columns.add("name_utf8_decodable");
+    }
+    const projectRow = (row: ExportRow, sourceIndex: number) =>
+      indexedRow(pickFields(row, columns), sourceIndex);
+    const matchesName = exportNameMatcher(view.names, view.name_prefixes);
+    return deliverPage(exports, projectRow, matchesName);
+  },
+);

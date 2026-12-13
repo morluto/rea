@@ -17,7 +17,11 @@
     ".": {
       "package-name": "rea-agents",
       "extra-files": [
-        { "type": "generic", "path": "docs/installation.md" },
+        { "type": "generic", "path": "docs/getting-started/installation.md" },
+        {
+          "type": "generic",
+          "path": "examples/github-actions/rea-analysis.yml"
+        },
         {
           "type": "generic",
           "path": "src/generatedPackageMetadata.ts"
@@ -50,6 +54,16 @@
         {
           "type": "json",
           "path": ".codex-plugin/mcp.json",
+          "jsonpath": "$.mcpServers.rea.args[1]"
+        },
+        {
+          "type": "json",
+          "path": ".cursor-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "mcp.json",
           "jsonpath": "$.mcpServers.rea.args[1]"
         },
         {

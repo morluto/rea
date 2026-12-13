@@ -31,21 +31,17 @@ const geminiWorkspace = async (cli: TestCli) => {
   const originalUser = await readFile(user);
   const run = (arguments_: readonly string[]) =>
     cli.run({ arguments: arguments_, cwd: project, environment });
-  return { workspace, user, originalUser, environment, run };
-};
-
-cliTest(
-  "Gemini does not require workspace trust until workspace settings exist",
-  async ({ cli }) => {
-    const fixture = await geminiWorkspace(cli);
-    const trust = join(dirname(fixture.user), "trustedFolders.json");
-    fixture.environment.GEMINI_CLI_TRUSTED_FOLDERS_PATH = trust;
-    for (const text of ["{}", "{ not json"]) {
-      await writeFile(trust, text);
-      const setup = await fixture.run(setupArguments);
+  return {
+    project,
+    workspace,
+    user,
+    environment,
+    run,
+    async expectReadyRegistration() {
+      const setup = await run(setupArguments);
       expect(setup.exitCode, setup.stdout).toBe(0);
       expect(setup.json).toMatchObject({ status: "ready", appliedActions: [] });
-      const doctor = await fixture.run(doctorArguments);
+      const doctor = await run(doctorArguments);
       expect(doctor.exitCode, doctor.stdout).toBe(0);
       expect(doctor.json).toMatchObject({
         healthy: true,
@@ -59,44 +55,112 @@ cliTest(
           ]),
         },
       });
+    },
+    async expectBlockedRegistration(
+      state: "invalid" | "stale",
+      diagnostic: string,
+    ) {
+      const setup = await run(setupArguments);
+      expect(setup.exitCode, setup.stdout).toBe(1);
+      expect(setup.json).toMatchObject({
+        status: "needs_human",
+        plannedActions: [],
+        appliedActions: [],
+        remediation: expect.stringContaining(diagnostic),
+      });
+      const doctor = await run(doctorArguments);
+      expect(doctor.exitCode, doctor.stdout).toBe(1);
+      expect(doctor.json).toMatchObject({
+        healthy: false,
+        identity: {
+          registrations: expect.arrayContaining([
+            expect.objectContaining({
+              client: "gemini_cli",
+              state,
+              remediation: expect.stringContaining(diagnostic),
+            }),
+          ]),
+        },
+      });
+    },
+    async expectUserUnchanged() {
+      expect(Buffer.compare(await readFile(user), originalUser)).toBe(0);
+    },
+  };
+};
+
+for (const scenario of [
+  ...["/", "/."].flatMap((suffix) =>
+    [false, true].map((trusted) => ({
+      name: `the final normalized rule (${suffix}, trusted: ${String(trusted)})`,
+      trusted,
+      rules: (project: string) =>
+        Object.fromEntries([
+          [`${project}${suffix}`, trusted ? "DO_NOT_TRUST" : "TRUST_FOLDER"],
+          [project, trusted ? "TRUST_FOLDER" : "DO_NOT_TRUST"],
+        ]),
+    })),
+  ),
+  ...["__proto__", "ordinary"].map((child) => ({
+    name: `the relative TRUST_PARENT rule ${child}`,
+    trusted: true,
+    rules: () => Object.fromEntries([[child, "TRUST_PARENT"]]),
+  })),
+  {
+    name: "the more specific TRUST_PARENT key",
+    trusted: true,
+    rules: (project: string) =>
+      Object.fromEntries([
+        [project, "DO_NOT_TRUST"],
+        [join(project, "child"), "TRUST_PARENT"],
+      ]),
+  },
+])
+  cliTest(`Gemini setup and doctor honor ${scenario.name}`, async ({ cli }) => {
+    const fixture = await geminiWorkspace(cli);
+    const trust = fixture.environment.GEMINI_CLI_TRUSTED_FOLDERS_PATH;
+    if (trust === undefined) throw new Error("Expected a trust-file path");
+    const trustText = JSON.stringify(scenario.rules(fixture.project));
+    const workspaceText = JSON.stringify({ mcp: { excluded: ["rea"] } });
+    await writeFile(trust, trustText);
+    await writeFile(fixture.workspace, workspaceText);
+
+    const setup = await fixture.run(setupArguments);
+    expect(setup.exitCode, setup.stdout).toBe(scenario.trusted ? 1 : 0);
+    expect(setup.json).toMatchObject({
+      status: scenario.trusted ? "needs_human" : "ready",
+      appliedActions: [],
+    });
+    const doctor = await fixture.run(doctorArguments);
+    expect(doctor.exitCode, doctor.stdout).toBe(scenario.trusted ? 1 : 0);
+    expect(doctor.json).toMatchObject({ healthy: !scenario.trusted });
+    expect(await readFile(trust, "utf8")).toBe(trustText);
+    expect(await readFile(fixture.workspace, "utf8")).toBe(workspaceText);
+    await fixture.expectUserUnchanged();
+  });
+
+cliTest(
+  "Gemini does not require workspace trust until workspace settings exist",
+  async ({ cli }) => {
+    const fixture = await geminiWorkspace(cli);
+    const trust = join(dirname(fixture.user), "trustedFolders.json");
+    fixture.environment.GEMINI_CLI_TRUSTED_FOLDERS_PATH = trust;
+    for (const text of ["{}", "{ not json"]) {
+      await writeFile(trust, text);
+      await fixture.expectReadyRegistration();
       await expect(access(fixture.workspace)).rejects.toMatchObject({
         code: "ENOENT",
       });
       expect(await readFile(trust, "utf8")).toBe(text);
-      expect(
-        Buffer.compare(await readFile(fixture.user), fixture.originalUser),
-      ).toBe(0);
+      await fixture.expectUserUnchanged();
     }
 
     const workspaceText = "{ not json";
     await writeFile(fixture.workspace, workspaceText);
-    const setup = await fixture.run(setupArguments);
-    expect(setup.exitCode, setup.stdout).toBe(1);
-    expect(setup.json).toMatchObject({
-      status: "needs_human",
-      plannedActions: [],
-      appliedActions: [],
-      remediation: expect.stringContaining(trust),
-    });
-    const doctor = await fixture.run(doctorArguments);
-    expect(doctor.exitCode, doctor.stdout).toBe(1);
-    expect(doctor.json).toMatchObject({
-      healthy: false,
-      identity: {
-        registrations: expect.arrayContaining([
-          expect.objectContaining({
-            client: "gemini_cli",
-            state: "invalid",
-            remediation: expect.stringContaining(trust),
-          }),
-        ]),
-      },
-    });
+    await fixture.expectBlockedRegistration("invalid", trust);
     expect(await readFile(fixture.workspace, "utf8")).toBe(workspaceText);
     expect(await readFile(trust, "utf8")).toBe("{ not json");
-    expect(
-      Buffer.compare(await readFile(fixture.user), fixture.originalUser),
-    ).toBe(0);
+    await fixture.expectUserUnchanged();
   },
 );
 
@@ -122,29 +186,11 @@ for (const scenario of [
       const malformed = Buffer.from("{ not json");
       await writeFile(fixture.workspace, malformed);
 
-      const setup = await fixture.run(setupArguments);
-      expect(setup.exitCode, setup.stdout).toBe(0);
-      expect(setup.json).toMatchObject({ status: "ready", appliedActions: [] });
-      const doctor = await fixture.run(doctorArguments);
-      expect(doctor.exitCode, doctor.stdout).toBe(0);
-      expect(doctor.json).toMatchObject({
-        healthy: true,
-        identity: {
-          registrations: expect.arrayContaining([
-            expect.objectContaining({
-              client: "gemini_cli",
-              state: "aligned",
-              remediation: null,
-            }),
-          ]),
-        },
-      });
+      await fixture.expectReadyRegistration();
       expect(Buffer.compare(await readFile(fixture.workspace), malformed)).toBe(
         0,
       );
-      expect(
-        Buffer.compare(await readFile(fixture.user), fixture.originalUser),
-      ).toBe(0);
+      await fixture.expectUserUnchanged();
       await expect(
         access(`${fixture.workspace}.rea.backup`),
       ).rejects.toMatchObject({
@@ -193,37 +239,17 @@ cliTest(
         state: "stale",
         diagnostic: "mcp.excluded",
       },
-    ]) {
+    ] as const) {
       const original = Buffer.from(scenario.text);
       await writeFile(fixture.workspace, original);
-      const setup = await fixture.run(setupArguments);
-      expect(setup.exitCode, setup.stdout).toBe(1);
-      expect(setup.json).toMatchObject({
-        status: "needs_human",
-        plannedActions: [],
-        appliedActions: [],
-        remediation: expect.stringContaining(scenario.diagnostic),
-      });
-      const doctor = await fixture.run(doctorArguments);
-      expect(doctor.exitCode, doctor.stdout).toBe(1);
-      expect(doctor.json).toMatchObject({
-        healthy: false,
-        identity: {
-          registrations: expect.arrayContaining([
-            expect.objectContaining({
-              client: "gemini_cli",
-              state: scenario.state,
-              remediation: expect.stringContaining(scenario.diagnostic),
-            }),
-          ]),
-        },
-      });
+      await fixture.expectBlockedRegistration(
+        scenario.state,
+        scenario.diagnostic,
+      );
       expect(Buffer.compare(await readFile(fixture.workspace), original)).toBe(
         0,
       );
-      expect(
-        Buffer.compare(await readFile(fixture.user), fixture.originalUser),
-      ).toBe(0);
+      await fixture.expectUserUnchanged();
       await expect(
         access(`${fixture.workspace}.rea.backup`),
       ).rejects.toMatchObject({

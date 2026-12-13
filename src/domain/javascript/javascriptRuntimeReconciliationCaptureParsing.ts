@@ -25,7 +25,6 @@ import {
   type JavaScriptRuntimeTargetLocation,
 } from "./javascriptRuntimeObservation.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { Evidence } from "../evidence.js";
 import { parseActiveElectronCapture } from "./javascriptRuntimeReconciliationActive.js";
 import {
@@ -43,31 +42,12 @@ interface RuntimeCaptureBase {
 }
 
 interface NormalizedV8Inspection {
-  readonly target:
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly file_path: string;
-      }
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly url: string;
-      }
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly unresolved_location: Extract<
-          JavaScriptRuntimeObservation["target"]["location"],
-          { kind: "unresolved" }
-        >;
-      };
+  readonly target: {
+    readonly target_id: string;
+    readonly type: string;
+    readonly title: string;
+    readonly attached: boolean | null;
+  } & ReturnType<typeof runtimeLocation>;
   readonly frames: readonly [];
   readonly scripts: {
     readonly items: readonly (Readonly<{
@@ -123,22 +103,6 @@ export type ParsedRuntimeCapture =
         readonly completeness: BrowserCompleteness;
       };
     });
-
-/** Parse only supported passive web/Electron inspection Evidence. */
-export const parseRuntimeCaptures = (
-  observations: readonly unknown[],
-  path: readonly (string | number)[] = ["runtime_observations"],
-): ParsedRuntimeCapture[] =>
-  observations
-    .map((observation, index) =>
-      parseRuntimeCapture(observation, [...path, index]),
-    )
-    .sort((left, right) =>
-      compareUnicodeCodePoints(
-        left.evidence.evidence_id,
-        right.evidence.evidence_id,
-      ),
-    );
 
 /** Authenticate one source before interpreting its runtime capture. */
 export const parseRuntimeCapture = (
@@ -456,41 +420,20 @@ const assertRuntimeParameters = (
       },
   path: readonly (string | number)[],
 ): void => {
-  const common = {
-    target_id: z.string().min(1),
-    include_script_sources: z.boolean(),
-  };
-  if (expected.kind === "browser") {
-    const parameters = parseInputAtPath(
-      z
-        .object({
-          ...common,
-          cdp_endpoint: recordedBrowserObservationEndpointSchema,
-          allowed_origins: browserAllowedOriginsSchema,
-        })
-        .passthrough(),
-      evidence.parameters,
-      [...path, "parameters"],
-    );
-    if (parameters.target_id !== expected.targetId)
-      throw invalidInput(
-        [...path, "parameters", "target_id"],
-        "Runtime Evidence target disagrees with its captured result",
-      );
-    if (!parameters.allowed_origins.includes(expected.targetOrigin))
-      throw invalidInput(
-        [...path, "parameters", "allowed_origins"],
-        "Browser Evidence target is outside its recorded origin scope",
-      );
-    if (expected.sourceIncluded && !parameters.include_script_sources)
-      throw invalidInput(
-        [...path, "parameters", "include_script_sources"],
-        "Runtime Evidence contains source without source-capture selection",
-      );
-    return;
-  }
   const parameters = parseInputAtPath(
-    z.object({ ...common, cdp_endpoint: browserEndpointSchema }).passthrough(),
+    z
+      .object({
+        target_id: z.string().min(1),
+        include_script_sources: z.boolean(),
+        cdp_endpoint:
+          expected.kind === "browser"
+            ? recordedBrowserObservationEndpointSchema
+            : browserEndpointSchema,
+        ...(expected.kind === "browser"
+          ? { allowed_origins: browserAllowedOriginsSchema }
+          : {}),
+      })
+      .passthrough(),
     evidence.parameters,
     [...path, "parameters"],
   );
@@ -498,6 +441,15 @@ const assertRuntimeParameters = (
     throw invalidInput(
       [...path, "parameters", "target_id"],
       "Runtime Evidence target disagrees with its captured result",
+    );
+  if (
+    expected.kind === "browser" &&
+    (!Array.isArray(parameters.allowed_origins) ||
+      !parameters.allowed_origins.includes(expected.targetOrigin))
+  )
+    throw invalidInput(
+      [...path, "parameters", "allowed_origins"],
+      "Browser Evidence target is outside its recorded origin scope",
     );
   if (expected.sourceIncluded && !parameters.include_script_sources)
     throw invalidInput(
