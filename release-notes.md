@@ -341,6 +341,7 @@
 * **javascript:** bound package pattern expansion ([#18611](https://github.com/morluto/rea/issues/18611)) ([78e916a](https://github.com/morluto/rea/commit/78e916ade17ac661284fadd55ed87366f9ca7f9b))
 * **javascript:** bound source-to-bundle view pages by bytes ([#19046](https://github.com/morluto/rea/issues/19046)) ([0ec93e1](https://github.com/morluto/rea/commit/0ec93e1a65f32e27864e8089698ced2e4bce80bd))
 * **javascript:** close recursive call cycles in member mutation analysis ([af2de07](https://github.com/morluto/rea/commit/af2de073f433c303d09723d376bd3427bb942d15))
+* **javascript:** explain manual recovery on unsupported hosts ([#11750](https://github.com/morluto/rea/issues/11750)) ([0635a23](https://github.com/morluto/rea/commit/0635a2301e865102bf11a9455aa83f5724a3324d))
 * **javascript:** explain relation omissions at semantic node ceilings ([#15295](https://github.com/morluto/rea/issues/15295)) ([e8419ac](https://github.com/morluto/rea/commit/e8419acaf51eeeda942f7e721f633c14158b0dfb))
 * **javascript:** keep window-scoped IPC pairs unknown across edits ([bb90145](https://github.com/morluto/rea/commit/bb9014560ee7f1ffa18cd1b1bd7b7a0b064d1797))
 * **javascript:** match unchanged IPC handlers across application versions ([9dfebb7](https://github.com/morluto/rea/commit/9dfebb77d35b249d320e02f86f5bc6c4232f4363))
