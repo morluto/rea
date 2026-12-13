@@ -1,5 +1,4 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { createHash } from "node:crypto";
 import { sha256 as hash } from "../../support/sha256.js";
 import { open, writeFile, symlink, truncate } from "node:fs/promises";
 import { join } from "node:path";
@@ -267,11 +266,7 @@ it.each([8, 24, 40])(
 it("aligns the GGUF data section after an empty tensor directory", async () => {
   const base = ggufFixture({ tensors: [], metadata: [] });
   const dataOffset = Math.ceil(base.header.length / 32) * 32;
-  const bytes = Buffer.concat([
-    base.header,
-    Buffer.alloc(dataOffset - base.header.length),
-  ]);
-  const report = await readFixtureHeader(bytes);
+  const report = await readFixtureHeader(base.bytes);
   expect(report.tensors).toEqual([]);
   expect(report.tensor_data_offset).toBe(dataOffset);
   expect(report.artifact.header_length).toBe(base.header.length);
@@ -880,7 +875,7 @@ it.each([false, true])(
     expect(report.coverage.array_values).toBe("partial");
     expect(report.artifact).toMatchObject({
       bytes_read: fixture.header.length,
-      header_sha256: createHash("sha256").update(fixture.header).digest("hex"),
+      header_sha256: hash(fixture.header),
     });
     expect(report.tensors).toHaveLength(2);
   },
@@ -934,43 +929,87 @@ it.each([
     "header-bytes",
     { maximum_header_bytes: MODEL_HEADER_BYTES },
     `header allowance is ${MODEL_HEADER_BYTES.toLocaleString("en-US")} bytes`,
+    "parser",
+    "bytes",
   ],
   [
     "report-bytes",
     { maximum_report_bytes: MODEL_REPORT_BYTES },
     `report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
+    "bytes",
+    "bytes",
   ],
   [
     "representation-bytes",
     { maximum_representation_bytes: MODEL_REPORT_BYTES },
     `representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
+    "bytes",
+    "bytes",
   ],
   [
     "exact-offset",
     { maximum_exact_offset: Number.MAX_SAFE_INTEGER },
     `offset precision stops at ${String(Number.MAX_SAFE_INTEGER)}`,
+    "parser",
+    undefined,
   ],
   [
     "metadata-nesting",
     { maximum_array_frames: MODEL_METADATA_NESTING },
     `GGUF metadata nesting is limited to ${String(MODEL_METADATA_NESTING)} array frames`,
+    "parser",
+    "array frames",
   ],
   [
     "json-nesting",
     { maximum_json_depth: MODEL_JSON_NESTING },
     `Safetensors JSON nesting is limited to ${String(MODEL_JSON_NESTING)} levels`,
+    "parser",
+    "levels",
   ],
 ] as const)(
-  "projects legacy fields and recovery for %s",
-  (limit, reportedLimits, remediation) => {
+  "projects legacy fields and a typed fixed allowance for %s",
+  (limit, reportedLimits, remediation, kind, unit) => {
     const cause = modelCapacityFailure(limit, "Model allowance exhausted");
     const error = modelCapacityConstraint("inspect_model_artifact", cause);
+    if (error === undefined)
+      throw new Error(`No capacity constraint projected for ${limit}`);
     expect(error).toMatchObject({
       reason: "Model allowance exhausted",
-      remediationAction: expect.stringContaining(remediation),
+      retryable: false,
+      fixedAllowance: {
+        name: expect.stringContaining(remediation),
+        kind,
+        limit: Object.values(reportedLimits)[0],
+      },
       cause,
     });
-    expect(error?.reportedLimits).toEqual(reportedLimits);
+    expect(error.fixedAllowance?.unit).toBe(unit);
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.reportedLimits).toEqual(reportedLimits);
+    // Report and representation refusals can retain partial Evidence, so
+    // their recovery must distinguish it from a complete report instead of
+    // denying that any Evidence record was left to retrieve.
+    const narrowing =
+      kind === "bytes"
+        ? "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed."
+        : undefined;
+    expect(error.fixedAllowance?.narrowing).toBe(narrowing);
+    const projected = projectAnalysisError(error);
+    expect(projected.remediation.action).not.toContain(
+      "does not leave a completed report or Evidence record",
+    );
+    if (narrowing !== undefined)
+      expect(projected.remediation.action).toContain(narrowing);
+    expect(projected.details?.refusal).toEqual({
+      kind: "fixed_ceiling",
+      operation: "inspect_model_artifact",
+      allowance: expect.stringContaining(remediation),
+      allowance_kind: kind,
+      limit: Object.values(reportedLimits)[0],
+      ...(unit === undefined ? {} : { unit }),
+      ...(narrowing === undefined ? {} : { narrowing }),
+    });
   },
 );
 
@@ -1306,6 +1345,14 @@ it("retains GGUF representation capacity when the declared directory can fit", a
     _tag: "AnalysisResourceConstraintError",
     reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
   });
+  // Declared counts were published before the representation charge, so the
+  // refusal retains partial Evidence and its recovery must not deny it.
+  expect(result.error.partialObservation).toBeDefined();
+  const remediation = projectAnalysisError(result.error).remediation.action;
+  expect(remediation).toContain("partial Evidence");
+  expect(remediation).not.toContain(
+    "does not leave a completed report or Evidence record",
+  );
 });
 
 it("retains GGUF declarations and metadata when storage overlap is refused", async () => {

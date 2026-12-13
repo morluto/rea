@@ -7,12 +7,16 @@ import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/m
 import { parseMcpEvidenceBundle } from "../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
+  gradleArtifactSelectorFixtures,
   gradleModuleFixture,
   mavenPomFixture,
   mavenPropertyValuesFixture,
   qualifiedMavenPropertiesFixture,
 } from "../../src/java/MavenGradleMetadata.fixture.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile as tempFile,
+} from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
 const inspectMetadataJson = (cli: TestCli, path: string) =>
@@ -47,9 +51,11 @@ const checkRetainedMavenEvidence = async (
 cliTest(
   "refuses a POM at report_limits.xml_nodes and reports it when raised through CLI and MCP",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-report-limits-");
-    const path = join(root, "pom.xml");
-    await writeFile(path, mavenPomFixture);
+    const path = await tempFile(
+      "rea-maven-report-limits-",
+      "pom.xml",
+      mavenPomFixture,
+    );
     const command = ["inspect-maven-gradle-metadata", path, "--json"];
     const limit = {
       control_kind: "parameter",
@@ -100,10 +106,8 @@ cliTest(
 cliTest(
   "preserves Maven property value characters through CLI, MCP and retained Evidence",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-property-values-");
-    const path = join(root, "pom.xml");
     const bytes = Buffer.from(mavenPropertyValuesFixture);
-    await writeFile(path, bytes);
+    const path = await tempFile("rea-maven-property-values-", "pom.xml", bytes);
     const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
     const cliEvidence = outputSchema.parse(result.json);
@@ -231,10 +235,8 @@ cliTest(
 cliTest(
   "reports a missing child artifact independently of parent group and version through CLI and MCP",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-parent-gap-");
-    const path = join(root, "pom.xml");
     const source = `<project><modelVersion>4.0.0</modelVersion><parent><groupId>example</groupId><artifactId>parent</artifactId><version>1</version></parent></project>`;
-    await writeFile(path, source);
+    const path = await tempFile("rea-maven-parent-gap-", "pom.xml", source);
     const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const expected = [
@@ -282,6 +284,10 @@ const recordedGradleDeclarations = {
   coordinates: { group_id: " g", artifact_id: "m ", version: " 1 " },
   gradle: {
     format_version: " 1.1 ",
+    component_metadata: {
+      url: "HTTPS://Example.invalid/owner/../root.module",
+      url_credentials_redacted: true,
+    },
     created_by_gradle: "8.0 ",
     variants: [
       { name: "api", category: " platform ", usage: " api " },
@@ -335,7 +341,12 @@ cliTest(
         "demo.module",
         JSON.stringify({
           formatVersion: " 1.1 ",
-          component: { group: " g", module: "m ", version: " 1 " },
+          component: {
+            group: " g",
+            module: "m ",
+            version: " 1 ",
+            url: "HTTPS://user:password@Example.invalid/owner/../root.module",
+          },
           createdBy: { gradle: { version: "8.0 " } },
           variants: [
             {
@@ -517,6 +528,47 @@ cliTest(
 );
 
 cliTest(
+  "reports the artifact a Gradle dependency selects, as its POM does",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-selector-cli-");
+    const rows = async (name: string, source: string) => {
+      const path = join(root, name);
+      await writeFile(path, source);
+      const result = await inspectMetadataJson(cli, path);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const report = outputSchema.parse(result.json).normalized_result;
+      return report.dependencies.map(
+        ({ artifact_id, classifier, type }) =>
+          [artifact_id, classifier, type] as const,
+      );
+    };
+    const module = await rows(
+      "demo-1.0.module",
+      gradleArtifactSelectorFixtures.module,
+    );
+    const pom = await rows("demo-1.0.pom", gradleArtifactSelectorFixtures.pom);
+    expect(module).toEqual([
+      ["netty-transport-native-epoll", "linux-x86_64", "jar"],
+      ["netty-transport-native-epoll", "linux-aarch_64", "jar"],
+      ["ext-only", null, "aar"],
+      ["plain", null, null],
+      ["natives", "natives-linux", "zip"],
+    ]);
+    expect(pom).toHaveLength(module.length);
+    // Gradle's POM omits the default jar type and groups rows by scope.
+    expect(pom).toEqual(
+      expect.arrayContaining(
+        module.map(([artifact, classifier, type]) => [
+          artifact,
+          classifier,
+          type === "jar" ? null : type,
+        ]),
+      ),
+    );
+  },
+);
+
+cliTest(
   "resolves a relative POM path against the working directory",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-maven-cli-rel-");
@@ -587,9 +639,7 @@ cliTest.for([
     ]),
   },
 ])("reads a POM in $label", async ({ bytes }, { cli }) => {
-  const root = await createTestTempDirectory("rea-maven-cli-encoding-");
-  const path = join(root, "pom.xml");
-  await writeFile(path, bytes);
+  const path = await tempFile("rea-maven-cli-encoding-", "pom.xml", bytes);
   const result = await inspectMetadataJson(cli, path);
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   const report = outputSchema.parse(result.json).normalized_result;
@@ -630,10 +680,8 @@ cliTest(
 cliTest(
   "fails closed on a file that is not Maven POM or Gradle module metadata",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-cli-foreign-");
-    const path = join(root, "notes.txt");
     const foreign = Buffer.from("hello world\n", "utf8");
-    await writeFile(path, foreign);
+    const path = await tempFile("rea-maven-cli-foreign-", "notes.txt", foreign);
     const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({

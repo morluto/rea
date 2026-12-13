@@ -1,5 +1,5 @@
 import { Budget } from "../../../domain/budget.js";
-import { strictUtf8Decoder } from "../../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { captureBudgets } from "../CaptureBudgets.js";
 import { readLeb128, ULEB64 } from "../../../domain/leb128.js";
 import { err, ok, type Result } from "../../../domain/result.js";
@@ -41,10 +41,9 @@ export const readProtobufVarint = (
   return "failure" in read ? undefined : { value: read.value, end: read.next };
 };
 
-const utf8 = strictUtf8Decoder("preserve");
 const textOf = (bytes: Uint8Array): string | undefined => {
   try {
-    return utf8.decode(bytes);
+    return decodeStrictUtf8(bytes, "preserve");
   } catch {
     return undefined;
   }

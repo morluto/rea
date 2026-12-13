@@ -174,7 +174,10 @@ export const runSetup = async (
   // cleanup can still turn a ready setup into one that needs attention.
   if (cleanup === undefined)
     return result.status === "ready"
-      ? { ...result, nextStep: setupNextStep(result.clients, result.doctor) }
+      ? {
+          ...result,
+          nextStep: setupNextStep(result.clients, result.doctor, host.platform),
+        }
       : result;
   const cleanupReason = setupCleanupReason(cleanup);
   const cleanupReport: AnalysisCleanupObservation = {

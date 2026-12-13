@@ -1,3 +1,4 @@
+import { flagNames } from "../kernel/flagNames.js";
 import { readUint32At } from "./binaryContainer.js";
 import type {
   BfltMetadata,
@@ -8,6 +9,7 @@ import { gunzip } from "./desktop/gzipDocument.js";
 import { err, ok, type Result } from "./result.js";
 import {
   createBufferedRegionDecoder,
+  regionFileSizeLimit,
   type RegionDecodeFailure,
   type RegionDecoder,
 } from "./firmware/regionDecoder.js";
@@ -87,18 +89,8 @@ export const createBfltDecoder = (
   fileBytes: number,
   expandedBytes?: number,
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
-  if (
-    !(
-      Number.isSafeInteger(fileBytes) &&
-      fileBytes >= 0 &&
-      fileBytes <= BFLT_MAX_FILE_BYTES
-    )
-  )
-    return err({
-      kind: "limit",
-      boundary: "file-size",
-      message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-    });
+  const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
+  if (refusal !== undefined) return refusal;
   const expansionBudget =
     expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
   return ok(
@@ -432,9 +424,7 @@ export const parseBflt = (
       reloc_start: relocStart,
       reloc_count: relocCount,
       flags,
-      flag_names: FLAG_NAMES.filter(([bit]) => (flags & bit) !== 0).map(
-        ([, name]) => name,
-      ),
+      flag_names: flagNames(flags, FLAG_NAMES),
       unknown_flags: unknownFlags,
       // Revision 2 headers end in padding where revision 4 keeps build_date.
       build_date: oldFormat || buildDate === 0 ? null : buildDate,

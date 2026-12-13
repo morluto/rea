@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { nativeSearchInput } from "./native/nativeSearch.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
+import { reduceProcedureAliases } from "./procedureAliases.js";
 
 /** Parsed `search_procedures`/`search_strings` query shared by providers that match in REA. */
 export const analysisSearchQuerySchema = z.object(nativeSearchInput);
@@ -46,52 +47,30 @@ export const analysisSearchPredicate = (
   return literalSubstringPredicate(query.pattern, query.case_sensitive);
 };
 
-/**
- * Distinct matching secondary names in provider order, or undefined when none
- * match. Avoids Set and array allocations on the common miss path.
- */
+const collectMatchingAlias = (
+  matched: string[] | undefined,
+  alias: string,
+  matches: (value: string) => boolean,
+): string[] | undefined => {
+  if (!matches(alias)) return matched;
+  if (matched === undefined) return [alias];
+  matched.push(alias);
+  return matched;
+};
+
+/** Distinct matching secondary names in provider order, or undefined when none match. */
 export const matchedProcedureAliases = (
   primaryName: string,
   aliases: readonly string[],
   matches: (value: string) => boolean,
-): string[] | undefined => {
-  if (aliases.length === 0) return undefined;
-  if (aliases.length === 1) {
-    const alias = aliases[0]!;
-    return alias !== primaryName && matches(alias) ? [alias] : undefined;
-  }
-  let matched: string[] | undefined;
-  if (aliases.length <= 8) {
-    for (let i = 0; i < aliases.length; i += 1) {
-      const alias = aliases[i]!;
-      if (alias === primaryName) continue;
-      let duplicate = false;
-      for (let j = 0; j < i; j += 1) {
-        if (aliases[j] === alias) {
-          duplicate = true;
-          break;
-        }
-      }
-      if (!duplicate && matches(alias)) {
-        if (matched === undefined) matched = [alias];
-        else matched.push(alias);
-      }
-    }
-    return matched;
-  }
-  const seen = new Set<string>([primaryName]);
-  for (let i = 0; i < aliases.length; i += 1) {
-    const alias = aliases[i]!;
-    if (!seen.has(alias)) {
-      seen.add(alias);
-      if (matches(alias)) {
-        if (matched === undefined) matched = [alias];
-        else matched.push(alias);
-      }
-    }
-  }
-  return matched;
-};
+): string[] | undefined =>
+  reduceProcedureAliases(
+    primaryName,
+    aliases,
+    undefined,
+    matches,
+    collectMatchingAlias,
+  );
 
 /**
  * Match one procedure by its primary name and the secondary names its provider

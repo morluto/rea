@@ -27,6 +27,15 @@ export const DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION = 64;
 export const DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES = 12_000;
 /** Bridge counters and p-code input indices are Java signed integers. */
 export const MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS = 2_147_483_647;
+/**
+ * Analyzed instructions one search_instructions page examines by default.
+ * Each costs a Listing read and operand decoding without the decompiler, so a
+ * page of this size completes in seconds for typical executables; larger
+ * programs continue from next_cursor.
+ */
+export const DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS = 1_000_000;
+/** The bridge counts examined instructions in a Java signed integer. */
+export const MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS = 2_147_483_647;
 /** Ghidra 12.1.4 shifts MiB by 20 into a signed Java int response capacity. */
 export const MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB = 2_047;
 

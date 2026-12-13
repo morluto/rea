@@ -1,3 +1,4 @@
+import { flagNames } from "../../kernel/flagNames.js";
 import type { systemdJournalMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { BinaryReader } from "../binaryContainer.js";
@@ -153,17 +154,8 @@ const unsupported = (message: string): RegionDecodeFailure => ({
 });
 
 /** A 16-byte hexadecimal spelling of a 128-bit id; zeros stay distinguishable from all-ones. */
-const formatId128 = (bytes: Uint8Array): string =>
-  Buffer.from(bytes).toString("hex");
-
-const flagNames = (
-  raw: number,
-  names: ReadonlyMap<number, string>,
-): readonly string[] => {
-  const result: string[] = [];
-  for (const [bit, name] of names) if ((raw & bit) !== 0) result.push(name);
-  return result;
-};
+const readId128 = (bytes: Uint8Array, offset: number): string =>
+  Buffer.from(bytes.subarray(offset, offset + 16)).toString("hex");
 
 const align8 = (value: number): number =>
   Math.ceil(value / JOURNAL_OBJECT_ALIGNMENT) * JOURNAL_OBJECT_ALIGNMENT;
@@ -220,48 +212,35 @@ const readState = (view: BinaryReader): string =>
   JOURNAL_STATES.get(view.bytes[HEADER.state]!) ??
   `unknown-${String(view.bytes[HEADER.state]!)}`;
 
-const readFlagFacts = (view: BinaryReader) => {
+/** Fields observed even when the object area cannot be anchored. */
+const readHeaderProbeFacts = (view: BinaryReader) => {
+  const { bytes } = view;
   const compatibleFlags = view.u32(HEADER.compatibleFlags);
   const incompatibleFlags = view.u32(HEADER.incompatibleFlags);
+  const hasTailBootId = (compatibleFlags & COMPATIBLE_TAIL_ENTRY_BOOT_ID) !== 0;
   return {
     compatible_flags: compatibleFlags,
     compatible_flag_names: flagNames(compatibleFlags, COMPATIBLE_FLAGS),
     incompatible_flags: incompatibleFlags,
     incompatible_flag_names: flagNames(incompatibleFlags, INCOMPATIBLE_FLAGS),
+    file_id: readId128(bytes, HEADER.fileId),
+    machine_id: readId128(bytes, HEADER.machineId),
+    // Bytes 56-71 are the legacy boot id unless tail-entry-boot-id is set.
+    tail_entry_boot_id: hasTailBootId
+      ? readId128(bytes, HEADER.tailEntryBootId)
+      : null,
+    boot_id: hasTailBootId ? null : readId128(bytes, HEADER.tailEntryBootId),
+    seqnum_id: readId128(bytes, HEADER.seqnumId),
+    state: readState(view),
   };
 };
-
-const readIdFacts = (bytes: Uint8Array, compatibleFlags: number) => ({
-  file_id: formatId128(bytes.subarray(HEADER.fileId, HEADER.fileId + 16)),
-  machine_id: formatId128(
-    bytes.subarray(HEADER.machineId, HEADER.machineId + 16),
-  ),
-  // Bytes 56-71 are the legacy boot id unless `tail-entry-boot-id` is set.
-  // Both readings keep the source value; only which name it carries changes.
-  tail_entry_boot_id:
-    (compatibleFlags & COMPATIBLE_TAIL_ENTRY_BOOT_ID) !== 0
-      ? formatId128(
-          bytes.subarray(HEADER.tailEntryBootId, HEADER.tailEntryBootId + 16),
-        )
-      : null,
-  boot_id:
-    (compatibleFlags & COMPATIBLE_TAIL_ENTRY_BOOT_ID) !== 0
-      ? null
-      : formatId128(
-          bytes.subarray(HEADER.tailEntryBootId, HEADER.tailEntryBootId + 16),
-        ),
-  seqnum_id: formatId128(bytes.subarray(HEADER.seqnumId, HEADER.seqnumId + 16)),
-});
 
 /** Facts for a header too short to anchor its object area; only what was read holds. */
 const unanchoredHeader = (
   view: BinaryReader,
   declaredHeaderSize: number,
 ): JournalHeaderFacts => ({
-  ...readFlagFacts(view),
-  ...readIdFacts(view.bytes, view.u32(HEADER.compatibleFlags)),
-  // The state byte sits inside the probe, so it is observed even here.
-  state: readState(view),
+  ...readHeaderProbeFacts(view),
   header_size: declaredHeaderSize,
   arena_size: 0,
   data_hash_table_offset: 0,
@@ -305,11 +284,8 @@ const readHeaderFacts = (
     declaredHeaderSize >= offset + size;
   const optional = (offset: number, size: number, field: string) =>
     covers(offset, size) ? u64(offset, field) : null;
-  const flags = readFlagFacts(view);
   return {
-    ...flags,
-    ...readIdFacts(view.bytes, flags.compatible_flags),
-    state: readState(view),
+    ...readHeaderProbeFacts(view),
     header_size: declaredHeaderSize,
     arena_size: u64(HEADER.arenaSize, "arena_size"),
     data_hash_table_offset: u64(

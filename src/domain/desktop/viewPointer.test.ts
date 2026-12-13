@@ -201,20 +201,25 @@ describe("locatePointer and memberLookup by a path inside a member", () => {
   });
 });
 
+const pairXmlMembers = (
+  newer: readonly JsonValue[],
+  older: readonly JsonValue[],
+) => pairMembers(newer, older, undefined, "xml");
+
 describe("pairMembers", () => {
   it("keys each member by the most general selector naming it alone, else by position", () => {
     const children = (VIEW as { root: { children: JsonValue[] } }).root
       .children;
     const entries = (VIEW as { entries: JsonValue[] }).entries;
 
-    expect(pairMembers(children, [], undefined, "xml").newer.keys).toEqual([
+    expect(pairXmlMembers(children, []).newer.keys).toEqual([
       "0",
       "[name=Object][@name=Plate]",
       "[name=Object][@name=Hole]",
       "[name=Object][@name=Pad]",
       "[name=Note]",
     ]);
-    expect(pairMembers(entries, [], undefined, "xml").newer.keys).toEqual([
+    expect(pairXmlMembers(entries, []).newer.keys).toEqual([
       "[name=a/b.xml]",
       "1",
       "2",
@@ -226,11 +231,9 @@ describe("pairMembers", () => {
       element("item", attributes);
 
     expect(
-      pairMembers(
+      pairXmlMembers(
         [item({ b: "y" }), item({ a: "x" })],
         [item({ a: "x", b: "y" })],
-        undefined,
-        "xml",
       ),
     ).toEqual({
       newer: { keys: ["[name=item][@b=y]", "1"], partners: [0, undefined] },
@@ -239,14 +242,12 @@ describe("pairMembers", () => {
   });
 
   it("passes over a selector that names several members of the other version", () => {
-    const pairing = pairMembers(
+    const pairing = pairXmlMembers(
       [
         element("Object", { name: "Plate" }),
         element("Object", { name: "Hole" }),
       ],
       [element("Object", { name: "Plate" })],
-      undefined,
-      "xml",
     );
 
     expect(pairing).toEqual({
@@ -259,7 +260,7 @@ describe("pairMembers", () => {
   });
 
   it("pairs an element by its identifier, so another attribute that changed is an edit", () => {
-    const pairing = pairMembers(
+    const pairing = pairXmlMembers(
       [
         element("item", { color: "green", id: "1" }),
         element("item", { id: "2" }),
@@ -268,8 +269,6 @@ describe("pairMembers", () => {
         element("item", { color: "red", id: "1" }),
         element("item", { id: "2" }),
       ],
-      undefined,
-      "xml",
     );
 
     const keys = ["[name=item][@id=1]", "[name=item][@id=2]"];
@@ -286,12 +285,7 @@ describe("pairMembers", () => {
 
     const keys = ["[name=g][@inkscape:label=note]", "[name=g][@id=layer]"];
     expect(
-      pairMembers(
-        [note("scale(2)"), layer],
-        [note("scale(1)"), layer],
-        undefined,
-        "xml",
-      ),
+      pairXmlMembers([note("scale(2)"), layer], [note("scale(1)"), layer]),
     ).toEqual({
       newer: { keys, partners: [0, 1] },
       older: { keys, partners: [0, 1] },
@@ -304,11 +298,9 @@ describe("pairMembers", () => {
     const plate = element("Object", { type: "Part::Box", name: "Plate" });
 
     expect(
-      pairMembers(
+      pairXmlMembers(
         [plate, object("Hole001", "3")],
         [plate, object("Hole", "2")],
-        undefined,
-        "xml",
       ),
     ).toEqual({
       newer: {
@@ -323,7 +315,7 @@ describe("pairMembers", () => {
   });
 
   it("pairs members no selector names by position", () => {
-    expect(pairMembers(["a", "b", "c"], ["a", "x"], undefined, "xml")).toEqual({
+    expect(pairXmlMembers(["a", "b", "c"], ["a", "x"])).toEqual({
       newer: { keys: ["0", "1", "2"], partners: [0, 1, undefined] },
       older: { keys: ["0", "1"], partners: [0, 1] },
     });
@@ -331,14 +323,12 @@ describe("pairMembers", () => {
 
   it("leaves out values a selector cannot carry and times an app stamps", () => {
     expect(
-      pairMembers(
+      pairXmlMembers(
         [
           element("Save", { at: "2026-11-04T10:12:00Z", id: "1" }),
           element("Save", { at: "2026-11-04T10:13:00Z", id: "2" }),
         ],
         [],
-        undefined,
-        "xml",
       ).newer.keys,
     ).toEqual(["[name=Save][@id=1]", "[name=Save][@id=2]"]);
   });
@@ -352,11 +342,9 @@ describe("pairMembers by ranked attributes", () => {
     const later = (row: string, col: string) =>
       element("Cell", { Col: col, Row: row, ValueType: "40" });
 
-    const pairing = pairMembers(
+    const pairing = pairXmlMembers(
       [later("2", "3"), later("2", "4"), later("3", "3"), later("3", "4")],
       [cell("3", "4"), cell("2", "4"), cell("2", "3"), cell("3", "3")],
-      undefined,
-      "xml",
     );
 
     expect(pairing.newer).toEqual({
@@ -385,7 +373,7 @@ describe("pairMembers by ranked attributes", () => {
       cell("2", "2"),
     ];
 
-    expect(pairMembers(cells, cells, undefined, "xml").newer.keys).toEqual([
+    expect(pairXmlMembers(cells, cells).newer.keys).toEqual([
       "[name=Cell][@id=x]",
       // Its pair is the identified cell's too, so position keys it.
       "1",
@@ -394,12 +382,7 @@ describe("pairMembers by ranked attributes", () => {
       "[name=Cell][@Col=2][@Row=2]",
     ]);
     // The cell at row 2, column 2 moved to column 3: no longer the same pair.
-    const moved = pairMembers(
-      [...cells.slice(0, 4), cell("2", "3")],
-      cells,
-      undefined,
-      "xml",
-    );
+    const moved = pairXmlMembers([...cells.slice(0, 4), cell("2", "3")], cells);
     expect(moved.newer.partners[4]).toBeUndefined();
     expect(moved.newer.keys[4]).toBe("[name=Cell][@Col=3]");
   });
@@ -419,7 +402,7 @@ describe("pairMembers by ranked attributes", () => {
     const plain = element("Cell", { Row: "1", Col: "1", X: "12.75" });
     const cells = [plain, styled];
 
-    const { newer } = pairMembers(cells, cells, undefined, "xml");
+    const { newer } = pairXmlMembers(cells, cells);
     expect(newer).toEqual({
       keys: ["[name=Cell][@X=12.75]", "[name=Cell][@Font=Sans]"],
       partners: [0, 1],
@@ -435,8 +418,7 @@ describe("pairMembers by ranked attributes", () => {
       element("Cell", { Row: "2", Col: "1" }),
     ];
     expect(
-      pairMembers([plain, ...others], [styled, ...others], undefined, "xml")
-        .newer.keys[0],
+      pairXmlMembers([plain, ...others], [styled, ...others]).newer.keys[0],
     ).toBe("[name=Cell][@X=12.75]");
   });
 
@@ -445,11 +427,9 @@ describe("pairMembers by ranked attributes", () => {
       element("PAGEOBJECT", { XPOS: x, YPOS: "12.5", ANNAME: name });
 
     expect(
-      pairMembers(
+      pairXmlMembers(
         [frame("146.83", "Headline"), frame("20.5", "Details")],
         [],
-        undefined,
-        "xml",
       ).newer.keys,
     ).toEqual([
       "[name=PAGEOBJECT][@ANNAME=Headline]",

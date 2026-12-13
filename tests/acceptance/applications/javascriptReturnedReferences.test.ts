@@ -160,11 +160,9 @@ const assertReturns = (fields: JavaScriptReturnFields): void => {
     "inheritedGetter",
     "aliasedClassGetter",
     "inlineClassGetter",
+    "freshGetterRead",
+    "savedFreshGetter",
   ])
-    expect(fields(name)).toContainEqual(
-      expect.objectContaining({ path: "", state: "unknown" }),
-    );
-  for (const name of ["freshGetterRead", "savedFreshGetter"])
     expect(fields(name)).toContainEqual(
       expect.objectContaining({ path: "", state: "unknown" }),
     );

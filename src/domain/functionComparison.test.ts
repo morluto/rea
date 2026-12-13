@@ -1747,23 +1747,29 @@ describe("function call endpoint identity", () => {
 });
 
 describe("function comparison unnamed reference endpoints", () => {
+  const unnamed = (kind: "call" | "data", target?: string) => {
+    const dossier = dossierWithReference("0x1000", kind);
+    const edge = dossier.outgoing_references[0]!;
+    return functionDossierSchema.parse({
+      ...dossier,
+      outgoing_references: [
+        {
+          ...edge,
+          target_address: target ?? edge.target_address,
+          target_procedure: null,
+        },
+      ],
+    });
+  };
+
   it("distinguishes unnamed reference targets by address within one artifact", () => {
-    const unnamedTarget = (target: string) =>
-      functionDossierSchema.parse({
-        ...dossierWithReference("0x1000", "call"),
-        outgoing_references: [
-          {
-            ...dossierWithReference("0x1000", "call").outgoing_references[0],
-            target_address: target,
-            target_procedure: null,
-          },
-        ],
-      });
     const reference = (left: string, right: string, digits = ["a", "a"]) =>
       compareFunctions(
-        functionSnapshotFixture(observe(digits[0] ?? "a", unnamedTarget(left))),
         functionSnapshotFixture(
-          observe(digits[1] ?? "a", unnamedTarget(right)),
+          observe(digits[0] ?? "a", unnamed("call", left)),
+        ),
+        functionSnapshotFixture(
+          observe(digits[1] ?? "a", unnamed("call", right)),
         ),
       ).dimensions.find(({ dimension }) => dimension === "references");
     expect(reference("0x1010", "0x1020")).toMatchObject({ status: "changed" });
@@ -1777,13 +1783,6 @@ describe("function comparison unnamed reference endpoints", () => {
   });
 
   it("keeps known reference-kind changes beside unnamed endpoints", () => {
-    const unnamed = (kind: "call" | "data") => {
-      const edge = dossierWithReference("0x1000", kind).outgoing_references[0];
-      return functionDossierSchema.parse({
-        ...dossierWithReference("0x1000", kind),
-        outgoing_references: [{ ...edge, target_procedure: null }],
-      });
-    };
     expect(
       compareFunctions(
         functionSnapshotFixture(observe("a", unnamed("call"))),

@@ -1,4 +1,5 @@
-import { countValues } from "../valueCounts.js";
+import { consumeCount, countValues, incrementCount } from "../valueCounts.js";
+import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -14,15 +15,11 @@ import { javaScriptFileOccurrenceSchema } from "./javascriptArtifactFiles.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import {
+  ipcReceiver,
   uniqueStringProperty,
   type ApplicationVersionMatchingProjection,
   type ApplicationVersionNodePair,
 } from "./javascriptApplicationVersionKeys.js";
-
-/** All classified entities and their complete ambiguity candidate sets. */
-export interface ApplicationVersionItemProjection {
-  readonly items: ApplicationVersionComparisonItem[];
-}
 
 interface ItemContext {
   readonly leftGraph: JavaScriptApplicationGraph;
@@ -33,10 +30,8 @@ interface ItemContext {
   readonly rightNativeEvidenceByDigest: ReadonlyMap<string, readonly string[]>;
   readonly pairByLeft: ReadonlyMap<string, string>;
   readonly pairByRight: ReadonlyMap<string, string>;
-  readonly leftRelationships: RelationshipIndex;
-  readonly rightRelationships: RelationshipIndex;
-  readonly leftUnresolvedEndpointKinds: ReadonlySet<string | null>;
-  readonly rightUnresolvedEndpointKinds: ReadonlySet<string | null>;
+  readonly leftIndex: ComparisonGraphIndex;
+  readonly rightIndex: ComparisonGraphIndex;
 }
 
 type ItemContextInput = Omit<
@@ -45,10 +40,8 @@ type ItemContextInput = Omit<
   | "rightNativeEvidenceByDigest"
   | "pairByLeft"
   | "pairByRight"
-  | "leftRelationships"
-  | "rightRelationships"
-  | "leftUnresolvedEndpointKinds"
-  | "rightUnresolvedEndpointKinds"
+  | "leftIndex"
+  | "rightIndex"
 > & {
   readonly leftNativeEvidence: readonly Evidence[];
   readonly rightNativeEvidence: readonly Evidence[];
@@ -61,9 +54,10 @@ interface IndexedRelationship {
   readonly coverageLimited: boolean;
 }
 
-interface RelationshipIndex {
+interface ComparisonGraphIndex {
   readonly nodeById: ReadonlyMap<string, ApplicationNode>;
   readonly adjacency: ReadonlyMap<string, readonly IndexedRelationship[]>;
+  readonly unresolvedEndpointKinds: ReadonlySet<string | null>;
 }
 
 type ComparisonItemSemantic<
@@ -77,7 +71,7 @@ type ComparisonItemSemantic<
 export const classifyJavaScriptApplicationVersions = (
   matching: ApplicationVersionMatchingProjection,
   context: ItemContextInput,
-): ApplicationVersionItemProjection => {
+): ApplicationVersionComparisonItem[] => {
   const pairByLeft = new Map<string, string>();
   const pairByRight = new Map<string, string>();
   for (const { left, right } of matching.pairs) {
@@ -96,10 +90,8 @@ export const classifyJavaScriptApplicationVersions = (
     ),
     pairByLeft,
     pairByRight,
-    leftRelationships: indexRelationships(context.leftGraph),
-    rightRelationships: indexRelationships(context.rightGraph),
-    leftUnresolvedEndpointKinds: unresolvedEndpointKinds(context.leftGraph),
-    rightUnresolvedEndpointKinds: unresolvedEndpointKinds(context.rightGraph),
+    leftIndex: indexComparisonGraph(context.leftGraph),
+    rightIndex: indexComparisonGraph(context.rightGraph),
   };
   const leftItems = matching.unmatchedLeft.map((node) =>
     unmatchedItem("left", node, matching, fullContext),
@@ -107,15 +99,13 @@ export const classifyJavaScriptApplicationVersions = (
   const rightItems = matching.unmatchedRight.map((node) =>
     unmatchedItem("right", node, matching, fullContext),
   );
-  return {
-    items: [
-      ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
-      ...leftItems,
-      ...rightItems,
-    ].sort((left, right) =>
-      compareUnicodeCodePoints(left.item_id, right.item_id),
-    ),
-  };
+  return [
+    ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
+    ...leftItems,
+    ...rightItems,
+  ].sort((left, right) =>
+    compareUnicodeCodePoints(left.item_id, right.item_id),
+  );
 };
 
 const matchedItem = (
@@ -136,6 +126,8 @@ const matchedItem = (
     ownPresenceUncertain(left) || ownPresenceUncertain(right);
   const endpointTargetUncertain =
     unresolvedEndpointTarget(left) || unresolvedEndpointTarget(right);
+  const handlerSourceUncertain = unresolvedHandlerSource(pair);
+  const receiverUncertain = unresolvedIpcReceiver(pair);
   const observedChange =
     !ownEvidenceUncertain &&
     (dimensions.includes("content") || dimensions.includes("properties"));
@@ -155,6 +147,8 @@ const matchedItem = (
             !relationships.unresolved &&
             !relationships.coverageLimited &&
             !endpointTargetUncertain &&
+            !handlerSourceUncertain &&
+            !receiverUncertain &&
             !sourceAnalysisUncertain
           ? "unchanged"
           : "unknown";
@@ -163,6 +157,7 @@ const matchedItem = (
     : status === "unknown" && (!complete || sourceAnalysisUncertain)
       ? [...dimensions, "coverage" as const]
       : dimensions;
+  const matchLimitation = MATCH_LIMITATION[match.basis];
   const semantic: ComparisonItemSemantic = {
     status,
     node_kind: left.kind,
@@ -181,29 +176,28 @@ const matchedItem = (
         ...ownComparisonLimitations(left),
         ...ownComparisonLimitations(right),
       ]),
-      ...matchLimitations(pair),
-      ...(sourceAnalysisUncertain
-        ? [
-            "Source file analysis was not complete on both sides; retained file identity does not establish equality of unexamined facts.",
-          ]
-        : []),
-      ...(status === "unknown" && !complete
-        ? [
-            "Incomplete graph coverage prevents a complete node-level conclusion.",
-          ]
-        : []),
-      ...(relationships.unresolved
-        ? [
-            "Relationship target identity remains unresolved; equal node kinds do not establish cross-version alignment.",
-          ]
-        : []),
-      ...(relationships.coverageLimited
-        ? [
-            "Incomplete source coverage leaves some candidate relationships unconfirmed.",
-          ]
-        : []),
+      ...(typeof matchLimitation === "string" ? [matchLimitation] : []),
     ],
   };
+  if (sourceAnalysisUncertain)
+    semantic.limitations.push(
+      "Source file analysis was not complete on both sides; retained file identity does not establish equality of unexamined facts.",
+    );
+  if (handlerSourceUncertain)
+    semantic.limitations.push(HANDLER_SOURCE_LIMITATION);
+  if (receiverUncertain) semantic.limitations.push(IPC_RECEIVER_LIMITATION);
+  if (status === "unknown" && !complete)
+    semantic.limitations.push(
+      "Incomplete graph coverage prevents a complete node-level conclusion.",
+    );
+  if (relationships.unresolved)
+    semantic.limitations.push(
+      "Relationship target identity remains unresolved; equal node kinds do not establish cross-version alignment.",
+    );
+  if (relationships.coverageLimited)
+    semantic.limitations.push(
+      "Incomplete source coverage leaves some candidate relationships unconfirmed.",
+    );
   return itemWithId(semantic);
 };
 
@@ -214,6 +208,8 @@ const unmatchedItem = (
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
   const onLeft = side === "left";
+  const left = { left_node_id: node.node_id, right_node_id: null };
+  const right = { left_node_id: null, right_node_id: node.node_id };
   const candidatesForNode = onLeft
     ? matching.candidatesForLeft
     : matching.candidatesForRight;
@@ -239,8 +235,7 @@ const unmatchedItem = (
       status: "unknown",
       ...(onLeft
         ? {
-            left_node_id: node.node_id,
-            right_node_id: null,
+            ...left,
             match: {
               ...ambiguous,
               candidate_left_node_ids: empty,
@@ -248,8 +243,7 @@ const unmatchedItem = (
             },
           }
         : {
-            left_node_id: null,
-            right_node_id: node.node_id,
+            ...right,
             match: {
               ...ambiguous,
               candidate_left_node_ids: candidates,
@@ -271,9 +265,7 @@ const unmatchedItem = (
   if (!ownPresenceUncertain(node) && !unresolvedEndpointTarget(node)) {
     const endpointGap = oppositeEndpointUncertain(
       node,
-      onLeft
-        ? context.rightUnresolvedEndpointKinds
-        : context.leftUnresolvedEndpointKinds,
+      (onLeft ? context.rightIndex : context.leftIndex).unresolvedEndpointKinds,
     );
     if (endpointGap) limitation = ENDPOINT_ABSENCE_LIMITATION;
     else if (
@@ -292,16 +284,8 @@ const unmatchedItem = (
   return itemWithId({
     ...common,
     ...(onLeft
-      ? ({
-          status: absenceObserved ? "removed" : "unknown",
-          left_node_id: node.node_id,
-          right_node_id: null,
-        } as const)
-      : ({
-          status: absenceObserved ? "added" : "unknown",
-          left_node_id: null,
-          right_node_id: node.node_id,
-        } as const)),
+      ? { status: absenceObserved ? "removed" : "unknown", ...left }
+      : { status: absenceObserved ? "added" : "unknown", ...right }),
     match: unmatchedMatch(),
     dimensions,
     limitations,
@@ -328,21 +312,37 @@ const ENDPOINT_TARGET_LIMITATION =
 const ENDPOINT_ABSENCE_LIMITATION =
   "An unresolved endpoint of the same kind on the opposite side prevents proving this endpoint target absent.";
 
+const HANDLER_SOURCE_LIMITATION =
+  "The IPC registration matches, but the handler function's source was not recorded on both sides, so its equality remains unknown.";
+
+/** Equal registrations do not establish equal handlers in an edited file. */
+const unresolvedHandlerSource = ({
+  left,
+  right,
+  basis,
+}: ApplicationVersionNodePair): boolean =>
+  left.kind === "ipc-handler" &&
+  basis !== "exact-node-identity" &&
+  (contentIdentity(left) === null || contentIdentity(right) === null);
+
+const IPC_RECEIVER_LIMITATION =
+  "The window that owns this IPC registration is identified only by a source position, so whether both versions use the same window remains unknown.";
+
+/** Only an unedited file keeps a window receiver's source position meaningful. */
+const unresolvedIpcReceiver = ({
+  left,
+  right,
+  basis,
+}: ApplicationVersionNodePair): boolean =>
+  (left.kind === "ipc-handler" || left.kind === "ipc-channel") &&
+  basis !== "exact-node-identity" &&
+  [left, right].some(({ observations }) =>
+    observations.some(({ properties }) => ipcReceiver(properties) !== null),
+  );
+
 const unresolvedEndpointTarget = (node: ApplicationNode): boolean =>
   node.kind === "endpoint" &&
   applicationEndpointCorrespondence(node).targetResolution !== "exact";
-
-const unresolvedEndpointKinds = (
-  graph: JavaScriptApplicationGraph,
-): ReadonlySet<string | null> => {
-  const kinds = new Set<string | null>();
-  for (const node of graph.nodes) {
-    if (node.kind !== "endpoint") continue;
-    const identity = applicationEndpointCorrespondence(node);
-    if (identity.targetResolution !== "exact") kinds.add(identity.endpointKind);
-  }
-  return kinds;
-};
 
 const oppositeEndpointUncertain = (
   node: ApplicationNode,
@@ -388,12 +388,23 @@ const changedDimensions = (
     leftContent !== rightContent
   )
     dimensions.push("content");
-  if (!sameStringList(locationKeys(pair.left), locationKeys(pair.right)))
+  if (
+    !sameObservationValues(pair, ({ evidence: { location } }) =>
+      location.available ? location.value : location,
+    )
+  )
     dimensions.push("location");
   if (
-    !sameStringList(
-      propertyKeys(pair.left, sourceAnalysisUncertain),
-      propertyKeys(pair.right, sourceAnalysisUncertain),
+    !sameObservationValues(
+      pair,
+      ({ label, properties, source_map_reference }) => ({
+        label,
+        properties:
+          pair.left.kind === "ipc-handler" || pair.left.kind === "ipc-channel"
+            ? ipcPropertyValues(properties)
+            : comparisonPropertyValues(properties, sourceAnalysisUncertain),
+        source_map_reference,
+      }),
     )
   )
     dimensions.push("properties");
@@ -406,6 +417,8 @@ const contentIdentity = (node: ApplicationNode): string | null => {
     return `content:${node.identity.sha256}`;
   if (node.kind === "javascript-module")
     return uniqueStringProperty(node, "source_sha256");
+  if (node.kind === "ipc-handler")
+    return uniqueStringProperty(node, "handler_source_sha256");
   if (
     node.kind === "source-module" &&
     node.identity.strategy === "source-map-original"
@@ -414,26 +427,16 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   return null;
 };
 
-const sameStringList = (
-  left: readonly string[],
-  right: readonly string[],
+const sameObservationValues = (
+  { left, right }: ApplicationVersionNodePair,
+  value: (observation: ApplicationNode["observations"][number]) => unknown,
 ): boolean => {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return false;
-  return true;
+  const keys = (node: ApplicationNode): string[] =>
+    node.observations
+      .map((observation) => canonicalJson(value(observation)))
+      .sort(compareUnicodeCodePoints);
+  return sameOrderedStrings(keys(left), keys(right));
 };
-
-const locationKeys = (node: ApplicationNode): string[] =>
-  node.observations
-    .map(({ evidence }) =>
-      canonicalJson(
-        evidence.location.available
-          ? evidence.location.value
-          : evidence.location,
-      ),
-    )
-    .sort(compareUnicodeCodePoints);
 
 const SOURCE_FILE_KINDS = new Set([
   "javascript",
@@ -473,19 +476,21 @@ const UNCERTAIN_SOURCE_OMITTED_KEYS = new Set([
   "omitted_json_top_level_keys",
 ]);
 
-const propertyKeys = (
-  node: ApplicationNode,
-  sourceAnalysisUncertain: boolean,
-): string[] =>
-  node.observations
-    .map(({ label, properties: values, source_map_reference }) =>
-      canonicalJson({
-        label,
-        properties: comparisonPropertyValues(values, sourceAnalysisUncertain),
-        source_map_reference,
-      }),
-    )
-    .sort(compareUnicodeCodePoints);
+/**
+ * Source coordinates inside IPC facts are not property changes, and
+ * `contentIdentity` compares the handler source, which older graphs lack. A
+ * window receiver's position is its only identity; `unresolvedIpcReceiver`
+ * keeps those pairs unknown.
+ */
+const ipcPropertyValues = (
+  values: ApplicationNode["observations"][number]["properties"],
+) => ({
+  ...values,
+  handler_location: null,
+  handler_source_sha256: null,
+  invocation_location: null,
+  receiver: ipcReceiver(values)?.kind ?? null,
+});
 
 const comparisonPropertyValues = (
   values: ApplicationNode["observations"][number]["properties"],
@@ -518,9 +523,18 @@ const comparisonPropertyValues = (
   };
 };
 
-const indexRelationships = (
+const indexComparisonGraph = (
   graph: JavaScriptApplicationGraph,
-): RelationshipIndex => {
+): ComparisonGraphIndex => {
+  const nodeById = new Map<string, ApplicationNode>();
+  const unresolvedEndpointKinds = new Set<string | null>();
+  for (const node of graph.nodes) {
+    nodeById.set(node.node_id, node);
+    if (node.kind !== "endpoint") continue;
+    const identity = applicationEndpointCorrespondence(node);
+    if (identity.targetResolution !== "exact")
+      unresolvedEndpointKinds.add(identity.endpointKind);
+  }
   const adjacency = new Map<string, IndexedRelationship[]>();
   for (const edge of graph.edges) {
     const coverageLimited =
@@ -539,10 +553,7 @@ const indexRelationships = (
         coverageLimited,
       });
   }
-  return {
-    nodeById: new Map(graph.nodes.map((value) => [value.node_id, value])),
-    adjacency,
-  };
+  return { nodeById, adjacency, unresolvedEndpointKinds };
 };
 
 /** Positive topology differences and unresolved neighbor identity are independent facts. */
@@ -560,64 +571,45 @@ const compareRelationships = (
   const right = relationshipFacts(pair.right, "right", context);
   return {
     different:
-      unexplainedRelationshipDifference(
-        left.paired,
-        right.paired,
-        left.possiblePaired,
-        right.possiblePaired,
-      ) ||
-      unexplainedRelationshipDifference(
-        left.unpairedShape,
-        right.unpairedShape,
-        left.possibleUnpairedShape,
-        right.possibleUnpairedShape,
-      ),
+      unexplainedRelationshipDifference(left.paired, right.paired) ||
+      unexplainedRelationshipDifference(left.unpaired, right.unpaired),
     unresolved: left.unresolved || right.unresolved,
     coverageLimited: left.coverageLimited || right.coverageLimited,
   };
 };
 
+interface RelationshipBucket {
+  readonly comparable: string[];
+  readonly possible: string[];
+}
+
+const exceedsPossibleCounterparts = (
+  { comparable }: RelationshipBucket,
+  other: RelationshipBucket,
+): boolean => {
+  const available = countValues(other.comparable);
+  for (const key of other.possible) incrementCount(available, key);
+  return comparable.some((key) => !consumeCount(available, key));
+};
+
 /** A candidate can explain a missing counterpart but cannot prove a change. */
 const unexplainedRelationshipDifference = (
-  left: readonly string[],
-  right: readonly string[],
-  leftPossible: readonly string[],
-  rightPossible: readonly string[],
-): boolean => {
-  const leftCounts = countValues(left);
-  const rightCounts = countValues(right);
-  const leftCandidateCounts = countValues(leftPossible);
-  const rightCandidateCounts = countValues(rightPossible);
-  for (const key of new Set([...leftCounts.keys(), ...rightCounts.keys()])) {
-    const difference = (leftCounts.get(key) ?? 0) - (rightCounts.get(key) ?? 0);
-    if (
-      difference > (rightCandidateCounts.get(key) ?? 0) ||
-      -difference > (leftCandidateCounts.get(key) ?? 0)
-    )
-      return true;
-  }
-  return false;
-};
+  left: RelationshipBucket,
+  right: RelationshipBucket,
+): boolean =>
+  exceedsPossibleCounterparts(left, right) ||
+  exceedsPossibleCounterparts(right, left);
 
 const relationshipFacts = (
   node: ApplicationNode,
   side: "left" | "right",
   context: ItemContext,
-): {
-  readonly paired: readonly string[];
-  readonly unpairedShape: readonly string[];
-  readonly possiblePaired: readonly string[];
-  readonly possibleUnpairedShape: readonly string[];
-  readonly unresolved: boolean;
-  readonly coverageLimited: boolean;
-} => {
+) => {
   const { nodeById, adjacency } =
-    side === "left" ? context.leftRelationships : context.rightRelationships;
-  const paired = side === "left" ? context.pairByLeft : context.pairByRight;
-  const matched: string[] = [];
-  const unpaired: string[] = [];
-  const possibleMatched: string[] = [];
-  const possibleUnpaired: string[] = [];
+    side === "left" ? context.leftIndex : context.rightIndex;
+  const matches = side === "left" ? context.pairByLeft : context.pairByRight;
+  const paired: RelationshipBucket = { comparable: [], possible: [] };
+  const unpaired: RelationshipBucket = { comparable: [], possible: [] };
   let coverageLimited = false;
   for (const {
     direction,
@@ -625,24 +617,21 @@ const relationshipFacts = (
     neighborId,
     coverageLimited: candidate,
   } of adjacency.get(node.node_id) ?? []) {
-    const mapped = paired.get(neighborId);
+    const mapped = matches.get(neighborId);
     if (candidate) coverageLimited = true;
-    if (mapped !== undefined) {
-      (candidate ? possibleMatched : matched).push(
-        `${direction}\0${relation}\0${mapped}`,
-      );
-    } else {
-      (candidate ? possibleUnpaired : unpaired).push(
-        `${direction}\0${relation}\0${nodeById.get(neighborId)?.kind ?? "unknown"}`,
-      );
-    }
+    const bucket = mapped === undefined ? unpaired : paired;
+    const neighbor =
+      mapped === undefined
+        ? (nodeById.get(neighborId)?.kind ?? "unknown")
+        : mapped;
+    bucket[candidate ? "possible" : "comparable"].push(
+      `${direction}\0${relation}\0${neighbor}`,
+    );
   }
   return {
-    paired: matched,
-    unpairedShape: unpaired,
-    possiblePaired: possibleMatched,
-    possibleUnpairedShape: possibleUnpaired,
-    unresolved: unpaired.length > 0 || possibleUnpaired.length > 0,
+    paired,
+    unpaired,
+    unresolved: unpaired.comparable.length > 0 || unpaired.possible.length > 0,
     coverageLimited,
   };
 };
@@ -652,14 +641,12 @@ const itemEvidenceLinks = (
   right: ApplicationNode | undefined,
   context: ItemContext,
 ): string[] =>
-  [
-    ...new Set([
-      context.leftEvidenceId,
-      context.rightEvidenceId,
-      ...nativeLinks(left, context.leftNativeEvidenceByDigest),
-      ...nativeLinks(right, context.rightNativeEvidenceByDigest),
-    ]),
-  ].sort(compareUnicodeCodePoints);
+  uniqueSorted([
+    context.leftEvidenceId,
+    context.rightEvidenceId,
+    ...nativeLinks(left, context.leftNativeEvidenceByDigest),
+    ...nativeLinks(right, context.rightNativeEvidenceByDigest),
+  ]);
 
 const nativeLinks = (
   node: ApplicationNode | undefined,
@@ -684,23 +671,16 @@ const indexNativeEvidence = (
   return evidenceByDigest;
 };
 
-const matchLimitations = (pair: ApplicationVersionNodePair): string[] => [
-  ...(pair.basis === "structural-fingerprint"
-    ? [
-        "Structural fingerprint equality is rename-resistant inference; it is not byte identity or proof of semantic equivalence.",
-      ]
-    : []),
-  ...(pair.basis === "source-map-identity"
-    ? [
-        "Source-map original names identify a candidate source lineage; changed or unavailable source content remains explicit.",
-      ]
-    : []),
-  ...(pair.basis === "semantic-key"
-    ? [
-        "Semantic-key pairing is a deterministic inference and is never promoted to exact identity.",
-      ]
-    : []),
-];
+const MATCH_LIMITATION: Readonly<
+  Partial<Record<ApplicationVersionNodePair["basis"], string>>
+> = {
+  "structural-fingerprint":
+    "Structural fingerprint equality is rename-resistant inference; it is not byte identity or proof of semantic equivalence.",
+  "source-map-identity":
+    "Source-map original names identify a candidate source lineage; changed or unavailable source content remains explicit.",
+  "semantic-key":
+    "Semantic-key pairing is a deterministic inference and is never promoted to exact identity.",
+};
 
 const itemWithId = <Semantic extends ComparisonItemSemantic>(
   semantic: Semantic,

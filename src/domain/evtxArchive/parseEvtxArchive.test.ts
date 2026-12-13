@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { evtxChunkChecksum as chunkCrc } from "../../../tests/fixtures/evtxLog.js";
 import { describe, expect, it } from "vitest";
 import { evtxArchiveSchema } from "./evtxArchive.js";
 import { parseEvtxArchive } from "./parseEvtxArchive.js";
@@ -13,20 +14,6 @@ const artifact = {
 const FILE_HEADER_BYTES = 128;
 const CHUNK_BYTES = 65_536;
 const CHUNK_HEADER_BYTES = 512;
-
-/**
- * Computed here rather than shared with the parser: a fixture that reused the
- * parser's own routine would keep passing if that routine were wrong.
- */
-const crc32 = (bytes: Buffer): number => {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1)
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-};
 
 /** Builds a 128-byte file header with the fields this inventory reads. */
 const fileHeader = (chunks: number): Buffer => {
@@ -92,15 +79,6 @@ const chunk = (
   bytes.writeUInt32LE(chunkCrc(bytes), 0x7c);
   return bytes;
 };
-
-/** CRC32 of the chunk header with the stored checksum field omitted. */
-const chunkCrc = (bytes: Buffer): number =>
-  crc32(
-    Buffer.concat([
-      bytes.subarray(0, 0x78),
-      bytes.subarray(0x80, CHUNK_HEADER_BYTES),
-    ]),
-  );
 
 const evtx = (chunks: readonly Buffer[]): Buffer =>
   Buffer.concat([fileHeader(chunks.length), ...chunks]);
@@ -440,18 +418,44 @@ describe("parseEvtxArchive chunk headers", () => {
     expect(archive.source_coverage.status).toBe("partial");
   });
 
-  it("ignores stale records after the declared last record", () => {
-    const padded = chunk(1, [record(7)]);
+  it("diagnoses a record between the declared last record and free space", () => {
+    const padded = chunk(1, [withTimestamp(record(7), 1_700_000_000_000)]);
     const end = padded.readUInt32LE(0x30);
-    const stale = record(8);
-    stale.copy(padded, end);
-    padded.writeUInt32LE(end + stale.length, 0x30);
-    // Stale records are not a header change, so re-sign the header this edit
-    // invalidated; otherwise the chunk also reports a checksum mismatch.
+    const hidden = record(8);
+    hidden.copy(padded, end);
+    padded.writeUInt32LE(end + hidden.length, 0x30);
     padded.writeUInt32LE(chunkCrc(padded), 0x7c);
     const archive = parsed(evtx([padded]));
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
+    expect(archive.diagnostics.map((entry) => entry.code)).toEqual([
+      "invalid-chunk",
+    ]);
+    expect(archive.chunks[0]?.last_event_record_id).toBeNull();
+    expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
+  it("accepts zero padding between the last record and free space", () => {
+    const padded = chunk(1, [record(7)]);
+    padded.writeUInt32LE(CHUNK_BYTES, 0x30);
+    padded.writeUInt32LE(chunkCrc(padded), 0x7c);
+    const archive = parsed(evtx([padded]));
+    expect(archive.diagnostics).toEqual([]);
     expect(archive.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it("diagnoses stated record identifiers on an empty chunk", () => {
+    const empty = chunk(0, []);
+    empty.writeBigUInt64LE(5n, 0x18);
+    empty.writeBigUInt64LE(5n, 0x20);
+    empty.writeUInt32LE(chunkCrc(empty), 0x7c);
+    const archive = parsed(evtx([empty]));
+    expect(archive.events).toEqual([]);
+    expect(archive.diagnostics.map((entry) => entry.code)).toEqual([
+      "first-record-id-mismatch",
+      "last-record-id-mismatch",
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
   });
   it("reports invalid and unreachable last-record offsets", () => {
     const invalid = chunk(1, [record(7)]);
@@ -499,6 +503,8 @@ describe("parseEvtxArchive chunk headers", () => {
     const archive = parsed(evtx([wrapped]));
     expect(archive.chunks[0]?.events).toBe(1);
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
+    expect(archive.diagnostics).toEqual([]);
+    expect(archive.source_coverage.status).toBe("complete-within-scope");
   });
 
   it("does not treat the tail of a wrapped chunk as an error", () => {
@@ -616,6 +622,7 @@ describe("EVTX source fidelity", () => {
       "truncated-record",
     );
     expect(archive.chunks[0]?.last_event_record_id).toBeNull();
+    expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
     expect(archive.source_coverage.status).toBe("partial");
   });
 

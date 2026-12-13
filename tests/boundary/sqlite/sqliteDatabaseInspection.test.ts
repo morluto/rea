@@ -1,3 +1,4 @@
+import { writeDatabaseFixture } from "../../fixtures/sqlite/writeDatabase.js";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it as nativeTest, onTestFinished, vi } from "vitest";
@@ -21,12 +22,7 @@ const createDatabase = async (sql: string): Promise<string> => {
   const workspace = await createTestWorkspace("rea-sqlite-expansion-");
   onTestFinished(() => removeTestWorkspace(workspace.root));
   const path = workspace.path("private.db");
-  const producer = new DatabaseSync(path);
-  try {
-    producer.exec(sql);
-  } finally {
-    producer.close();
-  }
+  writeDatabaseFixture(path, sql);
   return path;
 };
 
@@ -135,36 +131,80 @@ it("accounts for JSON escape expansion of a stored declaration in the reply limi
   ]);
 });
 
-it("attributes triggers declared with another ASCII case to the stored table name", async () => {
-  const path = await createDatabase(`
-    CREATE TABLE Users(id INTEGER PRIMARY KEY, email TEXT);
-    CREATE INDEX users_email ON users(email);
-    CREATE TRIGGER audit_insert AFTER INSERT ON users BEGIN SELECT 1; END;
-    CREATE TRIGGER audit_delete AFTER DELETE ON USERS BEGIN SELECT 1; END;
-    CREATE VIEW recent AS SELECT 1;
-    CREATE TRIGGER recent_insert INSTEAD OF INSERT ON Recent BEGIN SELECT 1; END;
-  `);
-  const selected = inspectFixture(path, { table: "Users" });
-  expect(selected.schema).toMatchObject({
-    scope: "selected_table",
-    completeness: "complete",
-    tables: [{ name: "Users" }],
-    indexes: [{ name: "users_email", table: "Users" }],
-    views: [],
-  });
-  expect(
-    selected.schema.triggers.map(({ name, table }) => ({ name, table })),
-  ).toEqual([
-    { name: "audit_insert", table: "Users" },
-    { name: "audit_delete", table: "Users" },
-  ]);
-  const inventory = inspectFixture(path);
-  expect(inventory.schema.triggers).toEqual([
-    { name: "audit_insert", table: "Users" },
-    { name: "audit_delete", table: "Users" },
-    { name: "recent_insert", table: "recent" },
-  ]);
-});
+it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
+  "attributes indexes and triggers declared with another ASCII case to stored %s names",
+  async (encoding) => {
+    const path = await createDatabase(`
+      PRAGMA encoding='${encoding}';
+      CREATE TABLE Users(id INTEGER PRIMARY KEY, email TEXT);
+      CREATE INDEX users_email ON users(email);
+      CREATE TRIGGER audit_insert AFTER INSERT ON users BEGIN SELECT 1; END;
+      CREATE TRIGGER audit_delete AFTER DELETE ON USERS BEGIN SELECT 1; END;
+      CREATE VIEW recent AS SELECT 1;
+      CREATE TRIGGER recent_insert INSTEAD OF INSERT ON Recent BEGIN SELECT 1; END;
+      CREATE TABLE "Case_É"(value TEXT);
+      CREATE TABLE "Case_é"(value TEXT);
+      CREATE INDEX "Upper_Index" ON "Case_É"(value);
+      CREATE INDEX "Lower_Index" ON "Case_é"(value);
+    `);
+    const editor = new DatabaseSync(path, { defensive: false });
+    try {
+      editor.exec(`
+        PRAGMA writable_schema = ON;
+        UPDATE sqlite_schema
+        SET tbl_name = CASE name
+          WHEN 'users_email' THEN 'users'
+          WHEN 'Upper_Index' THEN 'case_É'
+          WHEN 'Lower_Index' THEN 'case_é'
+        END
+        WHERE type = 'index'
+          AND name IN ('users_email', 'Upper_Index', 'Lower_Index');
+        PRAGMA writable_schema = OFF;
+      `);
+    } finally {
+      editor.close();
+    }
+    const selected = inspectFixture(path, { table: "Users" });
+    expect(selected.database_encoding).toBe(encoding);
+    expect(selected.schema).toMatchObject({
+      scope: "selected_table",
+      completeness: "complete",
+      tables: [{ name: "Users" }],
+      indexes: [{ name: "users_email", table: "Users" }],
+      views: [],
+    });
+    expect(
+      selected.schema.triggers.map(({ name, table }) => ({ name, table })),
+    ).toEqual([
+      { name: "audit_insert", table: "Users" },
+      { name: "audit_delete", table: "Users" },
+    ]);
+    for (const schema_scope of ["inventory", "database"] as const) {
+      const result = inspectFixture(path, { schema_scope });
+      expect(
+        result.schema.indexes.map(({ name, table }) => ({ name, table })),
+      ).toEqual([
+        { name: "users_email", table: "Users" },
+        { name: "Upper_Index", table: "Case_É" },
+        { name: "Lower_Index", table: "Case_é" },
+      ]);
+      expect(
+        result.schema.triggers.map(({ name, table }) => ({ name, table })),
+      ).toEqual([
+        { name: "audit_insert", table: "Users" },
+        { name: "audit_delete", table: "Users" },
+        { name: "recent_insert", table: "recent" },
+      ]);
+    }
+    expect(() => inspectFixture(path, { table: "users" })).toThrowError(
+      expect.objectContaining({
+        reason: "selection",
+        message:
+          "Selected ordinary table does not exist with that exact name: users",
+      }),
+    );
+  },
+);
 
 it.each([
   {
@@ -484,6 +524,33 @@ it("reports additional rows without expanding an unselected generated cell", asy
     truncated: true,
   });
 });
+
+it.each(["UTF-16le", "UTF-16be"])(
+  "returns large %s blob and text cells when each page fits the reply budget",
+  async (encoding) => {
+    const count = 5 * 1024 * 1024;
+    const path = await createDatabase(`
+      PRAGMA encoding='${encoding}';
+      CREATE TABLE records(payload);
+      INSERT INTO records VALUES (zeroblob(${String(count)})),
+        (replace(hex(zeroblob(${String(count / 2)})), '00', 'a'));
+    `);
+    const read = (row_offset: number) =>
+      inspectFixture(path, { table: "records", row_limit: 1, row_offset }).rows
+        ?.values[0]?.[0];
+    const blob = read(0);
+    if (blob?.type !== "blob") throw new Error("Expected a BLOB cell");
+    expect(blob.hex.length).toBe(count * 2);
+    expect(/^0+$/u.test(blob.hex)).toBe(true);
+    const text = read(1);
+    if (text?.type !== "text") throw new Error("Expected a TEXT cell");
+    expect(text.value === "a".repeat(count / 2)).toBe(true);
+    expect(
+      text.bytes_hex ===
+        (encoding === "UTF-16le" ? "6100" : "0061").repeat(count / 2),
+    ).toBe(true);
+  },
+);
 
 it("rejects the combined representation of individually small generated cells", async () => {
   const columns = Array.from(

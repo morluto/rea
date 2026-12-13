@@ -1,3 +1,5 @@
+import { AdmissionError } from "../kernel/AdmissionError.js";
+
 const GHIDRA_ADMISSION_CODES = [
   "existing_project_windows",
   "existing_project_program_name",
@@ -62,15 +64,7 @@ const GHIDRA_ADMISSION_CODES = [
 export type GhidraAdmissionCode = (typeof GHIDRA_ADMISSION_CODES)[number];
 
 /** Ghidra launch, extension, or profile admission failure. `code` is the stable identity. */
-export class GhidraAdmissionError extends Error {
+export class GhidraAdmissionError extends AdmissionError<GhidraAdmissionCode> {
   readonly _tag = "GhidraAdmissionError";
-
-  constructor(
-    readonly code: GhidraAdmissionCode,
-    readonly detail?: Readonly<Record<string, string | number>>,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-    this.name = "GhidraAdmissionError";
-  }
+  override name = this._tag;
 }

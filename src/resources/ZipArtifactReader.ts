@@ -17,6 +17,7 @@ import {
   type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
 } from "./ArtifactReader.js";
+import { Zip64TailReader } from "./Zip64TailReader.js";
 import { zipMemberSize } from "./boundedZipMember.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
@@ -66,15 +67,13 @@ import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { decodeZipCp437 } from "../domain/zip/zipEntryText.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   ZstandardFramingError,
   zstandardFrameChunks,
 } from "../domain/compression/zstandardFrameChunks.js";
-
-const ZIP_UTF8_DECODER = strictUtf8Decoder("preserve");
 
 /** Fixed method-93 decoder window: 2^27 bytes, matching the ELF/GPU decoders. */
 const ZIP_ZSTANDARD_WINDOW_LOG_MAX = 27;
@@ -237,7 +236,10 @@ export class ZipArtifactReader implements ArtifactReader {
     this.format = format;
     this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
     this.#source = new NodeFileReader(path, maximumMetadataReadBytes, admitted);
-    this.#reader = new ZipReader(this.#source, ZIP_READER_OPTIONS);
+    this.#reader = new ZipReader(
+      new Zip64TailReader(this.#source),
+      ZIP_READER_OPTIONS,
+    );
   }
 
   entries(
@@ -507,9 +509,11 @@ const projectZipEntry = (
       : "file";
   const sourcePath = zipEntryPath(entry);
   const path = withoutCurrentDirectoryPrefix(sourcePath);
-  // Root directory markers carry no inventory occurrence. A file with this
+  // Root directory markers carry no inventory occurrence: `./`, `.`, and the
+  // POSIX root `/` that some packagers record. A file or symlink with this
   // spelling is still passed to the shared path validator and rejected there.
-  if (kind === "directory" && (path === "" || path === ".")) return undefined;
+  if (kind === "directory" && (path === "" || path === "." || path === "/"))
+    return undefined;
   return {
     path,
     ...(path === sourcePath ? {} : { sourcePath }),
@@ -598,7 +602,7 @@ const decodeStrictZipUtf8 = (bytes: Uint8Array, message: string): string => {
   try {
     // Keep the adapter's path semantics aligned with zip.js's default decoder:
     // a leading U+FEFF is part of a member name, not a transport signature.
-    return ZIP_UTF8_DECODER.decode(bytes);
+    return decodeStrictUtf8(bytes, "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("zip", message, { cause, field: "name" });
   }

@@ -33,6 +33,8 @@ export interface OneShotCliHost {
   /** Status reported after a recovered failure when the reader has closed stdout. */
   readonly closedStdoutStatus: number;
   writeStdout(text: string): void;
+  /** Wait for raw output written by this host. */
+  finishStdout?(): Promise<void>;
   writeStderr(text: string): void;
   stdoutClosed(): boolean;
   /** Status the process would report if it ended now. */
@@ -174,6 +176,7 @@ export const runOneShotCli = async (
   const resultOutput = createCliResultOutput(
     outputOptions,
     host.resultDestination,
+    host.finishStdout,
   );
   try {
     await runtime.createCli(resultOutput).serve([...cliArguments], {

@@ -22,6 +22,14 @@ const fixture = new URL(
 );
 const operations =
   "query Films { renamed: allFilms(first: 2) { films { ...Names director } } } fragment Names on Film { title }";
+const swapiFieldSelection = {
+  kind: "graphql-contract",
+  collection: "fields",
+  field_keys: ["Film.title", "Film.director"],
+  fields: [],
+  limit: 1,
+} as const;
+
 const asView = (value: unknown) =>
   analysisViewResultSchema.parse(parseEvidence(value).normalized_result);
 const retained = (parent: Evidence) => ({
@@ -65,13 +73,7 @@ const checkCliPublication = async (
       "--evidence_output",
       bundlePath,
       "--view",
-      JSON.stringify({
-        kind: "graphql-contract",
-        collection: "fields",
-        field_keys: ["Film.title", "Film.director"],
-        fields: [],
-        limit: 1,
-      }),
+      JSON.stringify(swapiFieldSelection),
       "--json",
     ],
   });
@@ -299,13 +301,7 @@ cliTest(
     const selectedResponse = await call("inspect_api_contract", {
       ...input,
       detail: "complete",
-      view: {
-        kind: "graphql-contract",
-        collection: "fields",
-        field_keys: ["Film.title", "Film.director"],
-        fields: [],
-        limit: 1,
-      },
+      view: swapiFieldSelection,
     });
     const selected = asView(selectedResponse.structuredContent);
     expect(selected).toMatchObject({

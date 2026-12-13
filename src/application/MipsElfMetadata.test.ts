@@ -192,6 +192,16 @@ const packedRel = aps2Relocations([{ offset: 768n, info: 3n }], "rel");
 it.each([
   { name: "absent", tags: [], payload: Buffer.alloc(0), count: 0 },
   {
+    name: "shared name and PIE declarations",
+    tags: [
+      [14, 1],
+      [0x6ffffffb, 0x08000000],
+    ],
+    payload: Buffer.alloc(0),
+    count: 0,
+    identity: { declaresSoname: true, declaresPie: true },
+  },
+  {
     name: "ordinary REL",
     tags: [
       [17, 512],
@@ -302,6 +312,7 @@ it.each([
               : {
                   status: "complete",
                   relocationCount: row.count,
+                  ...("identity" in row ? row.identity : {}),
                 },
         },
       });

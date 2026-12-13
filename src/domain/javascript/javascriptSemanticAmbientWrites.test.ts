@@ -731,6 +731,12 @@ it.each([
   expectAmbientEffectPaths,
 );
 
+const globalEscapeOnly = (source: string) => ({
+  source,
+  writes: [],
+  escapes: [["global", null]],
+});
+
 it.each([
   { source: "(function(g){})(this);", writes: [], escapes: [] },
   { source: "(function(){})(this);", writes: [], escapes: [] },
@@ -759,37 +765,13 @@ it.each([
     writes: [],
     escapes: [],
   },
-  {
-    source: "(function(g){patch(g)})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g){arguments[0].x=1})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g){})(...[this]);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function({x}){})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g=d){})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(...r){})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  { source: "unknown(this);", writes: [], escapes: [["global", null]] },
+  globalEscapeOnly("(function(g){patch(g)})(this);"),
+  globalEscapeOnly("(function(g){arguments[0].x=1})(this);"),
+  globalEscapeOnly("(function(g){})(...[this]);"),
+  globalEscapeOnly("(function({x}){})(this);"),
+  globalEscapeOnly("(function(g=d){})(this);"),
+  globalEscapeOnly("(function(...r){})(this);"),
+  globalEscapeOnly("unknown(this);"),
   {
     source: "(function(g){g.x=1})(globalThis);",
     writes: [["global", "x"]],
@@ -800,16 +782,8 @@ it.each([
     writes: [["commonjs-module", "exports"]],
     escapes: [],
   },
-  {
-    source: "(function(g){patch(g)})(window);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g){throw g})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
+  globalEscapeOnly("(function(g){patch(g)})(window);"),
+  globalEscapeOnly("(function(g){throw g})(this);"),
 ])(
   "tracks arguments of directly invoked functions through parameters: $source",
   expectAmbientEffectPaths,
@@ -823,11 +797,7 @@ it.each([
     "{ throw this; }",
     "try { throw this; } finally {}",
     "try {} catch { throw this; }",
-  ].map((source) => ({
-    source,
-    writes: [],
-    escapes: [["global", null]],
-  })),
+  ].map(globalEscapeOnly),
   { source: "try { throw this; } catch {}", writes: [], escapes: [] },
 ])(
   "escapes values thrown uncaught at the top level: $source",
