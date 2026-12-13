@@ -270,15 +270,12 @@ For a user-supplied JavaScript tree or ASAR, select output files in the authoriz
 workspace and save complete Evidence before reading a view:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > app-evidence.json
-jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
-rea inspect-analysis-view app-view.json
+rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
-These commands do not register MCP or install an analysis engine. CLI JavaScript
-JSON is complete and can be very large; redirect it rather than loading it into
-context. Use an existing JSON processor if `jq` is absent, without installing
-one just for this recipe. Inspect a module page or item using the same inline
-source and the [JavaScript recipes](javascript-applications.md). Preserve graph
+The first command writes the complete Evidence to disk. The second reads that
+file and prints a summary. For a module page or item, use the same file source
+with a view from the [JavaScript recipes](javascript-applications.md). Preserve graph
 coverage, limitations and unknowns. Native CLI analysis still requires its
 selected engine, and all CLI operations retain the host's execution permissions.

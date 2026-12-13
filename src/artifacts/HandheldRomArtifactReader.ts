@@ -1,4 +1,4 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import {
   addGameBoyGlobalChecksum,
   GAME_BOY_FORMAT,
@@ -17,10 +17,7 @@ import {
 } from "../domain/gbaRomHeader.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import {
-  artifactParseFailure,
-  artifactReaderLimitFailure,
-} from "../resources/index.js";
+import { artifactParseFailure } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -100,19 +97,11 @@ abstract class HandheldRomArtifactReader<
 
   /** The program member repeats the header range; each is hashed separately. */
   #admitMembers(fileSize: number): void {
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let declared = 0n;
-    for (const region of this.memberRegions(fileSize))
-      declared += BigInt(region.length);
-    if (declared > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declared,
-        "memory",
-      );
+    admitPositionalRegionBytes(
+      this.memberRegions(fileSize),
+      fileSize,
+      this.expandedBytes,
+    );
   }
 }
 

@@ -1,3 +1,4 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import {
   fileStatStamp,
   sameFileStatStamp,
@@ -331,7 +332,7 @@ export class JadxProvider implements AndroidAnalysisPort {
     Promise<Awaited<ReturnType<typeof inspectJadxAvailability>>>
   >();
   readonly #prerequisiteOwner = this.#prerequisites.forCloseOwners();
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   constructor(
     readonly environment: Readonly<Record<string, string | undefined>>,
     readonly launcher?: JadxLauncher,
@@ -434,8 +435,8 @@ export class JadxProvider implements AndroidAnalysisPort {
   close(): Promise<void> {
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
     clearTimeout(this.#idle);
-    this.#closePromise ??= this.#tail
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      this.#tail.then(async () => {
         this.#mappingCache = undefined;
         await Promise.allSettled(this.#inspections);
         const retired = await this.#retire();
@@ -456,12 +457,8 @@ export class JadxProvider implements AndroidAnalysisPort {
           throw cleanup;
         }
         if (!retired.ok) throw retired.error;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   async #retire(): Promise<Result<void, AnalysisError>> {

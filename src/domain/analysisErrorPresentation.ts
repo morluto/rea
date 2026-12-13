@@ -1,4 +1,8 @@
 import { describeResidualUnknownGraphConstraint } from "./residualUnknownGraphError.js";
+import {
+  renderSelectorRecovery,
+  type SelectorRecovery,
+} from "./selectorRecovery.js";
 import { WABT_RELEASE_LINE } from "./wasm/wasmArtifact.js";
 import { knownArgumentMistakeRemediation } from "./inputArgumentGuidance.js";
 import {
@@ -138,12 +142,21 @@ export const analysisErrorRemediationAction = (
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): string => {
   error = resolvedAnalysisError(error);
+  const continuingRecovery =
+    callerLifetime === "continuing"
+      ? (error.continuingCallerGuidance?.selectorRecovery ??
+        error.ownPresentation()?.continuing?.selectorRecovery)
+      : undefined;
+  if (continuingRecovery !== undefined)
+    return renderSelectorRecovery(continuingRecovery);
   const continuing =
     callerLifetime === "continuing"
       ? (error.continuingCallerGuidance?.remediationAction ??
         error.ownPresentation()?.continuing?.remediationAction)
       : undefined;
   if (continuing !== undefined) return continuing;
+  if (error.selectorRecovery !== undefined)
+    return renderSelectorRecovery(error.selectorRecovery);
   const owned = error.ownPresentation()?.remediation;
   if (owned !== undefined) return owned;
   if (
@@ -461,7 +474,9 @@ const hasAuthoredRemediation = (
   callerLifetime: AnalysisCallerLifetime,
 ): boolean =>
   (callerLifetime === "continuing" &&
-    error.continuingCallerGuidance?.remediationAction !== undefined) ||
+    (error.continuingCallerGuidance?.remediationAction !== undefined ||
+      error.continuingCallerGuidance?.selectorRecovery !== undefined)) ||
+  error.selectorRecovery !== undefined ||
   ("remediationAction" in error &&
     typeof error.remediationAction === "string") ||
   (error instanceof AnalysisCapabilityUnavailableError &&
@@ -476,7 +491,8 @@ export const composedCallerGuidance = (sources: {
   readonly remediation: AnalysisError;
 }): {
   readonly userMessage?: string;
-  readonly remediationAction: string;
+  readonly remediationAction?: string;
+  readonly selectorRecovery?: SelectorRecovery;
   readonly continuingCallerGuidance?: AnalysisContinuingCallerGuidance;
 } => {
   const message =
@@ -497,17 +513,38 @@ export const composedCallerGuidance = (sources: {
   const continuingRemediation = analysisErrorRemediationAction(
     remediationOwner("continuing"),
   );
+  const invocationOwner = resolvedAnalysisError(remediationOwner("invocation"));
+  const continuingOwner = resolvedAnalysisError(remediationOwner("continuing"));
+  const selectorRecovery = invocationOwner.selectorRecovery;
+  const continuingRecovery =
+    continuingOwner.continuingCallerGuidance?.selectorRecovery ??
+    continuingOwner.ownPresentation()?.continuing?.selectorRecovery ??
+    (continuingOwner.continuingCallerGuidance?.remediationAction ===
+      undefined &&
+    continuingOwner.ownPresentation()?.continuing?.remediationAction ===
+      undefined
+      ? continuingOwner.selectorRecovery
+      : undefined);
   const continuingCallerGuidance = {
     ...(message?.continuing === undefined
       ? {}
       : { userMessage: message.continuing }),
-    ...(continuingRemediation === remediationAction
+    ...(continuingRecovery === undefined ||
+    continuingRecovery === selectorRecovery
+      ? {}
+      : { selectorRecovery: continuingRecovery }),
+    ...(continuingRecovery !== undefined ||
+    (continuingRemediation === remediationAction &&
+      selectorRecovery === undefined) ||
+    (continuingRecovery === selectorRecovery && selectorRecovery !== undefined)
       ? {}
       : { remediationAction: continuingRemediation }),
   };
   return {
     ...(message === undefined ? {} : { userMessage: message.outcome }),
-    remediationAction,
+    ...(selectorRecovery === undefined
+      ? { remediationAction }
+      : { selectorRecovery }),
     ...(Object.keys(continuingCallerGuidance).length === 0
       ? {}
       : { continuingCallerGuidance }),
@@ -551,24 +588,21 @@ const outcomeUserMessage = (error: AnalysisError): string => {
   if (error instanceof EvidenceIntegrityError)
     return "Evidence is invalid or has changed. Recreate or re-import it, then try again.";
   if (error instanceof EvidenceFileError) return evidenceFileMessage(error);
-  if (
-    error instanceof UnknownRegistryError &&
-    error.reason === "already-exists"
-  )
-    return alreadyExistsUnknownMessage(error.facts);
-  if (error instanceof UnknownRegistryError && error.reason === "not-found")
-    return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
-  if (error instanceof UnknownRegistryError && error.constraint !== undefined)
-    return describeResidualUnknownGraphConstraint(error.constraint);
-  if (
-    error instanceof UnknownRegistryError &&
-    error.reason === "revision-conflict"
-  )
-    return error.facts.currentRevision === undefined
-      ? "The unknown's stored revision does not match expected_revision."
-      : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
-  if (error instanceof UnknownRegistryError)
-    return "Evidence state changed before the update completed. Refresh the current state and try again.";
+  if (error instanceof UnknownRegistryError) {
+    if (error.reason === "already-exists")
+      return alreadyExistsUnknownMessage(error.facts);
+    if (error.reason === "not-found")
+      return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
+    if (error.constraint !== undefined)
+      return describeResidualUnknownGraphConstraint(error.constraint);
+    if (error.reason === "revision-conflict")
+      return error.facts.currentRevision === undefined
+        ? "The unknown's stored revision does not match expected_revision."
+        : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
+    if (error.reason === "invalid-transition")
+      return "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.";
+    return "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.";
+  }
   if (error instanceof ConfigurationError)
     return error.settings.length === 0
       ? "REA configuration is invalid. Run `rea doctor` and fix the reported setting."

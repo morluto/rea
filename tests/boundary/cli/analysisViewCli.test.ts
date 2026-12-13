@@ -1026,40 +1026,38 @@ cliTest(
 );
 
 cliTest(
-  "formats the full caller-admitted native inventory page as Markdown and JSON",
+  "continues byte-bounded native inventory pages in JSON and renders the same first page in Markdown",
   async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-native-inventory-markdown-",
     );
     const input = join(root, "view.json");
-    const rowCount = 150_000;
-    {
-      const parent = createEvidence(
-        {
-          path: "/fixtures/native.exe",
-          format: "pe",
-          sha256: "a".repeat(64),
-        },
-        { id: "fixture", name: "Fixture", version: "1" },
-        {
-          operation: "list_names",
-          parameters: {},
-          result: Array.from({ length: rowCount }, (_, index) => ({
-            address: `0x${index.toString(16)}`,
-            value: `item${index}`,
-          })),
-        },
-      );
-      const request = {
-        source: { kind: "inline", evidence: parent },
-        view: {
-          kind: "native-inventory",
-          limit: rowCount,
-          fields: ["value"],
-        },
-      };
-      await writeFile(input, JSON.stringify(request));
-    }
+    const rowCount = 20_000;
+    const parent = createEvidence(
+      {
+        path: "/fixtures/native.exe",
+        format: "pe",
+        sha256: "a".repeat(64),
+      },
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "list_names",
+        parameters: {},
+        result: Array.from({ length: rowCount }, (_, index) => ({
+          address: `0x${index.toString(16)}`,
+          value: `item${index}`,
+        })),
+      },
+    );
+    const request = {
+      source: { kind: "inline", evidence: parent },
+      view: {
+        kind: "native-inventory",
+        limit: rowCount,
+        fields: ["value"],
+      },
+    };
+
     const environment = {
       HOME: root,
       XDG_CONFIG_HOME: root,
@@ -1067,7 +1065,16 @@ cliTest(
       REA_LOG_LEVEL: "silent",
     };
 
-    {
+    let offset = 0;
+    let firstPageRows = 0;
+    for (;;) {
+      await writeFile(
+        input,
+        JSON.stringify({
+          ...request,
+          view: { ...request.view, offset },
+        }),
+      );
       const json = await cli.run({
         arguments: [
           "inspect-analysis-view",
@@ -1075,18 +1082,36 @@ cliTest(
           "--format",
           "json",
           "--filter-output",
-          "normalized_result.rows",
+          "normalized_result",
         ],
         environment,
         timeoutMs: 60_000,
       });
       expect(json.exitCode).toBe(0);
-      expect(
-        (json.json as { normalized_result: { rows: unknown[] } })
-          .normalized_result.rows,
-      ).toHaveLength(rowCount);
+      const { rows, coverage } = (
+        json.json as {
+          normalized_result: {
+            rows: { source_index: number; record: { value: string } }[];
+            coverage: { total: number; next_offset: number | null };
+          };
+        }
+      ).normalized_result;
+      expect(coverage.total).toBe(rowCount);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.map((row) => row.source_index)).toEqual(
+        Array.from({ length: rows.length }, (_, index) => offset + index),
+      );
+      if (offset === 0) {
+        firstPageRows = rows.length;
+        expect(firstPageRows).toBeLessThan(rowCount);
+      }
+      offset += rows.length;
+      expect(coverage.next_offset).toBe(offset < rowCount ? offset : null);
+      if (coverage.next_offset === null) break;
     }
+    expect(offset).toBe(rowCount);
 
+    await writeFile(input, JSON.stringify(request));
     const markdown = await cli.run({
       arguments: [
         "inspect-analysis-view",
@@ -1102,11 +1127,12 @@ cliTest(
     expect(markdown.exitCode).toBe(0);
     expect(markdown.stdout).toContain("## normalized_result.rows");
     expect(markdown.stdout).toContain("| source_index");
-    let lineBreaks = 0;
-    for (const character of markdown.stdout)
-      if (character === "\n") lineBreaks += 1;
-    expect(lineBreaks).toBeGreaterThan(rowCount);
-    expect(markdown.stdout).toContain("149999");
+    expect(markdown.stdout).toMatch(
+      new RegExp(`\\bitem${String(firstPageRows - 1)}\\b`, "u"),
+    );
+    expect(markdown.stdout).not.toMatch(
+      new RegExp(`\\bitem${String(firstPageRows)}\\b`, "u"),
+    );
   },
 );
 

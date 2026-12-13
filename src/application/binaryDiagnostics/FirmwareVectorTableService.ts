@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { firmwareSvdEvidenceFields } from "./firmwareSvdEvidence.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -45,13 +46,7 @@ const validVectorReport = (
 };
 
 /** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
-export class FirmwareVectorTableService {
-  constructor(readonly provider: FirmwareVectorTablePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class FirmwareVectorTableService extends BinaryDiagnosticService<FirmwareVectorTablePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

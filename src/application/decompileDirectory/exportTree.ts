@@ -65,6 +65,20 @@ export type OutputPlacement =
   | { readonly mode: "create"; readonly root: string }
   | { readonly mode: "resume"; readonly root: string };
 
+const outputDirectoryAccessError = (message: string): AnalysisInputError =>
+  decompileInputError(
+    "output_directory",
+    message,
+    "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
+  );
+
+const functionsDirectoryIdentityError = (): AnalysisInputError =>
+  decompileInputError(
+    "output_directory",
+    "The functions directory is not a real directory.",
+    "Choose a new output_directory to start a fresh export.",
+  );
+
 /** Refuse a bad path before provider work. This does not create a directory. */
 export const classifyOutputPath = async (
   requested: string,
@@ -563,10 +577,8 @@ const missingOrRejected = async (
     );
   if (reportedSystemCode(listed) !== "ENOENT")
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The output directory could not be inspected.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const parent = await realpath(dirname(stripped)).catch(
@@ -597,10 +609,8 @@ const createPrivateDirectory = async (
             "Output directory already exists. Pass resume to continue an export that matches this target and analysis profile.",
             "Pass resume to continue the export, or choose a new output_directory.",
           )
-        : decompileInputError(
-            "output_directory",
+        : outputDirectoryAccessError(
             "The output directory could not be created.",
-            "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
           ),
     );
   // This call created the directory, so it owns removing it when the
@@ -638,23 +648,15 @@ const prepareFunctionsDirectory = async (
   );
   if (created !== undefined && reportedSystemCode(created) !== "EEXIST")
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The functions directory could not be created.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const stat = await lstat(directory, { bigint: true }).catch(
     (cause: unknown) => cause,
   );
   if (!isDirectoryStat(stat) || !hasFileIdentity(stat))
-    return err(
-      decompileInputError(
-        "output_directory",
-        "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export.",
-      ),
-    );
+    return err(functionsDirectoryIdentityError());
   resources.ownFunctionsDirectory(stat);
   // umask can clear bits, and a parent setgid bit is inherited, so mkdir's
   // 0700 is not always the mode on disk. macOS virtiofs shares assign a new
@@ -668,10 +670,8 @@ const prepareFunctionsDirectory = async (
   );
   if (secured !== undefined)
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The functions directory could not be secured.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const repaired = await lstat(directory, { bigint: true }).catch(
@@ -682,13 +682,7 @@ const prepareFunctionsDirectory = async (
     !hasFileIdentity(repaired) ||
     repaired.dev !== stat.dev
   )
-    return err(
-      decompileInputError(
-        "output_directory",
-        "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export.",
-      ),
-    );
+    return err(functionsDirectoryIdentityError());
   resources.ownFunctionsDirectory(repaired);
   return ok(undefined);
 };
@@ -730,11 +724,7 @@ const seedJournal = async (
     );
   if (seeded) return opened;
   return err(
-    decompileInputError(
-      "output_directory",
-      "The decompile journal could not be created.",
-      "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
-    ),
+    outputDirectoryAccessError("The decompile journal could not be created."),
   );
 };
 
@@ -759,10 +749,8 @@ const openJournal = async (
   return isFileHandle(handle)
     ? ok(handle)
     : err(
-        decompileInputError(
-          "output_directory",
+        outputDirectoryAccessError(
           "The decompile journal could not be opened.",
-          "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
         ),
       );
 };
@@ -786,11 +774,7 @@ const journalReadError = (cause: unknown): AnalysisInputError =>
         "Resume requires decompile-journal.jsonl in the output directory. An export stopped before its journal was written has no functions to keep; choose a new output directory, or remove this one if it is yours.",
         "Choose a new output_directory, or remove this one if it is yours, then retry.",
       )
-    : decompileInputError(
-        "output_directory",
-        "The decompile journal could not be read.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
-      );
+    : outputDirectoryAccessError("The decompile journal could not be read.");
 
 const readJournal = async (
   root: string,
@@ -1085,10 +1069,8 @@ const acquireExportLease = async (
   );
   if (!isDirectoryStat(stat) || !hasFileIdentity(stat))
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The output directory could not be inspected.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const leaseResources = new ArtifactResourceScope();

@@ -46,6 +46,7 @@ import {
 import {
   applicationNames,
   isApplicationDconfGroup,
+  relativeHomePath,
   roleFacts,
   selectedHomePath,
   stateReasons,
@@ -520,11 +521,10 @@ const describePath = async (
       versions.some(hasDconfGroups),
     ),
   ];
-  const home = capture.host.home;
   const role = stateRole(reasons, selectedHomePath(facts, path));
   return {
     path,
-    home_path: path.startsWith(`${home}/`) ? path.slice(home.length + 1) : null,
+    home_path: relativeHomePath(path, capture.host.home),
     role:
       facts.sqliteSidecars?.has(path) === true && role === "unrelated"
         ? "application_state"
