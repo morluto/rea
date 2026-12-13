@@ -2,7 +2,7 @@
 
 REA ships one Windows x64 Node-API 8 addon. Users do not compile it or install
 another runtime. Ghidra and a full JDK remain bring-your-own prerequisites.
-The addon uses Windows 10+ APIs and admits fixed local NTFS/ReFS volumes only.
+The addon uses Windows 10+ APIs. Its filesystem ownership controls admit fixed local NTFS/ReFS volumes only.
 
 The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
@@ -67,8 +67,18 @@ cp package/native/windows/build/rea-windows-x64.node native/windows/build/
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
 
+## Diagnose private-directory self-test failures
+
+If `rea doctor` reports `Private root DACL allows inheritance`, Windows
+returned a private directory whose access list still allows inherited
+permissions. Run `rea doctor` from a normal PowerShell session outside the
+editor, service, or automation runner that started the failing command. If
+that succeeds, compare the two launch environments with your administrator.
+The private-directory check must succeed in the environment that will run REA.
+
 ## Boundaries
 
+- Process launches use an explicit drive-absolute or ordinary UNC executable path. Relative paths and device namespaces are not accepted. These process paths do not broaden filesystem admission or private-runtime ownership.
 - Opaque Node objects carry a native type tag, resource kind, and closed state.
   A pathname, serialized object, or forged handle cannot grant authority.
 - Input admission opens every component with `OPEN_REPARSE_POINT`, verifies

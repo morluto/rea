@@ -10,12 +10,15 @@ import { cleanupOwnedProcessGroup } from "../../src/process/ProcessOwnership.js"
 import { prepareProcessOwnershipInspection } from "../../src/process/ProcessOwnershipObservation.js";
 import { stopProviderProcessFixture } from "../fixtures/providerProcess.js";
 import { phaseGate } from "../support/lifecycleHarness.js";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../support/process/observePosixProcess.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../support/workspace/workspaceFixture.js";
-import { expectProcessRunning } from "../support/process/observePosixProcess.js";
 
 const supportedHost = process.platform !== "win32";
 
@@ -139,7 +142,7 @@ it.runIf(supportedHost)(
     await expect(provider.close()).rejects.toMatchObject({
       cleanupIncomplete: true,
     });
-    expect(() => process.kill(workerPid, 0)).toThrow();
+    expect(await processHasStopped(workerPid)).toBe(true);
     expect(result.error.cleanupResources).toEqual([ownedPath]);
     expect(result.error.cleanupIncomplete).toBe(true);
     rootRemovalAllowed = true;

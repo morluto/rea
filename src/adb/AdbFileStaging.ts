@@ -310,9 +310,23 @@ export const refuseExistingTarget = async (
       () => false,
     )
   )
-    return new AnalysisOutputError(
+    // The caller's output_directory selected an occupied name; nothing the
+    // device or adb returned is at fault.
+    return new AnalysisInputError(
       operation,
-      `The output file already exists: ${path}`,
+      {
+        userMessage: `The output file already exists: ${path}`,
+        remediationAction:
+          "Choose an output_directory that does not already contain this file, or remove the file if it is yours, then retry. REA does not overwrite local files.",
+        conformsToInputContract: true,
+      },
+      [
+        {
+          path: ["output_directory"],
+          reason: "invalid_value",
+          message: `The output file already exists: ${path}`,
+        },
+      ],
     );
   return undefined;
 };

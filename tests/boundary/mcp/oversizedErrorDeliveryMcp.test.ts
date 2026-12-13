@@ -12,6 +12,7 @@ import {
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import type { EvidenceWriter } from "../../../src/application/investigation/InvestigationRecordPort.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
@@ -23,7 +24,13 @@ import * as toolResultEncoding from "../../../src/server/toolResultEncoding.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
+// An invalid budget seed leaves delivery unbudgeted, so the response frame
+// is the only bound and the transport retains a failure that exceeds it.
+// Under a budget, the delivery summarizes such a failure first
+// (failureBudgetMcp.test.ts).
+const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE, {
+  [AGENT_RESULT_BUDGET_ENVIRONMENT]: "unbudgeted",
+});
 const UNTRUSTED_TARGET_CONTENT = {
   provenance: { untrusted_content: true, source: "analysis_target" },
 };

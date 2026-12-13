@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -14,7 +15,7 @@ import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js"
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { NATIVE_INVENTORY_OPERATIONS } from "../../../src/domain/native/nativeInventory.js";
+import { NATIVE_INVENTORY_OPERATIONS } from "../../../src/domain/native/nativeOperations.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -359,7 +360,7 @@ it("summarizes an inventory above the inline bound when detail is omitted, and r
     arguments: {},
   });
   if (omitted.isError) throw new Error(JSON.stringify(omitted));
-  const sized = parseEvidence(omitted.structuredContent);
+  const sized = parseEvidence(budgetedSummaryOf(omitted));
   expect(sized).toMatchObject({
     operation: "inspect_analysis_view",
     normalized_result: { kind: "summary", summary: { row_count: 1000 } },
@@ -434,7 +435,7 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
     arguments: {},
   });
   if (large.isError) throw new Error(JSON.stringify(large));
-  const summary = parseEvidence(large.structuredContent);
+  const summary = parseEvidence(budgetedSummaryOf(large));
   expect(summary).toMatchObject({
     operation: "inspect_analysis_view",
     normalized_result: { kind: "summary", summary: { row_count: 600 } },
@@ -533,7 +534,7 @@ it("inlines small xrefs, summarizes large ones and pages them through native-obs
     arguments: { address: "0x400000" },
   });
   if (large.isError) throw new Error(JSON.stringify(large));
-  const summary = parseEvidence(large.structuredContent);
+  const summary = parseEvidence(budgetedSummaryOf(large));
   expect(summary).toMatchObject({
     operation: "inspect_analysis_view",
     normalized_result: { kind: "summary", parent_operation: "xrefs" },

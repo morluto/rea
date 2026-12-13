@@ -135,9 +135,12 @@ it("keeps a computer up, forwards actions with their images and tears it down on
   });
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
   const after = await act("screenshot");
-  expect(parseMcpToolError(after).error.message).toContain(
-    "start_build_computer",
-  );
+  // A closed computer's id names nothing; the refusal names the next step.
+  expect(parseMcpToolError(after).error).toMatchObject({
+    code: "invalid_request",
+    message: "No build computer has this id in this REA server.",
+    remediation: { action: "Start one with start_build_computer." },
+  });
 });
 
 it("renders a build bundle from a request with REA's payload and starts it", async () => {
@@ -179,10 +182,7 @@ it("renders a build bundle from a request with REA's payload and starts it", asy
   const { computer_id: computerId } = toolContract(
     "start_build_computer",
   ).outputSchema.parse(started.structuredContent);
-  await client.callTool({
-    name: "close_build_computer",
-    arguments: { computer_id: computerId },
-  });
+  await callOk(client, "close_build_computer", { computer_id: computerId });
   expect(computer.calls.map(({ name }) => name)).toEqual([
     "computer_screenshot",
   ]);
@@ -607,7 +607,10 @@ it("stops the helper when the caller cancels a start", async () => {
   try {
     const helper = await awaitFakeDeployWait(runner, call);
     controller.abort();
-    await expect(call).rejects.toThrow();
+    await expect(call).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     await expect.poll(() => runner.notes("interrupted.jsonl")).toEqual(helper);
   } finally {
     controller.abort();
@@ -766,6 +769,10 @@ it("cancels a computer's call in progress on close and refuses the calls waiting
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
   expect(
     parseMcpToolError(await call("act_on_build_computer", { action: "wait" }))
-      .error.message,
-  ).toContain("start_build_computer");
+      .error,
+  ).toMatchObject({
+    code: "invalid_request",
+    message: "No build computer has this id in this REA server.",
+    remediation: { action: "Start one with start_build_computer." },
+  });
 });

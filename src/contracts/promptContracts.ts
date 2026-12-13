@@ -1,6 +1,11 @@
 import type { TOOL_CONTRACTS } from "./toolContracts.js";
 import { z } from "zod";
 
+import {
+  NON_BLANK_MESSAGE,
+  NON_BLANK_PATTERN,
+} from "../domain/stringPatterns.js";
+
 type ToolName = (typeof TOOL_CONTRACTS)[number]["name"];
 
 /** Session-owned identifier family available to MCP prompt completion. */
@@ -58,8 +63,7 @@ export const guidedPromptArgumentSchema = (
 ) => {
   const value = z
     .string()
-    .min(1)
-    .refine((text) => text.trim().length > 0)
+    .regex(NON_BLANK_PATTERN, NON_BLANK_MESSAGE)
     .describe(argument.description);
   return argument.required ? value : value.optional();
 };

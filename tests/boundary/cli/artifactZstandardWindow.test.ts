@@ -16,7 +16,7 @@ import { ZIP_ZSTANDARD_WINDOW_CEILING } from "../../../src/resources/ZipArtifact
 
 const expectRefusal = (diagnostic: unknown, large: boolean): void => {
   expect(diagnostic).toMatchObject({
-    code: large ? "partial" : "unsupported_target",
+    code: large ? "resource_constraint" : "unsupported_target",
     details: large
       ? { reason: "limit", boundary: "memory", truncated: true }
       : { failure_kind: "malformed", format: "zip" },

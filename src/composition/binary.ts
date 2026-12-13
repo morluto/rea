@@ -121,19 +121,25 @@ export const createNativeBinarySession = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Promise<BinarySession> =>
-  import("../native/NativeMacOSProvider.js").then(({ NativeMacOSProvider }) =>
-    composeBinarySession(
-      new AnalysisProviderRegistry([]),
-      [
-        new NativeMacOSProvider(
-          snapshotEnvironment(selectedEnvironment, platform),
-          undefined,
-          platform,
-        ),
-      ],
-      createBundleResourceFactory(
-        snapshotEnvironment(selectedEnvironment, platform),
-        platform,
-      ),
-    ),
+  Promise.all([
+    import("../native/NativeMacOSProvider.js"),
+    import("../native/NativeUiProvider.js"),
+    import("../native/NativeWindowsProvider.js"),
+  ]).then(
+    ([
+      { NativeMacOSProvider },
+      { NativeUiProvider },
+      { NativeWindowsProvider },
+    ]) => {
+      const environment = snapshotEnvironment(selectedEnvironment, platform);
+      return composeBinarySession(
+        new AnalysisProviderRegistry([]),
+        [
+          new NativeMacOSProvider(environment, undefined, platform),
+          new NativeUiProvider(environment, platform),
+          new NativeWindowsProvider(environment, platform),
+        ],
+        createBundleResourceFactory(environment, platform),
+      );
+    },
   );

@@ -1,4 +1,5 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
@@ -601,18 +602,17 @@ it("does not save inherited cache defaults into a Kuna registration", async () =
   expect(environment).not.toHaveProperty("XDG_CACHE_HOME");
 });
 
-const createFakeJdk = async (root: string): Promise<string> => {
-  const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    "#!/bin/sh\nprintf 'java.base@21\\njdk.compiler@21\\n'\n",
-  );
-  await chmod(java, 0o700);
-  return javaHome;
-};
+const dshRegistrationHeader = [
+  "- insert:",
+  "    - id: rea-mcp",
+  '      name: "@deepseek-ai/dsh-mcp-client"',
+  "      config:",
+  "        serverName: rea",
+  "        transport: stdio",
+  "        command: rea",
+  "        args: [mcp]",
+  "        env:",
+] as const;
 
 const opencodeRegistration = (
   home: string,
@@ -838,15 +838,7 @@ test("does not fill a registration's unresolvable expression from the terminal",
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          GHIDRA_INSTALL_DIR: !!js caller.ghidra",
       "          REA_JADX_MCP_JAR: /opt/jadx.jar",
       "",
@@ -1086,15 +1078,7 @@ test("keeps a known provider configuration when only its Java setting is unresol
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          GHIDRA_INSTALL_DIR: /opt/ghidra",
       "          JAVA_HOME: !!js caller.java",
       "",
@@ -1184,15 +1168,7 @@ test.each([
     await writeFile(
       join(home, ".dsh", "cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
         ...(homeUnknown
           ? [
@@ -1313,15 +1289,7 @@ it.each(["REA_KUNA_COMMAND", "REA_KUNA_JOBS", "USERPROFILE"] as const)(
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         ...(unknown === "USERPROFILE"
           ? ["          HOME: ''", "          USERPROFILE: !!js caller.home"]
           : [`          REA_KUNA_CACHE_DIR: ${join(home, "cache")}`]),
@@ -1363,15 +1331,7 @@ it.each([
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         "          HOME: !!js caller.home",
         `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
         `          XDG_CACHE_HOME: ${JSON.stringify(absoluteCache ? cache : "relative")}`,
@@ -1417,15 +1377,7 @@ it("probes Kuna when only the unused client PATH is unresolved", async () => {
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          PATH: !!js caller.path",
       `          REA_KUNA_COMMAND: ${JSON.stringify(kuna)}`,
       `          REA_KUNA_CACHE_DIR: ${JSON.stringify(join(home, "cache"))}`,
@@ -1453,15 +1405,7 @@ test.skipIf(process.platform !== "win32")(
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         "          PATH: !!js caller.path",
         `          REA_KUNA_COMMAND: ${JSON.stringify(join(home, "kuna.exe"))}`,
         "",

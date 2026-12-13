@@ -11,7 +11,11 @@ import type { CliArgvFailure, CliFieldError } from "./argvParser.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { formatCommandHelp } from "./help.js";
 import { optionFlagName } from "./optionFields.js";
-import { renderFailure, type CallToAction } from "./outputEnvelope.js";
+import {
+  cliFailurePresentation,
+  renderFailure,
+  type CallToAction,
+} from "./outputEnvelope.js";
 
 const ARGUMENT_GUIDANCE =
   "REA could not read the command arguments. Check the named argument and its expected type, then try again.";
@@ -144,18 +148,11 @@ export const renderCliCommandFailure = (
   },
 ): string => {
   const { controls, stdoutIsTerminal, cta } = input;
-  const human = stdoutIsTerminal && !controls.formatExplicit;
-  // Usage text is terminal presentation; a requested document or count wins.
-  if (
-    human &&
-    !structuredOutputRequested(controls) &&
-    failure.fieldErrors !== undefined
-  )
+  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
+  if (human && failure.fieldErrors !== undefined)
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
-  const format =
-    controls.format === "csv" || controls.format === "tsv"
-      ? "json"
-      : controls.format;
+  const presentation = cliFailurePresentation(controls, human);
+  const { format } = presentation;
   // Preserve the ordinary command's established count policy. JSONL errors
   // remain diagnostic records; the common renderer owns their framing.
   if (controls.tokenCount && format !== "jsonl")
@@ -164,13 +161,7 @@ export const renderCliCommandFailure = (
     failure,
     { command: input.entry.name, duration: input.duration },
     cta,
-    {
-      format,
-      human,
-      fullOutput: controls.fullOutput,
-      tokenCount: false,
-      tokenLimit: controls.tokenLimit,
-      tokenOffset: controls.tokenOffset,
-    },
+    { ...presentation, tokenCount: false },
+    stdoutIsTerminal,
   );
 };

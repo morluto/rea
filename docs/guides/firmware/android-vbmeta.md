@@ -124,7 +124,7 @@ fields and the descriptor table has no count field.
 
 The three byte sizes are admitted from the 256-byte header before the image
 body is read. The count is checked as the walk reaches each descriptor. A
-refusal is `partial` with `details.reason` `limit` and a
+refusal is `resource_constraint` with `details.reason` `limit` and a
 `details.reader_limit` naming the parameter, its effective value and, for
 these four, the `required_value`. For the count, that is the number of
 well-formed descriptor headers in the table. Raise the field on the next call;

@@ -1,3 +1,5 @@
+import { producerLimitControl } from "../domain/producerResourceLimits.js";
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import {
   deadlineParameterLimit,
   MAX_NODE_TIMER_DELAY_MS,
@@ -41,9 +43,8 @@ import {
   producerOutputBytesLimit,
   resolveProducerOutputBytes,
 } from "../config/producerOutputBytes.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import {
-  apktoolDecodeOutputLimit,
   apktoolStringTablesRequested,
   DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
   DEFAULT_APKTOOL_DECODE_TIMEOUT_MS,
@@ -89,6 +90,7 @@ import {
   parseApktoolYml,
   parseManifestPackage,
 } from "./ApktoolDecodeOutput.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const MANIFEST_MAX_BYTES = 512 * 1024;
 const MAX_DECODED_ENTRIES_VISITED = 100_000;
@@ -254,10 +256,21 @@ const apktoolCommandFailure = (
     },
     runtimeExhaustion: ({ area }) => ({
       limits: null,
-      recovery: {
-        retryable: false,
-        remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
-      },
+      // Native threads are host capacity that frees when other work ends, as
+      // in the shared default; every other area is the JVM's own setting.
+      recovery:
+        area === "native-thread"
+          ? {
+              retryable: true,
+              remediationAction: externalJvmExhaustionRecovery(
+                area,
+                APKTOOL_JVM,
+              ),
+            }
+          : {
+              retryable: false,
+              remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
+            },
     }),
     dialect: (exit, details, unclassified) => {
       // A physical launcher/capture failure does not establish target refusal.
@@ -323,7 +336,7 @@ export class ApktoolProvider {
   readonly #shutdown = new AbortController();
   readonly #active = new Set<Promise<void>>();
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(options: ApktoolProviderOptions = {}) {
     this.platform = options.platform ?? HOST_PLATFORM.platform;
@@ -409,11 +422,7 @@ export class ApktoolProvider {
   async close(): Promise<void> {
     this.#closing = true;
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
-    this.#closePromise ??= this.#drainAndClean().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#drainAndClean());
   }
 
   execute(
@@ -595,6 +604,7 @@ export class ApktoolProvider {
     const owner = { kind: "lease" as const, resource: root, lease };
     this.#artifacts.retain(owner);
     let result: Result<AnalysisExecution, AnalysisError>;
+    const retainObservation = observedExecutionEvidence(operation, input);
     let completedDecode: DecodeFacts | undefined;
     let stoppedAt = "metadata";
     const limitations: string[] = [
@@ -644,7 +654,12 @@ export class ApktoolProvider {
                   output.value,
                   MAX_APKTOOL_DECODE_OUTPUT_BYTES,
                 )
-              : apktoolDecodeOutputLimit(output.value.value),
+              : producerLimitControl(
+                  "output_bytes",
+                  output.value.value,
+                  DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+                  MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+                ),
         },
         signal,
         environment,
@@ -803,14 +818,7 @@ export class ApktoolProvider {
             limitations,
           },
         );
-        retained.retainPartialObservation(
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            partialExecution,
-            "observed",
-          ),
-        );
+        retained.retainPartialObservation(retainObservation(partialExecution));
       }
       if (
         resources.snapshot !== undefined &&
@@ -819,7 +827,7 @@ export class ApktoolProvider {
         retained.retainPartialObservation({
           kind: "file-snapshot-hash",
           ...resources.snapshot,
-        });
+        } satisfies FileSnapshotPartialObservation);
       result = err(retained);
     }
     const completed = result;
@@ -839,13 +847,7 @@ export class ApktoolProvider {
             );
         },
         cleanupLeases: [lease],
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
+        partial: retainObservation,
       }),
     );
   }

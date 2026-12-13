@@ -10,6 +10,10 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../support/process/observePosixProcess.js";
 import { z } from "zod";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
@@ -36,7 +40,6 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../support/workspace/workspaceFixture.js";
-import { expectProcessRunning } from "../support/process/observePosixProcess.js";
 
 const supportedHost = process.platform !== "win32";
 const worker = fileURLToPath(
@@ -364,7 +367,7 @@ it.runIf(supportedHost)(
     await expectProcessRunning(debuggerPid);
     cleanupAllowed = true;
     await provider.close();
-    expect(() => process.kill(debuggerPid, 0)).toThrow();
+    expect(await processHasStopped(debuggerPid)).toBe(true);
     await expect(access(root.path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

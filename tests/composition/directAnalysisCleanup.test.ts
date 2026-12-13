@@ -432,6 +432,10 @@ describe("one-shot finalization cancellation", () => {
       ).then(projectCliAnalysisResult);
       expect(result).toMatchObject({
         code: closeFails ? "cleanup_incomplete" : "provider_timeout",
+        // A timeout may repeat unchanged; one whose close also failed may
+        // repeat only after cleanup settles.
+        retryable: !closeFails,
+        retry_class: closeFails ? "change_first" : "same_call",
         message: projectAnalysisError(failure).message,
         details: {
           captured_output: failure.capturedOutput,
@@ -461,6 +465,8 @@ describe("one-shot finalization cancellation", () => {
     expect(result).toMatchObject({
       code: "cleanup_incomplete",
       category: "cancelled",
+      retryable: false,
+      retry_class: "change_first",
       details: {
         execution_failure: "cancelled",
         resources: ["fixture-provider-process"],

@@ -7,13 +7,8 @@ import {
   type RecoveryBackupPreservationOptions,
 } from "./SetupRecoveryBackup.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-
-const isMissing = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";
 
 const restrictExistingBackup = (
   backupPath: string,
@@ -22,7 +17,7 @@ const restrictExistingBackup = (
   try {
     existing = lstatSync(backupPath);
   } catch (cause: unknown) {
-    if (isMissing(cause)) return ok(undefined);
+    if (reportedSystemCode(cause) === "ENOENT") return ok(undefined);
     return err({
       kind: "unreadable",
       path: backupPath,

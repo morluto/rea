@@ -1,4 +1,5 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -35,7 +36,10 @@ import {
   renderInputSchemaRemediation,
 } from "../../../src/domain/analysisErrorPresentation.js";
 import { createServerIdentity } from "../../../src/process/ServerIdentity.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import type {
   AnalysisProvider,
   CapabilityDescriptor,
@@ -55,15 +59,7 @@ const availabilityProvider = (
     operation,
     available: true,
     reason: null,
-    effects: {
-      mutatesArtifact: false,
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
-      mayWriteFilesystem: false,
-      changesPermissions: false,
-      requiresRoot: false,
-    },
+    effects: noProviderEffects(),
     limitations: [],
   });
   return {
@@ -371,7 +367,7 @@ describe("active-target availability over MCP", () => {
         inspect_artifact: "available",
         inspect_managed_artifact: "available",
       });
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
       await openTarget(client, executable);
       const native = await readStatus(client);
       expect(activeTargetReasons(native)).toEqual({
@@ -380,7 +376,7 @@ describe("active-target availability over MCP", () => {
         inspect_managed_artifact: "available",
       });
       expect(await client.listTools()).toEqual(listed);
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
       const closed = await readStatus(client);
       expect(activeTargetReasons(closed).inspect_macho).toBe("target_required");
       for (const status of [artifact, native, closed])

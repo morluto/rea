@@ -1,14 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { readElfSymbol, readElfSymbolAt } from "./elfSymbol.js";
 
-const formats = [
-  { bits: 32, littleEndian: false },
-  { bits: 32, littleEndian: true },
-  { bits: 64, littleEndian: false },
-  { bits: 64, littleEndian: true },
-] as const;
+import { elfRecordFormats } from "./elfRecords.fixture.js";
 
-it.each(formats)(
+it.each(elfRecordFormats)(
   "preserves raw ELF$bits symbols (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const wide = bits === 64;
@@ -48,7 +43,7 @@ it.each(formats)(
   },
 );
 
-it.each(formats)(
+it.each(elfRecordFormats)(
   "refuses each incomplete ELF$bits symbol (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const length = bits === 64 ? 24 : 16;
@@ -67,7 +62,7 @@ it.each(formats)(
 );
 
 describe("readElfSymbolAt", () => {
-  it.each(formats)(
+  it.each(elfRecordFormats)(
     "decodes ELF$bits symbols at non-zero offsets without slicing (littleEndian=$littleEndian)",
     ({ bits, littleEndian }) => {
       const length = bits === 64 ? 24 : 16;

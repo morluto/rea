@@ -28,7 +28,10 @@ in another `http://maven.apache.org/POM/` model namespace is
 `unsupported_target`, and so is a project in a Maven POM namespace whose
 `modelVersion` names another model. A legacy unqualified project that declares
 another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
-declarations in the project's namespace. A Gradle metadata object starts with
+declarations in the project's namespace. A POM is read as UTF-8, as UTF-16
+with a byte order mark, or as ISO-8859-1 when its XML declaration says so; a
+POM that declares another encoding is `unsupported_target`. A Gradle metadata
+object starts with
 `formatVersion`.
 Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
@@ -88,7 +91,17 @@ spelling and identify their dependency and constraint rows. Duplicate names
 fail as malformed metadata (see below). Variant dependencies are `origin`
 `variant-dependencies`; `dependencyConstraints` are `origin`
 `variant-constraints`. Rich versions keep `requires`, `prefers`, `strictly`,
-and `rejects`. A variant whose category is `platform` or `enforced-platform`
+and `rejects`. When present, Gradle group and module coordinates and the
+version in `component` or `available-at` must be strings. Other JSON types,
+including explicit `null`, are malformed. Omitted coordinates remain `null`.
+
+When a dependency selects a specific artifact, Gradle records the selection
+in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
+`classifier` and `type` to the dependency row as written, corresponding to
+`<classifier>` and `<type>` in a POM. The selector must be an object. The
+`classifier` and `type` must be strings when present.
+
+A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be

@@ -829,7 +829,7 @@ const projectCandidateStatus = async (
 ): Promise<AnalysisProviderCandidateStatus> => {
   return withCandidateRejections({
     provider: structuredClone(provider.identity()),
-    availability: cloneAvailability(readiness.availability),
+    availability: cloneCandidateObservation(readiness.availability),
     targetSupport:
       target === undefined
         ? {
@@ -838,7 +838,7 @@ const projectCandidateStatus = async (
             reason: "No target is open.",
             diagnostics: {},
           }
-        : cloneTargetSupport(
+        : cloneCandidateObservation(
             await (provider.inspectTargetSupportWithOptions?.(
               target,
               options,
@@ -941,18 +941,15 @@ const selectionRejections = (
 ): readonly ProviderSelectionRejection[] =>
   candidates.flatMap(({ rejections }) => rejections);
 
-const cloneAvailability = (
-  availability: AnalysisProviderCandidateStatus["availability"],
-): AnalysisProviderCandidateStatus["availability"] => ({
-  ...availability,
-  diagnostics: jsonObjectSchema.parse(availability.diagnostics),
-});
-
-const cloneTargetSupport = (
-  support: ProviderTargetSupport,
-): ProviderTargetSupport => ({
-  ...support,
-  diagnostics: jsonObjectSchema.parse(support.diagnostics),
+const cloneCandidateObservation = <
+  Observation extends
+    | AnalysisProviderCandidateStatus["availability"]
+    | ProviderTargetSupport,
+>(
+  observation: Observation,
+): Observation => ({
+  ...observation,
+  diagnostics: jsonObjectSchema.parse(observation.diagnostics),
 });
 
 /** Every terminal child remains attributed; cleanup is conjunctive across owners. */

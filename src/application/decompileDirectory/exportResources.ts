@@ -29,6 +29,7 @@ import {
   stableFileHashCause,
 } from "../../filesystem/StableFileHash.js";
 import type { OwnedLease } from "../../process/OwnedLease.js";
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import type { RetainedResourceScope } from "../../ports/AnalysisProvider.js";
 
 /** Publication committed before its staging cleanup failed. */
@@ -167,7 +168,7 @@ export class ExportResources {
 
   /** Publish only a verified staged file; failed close or removal stays owned. */
   async publish(
-    bytes: string | Buffer,
+    bytes: string | Buffer | Iterable<string>,
     destination: string,
     mode: "link" | "rename",
   ): Promise<void> {
@@ -180,13 +181,15 @@ export class ExportResources {
    * by `publishStaged`, so staging can run ahead of publication. Cleanup waits
    * for staging in flight, so closing never removes a directory still in use.
    */
-  stage(bytes: string | Buffer): Promise<StagedExportFile> {
+  stage(bytes: string | Buffer | Iterable<string>): Promise<StagedExportFile> {
     return this.#files
       .track(() => this.#stage(bytes))
       .catch((cause: unknown) => ({ owner: undefined, failure: { cause } }));
   }
 
-  async #stage(bytes: string | Buffer): Promise<StagedExportFile> {
+  async #stage(
+    bytes: string | Buffer | Iterable<string>,
+  ): Promise<StagedExportFile> {
     let directory: string;
     try {
       directory = await mkdtemp(join(this.root, ".decompile-stage-"));
@@ -293,16 +296,7 @@ export class ExportResources {
       this.#cleanup.bindCleanupError(error);
       if (!this.#retained && this.scope !== undefined) {
         this.#retained = true;
-        const cleanup = this.#cleanup;
-        this.scope.retain(
-          {
-            close: () => cleanup.release(),
-            get cleanupResources() {
-              return cleanup.cleanupResources;
-            },
-          },
-          this.root,
-        );
+        this.scope.retain(this.#cleanup.asCloseOwner(), this.root);
       }
       return err(error);
     }
@@ -322,7 +316,7 @@ export class ExportResources {
       const journal = join(this.root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
       const stat = await lstat(journal, { bigint: true }).catch(
         (cause: unknown) => {
-          if (isMissing(cause)) return undefined;
+          if (systemCodeFromError(cause) === "ENOENT") return undefined;
           throw cause;
         },
       );
@@ -342,7 +336,10 @@ export class ExportResources {
       const path = join(this.root, "functions");
       const stat = await lstat(path, { bigint: true }).catch(
         (cause: unknown) => {
-          if (isMissing(cause) && this.#functionsIdentity === undefined)
+          if (
+            systemCodeFromError(cause) === "ENOENT" &&
+            this.#functionsIdentity === undefined
+          )
             return undefined;
           throw cause;
         },
@@ -371,6 +368,3 @@ interface FileIdentity {
 
 const sameIdentity = (left: FileIdentity, right: FileIdentity): boolean =>
   left.dev === right.dev && left.ino === right.ino;
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

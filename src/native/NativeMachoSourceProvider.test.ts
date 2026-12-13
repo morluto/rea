@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,11 +8,11 @@ import {
   NativeCommandFailure,
   XcrunCommandRunner,
 } from "../providers/NativeCommandRunner.js";
-import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import { err } from "../domain/result.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import {
+  exitedNativeCommandCleanupFixture,
   NativeFixtureRunner,
   nativeMachoTargetForFile,
 } from "../../tests/fixtures/nativeCommands.js";
@@ -25,6 +24,13 @@ const commandBudgetFailure = () =>
     name: "macho_load_command_records",
     maximum: 23,
   });
+
+const changedSourceRead = (path: string) => async () => {
+  // A different size: a same-size rewrite within one file-system timestamp
+  // tick keeps the stat identity, so detection would depend on timing.
+  await writeFile(path, "changed selected source bytes");
+  throw commandBudgetFailure();
+};
 
 const control = vi.hoisted(() => ({
   read: undefined as undefined | (() => Promise<never>),
@@ -275,10 +281,7 @@ it("reports target mutation after a throwing binary reader and retains the produ
     }),
     "darwin",
   ).createClient(await nativeMachoTargetForFile(path));
-  control.read = async () => {
-    await writeFile(path, "changed source bytes!");
-    throw commandBudgetFailure();
-  };
+  control.read = changedSourceRead(path);
   try {
     const result = await client.execute("inspect_macho", {});
     if (result.ok) throw new Error("Expected target mutation refusal");
@@ -369,10 +372,7 @@ it("retains mutation and reader failure while descriptor cleanup is retried", as
       };
       return Reflect.apply(original, this, args);
     });
-  control.read = async () => {
-    await writeFile(path, "changed source bytes!");
-    throw commandBudgetFailure();
-  };
+  control.read = changedSourceRead(path);
   onTestFinished(async () => {
     control.read = undefined;
     stat.mockRestore();
@@ -579,29 +579,9 @@ it.each(
     const path = join(root, "fixture.macho");
     await writeFile(path, inspectionImage());
     const target = await nativeMachoTargetForFile(path);
-    // The exited event handle and cleanup callback are inert; no process starts.
-    const process = Object.assign(new EventEmitter(), {
-      exitCode: 1,
-      signalCode: null,
-      stdout: null,
-      stderr: null,
-      kill: () => {
-        throw new Error("Exited fixture must not be signalled");
-      },
-    });
-    let mayClean = false;
-    let cleanupAttempts = 0;
-    const owner = new ProviderProcessSupervisor({
-      process,
-      ownsProcessLifetime: true,
-      cleanup: async () => {
-        cleanupAttempts++;
-        return mayClean
-          ? { cleaned: true, signaled: false }
-          : { cleaned: false, reason: "worker remains owned" };
-      },
-    });
-    process.emit("close", 1, null);
+    const { owner, cleanup } = exitedNativeCommandCleanupFixture(
+      "worker remains owned",
+    );
     const physical = new Error("physical command read failure");
     const failure = new NativeCommandFailure(
       "lipo",
@@ -651,7 +631,7 @@ it.each(
     onTestFinished(async () => {
       stat.mockRestore();
       descriptorCloseFails = false;
-      mayClean = true;
+      cleanup.allowed = true;
       expect((await client.close()).ok).toBe(true);
     });
     const result = await client.execute(
@@ -703,10 +683,10 @@ it.each(
     expect(blocked.ok).toBe(false);
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toEqual(["native-command-process"]);
-    expect(cleanupAttempts).toBe(1);
-    mayClean = true;
+    expect(cleanup.attempts).toBe(1);
+    cleanup.allowed = true;
     expect((await client.close()).ok).toBe(true);
-    expect(cleanupAttempts).toBe(2);
+    expect(cleanup.attempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
   },

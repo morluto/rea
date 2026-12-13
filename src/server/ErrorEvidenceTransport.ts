@@ -15,7 +15,6 @@ import {
   type Transport,
   type TransportSendOptions,
 } from "@modelcontextprotocol/server";
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 import { transportClosedByOwner } from "./transportOwnerClose.js";
 import { ForwardingTransport } from "./ForwardingTransport.js";
@@ -42,7 +41,7 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
 import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProjection.js";
-import { createEvidence } from "../domain/evidence.js";
+import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   mcpResponseOverflowProjection,
@@ -684,22 +683,17 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     // Retain the complete original response, including SDK validation text.
     // The SDK error contains its rendered issue, not a separate argument bag;
     // transport authentication and caller arguments are never added here.
-    const evidence = createEvidence(
-      unknownTarget("unsupported-subject"),
-      { id: "rea-mcp", name: "REA MCP delivery", version: "1" },
-      {
-        operation: "mcp_tool_error",
-        parameters: { tool_name: operation },
-        result:
-          sdkDiagnostic === undefined
-            ? retainedResult
-            : {
-                boundary: "sdk-input-validation",
-                diagnostic_preview: sdkDiagnostic.slice(0, 256),
-                diagnostic_truncated: sdkDiagnostic.length > 256,
-              },
-        rawResult: originalResult,
-      },
+    const evidence = failureEvidence(
+      "mcp",
+      operation,
+      sdkDiagnostic === undefined
+        ? retainedResult
+        : {
+            boundary: "sdk-input-validation",
+            diagnostic_preview: sdkDiagnostic.slice(0, 256),
+            diagnostic_truncated: sdkDiagnostic.length > 256,
+          },
+      originalResult,
     );
     const recorded = this.recordEvidence?.(evidence);
     const retained = recorded !== undefined && recorded.ok;
@@ -710,7 +704,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       nextStep: retained
         ? "Export the retained original error through export_evidence_bundle to a caller-selected path. The connection remains usable."
         : encoded.constraint === "string-length"
-          ? "The original error could not be retained by this server. Use complete CLI JSON output when the analysis completed. Repeating the unchanged MCP call fails the same way."
+          ? "The original error could not be retained by this server, and repeating the unchanged call fails the same way. Narrow the request so its failure reports less."
           : "The original error could not be retained by this server. Restart REA with a larger REA_MCP_MAX_RESPONSE_BYTES and a matching client receive buffer, then retry.",
     });
     const replacement = this.transportConstraintResult(

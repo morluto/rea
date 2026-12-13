@@ -7,6 +7,10 @@ import {
   type ProviderRequestFailure,
 } from "../domain/analysisErrorBase.js";
 import {
+  selectorRecoveryOperations,
+  type SelectorRecovery,
+} from "../domain/selectorRecovery.js";
+import {
   catalogueRow,
   type AnalysisErrorCatalogueEntry,
   type AnalysisErrorClassification,
@@ -27,10 +31,22 @@ import {
 
 /** Hopper's caller-facing code and category; presentations and the catalogue read it. */
 const HOPPER_CLASSIFICATIONS = {
-  timeout: { code: "provider_timeout", category: "timeout" },
-  cancelled: { code: "cancelled", category: "cancelled" },
-  protocol: { code: "unreadable_output", category: "execution_failure" },
-  unavailable: { code: "provider_unavailable", category: "unavailable" },
+  timeout: {
+    code: "provider_timeout",
+    category: "timeout",
+    retry: "same_call",
+  },
+  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
+  protocol: {
+    code: "unreadable_output",
+    category: "execution_failure",
+    retry: "never",
+  },
+  unavailable: {
+    code: "provider_unavailable",
+    category: "unavailable",
+    retry: "same_call",
+  },
 } as const satisfies Record<string, AnalysisErrorClassification>;
 
 /** A remote error's classification follows the bridge's diagnostic type. */
@@ -39,13 +55,18 @@ const hopperRemoteClassification = (
 ): AnalysisErrorClassification =>
   diagnosticType === "invalid_request" ||
   diagnosticType === "selector_not_found"
-    ? { code: "invalid_request", category: "invalid_input" }
+    ? {
+        code: "invalid_request",
+        category: "invalid_input",
+        retry: "change_first",
+      }
     : {
         code: "execution_failure",
         category:
           diagnosticType === "authorization"
             ? "unavailable"
             : "execution_failure",
+        retry: diagnosticType === "authorization" ? "change_first" : "never",
       };
 
 /** Base class for failures produced specifically by the Hopper provider. */
@@ -238,6 +259,8 @@ export class HopperCancelledError extends HopperError {
       };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
+      // Hopper may still apply it: read the state before any repeat.
+      retry: "unknown_outcome",
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
       remediation:
@@ -311,11 +334,6 @@ export type HopperSelectorResolution =
       readonly address: string;
     };
 
-interface HopperSelectorMissRecovery {
-  readonly remediation: string;
-  readonly operations: readonly string[];
-}
-
 /**
  * The recovery for a selector miss, naming operations by contract name; each
  * adapter renders its own spelling. A name Hopper resolves outside every
@@ -324,23 +342,66 @@ interface HopperSelectorMissRecovery {
  */
 const hopperSelectorMissRecovery = (
   selector: HopperSelectorResolution | undefined,
-): HopperSelectorMissRecovery => {
-  const inventory =
-    "Choose an observed procedure name or entry address from the current Hopper document; search_procedures or list_procedures reports them.";
+): SelectorRecovery => {
+  const inventory: SelectorRecovery = [
+    {
+      kind: "text",
+      text: "Choose an observed procedure name or entry address from the current Hopper document; ",
+    },
+    {
+      kind: "operations",
+      names: ["search_procedures", "list_procedures"],
+      prefix: "",
+      suffix: " reports them.",
+    },
+  ];
   if (selector === undefined || selector.source === "unresolved")
-    return {
-      remediation: `${inventory} An inventory miss leaves the function's presence in the artifact unknown.`,
-      operations: ["search_procedures", "list_procedures"],
-    };
+    return [
+      ...inventory,
+      {
+        kind: "text",
+        text: " An inventory miss leaves the function's presence in the artifact unknown.",
+      },
+    ];
   if (selector.source === "symbol")
-    return {
-      remediation: `Name ${selector.value} resolves to ${selector.address}, which is not inside a Hopper procedure, such as an import address-table slot or a data label. Only procedure_callers and incoming procedure_references answer such a symbol, with the procedures containing its references; xrefs with address ${selector.address} lists the referencing addresses.`,
-      operations: ["procedure_callers", "procedure_references", "xrefs"],
-    };
-  return {
-    remediation: `No Hopper procedure contains ${selector.address}. ${inventory} To list references to ${selector.address} itself, call xrefs with that address.`,
-    operations: ["search_procedures", "list_procedures", "xrefs"],
-  };
+    return [
+      {
+        kind: "text",
+        text: `Name ${selector.value} resolves to ${selector.address}, which is not inside a Hopper procedure, such as an import address-table slot or a data label. `,
+      },
+      {
+        kind: "operations",
+        names: ["procedure_callers"],
+        prefix: "Use ",
+        suffix: " to find referring procedures. ",
+      },
+      {
+        kind: "operations",
+        names: ["procedure_references"],
+        prefix: "Use incoming ",
+        suffix:
+          " to inspect the procedures containing this symbol's references. ",
+      },
+      {
+        kind: "operations",
+        names: ["xrefs"],
+        prefix: "Use ",
+        suffix: ` with address ${selector.address} lists the referencing addresses.`,
+      },
+    ];
+  return [
+    {
+      kind: "text",
+      text: `No Hopper procedure contains ${selector.address}. `,
+    },
+    ...inventory,
+    {
+      kind: "operations",
+      names: ["xrefs"],
+      prefix: ` To list references to ${selector.address} itself, call `,
+      suffix: " with that address.",
+    },
+  ];
 };
 
 export class HopperRemoteError extends HopperError {
@@ -358,12 +419,19 @@ export class HopperRemoteError extends HopperError {
     const diagnosticType = context.diagnosticType ?? "remote";
     super(`Hopper request failed (${String(code)}): ${safeMessage}`, {
       ...context,
+      selectorRecovery:
+        context.selectorRecovery ??
+        (diagnosticType === "selector_not_found"
+          ? hopperSelectorMissRecovery(context.selector)
+          : undefined),
       related:
         context.related ??
         (diagnosticType === "selector_not_found"
           ? {
-              operations: hopperSelectorMissRecovery(context.selector)
-                .operations,
+              operations: selectorRecoveryOperations(
+                context.selectorRecovery ??
+                  hopperSelectorMissRecovery(context.selector),
+              ),
             }
           : undefined),
     });
@@ -387,26 +455,63 @@ export class HopperRemoteError extends HopperError {
           requestId: this.requestId,
           diagnosticType: this.diagnosticType,
           selector: this.selector,
+          selectorRecovery: options.selectorRecovery ?? this.selectorRecovery,
         }),
     };
   }
 
+  override redactOwnPresentation(
+    text: (value: string) => string,
+    options: AnalysisErrorOptions,
+  ): HopperRemoteError | undefined {
+    if (this.diagnosticType !== "selector_not_found") return undefined;
+    let selector = this.selector;
+    if (selector?.source === "unresolved")
+      selector = { ...selector, value: text(selector.value) };
+    else if (selector?.source === "cursor")
+      selector = { ...selector, address: text(selector.address) };
+    else if (selector !== undefined)
+      selector = {
+        ...selector,
+        value: text(selector.value),
+        address: text(selector.address),
+      };
+    return new HopperRemoteError(this.code, text(this.safeMessage), {
+      ...options,
+      diagnosticType: this.diagnosticType,
+      operation: this.operation,
+      requestId: this.requestId,
+      selector,
+    });
+  }
+
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const lookupMiss = this.diagnosticType === "selector_not_found";
+    const documentRefusal =
+      this.diagnosticType === "invalid_request" &&
+      /\bunknown(?:\s+hopper)?\s+document\b/iu.test(this.safeMessage);
     return {
       ...hopperRemoteClassification(this.diagnosticType),
       message: `Hopper ${this.operation ?? "analysis"} failed (${String(this.code)}, ${this.diagnosticType}): ${this.safeMessage}`,
-      remediation: lookupMiss
-        ? hopperSelectorMissRecovery(this.selector).remediation
-        : this.diagnosticType === "invalid_request"
-          ? "Correct the reported address, document, or arguments and retry."
-          : "Review the Hopper diagnostic details and correct the request or target; run `rea doctor` if the provider itself is failing. Repeating the unchanged request is not expected to succeed.",
+      ...(lookupMiss
+        ? {}
+        : {
+            remediation:
+              this.diagnosticType === "invalid_request"
+                ? documentRefusal
+                  ? "Call list_documents for an observed Hopper document name, set the document field to that name or omit document to use the current document, then retry."
+                  : "Correct the reported address or arguments and retry. For an unknown document field, call list_documents and set document to an observed name, or omit document to use the current Hopper document."
+                : "Review the Hopper diagnostic details and correct the request or target; run `rea doctor` if the provider itself is failing. Repeating the unchanged request is not expected to succeed.",
+          }),
       details: {
         stage: "analysis",
         provider_code: this.code,
         diagnostic_type: this.diagnosticType,
         ...(lookupMiss && this.selector !== undefined
           ? { selector: { ...this.selector } }
+          : {}),
+        ...(documentRefusal
+          ? { related_operations: ["list_documents"], field: "document" }
           : {}),
         ...(this.operation === undefined ? {} : { operation: this.operation }),
         ...(this.requestId === undefined ? {} : { request_id: this.requestId }),
@@ -493,8 +598,23 @@ export class HopperProcessError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const continuing = this.#continuing();
+    const retryAction = providerRetryAction(
+      this.providerState,
+      this.failureCode !== undefined || this.stage === "launch",
+    );
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
+      // A startup attempt whose process exited without a setup failure code
+      // was released, so the next unchanged call launches again. A reported
+      // setup failure needs the setup changed first, and an exited or
+      // unreachable bridge after readiness is not relaunched by the same
+      // call: the caller restarts the owned provider (close_binary, then
+      // reopen) or reads its health first. Incomplete cleanup still blocks a
+      // same-call retry in the projection.
+      retry:
+        retryAction === "retry" && this.failureCode === undefined
+          ? "same_call"
+          : "change_first",
       message: this.#message(),
       ...(continuing === undefined ? {} : { continuing }),
       remediation:
@@ -507,10 +627,7 @@ export class HopperProcessError extends HopperError {
         exit_code: this.exitCode,
         stage: this.stage,
         provider_state: this.providerState,
-        retry_action: providerRetryAction(
-          this.providerState,
-          this.failureCode !== undefined || this.stage === "launch",
-        ),
+        retry_action: retryAction,
         ...(this.failureCode === undefined
           ? {}
           : { failure_code: this.failureCode }),
@@ -673,6 +790,8 @@ export class HopperStartError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const denied = hopperAppleEventsAuthorizationDenied(this.launchRejection);
+    // The same launcher path or argument meets the same pre-launch guard.
+    const unencodable = this.launchRejection?.boundary === "argument_encoding";
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
       message: denied
@@ -684,7 +803,11 @@ export class HopperStartError extends HopperError {
         : this.ownerRunId === undefined
           ? "Check the Hopper launcher and target details, then retry opening the target."
           : `Use the active REA session ${this.ownerRunId} or close it before opening this target again.`,
-      ...(denied ? { retryable: false as const } : {}),
+      // Authorization, another REA session or the launch arguments must
+      // change before a retry.
+      ...(denied || unencodable || this.ownerRunId !== undefined
+        ? { retry: "change_first" as const }
+        : {}),
       details: {
         stage: "launch",
         provider_state: "unknown",
@@ -692,7 +815,9 @@ export class HopperStartError extends HopperError {
           ? {}
           : { launch_rejection: { ...this.launchRejection } }),
         retry_action:
-          this.ownerRunId === undefined && !denied ? "retry" : "unknown",
+          this.ownerRunId === undefined && !denied && !unencodable
+            ? "retry"
+            : "unknown",
         ...(this.ownerRunId === undefined
           ? {}
           : { owner_run_id: this.ownerRunId }),
@@ -718,6 +843,11 @@ export const hopperErrorCatalogue =
       HOPPER_CLASSIFICATIONS.cancelled,
     ),
     catalogueRow(
+      providerErrorTag("HopperCancelledError"),
+      "request sent to Hopper",
+      { ...HOPPER_CLASSIFICATIONS.cancelled, retry: "unknown_outcome" },
+    ),
+    catalogueRow(
       providerErrorTag("HopperProtocolError"),
       "",
       HOPPER_CLASSIFICATIONS.protocol,
@@ -729,20 +859,18 @@ export const hopperErrorCatalogue =
         hopperRemoteClassification(diagnosticType),
       ),
     ),
+    catalogueRow(providerErrorTag("HopperProcessError"), "", {
+      ...HOPPER_CLASSIFICATIONS.unavailable,
+      retry: "change_first",
+    }),
     catalogueRow(
-      providerErrorTag("HopperProcessError"),
+      providerErrorTag("HopperStartError"),
       "",
       HOPPER_CLASSIFICATIONS.unavailable,
     ),
     catalogueRow(
       providerErrorTag("HopperStartError"),
-      "",
-      HOPPER_CLASSIFICATIONS.unavailable,
-    ),
-    catalogueRow(
-      providerErrorTag("HopperStartError"),
-      "Apple Events authorization denied",
-      HOPPER_CLASSIFICATIONS.unavailable,
-      false,
+      "Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",
+      { ...HOPPER_CLASSIFICATIONS.unavailable, retry: "change_first" },
     ),
   ];
