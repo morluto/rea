@@ -26,8 +26,6 @@
 
 ### Fixes
 
-- Recognize Termux for Linux process-ownership checks while preserving its PATH-based executable selection. [#18577](https://github.com/morluto/rea/pull/18577). Thanks @sx4im and @opassoca.
-
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
 
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
@@ -53,6 +51,8 @@
 - Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
 
 - Use registered CLI commands in selector-recovery guidance while preserving MCP tool names, provider context, and explicitly excluded values. [#14162](https://github.com/morluto/rea/issues/14162).
+
+- Recognize Termux for Linux process-ownership checks while preserving its PATH-based executable selection. [#18577](https://github.com/morluto/rea/pull/18577). Thanks @sx4im and @opassoca.
 
 - Preserve the artifact type and classifier selected by Gradle dependencies, including multiple classifiers of the same module. [#19054](https://github.com/morluto/rea/pull/19054). Thanks @Lew1sWong and @rekcilyssup.
 

@@ -1981,7 +1981,10 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
       admissionCode !== undefined
         ? processOwnershipAdmissionRecovery(admissionCode, "linux")
         : isMissing
-          ? LINUX_PROCESS_OWNERSHIP_REMEDIATION
+          ? options.ps?.source === "path" &&
+            options.ps.checkedLocations.length === 0
+            ? "Install a procps-compatible ps in REA's PATH, then retry."
+            : LINUX_PROCESS_OWNERSHIP_REMEDIATION
           : processOwnershipAdmissionRecovery(
               "baseline_unavailable",
               "linux",
