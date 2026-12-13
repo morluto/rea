@@ -245,9 +245,11 @@ chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
-When both images have the same size, the estimate also counts the region grid
-(20 bytes per cell) and, when requested, three times the diff image's raw RGB
-rows for the rows, their compressed copy and the assembled PNG.
+When both images have the same size, the estimate also reserves 25 bytes per
+grid cell, including traversal buffers, and 256 bytes per allowed output
+region (`max_regions`). Requesting a diff image adds eight times its raw RGB
+scanline bytes plus 65,536 bytes for rows, encoding copies, base64 text and
+scratch space.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
