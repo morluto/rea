@@ -54,8 +54,15 @@ const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
 // Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("dol");
-const { workspaceFixture, workspace, env: baseEnv } =
-  await openGhidraVerifierWorkspace("rea-dol-proof-", installation, run.run_id);
+const {
+  workspaceFixture,
+  workspace,
+  env: baseEnv,
+} = await openGhidraVerifierWorkspace(
+  "rea-dol-proof-",
+  installation,
+  run.run_id,
+);
 // The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 
