@@ -233,6 +233,7 @@
 * **config:** leave environment WABT directory admission to the WASM lane ([75b8a9f](https://github.com/morluto/rea/commit/75b8a9f9ebcd55d3e56cf9d1d112e03c0f347e61))
 * **config:** validate target and loader options before printing MCP registrations ([#9279](https://github.com/morluto/rea/issues/9279)) ([66f0882](https://github.com/morluto/rea/commit/66f0882ece9c4c7b96d7d5633a9622dee27d7de4))
 * **conformance:** validate paired fixture count expectations ([#14125](https://github.com/morluto/rea/issues/14125)) ([81384ec](https://github.com/morluto/rea/commit/81384ecfdc58ea132a0b773d3bf91bdd8e50e7ab))
+* **contracts:** advertise the Frida remote address character set ([#6350](https://github.com/morluto/rea/issues/6350)) ([9a266aa](https://github.com/morluto/rea/commit/9a266aa991b1be57630cf3e6797141298d52e3cc))
 * **contracts:** refuse empty enhanced selector strings ([#15589](https://github.com/morluto/rea/issues/15589)) ([81adf5f](https://github.com/morluto/rea/commit/81adf5ff742ffa19380658d45d1f82b38f6f0a8a))
 * **contracts:** require at least one address in batch_decompile ([#16348](https://github.com/morluto/rea/issues/16348)) ([165a362](https://github.com/morluto/rea/commit/165a362759bcb11fec4e23e24a2ccdc8a75c57ba)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **cutter:** bound the pre-auth hello frame ([#16259](https://github.com/morluto/rea/issues/16259)) ([863651b](https://github.com/morluto/rea/commit/863651b26e867dee900008973466499d44d75bcc))
