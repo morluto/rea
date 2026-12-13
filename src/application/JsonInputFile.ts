@@ -598,20 +598,8 @@ const packJsonScalars = (
   let kind: "keyValue" | "stringValue" | "numberValue" | undefined;
   let length = 0;
   let value = "";
-  let parts: string | string[] = "";
+  let parts: string[] = [];
   let partLength = 0;
-  const appendPart = (part: string): void => {
-    // Most scalars arrive in one fragment, which can be kept as-is.
-    if (typeof parts !== "string") parts.push(part);
-    else parts = parts === "" ? part : [parts, part];
-    partLength += part.length;
-  };
-  const takeParts = (): string => {
-    const text = typeof parts === "string" ? parts : parts.join("");
-    parts = "";
-    partLength = 0;
-    return text;
-  };
   return (token: parser.Token): parser.Token | typeof none => {
     if (typeof token !== "object" || token === null || !("name" in token))
       throw new Error("Unexpected JSON parser token");
@@ -634,7 +622,8 @@ const packJsonScalars = (
         length += token.value.length;
         if (length > maxStringCodeUnits)
           throw new RangeError("Invalid string length");
-        appendPart(token.value);
+        parts.push(token.value);
+        partLength += token.value.length;
         if (partLength >= PACKED_TOKEN_PART_CODE_UNITS) {
           // The tokenizer emits short fragments. Coalesce them before retaining
           // a scalar so millions of substring/rope nodes cannot exhaust the heap
@@ -646,7 +635,9 @@ const packJsonScalars = (
             length,
             readHeap,
           );
-          value += takeParts();
+          value += parts.join("");
+          parts = [];
+          partLength = 0;
         }
         break;
       case "endKey":
@@ -660,10 +651,12 @@ const packJsonScalars = (
           length,
           readHeap,
         );
-        const packed = { name: kind, value: value + takeParts() };
+        const packed = { name: kind, value: value + parts.join("") };
         kind = undefined;
         length = 0;
         value = "";
+        parts = [];
+        partLength = 0;
         return packed;
       }
       default:
