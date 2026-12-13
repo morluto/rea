@@ -2642,6 +2642,7 @@
 * **il2cpp:** describe version 108 partial observation ([#15201](https://github.com/morluto/rea/issues/15201)) ([2ab890e](https://github.com/morluto/rea/commit/2ab890e2fc396d5c2a3f0952274805317e3fc5e8))
 * **install:** another REA installation's launcher is owned, not foreign ([#15239](https://github.com/morluto/rea/issues/15239)) ([1a63844](https://github.com/morluto/rea/commit/1a638446388d1bafaf83fb9fda817a701d393edd))
 * **install:** review a pinned release script before the curl installer ([#14451](https://github.com/morluto/rea/issues/14451)) ([1f233d0](https://github.com/morluto/rea/commit/1f233d091e9129f07fdc8a169c144f82797aafcb))
+* **javascript:** clarify default CLI evidence delivery ([#15456](https://github.com/morluto/rea/issues/15456)) ([644d37f](https://github.com/morluto/rea/commit/644d37fcf8d82e733d444bed739d2b72ce708fdf))
 * **javascript:** clarify where parser calls can be cancelled ([#18703](https://github.com/morluto/rea/issues/18703)) ([a6ea758](https://github.com/morluto/rea/commit/a6ea758ecd94d42e3d00d5ca3b86e27dc166d7ab))
 * keep onboarding text understandable for everyone ([#15253](https://github.com/morluto/rea/issues/15253)) ([9e32fae](https://github.com/morluto/rea/commit/9e32fae01dda0e0aec6d50971172fd3596996739))
 * **kuna:** document WSL2 for Windows users ([#18346](https://github.com/morluto/rea/issues/18346)) ([e99ed6f](https://github.com/morluto/rea/commit/e99ed6fb8e5947ef905011e54fa4cab584dba71a))
