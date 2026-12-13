@@ -3,7 +3,10 @@ import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as t from "@babel/types";
 import { isRecord } from "../../kernel/isRecord.js";
 import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
-import { isJavaScriptSourcePath } from "./javascriptArtifactFiles.js";
+import {
+  isJavaScriptGrammarPath,
+  isJavaScriptSourcePath,
+} from "./javascriptArtifactFiles.js";
 import { ParseFailureError } from "../parseFailure.js";
 import { javaScriptDefinitionExpression } from "./javascriptAstValues.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
@@ -503,7 +506,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  *
  * - `dts:true` only for `.d.ts/.d.mts/.d.cts` ambient declarations;
  *   ordinary `.ts` keeps the missing-initializer diagnostic.
- * - `.js/.jsx/.mjs/.cjs` use JavaScript grammar with JSX. TypeScript reads
+ * - `.js/.jsbundle/.jsx/.mjs/.cjs` use JavaScript grammar with JSX. TypeScript reads
  *   some valid JavaScript differently (`c?x=>(a):y=>(b)` as a return type,
  *   `a<b>(c)` as a generic call), so it must not select their meaning.
  * - JSX enabled for `.tsx` and unknown paths; disabled for plain
@@ -518,7 +521,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  */
 const parserPluginsForPath = (sourcePath?: string): ParserPlugin[] => {
   const path = sourcePath ?? "";
-  if (/\.(?:js|jsx|mjs|cjs)$/iu.test(path)) return javaScriptPlugins();
+  if (isJavaScriptGrammarPath(path)) return javaScriptPlugins();
   const suffix = typeScriptSourceSuffix.exec(path)?.groups;
   const jsx = suffix?.jsx !== undefined;
   const dts = suffix?.declaration !== undefined && !jsx;
@@ -673,6 +676,7 @@ const parseStaticJavaScriptSource = (
     );
     // Unambiguous mode retains module-only diagnostics after choosing a script.
     // The .cjs extension establishes wrapper mode, so obtain its own diagnostics.
+    let result: ParsedJavaScriptSource = file;
     if (
       !commonjs &&
       file.program.sourceType === "script" &&
@@ -680,30 +684,36 @@ const parseStaticJavaScriptSource = (
       javaScriptSourceLoaderCondition(file.program) !== undefined &&
       javaScriptRuntimeContext(file.program) === "unknown"
     )
-      return parseWithRuntimeContext(
+      result = parseWithRuntimeContext(
         source,
         sourcePath,
         { ...options, sourceType: "script" },
         observedPackageType,
       );
-    return (hasCommonJsRuntime(sourcePath, packageContext) ||
-      detectsJavaScriptLoader(sourcePath, packageContext)) &&
+    else if (
+      (hasCommonJsRuntime(sourcePath, packageContext) ||
+        detectsJavaScriptLoader(sourcePath, packageContext)) &&
       file.program.sourceType === "script" &&
       file.errors.length > 0
-      ? parseWithRuntimeContext(
-          source,
-          sourcePath,
-          {
-            ...options,
-            sourceType:
-              hasCommonJsWrapper(sourcePath, packageContext) ||
-              detectsJavaScriptLoader(sourcePath, packageContext)
-                ? "commonjs"
-                : "script",
-          },
-          observedPackageType,
-        )
-      : file;
+    )
+      result = parseWithRuntimeContext(
+        source,
+        sourcePath,
+        {
+          ...options,
+          sourceType:
+            hasCommonJsWrapper(sourcePath, packageContext) ||
+            detectsJavaScriptLoader(sourcePath, packageContext)
+              ? "commonjs"
+              : "script",
+        },
+        observedPackageType,
+      );
+    if (/\.d\.(?:ts|mts|cts)$/iu.test(sourcePath ?? ""))
+      (
+        result.program as { ambientDeclarationFile?: boolean }
+      ).ambientDeclarationFile = true;
+    return result;
   } catch (cause: unknown) {
     // Unparseable source is represented by the null return.
     void cause;
