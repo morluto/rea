@@ -24,6 +24,7 @@ import {
 import { resolveWindowsClaudeDesktopLocation } from "../../../src/application/ClaudeDesktopConfigLocation.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY } from "../../fixtures/claudeDesktop.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { failedConfigurationMessage } from "../../../src/application/SetupClients.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
@@ -713,7 +714,7 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps setup and registration diagnostics blocked for an unrecognized Claude package deployment", async () => {
+it("keeps setup and registration diagnostics blocked for a Store Claude package that has not moved its data", async () => {
   const home = await createTestTempDirectory("rea-claude-deployment-unknown-");
   const environment = {
     APPDATA: join(home, "Roaming"),
@@ -723,7 +724,7 @@ it("keeps setup and registration diagnostics blocked for an unrecognized Claude 
     join(
       environment.LOCALAPPDATA,
       "Packages",
-      "AnthropicPBC.Claude_fnn82j28hfe8t",
+      CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
     ),
     { recursive: true },
   );
@@ -740,7 +741,7 @@ it("keeps setup and registration diagnostics blocked for an unrecognized Claude 
     (client) => client.name === "claude_desktop",
   );
   if (client === undefined) throw new Error("Claude client definition missing");
-  expect(client.configPathError).toContain("unrecognized Claude Desktop");
+  expect(client.configPathError).toContain("has not moved its data");
   expect(await configureClientConfiguration(client)).toMatchObject({
     status: "failed",
     reason: "path",
