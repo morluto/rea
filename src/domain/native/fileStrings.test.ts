@@ -262,8 +262,9 @@ describe("createFileStringScanner", () => {
         { encoding: "utf-8", value: "a" },
         { encoding: "utf-16le", value: "a" },
       ]);
+      if (!("strings" in retry)) throw new Error("expected a fitting prefix");
       expect(
-        strings(retry).some(({ window_edge }) => window_edge === "end"),
+        retry.strings.some(({ window_edge }) => window_edge === "end"),
       ).toBe(true);
       expect(
         strings(scan(bytes, { ...options, window: { offset: 2, length: 2 } })),
