@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { FLOSS_SETTING_BOUNDS } from "../domain/floss/flossStrings.js";
 
 const seed = (name: keyof typeof FLOSS_SETTING_BOUNDS) =>

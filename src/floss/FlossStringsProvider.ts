@@ -15,7 +15,7 @@ import {
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   assertStableArtifactState,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
@@ -366,8 +366,8 @@ export class FlossStringsProvider implements FlossStringsPort {
 
   /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FLOSS_PROVIDER_IDENTITY,
       OPERATION,
     );

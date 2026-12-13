@@ -88,15 +88,16 @@ const text = (value: string | null | undefined): string | null =>
 const value = (number: number | null | undefined): number | null =>
   number ?? null;
 
-const blank = (
-  type: FlossStringType,
-  string: string,
-  encoding: string | null,
-) => ({
-  type,
-  string,
-  encoding,
-  offset: null,
+type StaticDocument = z.infer<typeof staticDocument>;
+type StackDocument = z.infer<typeof stackDocument>;
+type DecodedDocument = z.infer<typeof decodedDocument>;
+type ResultDocument = z.infer<typeof resultDocument>;
+
+const staticRow = (entry: StaticDocument): FlossString => ({
+  type: "static",
+  string: entry.string,
+  encoding: text(entry.encoding),
+  offset: value(entry.offset),
   function: null,
   program_counter: null,
   address: null,
@@ -105,38 +106,82 @@ const blank = (
   decoding_routine: null,
 });
 
-type ResultDocument = z.infer<typeof resultDocument>;
+const stackRow = (
+  type: "stack" | "tight",
+  entry: StackDocument,
+): FlossString => ({
+  type,
+  string: entry.string,
+  encoding: text(entry.encoding),
+  offset: value(entry.frame_offset ?? entry.offset),
+  function: value(entry.function),
+  program_counter: value(entry.program_counter),
+  address: null,
+  address_type: null,
+  decoded_at: null,
+  decoding_routine: null,
+});
 
-/** The strings FLOSS listed for one class, or undefined when it listed none. */
-const classStrings = (
+const decodedRow = (entry: DecodedDocument): FlossString => ({
+  type: "decoded",
+  string: entry.string,
+  encoding: text(entry.encoding),
+  offset: null,
+  function: null,
+  program_counter: null,
+  address: value(entry.address),
+  address_type: text(entry.address_type),
+  decoded_at: value(entry.decoded_at),
+  decoding_routine: value(entry.decoding_routine),
+});
+
+interface CollectedClassStrings {
+  readonly count: number;
+  readonly listed: number;
+}
+
+const appendBounded = <Entry>(
+  source: readonly Entry[] | null | undefined,
+  room: number,
+  listed: FlossString[],
+  toRow: (entry: Entry) => FlossString,
+): CollectedClassStrings | undefined => {
+  if (source === undefined || source === null) return undefined;
+  const limit = Math.min(source.length, room);
+  // Construct and append one row at a time: only rows within the remaining
+  // maxStrings budget are allocated, and pushing individually avoids the
+  // engine's argument limit on large classes.
+  for (let index = 0; index < limit; index += 1) {
+    const entry = source[index];
+    if (entry !== undefined) listed.push(toRow(entry));
+  }
+  return { count: source.length, listed: limit };
+};
+
+/**
+ * Count the strings FLOSS listed for one class and append at most `room` rows,
+ * or return undefined when FLOSS omitted that class's result array.
+ */
+const collectClassStrings = (
   document: ResultDocument,
   type: FlossStringType,
-): readonly FlossString[] | undefined => {
+  room: number,
+  listed: FlossString[],
+): CollectedClassStrings | undefined => {
   const { strings } = document;
   switch (type) {
     case "static":
-      return strings.static_strings?.map((entry) => ({
-        ...blank(type, entry.string, text(entry.encoding)),
-        offset: value(entry.offset),
-      }));
+      return appendBounded(strings.static_strings, room, listed, staticRow);
     case "stack":
+      return appendBounded(strings.stack_strings, room, listed, (entry) =>
+        stackRow("stack", entry),
+      );
     case "tight":
-      return (
-        type === "stack" ? strings.stack_strings : strings.tight_strings
-      )?.map((entry) => ({
-        ...blank(type, entry.string, text(entry.encoding)),
-        offset: value(entry.frame_offset ?? entry.offset),
-        function: value(entry.function),
-        program_counter: value(entry.program_counter),
-      }));
+      return appendBounded(strings.tight_strings, room, listed, (entry) =>
+        stackRow("tight", entry),
+      );
     case "decoded":
-      return strings.decoded_strings?.map((entry) => ({
-        ...blank(type, entry.string, text(entry.encoding)),
-        address: value(entry.address),
-        address_type: text(entry.address_type),
-        decoded_at: value(entry.decoded_at),
-        decoding_routine: value(entry.decoding_routine),
-      }));
+      return appendBounded(strings.decoded_strings, room, listed, decodedRow);
   }
 };
 
@@ -183,22 +228,20 @@ export const parseFlossResult = (
   for (const type of FLOSS_STRING_TYPES) {
     if (!requested.includes(type)) continue;
     const examined = enabled(document, type);
-    const found = examined ? classStrings(document, type) : [];
-    if (found === undefined)
+    const room = Math.max(0, Math.trunc(maxStrings) - listed.length);
+    const collected = examined
+      ? collectClassStrings(document, type, room, listed)
+      : { count: 0, listed: 0 };
+    if (collected === undefined)
       return err(
         `FLOSS stdout enables ${type} strings but has no strings.${type}_strings array`,
       );
-    const room = Math.max(0, maxStrings - listed.length);
-    const kept = found.slice(0, room);
-    // Appending one at a time: spreading a large class into push() exceeds
-    // the engine's argument limit.
-    for (const entry of kept) listed.push(entry);
-    totalStrings += found.length;
+    totalStrings += collected.count;
     classes.push({
       type,
       examined,
-      count: found.length,
-      listed: kept.length,
+      count: collected.count,
+      listed: collected.listed,
       runtime_seconds: runtime(document, type),
     });
   }
