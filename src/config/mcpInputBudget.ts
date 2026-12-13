@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { defaultedNumberSettingParser } from "./optionalSetting.js";
 
 /** Per-call MCP admission policy, not a byte or heap-size guarantee.

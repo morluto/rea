@@ -176,6 +176,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private final NavigableMap<Address, LoaderInitializedRelocation> loaderInitializedRelocations =
         new TreeMap<>();
     private String admittedTargetSha256;
+    // Universal-file offset of an imported Mach-O slice. Public offsets add it.
+    private long targetFileOffsetBase;
     private static final Set<String> DESCRIPTOR_KEYS = Set.of(
         "transport",
         "endpoint_path",
@@ -363,12 +365,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
                                      descriptor.targetSha256)) {
             identityAdmissionFailure = "import_identity_mismatch";
         }
+        // For an imported container, the FileBytes that hold the target are its slice.
+        admittedTargetSha256 = descriptor.targetSourceSha256;
+        if (identityAdmissionFailure == null &&
+            !admittedTargetSha256.equals(descriptor.targetSha256) &&
+            !holdsTargetSource()) {
+            identityAdmissionFailure = "import_identity_mismatch";
+        }
         if (identityAdmissionFailure != null) {
             end(false);
             serve(descriptor);
             return;
         }
-        admittedTargetSha256 = descriptor.targetSha256;
+        targetFileOffsetBase = descriptor.targetFileOffsetBase;
         // GhidraScript wraps run() in a transaction. End it before serving so
         // each edit owns a real outer transaction and can roll back immediately.
         end(true);
@@ -1576,7 +1585,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             offset = candidate;
             mappings++;
         }
-        return new TargetFileOffset(mappings == 1 && offset <= 9007199254740991L ? offset : null, mappings);
+        return new TargetFileOffset(
+            mappings == 1 && offset <= 9007199254740991L - targetFileOffsetBase ? offset + targetFileOffsetBase : null,
+            mappings
+        );
     }
 
     private JsonObject addressToFileOffset(JsonObject params) throws Exception {
@@ -1842,6 +1854,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (parsed.compareTo(BigInteger.valueOf(9007199254740991L)) > 0)
             throw new RequestFailure("invalid_request", "File offset exceeds the exact JSON integer range");
         long offset = parsed.longValueExact();
+        // Selectors name universal-file offsets; the imported slice starts at the base.
+        long localOffset = offset - targetFileOffsetBase;
         monitor.checkCancelled();
         // Ghidra's convenience lookup spans every FileBytes and uses coordinates
         // local to each object. Only a complete, digest-matched target source
@@ -1852,7 +1866,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 monitor.checkCancelled();
                 FileBytes backing = source.getFileBytes().orElse(null);
                 if (backing == null || !isTargetSource(backing)) continue;
-                Address mapped = source.locateAddressForFileOffset(offset);
+                Address mapped = localOffset < 0 ? null : source.locateAddressForFileOffset(localOffset);
                 if (mapped != null) mappedAddresses.add(mapped);
             }
         }
@@ -1931,6 +1945,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             selection.get("undefined_function_entry").getAsString() +
             ", an entry inferred by following control flow back from the requested address. " +
             "The entry and extent are not an analyzed function boundary, and the Program is unchanged.";
+    }
+
+    private boolean holdsTargetSource() throws Exception {
+        for (FileBytes source : currentProgram.getMemory().getAllFileBytes()) {
+            if (isTargetSource(source)) return true;
+        }
+        return false;
     }
 
     private boolean isTargetSource(FileBytes source) throws Exception {
@@ -4528,14 +4549,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     }
                     found.add(new NameEntry(symbolAddress, symbol.getName(true), symbolFacts(symbol)));
                 }
-                found.sort(NAME_ORDER);
+                found.sort(ReaGhidraBridge::compareInventory);
                 entries = found;
             }
         } else {
             entries = names();
         }
         monitor.checkCancelled();
-        return out -> writeNameEntries(out, entries);
+        return out -> writeInventoryEntries(out, entries, "symbol");
     }
 
     private StreamingResult listProcedures(JsonObject params) throws Exception {
@@ -4656,7 +4677,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             entries = strings();
         }
         monitor.checkCancelled();
-        return out -> writeStringEntries(out, entries);
+        return out -> writeInventoryEntries(out, entries, "string");
     }
 
     private JsonElement procedureAddress(JsonObject params) throws Exception {
@@ -4748,9 +4769,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     matches.add(entry);
                 }
             }
-            matches.sort(STRING_ORDER);
+            matches.sort(ReaGhidraBridge::compareInventory);
         }
-        return out -> writeStringEntries(out, matches);
+        return out -> writeInventoryEntries(out, matches, "string");
     }
 
     /**
@@ -4810,7 +4831,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
             result.add(new NameEntry(address, symbol.getName(true), symbolFacts(symbol)));
         }
-        result.sort(NAME_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         nameInventory = List.copyOf(result);
         return nameInventory;
     }
@@ -4828,7 +4849,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Set<Address> seen = new HashSet<>();
         appendFunctions(result, seen, currentProgram.getFunctionManager().getFunctions(true));
         appendFunctions(result, seen, currentProgram.getFunctionManager().getExternalFunctions());
-        result.sort(PROCEDURE_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         return result;
     }
 
@@ -4900,7 +4921,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 result.add(entry);
             }
         }
-        result.sort(STRING_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         stringInventory = List.copyOf(result);
         return stringInventory;
     }
@@ -8157,10 +8178,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return value.replaceAll("[\\r\\n]+", " ");
     }
 
-    private static void writeNameEntries(JsonWriter out, List<NameEntry> entries) throws IOException {
+    private static void writeInventoryEntries(
+            JsonWriter out, List<? extends InventoryEntry> entries, String factsName) throws IOException {
         out.beginArray();
-        for (NameEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "symbol", entry.facts(), null, List.of());
+        for (InventoryEntry entry : entries) {
+            writeResultItem(out, entry.address(), entry.value(), factsName, entry.facts(), null, List.of());
         }
         out.endArray();
     }
@@ -8192,14 +8214,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 entry.symbol(),
                 match.matchedAliases()
             );
-        }
-        out.endArray();
-    }
-
-    private static void writeStringEntries(JsonWriter out, List<StringEntry> entries) throws IOException {
-        out.beginArray();
-        for (StringEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "string", entry.facts(), null, List.of());
         }
         out.endArray();
     }
@@ -8720,6 +8734,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             keys.add("decompile_timeout_seconds");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("existing_project"))
             keys.add("existing_project");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_file_offset_base"))
+            keys.add("target_file_offset_base");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_source_sha256"))
+            keys.add("target_source_sha256");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("entry_context_register"))
             keys.add("entry_context_register");
         JsonObject object = requireObject(parsed, keys);
@@ -8736,6 +8754,17 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (decompileTimeout < 1 || decompileTimeout > MAX_DECOMPILE_TIMEOUT_SECONDS)
                 throw new IllegalArgumentException("REA session descriptor is invalid");
         }
+        long fileOffsetBase = 0;
+        if (object.has("target_file_offset_base")) {
+            JsonElement value = object.get("target_file_offset_base");
+            try {
+                fileOffsetBase = value.getAsJsonPrimitive().getAsBigDecimal().longValueExact();
+            } catch (RuntimeException failure) {
+                throw new IllegalArgumentException("REA session descriptor is invalid");
+            }
+            if (fileOffsetBase < 0 || fileOffsetBase > 9007199254740991L)
+                throw new IllegalArgumentException("REA session descriptor is invalid");
+        }
         return new SessionDescriptor(
             requireString(object, "transport"),
             requireString(object, "endpoint_path"),
@@ -8747,6 +8776,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             object.has("analysis_extensions") ? object.getAsJsonArray("analysis_extensions") : new JsonArray(),
             decompileTimeout,
             object.has("existing_project") && requireBoolean(object, "existing_project"),
+            fileOffsetBase,
+            requireString(object, object.has("target_source_sha256") ? "target_source_sha256" : "target_sha256"),
             entryContext
         );
     }
@@ -9106,33 +9137,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
         void write(JsonWriter out) throws IOException;
     }
 
+    private interface InventoryEntry {
+        Address address();
+        String value();
+        InventoryFacts facts();
+    }
+
     private interface InventoryFacts {
         JsonObject toJson();
         void writeJson(JsonWriter out) throws IOException;
     }
 
-    private static int compareInventory(
-        Address leftAddress,
-        String leftValue,
-        InventoryFacts leftFacts,
-        Address rightAddress,
-        String rightValue,
-        InventoryFacts rightFacts
-    ) {
-        int cmp = leftAddress.compareTo(rightAddress);
+    private static int compareInventory(InventoryEntry left, InventoryEntry right) {
+        int cmp = left.address().compareTo(right.address());
         if (cmp != 0) return cmp;
-        cmp = leftValue.compareTo(rightValue);
+        cmp = left.value().compareTo(right.value());
         if (cmp != 0) return cmp;
-        if (leftFacts.equals(rightFacts)) return 0;
-        return GSON.toJson(leftFacts.toJson()).compareTo(GSON.toJson(rightFacts.toJson()));
+        if (left.facts().equals(right.facts())) return 0;
+        return GSON.toJson(left.facts().toJson()).compareTo(GSON.toJson(right.facts().toJson()));
     }
 
-    private static final Comparator<NameEntry> NAME_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
-    private static final Comparator<ProcedureEntry> PROCEDURE_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
-    private static final Comparator<StringEntry> STRING_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
     private static final Comparator<Reference> REFERENCE_ORDER =
         Comparator.comparing(Reference::getFromAddress)
             .thenComparing(Reference::getToAddress)
@@ -9233,7 +9257,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private record MatchedProcedure(ProcedureEntry entry, List<String> matchedAliases) {}
-    private record NameEntry(Address address, String value, SymbolFacts facts) {}
+    private record NameEntry(Address address, String value, SymbolFacts facts) implements InventoryEntry {}
     private record ProcedureAlias(String leaf, String qualified, boolean leafIsSuffix) {
         ProcedureAlias(String leaf, String qualified) {
             this(leaf, qualified, qualified.endsWith(leaf));
@@ -9248,7 +9272,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         List<ProcedureAlias> aliases,
         ProcedureFacts facts,
         SymbolFacts symbol
-    ) {
+    ) implements InventoryEntry {
         ProcedureEntry(
             Function function,
             Address address,
@@ -9261,7 +9285,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             this(function, address, value, leafName, value.endsWith(leafName), aliases, facts, symbol);
         }
     }
-    private record StringEntry(Address address, String value, StringFacts facts) {}
+    private record StringEntry(Address address, String value, StringFacts facts) implements InventoryEntry {}
     private record AddressNameRequest(String inputAddress, Address address, String name) {}
     private record AddressNameDestination(long namespace, String leaf) {}
     private record AddressNameTarget(Address address, Namespace namespace, String leaf) {
@@ -9308,6 +9332,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         JsonArray analysisExtensions,
         int decompileTimeoutSeconds,
         boolean existingProject,
+        long targetFileOffsetBase,
+        String targetSourceSha256,
         List<String> entryContextRegisters
     ) {
         /** Existing projects and Windows (non-unix-socket) sessions have no mutation or checkpoint authority. */

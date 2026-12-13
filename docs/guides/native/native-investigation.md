@@ -932,14 +932,21 @@ VM size, whose VM range leaves the address space, or whose segment or section
 file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
-range adds a limitation naming its input-file bytes, because disassembly,
-decompilation, strings and references derived from them do not describe
-program code. Encryption is read through the same regular-file descriptor
-that `inspect_macho` binds for its load-command reads, whose SHA-256 must match
-the session target before and after the native tools run, or the call reports
-`artifact_changed`. A target that cannot be opened, or a symlinked, non-regular
-or changing target, fails the call instead of reporting tool facts without an
-encryption status.
+range adds a limitation naming its input-file bytes and its declared VM ranges,
+because disassembly, decompilation, strings and references derived from them do
+not describe program code. Encryption is read through the same regular-file
+descriptor that `inspect_macho` binds for its load-command reads, whose SHA-256
+must match the session target before and after the native tools run, or the
+call reports `artifact_changed`. A target that cannot be opened, or a
+symlinked, non-regular or changing target, fails the call instead of reporting
+tool facts without an encryption status.
+
+Ghidra, Hopper, IDA and Kuna results on a Mach-O target carry the same
+limitation for the analyzed slice. VM ranges appear only for a fresh Ghidra
+import of a thin file; other programs state input-file offsets only, with the
+reason their addresses are not established, and when the engine chose a slice
+from a universal file itself, which slice it loaded is stated as unknown.
+Ready-only answers wait until the provider's encryption read has completed.
 
 Hopper's `address_to_file_offset` combines the native image-relative mapping with
 original-file coordinates only after checking the source against the session's
@@ -1196,6 +1203,16 @@ complete observation.
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
   the field's type, so its size is reported as unknown too.
+  Metadata strings are read to their NUL terminator within the image's file
+  mappings. Strings shorter than 4,096 bytes have no further allowance.
+  Longer strings share 4,096 characters per `max_records`: a record whose
+  distinct long strings would pass that fails with the
+  `metadata_string_characters` limit. The result may repeat as many characters
+  of long strings, counted once for each row or coverage reason that copies a
+  name or encoding. When it would repeat more, the image is decoded again
+  without long strings, so each record that needs one fails with the same
+  limit and the other records remain. A larger `max_records` raises the
+  allowance.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;

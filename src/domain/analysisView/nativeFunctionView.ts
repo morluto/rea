@@ -7,9 +7,13 @@ import { analysisTextPage } from "./analysisViewText.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
-import { jsonValueSchema } from "../jsonValue.js";
+import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  createRowByteBudget,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import {
   ownedView,
   type AdmittedView,
@@ -176,6 +180,53 @@ const summarizeDossier = (dossier: FunctionDossier) => {
   };
 };
 
+const valueFlowStatus = (flow: FunctionDossier["native_value_flow"]) => {
+  if (flow === null) return { available: false, reason: "not recorded" };
+  if (!flow.available) return { available: false, reason: flow.reason };
+  return {
+    available: true,
+    provenance: flow.provenance,
+    truncated: flow.truncated,
+    omitted_operations_lower_bound: flow.omitted_operations_lower_bound,
+    known_omitted_inputs: flow.known_omitted_inputs,
+    known_omitted_edges: flow.known_omitted_edges,
+    operations: flow.operations.length,
+    def_use: flow.def_use.length,
+    effects: flow.effects.length,
+    parameters: flow.parameters.length,
+    parameter_uses: flow.parameter_uses.length,
+  };
+};
+
+const nativeRowPage = (
+  view: NativeFacetAnalysisView,
+  rows: readonly unknown[],
+  common: ReturnType<typeof parentFields>,
+) => {
+  const envelope = {
+    kind: "native" as const,
+    view,
+    item: [],
+    coverage: WIDEST_VIEW_PAGE_COVERAGE,
+    ...common,
+  } as unknown as JsonValue;
+  const budget = createRowByteBudget(envelope, "retain");
+  const items: JsonValue[] = [];
+  const start = Math.min(view.offset, rows.length);
+  const end = Math.min(rows.length, start + view.limit);
+  for (let index = start; index < end && budget.canAdmitMore(); index += 1) {
+    const item = jsonValueSchema.parse(rows[index]);
+    if (budget.admit(item)) items.push(item);
+  }
+  return ok({
+    kind: "native" as const,
+    view,
+    item: items,
+    coverage: pageViewCoverage(view.offset, items.length, rows.length),
+    ...common,
+  });
+};
+
 /** Project bounded native function facets from complete retained Evidence without reanalysis. */
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
@@ -231,26 +282,7 @@ export const projectNativeFunctionView = (
       return facetPage(
         dossier.native_api ?? { available: false, reason: "not recorded" },
       );
-    const status =
-      flow === null
-        ? { available: false, reason: "not recorded" }
-        : !flow.available
-          ? { available: false, reason: flow.reason }
-          : {
-              available: true,
-              provenance: flow.provenance,
-              truncated: flow.truncated,
-              omitted_operations_lower_bound:
-                flow.omitted_operations_lower_bound,
-              known_omitted_inputs: flow.known_omitted_inputs,
-              known_omitted_edges: flow.known_omitted_edges,
-              operations: flow.operations.length,
-              def_use: flow.def_use.length,
-              effects: flow.effects.length,
-              parameters: flow.parameters.length,
-              parameter_uses: flow.parameter_uses.length,
-            };
-    return facetPage(status);
+    return facetPage(valueFlowStatus(flow));
   }
   if (view.facet === "pseudocode") {
     const page = analysisTextPage(dossier.pseudocode, view.offset, view.limit);
@@ -270,9 +302,5 @@ export const projectNativeFunctionView = (
           ? flow.reason
           : "not recorded",
     });
-  const items = rows.slice(view.offset, view.offset + view.limit);
-  return facetPage(
-    items,
-    pageViewCoverage(view.offset, items.length, rows.length),
-  );
+  return nativeRowPage(view, rows, common);
 };

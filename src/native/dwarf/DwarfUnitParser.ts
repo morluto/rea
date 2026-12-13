@@ -503,47 +503,14 @@ const readDie = (
       baseAvailability = "present";
     }
   } else baseAvailability = "invalid";
-  draft.name = resolveString(
-    facts[SLOT_NAME]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
-  draft.comp_dir = resolveString(
-    facts[SLOT_COMP_DIR]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
-  draft.producer = resolveString(
-    facts[SLOT_PRODUCER]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
+  const resolveStringSlot = (slot: number): DwarfStringFact =>
+    resolveString(facts[slot]!, draft, input, base, baseAvailability, issue);
+  draft.name = resolveStringSlot(SLOT_NAME);
+  draft.comp_dir = resolveStringSlot(SLOT_COMP_DIR);
+  draft.producer = resolveStringSlot(SLOT_PRODUCER);
   draft.dwo_name = mergeDwoName(
-    resolveString(
-      facts[SLOT_DWO_NAME]!,
-      draft,
-      input,
-      base,
-      baseAvailability,
-      issue,
-    ),
-    resolveString(
-      facts[SLOT_GNU_DWO_NAME]!,
-      draft,
-      input,
-      base,
-      baseAvailability,
-      issue,
-    ),
+    resolveStringSlot(SLOT_DWO_NAME),
+    resolveStringSlot(SLOT_GNU_DWO_NAME),
     issue,
   );
   draft.language = resolveNumber(facts[SLOT_LANGUAGE]!, issue);

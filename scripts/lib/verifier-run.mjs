@@ -158,6 +158,129 @@ export const assertVerifierCleanupComplete = (processLineage) => {
 };
 
 /**
+ * @typedef {{
+ *   readonly run: VerifierRunStart;
+ *   readonly workspaceFixture: import("./verifier-fixture.mjs").VerifierFixture;
+ *   readonly closeCommands: () => Promise<void>;
+ *   readonly primaryFailure: unknown;
+ *   readonly label: string;
+ *   readonly lineageWorkspace?: "workspace" | "diagnostic workspace";
+ * }} VerifierCommandCleanupOptions
+ */
+
+/**
+ * Close commands and verify lineage before the caller's remaining release
+ * checks. Invoke the continuation without introducing another await.
+ * @param {VerifierCommandCleanupOptions} options
+ * @param {(completed: VerifierRun) => Promise<VerifierRun>} complete
+ * @returns {Promise<VerifierRun>}
+ */
+export const completeVerifierCommandCleanup = async (
+  {
+    run,
+    workspaceFixture,
+    closeCommands,
+    primaryFailure,
+    label,
+    lineageWorkspace = "diagnostic workspace",
+  },
+  complete,
+) => {
+  const workspace = workspaceFixture.path;
+  let cleanupFailure;
+  try {
+    await workspaceFixture.closeEarly([closeCommands]);
+  } catch (cause) {
+    cleanupFailure = cause;
+  }
+  if (cleanupFailure !== undefined)
+    throw workspaceFixture.retainedError(
+      `${label} command cleanup failed; retained diagnostic workspace: ${workspace}`,
+      {
+        cause:
+          primaryFailure === undefined
+            ? cleanupFailure
+            : new AggregateError(
+                [primaryFailure, cleanupFailure],
+                `${label} verification and command cleanup both failed`,
+              ),
+      },
+    );
+  const completed = await completeVerifierRun(run);
+  try {
+    assertVerifierCleanupComplete(completed.process_lineage);
+  } catch (cause) {
+    throw workspaceFixture.retainedError(
+      `Cleanup unverified; retained ${lineageWorkspace}: ${workspace}`,
+      {
+        cause:
+          primaryFailure === undefined
+            ? cause
+            : new AggregateError(
+                [primaryFailure, cause],
+                `${label} verification failed and cleanup was unverified`,
+              ),
+      },
+    );
+  }
+  return complete(completed);
+};
+
+/**
+ * Finish a fixture run only after the command owner and its
+ * process lineage have cleared. A failed stage retains the diagnostic fixture.
+ * @param {VerifierCommandCleanupOptions & {
+ *   readonly commandInterruption?: {
+ *     readonly reason: () => unknown;
+ *     readonly retainWorkspaceIfInterrupted: (fixture: import("./verifier-fixture.mjs").VerifierFixture) => void;
+ *     readonly finish: () => unknown;
+ *   };
+ *   readonly commandLabel?: string;
+ * }} options
+ * @returns {Promise<VerifierRun>}
+ */
+export const finalizeVerifierFixtureRun = async ({
+  run,
+  workspaceFixture,
+  closeCommands,
+  commandInterruption,
+  primaryFailure,
+  label,
+  commandLabel = label,
+  lineageWorkspace,
+}) => {
+  const workspace = workspaceFixture.path;
+  return completeVerifierCommandCleanup(
+    {
+      run,
+      workspaceFixture,
+      closeCommands,
+      primaryFailure,
+      label: commandLabel,
+      ...(lineageWorkspace === undefined ? {} : { lineageWorkspace }),
+    },
+    async (completed) => {
+      if (primaryFailure !== undefined)
+        throw workspaceFixture.retainedError(
+          `${label} verification failed; retained workspace: ${workspace}`,
+          { cause: primaryFailure },
+        );
+      const interrupted = commandInterruption?.reason();
+      if (interrupted !== undefined)
+        throw workspaceFixture.retainedError(
+          `${label} verification interrupted; retained diagnostic workspace: ${workspace}`,
+          { cause: interrupted },
+        );
+      commandInterruption?.retainWorkspaceIfInterrupted(workspaceFixture);
+      await workspaceFixture.release();
+      const releaseInterrupted = commandInterruption?.finish();
+      if (releaseInterrupted !== undefined) throw releaseInterrupted;
+      return completed;
+    },
+  );
+};
+
+/**
  * @param {VerifierRunStart} run
  * @param {string} observedAt
  * @returns {Promise<VerifierProcessLineage>}

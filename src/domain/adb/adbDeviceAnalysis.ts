@@ -997,7 +997,10 @@ export type AdbActivityStartPartialObservation =
 export type AdbPackagePullPartialObservation = {
   readonly provider_id: "adb";
   readonly operation: "pull_adb_package";
-  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package>;
+  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package> & {
+    /** Every pm path entry, kept when checking one of them stopped the pull. */
+    readonly device_paths?: readonly string[];
+  };
 };
 
 /** Acquired file facts retained when publication, digest verification or cleanup fails. */

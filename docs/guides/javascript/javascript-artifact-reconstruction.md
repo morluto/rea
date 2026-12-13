@@ -39,9 +39,12 @@ targets, single JavaScript files, `.app` bundles, and explicit deep-provider or
 snapshot requests retain the native deep-analysis route.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
-parsing, graph construction, validation, and Evidence hashing begin. Stdout
-remains the selected result document. Completion is reported after Evidence
-creation; a failed analysis retains its typed diagnostic result.
+parsing, graph construction, validation, and Evidence hashing begin. Per-source
+updates, which name each file and its worker stage, carry
+`"stream": "javascript_sources"` and are coalesced to at most one line a second;
+the newest is printed within a second, so a stalled source is still named.
+Stdout remains the selected result document. Completion is reported after
+Evidence creation; a failed analysis retains its typed diagnostic result.
 
 Configure an MCP client with the ordinary REA setup command:
 
@@ -363,9 +366,16 @@ SHA-256 digests, inventory IDs, ASAR container identity, and `.asar.unpacked`
 status. Direct ASAR inputs and filesystem-backed ASAR files nested beneath a
 directory are supported.
 
-JavaScript sources (`.js`, `.jsx`, `.mjs`, and `.cjs`) and TypeScript sources
-(`.ts`, `.tsx`, `.mts`, and `.cts`) are parsed as inert text; analysis does not
-execute them.
+JavaScript sources (`.js`, `.jsx`, `.mjs`, `.cjs`, and the React Native iOS
+`.jsbundle`) and TypeScript sources (`.ts`, `.tsx`, `.mts`, and `.cts`) are
+parsed as inert text; analysis does not execute them.
+
+Inventory recognizes Hermes bytecode, the compiled bundle React Native ships,
+from its magic header under any file name, including `main.jsbundle` and
+`index.android.bundle`. Such a file is reported with `file_kind`
+`hermes-bytecode` and a limitation that names it. REA does not decompile or
+disassemble Hermes bytecode, so application coverage stays partial and the
+logic the bundle holds remains unknown, not absent.
 
 JavaScript and HTML source ranges retain an initial UTF-8 BOM as one UTF-16
 code unit, matching the original bytes identified by the artifact digest.
@@ -702,7 +712,20 @@ bounded source-order check, not a proof that runtime activation succeeds.
 
 Recognized literal module-table bootstraps also support bounded lexical
 substitution through module exports, import helper bodies, local wrapper calls,
-returned closures, object spreads, and callback parameters. Recovered Electron
+returned closures, object spreads, and callback parameters. Module exports
+include Webpack export getters,
+`__webpack_require__.d(exports, { name: () => value })`, when top-level
+statements install the bootstrap's own `d` and `o` helpers before the entry
+call and nothing else writes them; a read evaluates the getter's returned
+expression in the completed module. A key also written another way, a replaced
+or reshaped helper, a write to an intrinsic they call by its global path
+(`Object.defineProperty`, `Object.prototype.hasOwnProperty` or its `call`, and
+`Function.prototype.call`), and helpers installed inside another function stay
+unresolved, as does a getter whose key a local alias of `exports`
+(`const out = exports`) also writes. When `module.exports` is replaced by an
+object literal, alias writes before that literal reached the earlier object;
+a reused object, such as one held in a `const`, keeps them. Other reads of an
+export written through such an alias do not see that write. Recovered Electron
 paths retain source ranges, module identities, literal channels and branch
 conditions as static candidates. A channel the IPC call site itself
 determines, such as a local constant, resolves that call's observation rather

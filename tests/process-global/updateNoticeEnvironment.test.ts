@@ -1,6 +1,6 @@
 import childProcess, { ChildProcess } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -10,12 +10,12 @@ import { HOST_PLATFORM } from "../../src/platform/HostPlatform.js";
 import { snapshotEnvironment } from "../../src/process/snapshotEnvironment.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-it.each(["XDG cache", "home fallback"] as const)(
+it.each(["XDG cache", "home fallback", "future timestamp"] as const)(
   "schedules a stale notice refresh with the selected environment and %s",
   async (source) => {
     const root = await createTestTempDirectory("rea-notice-selected-env-");
     const selected = {
-      ...(source === "XDG cache"
+      ...(source !== "home fallback"
         ? { XDG_CACHE_HOME: join(root, "selected") }
         : {}),
       HOME: join(root, "selected-home"),
@@ -48,6 +48,26 @@ it.each(["XDG cache", "home fallback"] as const)(
         configurable: true,
         value: true,
       });
+      const cache = join(
+        source !== "home fallback"
+          ? selected.XDG_CACHE_HOME!
+          : join(selected.HOME, ".cache"),
+        "incur",
+        "updates",
+        `${encodeURIComponent(PRODUCT_IDENTITY.packageName)}.json`,
+      );
+      if (source === "future timestamp") {
+        await mkdir(join(root, "selected", "incur", "updates"), {
+          recursive: true,
+        });
+        await writeFile(
+          cache,
+          JSON.stringify({
+            checkedAt: Date.now() + 86_400_000,
+            latest: "999.0.0",
+          }),
+        );
+      }
       await cli.serve(["no-such-command"], {
         stdout: () => {},
         exit: () => {},
@@ -59,16 +79,9 @@ it.each(["XDG cache", "home fallback"] as const)(
         env: expected,
       });
       expect(spawn.mock.calls[0]?.[2]?.env).toEqual(expected);
-      const cache = join(
-        source === "XDG cache"
-          ? selected.XDG_CACHE_HOME!
-          : join(selected.HOME, ".cache"),
-        "incur",
-        "updates",
-        `${encodeURIComponent(PRODUCT_IDENTITY.packageName)}.json`,
-      );
       expect(JSON.parse(await readFile(cache, "utf8"))).toEqual({
         checkedAt: expect.any(Number),
+        ...(source === "future timestamp" ? { latest: "999.0.0" } : {}),
       });
       await expect(
         readFile(
