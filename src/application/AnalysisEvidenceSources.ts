@@ -175,13 +175,15 @@ export const deliveredSourceClosure = (
 ): UndeliveredSourceClosure | UnavailableSourceClosure | undefined => {
   try {
     const record = recognizeEvidence(observation);
-    return !record.ok || record.value === undefined
-      ? undefined
-      : collectSourceClosure(record.value, captured, {
-          inlineRecords: false,
-          includeCaptured: false,
-          recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
-        });
+    if (!record.ok || record.value === undefined) return undefined;
+    const closure = collectSourceClosure(record.value, captured, {
+      inlineRecords: false,
+      includeCaptured: false,
+      recovery: DELIVERED_SOURCE_CLOSURE_RECOVERY,
+    });
+    // Every cited source is already part of the delivered record: the call
+    // would be telling the caller to rerun for what it already has.
+    return closure?.complete === true ? undefined : closure;
   } catch (cause: unknown) {
     return {
       publication: "not_published",

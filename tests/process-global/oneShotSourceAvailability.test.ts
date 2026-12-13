@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import type { UndeliveredSourceClosure } from "../../src/application/AnalysisEvidenceSources.js";
+import { readEvidenceFileSource } from "../../src/application/analysisView/evidenceFileSource.js";
 import { registerNativeFunctionMatchingCommands } from "../../src/cli/nativeFunctionMatchingCommands.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
@@ -135,6 +136,17 @@ it("names the cited sources a default one-shot delivery does not carry", async (
   );
   const { source_closure: _note, ...record } = delivered;
   expect(parseEvidence(record).evidence_id).toBe(bundled.evidence_id);
+});
+
+it("reads a saved annotated result back as the Evidence it carries", async () => {
+  const input = await fixture();
+  const { stdout } = await runMatching(input);
+  const saved = join(input.root, "saved.json");
+  await writeFile(saved, stdout);
+  const { delivered } = closureOf(stdout);
+  const read = await readEvidenceFileSource(saved);
+  if (!read.ok) throw new Error(JSON.stringify(read.error));
+  expect(read.value.evidence_id).toBe(delivered.evidence_id);
 });
 
 it("publishes every cited source through a requested bundle without the note", async () => {

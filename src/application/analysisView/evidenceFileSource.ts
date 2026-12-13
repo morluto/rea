@@ -16,6 +16,7 @@ import {
   unsupportedEvidenceFormatError,
 } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
+import { withoutDeliveryNote } from "../../domain/sourceClosure.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 import {
   invalidAnalysisInputValue,
@@ -208,7 +209,9 @@ export const readEvidenceFileSource = async (
     description: "Insufficient heap headroom to authenticate the Evidence file",
   });
   if (!headroom.ok) return headroom;
-  const parsed = safeParseImmutableEvidence(value);
+  // A saved CLI result carries the delivery note beside its record; the note
+  // is separated here so the record keeps authenticating as Evidence.
+  const parsed = safeParseImmutableEvidence(withoutDeliveryNote(value));
   if (!parsed.ok)
     return err(
       isUnsupportedEvidenceFormat(parsed.error)

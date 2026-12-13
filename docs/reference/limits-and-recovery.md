@@ -590,7 +590,13 @@ The record's bytes, its Evidence ID and its `--filter-output` paths are
 unchanged: the note is a sibling of the record, never a field inside it, and
 nothing is written for a caller who selected no bundle. A requested bundle, a
 retained summary (`retained: "cache-file"`), and a filtered result that drops
-the note already either carry the sources or say where they are.
+the note already either carry the sources or say where they are. The note's own
+bytes count against the agent result budget, so a record that fits only without
+them takes the over-budget delivery instead, whose bundle or cache file holds
+the sources. Stored Evidence stays strict: a reader separates this one field
+before authenticating, so a saved `--json` result still works as an
+`evidence-file` source. A record that already embeds every source it cites, as
+`inspect-artifact` does, carries no note.
 
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
