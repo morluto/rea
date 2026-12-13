@@ -967,7 +967,7 @@ export function* collectSemanticMemberMutationsSteps(
     readonly initializer: JavaScriptSemanticBindingState["referenceInitializers"][number];
     readonly path: PropertyPath;
     readonly bindings: ReadonlySet<string>;
-    readonly effect: ValueEffect;
+    readonly operation: MemberOperation;
     readonly mutation?: t.Node;
     readonly originAt: t.Node | undefined;
     readonly widenedGetterResult?: true;
@@ -982,7 +982,7 @@ export function* collectSemanticMemberMutationsSteps(
       reference.projection,
       reference.path,
       reference.fallbackPath,
-      reference.effect,
+      reference.operation,
       reference.mutation?.start,
       reference.mutation?.end,
       reference.originAt?.start,
@@ -1851,7 +1851,7 @@ export function* collectSemanticMemberMutationsSteps(
                 (key) => key !== null && typeof key !== "object",
               ),
             ...(assignedSources === undefined ? {} : { assignedSources }),
-            effect,
+            operation,
             ...(widenedGetterResult ? { widenedGetterResult: true } : {}),
             originAt: initializer.node,
             memberReadAt: current.memberReadAt,
@@ -2402,7 +2402,7 @@ export function* collectSemanticMemberMutationsSteps(
           path: [null],
           fallbackPath: [],
           bindings: new Set(),
-          effect: "escape",
+          operation: "escape",
           mutation: node,
           originAt: node,
         });
@@ -2449,7 +2449,7 @@ export function* collectSemanticMemberMutationsSteps(
           path: source.projection,
           fallbackPath: source.projection,
           bindings: new Set(),
-          effect: "escape",
+          operation: "escape",
           originAt: source.mutation,
           iterationOnly: source.kind === "iteration",
           ...(source.arrayPattern === undefined
@@ -2688,7 +2688,7 @@ export function* collectSemanticMemberMutationsSteps(
           ...(reference.assignedSources === undefined
             ? {}
             : { assignedSources: reference.assignedSources }),
-          effect: reference.effect,
+          operation: reference.operation,
           ...(reference.widenedGetterResult
             ? { widenedGetterResult: true }
             : {}),
@@ -2705,7 +2705,7 @@ export function* collectSemanticMemberMutationsSteps(
           initializer.node,
           reference.path,
           reference.bindings,
-          reference.effect,
+          reference.operation,
           reference.mutation,
           reference.originAt,
           undefined,
@@ -2777,7 +2777,7 @@ export function* collectSemanticMemberMutationsSteps(
         reference.node,
         knownArray ? reference.path : reference.fallbackPath,
         reference.bindings,
-        knownArray ? reference.effect : "escape",
+        knownArray ? reference.operation : "escape",
         reference.mutation,
         reference.originAt,
         undefined,
@@ -2818,7 +2818,7 @@ interface IterableReference extends ReferencedValue, MutationSelectionContext {
   readonly projection: PropertyPath;
   readonly fallbackPath: PropertyPath;
   readonly bindings: ReadonlySet<string>;
-  readonly effect: ValueEffect;
+  readonly operation: MemberOperation;
   readonly mutation?: t.Node;
   readonly originAt: t.Node | undefined;
   readonly iterationOnly?: boolean;
