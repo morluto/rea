@@ -1844,5 +1844,53 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
       ).toBe("REG_0");
     }
     expect(Date.now() - startMs).toBeLessThan(5_000);
+
+    // 4) Deferred lookup dependency (COPY_A -> A0, A%s -> BASE%s, B%s -> A%s, BASE%s[2], COPY_B -> B1)
+    //    must not permanently mark B%s as non-dim while A%s is still resolving.
+    const deferredDimRes = parseCmsisSvd(`
+      <device><name>DeferredDim</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x44000000</baseAddress>
+          <registers>
+            <register derivedFrom="A0"><name>COPY_A</name><addressOffset>0x0</addressOffset></register>
+            <register derivedFrom="BASE%s"><name>A%s</name><addressOffset>0x10</addressOffset></register>
+            <register derivedFrom="A%s"><name>B%s</name><addressOffset>0x20</addressOffset></register>
+            <register><name>BASE%s</name><addressOffset>0x30</addressOffset><dim>2</dim><dimIncrement>4</dimIncrement><size>16</size></register>
+            <register derivedFrom="B1"><name>COPY_B</name><addressOffset>0x40</addressOffset></register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(deferredDimRes.ok).toBe(true);
+    if (deferredDimRes.ok) {
+      const copyB = lookupCustomPeripheral(0x4400_0040n, deferredDimRes.value);
+      expect(copyB?.kind).toBe("matched");
+      if (copyB?.kind === "matched") {
+        expect(copyB.register).toMatchObject({
+          mnemonic: "P0_COPY_B",
+          sizeBytes: 2,
+        });
+      }
+    }
+
+    // 5) Shared-prefix placeholder templates with distinct suffixes (R%s_S0..R%s_S19999 -> R_TAIL)
+    //    must index both bounds and cache completed lookups without quadratic bucket rescans.
+    const suffixRegs: string[] = [];
+    const suffixCount = 20_000;
+    for (let i = 0; i < suffixCount; i += 1) {
+      suffixRegs.push(
+        `<register derivedFrom="R_TAIL"><name>R%s_S${String(i)}</name><addressOffset>${String(i * 4)}</addressOffset></register>`,
+      );
+    }
+    suffixRegs.push(
+      `<register><name>R_TAIL</name><addressOffset>${String(suffixCount * 4)}</addressOffset><size>16</size></register>`,
+    );
+    const suffixStartMs = Date.now();
+    const suffixRes = parseCmsisSvd(
+      `<device><name>SuffixBuckets</name><peripherals><peripheral><name>SB</name><baseAddress>0x45000000</baseAddress><registers>${suffixRegs.join("")}</registers></peripheral></peripherals></device>`,
+    );
+    expect(suffixRes.ok).toBe(true);
+    expect(Date.now() - suffixStartMs).toBeLessThan(10_000);
   });
 });

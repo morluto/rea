@@ -222,14 +222,17 @@ interface SvdDerivedDimCandidate {
   readonly order: number;
   readonly rawName: string;
   readonly derivedFrom: string;
-  readonly placeholderPrefix: string | null;
-  readonly placeholderSuffix: string | null;
   resolved: boolean;
 }
 
 interface ResolvedInheritedDim {
   readonly count: number;
   readonly tokenSource: Element;
+}
+
+interface SuffixBucketGroup {
+  readonly bySuffix: Map<string, SvdDerivedDimCandidate[]>;
+  readonly suffixLengths: readonly number[];
 }
 
 interface SvdElementNameIndex {
@@ -239,12 +242,21 @@ interface SvdElementNameIndex {
   readonly minDimOrder: number;
   directDimByName: Map<string, IndexedElementHit> | null;
   readonly derivedDimByName: Map<string, IndexedElementHit>;
+  readonly resolvedLookupCache: Map<string, SvdLookupHit | undefined>;
   readonly pendingPlainDerivedByRawName: Map<string, SvdDerivedDimCandidate[]>;
   readonly plainDerivedLengths: readonly number[];
-  readonly pendingPlaceholderByPrefix: Map<string, SvdDerivedDimCandidate[]>;
-  readonly placeholderPrefixLengths: readonly number[];
-  readonly pendingPlaceholderBySuffix: Map<string, SvdDerivedDimCandidate[]>;
-  readonly placeholderSuffixLengths: readonly number[];
+  readonly pendingPlaceholderByPrefixOnly: Map<
+    string,
+    SvdDerivedDimCandidate[]
+  >;
+  readonly placeholderPrefixOnlyLengths: readonly number[];
+  readonly pendingPlaceholderByPrefixSuffix: Map<string, SuffixBucketGroup>;
+  readonly placeholderPrefixSuffixLengths: readonly number[];
+  readonly pendingPlaceholderBySuffixOnly: Map<
+    string,
+    SvdDerivedDimCandidate[]
+  >;
+  readonly placeholderSuffixOnlyLengths: readonly number[];
   pendingWildcardDerived: SvdDerivedDimCandidate[];
   readonly scopeDerivedDimCache: Map<
     Element | null,
@@ -275,6 +287,7 @@ export interface SvdTreeCaches {
   readonly resolvedDimCache: WeakMap<Element, ResolvedInheritedDim | null>;
   readonly resolvingDimElements: Set<Element>;
   derivedLookupDepth: number;
+  deferredLookupCount: number;
 }
 
 export const createSvdTreeCaches = (): SvdTreeCaches => ({
@@ -295,6 +308,7 @@ export const createSvdTreeCaches = (): SvdTreeCaches => ({
   resolvedDimCache: new WeakMap(),
   resolvingDimElements: new Set(),
   derivedLookupDepth: 0,
+  deferredLookupCount: 0,
 });
 
 /** Read and cache the trimmed `derivedFrom` attribute once per XML element. */
@@ -571,16 +585,24 @@ const getOrBuildElementIndex = (
     SvdDerivedDimCandidate[]
   >();
   const plainLengths = new Set<number>();
-  const pendingPlaceholderByPrefix = new Map<
+  const pendingPlaceholderByPrefixOnly = new Map<
     string,
     SvdDerivedDimCandidate[]
   >();
-  const prefixLengths = new Set<number>();
-  const pendingPlaceholderBySuffix = new Map<
+  const prefixOnlyLengths = new Set<number>();
+  const rawPrefixSuffix = new Map<
+    string,
+    {
+      readonly bySuffix: Map<string, SvdDerivedDimCandidate[]>;
+      readonly suffixLengths: Set<number>;
+    }
+  >();
+  const prefixSuffixLengths = new Set<number>();
+  const pendingPlaceholderBySuffixOnly = new Map<
     string,
     SvdDerivedDimCandidate[]
   >();
-  const suffixLengths = new Set<number>();
+  const suffixOnlyLengths = new Set<number>();
   const pendingWildcardDerived: SvdDerivedDimCandidate[] = [];
   let minDerived = Number.POSITIVE_INFINITY;
   for (let order = 0; order < elements.length; order += 1) {
@@ -615,8 +637,6 @@ const getOrBuildElementIndex = (
               order,
               rawName,
               derivedFrom,
-              placeholderPrefix: null,
-              placeholderSuffix: null,
               resolved: false,
             },
           );
@@ -629,21 +649,32 @@ const getOrBuildElementIndex = (
             order,
             rawName,
             derivedFrom,
-            placeholderPrefix,
-            placeholderSuffix,
             resolved: false,
           };
-          if (placeholderPrefix.length > 0) {
+          if (placeholderPrefix.length > 0 && placeholderSuffix.length > 0) {
+            let group = rawPrefixSuffix.get(placeholderPrefix);
+            if (group === undefined) {
+              group = { bySuffix: new Map(), suffixLengths: new Set() };
+              rawPrefixSuffix.set(placeholderPrefix, group);
+              prefixSuffixLengths.add(placeholderPrefix.length);
+            }
             pushGroupedCandidate(
-              pendingPlaceholderByPrefix,
-              prefixLengths,
+              group.bySuffix,
+              group.suffixLengths,
+              placeholderSuffix,
+              candidate,
+            );
+          } else if (placeholderPrefix.length > 0) {
+            pushGroupedCandidate(
+              pendingPlaceholderByPrefixOnly,
+              prefixOnlyLengths,
               placeholderPrefix,
               candidate,
             );
           } else if (placeholderSuffix.length > 0) {
             pushGroupedCandidate(
-              pendingPlaceholderBySuffix,
-              suffixLengths,
+              pendingPlaceholderBySuffixOnly,
+              suffixOnlyLengths,
               placeholderSuffix,
               candidate,
             );
@@ -657,6 +688,13 @@ const getOrBuildElementIndex = (
   const minDirect = dimCandidates[0]?.order ?? Number.POSITIVE_INFINITY;
   const sortAsc = (set: ReadonlySet<number>): readonly number[] =>
     Array.from(set).sort((a, b) => a - b);
+  const pendingPlaceholderByPrefixSuffix = new Map<string, SuffixBucketGroup>();
+  for (const [prefix, rawGroup] of rawPrefixSuffix) {
+    pendingPlaceholderByPrefixSuffix.set(prefix, {
+      bySuffix: rawGroup.bySuffix,
+      suffixLengths: sortAsc(rawGroup.suffixLengths),
+    });
+  }
   const built: SvdElementNameIndex = {
     exactByName,
     dimCandidates,
@@ -664,12 +702,15 @@ const getOrBuildElementIndex = (
     minDimOrder: Math.min(minDirect, minDerived),
     directDimByName: dimCandidates.length === 0 ? new Map() : null,
     derivedDimByName: new Map(),
+    resolvedLookupCache: new Map(),
     pendingPlainDerivedByRawName,
     plainDerivedLengths: sortAsc(plainLengths),
-    pendingPlaceholderByPrefix,
-    placeholderPrefixLengths: sortAsc(prefixLengths),
-    pendingPlaceholderBySuffix,
-    placeholderSuffixLengths: sortAsc(suffixLengths),
+    pendingPlaceholderByPrefixOnly,
+    placeholderPrefixOnlyLengths: sortAsc(prefixOnlyLengths),
+    pendingPlaceholderByPrefixSuffix,
+    placeholderPrefixSuffixLengths: sortAsc(prefixSuffixLengths),
+    pendingPlaceholderBySuffixOnly,
+    placeholderSuffixOnlyLengths: sortAsc(suffixOnlyLengths),
     pendingWildcardDerived,
     scopeDerivedDimCache: new Map(),
   };
@@ -724,6 +765,10 @@ const insertExpandedDimCandidate = (
   return ok(null);
 };
 
+type InheritedDimOutcome =
+  | { readonly kind: "resolved"; readonly dim: ResolvedInheritedDim | null }
+  | { readonly kind: "deferred" };
+
 const resolveInheritedElementDim = (
   startElement: Element,
   firstDerivedRef: string,
@@ -731,11 +776,17 @@ const resolveInheritedElementDim = (
   budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
   scopeCache: Map<string, ResolvedInheritedDim | null>,
-): Result<ResolvedInheritedDim | null, SvdTreeParseError> => {
+): Result<InheritedDimOutcome, SvdTreeParseError> => {
   if (caches.resolvedDimCache.has(startElement)) {
-    return ok(caches.resolvedDimCache.get(startElement) ?? null);
+    return ok({
+      kind: "resolved",
+      dim: caches.resolvedDimCache.get(startElement) ?? null,
+    });
   }
-  if (caches.resolvingDimElements.has(startElement)) return ok(null);
+  if (caches.resolvingDimElements.has(startElement)) {
+    caches.deferredLookupCount += 1;
+    return ok({ kind: "deferred" });
+  }
   const scopeKey = `${startElement.localName}:${firstDerivedRef}`;
   if (scopeCache.has(scopeKey)) {
     const baseDim = scopeCache.get(scopeKey) ?? null;
@@ -749,16 +800,18 @@ const resolveInheritedElementDim = (
               : baseDim.tokenSource,
           };
     caches.resolvedDimCache.set(startElement, effective);
-    return ok(effective);
+    return ok({ kind: "resolved", dim: effective });
   }
   const rawName = readCachedSvdItemIdentity(startElement, caches).rawName ?? "";
   const entryDepth = caches.derivedLookupDepth;
+  const deferredBefore = caches.deferredLookupCount;
   caches.resolvingDimElements.add(startElement);
   const visited = new Set<Element>([startElement]);
   const chain: Element[] = [startElement];
   let ref: string | null = firstDerivedRef;
   let baseFound: ResolvedInheritedDim | null = null;
   let hitCycle = false;
+  let deferred = false;
   try {
     while (ref !== null) {
       if (caches.derivedLookupDepth + 1 > SVD_DERIVED_DEPTH_LIMIT) {
@@ -772,15 +825,27 @@ const resolveInheritedElementDim = (
       const hopErr = budgets.chargeSteps(1);
       if (hopErr !== null) return err(hopErr);
       const current = chain[chain.length - 1]!;
+      const hopDeferredBefore = caches.deferredLookupCount;
       caches.derivedLookupDepth += 1;
       const hitRes = resolveDerived(current, ref, chain.length === 1);
       if (!hitRes.ok) return hitRes;
       const hit = hitRes.value;
-      if (hit === null || hit.matchedAsInstance) break;
+      if (hit === null) {
+        if (caches.deferredLookupCount > hopDeferredBefore) {
+          deferred = true;
+        }
+        break;
+      }
+      if (hit.matchedAsInstance) break;
       const targetEl = hit.element;
       if (targetEl.localName !== startElement.localName) break;
-      if (visited.has(targetEl) || caches.resolvingDimElements.has(targetEl)) {
+      if (visited.has(targetEl)) {
         hitCycle = true;
+        break;
+      }
+      if (caches.resolvingDimElements.has(targetEl)) {
+        caches.deferredLookupCount += 1;
+        deferred = true;
         break;
       }
       const ownDim = readCachedSvdDimSpec(targetEl, caches);
@@ -808,6 +873,12 @@ const resolveInheritedElementDim = (
       caches.resolvingDimElements.delete(node);
     }
   }
+  if (
+    deferred ||
+    (baseFound === null && caches.deferredLookupCount > deferredBefore)
+  ) {
+    return ok({ kind: "deferred" });
+  }
   let inherited = baseFound;
   for (let idx = chain.length - 1; idx >= 0; idx -= 1) {
     const node = chain[idx]!;
@@ -832,7 +903,7 @@ const resolveInheritedElementDim = (
         : baseFound;
     scopeCache.set(scopeKey, targetInherited);
   }
-  return ok(inherited);
+  return ok({ kind: "resolved", dim: inherited });
 };
 
 const populateDirectDimLookup = (
@@ -881,8 +952,8 @@ const resolveAndIndexDerivedCandidate = (
   resolveDerived: SvdDerivedTargetResolver,
   budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
-): Result<null, SvdTreeParseError> => {
-  if (candidate.resolved) return ok(null);
+): Result<"resolved" | "deferred", SvdTreeParseError> => {
+  if (candidate.resolved) return ok("resolved");
   const scopeCache = getOrCreateScopeDerivedDimCache(
     index,
     candidate.element,
@@ -897,15 +968,18 @@ const resolveAndIndexDerivedCandidate = (
     scopeCache,
   );
   if (!inhRes.ok) return inhRes;
-  if (inhRes.value !== null) {
+  if (inhRes.value.kind === "deferred") {
+    return ok("deferred");
+  }
+  if (inhRes.value.dim !== null) {
     const ins = insertExpandedDimCandidate(
       index.derivedDimByName,
       {
         element: candidate.element,
         order: candidate.order,
         rawName: candidate.rawName,
-        count: inhRes.value.count,
-        tokenSource: inhRes.value.tokenSource,
+        count: inhRes.value.dim.count,
+        tokenSource: inhRes.value.dim.tokenSource,
       },
       budgets,
       caches,
@@ -913,37 +987,26 @@ const resolveAndIndexDerivedCandidate = (
     if (!ins.ok) return ins;
   }
   candidate.resolved = true;
-  return ok(null);
+  return ok("resolved");
 };
 
 const resolveMatchingCandidatesInBucket = (
   index: SvdElementNameIndex,
   bucket: readonly SvdDerivedDimCandidate[],
-  targetName: string,
   bestOrder: number,
-  checkPlaceholderBounds: boolean,
   resolveDerived: SvdDerivedTargetResolver,
   budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
-): Result<null, SvdTreeParseError> => {
+): Result<boolean, SvdTreeParseError> => {
+  let resolvedAny = false;
+  let deferredVisits = 0;
   for (const candidate of bucket) {
-    if (
-      candidate.resolved ||
-      candidate.order >= bestOrder ||
-      caches.resolvingDimElements.has(candidate.element)
-    ) {
+    if (candidate.order >= bestOrder) break;
+    if (candidate.resolved) continue;
+    if (caches.resolvingDimElements.has(candidate.element)) {
+      caches.deferredLookupCount += 1;
+      deferredVisits += 1;
       continue;
-    }
-    if (checkPlaceholderBounds) {
-      const pre = candidate.placeholderPrefix!;
-      const suf = candidate.placeholderSuffix!;
-      if (
-        targetName.length < pre.length + suf.length ||
-        !targetName.startsWith(pre) ||
-        !targetName.endsWith(suf)
-      ) {
-        continue;
-      }
     }
     const res = resolveAndIndexDerivedCandidate(
       index,
@@ -953,8 +1016,17 @@ const resolveMatchingCandidatesInBucket = (
       caches,
     );
     if (!res.ok) return res;
+    if (res.value === "resolved") {
+      resolvedAny = true;
+    } else {
+      deferredVisits += 1;
+    }
   }
-  return ok(null);
+  if (deferredVisits >= 16) {
+    const stepErr = budgets.chargeSteps(deferredVisits >> 4);
+    if (stepErr !== null) return err(stepErr);
+  }
+  return ok(resolvedAny);
 };
 
 const compactBucketMapKey = (
@@ -984,11 +1056,25 @@ export const findIndexedSvdElementByName = (
   resolveDerived?: SvdDerivedTargetResolver,
 ): Result<SvdLookupHit | undefined, SvdTreeParseError> => {
   const index = getOrBuildElementIndex(elements, caches);
+  if (
+    resolveDerived !== undefined &&
+    index.resolvedLookupCache.has(targetName)
+  ) {
+    return ok(index.resolvedLookupCache.get(targetName));
+  }
   const exact = index.exactByName.get(targetName);
   if (exact !== undefined && exact.order <= index.minDimOrder) {
-    return ok({ element: exact.element, matchedAsInstance: false });
+    const hit: SvdLookupHit = {
+      element: exact.element,
+      matchedAsInstance: false,
+    };
+    if (resolveDerived !== undefined) {
+      index.resolvedLookupCache.set(targetName, hit);
+    }
+    return ok(hit);
   }
 
+  const deferredAtStart = caches.deferredLookupCount;
   let bestOrder = exact?.order ?? Number.POSITIVE_INFINITY;
   let bestDimHit: IndexedElementHit | undefined;
 
@@ -1009,67 +1095,110 @@ export const findIndexedSvdElementByName = (
       bestDimHit = existingDerived;
     }
 
+    let bucketProbes = 0;
+
     if (index.pendingPlainDerivedByRawName.size > 0) {
       for (const len of index.plainDerivedLengths) {
         if (len > targetName.length) break;
+        bucketProbes += 1;
         const prefix = targetName.slice(0, len);
         const bucket = index.pendingPlainDerivedByRawName.get(prefix);
         if (bucket === undefined) continue;
         const res = resolveMatchingCandidatesInBucket(
           index,
           bucket,
-          targetName,
           bestOrder,
-          false,
           resolveDerived,
           budgets,
           caches,
         );
         if (!res.ok) return res;
-        compactBucketMapKey(index.pendingPlainDerivedByRawName, prefix);
+        if (res.value) {
+          compactBucketMapKey(index.pendingPlainDerivedByRawName, prefix);
+        }
       }
     }
 
-    if (index.pendingPlaceholderByPrefix.size > 0) {
-      for (const len of index.placeholderPrefixLengths) {
+    if (index.pendingPlaceholderByPrefixOnly.size > 0) {
+      for (const len of index.placeholderPrefixOnlyLengths) {
         if (len > targetName.length) break;
+        bucketProbes += 1;
         const prefix = targetName.slice(0, len);
-        const bucket = index.pendingPlaceholderByPrefix.get(prefix);
+        const bucket = index.pendingPlaceholderByPrefixOnly.get(prefix);
         if (bucket === undefined) continue;
         const res = resolveMatchingCandidatesInBucket(
           index,
           bucket,
-          targetName,
           bestOrder,
-          true,
           resolveDerived,
           budgets,
           caches,
         );
         if (!res.ok) return res;
-        compactBucketMapKey(index.pendingPlaceholderByPrefix, prefix);
+        if (res.value) {
+          compactBucketMapKey(index.pendingPlaceholderByPrefixOnly, prefix);
+        }
       }
     }
 
-    if (index.pendingPlaceholderBySuffix.size > 0) {
-      for (const len of index.placeholderSuffixLengths) {
+    if (index.pendingPlaceholderByPrefixSuffix.size > 0) {
+      for (const pLen of index.placeholderPrefixSuffixLengths) {
+        if (pLen > targetName.length) break;
+        bucketProbes += 1;
+        const prefix = targetName.slice(0, pLen);
+        const group = index.pendingPlaceholderByPrefixSuffix.get(prefix);
+        if (group === undefined) continue;
+        const maxSuffixLen = targetName.length - pLen;
+        for (const sLen of group.suffixLengths) {
+          if (sLen > maxSuffixLen) break;
+          bucketProbes += 1;
+          const suffix = targetName.slice(targetName.length - sLen);
+          const bucket = group.bySuffix.get(suffix);
+          if (bucket === undefined) continue;
+          const res = resolveMatchingCandidatesInBucket(
+            index,
+            bucket,
+            bestOrder,
+            resolveDerived,
+            budgets,
+            caches,
+          );
+          if (!res.ok) return res;
+          if (res.value) {
+            compactBucketMapKey(group.bySuffix, suffix);
+          }
+        }
+        if (group.bySuffix.size === 0) {
+          index.pendingPlaceholderByPrefixSuffix.delete(prefix);
+        }
+      }
+    }
+
+    if (index.pendingPlaceholderBySuffixOnly.size > 0) {
+      for (const len of index.placeholderSuffixOnlyLengths) {
         if (len > targetName.length) break;
+        bucketProbes += 1;
         const suffix = targetName.slice(targetName.length - len);
-        const bucket = index.pendingPlaceholderBySuffix.get(suffix);
+        const bucket = index.pendingPlaceholderBySuffixOnly.get(suffix);
         if (bucket === undefined) continue;
         const res = resolveMatchingCandidatesInBucket(
           index,
           bucket,
-          targetName,
           bestOrder,
-          true,
           resolveDerived,
           budgets,
           caches,
         );
         if (!res.ok) return res;
-        compactBucketMapKey(index.pendingPlaceholderBySuffix, suffix);
+        if (res.value) {
+          compactBucketMapKey(index.pendingPlaceholderBySuffixOnly, suffix);
+        }
       }
+    }
+
+    if (bucketProbes >= 32) {
+      const probeErr = budgets.chargeSteps(bucketProbes >> 5);
+      if (probeErr !== null) return err(probeErr);
     }
 
     if (index.pendingWildcardDerived.length > 0) {
@@ -1077,17 +1206,17 @@ export const findIndexedSvdElementByName = (
       const res = resolveMatchingCandidatesInBucket(
         index,
         snapshot,
-        targetName,
         bestOrder,
-        false,
         resolveDerived,
         budgets,
         caches,
       );
       if (!res.ok) return res;
-      index.pendingWildcardDerived = index.pendingWildcardDerived.filter(
-        (candidate) => !candidate.resolved,
-      );
+      if (res.value) {
+        index.pendingWildcardDerived = index.pendingWildcardDerived.filter(
+          (candidate) => !candidate.resolved,
+        );
+      }
     }
 
     const updatedDerived = index.derivedDimByName.get(targetName);
@@ -1097,15 +1226,19 @@ export const findIndexedSvdElementByName = (
     }
   }
 
-  if (
+  const finalHit: SvdLookupHit | undefined =
     exact !== undefined &&
     (bestDimHit === undefined || exact.order <= bestDimHit.order)
+      ? { element: exact.element, matchedAsInstance: false }
+      : bestDimHit === undefined
+        ? undefined
+        : { element: bestDimHit.element, matchedAsInstance: true };
+
+  if (
+    resolveDerived !== undefined &&
+    caches.deferredLookupCount === deferredAtStart
   ) {
-    return ok({ element: exact.element, matchedAsInstance: false });
+    index.resolvedLookupCache.set(targetName, finalHit);
   }
-  return ok(
-    bestDimHit === undefined
-      ? undefined
-      : { element: bestDimHit.element, matchedAsInstance: true },
-  );
+  return ok(finalHit);
 };
