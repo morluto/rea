@@ -3,6 +3,7 @@ import {
   hasParentTraversal,
 } from "../filesystem/callerPath.js";
 import { basename, dirname } from "node:path";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import {
   defaultKunaCacheDirectory,
   sameLexicalDirectory,
@@ -73,10 +74,15 @@ export const purgeSelectedData = async (
   // because collapsing it lexically is wrong after a symbolic link.
   // `undefined` means the location could not be established.
   const resolve = async (path: string): Promise<string[] | undefined> => {
-    const resolved = await existingRealpath(fileSystem, path);
-    return resolved === undefined
-      ? undefined
-      : [...(hasParentTraversal(path) ? [] : [path]), ...resolved];
+    const lexical = hasParentTraversal(path) ? [] : [path];
+    if (fileSystem.realpath === undefined)
+      return lexical.length === 0 ? undefined : lexical;
+    try {
+      return [...lexical, await fileSystem.realpath(path)];
+    } catch (cause: unknown) {
+      const code = reportedSystemCode(cause);
+      return code === "ENOENT" || code === "ENOTDIR" ? lexical : undefined;
+    }
   };
   const selections = custom === undefined ? [] : await resolve(custom);
   const purge = async (root: string, names: readonly string[]) => {
@@ -124,25 +130,6 @@ export const purgeSelectedData = async (
   items.unshift(...(await reaPlan()));
   for (const plan of plans) items.push(...(await plan()));
   return items;
-};
-
-/**
- * Canonical spelling of an existing path, nothing when the path is absent,
- * or `undefined` when its location cannot be established (for example an
- * inaccessible parent, or `..` without a realpath to judge it).
- */
-const existingRealpath = async (
-  fileSystem: UninstallFileSystem,
-  path: string,
-): Promise<string[] | undefined> => {
-  if (fileSystem.realpath === undefined)
-    return hasParentTraversal(path) ? undefined : [];
-  try {
-    return [await fileSystem.realpath(path)];
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? [] : undefined;
-  }
 };
 
 const purgeManagedData = async (
