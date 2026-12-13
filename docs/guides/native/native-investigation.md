@@ -313,12 +313,18 @@ exhausted, remains unresolved.
 pseudocode file per analyzed function and returns only a manifest: counts, the
 output directory, capped failure reasons, provider identity, and the
 analysis-profile digest. The manifest and `decompile-index.json` do not contain
-pseudocode. Each file records the provider name, canonical address, inclusive
-body ranges when `procedure_info` supplies them, and the `procedure_info` and
-pseudocode limitations for that function. Header values are abbreviated to
-2,000 characters per value and the joined limitation line to 4,000 characters;
-the index retains the complete selected names, addresses, provider facts and
-caveats. Failure details retain at most 32 rows within 2,048 JSON-encoded
+pseudocode. Function files use resume-stable `.c` naming that does not establish
+C syntax; providers may emit Rust-like or other provider-specific pseudocode.
+Each file header records the provider name, canonical address, inclusive
+body ranges when `procedure_info` supplies them, the provider-reported
+`pseudocode_language`, `pseudocode_representation`, and `pseudocode_source`
+(`unavailable` when the provider does not establish them), and the
+`procedure_info` and pseudocode limitations for that function. Header values are
+abbreviated to 2,000 characters per value and the joined limitation line to 4,000
+characters; the index retains the complete selected names, addresses, provider
+facts (`provider_source`, and optional `pseudocode_language` and
+`pseudocode_representation` when established), and caveats. Failure details
+retain at most 32 rows within 2,048 JSON-encoded
 UTF-8 bytes; names may be omitted to keep complete addresses and reasons. The
 index retains every failure and its complete observed name.
 The manifest reports the procedure-inventory limitations of the current call in
@@ -842,8 +848,9 @@ sessions resolve relative selections from the bundle root with the same path
 semantics as executable sessions; the reported source path retains those
 selected segments. `source_sha256` identifies the stable bytes used for
 classification, decoding, and any native conversion. In an executable session the
-Evidence subject remains the open program, the same binding as other
-bundle-resource observations. A resource-only session keeps a null subject.
+Evidence subject names the plist that was read: its `source_path`,
+`source_sha256`, and format `plist`, not the open program. A resource-only
+session keeps a null subject.
 For either bundle session, the selected plist must resolve inside the opened
 bundle. Use `rea inspect-plist <path>` or open the plist itself in MCP when
 it resides outside the bundle.
