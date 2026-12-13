@@ -73,7 +73,9 @@ it("selects a registry guard when a named test changes or moves", () => {
     "tests/boundary/providers/sampleRegistryProviderCatalog.test.ts";
   const moved = "tests/boundary/providers/sampleRegistryMoved.test.ts";
   const guard = "tests/evaluation/sampleRegistryGuard.test.ts";
+  const inventory = "tests/boundary/filesystem/ciTestProjects.test.ts";
   const sources = {
+    [inventory]: "",
     "tests/support/lifecycleRegistry.ts": `export const paths = ["${registered}"];`,
     "tests/support/lifecycleCoverage.ts":
       'export { paths } from "./lifecycleRegistry.js";',
@@ -83,10 +85,41 @@ it("selects a registry guard when a named test changes or moves", () => {
   expect(
     selectedFiles(plan([registered], { ...sources, [registered]: "" })),
   ).toEqual([registered, guard]);
-  expect(selectedFiles(plan([registered], sources))).toEqual([guard]);
+  expect(selectedFiles(plan([registered], sources))).toEqual([
+    inventory,
+    guard,
+  ]);
   expect(
     selectedFiles(plan([registered, moved], { ...sources, [moved]: "" })),
-  ).toEqual([moved, guard]);
+  ).toEqual([inventory, moved, guard]);
+});
+
+it("runs the inventory owner, not the complete suite, when a change only removes tests", () => {
+  const owner = "tests/boundary/filesystem/ciTestProjects.test.ts";
+  const removed = "src/domain/Removed.test.ts";
+  const sources = {
+    [owner]: "",
+    "src/domain/Scans.test.ts": "readdirSync(here);",
+    "src/domain/Kept.test.ts": 'import "./Kept.js";',
+    "src/application/Scans.test.ts": "readdirSync(here);",
+  };
+  const result = plan([removed], sources);
+  expect(selectedFiles(result)).toEqual(["src/domain/Scans.test.ts", owner]);
+  expect(result.reason).toBe("Affected tests: 1 inventory, 1 beside");
+  // The same path, still tracked, is an edited test and runs itself.
+  expect(selectedFiles(plan([removed], { ...sources, [removed]: "" }))).toEqual(
+    [removed],
+  );
+  const { [owner]: _missing, ...withoutOwner } = sources;
+  expectFullPlan(
+    plan([removed], withoutOwner),
+    `Missing test owner ${owner} for ${removed}`,
+  );
+  // A removal does not narrow an input that cannot be traced.
+  expectFullPlan(
+    plan([removed, "src/process/Shared.ts"], sources),
+    "Shared boundary: src/process/Shared.ts",
+  );
 });
 
 it("selects a leaf adapter's tests by its name and directory across test projects", () => {

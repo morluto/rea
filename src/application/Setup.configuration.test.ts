@@ -12,6 +12,7 @@ import { runSetup } from "./Setup.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { discoverSetupState } from "./SetupPlan.js";
+import type { DoctorReport } from "./Doctor.js";
 import type { SetupConfirmation } from "./SetupTypes.js";
 import type { MsixPackageView } from "./MsixPackageStorage.js";
 import {
@@ -357,6 +358,59 @@ describe("optional Hopper installation failures", () => {
 });
 
 describe("configured Linux Hopper selection", () => {
+  it.each([
+    {
+      label: "offers repair for a discovered broken launcher",
+      configured: false,
+      linkerOk: false,
+      repair: true,
+    },
+    {
+      label: "keeps an explicitly configured broken launcher",
+      configured: true,
+      linkerOk: false,
+      repair: false,
+    },
+    {
+      label: "keeps a healthy discovered launcher",
+      configured: false,
+      linkerOk: true,
+      repair: false,
+    },
+  ])("$label", async ({ configured, linkerOk, repair }) => {
+    const host = new FakeSetupHost("linux");
+    host.distribution = createSupportedUbuntu();
+    host.hopper = "/opt/hopper/bin/Hopper";
+    host.hopperLauncherConfigured = configured;
+    const initial = await host.initialSetupState();
+    expect(initial.providerConfigured).toBe(true);
+    // A linker failure ends discovery before version and demo probes run.
+    const doctor: DoctorReport = {
+      ...(await host.doctor()),
+      healthy: linkerOk,
+      environment_healthy: linkerOk,
+      checks: [
+        {
+          name: "hopper-shared-libraries",
+          ok: linkerOk,
+          classification: linkerOk ? "healthy" : "missing_dependency",
+          detail: linkerOk
+            ? "shared libraries available"
+            : "libQt5Core.so.5 => not found",
+        },
+      ],
+    };
+    const discovery = await discoverSetupState({
+      host,
+      providerConfigured: initial.providerConfigured,
+      forceHopperInstall: false,
+      proposeHopper: true,
+      hopperLauncherConfigured: configured,
+      initialDoctor: doctor,
+    });
+    expect(discovery.installHopper).toBe(repair);
+  });
+
   it("keeps an explicitly configured launcher even when demo checks fail", async () => {
     const host = new FakeSetupHost("linux");
     host.distribution = createSupportedUbuntu();
@@ -706,7 +760,7 @@ describe("MSIX Claude Desktop setup", () => {
     expect(host.configurations).toBe(1);
   });
 
-  it("blocks redirected AppData writes when migrated Claude storage is unresolved", async () => {
+  it("reads moved Claude Desktop data and still blocks writes from a process the package started", async () => {
     const home = await createTestTempDirectory("setup-claude-migrated-");
     const local = join(home, "Local");
     const roaming = join(home, "Roaming");
@@ -721,9 +775,8 @@ describe("MSIX Claude Desktop setup", () => {
     const privateClaude = join(privateRoaming, "Claude");
     await mkdir(privateClaude, { recursive: true });
     await writeFile(join(privateClaude, "claude_desktop_config.json"), "{}");
-    await mkdir(join(local, "Claude-Data", family.toLowerCase()), {
-      recursive: true,
-    });
+    const dataDirectory = join(local, "Claude-Data", family.toLowerCase());
+    await mkdir(dataDirectory, { recursive: true });
     await symlink(privateRoaming, roaming, "junction");
 
     const host = new FakeSetupHost("win32");
@@ -733,10 +786,12 @@ describe("MSIX Claude Desktop setup", () => {
       APPDATA: roaming,
       LOCALAPPDATA: local,
     });
-    expect(
-      host.clients.find(({ name }) => name === "claude_desktop")
-        ?.configPathError,
-    ).toContain("migrated Claude Desktop storage");
+    const claude = host.clients.find(({ name }) => name === "claude_desktop");
+    expect(claude?.configPathError).toBeUndefined();
+    expect(claude?.configPath).toBe(
+      join(dataDirectory, "claude_desktop_config.json"),
+    );
+    expect(claude?.msixPackage?.processView).toBe("redirected");
 
     const blocked = await runSetup(
       { ...options(true), clientIds: ["vscode"] },
@@ -745,6 +800,16 @@ describe("MSIX Claude Desktop setup", () => {
     expect(blocked.status).toBe("needs_human");
     expect(blocked.remediation).toContain(
       `Changes to ${join(roaming, "Code", "User", "mcp.json")} would not reach the files other apps read.`,
+    );
+    expect(host.configurations).toBe(0);
+
+    const claudeBlocked = await runSetup(
+      { ...options(true), clientIds: ["claude_desktop"] },
+      host,
+    );
+    expect(claudeBlocked.status).toBe("needs_human");
+    expect(claudeBlocked.remediation).toContain(
+      "Rerun setup from a terminal that this app did not start.",
     );
     expect(host.configurations).toBe(0);
   });

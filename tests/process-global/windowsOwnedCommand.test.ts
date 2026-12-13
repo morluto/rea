@@ -1,5 +1,6 @@
 import { EventEmitter, once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -12,6 +13,7 @@ import {
 } from "../../scripts/lib/windows-owned-command.mjs";
 import { requireWindowsNativeAuthority } from "../../src/windows/WindowsNativeLoader.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import { waitFor } from "../support/testWait.js";
 
 async function readOptional(path: string): Promise<string | undefined> {
@@ -131,6 +133,53 @@ it.runIf(process.platform === "win32")(
   },
 );
 
+it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
+  "passes cross-spawn's resolved executable %s to the native owner",
+  (executable) => {
+    const require = createRequire(import.meta.url);
+    const parserPath = join(
+      dirname(require.resolve("cross-spawn")),
+      "parse.js",
+    );
+    require(parserPath);
+    const parserModule = require.cache[parserPath];
+    if (parserModule === undefined)
+      throw new Error("cross-spawn parser was not loaded");
+    const originalParser = parserModule.exports;
+    let received: unknown[] | undefined;
+    class CaptureOwnedProcess {
+      constructor(...arguments_: unknown[]) {
+        received = arguments_;
+      }
+    }
+    parserModule.exports = {
+      parse: () => ({
+        command: "node",
+        executableFile: executable,
+        args: ["-e", "code"],
+        options: {},
+      }),
+    };
+    try {
+      createWindowsOwnedCommand({
+        WindowsOwnedProcess: CaptureOwnedProcess as never,
+        command: "node",
+        arguments: ["-e", "code"],
+        cwd: undefined,
+        environment: {},
+        verbatimArguments: true,
+      });
+    } finally {
+      parserModule.exports = originalParser;
+    }
+
+    expect(received?.[0]).toBe(executable);
+    expect(received?.[1]).toEqual(["-e", "code"]);
+    expect(received?.[4]).toBe(true);
+    expect(received?.[5]).toMatchObject({ protocolStdin: false });
+  },
+);
+
 it("supervises protocol stdin errors until the owned job and stream close", async () => {
   const calls: string[] = [];
   let activeProcesses = 1;
@@ -140,6 +189,7 @@ it("supervises protocol stdin errors until the owned job and stream close", asyn
     WindowsOwnedProcess,
     command: "ignored.exe",
     arguments: [],
+    stdin: "pipe",
     cwd: undefined,
     environment: {},
     authority: {
@@ -436,3 +486,55 @@ it("retries thrown and false cleanup results, then preserves the first error", a
     vi.useRealTimers();
   }
 });
+
+it
+  .skipIf(process.platform !== "win32")
+  .each([undefined, "closed-pipe"] as const)(
+  "finishes a command reading stdin to EOF for %s",
+  async (stdin) => {
+    const directory = await createTestTempDirectory("rea-command-eof-");
+    const commands = await createVerifierCommands();
+    try {
+      await expect(
+        commands.exec(
+          process.execPath,
+          [
+            "-e",
+            'const input = require("node:fs").readFileSync(0); process.stdout.write(String(input.length));',
+          ],
+          {
+            cwd: directory,
+            timeout: 10_000,
+            ...(stdin === undefined ? {} : { stdin }),
+          },
+        ),
+      ).resolves.toEqual({ stdout: "0", stderr: "" });
+    } finally {
+      await commands.close();
+    }
+  },
+);
+
+it
+  .runIf(process.platform === "win32")
+  .each([
+    "relative.exe",
+    "C:relative.exe",
+    "\\root-relative.exe",
+    "\\\\server\\share",
+    "\\\\.\\pipe\\application",
+    "\\\\?\\C:\\application.exe",
+  ])(
+  "rejects non-ordinary executable path %s at the native owner",
+  (command) => {
+    const authority = requireWindowsNativeAuthority();
+    expect(() =>
+      authority.call("process_spawn", [
+        command,
+        JSON.stringify(command),
+        "",
+        [],
+      ]),
+    ).toThrow("Owned Windows process requires an absolute executable path");
+  },
+);

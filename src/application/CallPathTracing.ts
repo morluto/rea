@@ -1,3 +1,4 @@
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import type { CallRelationshipDirection } from "../contracts/enhancedInputs.js";
 import {
   CALL_RELATIONSHIP_TRAVERSALS,
@@ -337,13 +338,13 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
       .sort(
         (left, right) =>
           left.depth - right.depth ||
-          compareAddress(left.address, right.address),
+          compareUtf16Strings(left.address, right.address),
       ),
     edges: [...state.edges.values()].sort(
       (left, right) =>
         left.discovery_depth - right.discovery_depth ||
-        compareAddress(left.source_address, right.source_address) ||
-        compareAddress(left.target_address, right.target_address),
+        compareUtf16Strings(left.source_address, right.source_address) ||
+        compareUtf16Strings(left.target_address, right.target_address),
     ),
     traversal_path: state.traversalPath,
     failures: state.failures,
@@ -352,7 +353,7 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
     },
     relationship_coverage: Object.fromEntries(
       [...state.relationshipCoverage.entries()].sort(([left], [right]) =>
-        compareAddress(left, right),
+        compareUtf16Strings(left, right),
       ),
     ),
     truncated: state.residual.size > 0,
@@ -364,8 +365,5 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
   };
 };
 
-const compareAddress = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 const sortedUniqueAddresses = (addresses: readonly string[]): string[] =>
-  [...new Set(addresses)].sort(compareAddress);
+  [...new Set(addresses)].sort(compareUtf16Strings);

@@ -14,7 +14,7 @@ import {
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
 } from "../zipEndOfCentralDirectory.js";
-import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { readZipCentralExtent } from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "../zip/zipExtraFields.js";
 
@@ -133,11 +133,7 @@ const endsInSlash = (
       : bytes.subarray(record.name, record.extra));
   if (utf8 === undefined)
     return record.extra > record.name && bytes[record.extra - 1] === 0x2f;
-  try {
-    return decodeStrictUtf8(utf8, "preserve").endsWith("/");
-  } catch {
-    return undefined;
-  }
+  return decodeUtf8PreservingBomOrNull(utf8)?.endsWith("/");
 };
 
 /**
