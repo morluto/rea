@@ -1774,7 +1774,9 @@ def _serve_connection(connection):
                 ) else 0
                 response = {"id": response_id, "error": diagnostic}
             _write_message(file, response)
-            if should_stop:
+            # An admitted owner can recover from later request errors. A
+            # rejected initial frame releases the listener for the owner.
+            if should_stop or not connection_authenticated:
                 break
     except (ConnectionError, OSError):
         # A lost client cannot confirm document closure or revoke this run.

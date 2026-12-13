@@ -450,7 +450,7 @@ class HopperBridgeTest(unittest.TestCase):
 class HopperBridgeAuthTest(unittest.TestCase):
     TOKEN = "a" * 64
 
-    def serve(self, frames):
+    def serve(self, frames, *, expect_closed=False):
         bridge = load_bridge()
         bridge["REA_TOKEN"] = self.TOKEN
         dispatched = []
@@ -463,20 +463,24 @@ class HopperBridgeAuthTest(unittest.TestCase):
         thread.start()
         replies = []
         reader = client_side.makefile("rb")
-        for frame in frames:
-            client_side.sendall(frame if isinstance(frame, bytes) else frame.encode())
-            while True:
-                line = reader.readline()
-                if not line:
-                    replies.append(None)
-                    break
-                message = json.loads(line)
-                if "result" in message or "error" in message:
-                    replies.append(message)
-                    break
-        reader.close()
-        client_side.close()
-        thread.join(timeout=5)
+        try:
+            for frame in frames:
+                client_side.sendall(frame if isinstance(frame, bytes) else frame.encode())
+                while True:
+                    line = reader.readline()
+                    if not line:
+                        replies.append(None)
+                        break
+                    message = json.loads(line)
+                    if "result" in message or "error" in message:
+                        replies.append(message)
+                        break
+            if expect_closed:
+                self.assertEqual(reader.read(1), b"")
+        finally:
+            reader.close()
+            client_side.close()
+            thread.join(timeout=5)
         return replies, dispatched
 
     def frame(self, request_id, token, method="health", params=None):
@@ -491,10 +495,15 @@ class HopperBridgeAuthTest(unittest.TestCase):
         self.assertEqual(dispatched, [])
         self.assertIn("error", replies[0])
 
-    def test_wrong_token_is_rejected_without_dispatch(self):
-        replies, dispatched = self.serve([self.frame(1, "b" * 64)])
-        self.assertEqual(dispatched, [])
-        self.assertEqual(replies[0]["error"]["type"], "authorization")
+    def test_rejected_first_frame_releases_the_connection(self):
+        for frame, error_type in [
+            (self.frame(1, "b" * 64), "authorization"),
+            ("not-json\n", "invalid_request"),
+        ]:
+            with self.subTest(error_type=error_type):
+                replies, dispatched = self.serve([frame], expect_closed=True)
+                self.assertEqual(dispatched, [])
+                self.assertEqual(replies[0]["error"]["type"], error_type)
 
     def test_field_order_and_spacing_do_not_matter(self):
         # The reconnect probe sends method before token with default json
@@ -511,16 +520,18 @@ class HopperBridgeAuthTest(unittest.TestCase):
         self.assertEqual(replies[0]["result"], {"ok": True})
         self.assertEqual(replies[1]["result"], {"ok": True})
 
-    def test_rejected_frame_does_not_close_the_connection(self):
-        # The facade probe reuses one connection after malformed and
-        # wrong-token frames, so a rejection must not end the connection.
-        replies, dispatched = self.serve(
-            ["not-json\n", self.frame(1, "b" * 64), self.frame(2, self.TOKEN)]
-        )
-        self.assertEqual(dispatched, ["health"])
-        self.assertEqual(replies[0]["error"]["type"], "invalid_request")
-        self.assertEqual(replies[1]["error"]["type"], "authorization")
-        self.assertEqual(replies[2]["result"], {"ok": True})
+    def test_admitted_connection_survives_request_errors(self):
+        replies, dispatched = self.serve([
+            self.frame(0, self.TOKEN),
+            "not-json\n",
+            self.frame(1, "b" * 64),
+            self.frame(2, self.TOKEN),
+        ])
+        self.assertEqual(dispatched, ["health", "health"])
+        self.assertEqual(replies[0]["result"], {"ok": True})
+        self.assertEqual(replies[1]["error"]["type"], "invalid_request")
+        self.assertEqual(replies[2]["error"]["type"], "authorization")
+        self.assertEqual(replies[3]["result"], {"ok": True})
 
     def test_large_request_is_admitted_after_authentication(self):
         big = self.frame(2, self.TOKEN, params={"blob": "x" * 8192})
