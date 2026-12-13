@@ -6,6 +6,7 @@ import { expect } from "vitest";
 
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -13,6 +14,41 @@ import {
 
 const cacheFile = (root: string) =>
   `${root}/incur/updates/${encodeURIComponent(PRODUCT_IDENTITY.packageName)}.json`;
+
+cliTest.skipIf(process.platform === "win32").for([
+  { cache: "missing", flag: "--dry-run" },
+  { cache: "stale", flag: "--dry-run=true" },
+])(
+  "terminal uninstall previews leave a $cache update cache untouched",
+  async ({ cache, flag }, { cli }) => {
+    const workspace = await createTestWorkspace("rea-uninstall-update-");
+    try {
+      const cacheRoot = "home/cache";
+      const file = cacheFile(cacheRoot);
+      const stale = JSON.stringify({ checkedAt: 0, latest: "999.1.0" });
+      if (cache === "stale") await workspace.write(file, stale);
+      const result = await cli.run({
+        arguments: ["uninstall", flag],
+        terminal: true,
+        cwd: workspace.home,
+        environment: {
+          ...(await registrationEnvironment(workspace.home)),
+          XDG_CACHE_HOME: workspace.path(cacheRoot),
+          npm_config_registry: "http://127.0.0.1:9/",
+        },
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain("planned");
+      const contents = readFile(workspace.path(file), "utf8");
+      if (cache === "stale") {
+        await expect(contents).resolves.toBe(stale);
+        expect(result.stdout).toContain("999.1.0");
+      } else await expect(contents).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await removeTestWorkspace(workspace.root);
+    }
+  },
+);
 
 cliTest(
   "the detached update check takes precedence over installation and records the latest version",

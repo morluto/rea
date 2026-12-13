@@ -207,6 +207,12 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.uninstall, {
     description: "Remove REA-owned agent configuration and skill files",
     options: z.object({
+      dryRun: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Preview removals without changing files or creating backups",
+        ),
       project: localPathStringSchema
         .optional()
         .describe(
@@ -237,6 +243,7 @@ const registerMaintenanceCommands = (
               HOST_PLATFORM.platform,
               undefined,
               options.project,
+              options.dryRun,
             ),
           );
         },

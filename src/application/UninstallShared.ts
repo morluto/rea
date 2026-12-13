@@ -7,10 +7,16 @@ export interface ManagedPathStats {
   isSymbolicLink(): boolean;
 }
 
-/** Injectable filesystem operations used to prove uninstall failure recovery. */
-export interface UninstallFileSystem {
+interface UninstallReader {
   readText(path: string): Promise<string>;
   readRegularText?(path: string): Promise<string>;
+  stat(path: string): Promise<ManagedPathStats>;
+  realpath?(path: string): Promise<string>;
+}
+
+/** Injectable filesystem operations used to prove uninstall failure recovery. */
+export interface UninstallFileSystem extends UninstallReader {
+  readonly dryRun?: false;
   /** Preserve the first backup; reject an existing destination with EEXIST. */
   copy(source: string, destination: string): Promise<void>;
   publishConfiguration(
@@ -23,18 +29,39 @@ export interface UninstallFileSystem {
       "path" | "verify" | "assertCurrent" | "restore"
     >
   >;
-  stat(path: string): Promise<ManagedPathStats>;
-  realpath?(path: string): Promise<string>;
   remove(path: string, recursive?: boolean): Promise<void>;
   /** Remove a directory only if it is empty; a non-empty one is kept. */
   removeEmptyDirectory?(path: string): Promise<void>;
 }
 
-/** One completed or refused action, preserving its candidate configuration path. */
+/** Preview can inspect the same files but has no backup, write or removal methods. */
+export type UninstallAccess =
+  | UninstallFileSystem
+  | (UninstallReader & { readonly dryRun: true });
+
+export const previewAccess = (files: UninstallFileSystem): UninstallAccess => ({
+  dryRun: true,
+  readText: (path) => files.readText(path),
+  stat: (path) => files.stat(path),
+  ...(files.realpath === undefined
+    ? {}
+    : { realpath: files.realpath.bind(files) }),
+  ...(files.readRegularText === undefined
+    ? {}
+    : { readRegularText: files.readRegularText.bind(files) }),
+});
+
+/** One planned, completed or refused action with its selected path. */
 export interface UninstallAction {
-  readonly status: "removed" | "retained" | "skipped" | "failed";
+  readonly status:
+    | "would_remove"
+    | "removed"
+    | "retained"
+    | "skipped"
+    | "failed";
   readonly detail: string;
   readonly configuration_path?: string;
+  readonly path?: string;
 }
 
 /** One client summary with its constituent actions when multiple paths apply. */
@@ -66,6 +93,7 @@ const uninstallStatusPriority = (status: UninstallItem["status"]): number => {
     case "failed":
       return 3;
     case "removed":
+    case "would_remove":
       return 2;
     case "retained":
       return 1;

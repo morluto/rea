@@ -14,7 +14,7 @@ import {
   aggregateUninstallStatus,
   item,
   type UninstallAction,
-  type UninstallFileSystem,
+  type UninstallAccess,
   type UninstallItem,
 } from "./UninstallShared.js";
 
@@ -62,7 +62,7 @@ export const registrationPresent = (
 
 export const resolveUninstallConfigPath = async (
   client: SetupClient,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<string | UninstallItem> => {
   const path = await resolveClientConfigTransactionPath(
     client.configPath,

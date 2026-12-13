@@ -1,5 +1,7 @@
 import {
   item,
+  previewAccess,
+  type UninstallAccess,
   type UninstallFileSystem,
   type UninstallItem,
 } from "./UninstallShared.js";
@@ -117,7 +119,7 @@ const systemFileSystem = (
 
 /** Structured, idempotent result of removing REA-owned state. */
 export interface UninstallResult {
-  readonly status: "complete" | "failed";
+  readonly status: "complete" | "planned" | "failed";
   readonly items: readonly UninstallItem[];
   readonly cleanup?: AnalysisCleanupObservation | undefined;
 }
@@ -133,6 +135,7 @@ export interface UninstallClient extends SetupClient {
 
 /** Filesystem boundary used by the contained uninstall workflow. */
 export interface UninstallHost {
+  readonly dryRun?: boolean;
   clients(): Promise<readonly UninstallClient[]>;
   /** Report a configuration that cannot be read safely, before any removal. */
   inspectClient(client: UninstallClient): Promise<UninstallItem | undefined>;
@@ -202,7 +205,9 @@ export const runUninstall = async (
     result = {
       status: reported.some(({ status }) => status === "failed")
         ? "failed"
-        : "complete",
+        : host.dryRun
+          ? "planned"
+          : "complete",
       items: reported,
     };
   } catch (cause: unknown) {
@@ -276,7 +281,9 @@ const removeAll = async (
     item(
       "uninstall",
       "skipped",
-      "Uninstall stopped at this failure; the items above report what changed. Repair the failed removal, then rerun uninstall.",
+      host.dryRun
+        ? "Preview stopped at this failure. No changes were made."
+        : "Uninstall stopped at this failure; the items above report what changed. Repair the failed removal, then rerun uninstall.",
     ),
   ];
   for (const client of clients) {
@@ -328,7 +335,7 @@ const projectSharedRegistrations = (
  */
 const hasOwnershipEvidence = async (
   client: UninstallClient,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<boolean> => {
   for (const path of clientOwnershipEvidencePaths(client)) {
     let original: string;
@@ -372,7 +379,7 @@ interface DiscoveryProbe {
  * leaves it unresolved — never absence. */
 const discoveryApplicability = async (
   discoveryPaths: readonly string[] | undefined,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
 ): Promise<DiscoveryProbe> => {
   if (discoveryPaths === undefined)
     return { applicable: true, unresolved: false };
@@ -491,6 +498,7 @@ export const systemUninstallHost = (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   systemPaths: ClientSystemPaths = {},
   projectDirectory?: string,
+  dryRun = false,
 ): UninstallHost => {
   const home =
     selectedHome ?? homeDirectoryFromEnvironment(environment, platform);
@@ -498,7 +506,8 @@ export const systemUninstallHost = (
   // Whole-operation admission must not share a gate with its nested file reads:
   // a peer's pending cleanup otherwise waits for the operation requesting it.
   const configurationOperations = new ArtifactResourceScope();
-  const fileSystem = selectedFileSystem ?? systemFileSystem(resources);
+  const files = selectedFileSystem ?? systemFileSystem(resources);
+  const fileSystem = dryRun ? previewAccess(files) : files;
   const preflightOwnedClients = new WeakSet<UninstallClient>();
   const projectTargets = new WeakMap<UninstallClient, ProjectUninstallTarget>();
   // REA's registration that only layers REA does not edit define: uninstall
@@ -630,6 +639,7 @@ export const systemUninstallHost = (
   const skillWriteBlocker = (path: string): string | undefined =>
     redirectedWriteBlocker(redirection, [path], "uninstall");
   return {
+    dryRun,
     clients: async () => {
       const supported = await resolveSupportedClients(
         home,
@@ -1006,7 +1016,7 @@ const readClientConfigurationText = async (
   client: UninstallClient,
   transactionPath: string,
   io: {
-    readonly fileSystem: UninstallFileSystem;
+    readonly fileSystem: UninstallAccess;
     readonly resources: ArtifactResourceScope;
     readonly configurationFailure: (detail: string) => ClientConfigurationRead;
   },
@@ -1045,7 +1055,7 @@ const readClientConfigurationText = async (
 
 const readClientConfiguration = async (
   client: UninstallClient,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   resources: ArtifactResourceScope,
   ownershipEstablished: boolean,
   /**
@@ -1162,7 +1172,7 @@ const resolveProjectUninstallClients = async (
   supported: readonly SetupClient[],
   directory: string,
   targets: WeakMap<UninstallClient, ProjectUninstallTarget>,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
 ): Promise<readonly UninstallClient[]> => {
@@ -1276,7 +1286,7 @@ const resolveProjectUninstallClients = async (
 const prepareProjectRemoval = async (
   plan: ProjectUninstallPlan,
   client: UninstallClient,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
 ): Promise<Result<ProjectRemovalFile, UninstallItem>> => {
@@ -1437,7 +1447,7 @@ const verifyProjectRemoval = async (
   project: ProjectUninstallPlan,
   client: UninstallClient,
   current: ProjectConfigurationRead,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
 ): Promise<UninstallItem | undefined> => {
@@ -1515,7 +1525,7 @@ const backupClientConfiguration = async (
 
 const removeClient = async (
   client: UninstallClient,
-  fileSystem: UninstallFileSystem,
+  fileSystem: UninstallAccess,
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
   writeBlocker?: () => string | undefined,
@@ -1601,6 +1611,12 @@ const removeClient = async (
           : "Configuration could not be updated, so no change was made. Repair the configuration, then rerun uninstall.",
     );
   }
+  if (fileSystem.dryRun)
+    return item(
+      client.name,
+      "would_remove",
+      `Would back up ${client.configPath} and remove its REA registration.`,
+    );
   const backupPath = await backupClientConfiguration(
     client,
     transactionPath,

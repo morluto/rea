@@ -5,6 +5,7 @@ export const isUninstallFailure = (result: UninstallResult): boolean => {
   const status = result.status;
   switch (status) {
     case "complete":
+    case "planned":
       return false;
     case "failed":
       return true;

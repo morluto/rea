@@ -135,16 +135,7 @@ export const runCliCommand = async (
   const stdoutIsTerminal = output.isTerminal;
   const structuredOutput = structuredOutputRequested(controls);
   const human = stdoutIsTerminal && !structuredOutput;
-  // Terminal notices may accompany an implicit full envelope.
-  const update =
-    stdoutIsTerminal &&
-    !structuredOutputRequested({ ...controls, fullOutput: false })
-      ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
-      : undefined;
-  const cta =
-    update === undefined
-      ? undefined
-      : updateNoticeCta(cli.name, update, environment);
+  let cta: ReturnType<typeof updateNoticeCta> | undefined;
   const sensitive =
     entry.definition.options?.shape.sensitiveValue === undefined
       ? []
@@ -164,6 +155,23 @@ export const runCliCommand = async (
   };
   try {
     const parsed = parseCliArgv(global.command.slice(1), entry.definition);
+    // Terminal notices may accompany an implicit full envelope. A preview
+    // may read a cached notice, but must never write or spawn a refresh.
+    if (
+      stdoutIsTerminal &&
+      !structuredOutputRequested({ ...controls, fullOutput: false })
+    ) {
+      const update = availableUpdate(
+        cli.name,
+        PRODUCT_IDENTITY.packageVersion,
+        environment,
+        parsed.ok && parsed.value.options.dryRun !== true
+          ? "if-stale"
+          : "never",
+      );
+      if (update !== undefined)
+        cta = updateNoticeCta(cli.name, update, environment);
+    }
     if (!parsed.ok) {
       report(cliArgumentFailure(cli.name, entry.name, parsed.error));
       return;
