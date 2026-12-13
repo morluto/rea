@@ -1969,7 +1969,7 @@ const expectProfilelessWorkflowSnapshotRejections = async (
     const opened = await session.open(path);
     if (!opened.ok) throw opened.error;
     const readerIdentity = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE.provider;
-    for (const revision of [2, 6]) {
+    for (const revision of [2, 6, 7]) {
       const wrongReader = structuredClone(snapshot);
       const otherReaderProfile = createAnalysisProfile(
         {
