@@ -772,6 +772,15 @@ then goldens captured from real producers. Keep module tests for distinct
 failures or semantics that stronger workflows cannot reliably reproduce.
 Paths, compiled imports, and suite names do not establish test depth.
 
+Keep one public workflow per feature. When both `<name>Cli.test.ts` and
+`<name>Mcp.test.ts` under `tests/` are needed, explain the adapter-specific
+behavior in either file with a line comment such as
+`// distinct-adapter: CLI checks exit codes while MCP checks session cleanup.`
+The architecture guard matches basenames across directories. After consolidating
+an existing pair or documenting its distinct behavior, run
+`node scripts/verify/architecture-guards.mjs --shrink-baselines` to retire it
+from the baseline.
+
 Prune tests that mirror implementation details or duplicate a stronger claim.
 Before deleting a distinct regression, identify the replacement scenario and
 assertions. Preserve malformed formats, cancellation, cleanup, permissions,
