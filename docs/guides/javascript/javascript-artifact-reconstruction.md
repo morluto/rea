@@ -1122,7 +1122,8 @@ parent's offered result budget. On Node, a larger CLI/MCP process heap
 process) can raise it up to 2 GiB. Selecting fewer `source_paths` can also
 raise that effective allowance, because the reserve for remaining sources and
 earlier retained results reduce the offered budget. Neither change raises the
-record ceiling or the 2 GiB maximum. The parent
+record ceiling or the 2 GiB maximum. A refusal at either fixed ceiling names it
+in `details.refusal`. The parent
 still independently checks actual bytes, record overhead, digests and source
 identities before adopting results.
 
