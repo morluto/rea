@@ -18,7 +18,11 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { reaCacheDirectory } from "../filesystem/cacheDirectory.js";
+import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
+import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { registerCliScopeCleanup } from "./cliResources.js";
 
 /** Where one invocation may retain over-budget Evidence, and how much. */
 export interface CliEvidenceRetention {
@@ -139,24 +143,61 @@ const admitDirectory = async (
   return ok(resolved);
 };
 
-/** A regular file this user owns at `path`, its size; undefined when absent. */
-const ownedFileBytes = async (
+const retainVerificationCleanup = registerCliScopeCleanup(
+  "retained-evidence-verification",
+  "Retained Evidence verification cleanup failed",
+);
+
+/** Verify the complete bundle before treating its cache entry as recently used. */
+const verifyAndRenewRetainedFile = async (
   path: string,
-): Promise<number | "foreign" | undefined> => {
-  const stats = await lstat(path).catch((cause: unknown) => {
+  cacheKey: string,
+  capBytes: number,
+  now: number,
+): Promise<Result<number, { readonly reason: string }> | undefined> => {
+  const options = { symlinks: "reject" as const };
+  const verified = await withOwnedRegularFile(
+    path,
+    {
+      ...options,
+      retainFailedClose: (owner) => {
+        const scope = new ArtifactResourceScope();
+        scope.forCloseOwners().retain(owner, path);
+        retainVerificationCleanup(scope);
+      },
+    },
+    async (source) => {
+      if (!isOwnedEntry(source.initial))
+        return err({
+          reason:
+            "A file that is not a retained Evidence record holds its name.",
+        });
+      const capacityRefusal = retainedEvidenceCapacityRefusal(
+        source.initial.size,
+        capBytes,
+      );
+      if (capacityRefusal !== undefined) return err(capacityRefusal);
+      const { sha256, bytes } = await hashStableRegularFileDescriptor(
+        source,
+        path,
+        options,
+      );
+      return sha256 === cacheKey
+        ? ok(bytes)
+        : err({
+            reason:
+              "The retained Evidence bundle no longer matches its SHA-256 digest.",
+          });
+    },
+  ).catch((cause: unknown) => {
     if (isMissing(cause)) return undefined;
     throw cause;
   });
-  if (stats === undefined) return undefined;
-  return stats.isFile() && !stats.isSymbolicLink() && isOwnedEntry(stats)
-    ? stats.size
-    : "foreign";
-};
-
-/** Renew a retained record's age: it was used now. Its bytes never change. */
-const renew = async (path: string, now: number): Promise<void> => {
-  const used = new Date(now);
-  await utimes(path, used, used);
+  if (verified?.ok) {
+    const used = new Date(now);
+    await utimes(path, used, used);
+  }
+  return verified;
 };
 
 /**
@@ -258,19 +299,15 @@ export const retainCliEvidence = async <Committed>(input: {
     const reuse = async (): Promise<
       Result<RetainedEvidenceFile, RetentionStop<Committed>> | undefined
     > => {
-      const bytes = await ownedFileBytes(path);
-      if (bytes === undefined) return undefined;
-      if (bytes === "foreign")
-        return err({
-          reason:
-            "A file that is not a retained Evidence record holds its name.",
-        });
-      // A prior invocation may have kept the bundle with a larger cap.
-      // Its cited source records count towards the current invocation's cap.
-      const capacityRefusal = retainedEvidenceCapacityRefusal(bytes, capBytes);
-      if (capacityRefusal !== undefined) return err(capacityRefusal);
-      await renew(path, now);
-      return ok({ path, bytes, cacheKey, reused: true });
+      const verified = await verifyAndRenewRetainedFile(
+        path,
+        cacheKey,
+        capBytes,
+        now,
+      );
+      return verified?.ok
+        ? ok({ path, bytes: verified.value, cacheKey, reused: true })
+        : verified;
     };
     let kept = await reuse();
     if (kept === undefined) {
@@ -330,7 +367,10 @@ export const renewRetainedEvidence = async (
     realpath(retention.directory).catch(() => undefined),
   ]);
   if (parent === undefined || parent !== cache) return;
-  const absolute = join(parent, basename(path));
-  const bytes = await ownedFileBytes(absolute).catch(() => undefined);
-  if (typeof bytes === "number") await renew(absolute, now).catch(() => {});
+  await verifyAndRenewRetainedFile(
+    join(parent, basename(path)),
+    basename(path, ".json"),
+    retention.capBytes,
+    now,
+  ).catch(() => {});
 };
