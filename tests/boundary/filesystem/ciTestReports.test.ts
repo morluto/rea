@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { workflowGit } from "../../support/workflowGit.js";
+import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -46,6 +46,7 @@ const executeTimingReport = async (
       CI_VERIFY_TEST_INVENTORY: "false",
       CI_TEST_SELECTION: "",
       CI_APPLE_SELECTED: "",
+      CI_WINDOWS_SELECTED: "",
       CI_COMPARE_TEST_SHADOW: "false",
       ...environment,
       GITHUB_STEP_SUMMARY: summary,
@@ -124,6 +125,9 @@ it("merges available failed-shard diagnostics and skips unavailable shard report
   );
   expect(summary?.env?.CI_APPLE_SELECTED).toBe(
     "${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}",
+  );
+  expect(summary?.env?.CI_WINDOWS_SELECTED).toBe(
+    "${{ needs.changes.outputs.package == 'true' }}",
   );
   const command = steps[gate]?.run;
   if (command === undefined) throw new Error("Missing shard result gate");
@@ -448,6 +452,103 @@ it("accepts an entirely skipped selection only when the macOS lane runs every mo
     await expect(run(names, apple)).rejects.toMatchObject({
       stderr: expect.stringContaining("Every portable test module was skipped"),
     });
+});
+
+it("requires Windows execution evidence for an entirely skipped portable PR selection", async () => {
+  const root = await createTestTempDirectory("rea-ci-report-windows-only-");
+  const file = "tests/launcher.test.ts";
+  const selection = JSON.stringify({
+    version: 3,
+    mode: "selected",
+    reason: "Affected tests: 1 changed",
+    files: [file],
+    shards: 1,
+  });
+  const output = join(root, ".cache/ci-windows-test-files.json");
+  await mkdir(join(root, "tests"));
+  await writeFile(
+    join(root, file),
+    'describe.runIf(process.platform === "win32")("fixture", () => {});\n',
+  );
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    files: [{ name: file, durationMs: 1, state: "skipped" }],
+  });
+  const args = {
+    CI_VERIFY_TEST_INVENTORY: "true",
+    CI_TEST_SELECTION: selection,
+  };
+  await expect(executeTimingReport(root, args)).rejects.toMatchObject({
+    stderr: expect.stringContaining("Every portable test module was skipped"),
+  });
+  const reported = await executeTimingReport(root, {
+    ...args,
+    CI_WINDOWS_SELECTED: "true",
+  });
+  expect(reported.summary).toContain("verify Windows execution");
+  const pending = await readFile(output, "utf8");
+  expect(JSON.parse(pending)).toEqual([file]);
+
+  const required = new URL("../../../scripts/ci/required.mjs", import.meta.url);
+  const flags = await scopeFlags();
+  const successful = { result: "success" };
+  const jobs = {
+    changes: {
+      ...successful,
+      outputs: {
+        ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
+        code: "true",
+        package: "true",
+        tier: "fast",
+        test_mode: "selected",
+      },
+    },
+    build: successful,
+    static: successful,
+    "test-shard": successful,
+    test: { ...successful, outputs: { windows_test_files: pending } },
+    "windows-curated": successful,
+  };
+  const verify = () =>
+    execute(process.execPath, [fileURLToPath(required)], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        CI_QUALIFICATION_DIRECTORY: "",
+        CI_JOBS: JSON.stringify(jobs),
+      },
+    });
+  const directory = join(root, ".cache/ci-windows-test-report");
+  const report = join(directory, "test-timings.json");
+  await mkdir(directory, { recursive: true });
+  await expect(verify()).rejects.toMatchObject({
+    stderr: expect.stringContaining("ENOENT"),
+  });
+  const windowsRoot = "D:\\a\\rea\\rea";
+  for (const state of ["skipped", "passed"]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [{ name: windowsRoot + "\\tests\\launcher.test.ts", state }],
+      }),
+    );
+    if (state === "passed")
+      await expect(verify()).resolves.toMatchObject({
+        stdout: expect.stringContaining("Every selected CI lane passed"),
+      });
+    else
+      await expect(verify()).rejects.toMatchObject({
+        stderr: expect.stringContaining(
+          "Selected tests did not pass on Windows",
+        ),
+      });
+  }
+  await expectNoTimingHistory(root);
 });
 
 it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {

@@ -576,6 +576,12 @@ describe("recorded and document answers", () => {
           max_body_bytes: REPLAY_BODY_LIMIT_BYTES,
           body_bytes: bodyBytes,
         },
+        refusal: {
+          kind: "fixed_ceiling",
+          limit: REPLAY_BODY_LIMIT_BYTES,
+          unit: "bytes",
+          narrowing: expect.stringContaining("data/add"),
+        },
       },
     });
     expect(serving.store.snapshot()).toEqual(before);

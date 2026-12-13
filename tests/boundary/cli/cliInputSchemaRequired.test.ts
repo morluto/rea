@@ -217,7 +217,7 @@ describe("CLI advertised input schemas", () => {
       "default",
     );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
-      default: 20_000,
+      default: 256,
       anyOf: expect.arrayContaining([
         expect.objectContaining({ type: "integer", minimum: 1 }),
       ]),
