@@ -1,6 +1,6 @@
 import { readArtifactInspectionSources } from "../domain/artifactInspection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { Evidence } from "../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -62,13 +62,8 @@ const collectSourceClosure = (
   options: { readonly inlineRecords: boolean },
 ): UndeliveredSourceClosure | undefined => {
   const inspection = analysisEvidenceSources(observation);
-  const embedded = new Map(
-    (inspection.ok ? inspection.value : []).map((record) => [
-      record.evidence_id,
-      record,
-    ]),
-  );
-  const held = new Map(captured.map((record) => [record.evidence_id, record]));
+  const embedded = indexEvidenceById(inspection.ok ? inspection.value : []);
+  const held = indexEvidenceById(captured);
   // Set iteration reaches entries added while it runs, which makes this a
   // deduplicating breadth-first queue: directly cited records spend the
   // allowance first, and each link costs one lookup however often it repeats.
@@ -79,31 +74,26 @@ const collectSourceClosure = (
   const omitted: SourceClosureOmission[] = [];
   let omittedCount = 0;
   let inlineBytes = options.inlineRecords ? SOURCE_CLOSURE_INLINE_BYTES : 0;
-  const omit = (
-    evidenceId: string,
-    reason: SourceClosureOmission["reason"],
-  ) => {
-    omittedCount += 1;
-    if (omitted.length < SOURCE_CLOSURE_LISTED_OMISSIONS)
-      omitted.push({ evidence_id: evidenceId, reason });
-  };
   for (const evidenceId of closure) {
     if (evidenceId === observation.evidence_id) continue;
     const inObservation = embedded.get(evidenceId);
     const record = inObservation ?? held.get(evidenceId);
-    if (record === undefined) {
-      omit(evidenceId, "not_captured");
-      continue;
+    if (record !== undefined) {
+      for (const link of record.evidence_links) closure.add(link);
+      if (inObservation !== undefined) continue;
+      const bytes = jsonValueByteLength(record, inlineBytes);
+      if (bytes <= inlineBytes) {
+        records.push(record);
+        inlineBytes -= bytes;
+        continue;
+      }
     }
-    for (const link of record.evidence_links) closure.add(link);
-    if (inObservation !== undefined) continue;
-    const bytes = jsonValueByteLength(record, inlineBytes);
-    if (bytes > inlineBytes) {
-      omit(evidenceId, "not_inlined");
-      continue;
-    }
-    records.push(record);
-    inlineBytes -= bytes;
+    omittedCount += 1;
+    if (omitted.length < SOURCE_CLOSURE_LISTED_OMISSIONS)
+      omitted.push({
+        evidence_id: evidenceId,
+        reason: record === undefined ? "not_captured" : "not_inlined",
+      });
   }
   if (closure.size === 1 && inspection.ok) return undefined;
   return {

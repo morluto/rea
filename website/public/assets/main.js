@@ -1,31 +1,6 @@
-// Put the saved star count in place before anything waits on the network,
-// and return the saved record so the later refresh can reuse it.
-function showSavedGitHubStars() {
-  try {
-    const count = document.querySelector(".nav-github .nav-github-count");
-    const saved = JSON.parse(
-      localStorage.getItem("rea-github-stars") ?? "null",
-    );
-    if (
-      count === null ||
-      !Number.isSafeInteger(saved?.stars) ||
-      saved.stars < 0
-    )
-      return null;
-    count.textContent = new Intl.NumberFormat(
-      document.documentElement.lang,
-    ).format(saved.stars);
-    count.hidden = false;
-    return saved;
-  } catch {
-    // Without storage the count appears once GitHub answers.
-    return null;
-  }
-}
-
-// Show the last known count at once so the navigation does not shift on
-// every page, and ask GitHub again at most once an hour.
-async function initializeGitHubStars(t, savedStars) {
+// The header shows the saved count before the first paint; label it, and
+// ask GitHub again at most once an hour.
+async function initializeGitHubStars(t) {
   const link = document.querySelector(".nav-github");
   const count = link?.querySelector(".nav-github-count");
   if (count === null || count === undefined) return;
@@ -41,7 +16,13 @@ async function initializeGitHubStars(t, savedStars) {
     link.setAttribute("title", label);
   };
   const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
-  // The saved count is already on screen; refresh it once an hour.
+  let savedStars = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (valid(saved?.stars)) savedStars = saved;
+  } catch {
+    // Without storage the count appears once GitHub answers.
+  }
   if (savedStars !== null) show(savedStars.stars);
   if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
 
@@ -67,7 +48,6 @@ async function initializeGitHubStars(t, savedStars) {
 }
 
 async function initializeWebsite() {
-  const savedStars = showSavedGitHubStars();
   const { t } = await import("./i18n.js");
 
   function initializeCopyButtons() {
@@ -209,7 +189,7 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
-  return initializeGitHubStars(t, savedStars);
+  return initializeGitHubStars(t);
 }
 
 initializeWebsite().catch((cause) => {

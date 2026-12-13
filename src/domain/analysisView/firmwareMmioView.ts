@@ -1,3 +1,8 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   firmwareMmioAccessKindSchema,
@@ -6,12 +11,7 @@ import {
   type FirmwareMmioAccess,
   type FirmwareMmioPeripheralGroup,
 } from "../firmware/firmwareMmio.js";
-import { ok } from "../result.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -23,7 +23,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 
 const SUMMARY_TOP_GROUP_LIMIT = 16;
 
@@ -143,17 +142,14 @@ export const projectFirmwareMmioView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_firmware_mmio"),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_firmware_mmio", r),
     unknowns: UNKNOWNS,
   };
   if (view.kind === "summary") {
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...context,
         top_peripheral_groups: selectViewRows(
           r.peripheral_groups,
@@ -162,8 +158,8 @@ export const projectFirmwareMmioView = (
           summaryGroup,
         ).rows,
       },
-      coverage: completeWithinViewCoverage(r.accesses.length),
-    });
+      r.accesses.length,
+    );
   }
   const unsupported =
     view.collection === "anomalies"
@@ -186,17 +182,33 @@ export const projectFirmwareMmioView = (
     ? (row: FirmwareMmioAccess | FirmwareMmioPeripheralGroup) =>
         matchesFilter(row, view)
     : undefined;
+  const details = { mmio: context };
+  const owner = itemsPageOwner(
+    parent.evidenceId,
+    `firmware MMIO ${view.collection}`,
+    {
+      ...shared,
+      kind: view.kind,
+      view,
+      ...details,
+    },
+  );
+  const page = <Source, Row>(
+    rows: readonly Source[],
+    matches: ((row: Source) => boolean) | undefined,
+    project: (row: Source, index: number) => Row,
+  ) =>
+    selectByteBoundedViewRowsWithSingleRowFallback(
+      rows,
+      view,
+      { matches, project },
+      owner,
+    );
   const selected =
     view.collection === "accesses"
-      ? selectViewRows(r.accesses, view, filter, indexedRow)
+      ? page(r.accesses, filter, indexedRow)
       : view.collection === "peripheral_groups"
-        ? selectViewRows(r.peripheral_groups, view, filter, indexedRow)
-        : selectViewRows(r.anomalies, view, undefined, anomalyRow);
-  return ok({
-    ...shared,
-    kind: "firmware-mmio" as const,
-    view,
-    mmio: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+        ? page(r.peripheral_groups, filter, indexedRow)
+        : page(r.anomalies, undefined, anomalyRow);
+  return selectedReportView(shared, view, details, selected);
 };

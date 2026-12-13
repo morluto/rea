@@ -10,21 +10,17 @@ import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellati
 import type {
   AnalysisError,
   AnalysisErrorOptions,
-  AnalysisCleanupObservation,
 } from "../domain/analysisErrorBase.js";
 import type { ReferenceSourcePolicy } from "../domain/referenceSourcePolicy.js";
-import type { ReferenceSourceRead } from "../reference/ReferenceSourceReaderTypes.js";
+import type { ReferenceSourceReaderError } from "../reference/ReferenceSourceReaderTypes.js";
 
 /** Typed expected failure returned by historical-source imports. */
-export interface ReferenceSourceImportError {
+export interface ReferenceSourceImportError extends Omit<
+  ReferenceSourceReaderError,
+  "tag" | "code"
+> {
   readonly tag: "reference-source-import";
-  readonly code: "cancelled" | "invalid-root" | "unsupported" | "io" | "parse";
-  readonly message: string;
-  readonly remediationAction?: string;
-  readonly cleanup?: AnalysisCleanupObservation;
-  readonly partial?: ReferenceSourceRead;
-  readonly cause?: unknown;
-  readonly secondaryCancellation?: { readonly cause: unknown };
+  readonly code: ReferenceSourceReaderError["code"] | "parse";
 }
 
 export const referenceSourceImportFailure = (
@@ -38,7 +34,7 @@ export const referenceSourceImportFailure = (
 
 export const cancelledReferenceSourceImport = (
   cause: unknown,
-  partial?: ReferenceSourceRead,
+  partial?: ReferenceSourceImportError["partial"],
 ): ReferenceSourceImportError => ({
   ...referenceSourceImportFailure(
     "cancelled",

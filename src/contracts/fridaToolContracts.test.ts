@@ -170,6 +170,8 @@ describe("Frida tool contracts", () => {
     expect(isValidFridaRemoteAddress("127.0.0.1:")).toBe(false);
     expect(isValidFridaRemoteAddress("frida-target/path")).toBe(false);
     expect(isValidFridaRemoteAddress("user@frida-target")).toBe(false);
+    for (const value of [" ", "host\n", "host?query", "host#fragment"])
+      expect(isValidFridaRemoteAddress(value), value).toBe(false);
   });
 });
 

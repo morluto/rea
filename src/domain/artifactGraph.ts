@@ -65,6 +65,7 @@ const artifactKindSchema = z.enum([
 /** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",
@@ -75,6 +76,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -83,6 +85,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -144,10 +147,12 @@ export const ARTIFACT_FORMAT_IDS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "unknown",
 ] as const;
 
@@ -161,6 +166,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -170,6 +176,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -217,10 +224,12 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "directory",
   "file",
   "unknown",
@@ -434,6 +443,12 @@ export type ArtifactEdge = z.infer<typeof artifactEdgeSchema>;
 
 /** Parsed artifact occurrence. */
 export type ArtifactOccurrence = z.infer<typeof artifactOccurrenceSchema>;
+
+/** Find the root occurrence in the retained order. */
+export const artifactRootOccurrence = (inventory: {
+  readonly occurrences: readonly ArtifactOccurrence[];
+}): ArtifactOccurrence | undefined =>
+  inventory.occurrences.find(({ logical_path }) => logical_path === ".");
 
 /** Read relationship coverage without changing authenticated historical rows. */
 export const artifactOccurrenceRelationshipCoverage = (

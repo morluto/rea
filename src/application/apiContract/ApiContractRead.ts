@@ -13,6 +13,7 @@ import {
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   AnalysisResourceConstraintError,
   measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
@@ -32,18 +33,13 @@ interface ContractDocumentInput {
   readonly max_file_bytes: number;
   readonly parameter?: "path" | "operations_path";
 }
-const inputFailure = (
-  path: string,
-  cause: unknown,
+export const apiContractFormatFailure = (
   message: string,
+  options: AnalysisInputErrorOptions = { cause: undefined },
   parameter = "path",
 ) =>
-  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
-    {
-      path: [parameter],
-      reason: "invalid_format",
-      message: `${message} (${path})`,
-    },
+  new AnalysisInputError(operation, options, [
+    { path: [parameter], reason: "invalid_format", message },
   ]);
 
 const readFailure = (
@@ -86,7 +82,11 @@ const readFailure = (
         },
       );
     if (cause.reason === "path")
-      return inputFailure(input.path, cause, cause.message, input.parameter);
+      return apiContractFormatFailure(
+        `${cause.message} (${input.path})`,
+        stableArtifactInputOptions(cause),
+        input.parameter,
+      );
   }
   return (
     projectSelectedArtifactFileFailure(

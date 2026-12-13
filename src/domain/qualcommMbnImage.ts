@@ -1,4 +1,8 @@
-import { hasElfMagic, BinaryReader } from "./binaryContainer.js";
+import {
+  hasElfMagic,
+  BinaryReader,
+  safeUnsignedBinaryNumber,
+} from "./binaryContainer.js";
 import { readElfFixedHeader, type ElfFixedHeader } from "./elfFixedHeader.js";
 import {
   elfProgramHeaderWidth,
@@ -186,11 +190,6 @@ const rangeLimitation = (
 
 const exceedsEnd = (offset: number, length: number, end: number): boolean =>
   length > 0 && (offset > end || length > end - offset);
-
-const safeUint = (value: bigint): number | null =>
-  value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(value)
-    : null;
 
 const unrecognized = (detail: string): QualcommMbnInspection => ({
   kind: "unrecognized",
@@ -412,6 +411,9 @@ const elfInspection = (
   limitations: findings.limitations,
 });
 
+const unreadElfTable = (preface: ElfPreface, limitation: string) =>
+  elfInspection(preface, null, null, elfFindings([limitation]));
+
 const tablePastFile = (fileSize: number): string =>
   `program header table extends past the ${String(fileSize)}-byte file`;
 
@@ -423,33 +425,21 @@ export const qualcommMbnElfTableSpan = (
   const preface = readElfPreface(prefix, fileSize);
   if (preface.kind !== "preface") return preface;
   if (preface.programCount === EXTENDED_PROGRAM_COUNT)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        "program header count 65535 is the ELF extended numbering sentinel; the hash segment is unknown",
-      ]),
+      "program header count 65535 is the ELF extended numbering sentinel; the hash segment is unknown",
     );
-  const offset = safeUint(preface.programOffset);
+  const offset = safeUnsignedBinaryNumber(preface.programOffset);
   const expected = elfProgramHeaderWidth(preface.header.elfClass);
   if (offset === null)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        "program header offset does not fit in a safe integer; the hash segment is unknown",
-      ]),
+      "program header offset does not fit in a safe integer; the hash segment is unknown",
     );
   if (preface.programCount > 0 && preface.programWidth !== expected)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        `program header entry size ${String(preface.programWidth)} is not the ELF${String(preface.header.elfClass)} size; the hash segment is unknown`,
-      ]),
+      `program header entry size ${String(preface.programWidth)} is not the ELF${String(preface.header.elfClass)} size; the hash segment is unknown`,
     );
   const bytes = preface.programCount * preface.programWidth;
   if (
@@ -457,12 +447,7 @@ export const qualcommMbnElfTableSpan = (
     offset > fileSize ||
     bytes > fileSize - offset
   )
-    return elfInspection(
-      preface,
-      null,
-      null,
-      elfFindings([tablePastFile(fileSize)]),
-    );
+    return unreadElfTable(preface, tablePastFile(fileSize));
   if (preface.programCount === 0)
     return elfInspection(preface, null, null, elfFindings([], []));
   return { kind: "span", offset, length: bytes };
@@ -488,8 +473,8 @@ const walkPrograms = (
       type: parsed.value.type,
       flags: parsed.value.flags,
       segmentType: (parsed.value.flags >>> 24) & 7,
-      fileOffset: safeUint(parsed.value.offset),
-      fileSize: safeUint(parsed.value.fileSize),
+      fileOffset: safeUnsignedBinaryNumber(parsed.value.offset),
+      fileSize: safeUnsignedBinaryNumber(parsed.value.fileSize),
     });
   }
   return rows;
@@ -526,13 +511,9 @@ const selectElfHashSegment = (
   if (preface.kind !== "preface") return preface;
   const rows = walkPrograms(table, preface);
   if (rows === null)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        "program header table could not be read; the hash segment is unknown",
-      ]),
+      "program header table could not be read; the hash segment is unknown",
     );
   const [first, ...rest] = rows.filter(
     (row) => row.segmentType === HASH_SEGMENT_TYPE,

@@ -220,6 +220,26 @@ function initializeShowcaseTabs() {
   play();
 }
 
+// Play the hero scene once, only where it shows and motion is welcome. The
+// video loads nothing until then; the still frame stays if playback fails.
+function initializeHeroArt() {
+  const art = document.querySelector(".home-art");
+  if (art === null) return;
+  const video = art.querySelector("video");
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const play = () => {
+    if (reduced.matches || getComputedStyle(art).display === "none") return;
+    if (video.ended || !video.paused) return;
+    video.play().catch(() => {
+      // Autoplay can be refused (for example in low-power mode); the still
+      // frame behind the video is the intended fallback.
+    });
+  };
+  play();
+  window.addEventListener("website-theme-change", play);
+}
+
+initializeHeroArt();
 initializePercentDemo();
 initializeHomeNavigation();
 initializeShowcaseTabs();

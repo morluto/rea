@@ -9,6 +9,9 @@ SECTIONS {
   . = SIZEOF_HEADERS;
   .hash : { *(.hash) } :text
   .gnu.hash : { *(.gnu.hash) } :text
+  /* GNU ld also emits .MIPS.xhash with GNU hashes. Left unplaced, it would
+     follow .dynamic and extend PT_DYNAMIC past the dynamic table. */
+  .MIPS.xhash : { *(.MIPS.xhash) } :text
   .dynsym : { *(.dynsym) } :text
   .dynstr : { *(.dynstr) } :text
   .rel.dyn : { *(.rel.*) } :text

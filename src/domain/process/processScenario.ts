@@ -34,6 +34,20 @@ export const PROCESS_TERMINAL_CELL_BUDGET = 1_000_000;
 /** The pinned xterm renderer cannot represent a one-column terminal. */
 export const PROCESS_TERMINAL_MIN_COLUMNS = 2;
 const timedEventBase = { at_ms: z.int().safe().nonnegative() };
+const timedControlEventSchemas = () =>
+  [
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("resize"),
+      columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
+      rows: z.int().min(1).max(65_535),
+    }),
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("signal"),
+      signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
+    }),
+  ] as const;
 const reservedRunIdEnvironmentName = "REA_PROCESS_RUN_ID";
 const ENVIRONMENT_NAME_CHARACTER = "[^=\\x00]";
 
@@ -235,17 +249,7 @@ export const processScenarioSchema = z
             data: z.string(),
             sensitive: z.boolean().default(false),
           }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("resize"),
-            columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
-            rows: z.int().min(1).max(65_535),
-          }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("signal"),
-            signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-          }),
+          ...timedControlEventSchemas(),
         ]),
       )
       .default([]),
@@ -421,17 +425,7 @@ const processScenarioPlanEventSchema = z.union([
     sensitive: z.literal(true),
     input_bytes: z.int().safe().nonnegative(),
   }),
-  z.strictObject({
-    ...timedEventBase,
-    type: z.literal("resize"),
-    columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
-    rows: z.int().min(1).max(65_535),
-  }),
-  z.strictObject({
-    ...timedEventBase,
-    type: z.literal("signal"),
-    signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-  }),
+  ...timedControlEventSchemas(),
 ]);
 
 // The plan's `events` differ from the input contract (a sensitive input is

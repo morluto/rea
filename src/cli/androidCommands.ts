@@ -58,10 +58,7 @@ export const registerAndroidCommands = (
         providerId: "jadx",
         operation,
         signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        rerunRecoversResult: delivery.rerunRecoversResult,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
+        ...delivery,
       });
     };
   const register = <Contract extends (typeof ANDROID_TOOL_CONTRACTS)[number]>(

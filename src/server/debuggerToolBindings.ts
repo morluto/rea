@@ -13,12 +13,12 @@ import {
   RIZIN_DEBUG_SESSION_TOOLS,
   unknownDebuggerSessionError,
 } from "../domain/debuggerSessionErrors.js";
-import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import type { GdbSessionManager } from "../gdb/GdbSessionManager.js";
 import type { RizinDebugSessionManager } from "../rizin/RizinDebugSessionManager.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
 import type { ExternalMutationAdmission } from "./externalMutationAdmission.js";
+import { jsonValueResult } from "./jsonValueResult.js";
 
 /** Rizin debugger sessions a manager owns and the session they may change. */
 export interface RizinDebugToolOptions {
@@ -46,11 +46,6 @@ export interface CutterToolOptions {
   >;
   readonly session: ExternalMutationAdmission | undefined;
 }
-
-const jsonValueResult = <Error>(
-  result: Result<unknown, Error>,
-): Result<JsonValue, Error> =>
-  result.ok ? ok(ownedJsonValueSchema.parse(result.value)) : result;
 
 /** Bind Cutter discovery and external-mutation command tools. */
 export const bindCutterTools = ({

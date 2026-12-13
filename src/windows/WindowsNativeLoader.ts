@@ -45,6 +45,10 @@ const inspectionSchema = z.strictObject({
   jobMemoryLimit: z.literal(true).optional(),
   /** Absent from artifacts built before transient private-runtime writes. */
   runtimeWriteTransient: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows read-only process sampling. */
+  processSample: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows native UI observation, or hosts where UIA/WIC could not initialize. */
+  nativeUi: z.literal(true).optional(),
 });
 
 type NativeCall = (

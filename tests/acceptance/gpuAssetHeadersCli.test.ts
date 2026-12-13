@@ -1,20 +1,20 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ddsBc7Fixture,
   ddsDx10Fixture,
   glbFixture,
+  glbWithJson,
   ktx2Fixture,
   ktxFixture,
   ktxPalettedFixture,
 } from "../../src/artifacts/gpuAsset/gpuAsset.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 const cases = [
   {
@@ -69,13 +69,7 @@ cliTest.for(cases)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     const row = graph.occurrences.find((item) => item.logical_path === region);
     const range = row?.source_location;
     expect(range).toBeDefined();
@@ -200,14 +194,7 @@ cliTest(
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-glb-array-root-cli-");
     const source = join(directory, "array-root.glb");
-    const json = Buffer.from("[]  ", "utf8");
-    const header = Buffer.alloc(20);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(20 + json.length, 8);
-    header.writeUInt32LE(json.length, 12);
-    header.write("JSON", 16, "latin1");
-    await writeFile(source, Buffer.concat([header, json]));
+    await writeFile(source, glbWithJson("[]", Buffer.alloc(0)));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });

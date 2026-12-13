@@ -1,6 +1,13 @@
+import type {
+  ArtifactExtractionPartialObservation,
+  ArtifactInventoryPartialObservation,
+} from "../../domain/artifactPartialObservation.js";
 import { selectArtifactExtractionOccurrences } from "./ArtifactExtractionSelection.js";
 import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
-import { assertAdmittedRootDigest } from "../inventory/classify.js";
+import {
+  assertAdmittedRootDigest,
+  hasEmbeddedManagedResources,
+} from "../inventory/classify.js";
 import { InesArtifactReader } from "../InesArtifactReader.js";
 import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import {
@@ -138,7 +145,7 @@ const extractArtifactInScope = async (
       cause.retainPartialObservation({
         kind: "artifact-inventory",
         inventory: snapshot,
-      });
+      } satisfies ArtifactInventoryPartialObservation);
     const attempt = await releaseTransferredArtifactSource(
       input.resourceScope,
       activeSource,
@@ -453,7 +460,10 @@ const materializeSelection = async ({
         { kind: "failed", cause },
         [firstCleanup, ...remainingCleanup],
         output?.published === true && completed !== undefined
-          ? { kind: "artifact-extraction", extraction: completed }
+          ? ({
+              kind: "artifact-extraction",
+              extraction: completed,
+            } satisfies ArtifactExtractionPartialObservation)
           : undefined,
       );
     }
@@ -721,6 +731,7 @@ const requireExtractableFormat = async (
           (await probes.godotPck()) !== undefined ||
           ((format === "elf" || format === "pe" || format === "mach-o") &&
             (await hasExecutablePack(probes))) ||
+          (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
               (offset, length) =>
