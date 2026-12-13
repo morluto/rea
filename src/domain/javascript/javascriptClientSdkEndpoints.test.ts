@@ -820,3 +820,44 @@ it("deduplicates differently named exports of the same original client", () => {
       ?.resolvedValue,
   ).toBe("https://same.supabase.co/rest/v1/rpc/ping");
 });
+
+it.each([
+  "$lib/supabase",
+  "src/lib/supabase",
+  "@company/db",
+  "unlisted-client-sdk",
+])(
+  "keeps unresolved imports as deferred calls without borrowing a bundle origin: %s",
+  (specifier) => {
+    const caller = analyzeJavaScriptStaticSource(
+      'import { client as supabase } from "' +
+        specifier +
+        '"; supabase.from("items").select("*"); supabase.rpc("ping");',
+    );
+    expect(caller.deferred_sdk_calls).toHaveLength(2);
+    expect(
+      caller.endpoints.filter(
+        (endpoint) => endpoint.sdk_profile === "supabase-js",
+      ),
+    ).toEqual([]);
+    const client = analyzeJavaScriptStaticSource(
+      'import { createClient } from "@supabase/supabase-js"; export const client = createClient("https://other.supabase.co", "key");',
+    );
+    const resolved = resolveBundleClientSdkFindings([
+      {
+        id: specifier,
+        endpoints: client.endpoints,
+        sdkClients: client.sdk_clients ?? [],
+        deferredCalls: client.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "caller.js",
+        endpoints: caller.endpoints,
+        sdkClients: caller.sdk_clients ?? [],
+        deferredCalls: caller.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(resolved[1]?.endpoints).toEqual([]);
+    expect(resolved[1]?.promotedCalls).toEqual([]);
+  },
+);

@@ -383,6 +383,37 @@ const isSupabasePackage = (specifier: string): boolean =>
     (pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`),
   );
 
+const KNOWN_FOREIGN_PACKAGES: ReadonlySet<string> = new Set([
+  "knex",
+  "pg",
+  "postgres",
+  "mysql",
+  "mysql2",
+  "sqlite3",
+  "better-sqlite3",
+  "redis",
+  "@redis/client",
+  "ioredis",
+  "typeorm",
+  "sequelize",
+  "mongoose",
+  "drizzle-orm",
+  "@prisma/client",
+  "prisma",
+  "kysely",
+  "@mikro-orm/core",
+  "objection",
+  "@sanity/client",
+  "contentful",
+  "firebase",
+  "firebase-admin",
+  "appwrite",
+  "pocketbase",
+  "axios",
+  "got",
+  "ky",
+]);
+
 const BUNDLED_RUNTIME_MARKERS = [
   "@supabase/supabase-js",
   "@supabase/ssr",
@@ -397,15 +428,20 @@ const BUNDLED_RUNTIME_MARKERS = [
 const isLocalModuleSpecifier = (specifier: string): boolean =>
   [".", "/", "@/", "~/", "#"].some((prefix) => specifier.startsWith(prefix));
 
+const isKnownForeignPackage = (specifier: string): boolean => {
+  for (const pkg of KNOWN_FOREIGN_PACKAGES) {
+    if (specifier === pkg || specifier.startsWith(`${pkg}/`)) return true;
+  }
+  return false;
+};
+
 const isExternalForeignBinding = (
   binding: JavaScriptSemanticBindingState | undefined,
 ): boolean =>
   binding !== undefined &&
   binding.runtimeImport &&
-  binding.directOrigins.some(
-    (origin) =>
-      !isLocalModuleSpecifier(origin.specifier) &&
-      !isSupabasePackage(origin.specifier),
+  binding.directOrigins.some((origin) =>
+    isKnownForeignPackage(origin.specifier),
   );
 
 /** Extract a clean HTTP(S) origin without credentials, path, or query. */
