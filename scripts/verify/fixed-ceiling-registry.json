@@ -428,6 +428,18 @@
       "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
     }
   },
+  "src/javascript/analysis/JavaScriptAnalysisTransfer.ts": {
+    "\"The JavaScript transfer record allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds one serialized module or graph fact (8 MiB) in the transfer file between the JavaScript worker and its parent. It is a resource policy awaiting a caller control."
+    },
+    "\"The JavaScript transfer file allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds one source's complete serialized facts at 2 GiB, the highest value the parent's offered result budget can raise the transfer file to. It is a resource policy awaiting a caller control."
+    }
+  },
   "src/javascript/analysis/JavaScriptAnalysisWorker.ts": {
     "\"The JavaScript worker request frame allowance\"": {
       "class": "pending",
