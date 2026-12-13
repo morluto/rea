@@ -794,7 +794,7 @@ it("keeps malformed Gradle JSON source out of the failure message", () => {
   expect(message).not.toContain('"url"');
 });
 
-it("refuses unreadable Gradle version and available-at values", () => {
+it("refuses unreadable Gradle version, available-at and artifact selector values", () => {
   const module = (variant: Record<string, unknown>) =>
     JSON.stringify({
       formatVersion: "1.1",
@@ -811,6 +811,24 @@ it("refuses unreadable Gradle version and available-at values", () => {
   expectFailure(dependency({ strictly: ["1.0"] }), "malformed");
   expectFailure(module({ "available-at": "demo-jvm" }), "malformed");
   expectFailure(module({ "available-at": [] }), "malformed");
+  const selected = (thirdPartyCompatibility: unknown) =>
+    module({
+      dependencies: [
+        { group: "com.example", module: "lib", thirdPartyCompatibility },
+      ],
+    });
+  expectFailure(selected("linux-x86_64"), "malformed");
+  expectFailure(selected({ artifactSelector: [] }), "malformed");
+  expectFailure(selected({ artifactSelector: "lib" }), "malformed");
+  // A classifier REA cannot read is not the absence of one.
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
+    "malformed",
+  );
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: [] } }),
+    "malformed",
+  );
 });
 
 it("refuses Gradle metadata with a repeated field instead of keeping the last", () => {
@@ -943,6 +961,48 @@ it.for([
 
 const gradleModule = (variant: string) =>
   `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[${variant}]}`;
+
+it("preserves artifact selector references on Gradle dependency rows", () => {
+  const artifactSelector = {
+    type: "${archiveType}",
+    classifier: "${platform}",
+  };
+  const row = {
+    group: "example",
+    module: "lib",
+    version: { requires: "1" },
+    thirdPartyCompatibility: { artifactSelector },
+  };
+  const report = parse(
+    gradleModule(
+      JSON.stringify({
+        name: "runtime",
+        dependencies: [row],
+        dependencyConstraints: [row],
+      }),
+    ),
+  );
+  expect(report.dependencies).toMatchObject([artifactSelector]);
+  expect(report.dependency_management).toMatchObject([
+    { type: null, classifier: null },
+  ]);
+  expect(report.unresolved).toMatchObject([
+    {
+      kind: "property",
+      field: "type",
+      reference: artifactSelector.type,
+      owner: "variant",
+      index: 0,
+    },
+    {
+      kind: "property",
+      field: "classifier",
+      reference: artifactSelector.classifier,
+      owner: "variant",
+      index: 0,
+    },
+  ]);
+});
 
 it.for([
   gradleModule(`{"name":"v","dependencies":{"group":"a"}}`),

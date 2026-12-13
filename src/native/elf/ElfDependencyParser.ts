@@ -17,7 +17,10 @@ import {
   walkElfDynamicTable,
 } from "../../domain/elfDynamicEntry.js";
 import { validateElfSectionTableFields } from "../../domain/elfDeclaredRanges.js";
-import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
+import {
+  readElfFixedHeader,
+  requireElfMagic,
+} from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -908,6 +911,7 @@ const parseElfDependenciesCore = function* (
     Math.min(fileSize, 64),
     "ELF header",
   );
+  requireElfMagic(headerBytes);
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;

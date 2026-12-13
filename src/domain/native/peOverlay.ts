@@ -129,6 +129,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "systemd-journal",
   "auditd-log",
   "kubernetes-audit-log",

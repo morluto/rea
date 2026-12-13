@@ -1,12 +1,32 @@
 import { optionalSettingParser } from "./optionalSetting.js";
+import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { MINIMUM_RESPONSE_BYTES } from "../domain/analysisResourceLimits.js";
 
 // This override supports clients with larger frames. The floor is the SDK's
 // default receive-buffer size, owned beside the other delivery limits.
 
+export const MCP_RESPONSE_BUDGET_SETTING = "REA_MCP_MAX_RESPONSE_BYTES";
+
 /** `z.int().safe()` refuses a receive buffer that is not an exact integer. */
 export const MAXIMUM_RESPONSE_BYTES = Number.MAX_SAFE_INTEGER;
+
+/**
+ * The stdio response budget this process enforced. Only a restart reads a new
+ * value, so this is an environment control rather than a runtime setting.
+ */
+export const mcpResponseBudgetLimit = (
+  effectiveResponseBytes: number,
+): AnalysisControlLimit => ({
+  control_kind: "environment",
+  environment: MCP_RESPONSE_BUDGET_SETTING,
+  effective_value: effectiveResponseBytes,
+  unit: "bytes",
+  minimum: MINIMUM_RESPONSE_BYTES,
+  maximum: MAXIMUM_RESPONSE_BYTES,
+  default_value: MINIMUM_RESPONSE_BYTES,
+  applies_at: "next_startup",
+});
 
 /**
  * Facts for a completed or failed MCP result that exceeded the stdio receive
@@ -32,7 +52,7 @@ export const nodeStringCeilingRecovery = (
 ): string =>
   `REA's reserved single-string limit is ${String(reservedStringCodeUnits)} UTF-16 code units, below Node's single-string ceiling of ${String(nodeStringCeilingCodeUnits)} UTF-16 code units. This release has no runtime override for either limit, and REA_MCP_MAX_RESPONSE_BYTES does not raise them.`;
 
-const budgetConstraint = `REA_MCP_MAX_RESPONSE_BYTES must be a decimal safe integer at least ${String(MINIMUM_RESPONSE_BYTES)} bytes, the default stdio receive-buffer size.`;
+const budgetConstraint = `${MCP_RESPONSE_BUDGET_SETTING} must be a decimal safe integer at least ${String(MINIMUM_RESPONSE_BYTES)} bytes, the default stdio receive-buffer size.`;
 
 /** Optional stdio response budget, including room for the protocol envelope. */
 export const mcpResponseBudgetSchema = positiveDecimalIntegerSchema(
@@ -43,7 +63,7 @@ export const mcpResponseBudgetSchema = positiveDecimalIntegerSchema(
 
 /** Parse only the MCP-specific budget without loading unrelated provider settings. */
 export const parseMcpResponseBudget = optionalSettingParser(
-  "REA_MCP_MAX_RESPONSE_BYTES",
+  MCP_RESPONSE_BUDGET_SETTING,
   mcpResponseBudgetSchema,
   budgetConstraint,
 );
