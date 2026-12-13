@@ -26,7 +26,7 @@ const constraint = `${setting} must be a positive decimal safe integer counting 
  */
 export const mcpInputElementLimit = (
   effectiveElements: number,
-): AnalysisControlLimit => ({
+): Extract<AnalysisControlLimit, { readonly control_kind: "environment" }> => ({
   control_kind: "environment",
   environment: setting,
   effective_value: effectiveElements,

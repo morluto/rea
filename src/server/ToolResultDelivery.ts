@@ -17,7 +17,7 @@ import {
 } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisError,
-  AnalysisErrorOptions,
+  ExclusiveLimitOrRemediation,
 } from "../domain/analysisErrorBase.js";
 import { NoBinaryOpenError } from "../domain/configurationErrors.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -829,7 +829,8 @@ const overBudgetSummary = (
 };
 
 /** The typed recovery a delivery refusal binds, with the limit it enforced. */
-type DeliveryRefusalOptions = AnalysisErrorOptions & ResourceConstraintRecovery;
+type DeliveryRefusalOptions = ExclusiveLimitOrRemediation &
+  ResourceConstraintRecovery;
 
 /** A delivery refusal: a response over a boundary this delivery enforces. */
 const responseRefusal = (
