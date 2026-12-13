@@ -5,7 +5,7 @@ import {
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
   completedStableArtifactObservation,
-  closeArtifactResources,
+  closeArtifactScope,
   projectOwnedArtifactInputFailure,
   readStableArtifact,
   translateArtifactFailure,
@@ -208,8 +208,8 @@ export class RokuPackageProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ROKU_PACKAGE_PROVIDER_IDENTITY,
       OPERATION,
     );
