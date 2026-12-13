@@ -1146,6 +1146,21 @@ it("joins an abandoned preparation before closing a borrowed carrier", async () 
   }
 });
 
+/** Change the real carrier after admission but before the next positional read. */
+const truncateOnNextRead = (
+  admitted: Awaited<ReturnType<typeof openRegularFile>>,
+  path: string,
+  size: number,
+) => {
+  const read = admitted.handle.read.bind(admitted.handle);
+  return vi.spyOn(admitted.handle, "read").mockImplementationOnce((async (
+    ...args: Parameters<typeof read>
+  ) => {
+    await truncate(path, size);
+    return read(...args);
+  }) as typeof read);
+};
+
 it("checks carrier identity before reporting a decoder failure", async () => {
   const path = await write(
     "truncated-while-preparing.automaticDestinations-ms",
@@ -1153,13 +1168,7 @@ it("checks carrier identity before reporting a decoder failure", async () => {
   );
   const admitted = await openRegularFile(path, { symlinks: "reject" });
   const reader = new CompoundFileArtifactReader(path, admitted);
-  const read = admitted.handle.read.bind(admitted.handle);
-  const calls = vi
-    .spyOn(admitted.handle, "read")
-    .mockImplementationOnce((async (...args: Parameters<typeof read>) => {
-      await truncate(path, SECTOR);
-      return read(...args);
-    }) as typeof read);
+  const calls = truncateOnNextRead(admitted, path, SECTOR);
   try {
     await expect(
       reader.entries()[Symbol.asyncIterator]().next(),
@@ -1293,25 +1302,33 @@ it("rejects a stream whose carrier shrank while it was being delivered", async (
       totalSectors: 12,
     }),
   );
-  const reader = new CompoundFileArtifactReader(path);
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new CompoundFileArtifactReader(path, admitted);
   try {
     let entry: Parameters<typeof reader.open>[0] | undefined;
     for await (const member of reader.entries())
       if (member.path === "Stream") entry = member;
-    if (entry === undefined) throw new Error("Missing Stream entry");
-    const stream = await reader.open(entry);
-    // Truncate only after open() admitted the carrier and started the pump, so
-    // the failure has to come from the delivered-length check rather than from
-    // the pre-read identity check that already ran.
-    await writeFile(path, Buffer.alloc(0));
-    const consumed = (async (): Promise<number> => {
-      let delivered = 0;
-      for await (const chunk of stream) delivered += chunk.length;
-      return delivered;
-    })();
-    await expect(consumed).rejects.toMatchObject({ reason: "integrity" });
+    if (entry?.byteOffset == null) throw new Error("Missing Stream range");
+    // open() starts the pump, which can finish before the caller resumes.
+    // Leave one sector readable so the member ends short after a real read.
+    const calls = truncateOnNextRead(admitted, path, entry.byteOffset + SECTOR);
+    try {
+      const stream = await reader.open(entry);
+      const consumed = (async (): Promise<number> => {
+        let delivered = 0;
+        for await (const chunk of stream) delivered += chunk.length;
+        return delivered;
+      })();
+      await expect(consumed).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "member-identity",
+      });
+    } finally {
+      calls.mockRestore();
+    }
   } finally {
     await reader.close();
+    await admitted.handle.close();
   }
 });
 
