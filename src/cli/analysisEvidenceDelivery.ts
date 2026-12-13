@@ -216,7 +216,7 @@ export const publishCliAnalysisEvidence = async (
   const overBudget = budgetDelivery(complete, input);
   if (evidenceOutput === undefined)
     return overBudget === undefined
-      ? complete
+      ? withDeliveredSourceClosure(complete, closureInput)
       : deliverRetainedSummary(
           complete,
           closureInput,
@@ -254,6 +254,29 @@ export const publishCliAnalysisEvidence = async (
         ),
       )
     : answer;
+};
+
+/**
+ * A complete result that fits the agent result budget and asked for no bundle
+ * returns as its own record, plus a note naming the records it cites but does
+ * not carry and the option that keeps them. The note is a sibling of the
+ * record, so the record's bytes, identity and `--filter-output` paths are
+ * unchanged, and nothing is written for the caller.
+ *
+ * A delivery that carries its sources — an `--evidence_output` bundle, or a
+ * retained summary whose cache file holds them — says so through that
+ * receipt instead, so no note is added there.
+ */
+const withDeliveredSourceClosure = async (
+  complete: Evidence,
+  input: CliEvidencePublication,
+): Promise<JsonValue> => {
+  const { deliveredSourceClosure } =
+    await import("../application/AnalysisEvidenceSources.js");
+  const closure = deliveredSourceClosure(complete, input.sourceEvidence ?? []);
+  return closure === undefined
+    ? complete
+    : ({ ...complete, source_closure: closure } as unknown as JsonValue);
 };
 
 /**

@@ -1,0 +1,157 @@
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { expect, it } from "vitest";
+
+import type { UndeliveredSourceClosure } from "../../src/application/AnalysisEvidenceSources.js";
+import { registerNativeFunctionMatchingCommands } from "../../src/cli/nativeFunctionMatchingCommands.js";
+import { toolContract } from "../../src/contracts/toolContracts.js";
+import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
+import {
+  createEvidenceBundle,
+  parseEvidenceBundle,
+} from "../../src/domain/evidenceBundle.js";
+import { unknownTarget } from "../../src/domain/targetIdentity.js";
+import { silentLogger } from "../../src/logger.js";
+import {
+  nativeMatchingInventory,
+  nativeMatchingProvider,
+} from "../fixtures/nativeFunctionMatching.js";
+import { createCommandCli } from "../support/cli/commandCli.js";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+
+const fixture = async () => {
+  const root = await createTestTempDirectory("rea-source-availability-");
+  const dependency = createEvidence(
+    unknownTarget("not-observed"),
+    nativeMatchingProvider,
+    {
+      operation: "fixture_dependency",
+      parameters: {},
+      result: { source: "Synthetic dependency" },
+    },
+  );
+  const left = nativeMatchingInventory(
+    "1",
+    [{ address: "0x10", value: "main" }],
+    [dependency.evidence_id],
+  );
+  const right = nativeMatchingInventory("2", [
+    { address: "0x20", value: "main" },
+  ]);
+  const sources = join(root, "sources.json");
+  await writeFile(sources, JSON.stringify(createEvidenceBundle([dependency])));
+  const request = join(root, "request.json");
+  await writeFile(request, JSON.stringify({ left, right, detail: "complete" }));
+  return {
+    root,
+    dependency,
+    left,
+    right,
+    request,
+    sources,
+    output: join(root, "evidence.json"),
+  };
+};
+
+/** Run the registered command one-shot, as a caller without a bundle would. */
+const runMatching = async (
+  input: Awaited<ReturnType<typeof fixture>>,
+  outputPath?: string,
+) => {
+  const cli = createCommandCli();
+  registerNativeFunctionMatchingCommands(cli, silentLogger, {});
+  let stdout = "";
+  const previous = process.exitCode;
+  try {
+    process.exitCode = undefined;
+    await cli.serve(
+      [
+        "match-native-functions",
+        input.request,
+        "--source_bundle",
+        input.sources,
+        ...(outputPath === undefined ? [] : ["--evidence_output", outputPath]),
+        "--json",
+      ],
+      {
+        stdout: (part) => {
+          stdout += part;
+        },
+        exit: () => {},
+      },
+    );
+    return { stdout, exitCode: process.exitCode };
+  } finally {
+    process.exitCode = previous;
+  }
+};
+
+const closureOf = (stdout: string) => {
+  const delivered = JSON.parse(stdout) as Record<string, unknown>;
+  const closure = delivered.source_closure as
+    | UndeliveredSourceClosure
+    | undefined;
+  if (closure === undefined)
+    throw new Error(`No delivered source closure: ${stdout}`);
+  return { delivered, closure };
+};
+
+it("names the cited sources a default one-shot delivery does not carry", async () => {
+  const input = await fixture();
+  const { stdout, exitCode } = await runMatching(input);
+  expect(exitCode).toBeUndefined();
+  const { delivered, closure } = closureOf(stdout);
+  expect(closure.publication).toBe("not_published");
+  expect(closure.complete).toBe(false);
+  // A note names identities; it never duplicates the records themselves.
+  expect(closure.records).toEqual([]);
+  expect(closure.omitted_count).toBeGreaterThan(0);
+  expect(closure.omitted.map(({ evidence_id: id }) => id).sort()).toEqual(
+    [
+      input.left.evidence_id,
+      input.right.evidence_id,
+      input.dependency.evidence_id,
+    ].sort(),
+  );
+  expect(closure.omitted.every(({ reason }) => reason === "not_inlined")).toBe(
+    true,
+  );
+  // The action is the caller's, and repeating the analysis is a new
+  // observation rather than a replay of this one.
+  expect(closure.recovery).toContain("--evidence_output <new-bundle-path>");
+  expect(closure.recovery).toContain("new observation and may differ");
+  // The annotated document is still this operation's declared output.
+  expect(
+    toolContract("match_native_functions").outputSchema.safeParse(delivered)
+      .success,
+  ).toBe(true);
+  // Nothing is written for a caller who chose no bundle.
+  await expect(stat(input.output)).rejects.toThrow(/ENOENT/u);
+  // The record beside the note is the record the analysis produced, and a
+  // requested bundle still saves everything it cites.
+  const bundled = parseEvidence(
+    JSON.parse((await runMatching(input, input.output)).stdout),
+  );
+  const { source_closure: _note, ...record } = delivered;
+  expect(parseEvidence(record).evidence_id).toBe(bundled.evidence_id);
+});
+
+it("publishes every cited source through a requested bundle without the note", async () => {
+  const input = await fixture();
+  const { stdout, exitCode } = await runMatching(input, input.output);
+  expect(exitCode).toBeUndefined();
+  expect(stdout).not.toContain("source_closure");
+  const delivered = parseEvidence(JSON.parse(stdout));
+  const saved = parseEvidenceBundle(
+    JSON.parse(await readFile(input.output, "utf8")),
+  );
+  expect(saved.records.map((record) => record.evidence_id).sort()).toEqual(
+    [
+      delivered.evidence_id,
+      input.dependency.evidence_id,
+      input.left.evidence_id,
+      input.right.evidence_id,
+    ].sort(),
+  );
+});

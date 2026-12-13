@@ -568,6 +568,30 @@ summary exceeds the budget or cannot be retained:
     fails keeps its receipt, paging cursor, and `retention_failure`. Caller inputs are never
     echoed, since they can carry access credentials; the note names both.
 
+### Sources a complete one-shot result cites
+
+A complete CLI result that fits the agent result budget is delivered as its own
+record. When that record cites linked Evidence this invocation does not carry,
+the delivery adds a sibling `source_closure` block, the same shape a failed
+publication uses:
+
+- `publication` is `not_published`: no bundle was written, and the cited
+  records do not survive the invocation.
+- `records` stays empty and `omitted` names each cited identity, `not_inlined`
+  when this invocation captured it without delivering it and `not_captured`
+  when it never held it, such as a provider source the session released.
+  `omitted_count` counts every identity and `omitted` lists up to 64 of them.
+- `recovery` names the option that keeps them: rerun the same command with
+  `--evidence_output <new-bundle-path>` to save the record together with every
+  source it cites. That rerun is a new observation and may differ, so the note
+  never claims a historical source can be reproduced.
+
+The record's bytes, its Evidence ID and its `--filter-output` paths are
+unchanged: the note is a sibling of the record, never a field inside it, and
+nothing is written for a caller who selected no bundle. A requested bundle, a
+retained summary (`retained: "cache-file"`), and a filtered result that drops
+the note already either carry the sources or say where they are.
+
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
 with the budget the rest of the failure leaves. When it fits, it is delivered as

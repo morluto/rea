@@ -27,11 +27,19 @@ import {
   objcClassImportIdentitySchema,
 } from "../domain/native/objcSwiftMetadata.js";
 import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "./sessionStatusContract.js";
+import { sourceClosureOutputSchema } from "./sourceClosureOutput.js";
 
 /** Specialize the single normalized result inside a complete Evidence record. */
 export const evidenceResultOf = <Schema extends z.ZodType>(schema: Schema) =>
   z
-    .strictObject({ ...evidenceSchema.shape, normalized_result: schema })
+    .strictObject({
+      ...evidenceSchema.shape,
+      normalized_result: schema,
+      // A CLI one-shot delivery that wrote no bundle says here what it holds
+      // of the sources its record cites; MCP retains them in its session and
+      // never delivers the field.
+      source_closure: sourceClosureOutputSchema.optional(),
+    })
     .superRefine(validateAnalysisProfileProvider);
 
 /** Wrap a lifecycle result while preserving its exact schema type. */
