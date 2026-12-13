@@ -88,6 +88,8 @@
 
 - Keep Electron IPC wrapper traces when Webpack exports the wrapper through a proven export getter. [#9546](https://github.com/morluto/rea/pull/9546). Thanks @pedrocormann.
 
+- Recover Electron IPC channels from bound methods, including prebound arguments and registrations reached through guard wrappers. [#7268](https://github.com/morluto/rea/pull/7268). Thanks @patrunks.
+
 - Bound retained BEAM table pages by their serialized size while keeping oversized selected rows, source indices and continuation. [#18564](https://github.com/morluto/rea/pull/18564). Thanks @ShuaixinHuang.
 
 - Include callers that reach a Ghidra function through thunks such as ELF PLT entries, and report the thunk's target when traversing callees. [#4891](https://github.com/morluto/rea/pull/4891). Thanks @robotaro.

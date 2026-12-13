@@ -279,7 +279,14 @@ export const createSemanticModuleInterop = (
   const resolveBoundIntrinsic = (
     node: t.Node,
     mayObserve?: IntrinsicReadObserver,
+    externalPath?: (node: t.Node) => readonly string[] | undefined,
   ): JavaScriptIntrinsicInvocation | undefined => {
+    const capturedCallable = (node: t.Node) => {
+      const intrinsic = capturedIntrinsic(node);
+      if (intrinsic !== undefined) return intrinsic;
+      const path = externalPath?.(node);
+      return path === undefined ? undefined : { path, capturedAt: node };
+    };
     const visited = new Set<string>();
     const argumentGroups: t.CallExpression["arguments"][] = [];
     const bindReads: t.Node[] = [];
@@ -315,7 +322,7 @@ export const createSemanticModuleInterop = (
           current.arguments,
           nativeArrayIteration,
         );
-      let captured = capturedIntrinsic(current.callee);
+      let captured = capturedCallable(current.callee);
       let terminal = captured?.path.at(-1) === "bind";
       let path: readonly string[] | undefined = captured?.path.slice(0, -1);
       if (members.at(-1) === "bind") {
@@ -327,7 +334,7 @@ export const createSemanticModuleInterop = (
         const invocation = resolveJavaScriptIntrinsicInvocation(
           current,
           intrinsicPath,
-          (callee) => boundIntrinsic(callee, mayObserve),
+          (callee) => boundIntrinsic(callee, mayObserve, externalPath),
           (reference, selected) =>
             intrinsicReadChanged(reference, selected, mayObserve),
           nativeArrayIteration,
@@ -340,7 +347,7 @@ export const createSemanticModuleInterop = (
           return undefined;
         bindTarget = invocation.receiver;
         bindingArguments = invocation.arguments;
-        captured = capturedIntrinsic(bindTarget);
+        captured = capturedCallable(bindTarget);
         terminal = captured !== undefined;
         path = captured?.path;
       }
@@ -395,11 +402,12 @@ export const createSemanticModuleInterop = (
   const boundIntrinsic = (
     node: t.Node,
     mayObserve?: IntrinsicReadObserver,
+    externalPath?: (node: t.Node) => readonly string[] | undefined,
   ): JavaScriptIntrinsicInvocation | undefined => {
     if (activeBoundValues.has(node)) return undefined;
     activeBoundValues.add(node);
     try {
-      return resolveBoundIntrinsic(node, mayObserve);
+      return resolveBoundIntrinsic(node, mayObserve, externalPath);
     } finally {
       activeBoundValues.delete(node);
     }

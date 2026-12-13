@@ -834,6 +834,12 @@ export interface JavaScriptElectronIdentity {
   readonly invocationPath: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly boundCallable: (callee: t.Node) =>
+    | {
+        readonly path: readonly string[];
+        readonly arguments: readonly t.CallExpression["arguments"][number][];
+      }
+    | undefined;
   readonly mayChangeAppPath: (node: t.Node) => boolean;
   readonly candidateMayChangeAppPath: (node: t.Node) => boolean;
 }
@@ -1023,20 +1029,24 @@ export function* indexJavaScriptElectronIdentitySteps(
       }
     },
   });
+  const callablePath = (callee: t.Node): readonly string[] | undefined => {
+    const { root, members } = electronMemberPath(callee);
+    const exported = rootExport(root);
+    if (
+      exported !== undefined &&
+      members.every((member): member is string => member !== null) &&
+      intactExport(["electron", ...exported, ...members])
+    )
+      return ["electron", ...exported, ...members];
+    return undefined;
+  };
   const invocationPath = (
     node: t.CallExpression | t.OptionalCallExpression,
   ): readonly string[] | undefined => {
-    const invocation = interop.intrinsicInvocation(node, (callee) => {
-      const { root, members } = electronMemberPath(callee);
-      const exported = rootExport(root);
-      if (
-        exported !== undefined &&
-        members.every((member): member is string => member !== null) &&
-        intactExport(["electron", ...exported, ...members])
-      )
-        return ["electron", ...exported, ...members];
-      return interop.intrinsicPath(callee);
-    });
+    const invocation = interop.intrinsicInvocation(
+      node,
+      (callee) => callablePath(callee) ?? interop.intrinsicPath(callee),
+    );
     return invocation?.path[0] === "electron"
       ? invocation.path.slice(1)
       : undefined;
@@ -1048,6 +1058,14 @@ export function* indexJavaScriptElectronIdentitySteps(
     exportPath: rootExport,
     candidateExportPath: candidateRootExport,
     invocationPath,
+    boundCallable: (callee) => {
+      const bound = interop.boundIntrinsic(callee, undefined, callablePath);
+      return bound?.kind === "known" &&
+        bound.path[0] === "electron" &&
+        bound.arguments !== undefined
+        ? { path: bound.path.slice(1), arguments: bound.arguments }
+        : undefined;
+    },
     mayChangeAppPath: createSemanticElectronAppPathChangeQuery(
       state,
       rootOrigin,
