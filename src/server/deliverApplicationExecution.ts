@@ -53,6 +53,7 @@ export const deliverApplicationExecution = async (
           },
           (id) =>
             id === parent.evidence_id ? parent : records.evidenceById?.(id),
+          delivery.agentBudgetSeed,
         );
   await setImmediate();
   if (signal.aborted)

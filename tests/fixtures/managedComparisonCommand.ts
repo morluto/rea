@@ -40,6 +40,7 @@ export const managedComparisonCommand = (
       args: { leftPath, rightPath },
       options,
       structuredOutput: false,
+      stdoutIsTerminal: false,
     });
     if (!isRecord(value))
       throw new Error("Managed comparison did not return a document");

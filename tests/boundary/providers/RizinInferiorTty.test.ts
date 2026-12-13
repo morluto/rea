@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { spawn } from "@lydell/node-pty";
 import { afterEach, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  expectProcessRunning,
+  waitForPosixProcessStopped,
+} from "../../support/process/observePosixProcess.js";
 
 import {
   assertRizinProcessStartTimeStable,
@@ -16,7 +20,7 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import { createInjectedProcess } from "./RizinDebugSessionCoverage.fixtures.js";
 import { waitForTestPidFile } from "../../support/process/pidFile.js";
-import { waitForPosixProcessStopped } from "../../support/process/observePosixProcess.js";
+import { assertRequiredRizin } from "../../support/requiredRizin.js";
 
 let terminal: ReturnType<typeof spawn> | undefined;
 let manager: RizinDebugSessionManager | undefined;
@@ -25,6 +29,14 @@ let inferiorPid: number | undefined;
 let providerPid: number | undefined;
 let providerWatchdogPid: number | undefined;
 const rizinBinary = findRizinBinary();
+// The real-provider gate below runs only on Linux with Rizin 0.7.4. With
+// REA_REQUIRE_RIZIN=0.7.4, a missing or different Rizin, or another host,
+// fails instead of skipping it.
+assertRequiredRizin("RizinInferiorTty", rizinBinary);
+if (process.env.REA_REQUIRE_RIZIN === "0.7.4" && process.platform !== "linux")
+  throw new Error(
+    `RizinInferiorTty's Rizin 0.7.4 gate runs only on Linux, not ${process.platform}`,
+  );
 
 afterEach(async () => {
   await manager?.closeAll().catch(() => undefined);
@@ -169,7 +181,7 @@ it.skipIf(process.platform !== "linux")(
       await readFile(join(testDirectory!, "detach-readback"), "utf8"),
     ).toBe("o- 3");
     expect(inferiorPid).toBeDefined();
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
     const stat = await readFile(`/proc/${inferiorPid!}/stat`, "utf8");
     const commandEnd = stat.lastIndexOf(") ");
     expect(commandEnd).toBeGreaterThan(0);
@@ -310,7 +322,7 @@ it.skipIf(process.platform !== "linux")(
     await waitForPosixProcessStopped(providerPid!);
     // The target was never signalled: it keeps running after owned cleanup.
     expect(inferiorPid).toBeDefined();
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
     const stat = await readFile(`/proc/${inferiorPid!}/stat`, "utf8");
     const commandEnd = stat.lastIndexOf(") ");
     expect(commandEnd).toBeGreaterThan(0);
@@ -378,7 +390,7 @@ it.skipIf(
     const closed = await closing;
     expect(closed.ok, closed.ok ? "" : closed.error.message).toBe(true);
     inferiorPid = await waitForTestPidFile(pidPath, 5_000);
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
     await writeFile(releasePath, "release after close");
     const outputDeadline = Date.now() + 3_000;
     while (
@@ -389,7 +401,7 @@ it.skipIf(
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
     expect(terminalOutput).toContain("REA_RIZIN_STDOUT_MARKER");
     expect(terminalOutput).toContain("REA_RIZIN_STDERR_MARKER");
-    expect(() => process.kill(inferiorPid!, 0)).not.toThrow();
+    await expectProcessRunning(inferiorPid);
   },
 );
 

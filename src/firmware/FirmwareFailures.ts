@@ -1,6 +1,11 @@
+import { decodeLimit } from "../domain/parseFailure.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
+import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   type AnalysisCleanupLease,
+  type ArtifactReaderFailure,
+  selectedFileRequirement,
   bindArtifactFileCleanup,
 } from "../resources/index.js";
 import type {
@@ -25,6 +30,42 @@ import { firmwareDeadlineElapsed } from "./FirmwareDeadline.js";
 import { z } from "zod";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+
+/** Preserve the measured file size while applying the caller's recovery limit policy. */
+export const firmwareInputFileSizeConstraint = (
+  operation: string,
+  format: string,
+  cause: ArtifactReaderFailure,
+  limit: AnalysisParameterLimit,
+  requiredValueCeiling = Number.MAX_SAFE_INTEGER,
+): AnalysisResourceConstraintError => {
+  const { required_value } = selectedFileRequirement(cause);
+  const required = required_value ?? cause.observedBytes;
+  return parseLimitConstraint(
+    operation,
+    "file-size",
+    decodeLimit(
+      format,
+      cause.message,
+      {
+        name: limit.parameter,
+        maximum: limit.effective_value,
+        ...(required === undefined ? {} : { required }),
+      },
+      { cause },
+    ),
+    {
+      retryable: false,
+      limit: {
+        ...limit,
+        ...(required_value !== undefined &&
+        required_value <= requiredValueCeiling
+          ? { required_value }
+          : {}),
+      },
+    },
+  );
+};
 
 /** Fixed firmware allowance. analysis_timeout_ms does not raise it. */
 export const firmwareLimitRecovery = (allowance: string): string =>

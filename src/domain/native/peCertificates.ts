@@ -3,6 +3,7 @@ import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
 import { peImageBaseSchema } from "./peAddressSpace.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 
@@ -133,11 +134,7 @@ const certificateEntrySchema = z.strictObject({
 
 /** Observed IMAGE_DIRECTORY_ENTRY_SECURITY table; absence is null, not unsigned-everywhere. */
 export const peCertificatesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   image_base: peImageBaseSchema,

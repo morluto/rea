@@ -24,10 +24,11 @@ import {
 } from "../../domain/apple/machoSegmentHeader.js";
 import { machoBinaryArchitecture } from "../../domain/binaryTarget.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
+import { elfStringTableText } from "../../domain/elfStringTable.js";
 import {
-  elfStringTableText,
-  observeElfStringTableWindow,
-} from "../../domain/elfStringTable.js";
+  STREAM_WINDOW_BYTES,
+  HardeningSymbolNameWindow,
+} from "./HardeningSymbolNameWindow.js";
 import {
   type BinaryHardeningImage,
   type BinaryHardeningRow,
@@ -43,7 +44,9 @@ import {
 } from "../../resources/index.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
+  bufferView,
 } from "../../domain/binaryContainer.js";
 import { readMachoEncryption } from "../../domain/apple/machoEncryptionReader.js";
 import {
@@ -60,8 +63,6 @@ import {
   type ByteSource,
 } from "../../domain/byteSource.js";
 
-const STREAM_WINDOW_BYTES = 65536;
-
 const MH_EXECUTE = 0x2;
 const MH_DYLIB = 0x6;
 const MH_BUNDLE = 0x8;
@@ -70,10 +71,6 @@ const MH_PIE = 0x200000;
 const MH_NO_HEAP_EXECUTION = 0x1000000;
 const CPU_TYPE_ARM64 = 0x0100000c;
 const MAPPING_BUDGET = 4096;
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
 
 const row = (
   property: BinaryHardeningRow["property"],
@@ -278,18 +275,7 @@ const readSliceImage = async (
   }
   const { header } = table;
   if (!ref.thin) {
-    const identity = validateFatSliceIdentity(
-      {
-        index: ref.index,
-        offset: ref.offset,
-        size: ref.size,
-        alignmentExponent: 0,
-        cpuType: ref.cpuType,
-        cpuSubtype: ref.cpuSubtype,
-        reserved: null,
-      },
-      { cpuType: header.cpuType, cpuSubtype: header.cpuSubtype },
-    );
+    const identity = validateFatSliceIdentity(ref, header);
     if (identity !== null)
       return failedImage(ref, "malformed", identity, header);
   }
@@ -614,11 +600,6 @@ const arm64Row = (
   );
 };
 
-const asBuffer = (bytes: Uint8Array): Buffer =>
-  Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 const stackRow = async (
   readAt: ReadAt,
   fileSize: number,
@@ -654,15 +635,16 @@ const stackRow = async (
   let symReader = new BinaryReader(symChunk, true, "macho");
   let symChunkFirst = 0;
   let symChunkCount = 0;
-  let strWinBuf: Buffer = Buffer.alloc(0);
-  let strWinStart = 0;
+  const names = new HardeningSymbolNameWindow();
   let scanned = 0;
   let unterminated = false;
   let found: BinaryHardeningRow | null = null;
   for (let index = 0; index < nsyms; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, nsyms - index);
-      symChunk = asBuffer(await readAt(symBase + index * width, batch * width));
+      symChunk = bufferView(
+        await readAt(symBase + index * width, batch * width),
+      );
       symReader = new BinaryReader(symChunk, true, "macho");
       symChunkFirst = index;
       symChunkCount = batch;
@@ -693,35 +675,14 @@ const stackRow = async (
       malformed("Mach-O symbol name offset is outside the string table");
     const absPos = stringAt + nameOffset;
     const remaining = stringEnd - absPos;
-    const maximum = MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES;
-    const observe = () =>
-      observeElfStringTableWindow(
-        strWinBuf.subarray(
-          absPos - strWinStart,
-          absPos - strWinStart + maximum,
-        ),
+    const observed =
+      names.cachedAt(absPos, remaining) ??
+      names.replace(
+        absPos,
         remaining,
+        bufferView(await readAt(absPos, names.readLength(remaining))),
       );
-    const cached =
-      absPos >= strWinStart && absPos < strWinStart + strWinBuf.length
-        ? observe()
-        : null;
-    let observed = cached;
-    if (
-      cached === null ||
-      (cached.state === "truncated" &&
-        cached.scanLimited &&
-        cached.examinedBytes < maximum)
-    ) {
-      const readLen = Math.min(
-        Math.max(STREAM_WINDOW_BYTES, maximum),
-        remaining,
-      );
-      strWinBuf = asBuffer(await readAt(absPos, readLen));
-      strWinStart = absPos;
-      observed = observe();
-    }
-    if (observed === null || observed.state === "outside")
+    if (observed.state === "outside")
       malformed("Mach-O symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)

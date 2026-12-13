@@ -18,6 +18,10 @@ export const isQualifiedCallerPath = (
     ? win32.isAbsolute(path) && win32.parse(path).root.length > 1
     : posix.isAbsolute(path);
 
+/** True when a POSIX spelling contains a `..` segment, whose meaning only the filesystem knows. */
+export const hasParentTraversal = (path: string): boolean =>
+  path.split("/").includes("..");
+
 /** Append a relative child without collapsing POSIX symlink/.. traversal.
  * Preserve relative parents too: configuration admission owns absolute-path validation.
  * The platform defaults to the running host because most callers then open the

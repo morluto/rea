@@ -235,6 +235,9 @@ const EXPLICIT_TEST_OWNERS = [
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
 ];
+// A removed test changes the tracked test inventory and nothing a test can
+// import. This test owns that inventory: every tracked test has one project.
+const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
@@ -301,17 +304,23 @@ const isTraceableFixture = (path) =>
   explicitTestOwners(path).length === 0;
 const isNonModuleFixture = (path) =>
   isTraceableFixture(path) && !isModule(path);
+// The error classification owns the code, category and retry class every
+// CLI/MCP refusal reports. Boundary tests pin those values without importing
+// it, so a change to it cannot be traced to the tests it affects.
+const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 /** Why a changed path cannot be traced to tests, if it cannot. */
 const untracedInput = (path) =>
   !isTest(path) && SHARED_BOUNDARY.test(path)
     ? `Shared boundary: ${path}`
-    : !isModule(path) &&
-        !isProse(path) &&
-        !isCheckerInput(path) &&
-        !isNonModuleFixture(path) &&
-        explicitTestOwners(path).length === 0
-      ? `Input is not traced to tests: ${path}`
-      : undefined;
+    : !isTest(path) && ERROR_CLASSIFICATION.test(path)
+      ? `Error classification: ${path}`
+      : !isModule(path) &&
+          !isProse(path) &&
+          !isCheckerInput(path) &&
+          !isNonModuleFixture(path) &&
+          explicitTestOwners(path).length === 0
+        ? `Input is not traced to tests: ${path}`
+        : undefined;
 
 // Static and literal dynamic imports, mocks, and module URLs such as the
 // `new URL("./x.mts", import.meta.url)` that `importVerifierSource` loads
@@ -340,7 +349,8 @@ const importsOf = (path, source) =>
  *
  * `snapshot` lists the tracked paths of the revision under test and reads
  * them. `selected` maps each affected test to the first reason that selected
- * it: `changed`, `imports`, `built`, `beside`, `owner` or `names`. `untraced` names
+ * it: `changed`, `imports`, `built`, `beside`, `owner`, `inventory` or `names`.
+ * `untraced` names
  * inputs whose consumers cannot be traced to tests; CI runs the complete suite
  * for them, while a bounded local gate runs the traced selection.
  */
@@ -374,6 +384,29 @@ export function traceAffectedTests({ files, snapshot }) {
         untraced.push(`Missing test owner ${owner} for ${path}`);
       else select(owner, "owner");
     }
+  }
+
+  // A removed test cannot be run. Run the inventory owner, and the tests
+  // beside it that scan their directory, so a removal-only change needs no
+  // complete suite. A missing owner fails closed.
+  const removedTests = files.filter(
+    (path) => isTest(path) && !trackedSet.has(path),
+  );
+  if (removedTests.length) {
+    if (!trackedSet.has(TEST_INVENTORY_OWNER))
+      untraced.push(
+        `Missing test owner ${TEST_INVENTORY_OWNER} for ${removedTests[0]}`,
+      );
+    else select(TEST_INVENTORY_OWNER, "inventory");
+    const directories = new Set(
+      removedTests.map((path) => posix.dirname(path)),
+    );
+    for (const test of tests)
+      if (
+        directories.has(posix.dirname(test)) &&
+        /\breaddir(?:Sync)?\s*\(/u.test(sources.get(test) ?? "")
+      )
+        select(test, "beside");
   }
 
   const isNamedTarget = (path) =>

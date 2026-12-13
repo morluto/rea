@@ -1,5 +1,3 @@
-import { Ajv, type Options } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -17,14 +15,18 @@ import {
   toolInputSchemaWithMetadata,
   transformAdvertisedInputJsonSchema,
 } from "./toolSchemaMetadata.js";
+import { drafts, validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "./javascript/javascriptRuntimeReconciliationExample.js";
 
-const drafts = ["draft-2020-12", "draft-07"] as const;
-type Draft = (typeof drafts)[number];
-const validatorFor = (target: Draft = "draft-2020-12", options: Options = {}) =>
-  target === "draft-2020-12"
-    ? new Ajv2020({ strict: false, ...options })
-    : new Ajv({ strict: false, ...options });
+const closedObjectSchema = (
+  properties: Record<string, unknown>,
+  required: string[],
+) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
 
 const contractFrom = (family: readonly ToolContract[], name: string) => {
   const contract = family.find((entry) => entry.name === name);
@@ -309,12 +311,7 @@ describe("root input presentation", () => {
       ["__proto__", { type: "string" }],
       ["constructor", { type: "number" }],
     ]);
-    const branch = {
-      type: "object",
-      properties: fields,
-      required: ["__proto__"],
-      additionalProperties: false,
-    };
+    const branch = closedObjectSchema(fields, ["__proto__"]);
     const presented = presentInputJsonSchema(
       { anyOf: [branch, branch] },
       (property) => `Parameter ${property}`,
@@ -561,24 +558,20 @@ describe("advertised Boolean schema composition", () => {
       properties: {
         selection: {
           oneOf: [
-            {
-              type: "object",
-              properties: {
+            closedObjectSchema(
+              {
                 source: { type: "string" },
                 mode: { type: "boolean", const: false },
               },
-              required: ["source", "mode"],
-              additionalProperties: false,
-            },
-            {
-              type: "object",
-              properties: {
+              ["source", "mode"],
+            ),
+            closedObjectSchema(
+              {
                 target: { type: "string" },
                 mode: { type: "boolean", const: true },
               },
-              required: ["target", "mode"],
-              additionalProperties: false,
-            },
+              ["target", "mode"],
+            ),
           ],
         },
       },
@@ -700,18 +693,8 @@ it.each(["$ref", "$dynamicRef"])(
   (keyword) => {
     const source = {
       anyOf: [
-        {
-          type: "object",
-          properties: { end: { const: "done" } },
-          required: ["end"],
-          additionalProperties: false,
-        },
-        {
-          type: "object",
-          properties: { next: { [keyword]: "#" } },
-          required: ["next"],
-          additionalProperties: false,
-        },
+        closedObjectSchema({ end: { const: "done" } }, ["end"]),
+        closedObjectSchema({ next: { [keyword]: "#" } }, ["next"]),
       ],
     };
     const presented = presentInputJsonSchema(source, () => undefined);
@@ -732,25 +715,16 @@ describe("root union default presentation", () => {
   it("preserves a required prototype-named field in a group-only object", () => {
     const canonical = {
       anyOf: [
-        {
-          type: "object",
-          properties: { text: { type: "string" } },
-          required: ["text"],
-          additionalProperties: false,
-        },
-        {
-          type: "object",
-          properties: {
-            config: {
-              type: "object",
-              properties: { ["__proto__"]: { type: "string", default: "" } },
-              required: ["__proto__"],
-              additionalProperties: false,
-            },
+        closedObjectSchema({ text: { type: "string" } }, ["text"]),
+        closedObjectSchema(
+          {
+            config: closedObjectSchema(
+              { ["__proto__"]: { type: "string", default: "" } },
+              ["__proto__"],
+            ),
           },
-          required: ["config"],
-          additionalProperties: false,
-        },
+          ["config"],
+        ),
       ],
     };
     const advertised = presentInputJsonSchema(canonical, () => undefined);
@@ -824,15 +798,9 @@ describe("root union default presentation", () => {
             ? "http://json-schema.org/draft-07/schema#"
             : "https://json-schema.org/draft/2020-12/schema",
         anyOf: [
-          {
-            type: "object",
-            properties: { text: { type: "string" } },
-            required: ["text"],
-            additionalProperties: false,
-          },
-          {
-            type: "object",
-            properties: {
+          closedObjectSchema({ text: { type: "string" } }, ["text"]),
+          closedObjectSchema(
+            {
               normalization: {
                 $id: "https://example.test/normalization",
                 type: "object",
@@ -843,9 +811,8 @@ describe("root union default presentation", () => {
                 default: { rules: { type: "string" } },
               },
             },
-            required: ["normalization"],
-            additionalProperties: false,
-          },
+            ["normalization"],
+          ),
         ],
       };
       const advertised = presentInputJsonSchema(canonical, () => undefined);

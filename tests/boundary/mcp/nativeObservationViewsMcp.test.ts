@@ -8,10 +8,12 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ok } from "../../../src/domain/result.js";
 import { z } from "zod";
 import { afterAll, expect, it } from "vitest";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS } from "../../../src/domain/native/nativeObservation.js";
+import { nativeCallGraphSchema } from "../../../src/domain/native/nativeCallGraph.js";
+import { NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS } from "../../../src/domain/native/nativeOperations.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
@@ -276,3 +278,250 @@ it("follows native overflow continuations through MCP without repeating provider
     if (!closed.ok) throw closed.error;
   }
 });
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves native-observation and native-context rows across %s byte-bounded MCP pages",
+  async (mode) => {
+    const specs =
+      mode === "ordinary"
+        ? Array.from({ length: 16 }, (_, idx) => ({
+            address: `0x${(0x2000 + idx * 0x10).toString(16)}`,
+            callee: `0x${String(idx)}_${"a".repeat(45_000)}`,
+            note: `note_${String(idx)}_${"b".repeat(45_000)}`,
+            evLim: `elim_${String(idx)}_${"e".repeat(90_000)}`,
+            resLim: `rlim_${String(idx)}_${"r".repeat(90_000)}`,
+          }))
+        : [
+            {
+              address: "0x2000",
+              callee: "0xhead",
+              note: "n_head",
+              evLim: "el_head",
+              resLim: "rl_head",
+            },
+            {
+              address: "0x2010",
+              callee: `0xbig_${"x".repeat(1_200_000)}`,
+              note: `n_big_${"z".repeat(100)}`,
+              evLim: `el_big_${"y".repeat(1_200_000)}`,
+              resLim: `rl_big_${"w".repeat(1_200_000)}`,
+            },
+            {
+              address: "0x2020",
+              callee: "0xtail",
+              note: "n_tail",
+              evLim: "el_tail",
+              resLim: "rl_tail",
+            },
+          ];
+    const graph = nativeCallGraphSchema.parse({
+      graph: {
+        "0": specs.map((spec) => ({
+          address: spec.address,
+          status: "ok" as const,
+          calls: [spec.callee],
+          relationship_coverage: { status: "complete" as const },
+          limitations: [spec.note],
+        })),
+      },
+      limitations: specs.map((spec) => spec.resLim),
+    });
+    const parent = createEvidence(
+      { kind: "unknown", reason: "not-observed" },
+      { id: "nobs-mcp-test", name: "Native Obs MCP", version: "1" },
+      {
+        predicateType: "rea.analysis",
+        operation: "get_call_graph",
+        parameters: { address: "0x2000" },
+        result: graph,
+        limitations: specs.map((spec) => spec.evLim),
+      },
+    );
+    const session = createTestBinarySession(() => {
+      throw new Error("selected views must not start a live provider");
+    });
+    const server = createServer({ kind: "session", session });
+    const client = new Client(
+      { name: "nobs-byte-budget", version: "1" },
+      { jsonSchemaValidator: validation },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      expect(session.recordEvidence(parent).ok).toBe(true);
+      const source = {
+        kind: "retained-evidence",
+        evidence_id: parent.evidence_id,
+      };
+
+      const summaryReply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: { source, view: { kind: "summary" } },
+      });
+      expect(summaryReply.isError, JSON.stringify(summaryReply)).not.toBe(true);
+      const summaryPage = analysisViewResultSchema.parse(
+        parseEvidence(summaryReply.structuredContent).normalized_result,
+      );
+      if (
+        summaryPage.kind !== "summary" ||
+        summaryPage.parent_operation !== "get_call_graph"
+      )
+        throw new Error("Expected get_call_graph summary");
+      const summaryBytes = Buffer.byteLength(JSON.stringify(summaryPage));
+      if (mode === "ordinary")
+        expect(summaryBytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+      expect(summaryPage.summary.observations).toBe(specs.length);
+      expect(summaryPage.coverage.total).toBe(specs.length);
+      expect(summaryPage.coverage.examined).toBe(summaryPage.items.rows.length);
+      expect(summaryPage.items.rows.length).toBeGreaterThan(0);
+      expect(summaryPage.items.rows.length).toBeLessThan(specs.length);
+      expect(summaryPage.coverage.next_offset).toBe(
+        mode === "oversized-singleton" ? 1 : summaryPage.items.rows.length,
+      );
+      expect(
+        summaryPage.items.rows.map((row) => {
+          if (row.status !== "ok") throw new Error("Expected ok graph row");
+          return {
+            address: row.address,
+            calls: row.calls,
+            note: summaryPage.items.messages[row.limitation_ids![0]!]!,
+          };
+        }),
+      ).toEqual(
+        specs.slice(0, summaryPage.items.rows.length).map((spec) => ({
+          address: spec.address,
+          calls: [spec.callee],
+          note: spec.note,
+        })),
+      );
+
+      const obsRows: Array<{
+        address: string;
+        calls: readonly string[];
+        note: string;
+      }> = [];
+      const obsOffsets: Array<number | null> = [];
+      const obsBytes: number[] = [];
+      const obsSizes: number[] = [];
+      let obsNext: number | null = 0;
+      while (obsNext !== null) {
+        const reply = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source,
+            view: { kind: "native-observation", offset: obsNext, limit: 64 },
+          },
+        });
+        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+        const page = analysisViewResultSchema.parse(
+          parseEvidence(reply.structuredContent).normalized_result,
+        );
+        if (
+          page.kind !== "native-observation" ||
+          page.parent_operation !== "get_call_graph"
+        )
+          throw new Error("Expected get_call_graph native-observation page");
+        const bytes = Buffer.byteLength(JSON.stringify(page));
+        if (mode === "ordinary")
+          expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+        expect(page.coverage.total).toBe(specs.length);
+        expect(page.items.rows.length).toBeGreaterThan(0);
+        for (const row of page.items.rows) {
+          if (row.status !== "ok") throw new Error("Expected ok graph row");
+          obsRows.push({
+            address: row.address,
+            calls: row.calls,
+            note: page.items.messages[row.limitation_ids![0]!]!,
+          });
+        }
+        obsBytes.push(bytes);
+        obsSizes.push(page.items.rows.length);
+        obsNext = page.coverage.next_offset;
+        obsOffsets.push(obsNext);
+        expect(obsOffsets.length).toBeLessThanOrEqual(specs.length);
+      }
+      if (mode === "oversized-singleton") {
+        expect(obsOffsets).toEqual([1, 2, null]);
+        expect(obsSizes).toEqual([1, 1, 1]);
+        expect(obsBytes[1]).toBeGreaterThan(ANALYSIS_VIEW_PAGE_BYTES);
+        expect(obsBytes[0]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+        expect(obsBytes[2]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+      } else {
+        expect(obsOffsets.length).toBeGreaterThan(1);
+      }
+      expect(obsRows).toEqual(
+        specs.map((spec) => ({
+          address: spec.address,
+          calls: [spec.callee],
+          note: spec.note,
+        })),
+      );
+
+      for (const facet of ["limitations", "result-limitations"] as const) {
+        const expectedTexts = specs.map((spec) =>
+          facet === "limitations" ? spec.evLim : spec.resLim,
+        );
+        const texts: Array<{ source_index: number; text: string }> = [];
+        const offsets: Array<number | null> = [];
+        const bytesList: number[] = [];
+        const sizes: number[] = [];
+        let next: number | null = 0;
+        while (next !== null) {
+          const reply = await client.callTool({
+            name: "inspect_analysis_view",
+            arguments: {
+              source,
+              view: {
+                kind: "native-context",
+                facet,
+                offset: next,
+                limit: 64,
+              },
+            },
+          });
+          expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+          const page = analysisViewResultSchema.parse(
+            parseEvidence(reply.structuredContent).normalized_result,
+          );
+          if (
+            page.kind !== "native-context" ||
+            (page.items.type !== "limitations" &&
+              page.items.type !== "result-limitations") ||
+            page.items.rows === null ||
+            page.coverage === null
+          )
+            throw new Error(`Expected native-context ${facet} page`);
+          const bytes = Buffer.byteLength(JSON.stringify(page));
+          if (mode === "ordinary")
+            expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+          expect(page.coverage.total).toBe(expectedTexts.length);
+          expect(page.items.rows.length).toBeGreaterThan(0);
+          texts.push(...page.items.rows);
+          bytesList.push(bytes);
+          sizes.push(page.items.rows.length);
+          next = page.coverage.next_offset;
+          offsets.push(next);
+          expect(offsets.length).toBeLessThanOrEqual(expectedTexts.length);
+        }
+        if (mode === "oversized-singleton") {
+          expect(offsets).toEqual([1, 2, null]);
+          expect(sizes).toEqual([1, 1, 1]);
+          expect(bytesList[1]).toBeGreaterThan(ANALYSIS_VIEW_PAGE_BYTES);
+          expect(bytesList[0]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+          expect(bytesList[2]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+        } else {
+          expect(offsets.length).toBeGreaterThan(1);
+        }
+        expect(texts).toEqual(
+          expectedTexts.map((text, source_index) => ({ source_index, text })),
+        );
+      }
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+      const closed = await session.close();
+      if (!closed.ok) throw closed.error;
+    }
+  },
+);

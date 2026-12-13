@@ -63,6 +63,26 @@ import {
   viewOptionHelp,
   withoutDefault,
 } from "./contractCliSchemaProjection.js";
+import { isNumericCore } from "./options.js";
+
+/** Take the target path positionally and resolve it against the caller's cwd. */
+export const singleCallerPath = {
+  positionals: ["path"],
+  callerPaths: ["path"],
+} as const;
+
+/** Take one caller path and offer the standard Evidence delivery options. */
+export const pathWithEvidence = {
+  ...singleCallerPath,
+  evidenceDelivery: true,
+} as const;
+
+/** Describe an Evidence command whose only CLI field override is its caller path. */
+export const evidencePath = (description: string, pathDescription: string) => ({
+  description,
+  ...pathWithEvidence,
+  fields: { path: { description: pathDescription } },
+});
 
 /** One contract from a contract group, keeping its exact schema types. */
 export const contractNamed = <
@@ -172,6 +192,7 @@ export const describeContractCommand = <
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
+  const projectedFields = new Set(unprojectedFields);
   for (const field of [
     ...positionals,
     ...callerPaths,
@@ -190,21 +211,11 @@ export const describeContractCommand = <
       throw new Error(`${contract.name}.${field} is filled by the handler`);
     if (fixedFields.has(field))
       throw new Error(`${contract.name}.${field} is fixed by its input branch`);
+    projectedFields.add(field);
   }
   const fieldGroups: Readonly<Record<string, CliFieldGroup | undefined>> =
     projection.fieldGroups ?? {};
   const groupedFields = new Set<string>();
-  const projectedFields = new Set([
-    ...positionals,
-    ...callerPaths,
-    ...jsonTextFields,
-    ...Object.keys(runtimeJsonFields),
-    ...Object.keys(nullFlags),
-    ...Object.keys(projection.flatten ?? {}),
-    ...Object.keys(fieldProjections),
-    ...Object.keys(omitted),
-    ...unprojectedFields,
-  ]);
   for (const group of Object.values(fieldGroups))
     for (const field of group?.fields ?? []) {
       if (!Object.hasOwn(shape, field))
@@ -346,7 +357,7 @@ export const describeContractCommand = <
       booleanFlag: value instanceof z.ZodBoolean,
       cliDefault: projected?.default,
       repeatable: value instanceof z.ZodArray,
-      decimal: value instanceof z.ZodNumber,
+      decimal: isNumericCore(value),
       callerPath,
       delivery,
       jsonText,
@@ -440,7 +451,7 @@ export const describeContractCommand = <
             booleanFlag: value instanceof z.ZodBoolean,
             cliDefault: undefined,
             repeatable: value instanceof z.ZodArray,
-            decimal: value instanceof z.ZodNumber,
+            decimal: isNumericCore(value),
             callerPath,
             delivery: false,
             jsonText: false,

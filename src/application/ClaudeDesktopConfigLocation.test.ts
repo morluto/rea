@@ -333,6 +333,30 @@ describe("Claude Desktop MSIX process view from other roaming folders", () => {
 
 describe("Claude Desktop roaming enumeration budget", () => {
   const entryLimit = 1024;
+
+  const measurePreferredProbes = (
+    files: readonly string[],
+    onListing: (path: string, limit: number | undefined) => void,
+  ) => {
+    const base = roamingFileSystem(files, (path) => path);
+    let inspected = 0;
+    const view = viewOf({
+      ...base,
+      readdir: (path, limit) => {
+        onListing(path, limit);
+        return base.readdir(path, limit);
+      },
+      lstat: (path) => {
+        if (
+          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
+          !path.endsWith(join("Claude", "claude_desktop_config.json"))
+        )
+          inspected += 1;
+        return base.lstat(path);
+      },
+    });
+    return { view, inspected };
+  };
   it("stops inspecting entries once its budget is spent", () => {
     const folders = Array.from({ length: 1500 }, (_, index) =>
       join(`folder-${String(index).padStart(4, "0")}`, "file"),
@@ -406,24 +430,10 @@ describe("Claude Desktop roaming enumeration budget", () => {
     const files = Array.from({ length: 1500 }, (_, index) =>
       join("Claude", `file-${String(index).padStart(4, "0")}.log`),
     );
-    const base = roamingFileSystem(files, (path) => path);
     const listed: number[] = [];
-    let inspected = 0;
-    const view = viewOf({
-      ...base,
-      readdir: (path, limit) => {
-        if (path === join(privateRoaming, "Claude") && limit !== undefined)
-          listed.push(limit);
-        return base.readdir(path, limit);
-      },
-      lstat: (path) => {
-        if (
-          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
-          !path.endsWith(join("Claude", "claude_desktop_config.json"))
-        )
-          inspected += 1;
-        return base.lstat(path);
-      },
+    const { view, inspected } = measurePreferredProbes(files, (path, limit) => {
+      if (path === join(privateRoaming, "Claude") && limit !== undefined)
+        listed.push(limit);
     });
 
     expect(view).toBe("direct");
@@ -438,23 +448,9 @@ describe("Claude Desktop roaming enumeration budget", () => {
       join("Claude", `folder-${String(index).padStart(4, "0")}`, "file"),
     );
     const files = [...folders, join("turborepo", "telemetry.json")];
-    const base = roamingFileSystem(files, (path) => path);
     const listed: Array<{ path: string; limit: number | undefined }> = [];
-    let inspected = 0;
-    const view = viewOf({
-      ...base,
-      readdir: (path, limit) => {
-        listed.push({ path, limit });
-        return base.readdir(path, limit);
-      },
-      lstat: (path) => {
-        if (
-          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
-          !path.endsWith(join("Claude", "claude_desktop_config.json"))
-        )
-          inspected += 1;
-        return base.lstat(path);
-      },
+    const { view, inspected } = measurePreferredProbes(files, (path, limit) => {
+      listed.push({ path, limit });
     });
 
     expect(view).toBe("unknown");

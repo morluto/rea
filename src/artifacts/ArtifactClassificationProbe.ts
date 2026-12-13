@@ -21,20 +21,22 @@ import {
   MAX_PE_OPTIONAL_HEADER_BYTES,
   PE_RECORD_HEADER_BYTES,
 } from "../domain/binaryTarget.js";
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   createAsarHeaderSignatureProbe,
   type FinalAsarHeaderProbeObservation,
 } from "../resources/index.js";
 
 /** Initial bytes required by the other bounded format classifiers. */
-export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES = 8_192;
+export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES =
+  ANDROID_SUPER_RECOGNITION_BYTES;
 /** Final bytes kept for formats identified by a trailer: the DFU suffix. */
 const ARTIFACT_CLASSIFICATION_SUFFIX_BYTES = DFUSE_SUFFIX_BYTES;
 
@@ -299,11 +301,15 @@ export const createArtifactClassificationProbe = (
     }
     return prefix;
   };
-  const signaturePrefixLimit = (): number =>
-    Math.max(
+  let signatureLimit: number | undefined;
+  const signaturePrefixLimit = (): number => {
+    if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
+      return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
+    return (signatureLimit ??= Math.max(
       ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
-      retainedBytes < 12 ? 0 : gzipTarExtraFieldProbeBytes(blocks[0]!),
-    );
+      gzipTarProbePrefixBytes(blocks[0]!),
+    ));
+  };
 
   return {
     get length(): number {

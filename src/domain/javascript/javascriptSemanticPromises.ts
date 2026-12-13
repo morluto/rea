@@ -16,7 +16,7 @@ import {
   resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
@@ -93,9 +93,7 @@ export const collectJavaScriptSemanticPromises = (
       location: range(candidate.node),
       ownerCallableId: candidate.ownerCallableId,
       ...ownership,
-      sourcePromiseIds: [...new Set(sources.promiseIds)].sort(
-        compareUnicodeCodePoints,
-      ),
+      sourcePromiseIds: uniqueSorted(sources.promiseIds),
       sourceResolution: sources.status,
     };
   });

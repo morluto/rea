@@ -20,7 +20,10 @@ import {
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { withDelegatedCleanupOwner } from "../domain/analysisErrorCleanup.js";
+import {
+  withDelegatedCleanupOwner,
+  analysisErrorWithCleanupDependencies,
+} from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -83,12 +86,12 @@ import {
 } from "../resources/index.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   analysisClientFailureContext,
   analysisClientFailureForOperation,
 } from "../providers/AnalysisClientFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 
 const modernTools = [
   "idb_open",
@@ -306,7 +309,7 @@ const idaAttribution = (
 
 /** Serial read-only session whose lifecycle authority excludes an attached GUI. */
 export class IdaSessionClient implements AnalysisClient {
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   #startup: Promise<void> | undefined;
   #closed = false;
   #closing = false;
@@ -347,14 +350,9 @@ export class IdaSessionClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ) {
-    const call = this.#tail.then(() =>
+    return this.#operations.run(() =>
       this.#execute(operation, parameters, options),
     );
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
   }
 
   async executeIfReady(
@@ -364,16 +362,12 @@ export class IdaSessionClient implements AnalysisClient {
   ) {
     if (!this.#ready || this.#closed || this.#closing)
       return Promise.resolve(undefined);
-    const call = this.#tail.then(() => {
+    const call = this.#operations.run(() => {
       if (!this.#ready || this.#closed || this.#closing) return undefined;
       if (isAborted(options?.signal))
         return err(cancelledBy(operation, options?.signal));
       return this.#execute(operation, parameters, options, true);
     });
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
     const result = await waitForAbortable(call, options?.signal);
     return result instanceof AbortedWait
       ? err(cancelledBy(operation, result))
@@ -1026,7 +1020,12 @@ export class IdaSessionClient implements AnalysisClient {
             ? "IDA auto-analysis is incomplete."
             : "IDA auto-analysis readiness is unknown.",
           {
-            retryable: metadata.auto_analysis_ready === false,
+            // Incomplete analysis finishes by itself; unknown readiness
+            // needs the worker inspected first.
+            retry:
+              metadata.auto_analysis_ready === false
+                ? "same_call"
+                : "change_first",
             remediationAction:
               metadata.auto_analysis_ready === false
                 ? "Wait for IDA auto-analysis to complete, then retry the request."
@@ -1149,7 +1148,7 @@ export class IdaSessionClient implements AnalysisClient {
 
   async #closeOnce(): Promise<Result<null, AnalysisError>> {
     this.#closing = true;
-    await this.#tail;
+    await this.#operations.drain();
     if (this.#closed) return ok(null);
     try {
       const workspace = this.#workspace;

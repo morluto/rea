@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { invariantViolation } from "../internalInvariant.js";
 import {
   BinaryFormatFailure,
@@ -5,6 +6,7 @@ import {
   BinaryResourceFailure,
   createFileMappingIndex,
   hasElfMagic,
+  binaryReadFailureMessage as failureMessage,
   isBinaryFormatOrStringLimitFailure,
   type BinaryStringReadLimit,
 } from "../binaryContainer.js";
@@ -172,11 +174,6 @@ const coverage = (
         examined_entries: examined,
         exports,
       };
-
-const failureMessage = (cause: unknown): string => {
-  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
-  throw cause;
-};
 
 /**
  * `.dynsym` entry 0 is the reserved undefined symbol. The gABI requires every
@@ -830,9 +827,7 @@ function* parsePeExportSteps(
       if (functionsReader.u32(functionIndex * 4) === 0) continue;
       const name = nameBytes.toString("latin1");
       retain.text(name);
-      const list = namesByFunction.get(functionIndex) ?? [];
-      list.push(name);
-      namesByFunction.set(functionIndex, list);
+      appendToMapList(namesByFunction, functionIndex, name);
     } catch (cause) {
       issues.push({
         code: "name_unreadable",
@@ -870,6 +865,7 @@ function* parsePeExportSteps(
     const exportNames = namesByFunction.get(index);
     if (exportNames !== undefined)
       for (const name of exportNames) {
+        if (exports.length % 1024 === 0) yield undefined;
         retain.row(target.forwarder);
         exports.push({ name, ordinal, rva, ...target });
       }

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -15,10 +15,6 @@ const SUCCESSFUL_RUN_PAGE_SIZE = 100;
 const MAX_SUCCESSFUL_RUN_PAGES = 3;
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const EMPTY_SELECTION = { runId: "", artifactName: "" };
-const positiveId = (value) =>
-  (typeof value === "string" || typeof value === "number") &&
-  /^[1-9]\d*$/.test(String(value)) &&
-  Number.isSafeInteger(Number(value));
 
 function findTimingRun({
   repository,
@@ -30,7 +26,7 @@ function findTimingRun({
   if (
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "") ||
     !branch ||
-    !positiveId(repositoryId)
+    !isGitHubId(repositoryId)
   )
     return EMPTY_SELECTION;
   const profile = Object.hasOwn(TIER_PROFILES, tier)
@@ -66,17 +62,14 @@ function findTimingRun({
     const candidates = artifacts
       .filter((artifact) => {
         const lineage = artifact?.workflow_run;
-        const age = now - Date.parse(artifact?.created_at);
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
         return (
           artifact?.name === artifactName &&
           artifact?.expired === false &&
-          typeof artifact?.created_at === "string" &&
-          Number.isFinite(age) &&
-          age >= 0 &&
-          age < MAX_AGE_MS &&
-          positiveId(lineage?.id) &&
-          positiveId(lineage?.repository_id) &&
-          positiveId(lineage?.head_repository_id) &&
+          recent &&
+          isGitHubId(lineage?.id) &&
+          isGitHubId(lineage?.repository_id) &&
+          isGitHubId(lineage?.head_repository_id) &&
           lineage.repository_id === lineage.head_repository_id &&
           lineage.repository_id === Number(repositoryId) &&
           typeof lineage.head_sha === "string" &&
@@ -90,12 +83,8 @@ function findTimingRun({
       );
 
     const accepts = (run, artifact) => {
-      const age = now - Date.parse(run?.created_at);
       return (
-        typeof run?.created_at === "string" &&
-        Number.isFinite(age) &&
-        age >= 0 &&
-        age < MAX_AGE_MS &&
+        isRecent(run?.created_at, now, MAX_AGE_MS) &&
         run.id === artifact.workflow_run.id &&
         run.head_sha === artifact.workflow_run.head_sha &&
         run.status === "completed" &&
@@ -103,7 +92,8 @@ function findTimingRun({
         run.workflowPath?.file === ".github/workflows/ci.yml" &&
         events.includes(run.event) &&
         run.head_branch === branch &&
-        run.head_repository?.full_name === repository
+        typeof run.head_repository?.full_name === "string" &&
+        run.head_repository.full_name.toLowerCase() === repository.toLowerCase()
       );
     };
     for (const artifact of candidates.slice(0, MAX_CANDIDATES)) {
@@ -138,7 +128,7 @@ function findTimingRun({
           throw new Error("Missing successful CI run inventory");
         const byId = new Map(
           runs
-            .filter((run) => positiveId(run?.id))
+            .filter((run) => isGitHubId(run?.id))
             .map((run) => [run.id, normalizeWorkflowRun(run)]),
         );
         for (const artifact of candidates) {

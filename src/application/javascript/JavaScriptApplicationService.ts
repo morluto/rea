@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import {
   ArtifactReaderFailure,
+  bindArtifactFileCleanup,
   type ArtifactResourceScope,
   translateArtifactFailure,
 } from "../../resources/index.js";
@@ -22,6 +23,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
+import { hostDescriptorPressure } from "../../process/hostDescriptorPressure.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -197,8 +199,22 @@ export const analyzeJavaScriptApplicationValidated = async (
     }
     // Preserve execution constraints and their completed partial Evidence.
     if (cause instanceof AnalysisError) return err(cause);
-    if (cause instanceof ArtifactReaderFailure)
+    if (cause instanceof ArtifactReaderFailure) {
+      // The directory reader reports an opendir refused for descriptor
+      // exhaustion as I/O; it clears when descriptors are released. The
+      // reader's cleanup leases stay bound to the reported failure.
+      const pressure =
+        cause.reason === "io" && cause.cleanup === undefined
+          ? hostDescriptorPressure(OPERATION, cause.cause, {
+              input_path: input.input_path,
+            })
+          : undefined;
+      if (pressure !== undefined) {
+        bindArtifactFileCleanup(cause, pressure);
+        return err(pressure);
+      }
       return err(translateArtifactFailure(OPERATION, input.input_path, cause));
+    }
     if (cause instanceof z.ZodError)
       return err(
         new AnalysisOutputError(OPERATION, describeResultSchemaFailure(cause), {
@@ -220,20 +236,21 @@ export const analyzeJavaScriptApplicationValidated = async (
         ...(typeof syscall === "string" ? { syscall } : {}),
       };
       return err(
-        cause.code === "EACCES" || cause.code === "EPERM"
-          ? new AnalysisAccessDeniedError(
-              OPERATION,
-              input.input_path,
-              cause.code,
-              { cause, diagnostics },
-            )
-          : new ArtifactOperationError(
-              OPERATION,
-              "io",
-              undefined,
-              cause.message,
-              { cause, diagnostics },
-            ),
+        hostDescriptorPressure(OPERATION, cause, diagnostics) ??
+          (cause.code === "EACCES" || cause.code === "EPERM"
+            ? new AnalysisAccessDeniedError(
+                OPERATION,
+                input.input_path,
+                cause.code,
+                { cause, diagnostics },
+              )
+            : new ArtifactOperationError(
+                OPERATION,
+                "io",
+                undefined,
+                cause.message,
+                { cause, diagnostics },
+              )),
       );
     }
     return err(

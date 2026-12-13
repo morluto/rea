@@ -18,7 +18,6 @@ import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { constants as bufferConstants } from "node:buffer";
 import {
-  imageFileSizeRemediation,
   projectOwnedArtifactInputFailure,
   projectStableArtifactFailure,
   readerIntegrityFailure,
@@ -46,6 +45,11 @@ import {
   type FormatTargetFailure,
 } from "../domain/targetFailure.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
+
+const projectSelectedArtifactFailure = (operation: string, cause: unknown) =>
+  projectAnalysisError(
+    translateArtifactFailure(operation, "/selected/artifact", cause),
+  );
 
 it("projects a Zstandard frame-cap as an adjustable artifact limit", () => {
   expect(
@@ -186,7 +190,7 @@ it.each([
     expect(projectAnalysisError(generic)).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
-      retry: "none",
+      retry_class: "never",
       details: {
         operation: "inspect_artifact",
         path,
@@ -222,16 +226,6 @@ it("leaves opaque operation errors and decode limits with their owning projectio
   ).toBeUndefined();
 });
 
-// The provider ceiling test uses a sparse file and is skipped on Windows.
-it.skipIf(process.platform !== "win32")(
-  "names the fixed image ceiling when the selected budget is already maximal",
-  () => {
-    expect(imageFileSizeRemediation(1024, 1024)).toContain(
-      "no runtime override",
-    );
-  },
-);
-
 it.each([
   { effective: 1, required: bufferConstants.MAX_STRING_LENGTH + 1 },
   { effective: bufferConstants.MAX_STRING_LENGTH, required: undefined },
@@ -244,12 +238,9 @@ it.each([
       "bytes",
       required,
     );
-    const projected = projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_artifact",
-        "/selected/artifact",
-        failure,
-      ),
+    const projected = projectSelectedArtifactFailure(
+      "inspect_artifact",
+      failure,
     );
     expect(projected).toMatchObject({
       retryable: false,
@@ -270,12 +261,14 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
     "count",
     2,
   );
-  const adjustable = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", failure),
+  const adjustable = projectSelectedArtifactFailure(
+    "inspect_artifact",
+    failure,
   );
+  // The same arguments hit the same limit: the caller raises it first.
   expect(adjustable).toMatchObject({
-    code: "partial",
-    retryable: true,
+    code: "resource_constraint",
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
@@ -295,9 +288,7 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
     reason: "Reader descriptor release failed",
     resources: ["owned input descriptor"],
   });
-  const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", wrapped),
-  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected.retryable).toBe(false);
   expect(projected.details).toMatchObject({
     reader_limit: adjustable.details?.reader_limit,
@@ -314,12 +305,9 @@ it.each(["capacity", "file-size", "memory"] as const)(
       "The specific reader allowance was exceeded",
       { boundary },
     );
-    const result = projectAnalysisError(
-      translateArtifactFailure(
-        "inventory_artifact",
-        "/selected/artifact",
-        failure,
-      ),
+    const result = projectSelectedArtifactFailure(
+      "inventory_artifact",
+      failure,
     );
     expect(result).toMatchObject({
       code: "partial",
@@ -332,13 +320,7 @@ it.each(["capacity", "file-size", "memory"] as const)(
       resources: ["handle"],
     });
     expect(
-      projectAnalysisError(
-        translateArtifactFailure(
-          "inventory_artifact",
-          "/selected/artifact",
-          wrapped,
-        ),
-      ),
+      projectSelectedArtifactFailure("inventory_artifact", wrapped),
     ).toMatchObject({
       code: "cleanup_incomplete",
       details: { boundary, cleanup: "incomplete", resources: ["handle"] },
@@ -355,13 +337,7 @@ it("reports a parser limit even when artifact cleanup also fails", () => {
     resources: ["handle"],
   });
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_keyed_archive",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ),
+    projectSelectedArtifactFailure("inspect_keyed_archive", wrapped),
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: {
@@ -391,15 +367,9 @@ it("keeps a fixed reader ceiling's refusal through cleanup wrapping and public p
     unit: "records",
   };
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inspect_artifact",
-        "/selected/artifact",
-        failure,
-      ),
-    ),
+    projectSelectedArtifactFailure("inspect_artifact", failure),
   ).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     retryable: false,
     message: failure.message,
     details: { refusal },
@@ -408,9 +378,7 @@ it("keeps a fixed reader ceiling's refusal through cleanup wrapping and public p
     reason: "close failed",
     resources: ["handle"],
   });
-  const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", wrapped),
-  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected).toMatchObject({
     code: "cleanup_incomplete",
     retryable: false,
@@ -431,9 +399,7 @@ it("keeps producer-owned recovery through cleanup wrapping and public projection
     reason: "Owned staging cleanup needs retry",
     resources: ["owned staging"],
   });
-  const projected = projectAnalysisError(
-    translateArtifactFailure("inspect_artifact", "/selected/artifact", wrapped),
-  );
+  const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected.message).toBe(userMessage);
   expect(projected.remediation.action).toBe(userMessage);
   expect(projected.details?.detail).toBe("Exact command diagnostic");
@@ -461,7 +427,7 @@ it("projects a session digest mismatch as admitted identity, not a retryable cha
       integrity_check: "admitted-identity",
     },
   });
-  expect(projected.retry).toBeUndefined();
+  expect(projected.retry_class).not.toBe("same_call");
 });
 
 it("names the failed integrity check through cleanup wrapping and public projection", () => {
@@ -471,13 +437,7 @@ it("names the failed integrity check through cleanup wrapping and public project
     { integrityCheck: "container-identity" },
   );
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inventory_artifact",
-        "/selected/artifact",
-        failure,
-      ),
-    ),
+    projectSelectedArtifactFailure("inventory_artifact", failure),
   ).toMatchObject({
     details: { reason: "integrity", integrity_check: "container-identity" },
   });
@@ -486,13 +446,7 @@ it("names the failed integrity check through cleanup wrapping and public project
     resources: ["handle"],
   });
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "inventory_artifact",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ),
+    projectSelectedArtifactFailure("inventory_artifact", wrapped),
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: {
@@ -509,13 +463,7 @@ it("names the failed integrity check through cleanup wrapping and public project
     artifactIntegrityDetails("main.js", null, null, true),
   );
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "extract_artifact",
-        "/selected/artifact",
-        unpacked,
-      ),
-    ),
+    projectSelectedArtifactFailure("extract_artifact", unpacked),
   ).toMatchObject({
     details: {
       logical_path: "main.js",
@@ -537,13 +485,7 @@ it("keeps the named integrity check through descriptor cleanup", async () => {
     ),
   );
   expect(
-    projectAnalysisError(
-      translateArtifactFailure(
-        "extract_artifact",
-        "/selected/artifact",
-        wrapped,
-      ),
-    ),
+    projectSelectedArtifactFailure("extract_artifact", wrapped),
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: { integrity_check: "read-coverage", resources: [path] },
@@ -568,7 +510,7 @@ it("reports a reader integrity failure as changed only for a changed check", () 
   expect(projectAnalysisError(changed)).toMatchObject({
     code: "artifact_changed",
     retryable: true,
-    retry: "backoff",
+    retry_class: "same_call",
     message: expect.stringContaining("changed during acquisition"),
     details: {
       path: "/target",
@@ -603,7 +545,7 @@ it("reports a reader integrity failure as changed only for a changed check", () 
       integrity_check: "admitted-identity",
     },
   });
-  expect(stale.retry).toBeUndefined();
+  expect(stale.retry_class).not.toBe("same_call");
 });
 
 // A reader's target reasons mean the bytes; only `path` names the

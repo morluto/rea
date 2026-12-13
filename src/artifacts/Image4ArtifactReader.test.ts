@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -27,12 +28,7 @@ const writeImage = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-img4-", name, bytes);
 
 const readAll = async (reader: Image4ArtifactReader) => {
-  const coverage: unknown[] = [];
-  const entries = [];
-  for await (const entry of reader.entries(undefined, {
-    onCoverage: (value) => coverage.push(value),
-  }))
-    entries.push(entry);
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
   return { entries, coverage, metadata: reader.formatMetadata() };
 };
 

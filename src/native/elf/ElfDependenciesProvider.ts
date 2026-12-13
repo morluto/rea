@@ -1,3 +1,4 @@
+import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import { setImmediate as immediate } from "node:timers/promises";
 import {
   isParseLimit,
@@ -5,27 +6,21 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
-  withStableArtifactHandle,
-  artifactFilePrimaryFacts,
+  closeArtifactScope,
   ArtifactResourceScope,
   assertArtifactReadActive,
 } from "../../resources/index.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   elfDependencyBudgetLimit,
   type ElfDependencies,
   type InspectElfDependenciesInput,
 } from "../../domain/native/elfDependencies.js";
-import { err, ok } from "../../domain/result.js";
 import { ELF_DEPENDENCIES_PROVIDER } from "../../domain/investigationProviders.js";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 
 const OPERATION = "inspect_elf_dependencies";
-const HEADER_PREFIX_BYTES = 4096;
 
 /** Portable parser over one bounded, identity-checked regular file. */
 /**
@@ -37,8 +32,8 @@ export class ElfDependenciesProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEPENDENCIES_PROVIDER,
       OPERATION,
     );
@@ -48,50 +43,32 @@ export class ElfDependenciesProvider {
     input: InspectElfDependenciesInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    let completed: ElfDependencies | undefined;
-    let observed:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        const result = await withStableArtifactHandle<ElfDependencies>(
-          input.path,
-          input.max_file_bytes,
-          {
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            onIdentity: (identity) => {
-              observed = identity;
-            },
-            onVerifiedResult: (value) => {
-              completed = value;
-            },
-          },
-          async (handle) => {
+    return inspectElfArtifact(
+      this.#resources,
+      input,
+      options,
+      async (handle, artifact) => {
+        assertArtifactReadActive(options?.signal);
+        const parsed = await parseElfDependenciesFromHandle(
+          handle,
+          artifact,
+          input,
+          async () => {
+            await immediate();
             assertArtifactReadActive(options?.signal);
-            const parsed = await parseElfDependenciesFromHandle(
-              handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              },
-              input,
-              async () => {
-                await immediate();
-                assertArtifactReadActive(options?.signal);
-              },
-            );
-            assertArtifactReadActive(options?.signal);
-            return parsed;
           },
         );
-        return ok(result);
-      });
-    } catch (cause) {
-      return err(elfDependenciesFailure(cause, input, observed, completed));
-    }
+        assertArtifactReadActive(options?.signal);
+        return parsed;
+      },
+      (cause, observed) =>
+        elfDependenciesFailure(
+          cause,
+          input,
+          observed.identity,
+          observed.completed,
+        ),
+    );
   }
 }
 
@@ -104,10 +81,9 @@ const elfDependenciesFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed?: ElfDependencies,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_DEPENDENCIES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -164,15 +140,8 @@ const elfDependenciesFailure = (
             ),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_DEPENDENCIES_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

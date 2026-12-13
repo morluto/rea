@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { isGitAncestor } from "./git-ancestry.mjs";
 import { normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const repository = process.env.CI_REPOSITORY;
@@ -7,17 +8,6 @@ const branch = process.env.CI_DEFAULT_BRANCH;
 const head = process.env.HEAD_SHA;
 const baselineEvent = process.env.CI_BASELINE_EVENT || "push";
 const shaPattern = /^[0-9a-f]{40}$/i;
-
-function ancestor(base) {
-  try {
-    execFileSync("git", ["merge-base", "--is-ancestor", base, head], {
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function write(base, reason) {
   const output = { base, reason };
@@ -70,7 +60,7 @@ function findBaseline() {
         typeof run?.head_sha === "string" &&
         shaPattern.test(run.head_sha) &&
         run.head_sha.toLowerCase() !== head.toLowerCase() &&
-        ancestor(run.head_sha),
+        isGitAncestor(run.head_sha, head),
     )?.head_sha;
     if (base || runs.length < pageSize) return base;
   }

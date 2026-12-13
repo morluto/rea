@@ -1,4 +1,6 @@
+import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
@@ -13,6 +15,7 @@ import {
   ArtifactResourceScope,
   assertArtifactReadActive,
   ArtifactFileSource,
+  malformedArtifact,
 } from "../resources/index.js";
 import {
   ArtifactStreamLifecycle,
@@ -40,6 +43,7 @@ export const positionalRegionEntry = (
   },
   keyPrefix: string,
   formatMetadata: ArtifactFormatMetadata,
+  limitations: readonly string[] = [],
 ): PositionalArtifactEntry => ({
   path: region.path,
   kind: "file",
@@ -50,7 +54,7 @@ export const positionalRegionEntry = (
   byteOffset: region.offset,
   declaredIntegrity: null,
   unpacked: false,
-  limitations: [],
+  limitations,
   adapterKey: `${keyPrefix}:${region.path}`,
   formatMetadata,
 });
@@ -65,7 +69,41 @@ export interface PositionalArtifactEntries<
   readonly coverage: ArtifactReaderTraversal;
   readonly formatMetadata?: Metadata;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
+  /** Report a stopped traversal after publishing its established prefix. */
+  readonly terminalFailure?: ArtifactReaderFailure;
 }
+
+/** Admit aggregate readable bytes, then project entries from an already parsed layout. */
+export const budgetedPositionalEntries = <
+  Metadata extends ArtifactFormatMetadata,
+>(
+  layout: {
+    readonly regions: readonly {
+      readonly path: string;
+      readonly offset: number;
+      readonly length: number;
+      readonly metadata: ArtifactFormatMetadata;
+    }[];
+    readonly complete: boolean;
+    readonly limitations: readonly string[];
+    readonly metadata: Metadata;
+  },
+  keyPrefix: string,
+  fileSize: number,
+  expandedBytes: number | undefined,
+): PositionalArtifactEntries<Metadata> => {
+  admitPositionalRegionBytes(layout.regions, fileSize, expandedBytes);
+  return {
+    entries: layout.regions.map((region) =>
+      positionalRegionEntry(region, keyPrefix, region.metadata),
+    ),
+    coverage: {
+      status: layout.complete ? "complete" : "unknown",
+      limitations: [...layout.limitations],
+    },
+    formatMetadata: layout.metadata,
+  };
+};
 
 /**
  * Serve entries that are byte ranges of one carrier file. Preparation runs
@@ -78,16 +116,21 @@ export abstract class PositionalArtifactReader<
   Entry extends ArtifactEntry = PositionalArtifactEntry,
 > implements ArtifactReader {
   abstract readonly format: ArtifactReader["format"];
+  protected readonly malformedEntryLabel: string | undefined = undefined;
   readonly #scope = new ArtifactResourceScope();
   readonly #lifecycle: ArtifactStreamLifecycle;
   readonly #label: string;
   readonly #source: ArtifactFileSource;
   readonly #verifySelectedPath: boolean;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.assertOpen(signal),
+  );
   #prepared:
     | {
         readonly entries: ReadonlyMap<string, Entry>;
         readonly coverage: ArtifactReaderTraversal;
+        readonly terminalFailure: ArtifactReaderFailure | undefined;
         readonly formatMetadata: Metadata | undefined;
         readonly containerIntegrity: ArtifactContainerIntegrityPair | undefined;
       }
@@ -122,9 +165,16 @@ export abstract class PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<Metadata, Entry>>;
 
+  formatMetadata(): Metadata | undefined {
+    return this.snapshotMetadata(structuredClone);
+  }
+
   /** Metadata from the same validated preparation that established entries and coverage. */
-  protected get preparedFormatMetadata(): Metadata | undefined {
-    return this.#prepared?.formatMetadata;
+  protected snapshotMetadata(
+    copy: (metadata: Metadata) => Metadata,
+  ): Metadata | undefined {
+    const metadata = this.#prepared?.formatMetadata;
+    return metadata === undefined ? undefined : copy(metadata);
   }
 
   containerIntegrity(): ArtifactContainerIntegrityPair | undefined {
@@ -153,11 +203,7 @@ export abstract class PositionalArtifactReader<
       // The first preparation validates before publishing; cached traversals
       // still need their own freshness admission.
       if (this.#prepared !== undefined) await this.verifyCarrier(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.assertOpen(signal);
     const prepared = this.#prepared;
@@ -177,6 +223,8 @@ export abstract class PositionalArtifactReader<
       yield copyArtifactEntry(entry);
     }
     this.assertOpen(signal);
+    if (prepared.terminalFailure !== undefined)
+      throw new ArtifactTraversalLimitFailure(prepared.terminalFailure);
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -289,6 +337,7 @@ export abstract class PositionalArtifactReader<
     this.#prepared = {
       entries,
       coverage: prepared.coverage,
+      terminalFailure: prepared.terminalFailure,
       formatMetadata: prepared.formatMetadata,
       containerIntegrity: prepared.containerIntegrity,
     };
@@ -304,6 +353,11 @@ export abstract class PositionalArtifactReader<
 
   /** Format-specific failure when a member stream ends before its declared byte count. */
   protected entryEndedEarly(entry: Entry): ArtifactReaderFailure {
+    if (this.malformedEntryLabel !== undefined)
+      return malformedArtifact(
+        this.format,
+        `${this.malformedEntryLabel} ended early: ${entry.path}`,
+      );
     return new ArtifactReaderFailure(
       "integrity",
       `${this.#label} entry ended early: ${entry.path}`,

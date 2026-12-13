@@ -332,19 +332,24 @@ const failure = (
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): Result<never, KunaReadinessFailure> => err({ code, reason, diagnostics });
 
+type InstallationFingerprint = Awaited<ReturnType<typeof hashStableFile>>;
+
 interface InstallationFileObservation {
   readonly phase: "fingerprint" | "identity";
-  readonly completedHash?: { readonly sha256: string; readonly bytes: number };
+  readonly completedHash?: InstallationFingerprint;
   readonly script?: boolean;
-  readonly beforeProbeFingerprint?: {
-    readonly sha256: string;
-    readonly bytes: number;
-  };
+  readonly beforeProbeFingerprint?: InstallationFingerprint;
   readonly probe?: {
     readonly deadlineMs: number;
     readonly output: ReturnType<typeof versionProbeOutput>;
   };
 }
+
+type MutableInstallationFileObservation = {
+  -readonly [
+    Key in keyof InstallationFileObservation
+  ]: InstallationFileObservation[Key];
+};
 
 /** Keep completed file facts attached when cancellation or close failure interrupts inspection. */
 const recordPartialInstallationFileOperation = (
@@ -484,10 +489,7 @@ export const inspectKunaInstallation = async (
 
   assertRegularFileActive(options.signal);
 
-  let beforeProbeFingerprint: {
-    readonly sha256: string;
-    readonly bytes: number;
-  };
+  let beforeProbeFingerprint: InstallationFingerprint;
   const beforeProbeObservation: InstallationFileObservation = {
     phase: "fingerprint",
   };
@@ -620,21 +622,9 @@ export const inspectKunaInstallation = async (
       { command, executable, stdout: probeOutput.stdout.slice(0, 256) },
     );
 
-  let fingerprint: { readonly sha256: string; readonly bytes: number };
+  let fingerprint: InstallationFingerprint;
   let script: boolean;
-  const observed: {
-    phase: "fingerprint" | "identity";
-    completedHash?: { readonly sha256: string; readonly bytes: number };
-    script?: boolean;
-    beforeProbeFingerprint?: {
-      readonly sha256: string;
-      readonly bytes: number;
-    };
-    probe?: {
-      readonly deadlineMs: number;
-      readonly output: ReturnType<typeof versionProbeOutput>;
-    };
-  } = {
+  const observed: MutableInstallationFileObservation = {
     phase: "fingerprint",
     beforeProbeFingerprint,
     probe: { deadlineMs: deadline, output: probeOutput },

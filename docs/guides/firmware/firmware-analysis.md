@@ -8,11 +8,20 @@ that build. Binwalk and Unblob operations run only on Linux; other hosts
 report the capability as unavailable. Verification covers Linux x64.
 No device, root privilege, mount, emulation or execution of extracted programs
 is needed. Arbitrary firmware bytes do not pass native executable admission;
-select a returned ELF separately for supported Ghidra analysis. For bare-metal
-ARM M-profile and RISC-V images with a known load base, use
+select a returned ELF separately for supported Ghidra analysis. When a carved
+firmware blob has no known header or load base, run
+[`inspect_firmware_architecture_candidates`](firmware-architecture-candidates.md)
+first to inspect embedded uImage/ELF declarations, Cortex-M vector-table load
+bases, and instruction-signature margins before choosing `open_binary` inputs.
+For bare-metal ARM M-profile and RISC-V images with a known load base, use
 [`inspect_firmware_vector_table`](firmware-vector-tables.md) to decode system
 exception vectors, external IRQ handler addresses, and optional CMSIS-SVD
-interrupt bindings without opening a session.
+interrupt bindings without opening a session, and use
+[`inspect_firmware_mmio`](firmware-mmio.md) to find the peripheral addresses
+that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmware or kernel target is open in a native provider, use
+[`inspect_procedure_hardware_instructions`](hardware-instruction-channels.md) to
+extract privileged system-register, CSR, special-register, barrier, and x86 port
+I/O instructions from disassembled procedures.
 
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
@@ -118,6 +127,12 @@ extraction. The equivalent CLI options are `--max-volumes`, `--max-files`, and
 `--max-depth`. Unparsed ranges
 within the selection appear in `extraction_gaps` and make extraction partial.
 The gap names the owning volume, file, or section and its source stream.
+A payload that `max_output_files` or `max_output_bytes` kept from publication
+is a `size-truncated` gap whose detail starts with that parameter and its
+value, and the first limitation states how many payloads and bytes the output
+budget withheld, the parameter that stopped them and its maximum. A
+`depth-limited` gap names `max_depth`. A target offset that maps nothing is
+refused with `inspect_uefi_firmware` as the way to find valid offsets.
 
 Each published file records its owning FFS file in `ffs_file` (GUID, UI name,
 type and logical path), or null for bytes outside any mapped file. A whole
@@ -507,8 +522,11 @@ Use `inspect-artifact` / `inspect_artifact` on an ESP32-family app or
 bootloader image, such as an OTA download or app partition, for its chip,
 classified segments, checksum and SHA-256 results, descriptor and Secure Boot
 v2 signature blocks. `extract-artifact` / `extract_artifact` writes one file
-per segment and signature block. Reading is portable and needs no external
-tool. See [ESP images](../../esp-image.md).
+per segment and signature block. For an ESP8266 image, name the chip with
+`--target-format esp8266-image` or `open_binary` `format: "esp8266-image"`;
+REA reads its header, segments and checksum, and never detects one, because
+it shares the ESP32 magic. Reading is portable and needs no external tool.
+See [ESP images](../../esp-image.md).
 
 ## Inspect ESP flash dumps
 
@@ -525,8 +543,9 @@ does not start at flash address 0, select `esp-flash-image` with
 
 Use [`inspect_devicetree`](../../devicetree.md) / `rea inspect-devicetree` on an
 extracted DTB for its node/property tree, reservations, hardware summary and
-selected phandle relationships. FDT v16/v17 inspection is portable and requires
-no external tool or disassembler.
+selected phandle relationships. Inspection supports FDT v16, v17 and later
+versions backwards compatible with v17. It is portable and requires no external
+tool or disassembler.
 
 ## Inspect Intel HEX and S-record images
 
@@ -566,6 +585,48 @@ verifying signatures. Full payloads can reconstruct REPLACE, ZERO and
 REPLACE_ZSTD partition images; delta operations stay inventoried and refuse
 extraction. See [Android OTA update payloads](android-ota-payload.md)
 for header facts, operation types, limits and verification scope.
+
+## Inventory Android dynamic partitions
+
+Run `rea inspect-artifact super.img --json` or call `inspect_artifact` in
+an MCP session opened on the image. REA reads AOSP logical partition metadata
+versions 10.0–10.2 from raw super images and metadata-only templates such as
+`super_empty.img`. For a sparse super image, first use the Android sparse
+image reader's `extract-artifact` workflow and then inspect `image.raw`.
+
+The root reports the selected geometry and metadata copies, their byte offsets,
+and their verified SHA-256 checksums. Each raw slot prefers its primary
+metadata and tries a backup if that copy cannot be decoded. Evidence retains
+failed copy offsets and reasons. An unreadable slot or a backup selected
+after an unsupported primary leaves inventory coverage unknown. Readable
+slots remain available. A template contains one copy without an assigned
+slot. The runtime slot remains unknown.
+
+Each partition records its stored name, attributes, group, and ordered linear
+or zero extents. Group and device flags preserve the retrofit slot-suffix
+declarations alongside the stored names. Undecodable group or device names
+are preserved as hex bytes. REA checks extent lengths against the logical
+block size and counts linear extent bytes toward each group's capacity.
+
+Linear extents report a device-relative physical offset and the availability
+of their range in the selected image. A capture that ends inside or before a
+mapped range retains the primary metadata and marks that range as truncated.
+Partition and extent record offsets locate the declarations in the selected
+metadata copy.
+
+The per-call `artifact_limits.android_super_image` policy defaults to four
+slots, 2 MiB of declared metadata reservation, and 8,192 table records
+across inspected copies. The supported maxima are eight slots, 8 MiB, and
+32,768 records. The metadata reservation includes the primary and backup
+slots of a raw image. If the record budget stops a later slot, the operation
+reports a retryable limit failure and partial Evidence with the verified slots
+and unknown coverage for the remainder. MCP can retain and page this Evidence.
+The limits bound metadata work. REA hashes the entire carrier before reader
+admission and makes another full pass to validate its identity before releasing
+partial Evidence. If that pass fails, REA withholds the Evidence and reports
+the record limit as a secondary diagnostic.
+Partition extraction, EROFS and ext4 decoding, companion-device contents, and
+AVB verification are outside this inventory.
 
 ## Expand Android sparse images
 
@@ -645,3 +706,14 @@ headers declare a Qualcomm hash segment is inventoried as `qualcomm-mbn` with it
 table and per program header hash offsets, while binary target resolution
 still reads it as ELF. Signatures and certificates are located, not verified,
 and hashes are not recomputed. See [Qualcomm MBN images](qualcomm-mbn-images.md).
+
+## Inspect MCUboot images
+
+`inspect-artifact` / `extract-artifact` recognize a little-endian `0x96f3b83d`
+MCUboot image (`imgtool` / Zephyr / Mynewt / ESP-IDF MCUboot builds) by magic
+and refuse legacy `0x96f3b83c` v1 images. Root facts record header sizes, load
+address, flags, version, security counter, image dependencies, inline TLV
+summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
+checks over `header + payload + protected_tlv`. Encrypted images keep
+`payload.bin` marked `encrypted` without exporting wrapped key bytes or
+permitting extraction. See [MCUboot images](mcuboot-images.md).

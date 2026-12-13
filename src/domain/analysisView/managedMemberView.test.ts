@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { z } from "zod";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../contracts/managed/managedWorkflowExamples.js";
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { managedMemberInspectionSchema } from "../managed/managedArtifact.js";
@@ -7,6 +8,7 @@ import {
   managedMembersViewRequestSchema,
   managedMembersViewPageSchema,
 } from "./managedMemberViewSchemas.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectManagedMemberView } from "./managedMemberView.js";
 
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
@@ -17,6 +19,24 @@ const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   sealedResult: true,
   limitations: [],
 });
+
+type MethodRequestOptions = Omit<
+  Extract<
+    z.input<typeof managedMembersViewRequestSchema>,
+    { collection: "methods" }
+  >,
+  "kind" | "collection"
+>;
+
+const methodRequest = (options: MethodRequestOptions) =>
+  managedMembersViewRequestSchema.parse({
+    kind: "managed-members",
+    collection: "methods",
+    ...options,
+  });
+
+const projectMethodPage = (report: unknown, options: MethodRequestOptions) =>
+  projectManagedMemberView(parent(report), methodRequest(options));
 
 it("revalidates mutable managed facts despite a sealed flag and shallow freeze", () => {
   const source = managedMemberInspectionSchema.parse(
@@ -108,9 +128,7 @@ const methodFacts = () => {
 it("intersects exact filters before paging and preserves identity while omitting IL", () => {
   const report = methodFacts();
   const before = JSON.stringify(report);
-  const request = managedMembersViewRequestSchema.parse({
-    kind: "managed-members",
-    collection: "methods",
+  const request = methodRequest({
     names: ["Keep", "Keep"],
     declaring_types: ["Exact.Type"],
     fields: ["name"],
@@ -165,16 +183,11 @@ it("keeps unresolved exact-filter candidates unknown under complete and partial 
       },
       { ...method, name: "Mismatch", declaring_type: null },
     ];
-    const result = projectManagedMemberView(
-      parent(report),
-      managedMembersViewRequestSchema.parse({
-        kind: "managed-members",
-        collection: "methods",
-        names: ["Keep"],
-        declaring_types: ["Exact.Type"],
-        fields: [],
-      }),
-    );
+    const result = projectMethodPage(report, {
+      names: ["Keep"],
+      declaring_types: ["Exact.Type"],
+      fields: [],
+    });
     if (!result.ok) throw result.error;
     if (!("page" in result.value)) throw new Error("Wrong view");
     expect(result.value).toMatchObject({
@@ -193,44 +206,20 @@ it("keeps unresolved exact-filter candidates unknown under complete and partial 
 it("distinguishes empty selectors from omitted selectors and pages projections without filtering", () => {
   const report = methodFacts();
   for (const names of [[], ["keep"]]) {
-    const result = projectManagedMemberView(
-      parent(report),
-      managedMembersViewRequestSchema.parse({
-        kind: "managed-members",
-        collection: "methods",
-        names,
-      }),
-    );
+    const result = projectMethodPage(report, { names });
     if (!result.ok) throw result.error;
     expect(result.value).toMatchObject({
       coverage: { total: 0 },
       page: { rows: [], unresolved_filter_rows: 0 },
     });
   }
-  const result = projectManagedMemberView(
-    parent(report),
-    managedMembersViewRequestSchema.parse({
-      kind: "managed-members",
-      collection: "methods",
-      fields: [],
-      offset: 3,
-      limit: 2,
-    }),
-  );
+  const result = projectMethodPage(report, { fields: [], offset: 3, limit: 2 });
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     coverage: { total: 4, examined: 1 },
     page: { source_count: 4, rows: [{ source_index: 3, token: "0x06000004" }] },
   });
-  const full = projectManagedMemberView(
-    parent(report),
-    managedMembersViewRequestSchema.parse({
-      kind: "managed-members",
-      collection: "methods",
-      offset: 1,
-      limit: 2,
-    }),
-  );
+  const full = projectMethodPage(report, { offset: 1, limit: 2 });
   if (!full.ok) throw full.error;
   expect(full.value).toMatchObject({
     page: { collection: "methods", rows: report.methods.slice(1, 3) },
@@ -423,9 +412,7 @@ it("preserves paging and unknown counts on first and repeated sealed-parent quer
     },
   ];
   for (const { filter, offset, total, unresolved, indices } of cases) {
-    const view = managedMembersViewRequestSchema.parse({
-      kind: "managed-members",
-      collection: "methods",
+    const view = methodRequest({
       ...filter,
       fields: [],
       offset,
@@ -443,4 +430,43 @@ it("preserves paging and unknown counts on first and repeated sealed-parent quer
       });
     }
   }
+});
+
+it("continues byte-limited managed user-string pages", () => {
+  const report = methodFacts();
+  const literals = Array.from({ length: 16 }, (_, index) => ({
+    token: "0x70" + (index + 1).toString(16).padStart(6, "0"),
+    offset: index * 80_002,
+    value: String(index) + ":" + "é".repeat(40_000),
+  }));
+  const input = parent({
+    ...report,
+    user_strings: { state: "complete", issues: [], literals },
+  });
+  const read = (offset: number) => {
+    const result = projectManagedMemberView(
+      input,
+      managedMembersViewRequestSchema.parse({
+        kind: "managed-members",
+        collection: "user_strings",
+        offset,
+        limit: literals.length,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    if (!("page" in result.value))
+      throw new Error("Expected managed member page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(literals.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected continuation");
+  expect(next).toBe(first.page.rows.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.page.rows, ...second.page.rows]).toEqual(literals);
 });

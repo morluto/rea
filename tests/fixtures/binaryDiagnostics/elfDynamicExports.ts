@@ -1,3 +1,5 @@
+import { integerWriter } from "../../../src/native/BinaryInteger.fixture.js";
+
 /** Authored ELF load image whose export tables are declared only by PT_DYNAMIC. */
 export const elfDynamicExportsImage = (
   options: {
@@ -19,19 +21,7 @@ export const elfDynamicExportsImage = (
   const headerBytes = wide ? 64 : 52;
   const bytes = Buffer.alloc(0x800);
   const base = 0x10000;
-  const u16 = (at: number, value: number): void => {
-    if (little) bytes.writeUInt16LE(value, at);
-    else bytes.writeUInt16BE(value, at);
-  };
-  const u32 = (at: number, value: number): void => {
-    if (little) bytes.writeUInt32LE(value, at);
-    else bytes.writeUInt32BE(value, at);
-  };
-  const word = (at: number, value: number): void => {
-    if (!wide) u32(at, value);
-    else if (little) bytes.writeBigUInt64LE(BigInt(value), at);
-    else bytes.writeBigUInt64BE(BigInt(value), at);
-  };
+  const { u16, u32, ptr: word } = integerWriter(bytes, bits, little);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, little ? 1 : 2, 1]);
   u16(16, 3);
   u16(18, options.machine ?? (wide ? (little ? 62 : 21) : 40));

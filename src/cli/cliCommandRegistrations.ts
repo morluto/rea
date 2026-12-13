@@ -29,6 +29,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
         context.logger,
         context.analysis.runDirectAnalysis,
         context.environment,
+        context.javascriptAnalysis,
       ),
   ),
   reverseEngineering: cliRegistrarWithEnvironment(
@@ -103,6 +104,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
   pythonPyc: cliRegistrar(
     () => import("./pythonPycCommands.js"),
     "registerPythonPycCommands",
+  ),
+  baml: cliRegistrar(() => import("./bamlCommands.js"), "registerBamlCommands"),
+  protobufDescriptors: cliRegistrar(
+    () => import("./protobufDescriptorCommands.js"),
+    "registerProtobufDescriptorCommands",
+  ),
+  managedFeatureInventory: cliRegistrar(
+    () => import("./managedFeatureInventoryCommands.js"),
+    "registerManagedFeatureInventoryCommands",
   ),
   debPackage: cliRegistrar(
     () => import("./debPackageCommands.js"),
@@ -221,6 +231,20 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./electronCommands.js"),
     "registerElectronCommands",
   ),
+  javaScriptApplication: plain(
+    () => import("./javascriptApplicationAnalysis.js"),
+    (module, context) =>
+      module.registerJavaScriptApplicationCommand(
+        context.cli,
+        context.logger,
+        context.environment,
+        context.javascriptAnalysis,
+      ),
+  ),
+  javaScriptRuntimeReconciliation: cliRegistrar(
+    () => import("./electronCommands.js"),
+    "registerJavaScriptRuntimeReconciliationCommand",
+  ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
     "registerJavaScriptRuntimeObservationCommands",
@@ -325,6 +349,9 @@ const CLI_FAMILY_REGISTRATIONS: {
     "gpu",
     "rust",
     "pythonPyc",
+    "baml",
+    "protobufDescriptors",
+    "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
     "vsixPackage",
@@ -353,7 +380,11 @@ const CLI_FAMILY_REGISTRATIONS: {
     "advancedBrowser",
     "browserScenario",
   ],
-  electron: ["electron"],
+  electron: [
+    "electron",
+    "javaScriptApplication",
+    "javaScriptRuntimeReconciliation",
+  ],
   "javascript-runtime": ["javaScriptRuntimeObservation"],
   application: [
     "guidance",

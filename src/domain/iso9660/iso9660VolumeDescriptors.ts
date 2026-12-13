@@ -12,6 +12,7 @@ import {
   ISO9660_SECTOR_BYTES,
   ISO9660_STANDARD_IDENTIFIER,
   iso9660DirectoryRecordAt,
+  iso9660HalvesDisagree,
   iso9660LimitFailure,
   iso9660Malformed,
   readBothEndian16,
@@ -27,6 +28,8 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 
+type PrimaryVolume = Readonly<ReturnType<typeof primaryVolume>>;
+
 /**
  * The ISO 9660 volume descriptor set: the primary descriptor, a Joliet
  * supplementary descriptor, and an El Torito boot record. Other
@@ -37,23 +40,10 @@ import {
  * `descriptorCount` and `treeCoverage` are derived from which descriptors
  * were present and admitted.
  */
-export interface Iso9660VolumeDescriptorSet {
-  readonly systemIdentifier: string;
-  readonly volumeIdentifier: string;
-  readonly volumeSetIdentifier: string;
-  readonly publisherIdentifier: string;
-  readonly dataPreparerIdentifier: string;
-  readonly applicationIdentifier: string;
-  readonly volumeSpaceSize: number;
-  readonly volumeSetSize: number;
-  readonly volumeSequenceNumber: number;
-  readonly logicalBlockSize: 2048;
-  readonly pathTableSize: number;
-  readonly creationDate: string | null;
-  readonly modificationDate: string | null;
-  readonly expirationDate: string | null;
-  readonly effectiveDate: string | null;
-  readonly primaryRoot: Iso9660DirectoryRecord;
+export interface Iso9660VolumeDescriptorSet extends Omit<
+  PrimaryVolume,
+  "offset"
+> {
   readonly jolietLevel: 1 | 2 | 3 | null;
   readonly jolietRoot: Iso9660DirectoryRecord | null;
   /** The root of the tree to walk: Joliet when one was admitted. */
@@ -73,22 +63,6 @@ export interface Iso9660VolumeDescriptorSet {
   readonly limitations: readonly string[];
 }
 
-type PrimaryVolume = Omit<
-  Iso9660VolumeDescriptorSet,
-  | "jolietLevel"
-  | "jolietRoot"
-  | "treeRoot"
-  | "nameSource"
-  | "elTorito"
-  | "bootCatalogSector"
-  | "descriptorCount"
-  | "treeCoverage"
-  | "limitations"
-> & {
-  /** Absolute image offset of the primary descriptor. */
-  readonly offset: number;
-};
-
 const EL_TORITO_IDENTIFIER = "EL TORITO SPECIFICATION";
 const ROOT_RECORD_OFFSET = 156;
 const ROOT_RECORD_BYTES = 34;
@@ -103,7 +77,9 @@ const textField = (bytes: Buffer, start: number, end: number): string =>
 /**
  * The descriptor's 34-byte root record: a directory with identifier 0x00,
  * in one extent, on the volume the descriptor declares. A Joliet descriptor
- * may store that identifier as the UCS-2 bytes 00 00.
+ * may store that identifier as the UCS-2 bytes 00 00. Unlike records inside
+ * directory extents, both halves of its data length must agree, as libarchive
+ * requires of a descriptor's root record.
  */
 const rootRecord = (
   sector: Buffer,
@@ -143,6 +119,8 @@ const rootRecord = (
       ...(jolietNul ? { identifierLength: 1 } : {}),
     },
   );
+  if (root.dataLengthBigEndian !== null)
+    throw iso9660HalvesDisagree(base + ROOT_RECORD_OFFSET + 10, "data_length");
   if (root.identifier[0] !== 0)
     throw iso9660Malformed(
       `root directory record identifier is 0x${byteToHex(root.identifier[0]!)}, not 0x00`,
@@ -223,7 +201,7 @@ const jolietLevel = (sector: Buffer): 1 | 2 | 3 | null => {
   return null;
 };
 
-const primaryVolume = (sector: Buffer, base: number): PrimaryVolume => {
+const primaryVolume = (sector: Buffer, base: number) => {
   if (sector[6] !== 1)
     throw iso9660Malformed(
       `primary volume descriptor version ${String(sector[6])} is not 1`,
@@ -233,6 +211,7 @@ const primaryVolume = (sector: Buffer, base: number): PrimaryVolume => {
   admitFileStructureVersion(sector, base);
   const set = volumeSet(sector, base);
   return {
+    /** Absolute image offset of the primary descriptor. */
     offset: base,
     systemIdentifier: textField(sector, 8, 40),
     volumeIdentifier: textField(sector, 40, 72),
