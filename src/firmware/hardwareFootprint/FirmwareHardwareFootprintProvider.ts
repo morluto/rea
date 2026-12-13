@@ -33,7 +33,7 @@ import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
   readAdmittedRange,
   withStableArtifactHandle,
@@ -190,8 +190,8 @@ export class FirmwareHardwareFootprintProvider implements FirmwareHardwareFootpr
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_HARDWARE_FOOTPRINT_PROVIDER,
       OPERATION,
     );

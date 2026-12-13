@@ -20,14 +20,9 @@ import {
   nativeInvestigationProviderSchema,
 } from "../native/nativeInvestigationGraph.js";
 import { ok } from "../result.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
 const page = analysisViewPageFields("interface-builder");
@@ -92,10 +87,6 @@ const tally = (values: readonly string[]): Record<string, number> =>
   Object.fromEntries(sortedCountEntries(countValues(values)));
 
 type InterfaceBuilderReport = z.output<typeof interfaceBuilderAnalysisSchema>;
-const readReport = createAnalysisViewResultReader(
-  interfaceBuilderAnalysisSchema,
-);
-
 /** Every decoded document with graph tallies; rows stay in the retained parent. */
 const summarizeInterfaceBuilder = (
   report: InterfaceBuilderReport,
@@ -126,96 +117,99 @@ const summarizeInterfaceBuilder = (
 };
 
 /** Project retained decode_interface_builder Evidence without reopening archives. */
-export const projectInterfaceBuilderView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof interfaceBuilderViewRequestSchema>
-  >(admitted, "summary", "interface-builder");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Interface Builder decoding supports summary and interface-builder views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const { graph } = report;
-  const subject = evidenceFileTarget(parent);
-  if (
-    graph.target_sha256 !== report.target_sha256 ||
-    (subject !== undefined && subject.sha256 !== report.target_sha256)
-  )
-    return invalidAnalysisViewSubject(
-      "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
-    );
-  const shared = {
-    ...viewParentIdentity(parent, "decode_interface_builder"),
-    artifact: {
-      path:
-        evidenceSubjectDisplay(parent)?.local_path ??
-        report.resource_root?.canonical_path ??
-        "",
-      sha256: report.target_sha256,
-    },
-    ...(report.resource_root === undefined
-      ? {}
-      : { resource_root: report.resource_root }),
-    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
-    unknowns: [
-      "Rows describe recognized archive objects and connections only; unrecognized classes, fields and runtime-created UI remain unknown.",
-      ...(graph.truncated
-        ? [
-            "The decoded graph is incomplete (see coverage and limitations for the cause); page exhaustion does not establish absence of undecoded objects or connections.",
-          ]
-        : []),
-    ],
-  };
-  if (view.kind === "summary") {
-    const { summary, total } = summarizeInterfaceBuilder(
-      report,
-      shared.limitations.length,
-    );
-    return completeSummaryView(shared, view, summary, total);
-  }
-  const document =
-    view.collection === "nodes" || view.collection === "edges"
-      ? view.document
-      : undefined;
-  if (
-    document !== undefined &&
-    !report.documents.some((row) => row.relative_path === document)
-  )
-    return invalidAnalysisView(
-      "Select an exact documents[].relative_path from this decoded report.",
-      "document",
-    );
-  const matches =
-    document === undefined
-      ? undefined
-      : (row: InterfaceBuilderReport["graph"]["nodes" | "edges"][number]) =>
-          row.evidence.some((evidence) => evidence.artifact_path === document);
-  const context = {
-    ...shared,
-    kind: view.kind,
-    view,
-    source_truncated: graph.truncated,
-  };
-  const select = <Row>(rows: readonly Row[], matches?: (row: Row) => boolean) =>
-    selectViewPageWithSingleRowFallback(
-      rows,
+export const projectInterfaceBuilderView = createReportProjector(
+  interfaceBuilderAnalysisSchema,
+  ["summary", "interface-builder"],
+  "Interface Builder decoding supports summary and interface-builder views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof interfaceBuilderViewRequestSchema>,
+    report,
+  ) => {
+    const { graph } = report;
+    const subject = evidenceFileTarget(parent);
+    if (
+      graph.target_sha256 !== report.target_sha256 ||
+      (subject !== undefined && subject.sha256 !== report.target_sha256)
+    )
+      return invalidAnalysisViewSubject(
+        "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
+      );
+    const shared = {
+      ...viewParentIdentity(parent, "decode_interface_builder"),
+      artifact: {
+        path:
+          evidenceSubjectDisplay(parent)?.local_path ??
+          report.resource_root?.canonical_path ??
+          "",
+        sha256: report.target_sha256,
+      },
+      ...(report.resource_root === undefined
+        ? {}
+        : { resource_root: report.resource_root }),
+      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      unknowns: [
+        "Rows describe recognized archive objects and connections only; unrecognized classes, fields and runtime-created UI remain unknown.",
+        ...(graph.truncated
+          ? [
+              "The decoded graph is incomplete (see coverage and limitations for the cause); page exhaustion does not establish absence of undecoded objects or connections.",
+            ]
+          : []),
+      ],
+    };
+    if (view.kind === "summary") {
+      const { summary, total } = summarizeInterfaceBuilder(
+        report,
+        shared.limitations.length,
+      );
+      return completeSummaryView(shared, view, summary, total);
+    }
+    const document =
+      view.collection === "nodes" || view.collection === "edges"
+        ? view.document
+        : undefined;
+    if (
+      document !== undefined &&
+      !report.documents.some((row) => row.relative_path === document)
+    )
+      return invalidAnalysisView(
+        "Select an exact documents[].relative_path from this decoded report.",
+        "document",
+      );
+    const matches =
+      document === undefined
+        ? undefined
+        : (row: InterfaceBuilderReport["graph"]["nodes" | "edges"][number]) =>
+            row.evidence.some(
+              (evidence) => evidence.artifact_path === document,
+            );
+    const context = {
+      ...shared,
+      kind: view.kind,
       view,
-      { matches, project: (row) => row },
-      context,
-      `Interface Builder ${view.collection}`,
-    );
-  const selected =
-    view.collection === "nodes"
-      ? select(graph.nodes, matches)
-      : view.collection === "edges"
-        ? select(graph.edges, matches)
-        : view.collection === "documents"
-          ? select(report.documents)
-          : select(graph.coverage);
-  return ok({ ...context, ...selected });
-};
+      source_truncated: graph.truncated,
+    };
+    const select = <Row>(
+      rows: readonly Row[],
+      matches?: (row: Row) => boolean,
+    ) =>
+      selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project: (row) => row },
+        context,
+        `Interface Builder ${view.collection}`,
+      );
+    const selected =
+      view.collection === "nodes"
+        ? select(graph.nodes, matches)
+        : view.collection === "edges"
+          ? select(graph.edges, matches)
+          : view.collection === "documents"
+            ? select(report.documents)
+            : select(graph.coverage);
+    return ok({ ...context, ...selected });
+  },
+);

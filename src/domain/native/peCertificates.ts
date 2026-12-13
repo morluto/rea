@@ -1,3 +1,7 @@
+import {
+  parameterBudgetSchema,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 import { z } from "zod";
 import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
 import { peImageBaseSchema } from "./peAddressSpace.js";
@@ -14,6 +18,16 @@ const range = z.strictObject({ offset: uint, bytes: uint });
 export const MAX_INSPECT_PE_CERTIFICATE_FILE_BYTES = 536870912;
 /** Hard ceiling on concatenated WIN_CERTIFICATE entries. */
 export const MAX_INSPECT_PE_CERTIFICATE_ENTRIES = 64;
+
+const entryBudget = {
+  minimum: 1,
+  maximum: MAX_INSPECT_PE_CERTIFICATE_ENTRIES,
+  default_value: 8,
+  unit: "count",
+} as const;
+
+export const peCertificateEntryLimit = (effectiveValue: number) =>
+  parameterBudgetLimit("max_entries", entryBudget, effectiveValue);
 
 export const PE_CERTIFICATE_TYPES = [
   "x509",
@@ -54,15 +68,9 @@ export const inspectPeCertificatesInputSchema = z.strictObject({
     .describe(
       "Maximum bytes this reader reads from the artifact: headers, directories and the ranges they reference (default 64 MiB). The file may be larger; its one hashing pass is not counted",
     ),
-  max_entries: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_PE_CERTIFICATE_ENTRIES)
-    .default(8)
-    .describe(
-      "Maximum WIN_CERTIFICATE entries to examine; exceeding the budget fails without partial success",
-    ),
+  max_entries: parameterBudgetSchema(entryBudget).describe(
+    "Maximum WIN_CERTIFICATE entries to examine; exceeding the budget fails without partial success",
+  ),
 });
 
 const distinguishedNameSchema = z.strictObject({

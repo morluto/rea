@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "../domain/result.js";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import type { JsonShape } from "../domain/jsonShape.js";
+import { jsonValueType, type JsonShape } from "../domain/jsonShape.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { jsonLineParts } from "./jsonOutput.js";
 import type { OutputFilterPath } from "./outputFilter.js";
@@ -106,21 +106,9 @@ interface Observation {
 }
 
 const shapeOf = (value: unknown): Shape => {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  const type = typeof value;
-  switch (type) {
-    case "object":
-    case "string":
-    case "boolean":
-    case "number":
-      return type;
-    case "bigint":
-      return "number";
-    default:
-      // JSON omits undefined, functions and symbols.
-      return "absent";
-  }
+  const type = jsonValueType(value);
+  if (type !== "object" || typeof value === "object") return type;
+  return typeof value === "bigint" ? "number" : "absent";
 };
 
 const observe = (
