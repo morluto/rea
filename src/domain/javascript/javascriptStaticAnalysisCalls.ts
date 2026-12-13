@@ -46,6 +46,8 @@ import {
   stringValue,
   semanticStaticPropertyKey,
   semanticStaticPropertyName,
+  staticJavaScriptTruthiness,
+  staticObjectProperty,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import type {
@@ -158,24 +160,39 @@ export const inspectCall = (
   const workerConstructor =
     worker === undefined
       ? undefined
-      : workerConstructorKind(worker.callee, bindings);
+      : workerConstructorKind(worker.callee, bindings, context);
   if (
     workerConstructor !== undefined ||
     name === "Worker" ||
     name.endsWith(".Worker")
-  )
+  ) {
+    // A string path is relative to the document base URL in a browser and
+    // to the process cwd in Node; the analyzed source's artifact location
+    // establishes neither. Only `new URL(path, import.meta.url)` names a
+    // location relative to this module, as does a Node filename built from
+    // the module's own directory.
+    const script =
+      workerConstructor === "browser" ||
+      (workerConstructor === "node" &&
+        worker !== undefined &&
+        nodeWorkerEvalIsOff(worker, context))
+        ? worker
+        : undefined;
+    const moduleUrl =
+      script === undefined ? undefined : moduleUrlSpecifier(script, bindings);
+    const anchoredPath =
+      workerConstructor === "node" &&
+      script !== undefined &&
+      moduleUrl === undefined
+        ? sourceDirectoryWorkerPath(script, context)
+        : undefined;
     addReference(context, {
       node,
       kind: "worker",
-      // A string path is relative to the document base URL in a browser and
-      // to the process cwd in Node; the analyzed source's artifact location
-      // establishes neither. Only `new URL(path, import.meta.url)` names a
-      // location relative to this module.
-      specifier:
-        workerConstructor === undefined || worker === undefined
-          ? undefined
-          : moduleUrlSpecifier(worker, bindings),
+      specifier: moduleUrl ?? anchoredPath,
+      ...(anchoredPath === undefined ? {} : { pathBase: "source-directory" }),
     });
+  }
   // Service worker strings also use the document base URL. The complete called
   // path must retain its platform identity, including the register method.
   if (
@@ -285,9 +302,47 @@ const moduleUrlSpecifier = (
     : undefined;
 };
 
+/** Node runs a Worker filename as its main entrypoint. */
+const sourceDirectoryWorkerPath = (
+  worker: t.NewExpression,
+  context: FindingContext,
+): string | undefined => {
+  const argument = argumentNode(worker.arguments[0]);
+  const path =
+    argument === undefined
+      ? undefined
+      : staticFileExpressionPath(argument, context.pathIntrinsics);
+  return path?.base === "source-directory" ? path.path : undefined;
+};
+
+/**
+ * Node reads `options.eval` as a truthiness test. A truthy value makes a
+ * Worker string code and rejects a URL, so the options must prove it absent
+ * or falsy before either names a script.
+ */
+const nodeWorkerEvalIsOff = (
+  worker: t.NewExpression,
+  context: FindingContext,
+): boolean => {
+  if (worker.arguments.length < 2) return true;
+  const options = argumentNode(worker.arguments[1]);
+  if (options === undefined || t.isSpreadElement(options)) return false;
+  const property = staticObjectProperty(
+    unwrapJavaScriptExpression(options).node,
+    "eval",
+    context.expressionShapes.isNullish,
+  );
+  return (
+    property.status === "missing" ||
+    (property.status === "explicit" &&
+      staticJavaScriptTruthiness(property.value) === false)
+  );
+};
+
 const workerConstructorKind = (
   callee: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
+  context: FindingContext,
 ): "browser" | "node" | undefined => {
   const node = unwrapJavaScriptExpression(callee).node;
   const member =
@@ -303,8 +358,9 @@ const workerConstructorKind = (
   const binding = resolveSemanticBindingState(bindings, root, root.name);
   const [origin] = binding?.directOrigins ?? [];
   // Named ESM exports and module namespace exports are read-only. Default
-  // imports and CommonJS objects can replace Worker, so their identity is unknown.
-  return binding?.runtimeImport === true &&
+  // imports and CommonJS objects can replace Worker, so they need the shared
+  // built-in proof that no same-file write or escape changed it.
+  return (binding?.runtimeImport === true &&
     binding.definitions.length === 1 &&
     binding.directOrigins.length === 1 &&
     origin !== undefined &&
@@ -312,7 +368,10 @@ const workerConstructorKind = (
       origin.specifier === "node:worker_threads") &&
     (member
       ? origin.importedPath.length === 0
-      : origin.importedPath.length === 1 && origin.importedPath[0] === "Worker")
+      : origin.importedPath.length === 1 &&
+        origin.importedPath[0] === "Worker")) ||
+    (binding !== undefined &&
+      context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true)
     ? "node"
     : undefined;
 };
@@ -1278,6 +1337,7 @@ export const addReference = (
       ...(input.loaderAuthority === undefined
         ? {}
         : { loader_authority: input.loaderAuthority }),
+      ...(input.pathBase === undefined ? {} : { path_base: input.pathBase }),
       module_key: null,
       location: range(input.node),
     },
