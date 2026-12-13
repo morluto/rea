@@ -167,10 +167,169 @@ interface ClusterEffectiveDefaults {
 interface ClusterWorkState {
   readonly index: ClusterIndex;
   readonly clusterMemo: Map<number, SvdClusterTemplate>;
-  readonly defaultsMemo: Map<number, ClusterEffectiveDefaults>;
+  readonly accessMemo: Map<number, SvdAccessMode>;
+  readonly bitWidthMemo: Map<number, number | null>;
   readonly visiting: Set<number>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
+}
+
+interface PropertyTask {
+  readonly node: ClusterNode;
+  readonly baseNode: ClusterNode | null;
+  readonly stage: "enter" | "finish";
+  readonly baseTainted: boolean;
+  readonly parentTainted: boolean;
+}
+
+function* resolveClusterPropertySteps<T>(
+  ws: ClusterWorkState,
+  startNode: ClusterNode,
+  memo: Map<number, T | null>,
+  readOwn: (node: ClusterNode) => T | null,
+): Generator<"step", Result<T | null, ParseFailureError<"limit">>, void> {
+  if (memo.has(startNode.id)) return ok(memo.get(startNode.id) ?? null);
+
+  const stack: PropertyTask[] = [
+    {
+      node: startNode,
+      baseNode: null,
+      stage: "enter",
+      baseTainted: false,
+      parentTainted: false,
+    },
+  ];
+  const visiting = new Set<number>();
+  const localValues = new Map<number, T | null>();
+  const localTainted = new Set<number>();
+  const taintedNullIds: number[] = [];
+  let steps = 0;
+
+  while (stack.length > 0) {
+    if ((++steps & 0x3ff) === 0) yield "step";
+    const task = stack.pop()!;
+    const { node } = task;
+    if (task.stage === "finish") {
+      visiting.delete(node.id);
+      if (memo.has(node.id) || localValues.has(node.id)) continue;
+      const baseVal =
+        task.baseNode === null
+          ? null
+          : (memo.get(task.baseNode.id) ??
+            localValues.get(task.baseNode.id) ??
+            null);
+      const parentVal =
+        node.parent === null
+          ? null
+          : (memo.get(node.parent.id) ??
+            localValues.get(node.parent.id) ??
+            null);
+      const val = baseVal ?? parentVal;
+      const baseDepTainted =
+        task.baseTainted ||
+        (task.baseNode !== null && localTainted.has(task.baseNode.id));
+      const parentDepTainted =
+        task.parentTainted ||
+        (node.parent !== null && localTainted.has(node.parent.id));
+      const tainted =
+        val === null
+          ? baseDepTainted || parentDepTainted
+          : baseVal === null && baseDepTainted;
+      localValues.set(node.id, val);
+      if (tainted) {
+        localTainted.add(node.id);
+        if (val === null) taintedNullIds.push(node.id);
+      } else {
+        memo.set(node.id, val);
+      }
+      continue;
+    }
+
+    if (memo.has(node.id) || localValues.has(node.id)) continue;
+    if (visiting.has(node.id)) continue;
+
+    const lim = chargeSvdChars(ws.budget, 4);
+    if (lim !== null) return err(lim);
+
+    const own = readOwn(node);
+    if (own !== null) {
+      memo.set(node.id, own);
+      localValues.set(node.id, own);
+      continue;
+    }
+
+    let baseNode: ClusterNode | null = null;
+    let baseTainted = false;
+    if (node.tpl.derivedFrom !== null) {
+      const foundRes = yield* lookupDerivedClusterTargetSteps(
+        ws.index,
+        node,
+        ws.budget,
+      );
+      if (!foundRes.ok) return foundRes;
+      if (foundRes.value !== null) {
+        if (visiting.has(foundRes.value.id)) {
+          baseTainted = true;
+        } else {
+          baseNode = foundRes.value;
+        }
+      }
+    }
+
+    let parentTainted = false;
+    let pushParent = false;
+    if (node.parent !== null) {
+      if (visiting.has(node.parent.id)) {
+        parentTainted = true;
+      } else if (
+        !memo.has(node.parent.id) &&
+        !localValues.has(node.parent.id)
+      ) {
+        pushParent = true;
+      }
+    }
+
+    visiting.add(node.id);
+    stack.push({
+      node,
+      baseNode,
+      stage: "finish",
+      baseTainted,
+      parentTainted,
+    });
+    if (pushParent) {
+      stack.push({
+        node: node.parent!,
+        baseNode: null,
+        stage: "enter",
+        baseTainted: false,
+        parentTainted: false,
+      });
+    }
+    if (
+      baseNode !== null &&
+      !memo.has(baseNode.id) &&
+      !localValues.has(baseNode.id)
+    ) {
+      stack.push({
+        node: baseNode,
+        baseNode: null,
+        stage: "enter",
+        baseTainted: false,
+        parentTainted: false,
+      });
+    }
+  }
+
+  const resolved =
+    memo.get(startNode.id) ?? localValues.get(startNode.id) ?? null;
+  if (!memo.has(startNode.id)) memo.set(startNode.id, resolved);
+  if (resolved === null) {
+    for (const id of taintedNullIds) {
+      if (!memo.has(id)) memo.set(id, null);
+    }
+  }
+  return ok(resolved);
 }
 
 function* resolveClusterEffectiveDefaultsSteps(
@@ -181,95 +340,24 @@ function* resolveClusterEffectiveDefaultsSteps(
   Result<ClusterEffectiveDefaults, ParseFailureError<"limit">>,
   void
 > {
-  const existing = ws.defaultsMemo.get(startNode.id);
-  if (existing !== undefined) return ok(existing);
-
-  interface DefaultTask {
-    readonly node: ClusterNode;
-    readonly baseNode: ClusterNode | null;
-    readonly stage: "enter" | "finish";
-  }
-
-  const stack: DefaultTask[] = [
-    { node: startNode, baseNode: null, stage: "enter" },
-  ];
-  const visiting = new Set<number>();
-  let steps = 0;
-
-  while (stack.length > 0) {
-    if ((++steps & 0x3ff) === 0) yield "step";
-    const task = stack.pop()!;
-    const { node } = task;
-    if (task.stage === "finish") {
-      visiting.delete(node.id);
-      if (ws.defaultsMemo.has(node.id)) continue;
-      const baseDef =
-        task.baseNode === null
-          ? undefined
-          : ws.defaultsMemo.get(task.baseNode.id);
-      const parentDef =
-        node.parent === null ? undefined : ws.defaultsMemo.get(node.parent.id);
-      ws.defaultsMemo.set(node.id, {
-        access:
-          node.tpl.ownAccess ?? baseDef?.access ?? parentDef?.access ?? null,
-        bitWidth:
-          node.tpl.ownBitWidth ??
-          baseDef?.bitWidth ??
-          parentDef?.bitWidth ??
-          null,
-      });
-      continue;
-    }
-
-    if (ws.defaultsMemo.has(node.id)) continue;
-    if (visiting.has(node.id)) {
-      ws.defaultsMemo.set(node.id, {
-        access: node.tpl.ownAccess,
-        bitWidth: node.tpl.ownBitWidth,
-      });
-      continue;
-    }
-
-    const lim = chargeSvdChars(ws.budget, 4);
-    if (lim !== null) return err(lim);
-
-    if (node.tpl.ownAccess !== null && node.tpl.ownBitWidth !== null) {
-      ws.defaultsMemo.set(node.id, {
-        access: node.tpl.ownAccess,
-        bitWidth: node.tpl.ownBitWidth,
-      });
-      continue;
-    }
-
-    let baseNode: ClusterNode | null = null;
-    if (node.tpl.derivedFrom !== null) {
-      const foundRes = yield* lookupDerivedClusterTargetSteps(
-        ws.index,
-        node,
-        ws.budget,
-      );
-      if (!foundRes.ok) return foundRes;
-      if (foundRes.value !== null && !visiting.has(foundRes.value.id)) {
-        baseNode = foundRes.value;
-      }
-    }
-
-    visiting.add(node.id);
-    stack.push({ node, baseNode, stage: "finish" });
-    if (node.parent !== null && !ws.defaultsMemo.has(node.parent.id)) {
-      stack.push({ node: node.parent, baseNode: null, stage: "enter" });
-    }
-    if (baseNode !== null && !ws.defaultsMemo.has(baseNode.id)) {
-      stack.push({ node: baseNode, baseNode: null, stage: "enter" });
-    }
-  }
-
-  return ok(
-    ws.defaultsMemo.get(startNode.id) ?? {
-      access: startNode.tpl.ownAccess,
-      bitWidth: startNode.tpl.ownBitWidth,
-    },
+  const accessRes = yield* resolveClusterPropertySteps(
+    ws,
+    startNode,
+    ws.accessMemo,
+    (node) => node.tpl.ownAccess,
   );
+  if (!accessRes.ok) return accessRes;
+  const bitWidthRes = yield* resolveClusterPropertySteps(
+    ws,
+    startNode,
+    ws.bitWidthMemo,
+    (node) => node.tpl.ownBitWidth,
+  );
+  if (!bitWidthRes.ok) return bitWidthRes;
+  return ok({
+    access: accessRes.value,
+    bitWidth: bitWidthRes.value,
+  });
 }
 
 function* finishClusterNodeTaskSteps(
@@ -377,7 +465,8 @@ function* resolvePeripheralRootScopesSteps(
   const ws: ClusterWorkState = {
     index,
     clusterMemo: new Map(),
-    defaultsMemo: new Map(),
+    accessMemo: new Map(),
+    bitWidthMemo: new Map(),
     visiting: new Set(),
     unresolved,
     budget,

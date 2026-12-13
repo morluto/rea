@@ -580,5 +580,51 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
         expect(otherR.spec.fields.map((f) => f.name)).toEqual(["HI"]);
       }
     }
+
+    // Independent property dependencies across A (derivedFrom=B, read-only) -> B (derivedFrom=A.SUB) -> A.SUB (64-bit, R with HI40)
+    // must resolve access and bit-width separately without permanently caching null width on A.
+    const splitPropsSvd = `<device><size>32</size><peripherals>
+      <peripheral>
+        <name>P</name>
+        <baseAddress>0x40000000</baseAddress>
+        <registers>
+          <cluster derivedFrom="B">
+            <name>A</name>
+            <addressOffset>0x0</addressOffset>
+            <access>read-only</access>
+            <cluster>
+              <name>SUB</name>
+              <addressOffset>0x20</addressOffset>
+              <size>64</size>
+              <register>
+                <name>R</name>
+                <addressOffset>0x0</addressOffset>
+                <fields>
+                  <field><name>HI40</name><bitOffset>40</bitOffset><bitWidth>4</bitWidth></field>
+                </fields>
+              </register>
+            </cluster>
+          </cluster>
+          <cluster derivedFrom="A.SUB">
+            <name>B</name>
+            <addressOffset>0x100</addressOffset>
+          </cluster>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const splitPropsCat = parseSvdBitfieldCatalog({ svdXml: splitPropsSvd });
+    expect(splitPropsCat.ok).toBe(true);
+    if (splitPropsCat.ok) {
+      expect(splitPropsCat.value.unresolvedDerivedFrom).toEqual([]);
+      for (const addr of [0x4000_0000n, 0x4000_0020n, 0x4000_0100n]) {
+        const entry = splitPropsCat.value.byAddress.get(addr);
+        expect(entry?.ambiguous).toBe(false);
+        if (entry?.ambiguous === false) {
+          expect(entry.spec.registerAccess).toBe("read-only");
+          expect(entry.spec.byteWidth).toBe(8);
+          expect(entry.spec.fields.map((f) => f.name)).toEqual(["HI40"]);
+        }
+      }
+    }
   });
 });
