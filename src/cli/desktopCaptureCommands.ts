@@ -285,6 +285,12 @@ const withheldRequestOf = (
       : absoluteCallerPath(options.withheldCopy),
 });
 
+const captureFolderArguments = {
+  capture: localPathStringSchema.describe(
+    "Folder written by capture-desktop-application",
+  ),
+};
+
 /** Register the export of a capture folder as a computer app bundle. */
 const registerDesktopExportCommand = (
   cli: CliInstance,
@@ -295,9 +301,7 @@ const registerDesktopExportCommand = (
     description:
       "Export a desktop application capture folder as an agentenv computer app bundle: class, env.toml, skill and seed",
     args: z.object({
-      capture: localPathStringSchema.describe(
-        "Folder written by capture-desktop-application",
-      ),
+      ...captureFolderArguments,
       directory: localPathStringSchema.describe(
         "New or empty bundle directory",
       ),
@@ -410,11 +414,7 @@ const registerDesktopTaskCommand = (
   registerCliCommand(cli, CLI_COMMANDS.describeDesktopApplicationTask, {
     description:
       "Describe how a desktop application capture's files changed from the seed checkpoint to the end, with suggested checks and a task draft to complete for export-desktop-application --task",
-    args: z.object({
-      capture: localPathStringSchema.describe(
-        "Folder written by capture-desktop-application",
-      ),
-    }),
+    args: z.object(captureFolderArguments),
     options: z.object({ ...checkpointOptions, viewPolicy: viewPolicyOption }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
@@ -456,11 +456,7 @@ const registerDesktopStateCommand = (
   registerCliCommand(cli, CLI_COMMANDS.inspectDesktopApplicationState, {
     description:
       "Read a desktop application capture folder into the application's state: roles, typed JSON views of each version and kinds of change",
-    args: z.object({
-      capture: localPathStringSchema.describe(
-        "Folder written by capture-desktop-application",
-      ),
-    }),
+    args: z.object(captureFolderArguments),
     options: z.object({
       viewPolicy: viewPolicyOption,
       statePath: z

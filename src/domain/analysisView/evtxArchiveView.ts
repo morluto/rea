@@ -1,5 +1,4 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { z } from "zod";
 import { evtxArchiveSchema } from "../evtxArchive/evtxArchive.js";
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
@@ -27,25 +26,17 @@ export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
 export const projectEvtxArchiveView = createSummaryReportProjector(
   evtxArchiveSchema,
   "EvtxArchive Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",
-  (parent, view, report) => {
-    const {
-      kind,
-      view: summaryView,
-      ...fields
-    } = artifactSummaryViewFields(view, {
-      artifact: report.artifact,
-      file_version: report.file_version,
-      page: report.page,
-      summary: report.summary,
-      source_coverage: report.source_coverage,
-    });
-    return ok({
-      kind,
-      view: summaryView,
+  (parent, view, report) =>
+    ok({
       ...viewParentIdentity(parent, "inspect_evtx_archive"),
-      ...fields,
+      ...artifactSummaryViewFields(view, {
+        artifact: report.artifact,
+        file_version: report.file_version,
+        page: report.page,
+        summary: report.summary,
+        source_coverage: report.source_coverage,
+      }),
       limitations: boundedViewLimitations(parent, report.limitations),
       unknowns: ["Event XML and payload values are not decoded."],
-    });
-  },
+    }),
 );

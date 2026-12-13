@@ -1,4 +1,4 @@
-import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
+import { pathExists } from "../filesystem/pathExists.js";
 import type {
   DirectAnalysisTool,
   DirectEnhancedToolName,
@@ -25,7 +25,10 @@ import {
 import type { ResolvedSessionOpen } from "./binary/BinarySessionOpen.js";
 import { silentLogger } from "../logger.js";
 import type { Logger } from "pino";
-import { withEvidenceCallerInputPath } from "../domain/evidence.js";
+import {
+  indexEvidenceById,
+  withEvidenceCallerInputPath,
+} from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import {
@@ -54,7 +57,7 @@ import {
 } from "../domain/evidenceErrors.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { access, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import {
   requestsStandaloneDecompile,
@@ -398,9 +401,7 @@ const runAnalysis = async (
     supplied: readonly Evidence[] = [],
   ): Result<null, AnalysisError> => {
     if (!options.includeEvidenceSources) return ok(null);
-    const records = new Map(
-      supplied.map((record) => [record.evidence_id, record]),
-    );
+    const records = indexEvidenceById(supplied);
     const collected = collectInvestigationEvidenceClosure(
       {
         evidenceForAnalysis: (id) =>
@@ -914,7 +915,7 @@ const prepareSnapshot = async (options: {
   >
 > => {
   const { path, snapshotPath, session } = options;
-  if (snapshotPath === undefined || !(await fileExists(snapshotPath)))
+  if (snapshotPath === undefined || !(await pathExists(snapshotPath)))
     return ok({});
   const loaded = await session.readAnalysisSnapshot(
     snapshotPath,
@@ -1002,16 +1003,6 @@ const isWorkflowEvidenceTool = (
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";
-
-const fileExists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch (cause: unknown) {
-    if (reportedSystemCode(cause) === "ENOENT") return false;
-    throw cause;
-  }
-};
 
 const cliError = (
   error: AnalysisError,

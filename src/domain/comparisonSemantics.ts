@@ -20,3 +20,9 @@ export const canonicalJson = (
     throw new TypeError(`${context} could not canonicalize data`);
   return encoded;
 };
+
+/** Compare canonical JSON values when the left value has an encoding. */
+export const sameJsonValue = (left: unknown, right: unknown): boolean => {
+  const encoded = serializeCanonicalValue(left);
+  return encoded !== undefined && encoded === serializeCanonicalValue(right);
+};

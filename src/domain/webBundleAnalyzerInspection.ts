@@ -191,32 +191,11 @@ const inspectNode = (
       });
   }
   if (
-    t.isCallExpression(node) ||
-    t.isOptionalCallExpression(node) ||
-    t.isNewExpression(node)
+    !t.isCallExpression(node) &&
+    !t.isOptionalCallExpression(node) &&
+    !t.isNewExpression(node)
   )
-    inspectCall(
-      script,
-      node,
-      accumulator,
-      openReceiverFacts,
-      isMapLookup,
-      bindings,
-      isXhrRequest,
-    );
-};
-
-const inspectCall = (
-  script: IncludedScript,
-  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  accumulator: AnalysisAccumulator,
-  openReceiverFacts: ReadonlyMap<number, JavaScriptOpenReceiverFact>,
-  isMapLookup: (
-    node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  ) => boolean,
-  bindings: JavaScriptSemanticAnalysisState,
-  isXhrRequest: (node: t.Node) => boolean,
-): void => {
+    return;
   const name = calleeName(node.callee);
   const first = stringValue(node.arguments[0]);
   if (

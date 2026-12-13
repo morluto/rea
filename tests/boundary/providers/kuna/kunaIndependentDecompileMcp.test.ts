@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it as test, vi } from "vitest";
 import { phaseArrival } from "../../../support/lifecycleHarness.js";
@@ -7,7 +6,6 @@ import { composeBinarySession } from "../../../../src/application/binary/BinaryS
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
 import { KunaRunSlots } from "../../../../src/kuna/KunaRunSlots.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { callAdvertisedMcpTool } from "../../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../../fixtures/mcpSchemaValidation.js";
@@ -18,7 +16,11 @@ import {
   setFakeKunaBehavior,
   writeFakeKuna,
 } from "./fakeKuna.js";
-import { FUNCTIONS, unprovenCleanupLauncher } from "./kunaSessionFixture.js";
+import {
+  FUNCTIONS,
+  unprovenCleanupLauncher,
+  writeKunaTarget,
+} from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 const schemas = createMcpSchemaValidation();
@@ -27,8 +29,7 @@ afterAll(() => schemas.clear());
 it("runs a cold independent request without starting a project export", async () => {
   const root = await createTestTempDirectory("rea-kuna-independent-cold-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const provider = new KunaProvider(
     {
       REA_KUNA_COMMAND: kuna,
@@ -148,8 +149,7 @@ it.each(["compact"] as const)(
   async (profile) => {
     const root = await createTestTempDirectory("rea-kuna-independent-");
     const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-    const target = join(root, "program");
-    await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+    const target = await writeKunaTarget(root);
     const provider = new KunaProvider(
       { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, "cache") },
       { platform: process.platform },
@@ -242,8 +242,7 @@ it("retains the independent run slot until an unproven stop is resolved", async 
     functions: FUNCTIONS,
     decompile: "hang",
   });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const unproven = unprovenCleanupLauncher("decompile");
   const provider = new KunaProvider(
     {

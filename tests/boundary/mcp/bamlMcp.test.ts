@@ -1,5 +1,4 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { expect } from "vitest";
 import { BAML_TOOL_CONTRACTS } from "../../../src/contracts/managed/bamlToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
@@ -8,7 +7,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { baml, bamlDocument, knownType } from "../../fixtures/baml.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import {
   testDeliveryEnvironment,
@@ -59,24 +58,15 @@ const gridDocument = (count: number) =>
     baml.elementEnd(),
   );
 
-const write = async (name: string, bytes: Buffer) => {
-  const path = join(await createTestTempDirectory("rea-baml-mcp-"), name);
-  await writeFile(path, bytes);
-  return path;
-};
+const write = (name: string, bytes: Buffer) =>
+  createTestTempFile("rea-baml-mcp-", name, bytes);
 
 mcpTest(
   "advertises inspect_baml and decodes the element tree",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_baml",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_baml");
       const path = await write("main.baml", gridDocument(2));
       const response = await client.callTool({
         name: "inspect_baml",
@@ -153,6 +143,72 @@ mcpTest(
       expect(
         JSON.stringify(response.structuredContent ?? response.content),
       ).toContain("max_elements");
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
+  "reports partial coverage and trailing-byte limitation across complete and summary views",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp, "budgeted");
+    try {
+      const cleanBytes = gridDocument(1);
+      const cleanPath = await write("clean.baml", cleanBytes);
+      const trailingPath = await write(
+        "trailing.baml",
+        Buffer.concat([cleanBytes, Buffer.alloc(16, 0xaa)]),
+      );
+
+      const cleanComplete = await client.callTool({
+        name: "inspect_baml",
+        arguments: { path: cleanPath, detail: "complete" },
+      });
+      expect(cleanComplete.isError).not.toBe(true);
+      const cleanDoc = completeEvidenceSchema.parse(
+        cleanComplete.structuredContent,
+      ).normalized_result;
+      expect(cleanDoc.coverage.status).toBe("complete");
+      expect(cleanDoc.limitations).toEqual([]);
+
+      const trailingComplete = await client.callTool({
+        name: "inspect_baml",
+        arguments: { path: trailingPath, detail: "complete" },
+      });
+      expect(trailingComplete.isError).not.toBe(true);
+      const trailingDoc = completeEvidenceSchema.parse(
+        trailingComplete.structuredContent,
+      ).normalized_result;
+      expect(trailingDoc.coverage.status).toBe("partial");
+      expect(trailingDoc.limitations).toEqual([
+        "16 byte(s) follow DocumentEnd and were not read.",
+      ]);
+
+      const trailingSummary = await client.callTool({
+        name: "inspect_baml",
+        arguments: { path: trailingPath, detail: "summary" },
+      });
+      expect(trailingSummary.isError).not.toBe(true);
+      const summary = contract.outputSchema.parse(
+        trailingSummary.structuredContent,
+      );
+      if (
+        !("kind" in summary.normalized_result) ||
+        summary.normalized_result.kind !== "summary"
+      )
+        throw new Error("Expected retained BAML summary");
+      expect(summary.normalized_result.summary.coverage.status).toBe("partial");
+      const retained = session.evidenceById(
+        summary.normalized_result.parent_evidence_id,
+      );
+      expect(retained).toBeDefined();
+      expect(bamlDocumentSchema.parse(retained?.normalized_result)).toEqual(
+        trailingDoc,
+      );
+      expect(summary.normalized_result.limitations).toEqual([
+        "16 byte(s) follow DocumentEnd and were not read.",
+      ]);
     } finally {
       await session.close();
     }

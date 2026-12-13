@@ -1,9 +1,12 @@
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import { parameterBudgetLimit } from "../parameterBudget.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
@@ -66,19 +69,9 @@ export const mavenGradleReportLimitsSchema = z.strictObject({
   repeated_variant_name_chars: reportLimitField("repeated_variant_name_chars"),
 });
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const mavenGradleReportLimits = (
-  selected?: z.infer<typeof mavenGradleReportLimitsSchema>,
-): MavenGradleReportLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
-  ) as MavenGradleReportLimitField[])
-    resolved[field] =
-      selected?.[field] ??
-      MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].default_value;
-  return resolved as MavenGradleReportLimits;
-};
+export const mavenGradleReportLimits = parameterBudgetDefaultsFor(
+  MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
+);
 
 /** The per-call control that stopped a report, from the schema's bounds. */
 export const mavenGradleReportLimit = (
@@ -283,11 +276,7 @@ const gradleVariantSchema = z.strictObject({
 });
 
 const metadataFacts = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   coordinates: coordinateSchema,
   properties: z.array(
     z.strictObject({
@@ -325,6 +314,13 @@ export const mavenGradleMetadataSchema = z.discriminatedUnion("format", [
     dependency_management: z.array(dependencyFrom("variant-constraints")),
     gradle: z.strictObject({
       format_version: z.string().min(1),
+      component_metadata: z
+        .strictObject({
+          url: z.string().nullable(),
+          url_credentials_redacted: z.boolean(),
+        })
+        .nullable()
+        .exactOptional(),
       created_by_gradle: nullableText,
       variants: z.array(gradleVariantSchema),
     }),

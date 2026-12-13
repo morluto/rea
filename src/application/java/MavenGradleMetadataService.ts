@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { MavenGradleMetadataPort } from "../../ports/java/MavenGradleMetadataPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -9,19 +10,13 @@ import {
 } from "../../domain/java/mavenGradleMetadata.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class MavenGradleMetadataService {
-  constructor(readonly provider: MavenGradleMetadataPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class MavenGradleMetadataService extends ArtifactProviderService<MavenGradleMetadataPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -36,20 +31,10 @@ export class MavenGradleMetadataService {
         invalidOutputMessage:
           "Maven/Gradle metadata provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            selectedParameters(parameters),
-            [
-              {
-                kind: "file-offset-range",
-                start: 0,
-                end: value.artifact.bytes,
-              },
-            ],
-          ),
+        buildEvidence: observedWholeFileEvidenceFor(
+          OPERATION,
+          selectedParameters,
+        ),
       },
       rawInput,
       options,
