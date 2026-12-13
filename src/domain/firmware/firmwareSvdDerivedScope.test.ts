@@ -547,5 +547,38 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
       expect(overridden.spec.byteWidth).toBe(4);
       expect(overridden.spec.fields).toEqual([]);
     }
+
+    // Sibling child A.OTHER deriving from B (where B derives from A.SUB) has no cycle and keeps OTHER.R.
+    const noCycleSvd = `<device><size>32</size><peripherals>
+      <peripheral>
+        <name>P</name>
+        <baseAddress>0x40000000</baseAddress>
+        <registers>
+          <cluster derivedFrom="A.SUB"><name>B</name><addressOffset>0x100</addressOffset></cluster>
+          <cluster>
+            <name>A</name><addressOffset>0x0</addressOffset><access>read-only</access><size>64</size>
+            <cluster>
+              <name>SUB</name><addressOffset>0x10</addressOffset>
+              <register><name>R</name><addressOffset>0x0</addressOffset><fields>
+                <field><name>HI</name><bitOffset>40</bitOffset><bitWidth>4</bitWidth></field>
+              </fields></register>
+            </cluster>
+            <cluster derivedFrom="B"><name>OTHER</name><addressOffset>0x40</addressOffset></cluster>
+          </cluster>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const noCycleCat = parseSvdBitfieldCatalog({ svdXml: noCycleSvd });
+    expect(noCycleCat.ok).toBe(true);
+    if (noCycleCat.ok) {
+      expect(noCycleCat.value.unresolvedDerivedFrom).toEqual([]);
+      const otherR = noCycleCat.value.byAddress.get(0x4000_0040n);
+      expect(otherR?.ambiguous).toBe(false);
+      if (otherR?.ambiguous === false) {
+        expect(otherR.spec.registerAccess).toBe("read-only");
+        expect(otherR.spec.byteWidth).toBe(8);
+        expect(otherR.spec.fields.map((f) => f.name)).toEqual(["HI"]);
+      }
+    }
   });
 });

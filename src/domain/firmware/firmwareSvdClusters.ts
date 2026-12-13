@@ -3,6 +3,7 @@ import { err, ok, type Result } from "../result.js";
 import { buildClusterOwnerLinks } from "./firmwareSvdAddressMap.js";
 import type {
   RawPeripheralTemplate,
+  SvdAccessMode,
   SvdClusterTemplate,
   SvdScopeTemplate,
 } from "./firmwareSvdBitfieldTypes.js";
@@ -158,12 +159,117 @@ interface ClusterNodeTask {
   readonly stage: "enter" | "finish";
 }
 
+interface ClusterEffectiveDefaults {
+  readonly access: SvdAccessMode;
+  readonly bitWidth: number | null;
+}
+
 interface ClusterWorkState {
   readonly index: ClusterIndex;
   readonly clusterMemo: Map<number, SvdClusterTemplate>;
+  readonly defaultsMemo: Map<number, ClusterEffectiveDefaults>;
   readonly visiting: Set<number>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
+}
+
+function* resolveClusterEffectiveDefaultsSteps(
+  ws: ClusterWorkState,
+  startNode: ClusterNode,
+): Generator<
+  "step",
+  Result<ClusterEffectiveDefaults, ParseFailureError<"limit">>,
+  void
+> {
+  const existing = ws.defaultsMemo.get(startNode.id);
+  if (existing !== undefined) return ok(existing);
+
+  interface DefaultTask {
+    readonly node: ClusterNode;
+    readonly baseNode: ClusterNode | null;
+    readonly stage: "enter" | "finish";
+  }
+
+  const stack: DefaultTask[] = [
+    { node: startNode, baseNode: null, stage: "enter" },
+  ];
+  const visiting = new Set<number>();
+  let steps = 0;
+
+  while (stack.length > 0) {
+    if ((++steps & 0x3ff) === 0) yield "step";
+    const task = stack.pop()!;
+    const { node } = task;
+    if (task.stage === "finish") {
+      visiting.delete(node.id);
+      if (ws.defaultsMemo.has(node.id)) continue;
+      const baseDef =
+        task.baseNode === null
+          ? undefined
+          : ws.defaultsMemo.get(task.baseNode.id);
+      const parentDef =
+        node.parent === null ? undefined : ws.defaultsMemo.get(node.parent.id);
+      ws.defaultsMemo.set(node.id, {
+        access:
+          node.tpl.ownAccess ?? baseDef?.access ?? parentDef?.access ?? null,
+        bitWidth:
+          node.tpl.ownBitWidth ??
+          baseDef?.bitWidth ??
+          parentDef?.bitWidth ??
+          null,
+      });
+      continue;
+    }
+
+    if (ws.defaultsMemo.has(node.id)) continue;
+    if (visiting.has(node.id)) {
+      ws.defaultsMemo.set(node.id, {
+        access: node.tpl.ownAccess,
+        bitWidth: node.tpl.ownBitWidth,
+      });
+      continue;
+    }
+
+    const lim = chargeSvdChars(ws.budget, 4);
+    if (lim !== null) return err(lim);
+
+    if (node.tpl.ownAccess !== null && node.tpl.ownBitWidth !== null) {
+      ws.defaultsMemo.set(node.id, {
+        access: node.tpl.ownAccess,
+        bitWidth: node.tpl.ownBitWidth,
+      });
+      continue;
+    }
+
+    let baseNode: ClusterNode | null = null;
+    if (node.tpl.derivedFrom !== null) {
+      const foundRes = yield* lookupDerivedClusterTargetSteps(
+        ws.index,
+        node,
+        ws.budget,
+      );
+      if (!foundRes.ok) return foundRes;
+      if (foundRes.value !== null && !visiting.has(foundRes.value.id)) {
+        baseNode = foundRes.value;
+      }
+    }
+
+    visiting.add(node.id);
+    stack.push({ node, baseNode, stage: "finish" });
+    if (node.parent !== null && !ws.defaultsMemo.has(node.parent.id)) {
+      stack.push({ node: node.parent, baseNode: null, stage: "enter" });
+    }
+    if (baseNode !== null && !ws.defaultsMemo.has(baseNode.id)) {
+      stack.push({ node: baseNode, baseNode: null, stage: "enter" });
+    }
+  }
+
+  return ok(
+    ws.defaultsMemo.get(startNode.id) ?? {
+      access: startNode.tpl.ownAccess,
+      bitWidth: startNode.tpl.ownBitWidth,
+    },
+  );
 }
 
 function* finishClusterNodeTaskSteps(
@@ -193,21 +299,15 @@ function* finishClusterNodeTaskSteps(
     ws.budget,
   );
   if (!merged.ok) return merged.error;
-  let inheritedAccess = baseTpl.ownAccess;
-  let inheritedBitWidth = baseTpl.ownBitWidth;
-  for (
-    let anc = task.target!.parent;
-    anc !== null && (inheritedAccess === null || inheritedBitWidth === null);
-    anc = anc.parent
-  ) {
-    const ancTpl = ws.clusterMemo.get(anc.id) ?? anc.tpl;
-    if (inheritedAccess === null) inheritedAccess = ancTpl.ownAccess;
-    if (inheritedBitWidth === null) inheritedBitWidth = ancTpl.ownBitWidth;
-  }
+  const baseDefRes = yield* resolveClusterEffectiveDefaultsSteps(
+    ws,
+    task.target!,
+  );
+  if (!baseDefRes.ok) return baseDefRes.error;
   ws.clusterMemo.set(node.id, {
     ...node.tpl,
-    ownAccess: node.tpl.ownAccess ?? inheritedAccess,
-    ownBitWidth: node.tpl.ownBitWidth ?? inheritedBitWidth,
+    ownAccess: node.tpl.ownAccess ?? baseDefRes.value.access,
+    ownBitWidth: node.tpl.ownBitWidth ?? baseDefRes.value.bitWidth,
     scope: merged.value,
   });
   return null;
@@ -256,15 +356,8 @@ function* stepClusterNodeTaskSteps(
       stack.push({ node: child, target: null, stage: "enter" });
     }
   }
-  if (target !== null) {
-    for (let anc = target.parent; anc !== null; anc = anc.parent) {
-      if (!ws.clusterMemo.has(anc.id) && !ws.visiting.has(anc.id)) {
-        stack.push({ node: anc, target: null, stage: "enter" });
-      }
-    }
-    if (!ws.clusterMemo.has(target.id)) {
-      stack.push({ node: target, target: null, stage: "enter" });
-    }
+  if (target !== null && !ws.clusterMemo.has(target.id)) {
+    stack.push({ node: target, target: null, stage: "enter" });
   }
   return null;
 }
@@ -284,6 +377,7 @@ function* resolvePeripheralRootScopesSteps(
   const ws: ClusterWorkState = {
     index,
     clusterMemo: new Map(),
+    defaultsMemo: new Map(),
     visiting: new Set(),
     unresolved,
     budget,
