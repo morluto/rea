@@ -962,6 +962,20 @@ export function* indexJavaScriptElectronIdentitySteps(
       ? electronExportPath(origin.importedPath)
       : undefined;
   };
+  const intactExport = (path: readonly (string | null)[]): boolean =>
+    ELECTRON_MODULE.test(path[0] ?? "") &&
+    !writes.covers(["electron", ...path.slice(1)]);
+  const callablePath = (callee: t.Node): readonly string[] | undefined => {
+    const { root, members } = electronMemberPath(callee);
+    const exported = rootExport(root);
+    if (
+      exported !== undefined &&
+      members.every((member): member is string => member !== null) &&
+      (!collectedWrites || intactExport(["electron", ...exported, ...members]))
+    )
+      return ["electron", ...exported, ...members];
+    return undefined;
+  };
   yield* collectJavaScriptIdentityWritesSteps(
     program,
     state.erasedSyntaxNodes,
@@ -976,7 +990,8 @@ export function* indexJavaScriptElectronIdentitySteps(
         exported === undefined
           ? (interop.intrinsicPath(root) ??
             (kind === "member"
-              ? interop.boundIntrinsic(root)?.path
+              ? (interop.boundExternalValuePath(root, callablePath) ??
+                interop.boundIntrinsic(root)?.path)
               : undefined))
           : ["electron", ...exported];
       return path === undefined ? [] : [[...path, ...members]];
@@ -990,9 +1005,6 @@ export function* indexJavaScriptElectronIdentitySteps(
     },
   );
   collectedWrites = true;
-  const intactExport = (path: readonly (string | null)[]): boolean =>
-    ELECTRON_MODULE.test(path[0] ?? "") &&
-    !writes.covers(["electron", ...path.slice(1)]);
   yield* traverseJavaScriptValueAstSteps(program, state.erasedSyntaxNodes, {
     enter: (node) => {
       if (
@@ -1029,17 +1041,6 @@ export function* indexJavaScriptElectronIdentitySteps(
       }
     },
   });
-  const callablePath = (callee: t.Node): readonly string[] | undefined => {
-    const { root, members } = electronMemberPath(callee);
-    const exported = rootExport(root);
-    if (
-      exported !== undefined &&
-      members.every((member): member is string => member !== null) &&
-      intactExport(["electron", ...exported, ...members])
-    )
-      return ["electron", ...exported, ...members];
-    return undefined;
-  };
   const invocationPath = (
     node: t.CallExpression | t.OptionalCallExpression,
   ): readonly string[] | undefined => {

@@ -468,3 +468,28 @@ it.each(["Function.prototype.bind", "electron.ipcMain.handle.bind"])(
     expect(analysis.electron.ipc).toEqual([]);
   },
 );
+
+it.each([
+  "first.bind = replacement",
+  "alias.bind = replacement",
+  'Object.defineProperty(alias, "bind", { value: replacement })',
+])("keeps separate bound IPC identities when %s", (mutation) => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    const { ipcMain } = require("electron");
+    const first = ipcMain.handle.bind(ipcMain);
+    const earlier = first.bind(ipcMain);
+    const alias = first;
+    ${mutation};
+    const rebound = first.bind(ipcMain);
+    const separate = ipcMain.handle.bind(ipcMain);
+    earlier("earlier", () => 1);
+    first("original", () => 1);
+    rebound("unproven", () => 1);
+    separate("separate", () => 1);
+  `);
+  expect(analysis.electron.ipc.map(({ channel }) => channel)).toEqual([
+    "earlier",
+    "original",
+    "separate",
+  ]);
+});

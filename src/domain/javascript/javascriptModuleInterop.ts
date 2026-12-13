@@ -276,11 +276,19 @@ export const createSemanticModuleInterop = (
     );
   };
 
+  // Aliases share one bound value, while different bind calls create separate values.
+  const boundValuePath = (createdAt: t.CallExpression) =>
+    createdAt.start == null || createdAt.end == null
+      ? undefined
+      : ["bound-function", String(createdAt.start), String(createdAt.end)];
+
   const resolveBoundIntrinsic = (
     node: t.Node,
     mayObserve?: IntrinsicReadObserver,
     externalPath?: (node: t.Node) => readonly string[] | undefined,
-  ): JavaScriptIntrinsicInvocation | undefined => {
+  ):
+    | (JavaScriptIntrinsicInvocation & { readonly createdAt: t.CallExpression })
+    | undefined => {
     const capturedCallable = (node: t.Node) => {
       const intrinsic = capturedIntrinsic(node);
       if (intrinsic !== undefined) return intrinsic;
@@ -291,6 +299,8 @@ export const createSemanticModuleInterop = (
     const argumentGroups: t.CallExpression["arguments"][] = [];
     const bindReads: t.Node[] = [];
     let opaqueArguments = false;
+    let createdAt: t.CallExpression | undefined;
+    let boundBindRead: t.Node | undefined;
     let receiver: t.Node | undefined;
     let current = node;
     for (;;) {
@@ -315,6 +325,17 @@ export const createSemanticModuleInterop = (
         continue;
       }
       if (!t.isCallExpression(current)) return undefined;
+      createdAt ??= current;
+      if (boundBindRead !== undefined) {
+        const path = boundValuePath(current);
+        if (path !== undefined)
+          opaqueArguments ||= intrinsicReadChanged(
+            boundBindRead,
+            [...path, "bind"],
+            mayObserve,
+          );
+        boundBindRead = undefined;
+      }
       const { root, members } = electronMemberPath(current.callee);
       let bindTarget = root;
       let bindingArguments: JavaScriptIntrinsicInvocation["arguments"] =
@@ -329,6 +350,7 @@ export const createSemanticModuleInterop = (
         // A direct .bind may continue a bound callable, without discarding members.
         if (!terminal && members.length !== 1) return undefined;
         bindReads.push(captured?.capturedAt ?? current.callee);
+        if (!terminal) boundBindRead = current.callee;
       } else {
         // Reuse the invocation owner for generic call/apply/Reflect.apply of bind.
         const invocation = resolveJavaScriptIntrinsicInvocation(
@@ -389,6 +411,7 @@ export const createSemanticModuleInterop = (
       return {
         kind: opaqueArguments ? "opaque" : "known",
         path,
+        createdAt,
         ...(receiver === undefined ? {} : { receiver }),
         // Rebinding appends arguments to the earlier bound argument list.
         arguments: opaqueArguments
@@ -403,7 +426,7 @@ export const createSemanticModuleInterop = (
     node: t.Node,
     mayObserve?: IntrinsicReadObserver,
     externalPath?: (node: t.Node) => readonly string[] | undefined,
-  ): JavaScriptIntrinsicInvocation | undefined => {
+  ): ReturnType<typeof resolveBoundIntrinsic> => {
     if (activeBoundValues.has(node)) return undefined;
     activeBoundValues.add(node);
     try {
@@ -830,6 +853,15 @@ export const createSemanticModuleInterop = (
         ? intrinsicInvocationFacts(node).invocation
         : resolveIntrinsicInvocation(node, callablePath, mayObserve),
     boundIntrinsic,
+    boundExternalValuePath: (
+      node: t.Node,
+      externalPath: (node: t.Node) => readonly string[] | undefined,
+    ) => {
+      const bound = boundIntrinsic(node, undefined, externalPath);
+      return bound?.path[0] === "electron"
+        ? boundValuePath(bound.createdAt)
+        : undefined;
+    },
     staticString,
     isFreshObject,
     opaqueMutationPath,
