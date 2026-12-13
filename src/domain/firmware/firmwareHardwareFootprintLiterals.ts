@@ -117,12 +117,13 @@ const applyThumbNarrowWord = (
 const scanThumbMovwMovtSteps = function* (
   scanBytes: Buffer,
   confirmedPools: PoolByteBitset,
+  startOffset: number,
   shouldStop: () => boolean,
   onAddress: (addr: bigint) => void,
 ): Generator<"step", number, void> {
   const lowHalf = new Map<number, number>();
-  let off = 0;
-  let nextYield = 0x4000;
+  let off = startOffset;
+  let nextYield = off + 0x4000;
   while (off + 2 <= scanBytes.length && !shouldStop()) {
     if (off >= nextYield) {
       yield "step";
@@ -227,6 +228,7 @@ export function* collectIsaPoolAddressesSteps(options: {
   readonly baseAddress32: number;
   readonly imageBaseAddress32?: number;
   readonly artifactSizeBytes?: number;
+  readonly thumbCodeStartOffset?: number;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
 }): Generator<
@@ -235,6 +237,10 @@ export function* collectIsaPoolAddressesSteps(options: {
   void
 > {
   const { isa, scanBytes, baseAddress32, shouldStop, onAddress } = options;
+  const thumbStart =
+    isa === "arm-thumb"
+      ? Math.min((options.thumbCodeStartOffset ?? 0) & ~1, scanBytes.length)
+      : 0;
   const classifyDestination = createConstantClassifier({
     isa,
     baseAddress: options.imageBaseAddress32 ?? baseAddress32,
@@ -246,7 +252,7 @@ export function* collectIsaPoolAddressesSteps(options: {
       ? yield* collectThumbCandidatesSteps(
           scanBytes,
           baseAddress32,
-          0,
+          thumbStart,
           scanBytes.length,
         )
       : isa === "arm-a32"
@@ -286,6 +292,7 @@ export function* collectIsaPoolAddressesSteps(options: {
     const consumed = yield* scanThumbMovwMovtSteps(
       scanBytes,
       confirmedPoolBytes,
+      thumbStart,
       shouldStop,
       (addr) => onAddress(addr, false),
     );
@@ -324,6 +331,7 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
   readonly baseAddress32: number;
   readonly imageBaseAddress32?: number;
   readonly artifactSizeBytes?: number;
+  readonly cortexMVectorTableBytes?: number;
   readonly m68kLayout: M68kVectorLayout;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
@@ -334,6 +342,7 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
     baseAddress32,
     imageBaseAddress32,
     artifactSizeBytes,
+    cortexMVectorTableBytes,
     m68kLayout,
     shouldStop,
     onAddress,
@@ -345,6 +354,9 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
       baseAddress32,
       ...(imageBaseAddress32 === undefined ? {} : { imageBaseAddress32 }),
       ...(artifactSizeBytes === undefined ? {} : { artifactSizeBytes }),
+      ...(cortexMVectorTableBytes === undefined
+        ? {}
+        : { thumbCodeStartOffset: cortexMVectorTableBytes }),
       shouldStop,
       onAddress,
     });

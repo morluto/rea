@@ -463,5 +463,53 @@ describe("firmwareHardwareFootprint RISC-V MMIO follow-up window sizing", () => 
         ),
       ).toBe(false);
     }
+
+    // 5) Confirmed Cortex-M vector slots (e.g. NMI 0x08004841 whose low halfword looks like `ldr r0,[pc,#260]`)
+    //    are excluded from Thumb instruction scanning so unused data at 0x110 is not invented as an RCC aperture.
+    const vecImg = Buffer.alloc(0x120, 0);
+    vecImg.writeUInt32LE(0x2001_0000, 0x00); // InitialSP
+    vecImg.writeUInt32LE(0x0800_0101, 0x04); // Reset -> 0x100
+    vecImg.writeUInt32LE(0x0800_4841, 0x08); // NMI: low halfword 0x4841 decodes as ldr r0, [pc, #260] -> 0x110
+    vecImg.writeUInt32LE(0x0800_0101, 0x0c); // HardFault
+    vecImg.writeUInt16LE(0x4770, 0x100); // bx lr
+    vecImg.writeUInt32LE(0x4002_3800, 0x110); // unused RCC address literal
+    const vecRes = inspectFootprintSlice(vecImg, {
+      artifactPath: "/fw/cortexm_nmi_vec.bin",
+      artifactSha256: "b".repeat(64),
+    });
+    expect(vecRes.ok).toBe(true);
+    if (vecRes.ok) {
+      expect(vecRes.value.mmio_apertures).toEqual([]);
+      expect(vecRes.value.soc_family_matches).toEqual([]);
+    }
+
+    // 6) M68010+ `moves.l d0, ($40001008).l` (0e b9 08 00 40 00 10 08) decodes its extension word + abs.L EA.
+    const movesSeq = Buffer.from([
+      0x0e,
+      0xb9,
+      0x08,
+      0x00,
+      0x40,
+      0x00,
+      0x10,
+      0x08, // moves.l d0, ($40001008).l (8 bytes)
+      0x4e,
+      0x75, // rts (2 bytes)
+    ]);
+    const movesRes = inspectFootprintSlice(movesSeq, {
+      artifactPath: "/fw/m68k_moves.bin",
+      artifactSha256: "c".repeat(64),
+      architectureHint: "m68k",
+    });
+    expect(movesRes.ok).toBe(true);
+    if (movesRes.ok) {
+      expect(movesRes.value.coverage.status).toBe("complete");
+      expect(movesRes.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40001000",
+          distinct_offsets: ["0x8"],
+        }),
+      ]);
+    }
   });
 });

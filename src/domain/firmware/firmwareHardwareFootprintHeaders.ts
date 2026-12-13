@@ -10,6 +10,45 @@ import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import { decodeArmMVectorSlots } from "./firmwareVectorTableParser.js";
 
 const EMPTY_SVD_IRQ_MAP: ReadonlyMap<number, SvdIrqLookupEntry> = new Map();
+const MAX_CORTEX_M_VECTOR_TABLE_BYTES = 1024;
+
+/** Measure confirmed leading Cortex-M vector-slot bytes so vector addresses are not scanned as Thumb instructions. */
+export const measureCortexMVectorTableBytes = (spec: {
+  readonly scanBytes: Buffer;
+  readonly baseAddress: bigint | null;
+  readonly artifactSizeBytes: number;
+  readonly hasCortexMHeader: boolean;
+}): number => {
+  if (!spec.hasCortexMHeader || spec.scanBytes.length < 8) return 0;
+  const resetWord = readUint32At(spec.scanBytes, 4, true);
+  if (resetWord === undefined || (resetWord & 1) === 0) return 0;
+  const resetTarget = BigInt((resetWord & ~1) >>> 0);
+  const base = spec.baseAddress ?? resetTarget & 0xfff0_0000n;
+  const basePrefix = base & 0xfff0_0000n;
+  const imageEnd = base + BigInt(spec.artifactSizeBytes);
+  let maxEnd = Math.min(spec.scanBytes.length, MAX_CORTEX_M_VECTOR_TABLE_BYTES);
+  if (resetTarget >= base + 8n && resetTarget < imageEnd) {
+    maxEnd = Math.min(maxEnd, Number(resetTarget - base));
+  }
+  let vectorTableBytes = Math.min(8, maxEnd);
+  for (let off = 8; off + 4 <= maxEnd; off += 4) {
+    const w = readUint32At(spec.scanBytes, off, true);
+    if (w === undefined) break;
+    if (w === 0) continue;
+    if ((w & 1) === 0) break;
+    const target = BigInt((w & ~1) >>> 0);
+    if (target < 8n) break;
+    const inImage = target >= base + BigInt(off + 4) && target < imageEnd;
+    const sameSystemPrefix = off < 64 && (target & 0xfff0_0000n) === basePrefix;
+    if (!inImage && !sameSystemPrefix) break;
+    if (inImage) {
+      maxEnd = Math.min(maxEnd, Number(target - base));
+      if (off + 4 > maxEnd) break;
+    }
+    vectorTableBytes = off + 4;
+  }
+  return vectorTableBytes;
+};
 
 const allowsArch = (
   hint: FootprintArchitecture | null,

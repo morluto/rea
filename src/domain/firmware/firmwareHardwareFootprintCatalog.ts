@@ -42,6 +42,7 @@ export interface SocApertureRule {
   readonly flashPrefix: bigint | null;
   readonly signaturePages: readonly bigint[];
   readonly watchdogPages: readonly bigint[];
+  readonly watchdogPageSet: ReadonlySet<bigint>;
   readonly minMatchedPages: number;
 }
 
@@ -158,9 +159,26 @@ export const SOC_APERTURE_CATALOG: readonly SocApertureRule[] =
       flashPrefix,
       signaturePages,
       watchdogPages,
+      watchdogPageSet: new Set(watchdogPages),
       minMatchedPages,
     }),
   );
+
+const SOC_RULES_BY_FAMILY_ID: ReadonlyMap<
+  FootprintSocFamilyMatch["family_id"],
+  readonly SocApertureRule[]
+> = (() => {
+  const index = new Map<
+    FootprintSocFamilyMatch["family_id"],
+    SocApertureRule[]
+  >();
+  for (const rule of SOC_APERTURE_CATALOG) {
+    const bucket = index.get(rule.familyId);
+    if (bucket !== undefined) bucket.push(rule);
+    else index.set(rule.familyId, [rule]);
+  }
+  return index;
+})();
 
 const isInconclusiveRamLoadBase = (
   arch: FootprintArchitecture | undefined,
@@ -241,12 +259,14 @@ export const hasMatchedSocWatchdog = (
   observedPages: ReadonlySet<bigint>,
 ): boolean => {
   if (socMatches.length === 0) return false;
-  const matchedRules = socMatches.flatMap((m) =>
-    SOC_APERTURE_CATALOG.filter((r) => r.familyId === m.family_id),
-  );
+  const matchedRules: SocApertureRule[] = [];
+  for (const match of socMatches) {
+    const rules = SOC_RULES_BY_FAMILY_ID.get(match.family_id);
+    if (rules !== undefined) matchedRules.push(...rules);
+  }
   if (matchedRules.length === 0) return false;
   for (const page of observedPages) {
-    if (matchedRules.every((r) => r.watchdogPages.includes(page))) {
+    if (matchedRules.every((r) => r.watchdogPageSet.has(page))) {
       return true;
     }
   }

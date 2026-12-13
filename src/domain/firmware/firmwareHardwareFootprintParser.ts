@@ -17,7 +17,10 @@ import {
   hasMatchedSocWatchdog,
   matchSocApertureRules,
 } from "./firmwareHardwareFootprintCatalog.js";
-import { probeLeadingVectorHeaders } from "./firmwareHardwareFootprintHeaders.js";
+import {
+  measureCortexMVectorTableBytes,
+  probeLeadingVectorHeaders,
+} from "./firmwareHardwareFootprintHeaders.js";
 import {
   collectNonRiscvFootprintAddressesSteps,
   collectScanOmissions,
@@ -92,6 +95,7 @@ const probeVectorHeaderCandidates = (
 interface ScanContext {
   readonly effectiveArch: FootprintArchitecture | null;
   readonly baseAddress32: number;
+  readonly cortexMVectorTableBytes: number;
   readonly m68kLayout: M68kVectorLayout;
   readonly imageRange: AddressRange | null;
   readonly riscvMtvecAddress: bigint | null;
@@ -296,6 +300,7 @@ const collectArchitectureApertures = function* (spec: {
       (context.imageRange?.start ?? 0n) & 0xffff_ffffn,
     ),
     artifactSizeBytes: options.artifactSizeBytes,
+    cortexMVectorTableBytes: context.cortexMVectorTableBytes,
     m68kLayout: context.m68kLayout,
     shouldStop,
     onAddress: (addr, supported) => {
@@ -362,6 +367,17 @@ const createScanContext = (
   const baseAddress32 = Number(
     ((topBase ?? 0n) + BigInt(options.scanOffset)) & 0xffff_ffffn,
   );
+  const cortexMVectorTableBytes =
+    options.scanOffset === 0 && finalArch === "arm-thumb"
+      ? measureCortexMVectorTableBytes({
+          scanBytes: options.scanBytes,
+          baseAddress: topBase,
+          artifactSizeBytes: options.artifactSizeBytes,
+          hasCortexMHeader:
+            topCandidate?.architecture === "arm-thumb" &&
+            topCandidate.initial_stack_pointer !== null,
+        })
+      : 0;
   const m68kLayout =
     options.scanOffset === 0 && finalArch === "m68k"
       ? measureM68kVectorLayout({
@@ -376,6 +392,7 @@ const createScanContext = (
   return {
     effectiveArch: finalArch,
     baseAddress32,
+    cortexMVectorTableBytes,
     m68kLayout,
     imageRange: imageRangeFor(topBase, options.artifactSizeBytes),
     riscvMtvecAddress:

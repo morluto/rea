@@ -237,6 +237,60 @@ const allowsM68kImmToStatus = (opword: number, sz: number): boolean => {
   return sz <= 1 && (hi === 0x0000 || hi === 0x0200 || hi === 0x0a00);
 };
 
+const stepM68kGroup0Extended = (
+  scanBytes: Buffer,
+  off: number,
+  opword: number,
+  onAddress: (addr: bigint) => void,
+): number | null => {
+  const hi = opword & 0xff00;
+  const sz = (opword >>> 6) & 3;
+  const ea = opword & 0x3f;
+  // 68010+ MOVES.<b|w|l> Rn,<ea> / <ea>,Rn: opword + 2-byte ext word + <ea>
+  if (hi === 0x0e00 && sz <= 2) {
+    if (ea === 0x3c) return off + 2;
+    const sizeCode: M68kSize = sz === 2 ? "long" : sz === 1 ? "word" : "byte";
+    const ext = m68kEaExtBytes(scanBytes, off + 4, ea, sizeCode);
+    return ext === null
+      ? off + 2
+      : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
+  }
+  if (sz !== 3) return null;
+  // 68020 RTM Rn (0x06c0..0x06cf): 2 bytes; CALLM #imm,<ea> (0x06d0..0x06ff): 2-byte ext + <ea>
+  if (hi === 0x0600) {
+    if ((opword & 0xfff0) === 0x06c0) return off + 2;
+    if (ea === 0x3c) return off + 2;
+    const ext = m68kEaExtBytes(scanBytes, off + 4, ea, "long");
+    return ext === null
+      ? off + 2
+      : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
+  }
+  // 68020+ CAS2.<w|l> (0x0cfc / 0x0efc): opword + two 2-byte extension words = 6 bytes
+  if (opword === 0x0cfc || opword === 0x0efc) return off + 6;
+  // 68020+ CMP2/CHK2 (0x00c0/0x02c0/0x04c0) and CAS (0x0ac0/0x0cc0/0x0ec0): 2-byte ext + <ea>
+  if (
+    hi === 0x0000 ||
+    hi === 0x0200 ||
+    hi === 0x0400 ||
+    hi === 0x0a00 ||
+    hi === 0x0c00 ||
+    hi === 0x0e00
+  ) {
+    if (ea === 0x3c) return off + 2;
+    const sizeCode: M68kSize =
+      hi === 0x0400 || hi === 0x0e00
+        ? "long"
+        : hi === 0x0200 || hi === 0x0c00
+          ? "word"
+          : "byte";
+    const ext = m68kEaExtBytes(scanBytes, off + 4, ea, sizeCode);
+    return ext === null
+      ? off + 2
+      : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
+  }
+  return null;
+};
+
 const stepM68kGroup0 = (
   scanBytes: Buffer,
   off: number,
@@ -257,6 +311,8 @@ const stepM68kGroup0 = (
       ? off + 2
       : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
   }
+  const extended = stepM68kGroup0Extended(scanBytes, off, opword, onAddress);
+  if (extended !== null) return extended;
   const sz = (opword >>> 6) & 3;
   if (!M68K_IMM_OP_HIGH_BYTES.has(opword & 0xff00) || sz > 2) return off + 2;
   const immBytes = sz === 2 ? 4 : 2;
