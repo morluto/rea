@@ -14,6 +14,7 @@ import type { AnalyzedJavaScriptArtifactFile } from "./JavaScriptArtifactAnalysi
 import { javascriptArtifactAnalysisScopes } from "./JavaScriptArtifactAnalysisTypes.js";
 import { completeJavaScriptAnalysisSteps } from "./JavaScriptAnalysisControl.js";
 import { buildImmutableJavaScriptArtifactGraphSteps as buildGraph } from "./JavaScriptArtifactGraphBuilder.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
@@ -104,13 +105,13 @@ const graphForEntries = (
     text_bytes_read: entries.reduce((total, { file }) => total + file.bytes, 0),
     invalid_utf8_files: 0,
   };
-  const steps = buildGraph(snapshot, fileSet, analysis);
-  let next = steps.next();
-  while (next.done !== true) next = steps.next();
+  const { graph, electronSummary } = completeSteps(
+    buildGraph(snapshot, fileSet, analysis),
+  );
   return {
-    limitations: next.value.graph.limitations,
-    electronSemantics: next.value.electronSummary.electron_semantics,
-    browserWindows: next.value.electronSummary.browser_windows,
+    limitations: graph.limitations,
+    electronSemantics: electronSummary.electron_semantics,
+    browserWindows: electronSummary.browser_windows,
   };
 };
 
@@ -496,11 +497,8 @@ it("does not treat a CommonJS wrapper redeclaration as another application owner
     },
     analysis,
   );
-  let next = steps.next();
-  while (next.done !== true) next = steps.next();
-  const roles = next.value.graph.nodes.filter(
-    (node) => node.kind === "electron-renderer",
-  );
+  const { graph } = completeSteps(steps);
+  const roles = graph.nodes.filter((node) => node.kind === "electron-renderer");
   expect(roles).toHaveLength(1);
   expect(roles[0]?.observations).toEqual(
     expect.arrayContaining([

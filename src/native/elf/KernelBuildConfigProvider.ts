@@ -1,16 +1,13 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   kernelBuildConfigBudgetLimit,
   type InspectKernelBuildConfigInput,
@@ -31,8 +28,8 @@ export class KernelBuildConfigProvider implements KernelBuildConfigPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       KERNEL_BUILD_CONFIG_PROVIDER,
       OPERATION,
     );
@@ -77,10 +74,9 @@ const kernelBuildConfigFailure = (
   identity: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: KernelBuildConfig | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: KERNEL_BUILD_CONFIG_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -140,15 +136,8 @@ const kernelBuildConfigFailure = (
         }
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    KERNEL_BUILD_CONFIG_PROVIDER.id,
-    OPERATION,
+    },
     identity,
+    completed,
   );
 };

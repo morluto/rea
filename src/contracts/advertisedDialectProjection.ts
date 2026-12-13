@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { isRecord } from "../kernel/isRecord.js";
-import { setOwnSchemaProperty } from "./jsonSchemaKeywords.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import {
   ADVERTISED_BOUND_LIMIT,
   ADVERTISED_DESCRIPTION_MAX_CHARACTERS,
@@ -290,7 +290,7 @@ const mergeBranchOnEnumProperty = (
     return false;
 
   const properties = { ...leftProps };
-  setOwnSchemaProperty(properties, diffKey, {
+  setJsonProperty(properties, diffKey, {
     ...leftProp,
     enum: [...new Set([...leftProp.enum, ...rightProp.enum])],
   });

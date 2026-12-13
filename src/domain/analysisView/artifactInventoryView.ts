@@ -535,31 +535,20 @@ export const projectArtifactInventoryView = (
     view.collection,
     pageContext,
   );
-  const deliverSelectedRows = <Source, Row>(
-    rows: readonly Source[],
-    project: (row: Source) => Row,
-  ) => {
-    const page = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches: undefined, project },
-      owner,
-    );
-    // Retain an oversized first row intact; transport owns its delivery limit.
-    return inventoryPage(
-      page.ok
-        ? page.value
-        : selectViewRows(rows, { ...view, limit: 1 }, undefined, project),
-    );
-  };
   const deliverRows = <Source, Row>(
     rows: readonly Source[],
     project: (row: Source) => Row,
-    indices?: readonly number[],
-  ) =>
-    indices === undefined
-      ? deliverSelectedRows(rows, project)
-      : deliverSelectedRows(indices, (index) => project(rows[index]!));
+    candidateIndices?: readonly number[],
+  ) => {
+    const selection = { matches: undefined, project, candidateIndices };
+    const page = selectByteBoundedViewRows(rows, view, selection, owner);
+    if (page.ok) return inventoryPage(page.value);
+    // Retain an oversized first row intact; transport owns its delivery limit.
+    const single = { ...view, limit: 1 };
+    return inventoryPage(
+      selectViewRows(rows, single, undefined, project, candidateIndices),
+    );
+  };
   if (view.collection === "occurrences") {
     const rows = inventory.occurrences;
     const selected = occurrenceIndices(source, view);

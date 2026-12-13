@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { VsixPackagePort } from "../../ports/vsix/VsixPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -15,13 +16,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_vsix_package";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class VsixPackageService {
-  constructor(readonly provider: VsixPackagePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class VsixPackageService extends ArtifactProviderService<VsixPackagePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

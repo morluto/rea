@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -15,13 +16,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_apple_ips";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class AppleIpsService {
-  constructor(readonly provider: AppleIpsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class AppleIpsService extends BinaryDiagnosticService<AppleIpsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
