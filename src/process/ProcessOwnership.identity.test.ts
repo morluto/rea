@@ -1613,10 +1613,17 @@ it("refuses to signal when PID identity changes after token validation", async (
 });
 
 describe("Android process ownership host", () => {
-  it("applies the Linux /proc and ps contracts on Termux", () => {
-    expect(createSystemProcessOwnershipHost("android", {}).platform).toBe(
-      "linux",
-    );
+  it("applies the Linux /proc and ps contracts only on Termux", () => {
+    const termux = createSystemProcessOwnershipHost("android", {
+      TERMUX_VERSION: "0.118.3",
+      PREFIX: "/data/data/com.termux/files/usr",
+    });
+    expect(termux.platform).toBe("linux");
+    expect(termux.processIdentities).toBeDefined();
+
+    const outsideTermux = createSystemProcessOwnershipHost("android", {});
+    expect(outsideTermux.platform).toBe("android");
+    expect(outsideTermux.processIdentities).toBeUndefined();
     expect(createSystemProcessOwnershipHost("win32", {}).platform).toBe(
       "win32",
     );

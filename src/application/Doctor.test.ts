@@ -1711,5 +1711,25 @@ describe("doctor Termux host", () => {
       ok: false,
       classification: "unsupported_host",
     });
+
+    const outsideTermux = await runDoctor(
+      undefined,
+      host({
+        platform: "android",
+        architecture: "arm64",
+        macosVersion: () => Promise.resolve(undefined),
+        linuxDistribution: () =>
+          Promise.resolve({
+            id: "debian",
+            versionId: "12",
+            packageFamily: "deb",
+            hopperSetupSupported: false,
+          }),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    expect(
+      outsideTermux.checks.find(({ name }) => name === "host"),
+    ).toMatchObject({ ok: false, classification: "unsupported_host" });
   });
 });

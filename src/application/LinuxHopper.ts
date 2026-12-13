@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
+import { isTermuxHost } from "../process/LinuxCompatibleHost.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -450,11 +451,7 @@ export const termuxDistribution = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): LinuxDistribution | undefined => {
   const version = environment.TERMUX_VERSION;
-  if (
-    platform !== "android" ||
-    (version === undefined && !environment.PREFIX?.includes("/com.termux/"))
-  )
-    return undefined;
+  if (!isTermuxHost(platform, environment)) return undefined;
   return {
     id: "termux",
     ...(version === undefined || version === "" ? {} : { versionId: version }),

@@ -1243,7 +1243,7 @@ export const createSystemProcessOwnershipHost = (
     readonly linuxPsLocations?: readonly string[];
   } = {},
 ): ProcessOwnershipHost => {
-  const platform = linuxCompatiblePlatform(hostPlatform);
+  const platform = linuxCompatiblePlatform(hostPlatform, hostEnvironment);
   const selectPs = () =>
     resolveSystemPs(
       platform,

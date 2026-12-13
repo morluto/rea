@@ -285,7 +285,7 @@ const readJadxConfigurationInputs = async (
   signal?: AbortSignal,
 ): Promise<JadxConfiguration> => {
   throwIfJadxInterrupted(signal);
-  requireSupportedHost(host);
+  requireSupportedHost(host, environment);
   const jar = await resolveJar(environment);
   const java = await resolveJava(environment, host.platform, signal);
   await requireJavaHomeExecutable(environment.JAVA_HOME, java);
@@ -499,9 +499,13 @@ const archiveCancellation = (
     : cancelledBy(operation, carriedReason(reason), { diagnostics });
 };
 
-const requireSupportedHost = (host: HostPlatform): void => {
+const requireSupportedHost = (
+  host: HostPlatform,
+  environment: Readonly<Record<string, string | undefined>>,
+): void => {
   const { platform, architecture } = host;
-  if (isLinuxCompatiblePlatform(platform) || platform === "darwin") return;
+  if (isLinuxCompatiblePlatform(platform, environment) || platform === "darwin")
+    return;
   if (platform === "win32" && architecture === "x64") {
     const loaded = systemWindowsNativeAuthority(host);
     if (loaded.available) {

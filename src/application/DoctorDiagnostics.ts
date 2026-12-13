@@ -18,7 +18,6 @@ import {
   LINUX_HOPPER_SETUP_HOSTS,
   supportsReaHost,
 } from "./LinuxHopper.js";
-import { isLinuxCompatiblePlatform } from "../process/LinuxCompatibleHost.js";
 import { linuxHopperReleaseCacheLocationSettings } from "./LinuxHopperCacheDirectory.js";
 import type {
   DoctorHost,
@@ -276,9 +275,10 @@ export const nodeCheck = ({
 const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
   const macosVersion =
     host.platform === "darwin" ? await host.macosVersion() : undefined;
-  const linuxDistribution = isLinuxCompatiblePlatform(host.platform)
-    ? await host.linuxDistribution()
-    : undefined;
+  const linuxDistribution =
+    host.platform === "linux" || host.platform === "android"
+      ? await host.linuxDistribution()
+      : undefined;
   const macosMajor = macosMajorVersion(macosVersion);
   if (host.platform === "darwin" && macosMajor === undefined)
     return {
@@ -295,7 +295,8 @@ const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
     (host.platform === "darwin" &&
       macosMajor !== undefined &&
       macosMajor >= 12) ||
-    (isLinuxCompatiblePlatform(host.platform) &&
+    ((host.platform === "linux" ||
+      (host.platform === "android" && linuxDistribution?.id === "termux")) &&
       supportsReaHost(linuxDistribution)) ||
     (host.platform === "win32" && host.architecture === "x64");
   const detail =

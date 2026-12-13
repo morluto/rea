@@ -146,12 +146,17 @@ it("accepts a full JDK and canonicalizes the selected JAR", async () => {
   });
 });
 
-it("admits an Android (Termux) host for JADX configuration", async () => {
+it("admits Termux, but not Android outside Termux, for JADX configuration", async () => {
   const root = await createTestTempDirectory("rea-jadx-android-host-");
   const jar = join(root, "jadx-headless-mcp.jar");
   const javaHome = await createFakeJdk(root);
   await writeJadxJarInventory(jar);
-  const environment = { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome };
+  const environment = {
+    REA_JADX_MCP_JAR: jar,
+    JAVA_HOME: javaHome,
+    TERMUX_VERSION: "0.118.3",
+    PREFIX: "/data/data/com.termux/files/usr",
+  };
   const androidHost: HostPlatform = {
     platform: "android",
     architecture: "arm64",
@@ -167,6 +172,17 @@ it("admits an Android (Termux) host for JADX configuration", async () => {
   await expect(
     inspectJadxAvailability(environment, undefined, androidHost),
   ).resolves.toMatchObject({ status: "available" });
+
+  const outsideTermux = { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome };
+  await expect(
+    resolveConfiguration(outsideTermux, "inspect_android_package", androidHost),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    reason: expect.stringContaining("unsupported on android/arm64"),
+  });
+  await expect(
+    inspectJadxAvailability(outsideTermux, undefined, androidHost),
+  ).resolves.toMatchObject({ status: "unavailable", code: "unsupported_host" });
 });
 
 it("still rejects an unsupported host for JADX configuration", async () => {
