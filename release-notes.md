@@ -398,6 +398,7 @@
 * **native:** keep inspect_macho usable when dyld_info rejects the chained-fixups seg_count ([#15147](https://github.com/morluto/rea/issues/15147)) ([c552392](https://github.com/morluto/rea/commit/c5523922480e7a9e13c7a4732a45e22ed656d2f5))
 * **native:** map delegated procedure_address input errors to caller tool ([#19202](https://github.com/morluto/rea/issues/19202)) ([11d637a](https://github.com/morluto/rea/commit/11d637a182b12a73bb6747abcbebfccfa3a1ef60))
 * **native:** point unresolved xrefs names at data inventories ([#17127](https://github.com/morluto/rea/issues/17127)) ([14c058f](https://github.com/morluto/rea/commit/14c058fe4a048070471e100c480fd10cd8a27a7d))
+* **native:** read Objective-C metadata strings to their terminator ([#16356](https://github.com/morluto/rea/issues/16356)) ([141803a](https://github.com/morluto/rea/commit/141803ad5e3ed7d1eeccd9042a4470592031ee40))
 * **native:** report mapped WOW64 module paths ([#18622](https://github.com/morluto/rea/issues/18622)) ([56edbda](https://github.com/morluto/rea/commit/56edbda9ac458fa7e28ec9a511fc13347f71beb0))
 * **native:** report non-ELF and non-PE inputs as unrecognized ([#19181](https://github.com/morluto/rea/issues/19181)) ([2238699](https://github.com/morluto/rea/commit/22386997f5e1b117e66206336dafc443feb28287))
 * **native:** 校验绑定来源的完整身份 ([84ed987](https://github.com/morluto/rea/commit/84ed987062b27e62dbced972db67416cce5d8710))
