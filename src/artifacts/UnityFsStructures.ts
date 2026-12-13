@@ -3,6 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -29,7 +30,7 @@ import {
   UNITYFS_HEADER_PREFIX_BYTES,
   unityFsLayoutFlags,
 } from "../domain/unityfsFormat.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 /** Per-decode resource limits, not format limits. Plain blocks are streamed. */
 const MAX_BLOCK_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -46,8 +47,6 @@ const directoryLimit = (): ArtifactReaderFailure =>
     "UnityFS directory exceeds its 16 MiB buffer or 64 MiB representation budget",
     { boundary: "memory" },
   );
-
-const UTF8 = strictUtf8Decoder("preserve");
 
 export interface UnityFsHeader {
   readonly formatVersion: number;
@@ -110,8 +109,7 @@ export interface UnityFsBlocksInfo {
   readonly dataStart: number;
 }
 
-export const unityFsFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
+export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
 const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
@@ -400,7 +398,7 @@ const parseNodes = async (
     const name = table.range(cursor, nameEnd - cursor, "UnityFS node path");
     let path: string;
     try {
-      path = UTF8.decode(name);
+      path = decodeStrictUtf8(name, "preserve");
     } catch (cause: unknown) {
       throw malformedArtifact(
         "unityfs",

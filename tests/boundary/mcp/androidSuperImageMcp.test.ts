@@ -7,6 +7,7 @@ import { z } from "zod";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 import {
   androidSuperFixture,
@@ -208,9 +209,9 @@ it("opens backup geometry, then retains Android super partition provenance throu
         android_super_image: { record_count: 12 },
       },
     });
-    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.structuredContent).normalized_result,
+    const inspection = evidenceResult(
+      inspected,
+      artifactInspectionResultSchema,
     );
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.effective_limits?.android_super_image?.record_count).toBe(
@@ -262,10 +263,8 @@ it("retains verified Android super slots and typed copy failures through compile
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     const inspected = await call("inspect_artifact", {});
-    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    const inventory = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.structuredContent).normalized_result,
-    ).substeps[0]!.evidence.normalized_result;
+    const inventory = evidenceResult(inspected, artifactInspectionResultSchema)
+      .substeps[0]!.evidence.normalized_result;
     expect(inventory.manifest.root_sha256).toBe(sha256Hex(bytes));
     expect(inventory.coverage).toEqual({
       scope: "container-entries",

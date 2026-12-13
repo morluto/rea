@@ -129,10 +129,16 @@ const task = (id: number, title: string, extra: Entity = {}): Entity => ({
   ...extra,
 });
 
-/** Its subscription: shown only on tasks created while recording, as Vikunja subscribes their creator. */
-const subscribed = (id: number): Entity => ({
-  subscription: { id: 100 + id, entity: "task", entity_id: id },
-});
+/** Only tasks created while recording include their creator's subscription. */
+const createdTask = (entity: Entity): Entity => {
+  const id = Number(entity["id"]);
+  return {
+    ...entity,
+    subscription: { id: 100 + id, entity: "task", entity_id: id },
+  };
+};
+
+const doneTask = (entity: Entity) => ({ ...createdTask(entity), done: true });
 
 /**
  * Seeded tasks without a `subscription`, created tasks whose item reads show one, and updates of the created tasks,
@@ -142,24 +148,19 @@ export const LATER_FIELD_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = task(1, "Trim the wicks");
   const first = task(2, "Order lamp oil");
   const second = task(3, "Paint the rail");
-  const created = (entity: Entity) => ({
-    ...entity,
-    ...subscribed(Number(entity["id"])),
-  });
-  const done = (entity: Entity) => ({ ...created(entity), done: true });
   return [
     ["GET", "/api/tasks", [seed]],
     ["GET", "/api/tasks/1", seed],
     ["POST", "/api/tasks", first, 201, { title: "Order lamp oil" }],
-    ["GET", "/api/tasks/2", created(first)],
+    ["GET", "/api/tasks/2", createdTask(first)],
     ["GET", "/api/tasks", [seed, first]],
     ["POST", "/api/tasks", second, 201, { title: "Paint the rail" }],
-    ["GET", "/api/tasks/3", created(second)],
+    ["GET", "/api/tasks/3", createdTask(second)],
     ["GET", "/api/tasks", [seed, first, second]],
-    ["PATCH", "/api/tasks/2", done(first), 200, { done: true }],
-    ["GET", "/api/tasks/2", done(first)],
-    ["PATCH", "/api/tasks/3", done(second), 200, { done: true }],
-    ["GET", "/api/tasks/3", done(second)],
+    ["PATCH", "/api/tasks/2", doneTask(first), 200, { done: true }],
+    ["GET", "/api/tasks/2", doneTask(first)],
+    ["PATCH", "/api/tasks/3", doneTask(second), 200, { done: true }],
+    ["GET", "/api/tasks/3", doneTask(second)],
     [
       "GET",
       "/api/tasks",
@@ -175,31 +176,26 @@ export const LATER_BULK_ROWS: readonly TimedCaptureRow[] = (() => {
     task(2, "Order lamp oil"),
     task(3, "Paint the rail"),
   ];
-  const created = (entity: Entity) => ({
-    ...entity,
-    ...subscribed(Number(entity["id"])),
-  });
-  const done = (entity: Entity) => ({ ...created(entity), done: true });
   return [
     ["GET", "/api/tasks", [seed]],
     ["GET", "/api/tasks/1", seed],
     ["POST", "/api/tasks", first, 201, { title: "Order lamp oil" }],
-    ["GET", "/api/tasks/2", created(first)],
+    ["GET", "/api/tasks/2", createdTask(first)],
     ["POST", "/api/tasks", second, 201, { title: "Paint the rail" }],
-    ["GET", "/api/tasks/3", created(second)],
+    ["GET", "/api/tasks/3", createdTask(second)],
     ["GET", "/api/tasks", [seed, first, second]],
     [
       "PATCH",
       "/api/tasks",
-      [done(first), done(second)],
+      [doneTask(first), doneTask(second)],
       200,
       [
         { id: 2, done: true },
         { id: 3, done: true },
       ],
     ],
-    ["GET", "/api/tasks/2", done(first)],
-    ["GET", "/api/tasks/3", done(second)],
+    ["GET", "/api/tasks/2", doneTask(first)],
+    ["GET", "/api/tasks/3", doneTask(second)],
     [
       "GET",
       "/api/tasks",
@@ -212,7 +208,7 @@ export const LATER_BULK_ROWS: readonly TimedCaptureRow[] = (() => {
 export const LATER_MIXED_BULK_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = task(1, "Trim the wicks");
   const first = task(2, "Order lamp oil");
-  const created = { ...first, ...subscribed(2) };
+  const created = createdTask(first);
   const done = { ...created, done: true };
   const seedDone = { ...seed, done: true };
   return [

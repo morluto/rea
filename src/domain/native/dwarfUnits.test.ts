@@ -31,7 +31,7 @@ const report = {
   ],
   units: [],
   total_units: 0,
-  page: { offset: 0, limit: 32 },
+  page: { offset: 0, limit: 32, next_offset: null },
   coverage: { status: "complete" as const, reason: null },
   limitations,
 };
@@ -67,6 +67,21 @@ describe("DWARF compile-unit schema", () => {
       inspectDwarfUnitsInputSchema.safeParse({
         path: "/artifacts/program",
         limit: 257,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("admits offsets past 100000 and requires next_offset to follow the page", () => {
+    expect(
+      inspectDwarfUnitsInputSchema.parse({
+        path: "/artifacts/program",
+        offset: 250_000,
+      }),
+    ).toMatchObject({ offset: 250_000 });
+    expect(
+      dwarfUnitsSchema.safeParse({
+        ...report,
+        page: { offset: 0, limit: 32, next_offset: 0 },
       }).success,
     ).toBe(false);
   });

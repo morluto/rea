@@ -92,32 +92,17 @@ const rowsOf = <C extends string, S extends z.ZodObject>(
     unresolved_filter_rows: z.int().nonnegative().exactOptional(),
   });
 
+const tokenRow = { token: true, row_offset: true } as const;
+const declaredRow = { ...tokenRow, declaring_type_token: true } as const;
+
 export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
-  rowsOf(
-    "types",
-    rows.types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "exported_types",
-    rows.exported_types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "fields",
-    rows.fields
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
-  rowsOf(
-    "methods",
-    rows.methods
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
+  rowsOf("types", rows.types.partial().required(tokenRow)),
+  rowsOf("exported_types", rows.exported_types.partial().required(tokenRow)),
+  rowsOf("fields", rows.fields.partial().required(declaredRow)),
+  rowsOf("methods", rows.methods.partial().required(declaredRow)),
   rowsOf(
     "member_refs",
-    rows.member_refs
-      .partial()
-      .required({ token: true, row_offset: true, parent_token: true }),
+    rows.member_refs.partial().required({ ...tokenRow, parent_token: true }),
   ),
   rowsOf(
     "call_edges",

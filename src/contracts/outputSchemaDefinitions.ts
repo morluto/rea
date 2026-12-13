@@ -3,9 +3,9 @@ import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Schema = Record<string, unknown>;
 
@@ -87,11 +87,6 @@ const jsonStringLength = (text: string): number => {
   return len;
 };
 
-const isOmittedJsonValue = (value: unknown): boolean =>
-  value === undefined ||
-  typeof value === "function" ||
-  typeof value === "symbol";
-
 const exceedsJsonArrayLength = (
   items: readonly unknown[],
   limit: number,
@@ -105,7 +100,11 @@ const exceedsJsonArrayLength = (
       if (used.total > limit) return true;
     }
     const item = items[i];
-    if (isOmittedJsonValue(item)) {
+    if (
+      item === undefined ||
+      typeof item === "function" ||
+      typeof item === "symbol"
+    ) {
       used.total += 4;
       if (used.total > limit) return true;
       continue;
@@ -131,7 +130,12 @@ const exceedsJsonObjectLength = (
   for (const key in object) {
     if (!Object.hasOwn(object, key)) continue;
     const child = object[key];
-    if (isOmittedJsonValue(child)) continue;
+    if (
+      child === undefined ||
+      typeof child === "function" ||
+      typeof child === "symbol"
+    )
+      continue;
     if (!first) {
       used.total += 1;
       if (used.total > limit) return true;
@@ -247,7 +251,7 @@ const hoistLargeAlternatives = (
         )
           return rebuilt;
         const name = freshName();
-        setOwnSchemaProperty(hoisted, name, rebuilt);
+        setJsonProperty(hoisted, name, rebuilt);
         hasHoisted = true;
         return { $ref: `${prefix}${name}` };
       },
@@ -262,7 +266,7 @@ const hoistLargeAlternatives = (
     if (rebuilt !== body) {
       if (rebuiltDefinitions === undefined)
         rebuiltDefinitions = { ...definitions };
-      setOwnSchemaProperty(rebuiltDefinitions, name, rebuilt);
+      setJsonProperty(rebuiltDefinitions, name, rebuilt);
     }
   }
   const rebuiltRoot = visit(root, keyword) as Schema;
@@ -445,7 +449,7 @@ const mergeIdenticalDefinitions = (
   }
   const mergedDefinitions: Schema = {};
   for (const [name, body] of state.live)
-    setOwnSchemaProperty(mergedDefinitions, name, body);
+    setJsonProperty(mergedDefinitions, name, body);
   const redirectedRoot = redirectWithAliases(
     root,
     state.finalAlias,

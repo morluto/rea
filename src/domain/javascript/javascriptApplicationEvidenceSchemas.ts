@@ -278,36 +278,25 @@ type EvidenceIssueSink = {
   }): void;
 };
 
+const inferredAuthorityLabels = new Map<
+  ApplicationGraphEvidenceContext["authority"],
+  string
+>([
+  ["static-relationship-inference", "Static relationship"],
+  ["cross-layer-reconciliation", "Cross-layer reconciliation"],
+  ["cross-version-comparison", "Cross-version comparison"],
+]);
+
 const checkAuthorityState = (
   evidence: ApplicationGraphEvidenceContext,
   context: EvidenceIssueSink,
 ): void => {
-  if (
-    evidence.authority === "static-relationship-inference" &&
-    evidence.state !== "inferred"
-  )
+  const label = inferredAuthorityLabels.get(evidence.authority);
+  if (label !== undefined && evidence.state !== "inferred")
     context.addIssue({
       code: "custom",
       path: ["state"],
-      message: "Static relationship authority must remain inferred",
-    });
-  if (
-    evidence.authority === "cross-layer-reconciliation" &&
-    evidence.state !== "inferred"
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["state"],
-      message: "Cross-layer reconciliation authority must remain inferred",
-    });
-  if (
-    evidence.authority === "cross-version-comparison" &&
-    evidence.state !== "inferred"
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["state"],
-      message: "Cross-version comparison authority must remain inferred",
+      message: `${label} authority must remain inferred`,
     });
   if (
     evidence.authority === "unknown" &&

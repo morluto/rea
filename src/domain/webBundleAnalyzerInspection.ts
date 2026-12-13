@@ -59,7 +59,6 @@ import type { WebBundleSemanticLimit } from "./webBundleScriptAnalysis.js";
 
 type BundleObservations = WebBundleAnalysis["observations"];
 type ChunkEdge = BundleObservations["chunks"]["edges"][number];
-type Finding = BundleObservations["routes"][number];
 type WebMcpDeclaration = BundleObservations["webmcp_declarations"][number];
 type Inference = WebBundleAnalysis["inferences"][number];
 export const analyzeScript = (
@@ -94,15 +93,8 @@ export const analyzeScript = (
   completeSemanticSteps(index.indexAmbientWritesSteps());
   const { receivers } = index;
   const routeScan = completeSemanticSteps(
-    JavaScriptRouteScan.createSteps(file, index, ({ node, value, mechanism }) =>
-      addFinding({
-        collection: accumulator.routes,
-        script,
-        rawValue: value,
-        mechanism,
-        node,
-        accumulator,
-      }),
+    JavaScriptRouteScan.createSteps(file, index, (finding) =>
+      addFinding(script, accumulator, "routes", finding),
     ),
   );
   const openReceiverFacts = receivers.openReceivers;
@@ -139,26 +131,12 @@ export const analyzeScript = (
       );
       const endpoint = rpc.inspect(node);
       if (endpoint !== undefined)
-        addFinding({
-          collection: accumulator.endpoints,
-          script,
-          rawValue: endpoint.value,
-          mechanism: endpoint.mechanism,
-          node,
-          accumulator,
-        });
+        addFinding(script, accumulator, "endpoints", { ...endpoint, node });
     },
   });
   for (const endpoint of rpc.finish())
     if (endpoint !== undefined)
-      addFinding({
-        collection: accumulator.endpoints,
-        script,
-        rawValue: endpoint.value,
-        mechanism: endpoint.mechanism,
-        node: endpoint.node,
-        accumulator,
-      });
+      addFinding(script, accumulator, "endpoints", endpoint);
   if (index.bindings.observations.returnedReferenceWidenings.size > 0)
     accumulator.widenedScripts.push(script.script_key);
   // Finishing route recovery can itself exhaust a getter or alias budget.
@@ -213,32 +191,11 @@ const inspectNode = (
       });
   }
   if (
-    t.isCallExpression(node) ||
-    t.isOptionalCallExpression(node) ||
-    t.isNewExpression(node)
+    !t.isCallExpression(node) &&
+    !t.isOptionalCallExpression(node) &&
+    !t.isNewExpression(node)
   )
-    inspectCall(
-      script,
-      node,
-      accumulator,
-      openReceiverFacts,
-      isMapLookup,
-      bindings,
-      isXhrRequest,
-    );
-};
-
-const inspectCall = (
-  script: IncludedScript,
-  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  accumulator: AnalysisAccumulator,
-  openReceiverFacts: ReadonlyMap<number, JavaScriptOpenReceiverFact>,
-  isMapLookup: (
-    node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  ) => boolean,
-  bindings: JavaScriptSemanticAnalysisState,
-  isXhrRequest: (node: t.Node) => boolean,
-): void => {
+    return;
   const name = calleeName(node.callee);
   const first = stringValue(node.arguments[0]);
   if (
@@ -307,13 +264,10 @@ const inspectCall = (
       accumulator,
     );
   else if (networkEndpoint !== undefined)
-    addFinding({
-      collection: accumulator.endpoints,
-      script,
-      rawValue: networkEndpoint.value,
+    addFinding(script, accumulator, "endpoints", {
+      value: networkEndpoint.value,
       mechanism: `call:${name}`,
       node,
-      accumulator,
     });
   if (isWebMcpRegistrationCallee(node.callee))
     addWebMcpDeclaration(script, node, accumulator);
@@ -365,15 +319,6 @@ const addEdge = (context: AddEdgeContext): void => {
   );
 };
 
-interface AddFindingContext {
-  readonly collection: Finding[];
-  readonly script: IncludedScript;
-  readonly rawValue: string;
-  readonly mechanism: string;
-  readonly node: t.Node;
-  readonly accumulator: AnalysisAccumulator;
-}
-
 const addEndpointCandidate = (
   script: IncludedScript,
   node: t.Node,
@@ -421,13 +366,10 @@ const addProvenRequestEndpoint = (
   const literal =
     stringValue(url) ?? literalFetchRequestConstructorUrl(node, url, bindings);
   if (literal !== undefined) {
-    addFinding({
-      collection: accumulator.endpoints,
-      script,
-      rawValue: literal,
+    addFinding(script, accumulator, "endpoints", {
+      value: literal,
       mechanism,
       node,
-      accumulator,
     });
     return;
   }
@@ -445,14 +387,27 @@ const addProvenRequestEndpoint = (
   );
 };
 
-const addFinding = (context: AddFindingContext): void => {
-  const value = sanitizeEndpointCandidate(context.rawValue);
-  const key = `finding\0${context.mechanism}\0${context.script.script_key}\0${value}`;
-  addFindingOnce(context.accumulator, key, () =>
-    context.collection.push({
+const addFinding = (
+  script: IncludedScript,
+  accumulator: AnalysisAccumulator,
+  collection: "routes" | "endpoints",
+  {
+    value: rawValue,
+    mechanism,
+    node,
+  }: {
+    readonly value: string;
+    readonly mechanism: string;
+    readonly node: t.Node;
+  },
+): void => {
+  const value = sanitizeEndpointCandidate(rawValue);
+  const key = `finding\0${mechanism}\0${script.script_key}\0${value}`;
+  addFindingOnce(accumulator, key, () =>
+    accumulator[collection].push({
       value,
-      mechanism: context.mechanism,
-      location: location(context.script.script_key, context.node),
+      mechanism,
+      location: location(script.script_key, node),
     }),
   );
 };

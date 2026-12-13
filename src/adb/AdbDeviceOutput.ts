@@ -46,6 +46,13 @@ export const isSuccessfulDaemonStartNotice = (line: string): boolean =>
   line === "* daemon started successfully" ||
   line === "* daemon started successfully *";
 
+export const hasSuccessfulDaemonStartNotice = (output: string): boolean =>
+  output
+    .split(/\r?\n/u)
+    .some((rawLine) =>
+      isSuccessfulDaemonStartNotice(normalizeAdbOutputLine(rawLine)),
+    );
+
 /** Host-side startup line, shared by failure and successful probe parsing. */
 export const isDaemonStartingNotice = (line: string): boolean =>
   /^\* daemon not running(?:; starting now at [^\r\n]*|\. starting it now on port \d+ \*)$/u.test(
@@ -171,13 +178,7 @@ export const parseAdbDevicesOutput = (
     });
   }
   if (!daemonStarted && stderr !== "") {
-    for (const rawLine of stderr.split(/\r?\n/u)) {
-      const line = normalizeAdbOutputLine(rawLine);
-      if (isSuccessfulDaemonStartNotice(line)) {
-        daemonStarted = true;
-        break;
-      }
-    }
+    daemonStarted = hasSuccessfulDaemonStartNotice(stderr);
   }
   return { devices, unparsedLines: unparsed.facts(), daemonStarted };
 };

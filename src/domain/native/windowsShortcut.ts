@@ -6,6 +6,7 @@ import {
 } from "../parameterBudget.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { fixedTupleSchema } from "../fixedTupleSchema.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -324,11 +325,7 @@ const coverageSchema = z.strictObject({
 
 /** Static Shell Link inventory of one .lnk file, read without resolving the target. */
 export const windowsShortcutSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   header: z.strictObject({
     location: range,
     header_size: uint,

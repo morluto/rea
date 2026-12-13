@@ -1,3 +1,4 @@
+import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import { crc32 } from "node:zlib";
 
@@ -68,9 +69,6 @@ const startsWith = (
   offset: number,
   signature: readonly number[],
 ): boolean => signature.every((byte, index) => bytes[offset + index] === byte);
-
-const hex32 = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
 
 /** Whether the leading bytes begin a DfuSe version 1 image. */
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
