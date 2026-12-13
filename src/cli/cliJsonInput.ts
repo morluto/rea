@@ -28,6 +28,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
@@ -177,9 +178,8 @@ const readCliJsonStdin = async (
       options?.snapshot,
     );
     if (requiredBytes > heap.total_available_size)
-      throw new AnalysisResourceConstraintError(
+      throw measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read and parse the complete JSON stdin document",
         {
           input_path: "-",
@@ -188,7 +188,7 @@ const readCliJsonStdin = async (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
   };
   // Destroying the reader wakes an idle next(); polling inside the loop cannot.
