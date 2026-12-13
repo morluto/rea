@@ -131,6 +131,40 @@ const cancelDuringClose = async <T>(
   return opening;
 };
 
+it("releases and joins the opening operation when close setup fails", async () => {
+  const failure = new Error("close setup failed");
+  const released = createDeferred<void>();
+  const finish = createDeferred<void>();
+  const controller = new AbortController();
+  const events: string[] = [];
+  const opening = finish.promise.then(() => {
+    events.push("opened");
+  });
+  const cancellation = cancelDuringClose(opening, {
+    closing: Promise.reject(failure),
+    release: () => {
+      events.push("released");
+      released.resolve();
+    },
+    controller,
+    reason: "cancel",
+    phase: "close setup",
+  }).catch((cause: unknown) => {
+    events.push("rejected");
+    throw cause;
+  });
+  try {
+    await awaitAcknowledgement(released.promise, cancellation, "release");
+    expect(events).toEqual(["released"]);
+    expect(controller.signal.aborted).toBe(false);
+  } finally {
+    finish.resolve();
+    await Promise.allSettled([opening, cancellation]);
+  }
+  await expect(cancellation).rejects.toBe(failure);
+  expect(events).toEqual(["released", "opened", "rejected"]);
+});
+
 it("opens a resource-only bundle without executable identity and keeps snapshot operations inapplicable", async () => {
   const rootPath = await createTestTempDirectory("rea-resource-session-");
   await writeFile(
