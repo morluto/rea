@@ -527,33 +527,38 @@ describe("parsePerfData section accounting", () => {
     expect(archive.summary.identifiers_present).toBe(true);
   });
 
-  it("preserves event attributes when the empty data section has an unsafe offset", () => {
-    const bytes = buildPerfRecording();
-    bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x28);
-    bytes.writeBigUInt64LE(0n, 0x30);
-    const archive = parsed(bytes);
-    expect(archive.events[0]?.ids).toEqual([7]);
-    expect(archive.data_section).toEqual({
-      offset: null,
-      size: 0,
-      within_file: false,
-    });
-    expect(archive.summary.identifiers_present).toBe(true);
-    expect(archive.diagnostics.map(({ code }) => code)).toEqual([
-      "unsafe-section-extent",
-    ]);
-    expect(archive.source_coverage.status).toBe("partial");
-    expect(perfDataSchema.safeParse(archive).success).toBe(true);
+  it.each([0, 8])(
+    "preserves event attributes for %i bytes of data beyond the safe offset range",
+    (size) => {
+      const bytes = buildPerfRecording();
+      bytes.writeBigUInt64LE(BigInt(bytes.length + 1), 0x28);
+      bytes.writeBigUInt64LE(BigInt(size), 0x30);
+      expect(parsed(bytes).events[0]?.ids).toEqual([7]);
+      bytes.writeBigUInt64LE(2n ** 53n, 0x28);
+      const archive = parsed(bytes);
+      expect(archive.events[0]?.ids).toEqual([7]);
+      expect(archive.data_section).toEqual({
+        offset: null,
+        size,
+        within_file: false,
+      });
+      expect(archive.summary.identifiers_present).toBe(true);
+      expect(archive.diagnostics.map(({ code }) => code)).toEqual([
+        "unsafe-section-extent",
+      ]);
+      expect(archive.source_coverage.status).toBe("partial");
+      expect(perfDataSchema.safeParse(archive).success).toBe(true);
 
-    // A feature table starts at the end of data, even when data is empty.
-    bytes.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
-    const contested = parsed(bytes);
-    expect(contested.events).toEqual([]);
-    expect(contested.summary.identifiers_present).toBe(false);
-    expect(contested.diagnostics.map(({ code }) => code)).toContain(
-      "invalid-feature-section",
-    );
-  });
+      // A feature table starts at the end of data, even when data is empty.
+      bytes.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+      const contested = parsed(bytes);
+      expect(contested.events).toEqual([]);
+      expect(contested.summary.identifiers_present).toBe(false);
+      expect(contested.diagnostics.map(({ code }) => code)).toContain(
+        "invalid-feature-section",
+      );
+    },
+  );
 
   it("keeps an empty IDs declaration complete when its offset is unsafe", () => {
     const bytes = buildPerfRecording({
@@ -601,16 +606,61 @@ describe("parsePerfData section accounting", () => {
     );
   });
 
-  it("keeps readable attributes when an empty feature payload has an unsafe offset", () => {
+  it.each([0, 8])(
+    "keeps readable attributes for a %i-byte feature payload beyond the safe offset range",
+    (size) => {
+      const recording = buildPerfRecording();
+      recording.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+      const descriptor = Buffer.alloc(16);
+      descriptor.writeBigUInt64LE(BigInt(recording.length + 17));
+      descriptor.writeBigUInt64LE(BigInt(size), 8);
+      expect(
+        parsed(Buffer.concat([recording, descriptor])).events[0]?.ids,
+      ).toEqual([7]);
+      descriptor.writeBigUInt64LE(2n ** 53n);
+      const archive = parsed(Buffer.concat([recording, descriptor]));
+      expect(archive.events[0]?.ids).toEqual([7]);
+      expect(archive.summary.identifiers_present).toBe(true);
+      expect(archive.source_coverage.status).toBe("partial");
+      expect(archive.diagnostics.map(({ code }) => code)).toEqual([
+        "invalid-feature-section",
+      ]);
+    },
+  );
+
+  it("does not suppress a later feature payload that owns attribute bytes", () => {
     const recording = buildPerfRecording();
-    recording.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
-    const descriptor = Buffer.alloc(16);
-    descriptor.writeBigUInt64LE(0xffffffffffffffffn);
-    const archive = parsed(Buffer.concat([recording, descriptor]));
-    expect(archive.events[0]?.ids).toEqual([7]);
+    recording.writeUInt8(3, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+    const descriptors = Buffer.alloc(32);
+    descriptors.writeBigUInt64LE(2n ** 53n);
+    descriptors.writeBigUInt64LE(8n, 8);
+    descriptors.writeBigUInt64LE(BigInt(PERF_HEADER_BYTES), 16);
+    descriptors.writeBigUInt64LE(8n, 24);
+    const archive = parsed(Buffer.concat([recording, descriptors]));
+    expect(archive.events).toEqual([]);
+    expect(archive.summary.identifiers_present).toBe(false);
     expect(archive.diagnostics.map(({ code }) => code)).toEqual([
       "invalid-feature-section",
+      "attribute-section-overlap",
     ]);
+  });
+
+  it("uses the start of an oversized extent to distinguish disjoint and contested data", () => {
+    const bytes = buildPerfRecording();
+    bytes.writeBigUInt64LE(2n ** 53n, 0x30);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 0x28);
+    const archive = parsed(bytes);
+    expect(archive.events[0]?.ids).toEqual([7]);
+    expect(archive.data_section).toEqual({
+      offset: bytes.length,
+      size: null,
+      within_file: false,
+    });
+    expect(archive.diagnostics.map(({ code }) => code)).toEqual([
+      "unsafe-section-extent",
+    ]);
+    bytes.writeBigUInt64LE(BigInt(PERF_HEADER_BYTES), 0x28);
+    expect(parsed(bytes).events).toEqual([]);
   });
 
   it("reports an unrepresentable section extent as its own fact", () => {

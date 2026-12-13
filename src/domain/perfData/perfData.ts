@@ -33,12 +33,12 @@ export const perfFileSectionSchema = z.union([
     offset: z.int().nonnegative(),
     size: z.int().nonnegative(),
     /** Whether the declared range lies inside the file. */
-    within_file: z.boolean(),
+    within_file: z.literal(true),
   }),
-  // A size of zero remains exact even when the offset exceeds the safe range.
+  // Retain each representable field independently when the range is outside the file.
   z.strictObject({
-    offset: z.null(),
-    size: z.literal(0),
+    offset: z.int().nonnegative().nullable(),
+    size: z.int().nonnegative().nullable(),
     within_file: z.literal(false),
   }),
 ]);
