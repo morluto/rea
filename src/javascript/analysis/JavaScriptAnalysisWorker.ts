@@ -58,6 +58,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import type { ProcessInspectionDiagnostic } from "../../process/ProcessOwnership.js";
@@ -98,7 +99,7 @@ import {
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
-  javaScriptCheckpointCeilingRemediation,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerMessageSchema,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
@@ -426,9 +427,16 @@ export class JavaScriptAnalysisWorker {
           "transport",
           `Source identity for ${file.path} exceeds the ${String(DEFAULTS.protocolBytes)}-byte worker request ceiling. This release has no runtime override.`,
           { worker_request_bytes: DEFAULTS.protocolBytes },
-          {
-            remediationAction: `This release has no runtime override for the ${String(DEFAULTS.protocolBytes)}-byte JavaScript worker request ceiling. Raising max_heap_mb does not raise it. Repeating the unchanged request fails the same way.`,
-          },
+          fixedAllowanceOptions(
+            "The JavaScript worker request frame allowance",
+            "bytes",
+            {
+              limit: DEFAULTS.protocolBytes,
+              unit: "bytes",
+              narrowing:
+                "Analyze a source whose identity frame fits the allowance; raising max_heap_mb does not raise it.",
+            },
+          ),
         );
       const stdin = supervisor.launch.process.stdin;
       if (stdin === undefined || stdin === null)
@@ -1349,19 +1357,20 @@ export class JavaScriptAnalysisWorker {
       const transferRemediation =
         javaScriptForwardedTransferRemediation(reported);
       const checkpointBytes = reported?.checkpoint_limit_bytes;
-      const checkpointRemediation =
-        typeof checkpointBytes === "number"
-          ? javaScriptCheckpointCeilingRemediation(checkpointBytes)
-          : undefined;
       const parentBudget =
         reported?.semantic_result_budget_bytes !== undefined ||
         reported?.parent_result_budget_bytes !== undefined;
       const remediationAction =
         transferRemediation ??
-        checkpointRemediation ??
         (parentBudget
           ? JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION
           : undefined);
+      const recovery =
+        transferRemediation === undefined && typeof checkpointBytes === "number"
+          ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
+          : remediationAction === undefined
+            ? undefined
+            : { remediationAction };
       // The member-mutation allowance names its own setting; worker heap
       // and other remediation do not admit the same source.
       if (reportsJavaScriptMemberMutationRefusal(reported))
@@ -1376,7 +1385,7 @@ export class JavaScriptAnalysisWorker {
         response.resource ?? "memory",
         response.message,
         limits,
-        remediationAction === undefined ? undefined : { remediationAction },
+        recovery,
       );
     }
     return new AnalysisOutputError(

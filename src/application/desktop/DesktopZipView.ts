@@ -13,6 +13,7 @@ import {
   assertArtifactReadActive,
   decodeZipEntryText,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   zipEntryPath,
 } from "../../resources/index.js";
 import {
@@ -97,9 +98,11 @@ export const readZipView = async (
   const directory = scanZipDirectory(bytes, policy.zip_entries);
   if (directory === undefined) return err(UNREADABLE_ZIP);
   const reader = new ZipReader(
-    new BoundedArchiveReader(
-      bytes.subarray(0, directory.start),
-      boundedDirectoryTail(directory),
+    new Zip64TailReader(
+      new BoundedArchiveReader(
+        bytes.subarray(0, directory.start),
+        boundedDirectoryTail(directory),
+      ),
     ),
     ZIP_READER_OPTIONS,
   );
