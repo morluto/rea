@@ -517,6 +517,35 @@ describe("analysis provider registry: target_unsupported offered providers", () 
       ...kuna.created,
     ]).toEqual([]);
   });
+
+  it("does not claim confirmed support when remaining candidates are unavailable or unknown", async () => {
+    const hopper = candidate("hopper", { targetSupport: "unsupported" });
+    const ida = candidate("ida", { available: false });
+    const kuna = candidate("kuna", { targetSupport: "unknown" });
+    const registry = new AnalysisProviderRegistry([
+      hopper.provider,
+      ida.provider,
+      kuna.provider,
+    ]);
+
+    const selected = await registry.select(DATABASE_TARGET, "hopper");
+    if (selected.ok) throw new Error("Unsupported requested provider bound");
+    expect(selected.error).toBeInstanceOf(ProviderSelectionError);
+    expect(selected.error).toMatchObject({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ida", "kuna"],
+    });
+    const projected = projectAnalysisError(selected.error);
+    expect(projected.message).toContain(
+      "No other available provider has confirmed support for it.",
+    );
+    expect(projected.message).not.toContain("Choose another provider");
+    expect(projected.message).not.toContain("ida");
+    expect(projected.message).not.toContain("kuna");
+    expect(projected.remediation.action).toBe(projected.message);
+    expect([...hopper.created, ...ida.created, ...kuna.created]).toEqual([]);
+  });
 });
 
 describe("analysis provider registry: rejection diagnostics", () => {
@@ -1147,12 +1176,12 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(failure.cause).toBe(refusal);
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
-      message: `${refusal.message} No other configured provider supports it either; open a supported extracted binary.`,
+      message: `${refusal.message} No other available provider has confirmed support for it.`,
       // The refusal's recovery comes from the target-failure table and names
       // the operation the refusing provider points to.
       remediation: {
         action:
-          "The selected target's fixture form is outside what resolve_analysis_profile reads. Use open_binary for this target. No other configured provider supports it either; open a supported extracted binary.",
+          "The selected target's fixture form is outside what resolve_analysis_profile reads. Use open_binary for this target. No other available provider has confirmed support for it.",
       },
       details: {
         selection_reason: "target_unsupported",

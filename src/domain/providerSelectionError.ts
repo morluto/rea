@@ -190,7 +190,7 @@ export const unsupportedTargetNextStep = (
 ): string =>
   offeredProviderIds.length > 0
     ? `Choose another provider (${offeredProviderIds.join(", ")}) or open a supported extracted binary.`
-    : "No other configured provider supports it either; open a supported extracted binary.";
+    : "No other available provider has confirmed support for it.";
 
 const unsupportedTargetRecovery = (
   options: ProviderSelectionErrorOptions,
