@@ -14,6 +14,8 @@
 
 - Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
 
+- Configure setup with an installed Node or Bun runtime and a selected Python environment. Refuse unavailable interpreters before registration writes, clear saved Python selection when disabled, and apply quick-mode defaults. [#6923](https://github.com/morluto/rea/pull/6923). Thanks @Ercaner1988.
+
 - Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
 - Use GNU floating-point ABI attributes for recordless MIPS32 o32 ELF analysis in Ghidra, preserving unknown ISA revisions and the effective compiler. [#18760](https://github.com/morluto/rea/pull/18760). Thanks @EiNSTeiN-.

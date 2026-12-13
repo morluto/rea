@@ -18,6 +18,7 @@ export const validateSetupPythonExecutable = (
 ): Result<void, { readonly reason: "invalid_path" | "unavailable" }> => {
   if (!isQualifiedCallerPath(path, platform))
     return err({ reason: "invalid_path" });
+  // Windows has no POSIX execute-bit check; the consumer owns interpreter launch.
   const available =
     platform === "win32" ? isRegularFileSync(path) : isExecutableFileSync(path);
   return available ? ok(undefined) : err({ reason: "unavailable" });
@@ -45,6 +46,7 @@ export const resolveUvPythonPath = (
   environment: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): string | undefined => {
+  // Only an explicit uv choice calls discovery; a prior none choice may be replaced.
   const selected = environment.REA_PWNTOOLS_PYTHON;
   if (selected !== undefined && selected !== "")
     return validateSetupPythonExecutable(selected, platform).ok

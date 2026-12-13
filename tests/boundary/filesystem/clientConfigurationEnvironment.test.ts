@@ -1276,12 +1276,7 @@ it.each(["linux", "win32"] as const)(
         },
       }),
     );
-    const client = {
-      name: "cursor",
-      format: "json",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     const configure = () =>
       configureClientConfiguration(
         client,
