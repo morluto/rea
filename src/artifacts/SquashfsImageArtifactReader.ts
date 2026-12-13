@@ -73,7 +73,10 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   readonly #omissions: ArtifactTraversalOmission[] = [];
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #expandedBytes: number | undefined;
   #image: SquashfsImage | undefined;
   /** Plaintext work admitted so far against `#budget`. */
@@ -113,11 +116,7 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
