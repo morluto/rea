@@ -1444,3 +1444,19 @@ it("seeds canAccessOpener initial about:blank contexts before resuming and still
   ).toBe(true);
   await deniedOwner?.close();
 });
+
+it("releases a popup identity session that closes itself during lookup", async () => {
+  const browserCdp = new FakeBrowserCdp();
+  const popup = new FakePage("closed-popup-target");
+  vi.spyOn(popup.cdp, "send").mockImplementationOnce(async () => {
+    popup.cdp.emit("close");
+    throw new Error("identity lookup ended with target closure");
+  });
+  const { owner, contextApi } = await createLaunchedStorage(browserCdp);
+  if (owner === undefined) throw new Error("Expected storage owner");
+  contextApi.emit("page", popup);
+  await owner.settle();
+  expect(owner.limitations()).toHaveLength(1);
+  await expect(owner.close()).resolves.toEqual({ loadingStopped: false });
+  expect(popup.cdp.detachCalls).toBe(0);
+});
