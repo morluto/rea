@@ -412,6 +412,7 @@
 * **ogg:** accept compatible OpusHead minor versions ([#16009](https://github.com/morluto/rea/issues/16009)) ([2a96f92](https://github.com/morluto/rea/commit/2a96f92293bb0916c994bf0a24a44686419cbae2))
 * **ogg:** require OpusTags before classifying audio ([#15972](https://github.com/morluto/rea/issues/15972)) ([6dee08c](https://github.com/morluto/rea/commit/6dee08cdd1f0bf04301d5041a180537387824345))
 * **packages:** report the declared ZIP entry total in entry-count refusals ([#15634](https://github.com/morluto/rea/issues/15634)) ([0f1bedc](https://github.com/morluto/rea/commit/0f1bedc65a1766787fb537922891da7c350147d2))
+* **package:** trace portable PowerShell launcher hops ([#18785](https://github.com/morluto/rea/issues/18785)) ([e327c0a](https://github.com/morluto/rea/commit/e327c0ab945c620ee460cdf5c3e356e1f6675343))
 * **packaging:** respect devOptional packages in portable dependency checks ([#19051](https://github.com/morluto/rea/issues/19051)) ([7f4d6a9](https://github.com/morluto/rea/commit/7f4d6a92e19d6cca5c23eaeefd090eecc5f57969))
 * **paths:** keep console device extensions nonportable ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
 * **paths:** reject dotted console device names for portability ([#15220](https://github.com/morluto/rea/issues/15220)) ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
