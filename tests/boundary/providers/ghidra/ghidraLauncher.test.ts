@@ -1551,6 +1551,192 @@ describe("Ghidra GameCube DOL section file", () => {
   );
 });
 
+describe("Ghidra raw-binary entry context descriptor", () => {
+  // Like the DOL section file test, the launch stops before process creation
+  // after the descriptor is written.
+  it("lets the bridge accept exactly the registers the launcher can commit", async () => {
+    const bridge = await readFile(
+      fileURLToPath(
+        new URL(
+          "../../../../bridge/ghidra/ReaGhidraBridge.java",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    );
+    const declared = /ENTRY_CONTEXT_REGISTERS = Set\.of\(([^)]*)\);/u.exec(
+      bridge,
+    )?.[1];
+    expect(
+      [...(declared ?? "").matchAll(/"([^"]+)"/gu)].map((match) => match[1]),
+    ).toEqual([
+      ...new Set(
+        Object.values(GHIDRA_RAW_ENTRY_CONTEXT).map(
+          (context) => context.register,
+        ),
+      ),
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    [undefined, undefined],
+    [{ register: "TMode", value: "0x1" }, "TMode"],
+  ] as const)(
+    "commits entry context %j to the bridge descriptor",
+    async (entryContext, register) => {
+      const parent = await createTestTempDirectory("rea-raw-context-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const javaHome = "/opt/fixture-jdk";
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "darwin",
+        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+        analyzeHeadlessPath: fixturePath,
+        javaHome,
+        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+        javaLaunch: async () => ({
+          command: join(javaHome, "bin", "java"),
+          arguments: [],
+          environment: {},
+        }),
+        spawnProcess: vi.fn(async () => {
+          throw new Error("fixture stops before process creation");
+        }),
+        rawBinary: {
+          languageId: "ARM:LE:32:Cortex",
+          compilerSpecId: "default",
+          baseAddr: "0x8000000",
+          entryPoint: "0x80001c4",
+          ...(entryContext === undefined ? {} : { entryContext }),
+        },
+      });
+      await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "token-for-context-test",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/flash.bin",
+          targetSha256: "c".repeat(64),
+          providerVersion: "12.1.4",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      const descriptor = z
+        .record(z.string(), z.unknown())
+        .parse(
+          JSON.parse(
+            await readFile(join(runtime.path, "session.json"), "utf8"),
+          ),
+        );
+      expect(descriptor.entry_context_register).toEqual(register);
+    },
+  );
+});
+
+describe("Ghidra checkpoint restore", () => {
+  it("skips auto-analysis and the no-return repair when restoring a packed checkpoint", () => {
+    const arguments_ = ghidraHeadlessArguments({
+      platform: "linux",
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/target",
+      packedProgramPath: "/tmp/runtime/restored-program.gzf",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+    });
+    expect(arguments_).toContain("-noanalysis");
+    expect(arguments_).toContain("-import");
+    expect(arguments_).toContain("/tmp/runtime/restored-program.gzf");
+    expect(arguments_).not.toContain(
+      "/package/bridge/ReaGhidraNoReturnFix.java",
+    );
+    expect(arguments_).toContain("/package/bridge/ReaGhidraBridge.java");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "copies and verifies packed checkpoints in one pass and rejects tampered bytes before spawn",
+    async () => {
+      const parent = await createTestTempDirectory("rea-packed-restore-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const javaHome = await createFakeJavaHome(parent);
+      const packedSource = join(parent, "program.gzf");
+      const packedBytes = Buffer.alloc(300 * 1024, 0x47);
+      packedBytes[packedBytes.length - 1] = 0x5a;
+      await writeFile(packedSource, packedBytes);
+      const sha256 = createHash("sha256").update(packedBytes).digest("hex");
+      const spawned: OwnedProviderProcessSpawnOptions[] = [];
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        analyzeHeadlessPath: fixturePath,
+        platform: "linux",
+        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+        javaHome,
+        bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+        spawnProcess: async (options) => {
+          spawned.push(options);
+          return fakeSpawnedProcess(options.runId);
+        },
+      });
+      const launched = await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "secret-token",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/target",
+          targetSha256: "b".repeat(64),
+          providerVersion: "12.1.4",
+          profileDigest: "a".repeat(64),
+          packedProgram: { path: packedSource, sha256 },
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      if (!launched.ok) throw launched.error;
+      try {
+        const restored = join(runtime.path, "restored-program.gzf");
+        expect((await readFile(restored)).equals(packedBytes)).toBe(true);
+        expect((await stat(restored)).mode & 0o777).toBe(0o600);
+        expect(spawned[0]?.arguments).toContain("-noanalysis");
+        expect(spawned[0]?.arguments).not.toContain(
+          "/package/bridge/ReaGhidraNoReturnFix.java",
+        );
+      } finally {
+        await launched.value.cleanup?.();
+      }
+
+      const tamperedRuntime = await createGhidraTestRuntime(parent);
+      runtimes.push(tamperedRuntime);
+      packedBytes[0] = (packedBytes[0] ?? 0) ^ 0xff;
+      await writeFile(packedSource, packedBytes);
+      const tampered = await launcher.launch(
+        {
+          runtimeRoot: tamperedRuntime.path,
+          transport: "unix-socket",
+          endpointPath: join(tamperedRuntime.path, "bridge.sock"),
+          token: "secret-token",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/target",
+          targetSha256: "b".repeat(64),
+          providerVersion: "12.1.4",
+          profileDigest: "a".repeat(64),
+          packedProgram: { path: packedSource, sha256 },
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      if (tampered.ok) throw new Error("the tampered restore launched");
+      expect(tampered.error).toMatchObject({ checkpointRestoreFailed: true });
+      expect(spawned).toHaveLength(1);
+    },
+  );
+});
+
 describe("Ghidra disabled analyzers file", () => {
   it.skipIf(process.platform === "win32")(
     "writes parenthesized analyzer names to a POSIX runtime file and passes only its path",
@@ -1836,192 +2022,6 @@ describe("Ghidra disabled analyzers file", () => {
       expect(typeof emptyBatchArg).toBe("string");
       expect(emptyBatchArg).toContain("analyzeHeadless.bat");
       expect(emptyBatchArg).not.toContain("ReaGhidraAnalysisOptions.java");
-    },
-  );
-});
-
-describe("Ghidra raw-binary entry context descriptor", () => {
-  // Like the DOL section file test, the launch stops before process creation
-  // after the descriptor is written.
-  it("lets the bridge accept exactly the registers the launcher can commit", async () => {
-    const bridge = await readFile(
-      fileURLToPath(
-        new URL(
-          "../../../../bridge/ghidra/ReaGhidraBridge.java",
-          import.meta.url,
-        ),
-      ),
-      "utf8",
-    );
-    const declared = /ENTRY_CONTEXT_REGISTERS = Set\.of\(([^)]*)\);/u.exec(
-      bridge,
-    )?.[1];
-    expect(
-      [...(declared ?? "").matchAll(/"([^"]+)"/gu)].map((match) => match[1]),
-    ).toEqual([
-      ...new Set(
-        Object.values(GHIDRA_RAW_ENTRY_CONTEXT).map(
-          (context) => context.register,
-        ),
-      ),
-    ]);
-  });
-
-  it.skipIf(process.platform === "win32").each([
-    [undefined, undefined],
-    [{ register: "TMode", value: "0x1" }, "TMode"],
-  ] as const)(
-    "commits entry context %j to the bridge descriptor",
-    async (entryContext, register) => {
-      const parent = await createTestTempDirectory("rea-raw-context-");
-      const runtime = await createGhidraTestRuntime(parent);
-      runtimes.push(runtime);
-      const javaHome = "/opt/fixture-jdk";
-      const launcher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        platform: "darwin",
-        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-        analyzeHeadlessPath: fixturePath,
-        javaHome,
-        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
-        javaLaunch: async () => ({
-          command: join(javaHome, "bin", "java"),
-          arguments: [],
-          environment: {},
-        }),
-        spawnProcess: vi.fn(async () => {
-          throw new Error("fixture stops before process creation");
-        }),
-        rawBinary: {
-          languageId: "ARM:LE:32:Cortex",
-          compilerSpecId: "default",
-          baseAddr: "0x8000000",
-          entryPoint: "0x80001c4",
-          ...(entryContext === undefined ? {} : { entryContext }),
-        },
-      });
-      await launcher.launch(
-        {
-          runtimeRoot: runtime.path,
-          transport: "unix-socket",
-          endpointPath: join(runtime.path, "bridge.sock"),
-          token: "token-for-context-test",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/flash.bin",
-          targetSha256: "c".repeat(64),
-          providerVersion: "12.1.4",
-          profileDigest: "a".repeat(64),
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
-      const descriptor = z
-        .record(z.string(), z.unknown())
-        .parse(
-          JSON.parse(
-            await readFile(join(runtime.path, "session.json"), "utf8"),
-          ),
-        );
-      expect(descriptor.entry_context_register).toEqual(register);
-    },
-  );
-});
-
-describe("Ghidra checkpoint restore", () => {
-  it("skips auto-analysis and the no-return repair when restoring a packed checkpoint", () => {
-    const arguments_ = ghidraHeadlessArguments({
-      platform: "linux",
-      projectRoot: "/tmp/project",
-      targetPath: "/tmp/target",
-      packedProgramPath: "/tmp/runtime/restored-program.gzf",
-      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-      descriptorPath: "/tmp/session.json",
-      ghidraLogPath: "/tmp/ghidra.log",
-      scriptLogPath: "/tmp/script.log",
-    });
-    expect(arguments_).toContain("-noanalysis");
-    expect(arguments_).toContain("-import");
-    expect(arguments_).toContain("/tmp/runtime/restored-program.gzf");
-    expect(arguments_).not.toContain(
-      "/package/bridge/ReaGhidraNoReturnFix.java",
-    );
-    expect(arguments_).toContain("/package/bridge/ReaGhidraBridge.java");
-  });
-
-  it.skipIf(process.platform === "win32")(
-    "copies and verifies packed checkpoints in one pass and rejects tampered bytes before spawn",
-    async () => {
-      const parent = await createTestTempDirectory("rea-packed-restore-");
-      const runtime = await createGhidraTestRuntime(parent);
-      runtimes.push(runtime);
-      const javaHome = await createFakeJavaHome(parent);
-      const packedSource = join(parent, "program.gzf");
-      const packedBytes = Buffer.alloc(300 * 1024, 0x47);
-      packedBytes[packedBytes.length - 1] = 0x5a;
-      await writeFile(packedSource, packedBytes);
-      const sha256 = createHash("sha256").update(packedBytes).digest("hex");
-      const spawned: OwnedProviderProcessSpawnOptions[] = [];
-      const launcher = new GhidraHeadlessLauncher({
-        environment: process.env,
-        analyzeHeadlessPath: fixturePath,
-        platform: "linux",
-        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-        javaHome,
-        bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
-        spawnProcess: async (options) => {
-          spawned.push(options);
-          return fakeSpawnedProcess(options.runId);
-        },
-      });
-      const launched = await launcher.launch(
-        {
-          runtimeRoot: runtime.path,
-          transport: "unix-socket",
-          endpointPath: join(runtime.path, "bridge.sock"),
-          token: "secret-token",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/target",
-          targetSha256: "b".repeat(64),
-          providerVersion: "12.1.4",
-          profileDigest: "a".repeat(64),
-          packedProgram: { path: packedSource, sha256 },
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
-      if (!launched.ok) throw launched.error;
-      try {
-        const restored = join(runtime.path, "restored-program.gzf");
-        expect((await readFile(restored)).equals(packedBytes)).toBe(true);
-        expect((await stat(restored)).mode & 0o777).toBe(0o600);
-        expect(spawned[0]?.arguments).toContain("-noanalysis");
-        expect(spawned[0]?.arguments).not.toContain(
-          "/package/bridge/ReaGhidraNoReturnFix.java",
-        );
-      } finally {
-        await launched.value.cleanup?.();
-      }
-
-      const tamperedRuntime = await createGhidraTestRuntime(parent);
-      runtimes.push(tamperedRuntime);
-      packedBytes[0] = (packedBytes[0] ?? 0) ^ 0xff;
-      await writeFile(packedSource, packedBytes);
-      const tampered = await launcher.launch(
-        {
-          runtimeRoot: tamperedRuntime.path,
-          transport: "unix-socket",
-          endpointPath: join(tamperedRuntime.path, "bridge.sock"),
-          token: "secret-token",
-          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
-          targetPath: "/tmp/target",
-          targetSha256: "b".repeat(64),
-          providerVersion: "12.1.4",
-          profileDigest: "a".repeat(64),
-          packedProgram: { path: packedSource, sha256 },
-        },
-        { resourceScope: createTestArtifactResourceScope() },
-      );
-      if (tampered.ok) throw new Error("the tampered restore launched");
-      expect(tampered.error).toMatchObject({ checkpointRestoreFailed: true });
-      expect(spawned).toHaveLength(1);
     },
   );
 });
