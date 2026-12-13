@@ -862,9 +862,11 @@ const withheldSummaryRefusal = (
     {
       // Only an idempotent call is safe to repeat; one with effects already
       // ran, so the retained record is its result.
-      remediationAction: contract.effects.idempotent
-        ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
-        : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
+      continuingCallerGuidance: {
+        remediationAction: contract.effects.idempotent
+          ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
+          : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
+      },
       limit: analysisSettingLimit(
         AGENT_RESULT_BUDGET_SETTING,
         delivery.budget_bytes,
