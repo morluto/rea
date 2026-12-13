@@ -83,6 +83,8 @@ import { observeCdpSession } from "./CdpObservationSession.js";
 import { discoverWebMcp } from "./CdpWebMcpDiscovery.js";
 import { captureCdpScreenshot } from "./CdpScreenshot.js";
 import { ArtifactResourceScope } from "../resources/index.js";
+import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -143,7 +145,20 @@ export class CdpBrowserProvider implements BrowserObservationPort {
       drained.then(() => this.#owner.close()),
       // Closing the analyzer cancels work that may be keeping an operation active.
       this.#bundleAnalyzer.close(),
-      drained.then(() => this.#unclosedFiles.retryCleanup()),
+      drained.then(async () => {
+        try {
+          await this.#unclosedFiles.retryCleanup();
+        } catch (cause: unknown) {
+          throw classifyProviderFailure(
+            cause,
+            artifactCloseFailureDialect(
+              CDP_BROWSER_PROVIDER_IDENTITY.id,
+              "analyze_web_bundle",
+              "retained browser page files",
+            ),
+          );
+        }
+      }),
     ]);
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" ? [outcome.reason as unknown] : [],

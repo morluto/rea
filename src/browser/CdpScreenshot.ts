@@ -27,6 +27,7 @@ import { classifyCdpFrameUrl } from "./CdpCaptureDocuments.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import { readPngHeaderDimensions } from "../domain/pngHeader.js";
 import {
+  RegularFileCancelled,
   RegularFileCleanupFailure,
   regularFileCancellation,
   withOwnedRegularFile,
@@ -322,12 +323,16 @@ const hashDocumentFile = async (
     return { path, sha256, bytes };
   } catch (cause: unknown) {
     const closeFailed = cause instanceof RegularFileCleanupFailure;
-    if (closeFailed && cause.outcome.kind === "completed") {
+    if (
+      (cause instanceof RegularFileCleanupFailure ||
+        cause instanceof RegularFileCancelled) &&
+      cause.outcome.kind === "completed"
+    ) {
       const { sha256, bytes } = cause.outcome.value as {
         sha256: string;
         bytes: number;
       };
-      return { path, sha256, bytes, closeFailed };
+      return { path, sha256, bytes, ...(closeFailed ? { closeFailed } : {}) };
     }
     if (regularFileCancellation(cause) !== undefined || cancelled())
       return missing("cancelled", closeFailed);

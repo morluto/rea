@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFile, open, rm, writeFile } from "node:fs/promises";
+import { appendFile, open, rm, stat, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +18,7 @@ import {
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const pageFile = async (contents = "<h1>local</h1>") => {
   const directory = await createTestTempDirectory("rea-file-page-");
@@ -218,6 +219,62 @@ describe("file: page screenshots", () => {
     });
   });
 
+  it("keeps a completed file digest when cancellation arrives during close", async () => {
+    const contents = "<h1>completed local page</h1>";
+    const page = await pageFile(contents);
+    const browser = await fakeWithFilePage(page.url);
+    const identity = await stat(page.path);
+    const controller = new AbortController();
+    const close = OwnedFileHandle.prototype.close;
+    let injected = false;
+    const closeSpy = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        if (!injected) {
+          const current = await this.handle.stat();
+          if (current.dev === identity.dev && current.ino === identity.ino) {
+            injected = true;
+            await close.call(this);
+            controller.abort("cancelled during completed file close");
+            return;
+          }
+        }
+        await close.call(this);
+      });
+    const provider = new CdpBrowserProvider();
+    try {
+      const result = await capture(
+        browser.endpoint,
+        [page.path],
+        { signal: controller.signal },
+        provider,
+      );
+      expect(injected).toBe(true);
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("Expected cancellation after file close");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.partialObservation).toMatchObject({
+        artifact: { media_type: "image/png" },
+        document_file: {
+          path: page.path,
+          sha256: createHash("sha256").update(contents).digest("hex"),
+          bytes: Buffer.byteLength(contents),
+        },
+      });
+      expect(
+        (
+          result.error.partialObservation as { limitations: readonly string[] }
+        ).limitations.some((limitation) => limitation.includes("Closing ")),
+      ).toBe(false);
+    } finally {
+      try {
+        await provider.close();
+      } finally {
+        closeSpy.mockRestore();
+      }
+    }
+  });
+
   it("leaves the digest out when the file grows while it is hashed", async () => {
     const page = await pageFile("<h1>before</h1>");
     const browser = await fakeWithFilePage(page.url);
@@ -301,20 +358,12 @@ it("drains an active file hash before retrying its failed close at shutdown", as
     read: (...args: unknown[]) => Promise<unknown>;
   };
   await probe.close();
-  let started!: () => void;
-  const reading = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  let resume!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
+  const reading = phaseGate();
   const read = FileHandle.read;
   const readSpy = vi
     .spyOn(FileHandle, "read")
     .mockImplementationOnce(async function (this: unknown, ...args) {
-      started();
-      await gate;
+      await reading.hold();
       return await read.apply(this, args);
     });
   const close = OwnedFileHandle.prototype.close;
@@ -326,21 +375,31 @@ it("drains an active file hash before retrying its failed close at shutdown", as
       if (closeCalls === 1) throw new Error("first file close failed");
       await close.call(this);
     });
-  onTestFinished(() => {
-    resume();
-    readSpy.mockRestore();
-    closeSpy.mockRestore();
-  });
   const provider = new CdpBrowserProvider();
   const capturing = capture(browser.endpoint, [page.path], {}, provider);
-  await reading;
-  const closing = provider.close();
-  resume();
-  const result = await capturing;
-  if (!result.ok) throw result.error;
-  await closing;
-  expect(closeCalls).toBe(2);
-  expect(result.value.limitations).toContain(
-    "The file digest describes REA's local filesystem at this path. The browser may use a different filesystem; it does not prove which bytes the browser loaded.",
-  );
+  let closing: Promise<void> | undefined;
+  try {
+    await reading.reached(capturing, "page-file hash read");
+    closing = provider.close();
+    reading.release();
+    const result = await capturing;
+    if (!result.ok) throw result.error;
+    await closing;
+    expect(closeCalls).toBe(2);
+    expect(result.value.limitations).toContain(
+      "The file digest describes REA's local filesystem at this path. The browser may use a different filesystem; it does not prove which bytes the browser loaded.",
+    );
+  } finally {
+    reading.release();
+    await Promise.allSettled([
+      capturing,
+      ...(closing === undefined ? [] : [closing]),
+    ]);
+    try {
+      await provider.close();
+    } finally {
+      readSpy.mockRestore();
+      closeSpy.mockRestore();
+    }
+  }
 });

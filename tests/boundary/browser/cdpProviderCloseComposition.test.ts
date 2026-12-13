@@ -17,6 +17,10 @@ import { ElectronFileScope } from "../../../src/browser/ElectronFileScope.js";
 import { IsolatedWebBundleAnalyzer } from "../../../src/browser/IsolatedWebBundleAnalyzer.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
+import {
+  ArtifactResourceScope,
+  ArtifactResourceRetryFailure,
+} from "../../../src/resources/index.js";
 
 const cleanupFailure = (resource: string) =>
   new ProviderCleanupError(
@@ -155,6 +159,55 @@ it("starts analyzer cancellation before waiting for its active provider operatio
       await provider.close();
     } finally {
       await browser.close();
+      vi.restoreAllMocks();
+    }
+  }
+});
+
+it("keeps file cleanup ownership until every failed close is released", async () => {
+  const files = new ArtifactResourceScope();
+  const retry = ArtifactResourceScope.prototype.retryCleanup;
+  let denyFileClose = true;
+  files.retain({
+    kind: "lease",
+    resource: "page.html",
+    lease: {
+      async release() {
+        if (denyFileClose) throw new Error("file close denied");
+      },
+    },
+  });
+  const raw = await retry.call(files).catch((cause: unknown) => cause);
+  expect(raw).toBeInstanceOf(ArtifactResourceRetryFailure);
+  const transport = cleanupFailure("transport-handle");
+  vi.spyOn(CdpTargetSessionOwner.prototype, "close").mockRejectedValueOnce(
+    transport,
+  );
+  vi.spyOn(
+    ArtifactResourceScope.prototype,
+    "retryCleanup",
+  ).mockRejectedValueOnce(raw);
+  const provider = new CdpBrowserProvider();
+  try {
+    const combined = await provider.close().catch((cause: unknown) => cause);
+    if (!(combined instanceof ProviderCleanupError))
+      throw new Error("Expected combined cleanup failure");
+    expect(combined.cleanupResources).toEqual(
+      expect.arrayContaining(["transport-handle", "page.html"]),
+    );
+    releaseOwnedCleanup(transport);
+    expect(combined.cleanupIncomplete).toBe(true);
+    denyFileClose = false;
+    await retry.call(files);
+    expect(combined.cleanupIncomplete).toBe(false);
+    expect(combined.cleanupResources).toEqual([]);
+  } finally {
+    denyFileClose = false;
+    releaseOwnedCleanup(transport);
+    await retry.call(files);
+    try {
+      await provider.close();
+    } finally {
       vi.restoreAllMocks();
     }
   }
