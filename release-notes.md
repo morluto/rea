@@ -349,6 +349,7 @@
 * **javascript:** match unchanged IPC handlers across application versions ([9dfebb7](https://github.com/morluto/rea/commit/9dfebb77d35b249d320e02f86f5bc6c4232f4363))
 * **javascript:** name callables assigned to static properties ([#15297](https://github.com/morluto/rea/issues/15297)) ([4489924](https://github.com/morluto/rea/commit/44899242654699f2f0f7a7f85f2fc1a9a37efc4e))
 * **javascript:** name static checkpoint ceiling as fixed allowance ([#19345](https://github.com/morluto/rea/issues/19345)) ([84ba0eb](https://github.com/morluto/rea/commit/84ba0ebd98da4cbe575f39d095407445394f4eba))
+* **javascript:** name the transfer ceiling that refused a fact ([#19388](https://github.com/morluto/rea/issues/19388)) ([b36a79e](https://github.com/morluto/rea/commit/b36a79e0997de47b3fa277c0031d78c780f92ab8))
 * **javascript:** name the worker request frame allowance as fixed ([#19366](https://github.com/morluto/rea/issues/19366)) ([d223150](https://github.com/morluto/rea/commit/d223150cf101d18786778ad12a33b9a7e6f2cf86))
 * **javascript:** observe proven Electron net.fetch and net.request targets ([#9534](https://github.com/morluto/rea/issues/9534)) ([1441280](https://github.com/morluto/rea/commit/144128070069f55cea808d2fa08b753ec47f8e95))
 * **javascript:** recover webpack chunks with array module tables ([#13829](https://github.com/morluto/rea/issues/13829)) ([aeca62b](https://github.com/morluto/rea/commit/aeca62b117abc3b9677ad3f9384749e2339994a3))
