@@ -1401,7 +1401,7 @@ it("seeds canAccessOpener initial about:blank contexts before resuming and still
       canAccessOpener: true,
     },
   });
-  contextApi.emit("page", new EventEmitter());
+  contextApi.emit("page", new FakePage("wopen-popup-target"));
   await owner.settle();
 
   const popupMethods = browserCdp.calls

@@ -70,7 +70,9 @@ export interface OpenedScenarioBrowser {
 const parseDevToolsActivePort = (content: string): string => {
   const lines = content.replace(/(?:\r?\n)+$/u, "").split(/\r?\n/u);
   if (lines.length !== 2)
-    throw new Error("DevToolsActivePort must contain a port line and path line.");
+    throw new Error(
+      "DevToolsActivePort must contain a port line and path line.",
+    );
   const [portLine, pathLine] = lines as [string, string];
   if (!/^[1-9][0-9]*$/u.test(portLine))
     throw new Error("DevToolsActivePort port is invalid.");
