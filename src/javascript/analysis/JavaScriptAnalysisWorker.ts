@@ -1352,17 +1352,18 @@ export class JavaScriptAnalysisWorker {
       const parentBudget =
         reported?.semantic_result_budget_bytes !== undefined ||
         reported?.parent_result_budget_bytes !== undefined;
+      const remediationAction =
+        transferRemediation ??
+        (parentBudget
+          ? JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION
+          : undefined);
       const recovery =
-        transferRemediation !== undefined
-          ? { remediationAction: transferRemediation }
-          : typeof checkpointBytes === "number"
-            ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
-            : parentBudget
-              ? {
-                  remediationAction:
-                    JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
-                }
-              : undefined;
+        transferRemediation === undefined &&
+        typeof checkpointBytes === "number"
+          ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
+          : remediationAction === undefined
+            ? undefined
+            : { remediationAction };
       // The member-mutation allowance names its own setting; worker heap
       // and other remediation do not admit the same source.
       if (reportsJavaScriptMemberMutationRefusal(reported))

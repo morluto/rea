@@ -73,7 +73,7 @@ cliTest(
     ]);
     expect(JSON.stringify(failures)).not.toContain("call stack");
     expect(JSON.stringify(failures)).toContain(
-      "Raising max_heap_mb does not raise it",
+      "raising max_heap_mb, paging, or exporting session Evidence",
     );
   },
 );
