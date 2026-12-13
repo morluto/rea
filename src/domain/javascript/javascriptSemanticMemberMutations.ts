@@ -1967,7 +1967,7 @@ export function* collectSemanticMemberMutationsSteps(
               bindings: current.bindings,
               definiteReceiver: false,
               ...(assignedSources === undefined ? {} : { assignedSources }),
-              effect,
+              operation,
               originAt: current.originAt,
               memberReadAt: current.memberReadAt,
               awaitDepths: childAwaitDepths,
