@@ -136,13 +136,43 @@ const storagePage = (kind, port, searchParams) => {
     </script></body></html>`;
   if (kind === "popup-opener") {
     const childUrl =
-      searchParams.get("child") ?? `http://localhost:${port}/storage-popup-child`;
+      searchParams.get("child") ??
+      `http://localhost:${port}/storage-popup-child`;
     return `<!doctype html><html><body><a id="open-blank" target="_blank" href="${childUrl}">Open blank</a><button id="open-named" type="button">Open named</button><script>
       console.log("root-first", JSON.stringify({ local: localStorage.getItem("rea_storage_probe"), session: sessionStorage.getItem("rea_storage_probe") }));
       document.querySelector("#open-named").addEventListener("click", () => {
         localStorage.setItem("rea_storage_probe", "root-edited");
         sessionStorage.setItem("rea_storage_probe", "root-session-edited");
         window.open(${JSON.stringify(childUrl)}, "rea-named-popup");
+      });
+    </script></body></html>`;
+  }
+  if (kind === "written-opener") {
+    const child = `<!doctype html><html><body><script>
+      console.log("child-written", JSON.stringify({
+        local: localStorage.getItem("rea_storage_probe"),
+        session: sessionStorage.getItem("rea_storage_probe"),
+        name: window.name,
+      }));
+    </script></body></html>`;
+    const quotedChild = JSON.stringify(child).replaceAll("<", "\\u003c");
+    return `<!doctype html><html><body><button id="open-written">Open written blank</button><script>
+      document.querySelector("#open-written").addEventListener("click", () => {
+        const popup = window.open("about:blank", "rea-written-popup");
+        if (popup === null) throw new Error("Popup was blocked");
+        let attempts = 0;
+        const write = () => {
+          try {
+            if (popup.location.href !== "about:blank") throw new Error("Blank navigation pending");
+            popup.document.open();
+            popup.document.write(${quotedChild});
+            popup.document.close();
+          } catch (error) {
+            if (++attempts >= 100) throw error;
+            setTimeout(write, 10);
+          }
+        };
+        write();
       });
     </script></body></html>`;
   }
@@ -185,15 +215,17 @@ export const startStorageSite = async () => {
           ? "main"
           : path === "/storage-frame"
             ? "frame"
-            : path === "/storage-popup-opener"
-              ? "popup-opener"
-              : path === "/storage-popup-child"
-                ? "popup-child"
-                : path === "/storage-debugger"
-                  ? "debugger"
-                  : path === "/storage-top"
-                    ? "top"
-                    : undefined;
+            : path === "/storage-written-opener"
+              ? "written-opener"
+              : path === "/storage-popup-opener"
+                ? "popup-opener"
+                : path === "/storage-popup-child"
+                  ? "popup-child"
+                  : path === "/storage-debugger"
+                    ? "debugger"
+                    : path === "/storage-top"
+                      ? "top"
+                      : undefined;
       if (kind === undefined) {
         response.writeHead(404).end();
         return;
@@ -313,8 +345,9 @@ const verifyLaunchPopupStorage = async (executable, origin) => {
     });
 
   // 1. Cross-origin target="_blank" popup receives both seeds before first inline script.
-  const cross = (await runScenarioCli(popupScenario(childOrigin, "#open-blank")))
-    .normalized_result;
+  const cross = (
+    await runScenarioCli(popupScenario(childOrigin, "#open-blank"))
+  ).normalized_result;
   assert.deepEqual(cross.completeness, {
     status: "complete",
     equality_eligible: true,
@@ -396,6 +429,73 @@ const verifyLaunchPopupStorage = async (executable, origin) => {
     session: "seed-session",
     name: "rea-named-popup",
   });
+  const written = browserScenarioSchema.parse({
+    browser: { mode: "launch", executable_path: executable },
+    start_url: { url: `${origin}/storage-written-opener` },
+    actions: [
+      {
+        step_id: "write-a",
+        action: "click",
+        locator: { kind: "css", selector: "#open-written" },
+        timeout_ms: 5_000,
+      },
+      { step_id: "observe-a", action: "wait_for_timeout", duration_ms: 300 },
+      {
+        step_id: "opener-b",
+        action: "goto",
+        destination: { url: `${childOrigin}/storage-written-opener` },
+        wait_until: "load",
+      },
+      {
+        step_id: "write-b",
+        action: "click",
+        locator: { kind: "css", selector: "#open-written" },
+        timeout_ms: 5_000,
+      },
+      { step_id: "observe-b", action: "wait_for_timeout", duration_ms: 300 },
+    ],
+    storage: {
+      local_storage: [origin, childOrigin].map((selected, index) => ({
+        origin: selected,
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: `local-${index}` },
+          },
+        ],
+      })),
+      session_storage: [origin, childOrigin].map((selected, index) => ({
+        origin: selected,
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: `session-${index}` },
+          },
+        ],
+      })),
+    },
+    capture: { at_end: ["url"], events: ["console", "popups"] },
+  });
+  const profilesBefore = await scenarioProfiles();
+  const captured = (await runScenarioCli(written)).normalized_result;
+  assert.equal(captured.completeness.status, "complete");
+  assert.equal(captured.events.items.filter((event) => event.kind === "popup-opened").length, 1, "The second write must reuse the original named popup");
+  const firstReads = captured.events.items
+    .filter(
+      (event) =>
+        event.kind === "console" && event.text.startsWith("child-written "),
+    )
+    .map((event) => JSON.parse(event.text.slice("child-written ".length)));
+  assert.deepEqual(firstReads, [
+    { local: "local-0", session: "session-0", name: "rea-written-popup" },
+    { local: "local-1", session: "session-1", name: "rea-written-popup" },
+  ]);
+  assert.equal(captured.browser.cleanup, "terminated-owned-process");
+  assert.ok(
+    [...(await scenarioProfiles())].every((profile) =>
+      profilesBefore.has(profile),
+    ),
+  );
 };
 
 const verifyLaunchStorage = async (executable, origin) => {

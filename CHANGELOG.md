@@ -26,6 +26,8 @@
 
 ### Fixes
 
+- Seed launched browser popups before their first script, match coverage by target identity, and retain initialization when named blank windows are reused across origins. [#19368](https://github.com/morluto/rea/pull/19368). Thanks @imawais004.
+
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.

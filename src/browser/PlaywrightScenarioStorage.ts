@@ -1,4 +1,7 @@
-import { AnalysisCleanupLease } from "../resources/index.js";
+import {
+  AnalysisCleanupLease,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
@@ -199,7 +202,9 @@ export class PlaywrightScenarioStorage {
   #cleanupCompleted = false;
   #loadingStopped = false;
   #popupSeedCoverageUnknown = false;
-  #discoveredPopupCount = 0;
+  readonly #discoveredPopupTargetIds = new Set<string>();
+  readonly #popupIdentityProbes = new Set<Promise<void>>();
+  readonly #popupIdentityResources = new ArtifactResourceScope();
   #rootSessionId: string | undefined;
   #rootTargetId: string | undefined;
   #rootBrowserContextId: string | undefined;
@@ -482,14 +487,14 @@ export class PlaywrightScenarioStorage {
     // In launch mode, browser-level auto-attach intercepts popups before
     // script execution; discovery cross-checks that none bypassed it.
     const popup = (opened: Page): void => {
-      if (opened === page) return;
+      if (this.#closed || opened === page) return;
       if (!this.ownsContext) {
         this.#popupSeedCoverageUnknown = true;
         return;
       }
       if (!this.#discoveredPopups.has(opened)) {
         this.#discoveredPopups.add(opened);
-        this.#discoveredPopupCount += 1;
+        this.identifyPopup(context, opened);
       }
     };
     if (this.ownsContext) context.on("page", popup);
@@ -525,11 +530,83 @@ export class PlaywrightScenarioStorage {
       );
   }
 
+  private identifyPopup(context: BrowserContext, page: Page): void {
+    this.#generation += 1;
+    const probe = this.#popupIdentityResources.track(async () => {
+      if (this.#closed) return;
+      const acquisition = newPlaywrightCdpSession(
+        context,
+        page,
+        "capture_browser_scenario",
+      );
+      const lease = new AnalysisCleanupLease(async () => {
+        let session: PlaywrightCdpSession;
+        try {
+          session = await acquisition;
+        } catch {
+          return;
+        }
+        await session.detach();
+      }, ["browser_popup_identity"]);
+      const owner = {
+        kind: "lease" as const,
+        resource: "browser_popup_identity",
+        lease,
+      };
+      this.#popupIdentityResources.retain(owner);
+      try {
+        const session = await withPlaywrightExecutionBoundary(
+          () =>
+            withScenarioCommandDeadline(
+              () => acquisition,
+              this.commandTimeoutMs,
+              "command",
+              "Target.attachToTarget",
+            ),
+          undefined,
+          this.signal,
+        );
+        const { targetInfo } = await withPlaywrightExecutionBoundary(
+          () =>
+            withScenarioCommandDeadline(
+              () => session.send("Target.getTargetInfo"),
+              this.commandTimeoutMs,
+              "command",
+              "Target.getTargetInfo",
+            ),
+          undefined,
+          this.signal,
+        );
+        if (!this.#closed)
+          this.#discoveredPopupTargetIds.add(targetInfo.targetId);
+      } catch {
+        this.#popupSeedCoverageUnknown = true;
+      } finally {
+        await withPlaywrightExecutionBoundary(
+          () => this.#popupIdentityResources.release(owner),
+          STORAGE_CLEANUP_TIMEOUT_MS,
+        ).catch(() => undefined);
+      }
+    });
+    this.#popupIdentityProbes.add(probe);
+    const settled = () => {
+      this.#popupIdentityProbes.delete(probe);
+      this.#generation += 1;
+    };
+    void probe.then(settled, () => {
+      this.#popupSeedCoverageUnknown = true;
+      settled();
+    });
+  }
+
   limitations(): readonly string[] {
     const popupUnknown =
       this.#popupSeedCoverageUnknown ||
       (this.ownsContext &&
-        this.#discoveredPopupCount > this.#interceptedPopupTargetIds.size);
+        (this.#popupIdentityProbes.size > 0 ||
+          [...this.#discoveredPopupTargetIds].some(
+            (targetId) => !this.#interceptedPopupTargetIds.has(targetId),
+          )));
     if (!popupUnknown) return [];
     return this.ownsContext
       ? [
@@ -596,7 +673,7 @@ export class PlaywrightScenarioStorage {
       target.send("Debugger.enable"),
       target.send("Page.addScriptToEvaluateOnNewDocument", {
         worldName: this.#sourceUrl,
-        source: `(() => {\n  if (location.href === "about:blank" && window.opener !== null) return;\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`,
+        source: `(() => {\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`,
       }),
       target.send("Target.setAutoAttach", {
         autoAttach: true,
@@ -1181,6 +1258,11 @@ export class PlaywrightScenarioStorage {
         undefined,
         this.signal,
       );
+      await withPlaywrightExecutionBoundary(
+        () => Promise.all([...this.#popupIdentityProbes]),
+        undefined,
+        this.signal,
+      );
       await withPlaywrightExecutionBoundary(() => work, undefined, this.signal);
       await Promise.resolve();
       if (this.#failure !== undefined) throw this.#failure;
@@ -1205,7 +1287,11 @@ export class PlaywrightScenarioStorage {
           cause,
           cleanup: {
             reason: errorMessage(cause),
-            resources: ["browser_transport", "browser_storage_bootstrap"],
+            resources: [
+              "browser_transport",
+              "browser_storage_bootstrap",
+              ...this.#popupIdentityResources.cleanupResources,
+            ],
           },
         },
       );
@@ -1280,10 +1366,22 @@ export class PlaywrightScenarioStorage {
         if (this.#detachPromise === detach) this.#detachPromise = undefined;
       });
     }
-    await withPlaywrightExecutionBoundary(
-      () => detach,
-      STORAGE_CLEANUP_TIMEOUT_MS,
+    const releases = await Promise.allSettled([
+      withPlaywrightExecutionBoundary(() => detach, STORAGE_CLEANUP_TIMEOUT_MS),
+      withPlaywrightExecutionBoundary(
+        () => this.#popupIdentityResources.close(),
+        STORAGE_CLEANUP_TIMEOUT_MS,
+      ),
+    ]);
+    const failures = releases.flatMap((result) =>
+      result.status === "rejected" ? [result.reason] : [],
     );
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(
+        failures,
+        "Storage transport and popup identity cleanup failed",
+      );
 
     for (const unsubscribe of this.#unsubscribers.splice(0)) unsubscribe();
     this.#removeListeners();
