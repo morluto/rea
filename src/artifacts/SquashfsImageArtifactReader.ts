@@ -51,6 +51,10 @@ const LABEL = "SquashFS image";
 /** Decoded fragment blocks kept for reuse; each is at most the 1 MiB block size. */
 const FRAGMENT_CACHE_BLOCKS = 16;
 
+const fragmentKey = (tail: SquashfsFragmentTail): string => {
+  return [tail.offset, tail.storedSize, tail.uncompressed].join(":");
+};
+
 type SquashfsArtifactEntry = ArtifactEntry & {
   readonly inode: SquashfsEntry;
   readonly formatMetadata: SquashfsEntryMetadata;
@@ -84,8 +88,8 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   #budget = 0;
   /** Recently decoded fragment blocks, least recently used first. */
   readonly #fragmentCache = new Map<string, Buffer>();
-  /** Every fragment block decoded at least once. */
-  readonly #decodedFragments = new Set<string>();
+  /** Declared file tails already charged, available once per physical fragment. */
+  #fragmentReservations = new Map<string, number>();
 
   constructor(
     path: string,
@@ -230,7 +234,7 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     this.#entries.clear();
     this.#omissions.length = 0;
     this.#fragmentCache.clear();
-    this.#decodedFragments.clear();
+    this.#fragmentReservations.clear();
     this.#image = undefined;
   }
 
@@ -243,33 +247,39 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     tail: SquashfsFragmentTail,
     decode: () => Promise<Buffer>,
   ): Promise<Buffer> {
-    const key = `${String(tail.offset)}:${String(tail.storedSize)}:${String(tail.uncompressed)}`;
+    const key = fragmentKey(tail);
     const cached = this.#fragmentCache.get(key);
     if (cached !== undefined) {
       this.#fragmentCache.delete(key);
       this.#fragmentCache.set(key, cached);
       return cached;
     }
+    this.#assertExpansionBudget();
     const data = await decode();
-    if (this.#decodedFragments.has(key)) {
-      this.#workBytes = Math.min(
-        Number.MAX_SAFE_INTEGER,
-        this.#workBytes + data.length,
-      );
-      if (this.#workBytes > this.#budget)
-        throw artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          this.#budget,
-          "bytes",
-          this.#workBytes,
-          "capacity",
-        );
-    }
-    this.#decodedFragments.add(key);
+    // The format decoder bounds each allocation. Account its exact output
+    // before caching or yielding; declared tails are credited only once.
+    const reserved = this.#fragmentReservations.get(key) ?? 0;
+    this.#fragmentReservations.delete(key);
+    this.#workBytes = Math.min(
+      Number.MAX_SAFE_INTEGER,
+      this.#workBytes + Math.max(0, data.length - reserved),
+    );
+    this.#assertExpansionBudget();
     this.#fragmentCache.set(key, data);
     if (this.#fragmentCache.size > FRAGMENT_CACHE_BLOCKS)
       this.#fragmentCache.delete(this.#fragmentCache.keys().next().value!);
     return data;
+  }
+
+  #assertExpansionBudget(): void {
+    if (this.#workBytes > this.#budget)
+      throw artifactReaderLimitFailure(
+        "artifact_limits.expanded_bytes",
+        this.#budget,
+        "bytes",
+        this.#workBytes,
+        "capacity",
+      );
   }
 
   provenance(): readonly [] {
@@ -305,6 +315,7 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     // reached by several hard links counts once per name.
     const budget = this.#expandedBytes ?? artifactExpansionBudgetBytes(size);
     let declaredBytes = 0;
+    const fragmentReservations = new Map<string, number>();
     for (const inode of image.entries) {
       const { size: declared } = inode;
       if (inode.kind !== "file" || declared === null) continue;
@@ -313,6 +324,17 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
         Number.MAX_SAFE_INTEGER,
         declaredBytes + declared,
       );
+      const tail = inode.content?.fragment;
+      if (tail !== undefined && tail !== null) {
+        const key = fragmentKey(tail);
+        fragmentReservations.set(
+          key,
+          Math.min(
+            Number.MAX_SAFE_INTEGER,
+            (fragmentReservations.get(key) ?? 0) + tail.size,
+          ),
+        );
+      }
     }
     if (declaredBytes > budget)
       throw artifactReaderLimitFailure(
@@ -326,7 +348,7 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     this.#budget = budget;
     this.#workBytes = declaredBytes;
     this.#fragmentCache.clear();
-    this.#decodedFragments.clear();
+    this.#fragmentReservations = fragmentReservations;
     this.#entries.clear();
     this.#omissions.length = 0;
     for (const inode of image.entries) {

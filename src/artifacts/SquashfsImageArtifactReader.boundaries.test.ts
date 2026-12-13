@@ -297,6 +297,67 @@ describe("SquashFS image expansion budget", () => {
     expect(entries.map((entry) => entry.path)).toEqual(["a", "b"]);
   });
 
+  it("counts the first fragment's unused decoded bytes", async () => {
+    const bytes = plain({
+      kind: "file",
+      name: "a",
+      data: Buffer.alloc(4000, 65),
+    });
+    // Basic file inode: common header, then start/fragment/offset/file_size.
+    bytes.writeUInt32LE(1, squashfsPlainLayout(bytes).inodeData + 16 + 12);
+    await expect(read(bytes, 3999)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        required_value: 4000,
+      },
+    });
+    expect((await read(bytes, 4000)).contents.get("a")).toEqual(
+      Buffer.from("A"),
+    );
+    expect(
+      (
+        await read(
+          plain({ kind: "file", name: "a", data: Buffer.from("A") }),
+          1,
+        )
+      ).contents.get("a"),
+    ).toEqual(Buffer.from("A"));
+  });
+
+  it.each([false, true])(
+    "reuses fragment reservations and cache hits (hard link: %s)",
+    async (hardLink) => {
+      const first: SquashfsFixtureFile = {
+        kind: "file",
+        name: "a",
+        data: Buffer.alloc(1000, 65),
+      };
+      const second: SquashfsFixtureNode = hardLink
+        ? { kind: "hardlink", name: "b", file: first }
+        : { kind: "file", name: "b", data: Buffer.alloc(1000, 66) };
+      const path = await createTestTempFile(
+        "rea-squashfs-reservation-",
+        "rootfs.sqfs",
+        plain(first, second),
+      );
+      const reader = new SquashfsImageArtifactReader(path, undefined, 2000);
+      try {
+        const entries: ArtifactEntry[] = [];
+        for await (const entry of reader.entries())
+          if (entry.kind === "file") entries.push(entry);
+        for (const entry of [...entries, ...entries]) {
+          const expected = entry.path === "a" || hardLink ? 65 : 66;
+          expect(await buffer(await reader.open(entry))).toEqual(
+            Buffer.alloc(1000, expected),
+          );
+        }
+      } finally {
+        await reader.close();
+      }
+    },
+  );
+
   it("charges a shared fragment block decoded again against the budget", async () => {
     // 18 fragment blocks of four 1000-byte tails each: more than the reader
     // keeps decoded, so visiting one file per block twice decodes every block
