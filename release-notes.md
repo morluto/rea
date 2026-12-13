@@ -378,6 +378,7 @@
 * **model:** read tensors PyTorch writes through _rebuild_tensor_v3 ([1daa36f](https://github.com/morluto/rea/commit/1daa36f8534a4a454bc8bb65d651cbdb6550ee3a))
 * **model:** report a file that is not a model as unrecognized ([#15444](https://github.com/morluto/rea/issues/15444)) ([6dae75e](https://github.com/morluto/rea/commit/6dae75eae040ef819c16a326a00a94c3e5662d69))
 * **model:** report model capacity refusals as typed fixed allowances ([#18902](https://github.com/morluto/rea/issues/18902)) ([2eed7f7](https://github.com/morluto/rea/commit/2eed7f75551c1680b321f51fe5494259bfbbd630))
+* **native:** attach Objective-C methods to the class object that lists them ([#18652](https://github.com/morluto/rea/issues/18652)) ([81b3948](https://github.com/morluto/rea/commit/81b39487837ceac56cba7c3873a206d12c972eb8))
 * **native:** bound native-exports pages by bytes ([#19042](https://github.com/morluto/rea/issues/19042)) ([7f69825](https://github.com/morluto/rea/commit/7f69825a10d17d84f18f6a1a4450289c82457063))
 * **native:** bound read_bytes to what a minimum MCP response delivers ([#15583](https://github.com/morluto/rea/issues/15583)) ([21a5122](https://github.com/morluto/rea/commit/21a5122a9aea69809380d0920582f2173fbdd901))
 * **native:** bound retained feature trace pages by bytes ([#19097](https://github.com/morluto/rea/issues/19097)) ([9171687](https://github.com/morluto/rea/commit/91716877d2074686d35ef354e106e7ad0529f758))
