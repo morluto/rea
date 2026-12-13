@@ -1246,11 +1246,18 @@ it("retains native Inspector verification on every documented package host", asy
         ),
       ),
     );
-  const packageLane = workflow.jobs["package-e2e"];
-  const packageInspector = stepSchema.parse(
-    packageLane.steps.find((step) => step.run === "npm run verify:inspector"),
+  const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
+  const packageSteps = workflow.jobs["package-e2e"].steps;
+  const verifyPackage = packageSteps.findIndex(
+    ({ run }) => run === "npm run verify:package",
   );
-  expect(packageInspector.if).toBeUndefined();
+  expect(verifyPackage).toBeGreaterThanOrEqual(0);
+  expect(packageSteps[verifyPackage]?.if).toBeUndefined();
+  const packageInspector = packageSteps.findIndex(
+    ({ run }) => run === inspector,
+  );
+  expect(packageInspector).toBeGreaterThan(verifyPackage);
+  expect(packageSteps[packageInspector]?.if).toBeUndefined();
   expect(
     (await classify((await fixture()).directory, "", "", "workflow_dispatch"))
       .matrix,
@@ -1269,7 +1276,7 @@ it("retains native Inspector verification on every documented package host", asy
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBeUndefined();
   for (const [verifier, condition] of [
-    ["node scripts/verify/inspector/runtime-observation.mjs", undefined],
+    [inspector, undefined],
     ["node scripts/verify-windows-package.mjs", "matrix.suite == 'package'"],
   ] as const) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
