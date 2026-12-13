@@ -2591,6 +2591,7 @@
 * **captures:** describe protobuf page budget ([#15280](https://github.com/morluto/rea/issues/15280)) ([4b8019e](https://github.com/morluto/rea/commit/4b8019ec4c50772b5f5db32337d2dcc3484ef941))
 * **captures:** describe qlog page budget ([#15290](https://github.com/morluto/rea/issues/15290)) ([326b3d6](https://github.com/morluto/rea/commit/326b3d664388f05e0831f22830a12526b937a41f))
 * **clients:** state client tool-count limits and how to narrow REA's catalog ([#15446](https://github.com/morluto/rea/issues/15446)) ([1a85e2f](https://github.com/morluto/rea/commit/1a85e2f4f5d61c68a93fa696fda2bc8ad1d147a2))
+* **cli:** include Evidence output in artifact summary examples ([#15697](https://github.com/morluto/rea/issues/15697)) ([f7439f8](https://github.com/morluto/rea/commit/f7439f845579ffccc3c9884bd8d3c3e14e5146e6))
 * **cli:** list endpoint comparison among evidence-bundle commands ([#15274](https://github.com/morluto/rea/issues/15274)) ([86d1504](https://github.com/morluto/rea/commit/86d15047a99d75a99512393fec6e8d03adecaab6))
 * **cline:** explain heap exhaustion and how to raise each heap ([#15394](https://github.com/morluto/rea/issues/15394)) ([3394771](https://github.com/morluto/rea/commit/33947717457bb1e07a63cd31e899beb493c71542))
 * **contributing:** explain which Node.js Git hooks use ([#15448](https://github.com/morluto/rea/issues/15448)) ([1b0612c](https://github.com/morluto/rea/commit/1b0612c73ee22b0fdbd55df9e28c8f53e4a3c96d))
