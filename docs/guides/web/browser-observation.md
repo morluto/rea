@@ -235,8 +235,10 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
 ```
 
 A capture of a file page records `document_file` with the path, SHA-256 and
-size of the file, read after the capture. A change to the file between page
-load and hashing is not detected. A file REA cannot read, or a path that is
+size of the companion file in REA's local filesystem, read after the capture.
+The browser may use a different filesystem, even through a loopback CDP
+endpoint. This digest does not prove which bytes the browser loaded.
+A change to the file between page load and hashing is not detected. A file REA cannot read, or a path that is
 not a regular file such as a named pipe, leaves the digest `null` with a
 limitation; REA does not wait on a pipe. A file that grows, shrinks or is
 replaced while it is hashed also leaves the digest `null`. If closing the file

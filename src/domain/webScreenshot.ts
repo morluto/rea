@@ -72,7 +72,8 @@ export const webScreenshotSchema = z.object({
   }),
   artifact: webScreenshotArtifactSchema,
   /**
-   * The local file of a `file:` page, hashed after capture. Absent from
+   * The REA-local companion file named by a `file:` page URL, hashed after capture.
+   * This does not prove the browser uses the same filesystem or loaded these bytes. Absent from
    * screenshots of HTTP(S) pages and from those recorded before it existed.
    */
   document_file: z

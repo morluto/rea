@@ -292,3 +292,55 @@ describe("file: page screenshots", () => {
       });
   });
 });
+
+it("drains an active file hash before retrying its failed close at shutdown", async () => {
+  const page = await pageFile();
+  const browser = await fakeWithFilePage(page.url);
+  const probe = await open(page.path);
+  const FileHandle = Object.getPrototypeOf(probe) as {
+    read: (...args: unknown[]) => Promise<unknown>;
+  };
+  await probe.close();
+  let started!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const read = FileHandle.read;
+  const readSpy = vi
+    .spyOn(FileHandle, "read")
+    .mockImplementationOnce(async function (this: unknown, ...args) {
+      started();
+      await gate;
+      return await read.apply(this, args);
+    });
+  const close = OwnedFileHandle.prototype.close;
+  let closeCalls = 0;
+  const closeSpy = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      closeCalls += 1;
+      if (closeCalls === 1) throw new Error("first file close failed");
+      await close.call(this);
+    });
+  onTestFinished(() => {
+    resume();
+    readSpy.mockRestore();
+    closeSpy.mockRestore();
+  });
+  const provider = new CdpBrowserProvider();
+  const capturing = capture(browser.endpoint, [page.path], {}, provider);
+  await reading;
+  const closing = provider.close();
+  resume();
+  const result = await capturing;
+  if (!result.ok) throw result.error;
+  await closing;
+  expect(closeCalls).toBe(2);
+  expect(result.value.limitations).toContain(
+    "The file digest describes REA's local filesystem at this path. The browser may use a different filesystem; it does not prove which bytes the browser loaded.",
+  );
+});

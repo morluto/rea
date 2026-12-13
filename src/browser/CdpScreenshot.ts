@@ -223,7 +223,10 @@ export const captureCdpScreenshot = async (
       "REA does not scroll, evaluate JavaScript, or capture beyond the current viewport.",
       ...(documentFile === undefined
         ? []
-        : [documentFileLimitation(documentFile)]),
+        : [
+            "The file digest describes REA's local filesystem at this path. The browser may use a different filesystem; it does not prove which bytes the browser loaded.",
+            documentFileLimitation(documentFile),
+          ]),
       ...(documentFile?.closeFailed === true
         ? [
             `Closing ${documentFile.path} failed after hashing; the browser provider keeps it and closes it again at shutdown.`,
@@ -264,7 +267,7 @@ const documentFileLimitation = (file: DocumentFile): string => {
 };
 
 /**
- * Hash the local file a `file:` page loaded. The capture has already
+ * Hash the REA-local companion file named by a `file:` page URL. The capture has already
  * succeeded, so a file REA cannot read, or cancellation while hashing, leaves
  * the digest null instead of discarding the screenshot. The file is opened
  * without blocking and read only if it is a regular file: a named pipe or
