@@ -300,7 +300,7 @@ it.skipIf(process.platform === "win32")(
     const serial = "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp";
     const { binary, commands } = await writeFakeAdb(workspace, [
       "List of devices attached",
-      "192.168.1.163:5555     device product:kara model:AFTKA device:kara transport_id:17",
+      "192.0.2.42:5555        device product:kara model:AFTKA device:kara transport_id:17",
       `${serial} device product:gts9uwifixx model:SM_X910 device:gts9uwifi transport_id:8`,
     ]);
     const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
@@ -310,7 +310,7 @@ it.skipIf(process.platform === "win32")(
     if (!listed.ok) throw listed.error;
     expect(listed.value.normalized_result).toMatchObject({
       devices: [
-        { serial: "192.168.1.163:5555", model: "AFTKA", transport_id: 17 },
+        { serial: "192.0.2.42:5555", model: "AFTKA", transport_id: 17 },
         {
           serial,
           state: "device",

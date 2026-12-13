@@ -126,7 +126,7 @@ describe("parseAdbDevicesOutput", () => {
 // instance is still advertised, and adb uses that name, space included, as the transport serial.
 it("reads a renamed mDNS instance with spaces as one serial beside other transports", () => {
   const lines = [
-    "192.168.1.163:5555     device product:kara model:AFTKA device:kara transport_id:17",
+    "192.0.2.42:5555        device product:kara model:AFTKA device:kara transport_id:17",
     "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp device product:gts9uwifixx model:SM_X910 device:gts9uwifi transport_id:8",
     "adb-R5PFD4H32S0-41WJ0t (2)._adb-tls-connect._tcp device product:b0quew model:SM_S908U1 device:b0q transport_id:160",
     "adb-R59GRUR6TCP-SMdhvb._adb-tls-connect._tcp device product:gta4lwifixx model:SM_T500 device:gta4lwifi transport_id:7",
@@ -151,7 +151,7 @@ it("reads a renamed mDNS instance with spaces as one serial beside other transpo
     ),
   ).toEqual([
     {
-      serial: "192.168.1.163:5555",
+      serial: "192.0.2.42:5555",
       state: "device",
       transport: "tcp",
       product: "kara",
