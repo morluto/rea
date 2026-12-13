@@ -962,6 +962,48 @@ it.for([
 const gradleModule = (variant: string) =>
   `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[${variant}]}`;
 
+it("preserves artifact selector references on Gradle dependency rows", () => {
+  const artifactSelector = {
+    type: "${archiveType}",
+    classifier: "${platform}",
+  };
+  const row = {
+    group: "example",
+    module: "lib",
+    version: { requires: "1" },
+    thirdPartyCompatibility: { artifactSelector },
+  };
+  const report = parse(
+    gradleModule(
+      JSON.stringify({
+        name: "runtime",
+        dependencies: [row],
+        dependencyConstraints: [row],
+      }),
+    ),
+  );
+  expect(report.dependencies).toMatchObject([artifactSelector]);
+  expect(report.dependency_management).toMatchObject([
+    { type: null, classifier: null },
+  ]);
+  expect(report.unresolved).toMatchObject([
+    {
+      kind: "property",
+      field: "type",
+      reference: artifactSelector.type,
+      owner: "variant",
+      index: 0,
+    },
+    {
+      kind: "property",
+      field: "classifier",
+      reference: artifactSelector.classifier,
+      owner: "variant",
+      index: 0,
+    },
+  ]);
+});
+
 it.for([
   gradleModule(`{"name":"v","dependencies":{"group":"a"}}`),
   gradleModule(`{"name":"v","dependencyConstraints":"none"}`),
