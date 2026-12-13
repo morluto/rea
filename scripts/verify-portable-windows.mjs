@@ -6,10 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseToml } from "smol-toml";
-import {
-  readPortableManifest,
-  verifyPortableContents,
-} from "./lib/portable-inventory.mjs";
+import { verifyPortableDirectory } from "./lib/portable-inventory.mjs";
 import {
   executePortableBatchHelp,
   executePortableCommand as execute,
@@ -35,8 +32,7 @@ const pinnedDeliveryBudgetBytes = 20_480;
 const reportStage = (stage) =>
   console.error(`[portable verification] ${stage}`);
 reportStage("inventory and SHA-256");
-const manifest = await readPortableManifest(join(directory, "portable.json"));
-await verifyPortableContents(directory, manifest.files);
+const manifest = await verifyPortableDirectory(directory);
 for (const [packaged, template] of [
   ["rea.ps1", "portable-launcher.ps1"],
   ["runtime/launch.mjs", "portable-node-bootstrap.mjs"],

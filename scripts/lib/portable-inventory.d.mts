@@ -18,6 +18,9 @@ export function readPortableManifest(path: string): Promise<{
   readonly version?: unknown;
   readonly dependencies?: unknown;
 }>;
+export function verifyPortableDirectory(
+  directory: string,
+): ReturnType<typeof readPortableManifest>;
 export function hashPortableFile(
   path: string,
   expectedSize?: number,

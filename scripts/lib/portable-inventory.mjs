@@ -49,6 +49,24 @@ export async function readPortableManifest(path) {
     throw new Error("Portable manifest must contain a files array.");
   if (manifest.files.length > MAX_PORTABLE_MANIFEST_FILES)
     throw new Error("Portable manifest exceeds the 50,000-file limit.");
+  if (manifest.files.length === 0)
+    throw new Error("Portable manifest must list at least one file.");
+  for (const file of manifest.files)
+    if (
+      typeof file?.path !== "string" ||
+      !Number.isSafeInteger(file.size) ||
+      file.size < 0 ||
+      typeof file.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(file.sha256)
+    )
+      throw new Error("Expected a portable file path, byte size and SHA-256.");
+  return manifest;
+}
+
+/** Read and check the declared contents without invoking a bundled executable. */
+export async function verifyPortableDirectory(directory) {
+  const manifest = await readPortableManifest(join(directory, "portable.json"));
+  await verifyPortableContents(directory, manifest.files);
   return manifest;
 }
 
