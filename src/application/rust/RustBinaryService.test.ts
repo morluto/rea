@@ -1,3 +1,4 @@
+import { opaqueAdmissionCancellationCases } from "../../../tests/fixtures/analysisAdmissionCancellation.js";
 import { expect, it } from "vitest";
 import {
   AnalysisCancelledError,
@@ -176,38 +177,7 @@ it.each([
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it.each([
-  null,
-  "caller cancellation",
-  { request: "opaque caller value" },
-  new Error("caller failure"),
-  new AnalysisOutputError("caller_operation", "caller-owned cleanup", {
-    cleanup: {
-      reason: "unresolved caller resource",
-      resources: ["caller resource"],
-    },
-  }),
-])(
-  "preserves an opaque admission cancellation reason without invoking the reader: %j",
-  async (reason) => {
-    const controller = new AbortController();
-    controller.abort(reason);
-    let calls = 0;
-    const service = rustService(async () => {
-      calls += 1;
-      throw new Error("cancelled admission must not invoke the reader");
-    });
-    const result = await service.inspect(null, { signal: controller.signal });
-    if (result.ok) throw new Error("expected cancelled admission");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toBeUndefined();
-    expect(calls).toBe(0);
-    if (reason instanceof AnalysisOutputError)
-      expect(reason.cleanupIncomplete).toBe(true);
-  },
-);
+opaqueAdmissionCancellationCases(rustService);
 
 it("requires retention and rejects contradictory detail before invoking the reader", async () => {
   let calls = 0;

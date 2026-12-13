@@ -1,7 +1,11 @@
 import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
-import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
-import { ok, err, type Result } from "../result.js";
+import {
+  AuditLogLines,
+  auditLogFileSizeLimit,
+  malformedAuditLog,
+} from "./auditLogLines.js";
+import { ok, type Result } from "../result.js";
 import { z } from "zod";
 import { Budget } from "../budget.js";
 import {
@@ -59,11 +63,6 @@ export interface KubernetesAuditInventory {
   readonly metadata: KubernetesAuditLines;
   readonly limitations: readonly string[];
 }
-
-const failure = (message: string): RegionDecodeFailure => ({
-  kind: "malformed",
-  message,
-});
 
 const stringOrNull = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
@@ -221,12 +220,10 @@ class KubernetesAuditScanner extends AuditLogLines {
   finish(): Result<KubernetesAuditInventory, RegionDecodeFailure> {
     this.finishPendingLine();
     if (this.lineNumber === 0)
-      return err(failure("file holds no Kubernetes audit records"));
+      return malformedAuditLog("file holds no Kubernetes audit records");
     if (this.#recordCount === 0 && this.#oversizedLineCount === 0)
-      return err(
-        failure(
-          `${String(this.lineNumber)} line(s) were read but none is a Kubernetes audit event`,
-        ),
+      return malformedAuditLog(
+        `${String(this.lineNumber)} line(s) were read but none is a Kubernetes audit event`,
       );
     const sampleWithoutTerminalStage = [...this.#sample.values()].filter(
       ({ seenStages }) =>

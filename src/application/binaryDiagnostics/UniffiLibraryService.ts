@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { UniffiLibraryPort } from "../../ports/binaryDiagnostics/UniffiLibraryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -13,13 +14,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_uniffi_library";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class UniffiLibraryService {
-  constructor(readonly provider: UniffiLibraryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class UniffiLibraryService extends ArtifactProviderService<UniffiLibraryPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
