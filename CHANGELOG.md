@@ -14,6 +14,8 @@
 
 - Recognize React Native JavaScript bundles and report Hermes bytecode as unanalyzed JavaScript with partial coverage. Consumers with a fixed artifact-format list must accept `hermes-bytecode` or regenerate from the updated tool schema. [#15135](https://github.com/morluto/rea/pull/15135). Thanks @lennartorlando.
 
+- Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
+
 ### Fixes
 
 - Avoid unnecessary fragment arrays when reading streamed JSON scalars. [#17905](https://github.com/morluto/rea/pull/17905).
