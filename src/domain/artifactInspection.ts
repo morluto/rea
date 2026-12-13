@@ -9,6 +9,7 @@ import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
   artifactIntegrityPairOf,
+  artifactNamedDigestPairSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
 } from "./artifactIntegrity.js";
@@ -76,6 +77,7 @@ const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactNamedDigestPairSchema.shape),
 ]);
 
 const nextProbeSchema = z.strictObject({

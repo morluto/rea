@@ -41,10 +41,48 @@ export const artifactCrc32PairSchema = z.object({
   declared_crc32: crc32,
   observed_crc32: crc32,
 });
+/**
+ * Hash names from the IANA Named Information Hash Algorithm Registry. The
+ * truncated SHA-256 variants keep the leading bytes of the full digest.
+ */
+export const NAMED_DIGEST_ALGORITHMS = [
+  "sha-256",
+  "sha-256-128",
+  "sha-256-120",
+  "sha-256-96",
+  "sha-256-64",
+  "sha-256-32",
+  "sha-384",
+  "sha-512",
+  "sha3-224",
+  "sha3-256",
+  "sha3-384",
+  "sha3-512",
+] as const;
+export type NamedDigestAlgorithm = (typeof NAMED_DIGEST_ALGORITHMS)[number];
+const namedDigest = z.string().regex(/^(?:[a-f0-9]{2})+$/u);
+/**
+ * A digest a container declares over its payload bytes under a registered hash
+ * name, such as a Matter OTA image digest.
+ */
+export const artifactNamedDigestPairSchema = z.object({
+  algorithm: z.enum(NAMED_DIGEST_ALGORITHMS),
+  declared_digest: namedDigest,
+  observed_digest: namedDigest,
+});
 /** A checksum a container declares over its own bytes, with the observed value. */
 export type ArtifactContainerIntegrityPair =
   | z.infer<typeof artifactDfuCrc32PairSchema>
-  | z.infer<typeof artifactCrc32PairSchema>;
+  | z.infer<typeof artifactCrc32PairSchema>
+  | z.infer<typeof artifactNamedDigestPairSchema>;
+
+/** Whether a container's bytes carry the checksum it declares. */
+export const containerIntegrityMatches = (
+  pair: ArtifactContainerIntegrityPair,
+): boolean =>
+  "declared_digest" in pair
+    ? pair.declared_digest === pair.observed_digest
+    : pair.declared_crc32 === pair.observed_crc32;
 export type ArtifactIntegrityPair =
   | z.infer<typeof artifactSha256PairSchema>
   | z.infer<typeof artifactMd5PairSchema>
@@ -67,6 +105,12 @@ export const artifactIntegrityPairOf = (
     return {
       declared_sha256: pair.declared_sha256,
       observed_sha256: pair.observed_sha256,
+    };
+  if ("declared_digest" in pair)
+    return {
+      algorithm: pair.algorithm,
+      declared_digest: pair.declared_digest,
+      observed_digest: pair.observed_digest,
     };
   return pair.algorithm === "md5"
     ? {
@@ -122,6 +166,11 @@ export type ArtifactIntegrityDetails = {
       readonly declaredCrc32: string;
       readonly calculatedCrc32: string | null;
     }
+  | {
+      readonly algorithm: NamedDigestAlgorithm;
+      readonly declaredDigest: string;
+      readonly calculatedDigest: string | null;
+    }
 );
 
 /** Preserve the existing error carrier while naming non-SHA digest algorithms. */
@@ -154,9 +203,17 @@ export const artifactContainerIntegrityDetails = (
 ): ArtifactIntegrityDetails => ({
   logicalPath,
   unpacked: false,
-  algorithm: pair.algorithm,
-  declaredCrc32: pair.declared_crc32,
-  calculatedCrc32: pair.observed_crc32,
+  ...("declared_digest" in pair
+    ? {
+        algorithm: pair.algorithm,
+        declaredDigest: pair.declared_digest,
+        calculatedDigest: pair.observed_digest,
+      }
+    : {
+        algorithm: pair.algorithm,
+        declaredCrc32: pair.declared_crc32,
+        calculatedCrc32: pair.observed_crc32,
+      }),
 });
 
 const projectedDigests = (details: ArtifactIntegrityDetails) => {
@@ -167,6 +224,12 @@ const projectedDigests = (details: ArtifactIntegrityDetails) => {
       ...(details.signingExplanation === undefined
         ? {}
         : { signing_explanation: details.signingExplanation }),
+    };
+  if ("declaredDigest" in details)
+    return {
+      algorithm: details.algorithm,
+      declared_digest: details.declaredDigest,
+      calculated_digest: details.calculatedDigest,
     };
   return details.algorithm === "md5"
     ? {

@@ -896,7 +896,6 @@ const NON_ZIP_FORMATS = {
       new MatterOtaArtifactReader(
         path,
         sourceOf(options),
-        options.integrity,
         options.readerLimits?.matter_ota,
       ),
   }),

@@ -82,8 +82,11 @@ REA reads the whole header before parsing it, so
 The single entry is `payload.bin`. REA hashes the payload with the declared
 algorithm (SHA-256 and its truncated forms, SHA-384, SHA-512 and SHA3). Under
 the default `fail` integrity policy a mismatch fails inspection and extraction
-with `reason: "integrity"`; under `record-and-continue` it is recorded in
-`limitations` and coverage becomes `unknown`. An unknown digest type leaves the
+with `artifact_integrity_mismatch`, whose details carry the algorithm and both
+digests. Under `record-and-continue` it is an `integrity_contradictions` record
+of the root (logical path `.`) in inventory and extraction, with `algorithm`,
+`declared_digest` and `observed_digest`; `limitations` also states it and
+coverage becomes `unknown`. An unknown digest type leaves the
 digest unchecked, with a limitation.
 
 ## Where to go next
@@ -98,5 +101,6 @@ some are encrypted, in which case only the header facts above are available.
 Source tests use synthetic files. They cover recognition, every Zigbee header
 field and optional field, sub-element walking and bounding, Matter TLV parsing
 with nested and unknown tags, digest checks under both integrity policies,
-truncated SHA-256 digests, and truncated or inconsistent files. REA has not
-been checked against vendor-published update files.
+truncated SHA-256 digests, and truncated or inconsistent files. Two
+vendor-published Zigbee files (IKEA and Philips Hue) were also inspected and
+extracted. No vendor-published Matter file has been checked.

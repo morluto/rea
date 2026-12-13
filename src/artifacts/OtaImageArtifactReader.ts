@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
+import type { ArtifactContainerIntegrityPair } from "../domain/artifactIntegrity.js";
 import {
   DEFAULT_MATTER_OTA_READER_LIMITS,
   DEFAULT_ZIGBEE_OTA_READER_LIMITS,
@@ -272,16 +272,13 @@ type MatterOtaEntry = PositionalArtifactEntry & {
  */
 export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaMetadata> {
   override readonly format = "matter-ota" as const;
-  readonly #integrity: ArtifactIntegrityPolicyName;
 
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
-    integrity: ArtifactIntegrityPolicyName = "fail",
     private readonly limits: MatterOtaReaderLimits = DEFAULT_MATTER_OTA_READER_LIMITS,
   ) {
     super(path, "Matter OTA", admitted, "Matter OTA image");
-    this.#integrity = integrity;
   }
 
   protected override entryEndedEarly(
@@ -348,6 +345,7 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
     const algorithm = MATTER_OTA_DIGEST_ALGORITHMS[header.imageDigestType];
     const declaredDigest = header.imageDigest.toString("hex");
     let computedDigest: string | null = null;
+    let containerIntegrity: ArtifactContainerIntegrityPair | undefined;
     let digestStatus: MatterOtaMetadata["digest_status"] =
       "unsupported-algorithm";
     if (algorithm === undefined) {
@@ -375,14 +373,15 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
         .subarray(0, algorithm.bytes)
         .toString("hex");
       digestStatus = computedDigest === declaredDigest ? "valid" : "invalid";
-      if (digestStatus === "invalid") {
-        const message = `Matter OTA ${algorithm.name} image digest does not match the payload: declared ${declaredDigest}, computed ${computedDigest}`;
-        if (this.#integrity === "fail")
-          throw new ArtifactReaderFailure("integrity", message, {
-            integrityCheck: "declared-digest",
-          });
-        limitations.push(message);
-      }
+      containerIntegrity = {
+        algorithm: algorithm.name,
+        declared_digest: declaredDigest,
+        observed_digest: computedDigest,
+      };
+      if (digestStatus === "invalid")
+        limitations.push(
+          `Matter OTA ${algorithm.name} image digest does not match the payload: declared ${declaredDigest}, computed ${computedDigest}`,
+        );
     }
     if (header.unknownTags.length > 0)
       limitations.push(
@@ -444,6 +443,7 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
         limitations,
       },
       formatMetadata: metadata,
+      ...(containerIntegrity === undefined ? {} : { containerIntegrity }),
     };
   }
 }

@@ -1,3 +1,4 @@
+import type { NamedDigestAlgorithm } from "../artifactIntegrity.js";
 import { BinaryReader } from "../binaryContainer.js";
 import {
   malformedInput,
@@ -29,7 +30,7 @@ export const MATTER_OTA_DIGEST_ALGORITHMS: Readonly<
   Record<
     number,
     {
-      readonly name: string;
+      readonly name: NamedDigestAlgorithm;
       readonly nodeAlgorithm: string;
       readonly bytes: number;
     }

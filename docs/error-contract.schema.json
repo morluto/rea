@@ -936,6 +936,48 @@
                 "unpacked"
               ],
               "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "logical_path": { "type": "string" },
+                "algorithm": {
+                  "type": "string",
+                  "enum": [
+                    "sha-256",
+                    "sha-256-128",
+                    "sha-256-120",
+                    "sha-256-96",
+                    "sha-256-64",
+                    "sha-256-32",
+                    "sha-384",
+                    "sha-512",
+                    "sha3-224",
+                    "sha3-256",
+                    "sha3-384",
+                    "sha3-512"
+                  ]
+                },
+                "declared_digest": {
+                  "type": "string",
+                  "pattern": "^(?:[a-f0-9]{2})+$"
+                },
+                "calculated_digest": {
+                  "anyOf": [
+                    { "type": "string", "pattern": "^(?:[a-f0-9]{2})+$" },
+                    { "type": "null" }
+                  ]
+                },
+                "unpacked": { "type": "boolean" }
+              },
+              "required": [
+                "logical_path",
+                "algorithm",
+                "declared_digest",
+                "calculated_digest",
+                "unpacked"
+              ],
+              "additionalProperties": {}
             }
           ]
         }

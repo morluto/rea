@@ -12,6 +12,7 @@ import {
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT } from "../domain/firmware/zigbeeOta.js";
+import { MATTER_OTA_DIGEST_ALGORITHMS } from "../domain/firmware/matterOta.js";
 import {
   buildMatterOtaImage,
   buildZigbeeOtaFile,
@@ -217,41 +218,75 @@ it("checks truncated SHA-256 digests by their leading bytes", async () => {
   }
 });
 
-it("enforces the Matter image digest under fail and records a mismatch under record-and-continue", async () => {
-  const path = await writeOta(
-    "corrupt.ota",
-    buildMatterOtaImage({ digest: Buffer.alloc(32, 0xaa) }),
-  );
-  const strict = new MatterOtaArtifactReader(path, undefined, "fail");
-  try {
-    await expect(collectEntriesWithCoverage(strict)).rejects.toMatchObject({
+it.each(
+  Object.entries(MATTER_OTA_DIGEST_ALGORITHMS).map(
+    ([type, algorithm]) => [algorithm.name, Number(type), algorithm] as const,
+  ),
+)(
+  "applies the integrity policy to a wrong %s image digest",
+  async (name, digestType, { nodeAlgorithm, bytes }) => {
+    const payload = Buffer.from("matter payload with a wrong digest");
+    const path = await writeOta(
+      "corrupt.ota",
+      buildMatterOtaImage({
+        payload,
+        digestType,
+        digest: Buffer.alloc(bytes, 0xaa),
+      }),
+    );
+    const declared = "aa".repeat(bytes);
+    const observed = createHash(nodeAlgorithm)
+      .update(payload)
+      .digest("hex")
+      .slice(0, bytes * 2);
+    await expect(
+      scanCanonicalArtifactInventory(path, { integrity: "fail" }),
+    ).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "declared-digest",
     });
-  } finally {
-    await strict.close();
-  }
-  const lenient = new MatterOtaArtifactReader(
-    path,
-    undefined,
-    "record-and-continue",
-  );
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(lenient);
-    expect(entries.map((entry) => entry.path)).toEqual(["payload.bin"]);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          expect.stringContaining("image digest does not match the payload"),
-        ],
-      },
-    ]);
-    expect(lenient.formatMetadata()?.digest_status).toBe("invalid");
-  } finally {
-    await lenient.close();
-  }
-});
+
+    const snapshot = await scanCanonicalArtifactInventory(path, {
+      integrity: "record-and-continue",
+    });
+    const contradiction = expect.objectContaining({
+      logical_path: ".",
+      algorithm: name,
+      declared_digest: declared,
+      observed_digest: observed,
+      trust: "observed-untrusted",
+    });
+    expect(snapshot.integrity_contradictions).toEqual([contradiction]);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "."),
+    ).toMatchObject({
+      hash_status: "mismatched",
+      format_metadata: { digest_status: "invalid" },
+    });
+
+    const directory = await createTestTempDirectory("rea-ota-corrupt-");
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const extracted = await extractArtifact({
+        inputPath: path,
+        inputFormat: "matter-ota",
+        outputRoot: join(directory, "out"),
+        environment: process.env,
+        integrityPolicy: "record-and-continue",
+        resourceScope,
+      });
+      expect(extracted.integrity_contradictions).toEqual([contradiction]);
+      expect(
+        (await readFile(join(extracted.output_root, "payload.bin"))).equals(
+          payload,
+        ),
+      ).toBe(true);
+    } finally {
+      await resourceScope.close();
+    }
+  },
+);
 
 it("leaves an unknown Matter digest type unchecked", async () => {
   const reader = new MatterOtaArtifactReader(
@@ -366,7 +401,7 @@ it("refuses a declared Matter header past artifact_limits.matter_ota.header_byte
   } finally {
     await refused.close();
   }
-  const raised = new MatterOtaArtifactReader(path, undefined, "fail", {
+  const raised = new MatterOtaArtifactReader(path, undefined, {
     header_bytes: declaredHeaderBytes,
   });
   try {
