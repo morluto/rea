@@ -207,7 +207,7 @@ try {
     }
   }
 
-  const runMcpProbe = async (invocation, mode) =>
+  const runMcpProbe = async (invocation, mode, extraEnv = {}) =>
     JSON.parse(
       (
         await execute(
@@ -225,7 +225,7 @@ try {
           ],
           {
             cwd: process.cwd(),
-            env: environment,
+            env: { ...environment, ...extraEnv },
             timeout: 120_000,
             maxBuffer: 8 * 1024 * 1024,
           },
@@ -306,6 +306,7 @@ try {
       ],
     },
     "pipe",
+    { REA_PORTABLE_LAUNCHER_TRACE: "1" },
   );
   assert.deepEqual(pipeFacts, {
     argv: ["mcp"],

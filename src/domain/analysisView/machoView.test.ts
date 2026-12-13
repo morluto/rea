@@ -496,3 +496,37 @@ it("continues large Mach-O export inventories inside the byte allowance", () => 
     ),
   ).toEqual(expected);
 });
+
+it("keeps raw import spelling and incomplete provenance across an oversized Mach-O import", () => {
+  const raw = "_".padEnd(ANALYSIS_VIEW_PAGE_BYTES, "x");
+  const imports = [
+    { ...importSymbol("_first"), raw_name: raw },
+    importSymbol("_second"),
+  ];
+  const source = parent({ ...report, imports: coverage(imports, false) });
+  for (const [offset, row] of imports.entries()) {
+    const result = projectAnalysisView(source, {
+      kind: "macho",
+      facet: "imports",
+      offset,
+      limit: 2,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      item: [row],
+      source_total: null,
+      source_exhaustive: false,
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("page exhaustion does not establish absence"),
+      ]),
+      coverage: {
+        total: 2,
+        exhausted: offset === 1,
+        next_offset: offset === 0 ? 1 : null,
+      },
+      limitations: expect.arrayContaining([
+        "nm output may omit stripped symbols.",
+      ]),
+    });
+  }
+});

@@ -153,6 +153,8 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/server/recovery.js";',
+    "tests/boundary/mcp/joined.test.ts":
+      'import "../../../src/server/recovery.js"; join("scripts", "rea.mjs");',
     // Starts it but imports nothing from that owner, or imports it in process.
     "tests/boundary/mcp/unrelated.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/domain/Value.js";',
@@ -165,6 +167,7 @@ it("selects tests that start the built runtime beside a changed presentation own
   expect(selectedFiles(plan(["src/server/Core.ts"], sources))).toEqual([
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/helper.test.ts",
+    "tests/boundary/mcp/joined.test.ts",
   ]);
   // Other owners keep import tracing only.
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
