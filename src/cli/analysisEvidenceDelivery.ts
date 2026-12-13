@@ -53,6 +53,13 @@ import { isRecord } from "../kernel/isRecord.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
+import { SOURCE_CLOSURE_FIELD } from "../domain/sourceClosure.js";
+
+/**
+ * Adding one member to an existing JSON object costs the member text plus its
+ * separating comma: the standalone one-member object less its two braces.
+ */
+const NOTE_MEMBER_OVERHEAD_BYTES = 1;
 
 /** How one CLI invocation publishes its Evidence. */
 interface CliEvidencePublication {
@@ -213,16 +220,19 @@ export const publishCliAnalysisEvidence = async (
     inputError.retainPartialObservation(complete);
     return projectFailure(inputError);
   }
-  // Resolve the delivery note before the budget decision: the note is part of
-  // the document the caller receives, so its bytes count against the budget.
-  const sourceClosure = await deliveredSourceClosureOf(complete, closureInput);
+  // A requested bundle carries its sources, so only the default delivery needs
+  // the note. Its bytes are part of the document the caller receives, so they
+  // count against the budget the delivery decision uses.
+  const sourceClosure =
+    evidenceOutput === undefined
+      ? await deliveredSourceClosureOf(complete, closureInput)
+      : undefined;
   const noteBytes =
     sourceClosure === undefined
       ? undefined
       : jsonValueByteLength({
-          ...complete,
-          source_closure: sourceClosure,
-        } as unknown as JsonValue) - jsonValueByteLength(complete);
+          [SOURCE_CLOSURE_FIELD]: sourceClosure,
+        } as JsonValue) - NOTE_MEMBER_OVERHEAD_BYTES;
   const overBudget = budgetDelivery(complete, input, noteBytes);
   if (evidenceOutput === undefined)
     return overBudget === undefined
