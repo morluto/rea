@@ -317,7 +317,7 @@ export const createCliResultOutput = (
           ...(stagingCapacity === undefined
             ? fixedAllowanceOptions(
                 "The JavaScript runtime single-string length limit",
-                "report",
+                "output",
                 {
                   limit: constants.MAX_STRING_LENGTH,
                   unit: "code_units",
@@ -327,6 +327,9 @@ export const createCliResultOutput = (
               )
             : {
                 measuredExhaustion: true as const,
+                ...(stagingCapacity === "EFBIG"
+                  ? { retryable: false as const }
+                  : {}),
                 remediationAction:
                   "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
               }),
@@ -746,7 +749,7 @@ export const createCliResultOutput = (
             },
             fixedAllowanceOptions(
               "The JavaScript runtime single-string length limit",
-              "report",
+              "output",
               {
                 limit: constants.MAX_STRING_LENGTH,
                 unit: "code_units",

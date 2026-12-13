@@ -103,7 +103,7 @@ export const writeCliJsonLines = async (
             },
             fixedAllowanceOptions(
               "The JavaScript runtime single-string length limit",
-              "report",
+              "output",
               {
                 limit: constants.MAX_STRING_LENGTH,
                 unit: "code_units",
