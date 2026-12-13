@@ -180,6 +180,7 @@ export {
   readBoundedZipMember,
   zipMemberSize,
 } from "./boundedZipMember.js";
+export { Zip64TailReader } from "./Zip64TailReader.js";
 export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,
