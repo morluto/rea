@@ -222,6 +222,7 @@
 * **cli:** suggest npx rea-agents@latest setup in the update notice under npx ([#15251](https://github.com/morluto/rea/issues/15251)) ([02c6d3c](https://github.com/morluto/rea/commit/02c6d3c8bc637be49a4abb8bb130f8c25f491106))
 * **cli:** type output resource refusals ([#19336](https://github.com/morluto/rea/issues/19336)) ([8f7ede4](https://github.com/morluto/rea/commit/8f7ede47422d0a0dcd59aaafbf18a56946c8ba9c))
 * **cli:** use the selected output destination for terminal policy ([#18590](https://github.com/morluto/rea/issues/18590)) ([7db8dd2](https://github.com/morluto/rea/commit/7db8dd2dde0b44b85cd2ed6d6248e0f868ee9f94))
+* **cli:** verify retained Evidence digest before reuse ([#19323](https://github.com/morluto/rea/issues/19323)) ([db17610](https://github.com/morluto/rea/commit/db1761055abe40ce2383eaba6582e8a6ae7d0e1b))
 * **comparison:** retain function CFG entry identity ([#14082](https://github.com/morluto/rea/issues/14082)) ([4dccd4d](https://github.com/morluto/rea/commit/4dccd4d252a88a1d479ce92cc86d866904c125ee))
 * **config:** leave environment WABT directory admission to the WASM lane ([75b8a9f](https://github.com/morluto/rea/commit/75b8a9f9ebcd55d3e56cf9d1d112e03c0f347e61))
 * **config:** validate target and loader options before printing MCP registrations ([#9279](https://github.com/morluto/rea/issues/9279)) ([66f0882](https://github.com/morluto/rea/commit/66f0882ece9c4c7b96d7d5633a9622dee27d7de4))
