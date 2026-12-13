@@ -4,9 +4,10 @@ import {
   type FileStatStamp,
 } from "../filesystem/FileStatStamp.js";
 import type { ProcessInspectionFailure } from "../process/ProcessInspectionCleanup.js";
-import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { processInspectionFailure } from "./OwnedCommandCleanup.js";
+import { ownedCommandOutputFromSnapshot } from "./OwnedCommandOutput.js";
+
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -21,7 +22,6 @@ import {
 } from "../process/OwnedCommand.js";
 import type {
   OwnedProviderProcessSpawnOptions,
-  ProviderProcessSnapshot,
   ProviderProcessSupervisor,
   SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
@@ -657,16 +657,16 @@ const processFailureReason = (
     : "io";
 
 const processCaptureFromSnapshot = (
-  snapshot: ProviderProcessSnapshot,
+  snapshot: Parameters<typeof ownedCommandOutputFromSnapshot>[0],
 ): ProcessCapture => {
-  const captured = capturedProviderOutput(snapshot);
+  const output = ownedCommandOutputFromSnapshot(snapshot);
   return {
-    stdout: captured.stdout,
-    stderr: captured.stderr,
-    stdoutBytes: snapshot.stdout.bytes,
-    stderrBytes: snapshot.stderr.bytes,
-    exitCode: captured.exit_code ?? null,
-    signal: captured.signal ?? null,
+    stdout: output.stdout,
+    stderr: output.stderr,
+    stdoutBytes: output.stdoutBytes,
+    stderrBytes: output.stderrBytes,
+    exitCode: output.code,
+    signal: output.signal,
   };
 };
 
