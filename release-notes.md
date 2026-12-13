@@ -451,6 +451,7 @@
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **tar:** read archives with binary extended attributes ([#15431](https://github.com/morluto/rea/issues/15431)) ([4d183de](https://github.com/morluto/rea/commit/4d183de844e88353f846d71f97ad4560498de267))
 * **tar:** recognize gzip archives with long comments ([#16188](https://github.com/morluto/rea/issues/16188)) ([0a71a25](https://github.com/morluto/rea/commit/0a71a25e4d22d1d5e3f2e0e5202dddd20bb77617))
+* **tar:** report per-file headers without a following member ([#18373](https://github.com/morluto/rea/issues/18373)) ([a9af923](https://github.com/morluto/rea/commit/a9af92338a22419a275b66fd8a16bddb69d527c0))
 * **test:** run the Ghidra compact verifier in the built project ([#18477](https://github.com/morluto/rea/issues/18477)) ([f3977a2](https://github.com/morluto/rea/commit/f3977a213ea55a634df50bb59ab871cdf889c334))
 * **test:** verify retained worker checkpoints on cancellation ([#16815](https://github.com/morluto/rea/issues/16815)) ([819ecf1](https://github.com/morluto/rea/commit/819ecf1ad425c3cec29a59d64559258cc04ead92))
 * **ubi:** bound smaller-grid probe memoization ([#15168](https://github.com/morluto/rea/issues/15168)) ([9ab90fd](https://github.com/morluto/rea/commit/9ab90fd7f0bea8090f0e35ce0518abdfca00d9be))
@@ -3607,6 +3608,7 @@
 ### Continuous Integration
 
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
+* **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
