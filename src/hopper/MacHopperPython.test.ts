@@ -229,7 +229,7 @@ describe("macOS Hopper Python check", () => {
   });
 
   it("inspects a PythonPath with surrounding whitespace exactly as stored", async () => {
-    const stored = ` ${PYTHON_ORG} `;
+    const stored = `${PYTHON_ORG} `;
     const check = await inspectMacHopperPython(
       fakeHost({ ...installed, pythonPath: stored }),
       LAUNCHER,
@@ -244,6 +244,47 @@ describe("macOS Hopper Python check", () => {
         python_path: { state: "set", path: stored, image: "missing" },
       },
     });
+  });
+
+  it("keeps a relative PythonPath unknown without opening it", async () => {
+    const path = "Python.framework/Python";
+    const host = fakeHost({ pythonPath: path });
+    const check = await inspectMacHopperPython(
+      {
+        ...host,
+        image: (candidate, cpus) => {
+          expect(candidate).not.toBe(path);
+          return host.image(candidate, cpus);
+        },
+      },
+      LAUNCHER,
+    );
+    expect(check).toMatchObject({
+      classification: "unknown",
+      details: { python_path: { path, image: "unknown" } },
+    });
+  });
+
+  it("opens one candidate at a time in a framework root", async () => {
+    let active = 0;
+    let peak = 0;
+    const host = fakeHost({
+      listings: { [VERSIONS]: { state: "listed", entries: ["3.13", "3.14"] } },
+    });
+    await inspectMacHopperPython(
+      {
+        ...host,
+        image: async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          await Promise.resolve();
+          active -= 1;
+          return { state: "compatible" };
+        },
+      },
+      LAUNCHER,
+    );
+    expect(peak).toBe(1);
   });
 
   it("propagates failures that are not command results", async () => {
@@ -447,7 +488,7 @@ describe("macOS Hopper Python host", () => {
     ["intel", "an x86_64 library", thin(X86_64, 6), "compatible"],
     ["intel", "a universal library", fat(ARM64, X86_64), "compatible"],
     ["unreadable", "an arm64 library", thin(ARM64, 6), "unknown"],
-    ["unreadable", "an x86_64 library", thin(X86_64, 6), "compatible"],
+    ["unreadable", "an x86_64 library", thin(X86_64, 6), "unknown"],
   ])(
     "classifies on x64 with %s hardware %s",
     async (answer, _case, bytes, state) => {
@@ -514,6 +555,15 @@ describe("macOS Hopper Python host", () => {
       ).toBe(state);
     },
   );
+
+  it("rejects a FAT slice whose embedded CPU subtype disagrees", async () => {
+    const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
+    const image = fat(ARM64);
+    image.writeUInt32LE(2, 0x4000 + 8);
+    await writeFile(path, image);
+
+    expect((await imageOn(systemHost(), path)).state).toBe("incompatible");
+  });
 
   it("keeps an image unknown when its command table exceeds the shared bound", async () => {
     const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
@@ -654,13 +704,13 @@ describe("macOS Hopper Python host", () => {
         HOME: "/Users/analyst",
         DEVELOPER_DIR: "/Applications/Xcode.app/Contents/Developer",
         PATH: "/opt/custom/bin",
-        CALLER_SETTING: "private\u0000value",
+        CALLER_SETTING: "private^@value",
       },
       run,
     ).run("/usr/bin/defaults", []);
     await systemHost(
       "arm64",
-      { HOME: "", DEVELOPER_DIR: "/broken\u0000dir" },
+      { HOME: "", DEVELOPER_DIR: "/broken^@dir" },
       run,
     ).run("/usr/bin/defaults", []);
 

@@ -1,10 +1,14 @@
 import { readdir, realpath, type FileHandle } from "node:fs/promises";
 import { posix } from "node:path";
-import { readFatContainerHeader } from "../domain/apple/machoContainer.js";
+import {
+  readFatContainerHeader,
+  validateFatSliceIdentity,
+} from "../domain/apple/machoContainer.js";
 import {
   readBoundedMachoLoadCommandTableHeader,
   validateMachoLoadCommandFraming,
   type MachoBoundedCommandTableFailure,
+  type MachoHeaderDeclarations,
 } from "../domain/apple/machoLoadCommands.js";
 import {
   AnalysisCancelledError,
@@ -199,10 +203,10 @@ const hostCpusFor = (
   if (hardware === "unknown")
     return {
       label: `${architecture}, hardware not established`,
-      loadable: [X86_64],
-      undetermined: [ARM64],
+      loadable: [],
+      undetermined: [ARM64, X86_64],
       undeterminedReason:
-        "whether this Mac is Apple silicon is not established, so an arm64-only image may not load",
+        "the hardware and Hopper's launch architecture are not established",
     };
   if (
     hopper !== undefined &&
@@ -238,7 +242,7 @@ type ImageReader = (
 type ThinImageFailure = MachoBoundedCommandTableFailure;
 
 /**
- * A thin image's CPU type once its header, command table and framing hold.
+ * A thin image's CPU identity once its header, command table and framing hold.
  * The shared bounded admission caps the command table the framing walks.
  */
 const readThinImage = async (
@@ -247,7 +251,9 @@ const readThinImage = async (
   offset: number,
   size: number,
   prefix?: Uint8Array,
-): Promise<Result<number | null, ThinImageFailure>> => {
+): Promise<
+  Result<MachoHeaderDeclarations["identity"] | null, ThinImageFailure>
+> => {
   const bytes =
     prefix ?? (await read(handle, offset, Math.min(SLICE_PREFIX_BYTES, size)));
   const table = readBoundedMachoLoadCommandTableHeader(bytes, size);
@@ -259,7 +265,7 @@ const readThinImage = async (
     readWindow: (at, length) => read(handle, offset + at, length),
   });
   return framed.ok
-    ? ok(table.value.identity.cpuType)
+    ? ok(table.value.identity)
     : err({ kind: "malformed", message: framed.error });
 };
 
@@ -310,7 +316,7 @@ const readSlices = async (
         }
       : {
           kind: "slices",
-          slices: [{ state: "complete", cpuType: thin.value }],
+          slices: [{ state: "complete", cpuType: thin.value.cpuType }],
         };
   }
   const slices: SliceFact[] = [];
@@ -322,20 +328,27 @@ const readSlices = async (
       continue;
     }
     const thin = await readThinImage(read, handle, slice.offset, slice.size);
+    if (!thin.ok) {
+      slices.push({
+        state: "unusable",
+        reason: `slice ${index}: ${thin.error.message}`,
+        limited: thin.error.kind === "limit",
+      });
+      continue;
+    }
+    if (thin.value === null) {
+      slices.push({
+        state: "unusable",
+        reason: `slice ${index} does not contain a Mach-O image`,
+        limited: false,
+      });
+      continue;
+    }
+    const mismatch = validateFatSliceIdentity(slice, thin.value);
     slices.push(
-      !thin.ok
-        ? {
-            state: "unusable",
-            reason: `slice ${index}: ${thin.error.message}`,
-            limited: thin.error.kind === "limit",
-          }
-        : thin.value !== slice.cpuType
-          ? {
-              state: "unusable",
-              reason: `slice ${index} does not hold the image its FAT entry declares`,
-              limited: false,
-            }
-          : { state: "complete", cpuType: thin.value },
+      mismatch === null
+        ? { state: "complete", cpuType: thin.value.cpuType }
+        : { state: "unusable", reason: mismatch, limited: false },
     );
   }
   return { kind: "slices", slices };
@@ -588,9 +601,17 @@ const readPythonPath = async (
     // that newline is framing: trimming more would inspect a path other than
     // the stored one that Hopper reads.
     const path = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
-    return path === ""
-      ? { state: "unset" }
-      : { state: "set", path, image: await host.image(path, cpus) };
+    if (path === "") return { state: "unset" };
+    if (!posix.isAbsolute(path))
+      return {
+        state: "set",
+        path,
+        image: {
+          state: "unknown",
+          reason: "PythonPath must be an absolute path",
+        },
+      };
+    return { state: "set", path, image: await host.image(path, cpus) };
   } catch (cause: unknown) {
     const failure = execFileOutputFailure(cause);
     if (failure === undefined) throw cause;
@@ -620,26 +641,21 @@ const readFrameworkRoot = async (
           ? []
           : [{ path: versions, reason: listing.reason }],
     };
-  const images = await Promise.all(
-    listing.entries
-      .filter((version) => version !== "Current")
-      .sort()
-      .map(async (version) => {
-        const path = posix.join(versions, version, library);
-        return { path, image: await host.image(path, cpus) };
-      }),
-  );
-  return {
-    frameworks: images.flatMap(({ path, image }) =>
-      image.state === "compatible" ? [path] : [],
-    ),
-    rejected: images.flatMap(({ path, image }) =>
-      image.state === "incompatible" ? [{ path, reason: image.reason }] : [],
-    ),
-    unreadable: images.flatMap(({ path, image }) =>
-      image.state === "unknown" ? [{ path, reason: image.reason }] : [],
-    ),
-  };
+  const frameworks: string[] = [];
+  const rejected: { path: string; reason: string }[] = [];
+  const unreadable: { path: string; reason: string }[] = [];
+  // Each root opens one candidate at a time.
+  for (const version of [...listing.entries].sort()) {
+    if (version === "Current") continue;
+    const path = posix.join(versions, version, library);
+    const image = await host.image(path, cpus);
+    if (image.state === "compatible") frameworks.push(path);
+    else if (image.state === "incompatible")
+      rejected.push({ path, reason: image.reason });
+    else if (image.state === "unknown")
+      unreadable.push({ path, reason: image.reason });
+  }
+  return { frameworks, rejected, unreadable };
 };
 
 const pythonPathDetails = (pythonPath: PythonPath) =>
