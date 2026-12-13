@@ -1,3 +1,7 @@
+import {
+  parseArtifactInspectionEvidence,
+  parseArtifactInventorySubstep,
+} from "../../../support/parseArtifactInspectionEvidence.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -13,12 +17,7 @@ import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysis
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../../../src/domain/artifactGraph.js";
-import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../../../src/domain/evidence.js";
+import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -40,18 +39,12 @@ const writeFixture = async (bytes: Buffer, name = "App.dll") => {
 };
 
 const inspectArtifact = async (path: string) => {
-  const evidence = parseEvidence(
+  const inspection = parseArtifactInspectionEvidence(
     await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
     ),
   );
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  const inventory = artifactInventoryResultSchema.parse(
-    inspection.substeps.find((step) => step.operation === "inventory_artifact")
-      ?.evidence.normalized_result,
-  );
+  const inventory = parseArtifactInventorySubstep(inspection);
   return { inspection, inventory };
 };
 

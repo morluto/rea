@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import { isHostLimitFailure } from "../../domain/parseFailure.js";
 import type { BigIntStats } from "node:fs";
 import {
@@ -328,7 +329,7 @@ const inspectAdmittedJournal = async (
         path: input.mft_path,
         sha256: mft.value.snapshot.sha256,
         bytes: mft.value.snapshot.bytes.length,
-      }),
+      } satisfies FileSnapshotPartialObservation),
     );
 
   const mftMetadata = selectMftMetadata(

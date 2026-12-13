@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
@@ -15,7 +16,7 @@ import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -106,10 +107,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     const environment = openCodeVerificationEnvironment({
       inherited: process.env,
       account,
@@ -138,9 +136,7 @@ await withVerifierCleanup(async () => {
         { cause },
       );
     }
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,

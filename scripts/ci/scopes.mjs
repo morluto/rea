@@ -19,6 +19,7 @@ export const SHARED_BOUNDARY =
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
+  "scripts/lib/capture-verifier-address-space.mjs",
 ];
 // Process owners that the real Rizin gates or their helpers import. They sit
 // on the shared process boundary, which several lanes name, so they select the
@@ -26,6 +27,19 @@ const CAPTURE_SHARED_INPUTS = [
 const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",
+];
+const GHIDRA_ARM_INPUTS = [
+  "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/lib/arm-objcopy.*",
+  "tests/conformance/ghidra/arm-*",
+  "tests/conformance/c/arm.c",
+  "src/application/ArmElfAttributes.ts",
+  "src/application/ElfDeclarationReader.ts",
+  "src/application/BinaryTargetExecutableProbes.ts",
+  "src/domain/elfDeclaredRanges.ts",
+  "src/domain/elfSectionHeader.ts",
+  "src/ghidra/GhidraArmProfile.ts",
+  "src/ghidra/GhidraProcessorAdmission.ts",
 ];
 const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "scripts/verify-real-ghidra-project-coverage.mjs",
@@ -320,7 +334,11 @@ const PATH_SCOPES = {
     "scripts/run-exclusive-command.mjs",
     "tests/process-global/runnerCancellation.test.ts",
     "tests/process-global/windowsOwnedCommand.test.ts",
+    "tests/process-global/portableCommand.test.ts",
+    "tests/boundary/cli/portableLauncherTrace.test.ts",
+    "tests/process-global/portableInventory.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
+    "tests/acceptance/windowsProcessModulePathsCli.test.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
     "native/windows/**",
@@ -333,6 +351,10 @@ const PATH_SCOPES = {
     "scripts/verify-package-*",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
+    "scripts/package-portable-windows.mjs",
+    "scripts/verify-portable-windows.mjs",
+    "scripts/lib/portable-*",
+    "docs/getting-started/portable-windows.md",
     ".github/actions/windows-cross-compiler/action.{yml,yaml}",
     UBUNTU_ARCHIVE_ACTION,
     ".github/actions/host-apt-packages/action.{yml,yaml}",
@@ -416,6 +438,7 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
     "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
     "src/windows/WindowsNativeLoader.test.ts",
     "src/windows/WindowsOwnedProcess.test.ts",
@@ -771,6 +794,7 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    ...GHIDRA_ARM_INPUTS,
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
@@ -916,7 +940,7 @@ export const CI_LANES = {
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
-    earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
+    earlyInputs: [...GHIDRA_PROJECT_COVERAGE_INPUTS, ...GHIDRA_ARM_INPUTS],
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
@@ -972,4 +996,7 @@ export const MANUAL_VERIFIERS = [
 
 // The OpenCode verifier also runs in the pull-request registration workflow.
 // Keep edits to it out of the manual-only verifier path.
-export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];
+export const AUTOMATIC_VERIFIERS = [
+  "scripts/verify-opencode-client.mjs",
+  "scripts/verify-real-ghidra-arm.mjs",
+];

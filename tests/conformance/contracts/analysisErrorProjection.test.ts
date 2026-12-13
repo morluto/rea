@@ -178,7 +178,6 @@ describe("analysis error projection contract", () => {
           "revision-conflict",
           "invalid-transition",
           "integrity",
-          "limit",
         ] as const
       ).map((reason) => new UnknownRegistryError(reason)),
       ...(["capture_failed", "cleanup_incomplete", "cancelled"] as const).map(

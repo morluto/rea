@@ -30,12 +30,17 @@ import {
   EF_MIPS_PIC,
 } from "../domain/mipsElfFlags.js";
 
+const MIPS_FP_ABI_DOUBLE = 1;
 const MIPS_FP_ABI_SOFT = 3;
+const MIPS_FP_ABI_FPXX = 5;
 const MIPS_ET_REL = 1;
 const MIPS_ET_EXEC = 2;
 const MIPS_ET_DYN = 3;
-/** The only low header options the declared-o32 MIPS32 lane admits. */
+/** Only these low header options are understood when no ABI flags record is present. */
 const DECLARED_O32_OPTIONS = EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC;
+
+const unsupportedRecordlessO32Options = (flags: number): number =>
+  flags & EF_MIPS_LOW_OPTIONS & ~DECLARED_O32_OPTIONS;
 
 const isDeclaredMips32Exec = (metadata: MipsElfMetadata): boolean =>
   metadata.elfClass === 32 &&
@@ -65,12 +70,56 @@ const isGhidraMipsStandardSharedTarget = (target: BinaryTarget): boolean =>
 const MIPS_STANDARD_SHARED_RELOCATIONS = new Set([0, 3, 38, 39, 47]);
 const MIPS_TLS_RELOCATIONS = new Set([38, 39, 47]);
 
+const hasScalarO32Mips32r2Header = (metadata: MipsElfMetadata): boolean =>
+  metadata.elfClass === 32 &&
+  (metadata.flags &
+    (EF_MIPS_ABI |
+      EF_MIPS_ABI2 |
+      EF_MIPS_ARCH |
+      EF_MIPS_ARCH_ASE |
+      EF_MIPS_MACH)) ===
+    (EF_MIPS_ABI_O32 | EF_MIPS_ARCH_32R2) &&
+  (metadata.type === MIPS_ET_EXEC ||
+    metadata.type === MIPS_ET_DYN ||
+    metadata.type === MIPS_ET_REL);
+
+/**
+ * The ELF header supplies the architecture encoding and o32 ABI. A GNU
+ * attribute supplies FP storage when the ABI flags record is absent.
+ */
+const recordlessO32FloatAbi = (
+  metadata: MipsElfMetadata,
+): number | undefined => {
+  const attributes = metadata.gnuAttributes;
+  if (
+    metadata.abiFlags !== null ||
+    (metadata.limitations?.length ?? 0) !== 0 ||
+    !hasScalarO32Mips32r2Header(metadata) ||
+    unsupportedRecordlessO32Options(metadata.flags) !== 0 ||
+    (attributes?.msa != null && attributes.msa !== 0)
+  )
+    return undefined;
+
+  const fpAbi = attributes?.fpAbi;
+  return fpAbi === MIPS_FP_ABI_DOUBLE ||
+    fpAbi === MIPS_FP_ABI_SOFT ||
+    fpAbi === MIPS_FP_ABI_FPXX
+    ? fpAbi
+    : undefined;
+};
+
+export const isGhidraMipsGnuFloatTarget = (target: BinaryTarget): boolean =>
+  target.kind === "executable" &&
+  target.architecture === "mips" &&
+  recordlessO32FloatAbi(target.mips) !== undefined;
+
 /** Derive the verified MIPS32 import pin from this target's observed byte order. */
 export const ghidraMipsLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
   (isGhidraMips16SharedTarget(target) ||
     hasLegacyMipsHeaderShape(target) ||
+    isGhidraMipsGnuFloatTarget(target) ||
     (target.architecture === "mips" &&
       target.mips !== undefined &&
       isDeclaredMips32Exec(target.mips))) &&
@@ -148,14 +197,19 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
   if (attributes === null) return null;
   if (attributes.msa !== null && attributes.msa !== 0)
     return "The GNU MIPS MSA ABI attribute declares an unsupported or unknown vector argument ABI.";
-  if (
-    metadata.abiFlags === null &&
-    attributes.fpAbi !== null &&
-    attributes.fpAbi !== 0 &&
-    attributes.fpAbi !== 1 &&
-    attributes.fpAbi !== 5
-  )
-    return "Without a MIPS ABI flags record, the GNU floating-point ABI attribute must be absent, any, double-precision, or FPXX for the verified recordless lane.";
+  if (metadata.abiFlags === null) {
+    const fpAbi = attributes.fpAbi;
+    if (
+      fpAbi !== null &&
+      fpAbi !== 0 &&
+      fpAbi !== MIPS_FP_ABI_DOUBLE &&
+      fpAbi !== MIPS_FP_ABI_SOFT &&
+      fpAbi !== MIPS_FP_ABI_FPXX
+    )
+      return `GNU floating-point ABI attribute value ${fpAbi} is unsupported without a MIPS ABI flags record.`;
+    if (fpAbi === MIPS_FP_ABI_SOFT && !hasScalarO32Mips32r2Header(metadata))
+      return "A GNU soft-float declaration without a MIPS ABI flags record is supported in the standard o32 MIPS32r2 profile.";
+  }
   return null;
 };
 
@@ -170,11 +224,14 @@ export const ghidraMipsUnsupportedReason = (
     return "MIPS analysis requires ELF header metadata; a family name alone does not select an ISA or ABI.";
   const shared = isGhidraMips16SharedTarget(target);
   const standardShared = isGhidraMipsStandardSharedTarget(target);
+  const dynamic = metadata.sharedLoad;
+  // Some GNU/uClibc shared objects declare an interpreter as well as a SONAME.
+  // Preserve both facts. An explicit PIE marker still takes precedence.
   if (
     standardShared &&
-    (metadata.hasInterpreter === true ||
-      (metadata.sharedLoad?.status === "complete" &&
-        metadata.sharedLoad.declaresPie === true))
+    dynamic?.status === "complete" &&
+    (dynamic.declaresPie === true ||
+      (metadata.hasInterpreter === true && dynamic.declaresSoname !== true))
   )
     return "MIPS32 position-independent executables need separate load verification; this lane verifies shared libraries.";
   if (metadata.elfClass !== 32)
@@ -218,7 +275,7 @@ export const ghidraMipsUnsupportedReason = (
     // A recordless relocatable object is not an incomplete inspection; the
     // lane is scoped to executable firmware images by design.
     if (metadata.type !== MIPS_ET_EXEC)
-      return "The recordless legacy admission covers ET_EXEC firmware images only; recordless relocatable objects need their own verified build, and the declared-ABI lane requires an ABI flags record.";
+      return "The inferred-o32 legacy admission covers ET_EXEC firmware images only. A recordless object in the standard MIPS32r2 profile needs an explicit o32 header and an eligible GNU floating-point ABI declaration.";
     // The inspection could not examine every ABI declaration source, so the
     // recordless admission is not established for this header.
     return [
@@ -232,11 +289,12 @@ export const ghidraMipsUnsupportedReason = (
   )
     return "This Ghidra MIPS lane requires an explicit o32 ABI or a recordless legacy header with an unspecified ABI; n32, EABI and mixed declarations remain unsupported.";
   const declaredMips32Exec = isDeclaredMips32Exec(metadata);
+  const gnuFloatAbi = recordlessO32FloatAbi(metadata);
   if (arch !== EF_MIPS_ARCH_32R2 && !declaredMips32Exec)
     return "Explicit o32 requires EF_MIPS_ARCH_32R2 or an EF_MIPS_ARCH_32 executable. MIPS-I remains limited to the recordless legacy admission.";
   if (
     declaredMips32Exec &&
-    (metadata.flags & EF_MIPS_LOW_OPTIONS & ~DECLARED_O32_OPTIONS) !== 0
+    unsupportedRecordlessO32Options(metadata.flags) !== 0
   )
     return "For declared-o32 MIPS32 executables, only the NOREORDER, PIC and CPIC header options are supported.";
   if (shared) {
@@ -272,12 +330,15 @@ export const ghidraMipsUnsupportedReason = (
       : abi === undefined
         ? "The declared-o32 MIPS32 release 1 lane requires an inspected absence of the ABI flags record; the record has not been inspected, so its absence is unknown."
         : "The declared-o32 MIPS32 release 1 lane requires an inspected absence of the ABI flags record; record-bearing images need separate verification.";
-  if (shared && abi === null) return null;
-  if (abi === undefined || abi === null)
-    return [
-      "This Ghidra MIPS lane requires an inspected ABI flags record; header flags alone do not establish the floating-point ABI.",
-      ...mipsLimitationMessages(metadata.limitations),
-    ].join(" ");
+  if (abi === undefined)
+    return "The MIPS ABI flags record has not been inspected. Recordless analysis requires confirmed absence.";
+  if (abi === null) {
+    if (shared || gnuFloatAbi !== undefined) return null;
+    const unsupported = unsupportedRecordlessO32Options(metadata.flags);
+    if (unsupported !== 0)
+      return `This Ghidra MIPS32r2 profile does not support recordless ELF header option bits 0x${unsupported.toString(16)}. The supported options are NOREORDER, PIC and CPIC.`;
+    return "This Ghidra MIPS32r2 profile requires an explicit, supported GNU floating-point ABI attribute when the ABI flags record is absent.";
+  }
   if (abi.version !== 0)
     return "This Ghidra MIPS lane requires ABI flags version 0; newer record semantics are unsupported.";
   if (abi.isaLevel !== 32 || abi.isaRevision !== 2)
@@ -344,8 +405,9 @@ export const GHIDRA_MIPS_SOFT_FLOAT_STORAGE = "o32-soft-float-prototype-v1";
 export const isGhidraMipsSoftFloatTarget = (target: BinaryTarget): boolean =>
   target.kind === "executable" &&
   target.architecture === "mips" &&
-  target.mips?.abiFlags?.cpr1Size === 0 &&
-  target.mips.abiFlags.fpAbi === MIPS_FP_ABI_SOFT;
+  ((target.mips.abiFlags?.cpr1Size === 0 &&
+    target.mips.abiFlags.fpAbi === MIPS_FP_ABI_SOFT) ||
+    recordlessO32FloatAbi(target.mips) === MIPS_FP_ABI_SOFT);
 
 /** Prototype outcome the post-analysis script records for the bridge handshake. */
 export interface GhidraMipsSoftFloatReport {
@@ -380,6 +442,23 @@ export const ghidraMipsSoftFloatLimitations = (
             ]),
       ]
     : [];
+
+/** Describe the declaration used; an absent record supplies no other facts. */
+export const ghidraMipsGnuFloatLimitations = (
+  target: BinaryTarget,
+): readonly string[] => {
+  if (target.kind !== "executable" || target.architecture !== "mips") return [];
+  const fpAbi = recordlessO32FloatAbi(target.mips);
+  if (fpAbi === undefined) return [];
+  return [
+    "The ELF header declares o32 and the GNU attribute supplies the floating-point ABI. Without a MIPS ABI flags record, the exact ISA revision is unknown, and register sizes and ISA extensions specific to that record remain unrecorded.",
+    ...(fpAbi === MIPS_FP_ABI_FPXX
+      ? [
+          "The GNU FPXX attribute permits either floating-point register mode. Ghidra models FPXX with the standard 32-bit register mode for this analysis; the runtime mode is unspecified.",
+        ]
+      : []),
+  ];
+};
 
 /** Ghidra-placed relocatable objects need coordinates and relocation caveats. */
 export const ghidraMipsRelocatableLimitations = (
@@ -416,6 +495,13 @@ export const ghidraMipsSharedLimitations = (
   return [
     "MIPS32 shared ELF: REA loads the image at its ELF link base, so returned addresses equal the addresses readelf and objdump report, not a process's runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status.",
     "Ghidra fills local and global GOT entries itself; global entries for undefined symbols point at the EXTERNAL block, or at an imported function's .MIPS.stubs lazy-binding stub, so calls through them name the imported function without resolving its defining image. External GOT bindings remain unverified without their defining images.",
+    ...(target.mips.hasInterpreter === true &&
+    load?.status === "complete" &&
+    load.declaresSoname === true
+      ? [
+          "This ELF declares both PT_INTERP and DT_SONAME. Analysis uses the shared-library mapping at its link base. The interpreter and process startup are outside this static model.",
+        ]
+      : []),
     ...(load?.status === "complete" &&
     load.relocationTypes.some((type) => MIPS_TLS_RELOCATIONS.has(type))
       ? [
@@ -472,6 +558,7 @@ export const ghidraMipsProfileParameters = (
   )
     return {};
   const abi = target.mips.abiFlags;
+  const gnuFloatAbi = recordlessO32FloatAbi(target.mips);
   const imageBase = ghidraMipsElfImageBaseCommitment(target);
   // A deliberate caller-selected language wins over the legacy pin; the pin
   // exists because header auto-selection misselects a 64-bit language.
@@ -491,6 +578,10 @@ export const ghidraMipsProfileParameters = (
       byte_order: target.mips.byteOrder,
       type: target.mips.type,
       flags: target.mips.flags,
+      ...(target.mips.type === MIPS_ET_DYN &&
+      target.mips.hasInterpreter === true
+        ? { has_interpreter: true }
+        : {}),
       ...(target.mips.limitations === undefined
         ? {}
         : {
@@ -532,6 +623,12 @@ export const ghidraMipsProfileParameters = (
               target.mips.sharedLoad.status === "complete"
                 ? {
                     status: "complete",
+                    ...(target.mips.sharedLoad.declaresSoname === true
+                      ? { declares_soname: true }
+                      : {}),
+                    ...(target.mips.sharedLoad.declaresPie === true
+                      ? { declares_pie: true }
+                      : {}),
                     relocation_count: target.mips.sharedLoad.relocationCount,
                     relocation_types: [
                       ...target.mips.sharedLoad.relocationTypes,
@@ -564,9 +661,12 @@ export const ghidraMipsProfileParameters = (
               : "elf32-exec-o32-arch32r2-standard",
     ...(legacy
       ? { mips_abi_basis: "inferred-o32-assumption" }
-      : isDeclaredMips32Exec(target.mips)
+      : isDeclaredMips32Exec(target.mips) || gnuFloatAbi !== undefined
         ? { mips_abi_basis: "declared-o32-header" }
         : {}),
+    ...(gnuFloatAbi === undefined
+      ? {}
+      : { mips_fp_abi_basis: "gnu-attribute" }),
     ...pinnedLanguage,
   };
 };
@@ -597,7 +697,8 @@ export const ghidraMipsProfileMismatchReason = (
     !existingProject &&
     expectedLane !== undefined &&
     (committedLane !== expectedLane ||
-      parameters.mips_abi_basis !== expectedBasis)
+      parameters.mips_abi_basis !== expectedBasis ||
+      parameters.mips_fp_abi_basis !== expected.mips_fp_abi_basis)
   )
     return "The committed MIPS analysis lane was resolved for a different target; reopen the target to resolve a new profile.";
   if (

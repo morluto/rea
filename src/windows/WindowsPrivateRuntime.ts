@@ -16,6 +16,7 @@ import {
   type WindowsNativeAuthority,
 } from "./WindowsNativeLoader.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const runtimeSchema = windowsFileIdentitySchema.extend({
   path: z.string(),
@@ -86,7 +87,7 @@ export class WindowsPrivateRuntime {
   #pending: Promise<unknown> | undefined;
   #closed = false;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   // Admitted files whose close failed. Removal retries these wrappers before
   // the native tree walk. Dropping them leaves ancestor handles until GC, and
   // those handles can make runtime_close fail with a sharing violation.
@@ -261,11 +262,7 @@ export class WindowsPrivateRuntime {
   /** Remove owned objects by handle, unlinking reparse entries without traversal. */
   close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#remove().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#remove());
   }
 
   #assertOpen(): void {

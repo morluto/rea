@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -10,13 +9,12 @@ import { toolContract } from "../../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createServer } from "../../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../../support/mcp/mcpFixture.js";
 import { writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const test = mcpTest.skipIf(process.platform === "win32");
 
@@ -25,8 +23,7 @@ test("names only Kuna's assembly text for navigation refusals in a scoped catalo
 }) => {
   const root = await createTestTempDirectory("rea-kuna-navigation-mcp-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const session = composeBinarySession(
     new AnalysisProviderRegistry(
       [

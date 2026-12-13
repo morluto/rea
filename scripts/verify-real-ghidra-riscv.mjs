@@ -24,10 +24,13 @@ import {
 } from "../tests/conformance/ghidra/riscv-fixture.mjs";
 import {
   RISCV_ABIS,
+  RISCV_FAR_CALLERS,
   assertRiscvCallSites,
   assertRiscvCaller,
+  assertRiscvFarCall,
   assertRiscvStorage,
   inspectRiscvCallSites,
+  inspectRiscvFarCalls,
 } from "../tests/conformance/ghidra/riscv-checks.mjs";
 import {
   mcpTextValue,
@@ -39,9 +42,8 @@ import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
-  assertVerifierCleanupComplete,
   createVerifierRun,
-  completeVerifierRun,
+  completeVerifierCommandCleanup,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
@@ -355,6 +357,7 @@ try {
 
   const callSites = [];
   const typed = [];
+  let farCalls;
   for (const variant of ["soft", "single"]) {
     const fixture = await buildRiscvFixture(workspace, 32, {
       variant,
@@ -367,7 +370,37 @@ try {
       execOwned,
     );
     assertRiscvCallSites(abi, sites.calls);
-    callSites.push({ abi, fixture: fixture.path, ...sites });
+    if (variant === "soft") {
+      // -mno-relax keeps each call to the no-return function as an auipc and a jalr.
+      const { calls } = await inspectRiscvFarCalls(fixture.path, execOwned);
+      assert.deepEqual(
+        Object.fromEntries(
+          calls.map(({ caller, target, window, entered }) => [
+            caller,
+            { target: BigInt(target), window, entered },
+          ]),
+        ),
+        Object.fromEntries(
+          Object.entries(RISCV_FAR_CALLERS).map(
+            ([caller, { window, entered }]) => [
+              caller,
+              {
+                target: BigInt(fixture.symbols.rea_riscv_stop),
+                window,
+                entered,
+              },
+            ],
+          ),
+        ),
+      );
+      farCalls = { fixture: fixture.path, calls };
+    }
+    callSites.push({
+      abi,
+      fixture: fixture.path,
+      ...sites,
+      ...(variant === "soft" ? { far_calls: farCalls.calls } : {}),
+    });
     typed.push(fixture);
   }
   const fixtures = [
@@ -574,6 +607,7 @@ try {
       assert.match(floatCode, /\bdouble\b/u);
     }
     let storage;
+    let noReturn;
     if (abi) {
       const boundaries = {};
       for (const name of Object.keys(abi.functions))
@@ -591,6 +625,40 @@ try {
         assertRiscvCaller(abiName, name, caller.pseudocode, fixture.symbols, {
           stripped,
         });
+      }
+      // Only DWARF declares rea_riscv_stop no-return, so the stripped build has no flag to apply.
+      if (fixture.path === farCalls.fixture) {
+        noReturn = [];
+        for (const far of farCalls.calls) {
+          const instruction = await call("inspect_native_instruction", {
+            address: far.jalr,
+          });
+          const caller = functionDossierSchema.parse(
+            await call("analyze_function", {
+              procedure: fixture.symbols[far.caller],
+              detail: "complete",
+            }),
+          );
+          assertRiscvFarCall({
+            call: far,
+            callee: {
+              name: "rea_riscv_stop",
+              address: fixture.symbols.rea_riscv_stop,
+            },
+            instruction,
+            dossier: caller,
+            terminal: RISCV_FAR_CALLERS[far.caller].terminal,
+          });
+          noReturn.push({
+            call: far,
+            listing_flow: instruction.flow.classification_evidence.map(
+              ({ value }) => value,
+            ),
+            limitations: caller.limitations.filter((value) =>
+              value.includes("rea_riscv_stop"),
+            ),
+          });
+        }
       }
       storage = {
         abi: abiName,
@@ -840,6 +908,7 @@ try {
             abi: storage,
             prototype_outcome: outcomes.map((match) => match[0]),
           }),
+      ...(noReturn === undefined ? {} : { no_return: noReturn }),
       cli: true,
       stdio_mcp: true,
       snapshot_replay: true,
@@ -1388,6 +1457,9 @@ try {
         command: sites.command,
         version: sites.version,
         calls: sites.calls.map((value) => `${value.caller}:${value.target}`),
+        ...(sites.far_calls === undefined
+          ? {}
+          : { far_calls: sites.far_calls }),
       },
     });
 } catch (cause) {
@@ -1403,67 +1475,39 @@ for (const close of [() => client.close(), () => transport.close()]) {
     );
   }
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [failure, cleanupFailure],
-              "RISC-V verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained workspace: ${workspace}`,
-    {
-      cause:
-        failure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [failure, lineageFailure],
-              "RISC-V verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (failure !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
-    { cause: failure },
-  );
-const survivors = await readdir(runtime);
-if (survivors.length > 0)
-  throw workspaceFixture.retainedError(
-    `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw workspaceFixture.retainedError(
-    `RISC-V verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = finishCommandInterruption();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await completeVerifierCommandCleanup(
+  {
+    run,
+    workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure: failure,
+    label: "RISC-V",
+    lineageWorkspace: "workspace",
+  },
+  async (completed) => {
+    if (failure !== undefined)
+      throw workspaceFixture.retainedError(
+        `RISC-V verification failed; retained workspace: ${workspace}; MCP stderr: ${stderr}`,
+        { cause: failure },
+      );
+    const survivors = await readdir(runtime);
+    if (survivors.length > 0)
+      throw workspaceFixture.retainedError(
+        `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
+      );
+    const interrupted = commandInterruption.reason();
+    if (interrupted !== undefined)
+      throw workspaceFixture.retainedError(
+        `RISC-V verification interrupted; retained diagnostic workspace: ${workspace}`,
+        { cause: interrupted },
+      );
+    commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
+    await workspaceFixture.release();
+    const releaseInterrupted = finishCommandInterruption();
+    if (releaseInterrupted !== undefined) throw releaseInterrupted;
+    return completed;
+  },
+);
 console.log(
   JSON.stringify(
     {

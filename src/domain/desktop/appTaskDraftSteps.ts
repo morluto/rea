@@ -56,28 +56,6 @@ const namedAsField = ({ member }: ListStep) => {
   );
 };
 
-/** Whether a like sibling of an outer step's member holds the field a step goes through, at the same path, as every component holds its `label`. */
-const sharedField = (
-  view: JsonValue | null,
-  step: ListStep,
-  outer: ListStep,
-) => {
-  const records = resolvePointer(view, outer.list, "xml");
-  const record = resolvePointer(view, `${outer.list}/${outer.member}`, "xml");
-  const inner = outer.rest.slice(0, outer.rest.length - step.rest.length);
-  return (
-    Array.isArray(records) &&
-    isXmlElement(record) &&
-    records.some(
-      (item) =>
-        item !== record &&
-        isXmlElement(item) &&
-        item.name === record.name &&
-        resolvePointer(item, `/${inner.join("/")}`, "xml") !== undefined,
-    )
-  );
-};
-
 /**
  * The record a step's member is a field of: the nearest step out whose like
  * siblings hold the same field at the same path, for a member named as a
@@ -89,7 +67,23 @@ export const recordOfField = (
   view: JsonValue | null,
   step: ListStep,
   outer: readonly ListStep[],
-): ListStep | undefined =>
-  namedAsField(step)
-    ? outer.find((candidate) => sharedField(view, step, candidate))
-    : undefined;
+): ListStep | undefined => {
+  if (!namedAsField(step)) return undefined;
+  return outer.find((candidate) => {
+    const records = resolvePointer(view, candidate.list, "xml");
+    const record = resolvePointer(
+      view,
+      `${candidate.list}/${candidate.member}`,
+      "xml",
+    );
+    if (!Array.isArray(records) || !isXmlElement(record)) return false;
+    const field = `/${candidate.rest.slice(0, candidate.rest.length - step.rest.length).join("/")}`;
+    return records.some(
+      (item) =>
+        item !== record &&
+        isXmlElement(item) &&
+        item.name === record.name &&
+        resolvePointer(item, field, "xml") !== undefined,
+    );
+  });
+};
