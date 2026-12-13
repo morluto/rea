@@ -89,7 +89,7 @@ cliTest.for(["complete-within-scope", "partial"] as const)(
     });
     expect(report.source_coverage.status).toBe(coverage);
     expect(report.diagnostics.map(({ code }) => code)).toEqual(
-      hasGap ? ["invalid-chunk"] : [],
+      hasGap ? ["invalid-chunk"] : ["record-limit-reached"],
     );
     expect(report.chunks[0]?.last_event_record_id).toBe(hasGap ? null : "3");
     expect(summary).toMatchObject({
