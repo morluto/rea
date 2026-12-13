@@ -62,7 +62,7 @@ const sdkClientSummarySchema = z.strictObject({
   exported_clients: z.array(
     z.strictObject({
       export_name: z.string(),
-      binding_id: z.string().optional(),
+      binding_id: z.string().exactOptional(),
       origin: z.string().nullable(),
     }),
   ),
