@@ -919,6 +919,59 @@ describe("Ghidra Mach-O slice support", () => {
         },
       });
   });
+  it("thins a fresh universal import with two subtypes in one CPU family", async () => {
+    const options: GhidraClientOptions[] = [];
+    const ghidra = provider(installationHost(), (clientOptions) => {
+      options.push(clientOptions);
+      return {
+        start: async () => ok(sessionInfo()),
+        callTool: async () => ok(null),
+        close: async () => ok(null),
+      };
+    });
+    onTestFinished(async () => {
+      await ghidra.closeOwnedResources();
+    });
+    const selected = {
+      offset: 16384,
+      size: 16880,
+      cpuType: 0x0100000c,
+      cpuSubtype: 0,
+    };
+    const target: BinaryTarget = {
+      path: "/tmp/fixture",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "mach-o-universal",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+      universalSlice: selected,
+      universalSlices: [
+        selected,
+        {
+          offset: 49152,
+          size: 16888,
+          cpuType: 0x0100000c,
+          cpuSubtype: 0x81000002,
+        },
+      ],
+    };
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok) throw resolved.error;
+    if (resolved.value.profile === null)
+      throw new Error("Expected a bound Ghidra profile");
+    const client = ghidra.createClient(target, resolved.value.profile);
+    try {
+      const result = await client.execute("list_procedures", {});
+      if (!result.ok) throw result.error;
+      expect(options).toMatchObject([
+        { universalSlice: selected, universalContainerImport: false },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("opens a selected project's universal Program under its container digest", async () => {
     const root = await createTestTempDirectory("rea-universal-project-");
     await mkdir(join(root, "selected.rep"));

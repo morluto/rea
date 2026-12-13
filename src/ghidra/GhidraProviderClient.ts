@@ -648,7 +648,9 @@ export const createGhidraProviderClient = (input: {
     (project !== undefined || target.universalSlices?.length === 1);
   const universalSlice =
     target.format === "mach-o-universal" &&
-    (universalContainerImport || target.availableArchitectures.length > 1)
+    (universalContainerImport ||
+      (target.universalSlices?.length ?? target.availableArchitectures.length) >
+        1)
       ? target.universalSlice
       : undefined;
   const targetLimitations = [
