@@ -12,6 +12,7 @@ import type {
 
 import type { SanitizedBrowserUrl } from "../domain/browserObservation.js";
 import { Budget } from "../domain/budget.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import {
   browserScenarioEventSchema,
   type BrowserScenarioEvent,
@@ -140,6 +141,7 @@ export class PlaywrightScenarioEvents {
   private opaqueRedirectObserved = false;
   private eventPrivacyFinalized = false;
   private finalizationCompleted = false;
+  private firstObserverFailure: string | undefined;
 
   constructor(options: EventCaptureOptions) {
     const network = options.network ?? {
@@ -157,7 +159,7 @@ export class PlaywrightScenarioEvents {
     this.pages.add(options.page);
     if (this.ownsContext && this.enabled.size > 0) {
       const context = options.context ?? options.page.context();
-      const onPage = (page: Page) => this.popup(page);
+      const onPage = this.guarded((page: Page) => this.popup(page));
       context.on("page", onPage);
       this.retainListener(context, () => context.off("page", onPage));
     }
@@ -186,18 +188,18 @@ export class PlaywrightScenarioEvents {
           return false;
         }
       };
-      const onRequest = (request: Request) => {
+      const onRequest = this.guarded((request: Request) => {
         if (inScope(request)) collector.request(request);
-      };
-      const onResponse = (response: Response) => {
+      });
+      const onResponse = this.guarded((response: Response) => {
         if (inScope(response.request())) collector.response(response);
-      };
-      const onFailed = (request: Request) => {
+      });
+      const onFailed = this.guarded((request: Request) => {
         if (inScope(request)) collector.failed(request);
-      };
-      const onFinished = (request: Request) => {
+      });
+      const onFinished = this.guarded((request: Request) => {
         if (inScope(request)) collector.finished(request);
-      };
+      });
       context.on("request", onRequest);
       context.on("response", onResponse);
       context.on("requestfailed", onFailed);
@@ -267,6 +269,10 @@ export class PlaywrightScenarioEvents {
     if (this.sourcePrivacyIncomplete)
       gaps.push(
         "Source transaction URLs or content were withheld because marked response values were unavailable.",
+      );
+    if (this.firstObserverFailure !== undefined)
+      gaps.push(
+        `Browser event coverage is incomplete after an observer failed (${this.firstObserverFailure}).`,
       );
     if (this.dropped > 0)
       gaps.push(
@@ -763,20 +769,22 @@ export class PlaywrightScenarioEvents {
 
   private observePage(page: Page): void {
     if (this.enabled.size > 0) {
-      const onClose = () => {
+      const onClose = this.guarded(() => {
         this.releaseListeners(page);
-      };
+      });
       page.on("close", onClose);
       this.retainListener(page, () => page.off("close", onClose));
     }
 
     if (this.enabled.has("console")) {
-      const onConsole = (message: ConsoleMessage) => this.console(message);
+      const onConsole = this.guarded((message: ConsoleMessage) =>
+        this.console(message),
+      );
       page.on("console", onConsole);
       this.retainListener(page, () => page.off("console", onConsole));
     }
     if (this.enabled.has("page-errors")) {
-      const onError = (error: Error) => {
+      const onError = this.guarded((error: Error) => {
         if (!this.admitText("page-error", error.message, error.stack ?? ""))
           return;
         this.push({
@@ -785,20 +793,27 @@ export class PlaywrightScenarioEvents {
           stack:
             error.stack === undefined ? null : this.secrets.redact(error.stack),
         });
-      };
+      });
       page.on("pageerror", onError);
       this.retainListener(page, () => page.off("pageerror", onError));
     }
     if (this.enabled.has("websockets")) {
-      const onWebSocket = (socket: WebSocket) => this.webSocket(socket);
+      const onWebSocket = this.guarded((socket: WebSocket) =>
+        this.webSocket(socket),
+      );
       page.on("websocket", onWebSocket);
       this.retainListener(page, () => page.off("websocket", onWebSocket));
     }
     if (this.enabled.has("frames")) {
-      const onAttached = (frame: Frame) => this.frame("frame-attached", frame);
-      const onDetached = (frame: Frame) => this.frame("frame-detached", frame);
-      const onNavigated = (frame: Frame) =>
-        this.frame("frame-navigated", frame);
+      const onAttached = this.guarded((frame: Frame) =>
+        this.frame("frame-attached", frame),
+      );
+      const onDetached = this.guarded((frame: Frame) =>
+        this.frame("frame-detached", frame),
+      );
+      const onNavigated = this.guarded((frame: Frame) =>
+        this.frame("frame-navigated", frame),
+      );
       page.on("frameattached", onAttached);
       page.on("framedetached", onDetached);
       page.on("framenavigated", onNavigated);
@@ -807,22 +822,43 @@ export class PlaywrightScenarioEvents {
       this.retainListener(page, () => page.off("framenavigated", onNavigated));
     }
     if (this.enabled.has("workers")) {
-      const onWorker = (worker: Worker) => this.worker(worker);
+      const onWorker = this.guarded((worker: Worker) => this.worker(worker));
       page.on("worker", onWorker);
       this.retainListener(page, () => page.off("worker", onWorker));
     }
     // Any selected family needs descendant discovery in shared contexts.
     // Popup lifecycle records remain gated on their own selector below.
     if (this.enabled.size > 0) {
-      const onPopup = (popup: Page) => this.popup(popup);
+      const onPopup = this.guarded((popup: Page) => this.popup(popup));
       page.on("popup", onPopup);
       this.retainListener(page, () => page.off("popup", onPopup));
     }
     if (this.enabled.has("downloads")) {
-      const onDownload = (download: Download) => this.download(download);
+      const onDownload = this.guarded((download: Download) =>
+        this.download(download),
+      );
       page.on("download", onDownload);
       this.retainListener(page, () => page.off("download", onDownload));
     }
+  }
+
+  /**
+   * Playwright invokes listeners from its event emitters, where an exception
+   * escapes to the process. Keep the failure local to this event so later
+   * observations and lifecycle callbacks can still run.
+   */
+  private guarded<A extends unknown[]>(
+    listener: (...args: A) => void,
+  ): (...args: A) => void {
+    return (...args: A): void => {
+      try {
+        listener(...args);
+      } catch (cause: unknown) {
+        this.firstObserverFailure ??= this.secrets
+          .redact(errorMessage(cause))
+          .slice(0, 500);
+      }
+    };
   }
 
   private safeUrl(value: string) {
@@ -847,14 +883,17 @@ export class PlaywrightScenarioEvents {
     if (!this.admitText("websocket-opened", socket.url())) return;
     const url = this.safeUrl(socket.url());
     this.push({ kind: "websocket-opened", url });
-    const onSent = ({ payload }: { payload: string | Buffer }) =>
-      this.webSocketFrame("websocket-frame-sent", url, payload);
-    const onReceived = ({ payload }: { payload: string | Buffer }) =>
-      this.webSocketFrame("websocket-frame-received", url, payload);
-    const onClose = () => {
+    const onSent = this.guarded(({ payload }: { payload: string | Buffer }) =>
+      this.webSocketFrame("websocket-frame-sent", url, payload),
+    );
+    const onReceived = this.guarded(
+      ({ payload }: { payload: string | Buffer }) =>
+        this.webSocketFrame("websocket-frame-received", url, payload),
+    );
+    const onClose = this.guarded(() => {
       this.push({ kind: "websocket-closed", url });
       this.releaseListeners(socket);
-    };
+    });
     socket.on("framesent", onSent);
     socket.on("framereceived", onReceived);
     socket.on("close", onClose);
@@ -916,10 +955,10 @@ export class PlaywrightScenarioEvents {
       name: null,
     };
     this.push({ kind: "worker-created", ...details });
-    const onClose = () => {
+    const onClose = this.guarded(() => {
       this.push({ kind: "worker-closed", ...details });
       this.releaseListeners(worker);
-    };
+    });
     worker.on("close", onClose);
     this.retainListener(worker, () => worker.off("close", onClose));
   }
@@ -943,14 +982,14 @@ export class PlaywrightScenarioEvents {
           url: url === "" ? null : this.safeUrl(url),
           name: null,
         });
-      const onClose = () => {
+      const onClose = this.guarded(() => {
         if (!this.admitText("popup-closed", page.url())) return;
         this.push({
           kind: "popup-closed",
           url: page.url() === "" ? null : this.safeUrl(page.url()),
           name: null,
         });
-      };
+      });
       page.on("close", onClose);
       this.retainListener(page, () => page.off("close", onClose));
     }
@@ -958,21 +997,24 @@ export class PlaywrightScenarioEvents {
   }
 
   private download(download: Download): void {
-    if (
-      this.admitText(
-        "download-cancelled",
-        download.suggestedFilename(),
-        download.url(),
+    try {
+      if (
+        this.admitText(
+          "download-cancelled",
+          download.suggestedFilename(),
+          download.url(),
+        )
       )
-    )
-      this.push({
-        kind: "download-cancelled",
-        suggested_filename: this.secrets.redact(download.suggestedFilename()),
-        url: this.safeUrl(download.url()),
+        this.push({
+          kind: "download-cancelled",
+          suggested_filename: this.secrets.redact(download.suggestedFilename()),
+          url: this.safeUrl(download.url()),
+        });
+    } finally {
+      void download.cancel().catch((cause: unknown) => {
+        // best-effort cleanup: download cancellation must not reject unhandled.
+        void cause;
       });
-    void download.cancel().catch((cause: unknown) => {
-      // best-effort cleanup: download cancellation must not reject unhandled.
-      void cause;
-    });
+    }
   }
 }

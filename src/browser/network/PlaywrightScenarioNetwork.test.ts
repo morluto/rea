@@ -1192,3 +1192,37 @@ it.each([
   );
   expect(response.bodyReads).toBe(1);
 });
+
+it("keeps a response without an HTTP status as an explicit unknown instead of failing the capture", async () => {
+  const { collector, events } = harness();
+  const extension = new RequestFixture("extension");
+  extension.url = () => "chrome-extension://fixture/content.css";
+  const statusless = new ResponseFixture(extension, "css");
+  statusless.status = () => 0;
+  const page = new RequestFixture("page");
+  const answered = new ResponseFixture(page, "kept");
+
+  collector.request(extension);
+  expect(() => collector.response(statusless)).not.toThrow();
+  collector.finished(extension);
+  collector.request(page);
+  collector.response(answered);
+  collector.finished(page);
+  await collector.finish();
+
+  const responses = events.filter((event) => event.kind === "response");
+  expect(
+    responses.map((event) => [event.transaction_id, event.status]),
+  ).toEqual([["request-2", 200]]);
+  expect(statusless.bodyReads + statusless.headerReads).toBe(0);
+  expect(
+    events.some(
+      (event) =>
+        event.kind === "request-finished" &&
+        event.transaction_id === "request-1",
+    ),
+  ).toBe(true);
+  expect(collector.limitations()).toContainEqual(
+    expect.stringContaining("no HTTP status for the responses of request-1"),
+  );
+});

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { Page } from "playwright-core";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { browserScenarioSchema } from "../domain/browserScenario.js";
 import { resolveScenarioSecrets } from "../../tests/fixtures/browserScenarioSecrets.js";
@@ -177,5 +177,67 @@ it.each([false, true])(
     expect(popup.listenerCount("pageerror")).toBe(0);
     await events.finish();
     expect(popup.listenerCount("close")).toBe(0);
+  },
+);
+
+it.each([false, true])(
+  "keeps observing events and running cleanup after a listener fails (owned context: %s)",
+  async (ownsContext) => {
+    const page = new EventEmitter();
+    const context = new EventEmitter();
+    const scenario = browserScenarioSchema.parse({
+      browser: { mode: "launch", executable_path: "/opt/chromium" },
+      start_url: { url: "https://app.example.test/" },
+      actions: [
+        { step_id: "wait", action: "wait_for_timeout", duration_ms: 1 },
+      ],
+    });
+    const events = new PlaywrightScenarioEvents({
+      page: page as unknown as Page,
+      context: context as never,
+      ownsContext,
+      enabled: new Set(["network", "console", "downloads"]),
+      secrets: resolveScenarioSecrets(scenario, {}),
+    });
+    const brokenResponse = {
+      request: () => {
+        throw new Error("response unavailable");
+      },
+    };
+    const message = {
+      type: () => "log",
+      text: () => "capture continues",
+      location: () => ({ url: "" }),
+    };
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const download = {
+      suggestedFilename: () => "sample.txt",
+      url: () => "https://app.example.test/sample.txt",
+      cancel,
+    };
+
+    expect(() => context.emit("response", brokenResponse)).not.toThrow();
+    page.emit("console", message);
+    page.emit("download", download);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(events.result().items.map(({ kind }) => kind)).toEqual([
+      "console",
+      "download-cancelled",
+    ]);
+
+    const unavailableFilename = {
+      ...download,
+      suggestedFilename: () => {
+        throw new Error("filename unavailable");
+      },
+    };
+    expect(() => page.emit("download", unavailableFilename)).not.toThrow();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(events.limitations()).toContainEqual(
+      expect.stringContaining("response unavailable"),
+    );
+    await events.finish();
+    expect(page.eventNames()).toEqual([]);
+    expect(context.eventNames()).toEqual([]);
   },
 );
