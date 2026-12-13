@@ -783,6 +783,26 @@ describe("tar header edge cases", () => {
     }
   });
 
+  it("does not retry a short gzip read after the stream closes", async () => {
+    const firstRead = Promise.withResolvers<void>();
+    const carrier = gzipSync(Buffer.from("tar bytes"));
+    const positions: number[] = [];
+    const handle = {
+      async read(buffer: Buffer, offset: number, length: number, at: number) {
+        positions.push(at);
+        if (at === 0) await firstRead.promise;
+        const bytesRead = Math.min(at === 0 ? 10 : length, carrier.length - at);
+        carrier.copy(buffer, offset, at, at + bytesRead);
+        return { bytesRead, buffer };
+      },
+    };
+    const stream = new GzipTarStream(handle, carrier.length, () => undefined);
+    stream.close();
+    firstRead.resolve();
+    await setImmediate();
+    expect(positions).toEqual([0]);
+  });
+
   it("raises cancellation from a gzip read that is waiting for output", async () => {
     // A descriptor whose reads never complete keeps the inflater waiting.
     const handle = { read: () => new Promise<never>(() => undefined) };

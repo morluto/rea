@@ -155,7 +155,7 @@ export class GzipTarStream implements TarByteStream {
   #consumedCarrierBytes = 0;
   #state: "open" | "ended" | { readonly failure: unknown } = "open";
   #wake: (() => void) | undefined;
-  #closed = false;
+  readonly #closeSignal = new AbortController();
 
   constructor(
     handle: Pick<FileHandle, "read">,
@@ -184,7 +184,7 @@ export class GzipTarStream implements TarByteStream {
     let offset = 0;
     do {
       const body = await this.#memberBody(offset);
-      if (body === undefined || this.#closed) return undefined;
+      if (body === undefined || this.#closeSignal.signal.aborted) return undefined;
       const member = await this.#inflateMember(body);
       if (member === undefined) return undefined;
       offset = body + member.consumed;
@@ -198,7 +198,7 @@ export class GzipTarStream implements TarByteStream {
       offset += GZIP_TRAILER_BYTES;
     } while (
       this.#state === "open" &&
-      !this.#closed &&
+      !this.#closeSignal.signal.aborted &&
       hasGzipMagic(await this.#carrierBytes(offset, 3))
     );
     return offset;
@@ -227,6 +227,7 @@ export class GzipTarStream implements TarByteStream {
       offset,
       Math.max(wanted, Math.min(SCAN_CHUNK_BYTES, this.#size - offset)),
       this.#size,
+      this.#closeSignal.signal,
     );
     this.#windowStart = offset;
     return this.#window.subarray(0, wanted);
@@ -261,7 +262,7 @@ export class GzipTarStream implements TarByteStream {
       if ((flags & flag) === 0) continue;
       // Names and comments end at a zero byte and are not otherwise bounded.
       for (;;) {
-        if (this.#closed) return undefined;
+        if (this.#closeSignal.signal.aborted) return undefined;
         const chunk = await this.#carrierBytes(
           position,
           SCAN_CHUNK_BYTES,
@@ -402,7 +403,7 @@ export class GzipTarStream implements TarByteStream {
   }
 
   close(): void {
-    this.#closed = true;
+    this.#closeSignal.abort();
     this.#pending = Buffer.alloc(0);
     this.#queue.length = 0;
     this.#queuedBytes = 0;
@@ -426,7 +427,7 @@ export class GzipTarStream implements TarByteStream {
           this.#inflater?.resume();
         return chunk;
       }
-      if (this.#closed) return undefined;
+      if (this.#closeSignal.signal.aborted) return undefined;
       const state = this.#state;
       if (state === "ended") return undefined;
       if (state !== "open") {
