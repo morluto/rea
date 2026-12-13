@@ -2,6 +2,7 @@ import type { EvidenceWriter } from "../application/investigation/InvestigationR
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 import { requireAnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
+import type { ToolOperationName } from "../contracts/toolContracts.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ok } from "../domain/result.js";
@@ -9,7 +10,8 @@ import { ok } from "../domain/result.js";
 type Parameters = Readonly<Record<string, JsonValue>>;
 
 /** The view tool that pages a retained summary. */
-export const RETAINED_SUMMARY_VIEW_TOOL = "inspect_analysis_view";
+export const RETAINED_SUMMARY_VIEW_TOOL =
+  "inspect_analysis_view" as const satisfies ToolOperationName;
 
 /**
  * Requested summary delivery for one named operation: refuse it before

@@ -1,5 +1,8 @@
 import type { ToolAvailabilityDeclaration } from "../../contracts/toolAvailability.js";
-import { TOOL_CONTRACTS } from "../../contracts/toolContracts.js";
+import {
+  TOOL_CONTRACTS,
+  type ToolOperationName,
+} from "../../contracts/toolContracts.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
@@ -14,7 +17,7 @@ import { isBundleResourceOperation } from "../../ports/BundleResourceOperations.
 
 /** The session tool a refusal sends the caller to, checked against the registry. */
 export type SessionRecoveryTool = Extract<
-  (typeof TOOL_CONTRACTS)[number]["name"],
+  ToolOperationName,
   "open_binary" | "close_binary"
 >;
 

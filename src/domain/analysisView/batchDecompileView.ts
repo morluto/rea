@@ -32,9 +32,11 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { filterSet } from "./selectViewRows.js";
 
-const OPERATION = "batch_decompile" as const;
+const OPERATION =
+  "batch_decompile" as const satisfies RetainedViewOperationName;
 
 const offset = z.int().nonnegative().default(0);
 

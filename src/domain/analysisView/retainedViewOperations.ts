@@ -133,6 +133,13 @@ export const RETAINED_VIEW_OPERATIONS = {
   trace_web_source_location: AGENT_BUDGET,
 } as const satisfies Record<string, RetainedViewOperation>;
 
+/**
+ * Internal Evidence operations in `RETAINED_VIEW_OPERATIONS` that are not
+ * public MCP tools in `TOOL_CONTRACTS` (verified at compile time in
+ * `src/contracts/toolContracts.ts`).
+ */
+export type NonToolRetainedViewOperationName = "inventory_artifact";
+
 export type RetainedViewOperationName = keyof typeof RETAINED_VIEW_OPERATIONS;
 
 export const isRetainedViewOperation = (

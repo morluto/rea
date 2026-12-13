@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 
+import type { ToolOperationName } from "../../contracts/toolContracts.js";
 import {
   prepareSnapshotEntry,
   parsePreparedAnalysisSnapshot,
@@ -30,7 +31,7 @@ import {
 import type { JsonObjectMemberReader } from "../JsonInputFile.js";
 
 type SnapshotFailure = EvidenceFileError | EvidenceIntegrityError;
-const READ_OPERATION = "open_binary";
+const READ_OPERATION = "open_binary" as const satisfies ToolOperationName;
 
 /** Read and validate an analysis snapshot from the caller's path. */
 export const readAnalysisSnapshot = async (

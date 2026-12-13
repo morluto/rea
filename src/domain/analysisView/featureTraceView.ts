@@ -33,9 +33,11 @@ import {
   javascriptFactBasis,
   javascriptFactBasisSchema,
 } from "./javascriptModuleReferences.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { filterSet } from "./selectViewRows.js";
 
-const OPERATION = "trace_application_feature" as const;
+const OPERATION =
+  "trace_application_feature" as const satisfies RetainedViewOperationName;
 const trace = applicationFeatureTraceResultSchema.shape;
 
 const nodeIdsFilter = z

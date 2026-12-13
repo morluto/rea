@@ -36,9 +36,10 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 
 export const DECODE_ANDROID_RESOURCES_OPERATION =
-  "decode_android_resources" as const;
+  "decode_android_resources" as const satisfies RetainedViewOperationName;
 
 const decodeSchema = apktoolResultSchemas.decode_android_resources;
 type ResourcesView = z.output<typeof apktoolResourcesViewRequestSchema>;

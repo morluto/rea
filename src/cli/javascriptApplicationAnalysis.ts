@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
+import type { ToolOperationName } from "../contracts/toolContracts.js";
 import {
   registerContractCommand,
   type ContractCommandContext,
@@ -26,7 +27,8 @@ import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
 
-const OPERATION = "analyze_javascript_application";
+const OPERATION =
+  "analyze_javascript_application" as const satisfies ToolOperationName;
 const CLI_ERROR = "JavaScript application analysis failed";
 /** At most one per-source progress line a second; the newest is at most a second old. */
 const CLI_SOURCE_PROGRESS_INTERVAL_MS = 1000;

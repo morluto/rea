@@ -11,6 +11,7 @@ import {
 } from "./analysisViewCoverage.js";
 import { summaryViewSchema } from "./analysisViewShape.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 export const artifactSchema = z.strictObject({
@@ -41,7 +42,7 @@ export const summaryViewResultBase = {
 
 /** Bind a producer's retained summary to its operation and the shared Evidence fields. */
 export const producerSummarySchema = <
-  Operation extends string,
+  Operation extends RetainedViewOperationName,
   Summary extends z.ZodType,
 >(
   operation: Operation,
@@ -63,7 +64,7 @@ export const viewPageVariants = <
 ) => z.object({ kind }).passthrough().pipe(z.union(pages));
 
 /** Require the recorded local subject and retain its artifact identity. */
-export const subjectContext = <Operation extends string>(
+export const subjectContext = <Operation extends RetainedViewOperationName>(
   parent: AnalysisViewParent,
   operation: Operation,
   missingSubject: string,
@@ -131,7 +132,7 @@ export const artifactSummaryViewFields = <
 
 /** Publish a retained artifact summary with the producer's bounded limitations. */
 export const artifactSummaryView = <
-  Operation extends string,
+  Operation extends RetainedViewOperationName,
   Summary extends { readonly artifact: z.output<typeof artifactSchema> },
 >(
   parent: AnalysisViewParent,

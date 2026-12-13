@@ -25,8 +25,10 @@ import {
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
 import { webTextArtifactMetadataSchema } from "../webContentArtifact.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 
-export const WEB_PAGE_OPERATION = "inspect_web_page" as const;
+export const WEB_PAGE_OPERATION =
+  "inspect_web_page" as const satisfies RetainedViewOperationName;
 
 const page = webPageInspectionSchema.shape;
 const domNodeSchema = page.dom.shape.nodes.element;

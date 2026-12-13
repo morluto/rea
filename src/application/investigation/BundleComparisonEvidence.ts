@@ -1,4 +1,5 @@
 import { bundleComparisonMcpInputSchema } from "../../contracts/sessionToolSchemas.js";
+import type { ToolOperationName } from "../../contracts/toolContracts.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { compareBundles } from "../../domain/bundleComparison.js";
 import { createEvidence } from "../../domain/evidence.js";
@@ -11,7 +12,7 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 import { readComparisonEvidenceBundles } from "../EvidenceBundleFiles.js";
 import type { InvestigationWorkflowExecution } from "./InvestigationWorkflows.js";
 
-const OPERATION = "compare_bundles";
+const OPERATION = "compare_bundles" as const satisfies ToolOperationName;
 
 /** Both bundles a session comparison reads, and the pairs the caller declared. */
 export interface BundleComparisonSources {
