@@ -243,16 +243,15 @@ export function* decodeAppleDispatchMetadataSteps(
     const string = (address: bigint) => {
       const cached = strings.get(address);
       if (cached !== undefined) return cached;
-      const admitsLong =
-        !withholdLongStrings && longCharacters <= textAllowance;
+      const remaining = textAllowance - longCharacters;
+      // A UTF-16 code unit takes at most three UTF-8 bytes. Always allow the
+      // full legacy short-string range, including when the allowance is spent.
+      const maximumBytes = withholdLongStrings
+        ? LONG_METADATA_STRING_BYTES - 1
+        : Math.max(LONG_METADATA_STRING_BYTES - 1, remaining * 3);
       let raw: Buffer;
       try {
-        // Without room for a long string, a short read settles whether this
-        // one is short, without scanning a long one to its end.
-        raw = layout.readCString(
-          address,
-          admitsLong ? undefined : LONG_METADATA_STRING_BYTES - 1,
-        );
+        raw = layout.readCString(address, maximumBytes);
       } catch (cause) {
         if (!isBinaryStringReadLimit(cause)) throw cause;
         throw longStringRefused(
@@ -264,9 +263,9 @@ export function* decodeAppleDispatchMetadataSteps(
       // A metadata C string owns every code point, including an initial U+FEFF.
       const value = decodeStrictUtf8(raw, "preserve");
       if (raw.length >= LONG_METADATA_STRING_BYTES) {
-        longCharacters += value.length;
-        if (longCharacters > textAllowance)
+        if (value.length > remaining)
           throw longStringRefused(address, maxRecords, "decoded");
+        longCharacters += value.length;
       }
       strings.set(address, value);
       return value;

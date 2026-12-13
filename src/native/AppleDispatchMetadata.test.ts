@@ -1739,6 +1739,29 @@ describe("Metadata text that rows repeat", () => {
     ).toMatchObject({ status: "complete", reason: null });
   });
 
+  it("keeps later long strings that fit after refusing a larger one", () => {
+    const page = fixture();
+    const laterName = `Later${"N".repeat(4800)}`;
+    const names = `${sharedTypeEncoding}\0${laterName}\0`;
+    const bytes = Buffer.alloc(page.length + names.length);
+    page.copy(bytes);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+    bytes.writeBigUInt64LE(16n, 144);
+    bytes.writeBigUInt64LE(base + 0xc00n, 0x188);
+    bytes.writeBigUInt64LE(base + 0xc80n, 0xc20);
+    bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+    bytes.writeBigUInt64LE(
+      base + BigInt(page.length + sharedTypeEncoding.length + 1),
+      0xc98,
+    );
+    bytes.write(names, page.length);
+    const result = decodeAppleDispatchMetadata(bytes, 25, provenance);
+    expect(result.objc_classes.map(({ name }) => name === laterName)).toEqual([
+      true,
+    ]);
+  });
+
   it("fails the record whose distinct strings pass the allowance", () => {
     // Three suffixes of one run are three decoded strings.
     const result = sharedStringFixture(100, [0, 1, 2]);
