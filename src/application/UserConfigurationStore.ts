@@ -1,4 +1,4 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import {
@@ -18,6 +18,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import {
+  assertStableRegularFileIdentity,
   NonRegularFileReadError,
   RejectedRegularFileSymlink,
   RegularFileChangedError,
@@ -204,16 +205,14 @@ const restrictExistingBackup = async (
         if (file.initial.nlink > 1) throw new HardLinkedBackupError(backup);
         await file.handle.chmod(0o600);
         const after = await file.handle.stat();
-        const named = await lstat(backup);
         if (
-          named.isSymbolicLink() ||
-          !named.isFile() ||
-          named.dev !== after.dev ||
-          named.ino !== after.ino ||
           after.nlink > 1 ||
           (HOST_PLATFORM.platform !== "win32" && (after.mode & 0o777) !== 0o600)
         )
           throw new RegularFileChangedError(backup);
+        await assertStableRegularFileIdentity(file.handle, backup, after, {
+          symlinks: "reject",
+        });
       },
     );
     return ok(true);
