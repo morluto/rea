@@ -279,53 +279,45 @@ const addValidation = (
   });
 };
 
+const rendererSendMethods = new Map<
+  string,
+  Extract<ElectronIpcDescriptor, { mode: "send" }>["operation"]
+>([
+  ["send", "send"],
+  ["sendSync", "send-sync"],
+  ["postMessage", "post-message"],
+  ["sendToHost", "send-to-host"],
+]);
+
 export const ipcDescriptor = (
   path: readonly string[] | undefined,
 ): ElectronIpcDescriptor | undefined => {
   if (path?.length !== 2) return undefined;
-  const [object, operation] = path;
-  if (object === "ipcRenderer" && operation !== undefined) {
-    const renderer = operation;
-    switch (renderer) {
-      case "send":
-        return { side: "renderer", operation: "send", mode: "send" };
-      case "sendSync":
-        return { side: "renderer", operation: "send-sync", mode: "send" };
-      case "invoke":
-        return { side: "renderer", operation: "invoke", mode: "invoke" };
-      case "postMessage":
-        return {
-          side: "renderer",
-          operation: "post-message",
-          mode: "send",
-        };
-      case "sendToHost":
-        return {
-          side: "renderer",
-          operation: "send-to-host",
-          mode: "send",
-        };
-      case "addListener":
-      case "on":
-        return { side: "renderer", operation: "on", mode: "listen" };
-      case "once":
-        return { side: "renderer", operation: "once", mode: "listen" };
-    }
+  const [object, method] = path;
+  const side =
+    object === "ipcRenderer"
+      ? "renderer"
+      : object === "ipcMain"
+        ? "main"
+        : undefined;
+  if (side === undefined || method === undefined) return undefined;
+  if (method === "addListener" || method === "on")
+    return { side, operation: "on", mode: "listen" };
+  if (method === "once") return { side, operation: method, mode: "listen" };
+  if (side === "renderer") {
+    if (method === "invoke") return { side, operation: method, mode: "invoke" };
+    const operation = rendererSendMethods.get(method);
+    return operation === undefined
+      ? undefined
+      : { side, operation, mode: "send" };
   }
-  const main = object === "ipcMain" ? operation : undefined;
-  switch (main) {
-    case "addListener":
-    case "on":
-      return { side: "main", operation: "on", mode: "listen" };
-    case "once":
-      return { side: "main", operation: "once", mode: "listen" };
-    case "handle":
-      return { side: "main", operation: "handle", mode: "handle" };
-    case "handleOnce":
-      return { side: "main", operation: "handle-once", mode: "handle" };
-    default:
-      return undefined;
-  }
+  if (method === "handle" || method === "handleOnce")
+    return {
+      side,
+      operation: method === "handle" ? "handle" : "handle-once",
+      mode: "handle",
+    };
+  return undefined;
 };
 
 const senderSubject = (

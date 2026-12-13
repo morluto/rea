@@ -2627,7 +2627,10 @@ family exclusions continue to apply.
 ### Tool family advertising scope
 
 Agents pay context for every advertised tool schema, and clients that send
-catalog payloads with each request (see the Claude Code measurements above)
+catalog payloads with each request (see
+[clients with tool limits](../getting-started/client-configuration.md#client-tool-limits)
+and the
+[Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
 the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
 subset of the catalog's tool-family ids (the `tools.families` entries in the

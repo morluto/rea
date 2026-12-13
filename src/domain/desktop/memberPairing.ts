@@ -430,21 +430,18 @@ const pairElements = (
   const current = prepare(newer);
   const prior = prepare(older);
   countUnspelledPairs([current, prior]);
-  const count = (counts: ReadonlyMap<string, number>, id: string) =>
-    counts.get(id) ?? 0;
   const oldById = new Map<string, number>();
   prior.candidates.forEach((candidates, index) => {
     for (const at of candidates === undefined ? [] : pairingOrder(candidates)) {
       const id = candidates?.ids[at] ?? "";
-      if (count(prior.counts, id) === 1) oldById.set(id, index);
+      if (prior.counts.get(id) === 1) oldById.set(id, index);
     }
   });
   current.candidates.forEach((candidates, index) => {
     if (candidates === undefined) return;
     for (const at of pairingOrder(candidates)) {
       const id: string = candidates.ids[at] ?? "";
-      const match =
-        count(current.counts, id) === 1 ? oldById.get(id) : undefined;
+      const match = current.counts.get(id) === 1 ? oldById.get(id) : undefined;
       if (match === undefined || prior.partners[match] !== undefined) continue;
       current.keys[index] = prior.keys[match] = selectorAt(candidates, at);
       current.partners[index] = match;
@@ -469,7 +466,7 @@ const pairElements = (
       newer.length === older.length ? candidates.byChild : candidates.choosable;
     const at = candidates.ids
       .slice(0, Math.min(candidates.choosable, last))
-      .findIndex((id) => count(here, id) === 1 && count(there, id) === 0);
+      .findIndex((id) => here.get(id) === 1 && !there.has(id));
     return at < 0 ? undefined : selectorAt(candidates, at);
   };
   for (const [here, there] of [

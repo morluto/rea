@@ -528,32 +528,34 @@ cliTest(
       const result = await inspectMetadataJson(cli, path);
       expect(result.exitCode, result.stderr).toBe(0);
       const report = outputSchema.parse(result.json).normalized_result;
-      return new Map(report.dependencies.map((row) => [row.artifact_id, row]));
+      return report.dependencies.map(
+        ({ artifact_id, classifier, type }) =>
+          [artifact_id, classifier, type] as const,
+      );
     };
     const module = await rows(
       "demo-1.0.module",
       gradleArtifactSelectorFixtures.module,
     );
     const pom = await rows("demo-1.0.pom", gradleArtifactSelectorFixtures.pom);
-    expect(
-      [...module].map(([artifact, row]) => [
-        artifact,
-        row.classifier,
-        row.type,
-      ]),
-    ).toEqual([
+    expect(module).toEqual([
       ["netty-transport-native-epoll", "linux-x86_64", "jar"],
+      ["netty-transport-native-epoll", "linux-aarch_64", "jar"],
       ["ext-only", null, "aar"],
       ["plain", null, null],
       ["natives", "natives-linux", "zip"],
     ]);
-    expect(pom.size).toBe(module.size);
-    for (const [artifact, row] of module) {
-      const published = pom.get(artifact);
-      expect(row.classifier).toBe(published?.classifier);
-      // Gradle's POM omits the default jar type.
-      expect(row.type === "jar" ? null : row.type).toBe(published?.type);
-    }
+    expect(pom).toHaveLength(module.length);
+    // Gradle's POM omits the default jar type and groups rows by scope.
+    expect(pom).toEqual(
+      expect.arrayContaining(
+        module.map(([artifact, classifier, type]) => [
+          artifact,
+          classifier,
+          type === "jar" ? null : type,
+        ]),
+      ),
+    );
   },
 );
 

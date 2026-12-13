@@ -35,7 +35,8 @@ DS are positional readers; bFLT, UF2 and SWF decode regions.
 ## Register the format
 
 A new format id is listed in several places. The typecheck fails when one of
-the first group is missing; the second group is not enforced, so check each.
+the first group is missing and `npm run lint` when the second is; the third
+group is not enforced, so check each.
 
 Enforced by `tsc`:
 
@@ -46,8 +47,19 @@ Enforced by `tsc`:
   `readerLimitation` that says what is and is not read.
 - `src/domain/artifactFormatRecognition.ts`: the recognized-format union.
 - `src/domain/targetFormats.ts`: the target format kind, usually `archive`.
+- `src/application/binary/TargetFormatVocabularies.test.ts`: the vocabulary
+  row. `TargetFixtures` needs a row for every target format, and the typecheck
+  includes tests.
 - `src/domain/artifactFormatMetadata.ts`: both metadata schemas in the union,
   and a `declarationsByKind` entry deciding what artifact comparison compares.
+- `src/domain/native/peOverlay.ts`: `PE_OVERLAY_LEADING_FORMATS`, so PE overlay
+  inspection can name the format. It must cover every format a recognizer can
+  return, so the typecheck fails once the format has a recognizer.
+
+Enforced by `npm run lint`:
+
+- `scripts/verify/fixed-ceiling-registry.json`: any fixed ceiling; see
+  [limits](#limits). The fixed-ceiling check fails for an unregistered one.
 
 Not enforced:
 
@@ -55,13 +67,7 @@ Not enforced:
   `ARTIFACT_FORMAT_RECOGNIZERS`. Without it the format is never recognized.
 - `src/domain/analysisView/artifactInventoryView.ts`: the formats whose summary
   includes hash status counts.
-- `src/domain/native/peOverlay.ts`: `PE_OVERLAY_LEADING_FORMATS`, so PE overlay
-  inspection can name the format.
-- `src/application/binary/TargetFormatVocabularies.test.ts`: the vocabulary
-  row.
 - `scripts/ci/scopes.mjs`: globs for the new reader, parser and guide.
-- `scripts/verify/fixed-ceiling-registry.json`: any fixed ceiling; see
-  [limits](#limits).
 
 Recognizers run in order, and the first claim wins. Put a short or common
 magic after recognizers whose claim is more specific, and claim only what the

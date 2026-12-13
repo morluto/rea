@@ -164,7 +164,7 @@ export const gradleModuleFixture = `{
 `;
 
 /**
- * The runtime variant Gradle 9.8.1 publishes for dependencies declared as
+ * A runtime variant in the format Gradle 9.8.1 publishes for dependencies declared as
  * `g:m:v:classifier`, `g:m:v@aar` and `g:m:v:classifier@zip`, with the POM it
  * publishes alongside. Only the selected artifacts and their exclusions differ
  * from plain dependencies.
@@ -192,6 +192,19 @@ export const gradleArtifactSelectorFixtures = {
               "type": "jar",
               "extension": "jar",
               "classifier": "linux-x86_64"
+            }
+          }
+        },
+        {
+          "group": "io.netty",
+          "module": "netty-transport-native-epoll",
+          "version": { "requires": "4.1.101.Final" },
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "netty-transport-native-epoll",
+              "type": "jar",
+              "extension": "jar",
+              "classifier": "linux-aarch_64"
             }
           }
         },
@@ -250,6 +263,13 @@ export const gradleArtifactSelectorFixtures = {
       <artifactId>netty-transport-native-epoll</artifactId>
       <version>4.1.101.Final</version>
       <classifier>linux-x86_64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.netty</groupId>
+      <artifactId>netty-transport-native-epoll</artifactId>
+      <version>4.1.101.Final</version>
+      <classifier>linux-aarch_64</classifier>
       <scope>runtime</scope>
     </dependency>
     <dependency>

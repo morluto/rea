@@ -91,13 +91,17 @@ spelling and identify their dependency and constraint rows. Duplicate names
 fail as malformed metadata (see below). Variant dependencies are `origin`
 `variant-dependencies`; `dependencyConstraints` are `origin`
 `variant-constraints`. Rich versions keep `requires`, `prefers`, `strictly`,
-and `rejects`. When a dependency selects a particular artifact, such as a
-classifier or a non-jar type, Gradle writes
-`thirdPartyCompatibility.artifactSelector` and its POM writes `<classifier>`
-and `<type>`. The selector's `classifier` and `type` fill the row's
-`classifier` and `type` as spelled; its `name` and `extension` are not
-reported. A selector that is not an object, or a selector `classifier` or
-`type` that is not a string, is malformed. A variant whose category is `platform` or `enforced-platform`
+and `rejects`. When present, Gradle group and module coordinates and the
+version in `component` or `available-at` must be strings. Other JSON types,
+including explicit `null`, are malformed. Omitted coordinates remain `null`.
+
+When a dependency selects a specific artifact, Gradle records the selection
+in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
+`classifier` and `type` to the dependency row as written, corresponding to
+`<classifier>` and `<type>` in a POM. The selector must be an object. The
+`classifier` and `type` must be strings when present.
+
+A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be

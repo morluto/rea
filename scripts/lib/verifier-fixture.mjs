@@ -260,6 +260,55 @@ export class VerifierFixture {
 }
 
 /**
+ * Close the command owner before fixture release and report any prior failure.
+ * @param {{
+ *   readonly fixture: VerifierFixture;
+ *   readonly closeCommands: () => Promise<void>;
+ *   readonly primaryFailure: unknown;
+ *   readonly interruptionReason: () => unknown;
+ *   readonly label: string;
+ *   readonly failureWorkspace?: "workspace" | "diagnostic workspace";
+ * }} options
+ * @returns {Promise<void>}
+ */
+export async function closeInterruptibleVerifierCommands({
+  fixture,
+  closeCommands,
+  primaryFailure,
+  interruptionReason,
+  label,
+  failureWorkspace = "diagnostic workspace",
+}) {
+  let cleanupFailure;
+  try {
+    await fixture.closeEarly([closeCommands]);
+  } catch (cause) {
+    cleanupFailure = cause;
+  }
+  if (cleanupFailure !== undefined || primaryFailure !== undefined)
+    throw fixture.retainedError(
+      `${label} verification failed; retained ${failureWorkspace}: ${fixture.path}`,
+      {
+        cause:
+          cleanupFailure === undefined
+            ? primaryFailure
+            : primaryFailure === undefined
+              ? cleanupFailure
+              : new AggregateError(
+                  [primaryFailure, cleanupFailure],
+                  `${label} verification and command cleanup both failed`,
+                ),
+      },
+    );
+  const interrupted = interruptionReason();
+  if (interrupted !== undefined)
+    throw fixture.retainedError(
+      `${label} verification interrupted; retained diagnostic workspace: ${fixture.path}`,
+      { cause: interrupted },
+    );
+}
+
+/**
  * Run a verifier against its fixture and release the fixture afterwards,
  * keeping both the verification failure and any cleanup failure.
  * A failed run may request diagnostic retention after its resources close.
