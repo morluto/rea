@@ -74,6 +74,7 @@ import {
   type GhidraConfiguredMaxHeap,
   GhidraLaunchSupportError,
 } from "./GhidraJavaLaunch.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
 import {
   snapshotGhidraExtensions,
@@ -308,6 +309,8 @@ export interface GhidraHeadlessLauncherOptions {
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   /** LaunchSupport probe seam for Java-free launcher fixtures. */
   readonly javaLaunch?: typeof ghidraJavaLaunch;
+  /** Installation-scoped preparation owner shared across launches on one provider. */
+  readonly launchPreparation?: GhidraLaunchPreparation;
 }
 
 /** Launch Ghidra without copying scripts into or modifying its installation. */
@@ -629,6 +632,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
             stderr_truncated: bounded.truncated,
           });
         },
+        ...(this.options.launchPreparation === undefined
+          ? {}
+          : { launchPreparation: this.options.launchPreparation }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       // Windows starts the script wrapper rather than this inspected JVM command.
