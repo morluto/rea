@@ -1892,5 +1892,29 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(suffixRes.ok).toBe(true);
     expect(Date.now() - suffixStartMs).toBeLessThan(10_000);
+
+    // 6) Nested prefix-matching scalar declarations (R..R^10 -> R^10TAIL) must cache completed
+    //    scalar resolutions rather than treating skipped active candidates as deferring the resolved tail.
+    const prefixChainRegs: string[] = [];
+    const prefixTail = `${"R".repeat(10)}TAIL`;
+    for (let i = 1; i <= 10; i += 1) {
+      prefixChainRegs.push(
+        `<register derivedFrom="${prefixTail}"><name>${"R".repeat(i)}</name><addressOffset>${String((i - 1) * 4)}</addressOffset></register>`,
+      );
+    }
+    prefixChainRegs.push(
+      `<register><name>${prefixTail}</name><addressOffset>40</addressOffset><size>16</size></register>`,
+    );
+    const prefixChainRes = parseCmsisSvd(
+      `<device><name>PrefixChain</name><peripherals><peripheral><name>PC</name><baseAddress>0x46000000</baseAddress><registers>${prefixChainRegs.join("")}</registers></peripheral></peripherals></device>`,
+    );
+    expect(prefixChainRes.ok).toBe(true);
+    if (prefixChainRes.ok) {
+      expect(prefixChainRes.value.peripherals[0]?.registers).toHaveLength(11);
+      const hit0 = lookupCustomPeripheral(0x4600_0000n, prefixChainRes.value);
+      expect(hit0?.kind === "matched" ? hit0.register?.sizeBytes : null).toBe(
+        2,
+      );
+    }
   });
 });

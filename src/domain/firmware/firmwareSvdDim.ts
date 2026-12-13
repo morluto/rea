@@ -804,7 +804,6 @@ const resolveInheritedElementDim = (
   }
   const rawName = readCachedSvdItemIdentity(startElement, caches).rawName ?? "";
   const entryDepth = caches.derivedLookupDepth;
-  const deferredBefore = caches.deferredLookupCount;
   caches.resolvingDimElements.add(startElement);
   const visited = new Set<Element>([startElement]);
   const chain: Element[] = [startElement];
@@ -873,10 +872,7 @@ const resolveInheritedElementDim = (
       caches.resolvingDimElements.delete(node);
     }
   }
-  if (
-    deferred ||
-    (baseFound === null && caches.deferredLookupCount > deferredBefore)
-  ) {
+  if (deferred) {
     return ok({ kind: "deferred" });
   }
   let inherited = baseFound;
