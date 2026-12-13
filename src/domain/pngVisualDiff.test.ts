@@ -779,3 +779,23 @@ it.each([2, 6])(
     ).toThrow(TypeError);
   },
 );
+
+it("normalizes omitted output options like explicit defaults", () => {
+  const before = artifact(1, 1, [0, 0, 0, 255]);
+  const after = artifact(1, 1, [12, 0, 0, 255]);
+  const {
+    region_cell_pixels: _cell,
+    max_regions: _count,
+    include_diff_image: _image,
+    ...input
+  } = compareWebScreenshotsInputSchema.parse({ before, after });
+  const omitted = comparePngScreenshots(input);
+  expect(omitted).toEqual(compareFixture({ before, after }));
+  expect(omitted).not.toHaveProperty("diff_image");
+  expect(
+    comparePngScreenshots({ ...input, include_diff_image: false }),
+  ).toEqual(omitted);
+  expect(
+    comparePngScreenshots({ ...input, include_diff_image: true }),
+  ).toHaveProperty("diff_image");
+});

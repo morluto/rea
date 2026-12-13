@@ -57,18 +57,21 @@ const PNG_COMPARISON_WORKING_MEMORY_BYTES = 256 * 1024 * 1024;
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 
 /** Compare two validated screenshots using deterministic RGBA metrics. */
-export const comparePngScreenshots = (
-  input: Omit<
-    CompareWebScreenshotsInput,
-    "region_cell_pixels" | "max_regions" | "include_diff_image"
-  > &
-    Partial<
-      Pick<
-        CompareWebScreenshotsInput,
-        "region_cell_pixels" | "max_regions" | "include_diff_image"
-      >
-    >,
-): WebScreenshotDiff => {
+export const comparePngScreenshots = ({
+  region_cell_pixels = DEFAULT_REGION_CELL_PIXELS,
+  max_regions = DEFAULT_MAX_REGIONS,
+  include_diff_image = false,
+  ...input
+}: Omit<
+  CompareWebScreenshotsInput,
+  "region_cell_pixels" | "max_regions" | "include_diff_image"
+> &
+  Partial<
+    Pick<
+      CompareWebScreenshotsInput,
+      "region_cell_pixels" | "max_regions" | "include_diff_image"
+    >
+  >): WebScreenshotDiff => {
   const regionMetadataBytes =
     input.regions === undefined
       ? undefined
@@ -77,9 +80,9 @@ export const comparePngScreenshots = (
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
   const outputs = {
-    region_cell_pixels: input.region_cell_pixels ?? DEFAULT_REGION_CELL_PIXELS,
-    max_regions: input.max_regions ?? DEFAULT_MAX_REGIONS,
-    include_diff_image: input.include_diff_image ?? false,
+    region_cell_pixels,
+    max_regions,
+    include_diff_image,
   };
   admitPngPair(beforePlan, afterPlan, regionMetadataBytes, outputs);
   if (input.regions !== undefined)
