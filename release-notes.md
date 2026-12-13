@@ -472,6 +472,7 @@
 * **setup:** register Claude Desktop in its Claude-Data configuration ([#19245](https://github.com/morluto/rea/issues/19245)) ([96623cf](https://github.com/morluto/rea/commit/96623cfdb1fcf4fa72675515351e7c886f86f76a))
 * **setup:** repair npx registrations after the npx cache is pruned ([#15249](https://github.com/morluto/rea/issues/15249)) ([3ab956b](https://github.com/morluto/rea/commit/3ab956b3273b2dfadd40cc99a10e082c24fe768a))
 * **setup:** show a plain review of setup changes ([#17241](https://github.com/morluto/rea/issues/17241)) ([48eaa07](https://github.com/morluto/rea/commit/48eaa07b8286457794c7fe09a989848db650057c))
+* **skill:** protect credentials in AgentEnv recording guidance ([#19392](https://github.com/morluto/rea/issues/19392)) ([57b1400](https://github.com/morluto/rea/commit/57b1400d36893c14c727e059c5cf4ab60937cdaf))
 * **sqlite:** deliver inspect_sqlite_database within the agent result budget ([3db2630](https://github.com/morluto/rea/commit/3db2630aac2943cc37acb65a87aad4b94cf96048))
 * **sqlite:** preserve canonical index owner names ([#4021](https://github.com/morluto/rea/issues/4021)) ([02dd8ed](https://github.com/morluto/rea/commit/02dd8edc22edd22ff2078a15b15ac6635f4810f4))
 * **sqlite:** preserve large cells when inspecting UTF-16 databases ([#19103](https://github.com/morluto/rea/issues/19103)) ([12d687b](https://github.com/morluto/rea/commit/12d687b943c680bec1caeaac5e17c27569899200))
