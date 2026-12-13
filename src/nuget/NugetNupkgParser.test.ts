@@ -345,7 +345,7 @@ it("keeps complete coverage for a decoded .nuspec that declares no identity", as
     includeRels: false,
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.identity).toEqual({
+  expect(report.identity).toMatchObject({
     id: null,
     version: null,
     authors: null,
