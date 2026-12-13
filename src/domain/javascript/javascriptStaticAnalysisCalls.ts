@@ -892,18 +892,26 @@ const urlTextSequences = (target: t.Node): UrlTextPiece[][] => {
 };
 
 const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
-  const node = unwrapJavaScriptExpression(input).node;
-  if (t.isStringLiteral(node)) return [node];
-  if (t.isBinaryExpression(node, { operator: "+" }))
-    return [...urlTextPieces(node.left), ...urlTextPieces(node.right)];
-  if (t.isTemplateLiteral(node))
-    return node.quasis.flatMap((quasi, index) => {
-      const expression = node.expressions[index];
-      return expression === undefined
-        ? [quasi]
-        : [quasi, ...urlTextPieces(expression)];
-    });
-  return [null];
+  const pending: t.Node[] = [input];
+  const pieces: UrlTextPiece[] = [];
+  while (pending.length > 0) {
+    const node = unwrapJavaScriptExpression(pending.pop()!).node;
+    if (t.isStringLiteral(node) || t.isTemplateElement(node)) {
+      pieces.push(node);
+    } else if (t.isBinaryExpression(node, { operator: "+" })) {
+      pending.push(node.right, node.left);
+    } else if (t.isTemplateLiteral(node)) {
+      // Stack order is reversed so the emitted pieces retain source order.
+      for (let index = node.quasis.length - 1; index >= 0; index--) {
+        const expression = node.expressions[index];
+        if (expression !== undefined) pending.push(expression);
+        pending.push(node.quasis[index]!);
+      }
+    } else {
+      pieces.push(null);
+    }
+  }
+  return pieces;
 };
 
 /** A literal that ends inside a URL authority, before any `@`. */
