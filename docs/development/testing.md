@@ -772,6 +772,15 @@ then goldens captured from real producers. Keep module tests for distinct
 failures or semantics that stronger workflows cannot reliably reproduce.
 Paths, compiled imports, and suite names do not establish test depth.
 
+Keep one public workflow per feature. When both `<name>Cli.test.ts` and
+`<name>Mcp.test.ts` under `tests/` are needed, explain the adapter-specific
+behavior in either file with a line comment such as
+`// distinct-adapter: CLI checks exit codes while MCP checks session cleanup.`
+The architecture guard matches basenames across directories. After consolidating
+an existing pair or documenting its distinct behavior, run
+`node scripts/verify/architecture-guards.mjs --shrink-baselines` to retire it
+from the baseline.
+
 Prune tests that mirror implementation details or duplicate a stronger claim.
 Before deleting a distinct regression, identify the replacement scenario and
 assertions. Preserve malformed formats, cancellation, cleanup, permissions,
@@ -1326,6 +1335,9 @@ project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
 Source and built blobs have separate labels to prevent merge collisions.
+Fast built-dependent shards log completed module counts and up to five of the
+oldest active files every 30 seconds. Look for `[test-shard]` in an interrupted
+job's log. This progress is available before Vitest writes its blob report.
 Each test job emits a blob report; the merge job produces JUnit and JSON diagnostics, a module timing
 report, plus aggregate coverage during full qualification. It retains available
 reports even when a shard fails, uploads available diagnostics, and writes the
