@@ -1,90 +1,92 @@
-import { z } from "zod";
-
-import { AnalysisProtocolError } from "../../domain/analysisErrorCore.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
+import {
+  resolveEvidenceRequest,
+  type EvidenceLookup,
+} from "../EvidenceInputResolver.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   createEvidence,
+  evidenceSubjectTarget,
   type Evidence,
-  type EvidenceSubjectTarget,
 } from "../../domain/evidence.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
 import {
-  managedApplicationGraphResultSchema,
-  projectManagedApplicationGraph,
-  projectManagedApplicationGraphInputSchema,
-  type ManagedApplicationGraphResult,
-  type ProjectManagedApplicationGraphInput,
+  managedApplicationGraphReferenceInputSchema,
+  projectManagedGraph,
+  readManagedGraphProjection,
 } from "../../domain/managed/managedApplicationGraph.js";
-import { err, ok, type Result } from "../../domain/result.js";
-import { MANAGED_WORKFLOW_PROVIDER } from "../InvestigationProviders.js";
-import {
-  requestInputError,
-  workflowInputError,
-} from "../workflowInputError.js";
+import { ok, type Result } from "../../domain/result.js";
+import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 
 const OPERATION = "project_managed_application_graph" as const;
+
+/**
+ * Project authenticated managed Evidence into a provider-neutral graph; the
+ * selected artifact, member and boundary records are its sources.
+ */
+export const projectManagedApplicationGraphExecution = (
+  rawInput: unknown,
+  lookup?: EvidenceLookup,
+  options: Pick<ExecutionOptions, "signal"> = {},
+): Result<InvestigationWorkflowExecution, AnalysisError> => {
+  const request = resolveEvidenceRequest(
+    OPERATION,
+    rawInput,
+    managedApplicationGraphReferenceInputSchema,
+    lookup,
+    {
+      ...options,
+      // Summary receipts are inspect_analysis_view Evidence; resolve each to
+      // the parent producer this projection authenticates.
+      completeProducers: [
+        "inspect_managed_artifact",
+        "inspect_managed_members",
+        "inspect_managed_native_boundaries",
+      ],
+    },
+  );
+  if (!request.ok) return request;
+  const projection = readManagedGraphProjection(request.value.input);
+  if (!projection.ok) return projection;
+  const result = projectManagedGraph(projection.value);
+  const { artifact, members, boundaries } = projection.value.sources;
+  const sources = [artifact, members, boundaries].flatMap((source) =>
+    source === undefined || source === null ? [] : [source.evidence],
+  );
+  const target = sources
+    .map(({ subject }) => evidenceSubjectTarget(subject))
+    .find((candidate) => candidate !== undefined);
+  return ok({
+    evidence: createEvidence(
+      target?.format === "pe"
+        ? target
+        : unknownTarget("derived-from-linked-evidence"),
+      MANAGED_WORKFLOW_PROVIDER,
+      {
+        predicateType: "rea.managed-application-graph",
+        operation: OPERATION,
+        parameters: { ...result.source_evidence },
+        ...inferredWorkflowObservation(result),
+      },
+      { immutable: true },
+    ),
+    sources,
+    unknown: undefined,
+  });
+};
 
 /** Project authenticated managed Evidence into a provider-neutral graph. */
 export const projectManagedApplicationGraphEvidence = (
   rawInput: unknown,
+  lookup?: EvidenceLookup,
+  options: Pick<ExecutionOptions, "signal"> = {},
 ): Result<Evidence, AnalysisError> => {
-  const parsed = projectManagedApplicationGraphInputSchema.safeParse(rawInput);
-  if (!parsed.success)
-    return err(requestInputError(OPERATION, parsed.error, rawInput));
-  try {
-    const result = projectManagedApplicationGraph(parsed.data);
-    return ok(createManagedApplicationGraphEvidence(parsed.data, result));
-  } catch (cause: unknown) {
-    return err(
-      cause instanceof TypeError || cause instanceof z.ZodError
-        ? workflowInputError(OPERATION, cause)
-        : new AnalysisProtocolError(
-            "Managed application graph projection produced an invalid result",
-            { cause },
-          ),
-    );
-  }
-};
-
-const createManagedApplicationGraphEvidence = (
-  input: ProjectManagedApplicationGraphInput,
-  result: ManagedApplicationGraphResult,
-): Evidence =>
-  createEvidence(subjectTarget(input), MANAGED_WORKFLOW_PROVIDER, {
-    predicateType: "rea.managed-application-graph",
-    operation: OPERATION,
-    parameters: {
-      managed_artifact_evidence_id: input.managed_artifact?.evidence_id ?? null,
-      managed_members_evidence_id: input.managed_members?.evidence_id ?? null,
-      managed_native_boundaries_evidence_id:
-        input.managed_native_boundaries?.evidence_id ?? null,
-    },
-    result: jsonValueSchema.parse(
-      managedApplicationGraphResultSchema.parse(result),
-    ),
-    rawResult: null,
-    confidence: "inferred",
-    authority: "analyst-inference",
-    environment: null,
-    limitations: result.limitations,
-    evidenceLinks: result.evidence_links,
-  });
-
-const subjectTarget = (
-  input: ProjectManagedApplicationGraphInput,
-): EvidenceSubjectTarget | undefined => {
-  const subject =
-    input.managed_artifact?.subject ??
-    input.managed_members?.subject ??
-    input.managed_native_boundaries?.subject;
-  if (subject === undefined || subject === null || subject.format !== "pe")
-    return undefined;
-  return {
-    path: subject.local_path,
-    sha256: subject.digest.sha256,
-    format: "pe",
-    ...(subject.architecture === null
-      ? {}
-      : { architecture: subject.architecture }),
-  };
+  const projected = projectManagedApplicationGraphExecution(
+    rawInput,
+    lookup,
+    options,
+  );
+  return projected.ok ? ok(projected.value.evidence) : projected;
 };

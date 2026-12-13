@@ -1,4 +1,6 @@
 import { tmpdir } from "node:os";
+import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { prepareProcessOwnershipInspection } from "../ProcessOwnershipObservation.js";
 
 export type ProcessCaptureCapability =
@@ -17,6 +19,20 @@ export const processCaptureOwnershipUnavailableReason = (
     ? "Windows PTY process capture is unavailable because this adapter does not yet verify descendant cleanup. Use Linux (including WSL for Linux commands) or macOS. Reinstalling the PTY backend does not enable native Windows capture."
     : undefined;
 
+/** Refuse captures and dry runs with the same host ownership diagnostic. */
+export const processCaptureOwnershipRefusal = (
+  platform: NodeJS.Platform,
+): AnalysisCapabilityUnavailableError | undefined => {
+  const reason = processCaptureOwnershipUnavailableReason(platform);
+  if (reason === undefined) return undefined;
+  return new AnalysisCapabilityUnavailableError(
+    "rea-process",
+    "capture_process_scenario",
+    reason,
+    { userMessage: reason },
+  );
+};
+
 /** Dependencies that make the native PTY probe's host boundary testable. */
 export interface ProcessCaptureProbeOptions {
   readonly platform?: NodeJS.Platform;
@@ -25,7 +41,7 @@ export interface ProcessCaptureProbeOptions {
 }
 
 /** Probe the native PTY seam and explain loader failures at their source. */
-export const processCaptureProbeFailureReason = (cause: unknown): string => {
+const processCaptureProbeFailureReason = (cause: unknown): string => {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   const code = "code" in error ? String(error.code) : "";
   const diagnostic = error.message;
@@ -50,7 +66,7 @@ export const processCaptureProbeFailureReason = (cause: unknown): string => {
 export const probeProcessCaptureCapability = async (
   options: ProcessCaptureProbeOptions = {},
 ): Promise<ProcessCaptureCapability> => {
-  const platform = options.platform ?? process.platform;
+  const platform = options.platform ?? HOST_PLATFORM.platform;
   const ownershipReason = processCaptureOwnershipUnavailableReason(platform);
   if (ownershipReason !== undefined)
     return {

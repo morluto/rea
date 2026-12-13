@@ -1,0 +1,33 @@
+import { appendToMapList } from "./appendToMapList.js";
+import { incrementCount } from "./valueCounts.js";
+import type { BrowserScenarioEvent } from "./browserScenarioCaptureValues.js";
+
+type ResponseEvent = Extract<BrowserScenarioEvent, { kind: "response" }>;
+type ContentEvent = Extract<BrowserScenarioEvent, { kind: "network-content" }>;
+
+/** Shared event identity lookups; projections retain their own ambiguity policy. */
+export interface BrowserScenarioTransactionIndex {
+  readonly requestCounts: ReadonlyMap<string, number>;
+  readonly responses: ReadonlyMap<string, readonly ResponseEvent[]>;
+  readonly contents: ReadonlyMap<number, readonly ContentEvent[]>;
+}
+
+/** Index the captured transaction and source-event identities without interpreting content. */
+export const indexBrowserScenarioTransactions = (
+  events: readonly BrowserScenarioEvent[],
+): BrowserScenarioTransactionIndex => {
+  const requestCounts = new Map<string, number>();
+  const responses = new Map<string, ResponseEvent[]>();
+  const contents = new Map<number, ContentEvent[]>();
+
+  for (const event of events) {
+    if (event.kind === "request")
+      incrementCount(requestCounts, event.transaction_id);
+    else if (event.kind === "response")
+      appendToMapList(responses, event.transaction_id, event);
+    else if (event.kind === "network-content")
+      appendToMapList(contents, event.source_event_sequence, event);
+  }
+
+  return { requestCounts, responses, contents };
+};
