@@ -56,11 +56,23 @@ jobs:
         run: |
           npm install --ignore-scripts --save-exact rea-agents@${version} # x-release-please-version
 `;
+const antigravityReadmePath = ".antigravity-plugin/README.md";
+const exampleAntigravityReadme = (version: string, extra = "") =>
+  `<!-- x-release-please-start-version -->
+
+\`\`\`bash
+npx -y rea-agents@${version} doctor --json
+\`\`\`
+
+<!-- x-release-please-end -->${extra}
+`;
 
 const pluginManifests = [
+  ".antigravity-plugin/plugin.json",
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
 ] as const;
+const antigravityServerConfig = "mcp_config.json";
 const pluginServerConfig = ".codex-plugin/mcp.json";
 
 const pluginMarketplaces = [
@@ -73,12 +85,23 @@ const pluginMarketplace = (version: string, packageName = "rea-agents") => ({
   ],
 });
 
-const pluginServer = (version: string, command = "node") => ({
+const pluginServer = (
+  version: string,
+  command = "node",
+  path = pluginServerConfig,
+) => ({
   mcpServers: {
     rea: {
       command,
-      args: ["./scripts/plugin-mcp-launcher.mjs", version],
-      startup_timeout_sec: 30,
+      args: [
+        path === antigravityServerConfig
+          ? "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs"
+          : "./scripts/plugin-mcp-launcher.mjs",
+        version,
+      ],
+      ...(path === antigravityServerConfig
+        ? { timeoutSeconds: 450 }
+        : { startup_timeout_sec: 30 }),
     },
   },
 });
@@ -90,22 +113,33 @@ const pluginManifestFor = (
     skills = ["./skill"],
     command = "node",
   }: { skills?: string[]; command?: string } = {},
-) => ({
-  version,
-  skills,
-  mcpServers:
-    path === ".codex-plugin/plugin.json"
-      ? "./.codex-plugin/mcp.json"
-      : {
-          rea: {
-            command,
-            args: [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
-              version,
-            ],
+) => {
+  if (path === ".antigravity-plugin/plugin.json") {
+    return {
+      version,
+      skills:
+        skills.length === 1 && skills[0] === "./skill"
+          ? ".antigravity-plugin/skills"
+          : skills[0],
+    };
+  }
+  return {
+    version,
+    skills,
+    mcpServers:
+      path === ".codex-plugin/plugin.json"
+        ? "./.codex-plugin/mcp.json"
+        : {
+            rea: {
+              command,
+              args: [
+                "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
+                version,
+              ],
+            },
           },
-        },
-});
+  };
+};
 
 beforeAll(async () => {
   const workspace = await createTestWorkspace("rea-release-notes-seed-");
@@ -133,6 +167,10 @@ beforeAll(async () => {
     join(directory, pluginServerConfig),
     JSON.stringify(pluginServer("6.3.0")),
   );
+  await writeFile(
+    join(directory, antigravityServerConfig),
+    JSON.stringify(pluginServer("6.3.0", "node", antigravityServerConfig)),
+  );
   for (const path of pluginMarketplaces) {
     await mkdir(join(directory, dirname(path)), { recursive: true });
     await writeFile(
@@ -146,6 +184,13 @@ beforeAll(async () => {
   await writeFile(
     join(directory, githubActionsExample),
     exampleWorkflow("6.3.0"),
+  );
+  await mkdir(join(directory, dirname(antigravityReadmePath)), {
+    recursive: true,
+  });
+  await writeFile(
+    join(directory, antigravityReadmePath),
+    exampleAntigravityReadme("6.3.0"),
   );
   await git(directory, ["add", "."]);
   await git(directory, ["commit", "-m", "chore: baseline"]);
@@ -481,6 +526,10 @@ it("binds publication to complete recorded history and the reviewed base", async
     join(f.directory, pluginServerConfig),
     JSON.stringify(pluginServer("6.4.0")),
   );
+  await writeFile(
+    join(f.directory, antigravityServerConfig),
+    JSON.stringify(pluginServer("6.4.0", "node", antigravityServerConfig)),
+  );
   for (const path of pluginMarketplaces)
     await writeFile(
       join(f.directory, path),
@@ -490,6 +539,7 @@ it("binds publication to complete recorded history and the reviewed base", async
     "add",
     "CHANGELOG.md",
     ...pluginManifests,
+    antigravityServerConfig,
     pluginServerConfig,
     ...pluginMarketplaces,
   ]);
@@ -552,6 +602,24 @@ it("allows the example's release version pin and rejects a changed workflow", as
   });
 });
 
+it("allows the Antigravity README version pin and rejects prose changes", async () => {
+  const f = await fixture();
+  const path = join(f.directory, antigravityReadmePath);
+  await writeFile(path, exampleAntigravityReadme("6.4.0"));
+  await git(f.directory, ["add", "CHANGELOG.md", antigravityReadmePath]);
+  await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+  await f.check("--source", "HEAD");
+
+  await writeFile(path, exampleAntigravityReadme("6.4.0", "\nExtra note."));
+  await git(f.directory, ["add", antigravityReadmePath]);
+  await git(f.directory, ["commit", "--amend", "--no-edit"]);
+  await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${antigravityReadmePath}`,
+    ),
+  });
+});
+
 it("accepts Release Please lockfile refreshes without allowing product changes", async () => {
   const f = await fixture();
   await writeFile(
@@ -569,6 +637,10 @@ it.each([
     content: pluginManifestFor(".claude-plugin/plugin.json", "6.4.0", {
       command: "other-launcher",
     }),
+  },
+  {
+    path: antigravityServerConfig,
+    content: pluginServer("6.4.0", "other-launcher", antigravityServerConfig),
   },
   {
     path: pluginServerConfig,

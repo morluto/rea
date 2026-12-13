@@ -17,6 +17,7 @@
     ".": {
       "package-name": "rea-agents",
       "extra-files": [
+        { "type": "generic", "path": ".antigravity-plugin/README.md" },
         { "type": "generic", "path": "docs/getting-started/installation.md" },
         {
           "type": "generic",
@@ -54,6 +55,16 @@
         {
           "type": "json",
           "path": ".codex-plugin/mcp.json",
+          "jsonpath": "$.mcpServers.rea.args[1]"
+        },
+        {
+          "type": "json",
+          "path": ".antigravity-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "mcp_config.json",
           "jsonpath": "$.mcpServers.rea.args[1]"
         },
         {

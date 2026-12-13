@@ -44,6 +44,10 @@ if (await pathExists(join(root, "src"))) {
   run(process.execPath, [packageManagerPath, "run", "build:cached"]);
   run(process.execPath, ["scripts/generate-skill-metadata.mjs", "--check"]);
   run(process.execPath, [
+    "scripts/generate-antigravity-plugin-skill.mjs",
+    "--check",
+  ]);
+  run(process.execPath, [
     "scripts/generate-cursor-plugin-skill.mjs",
     "--check",
   ]);

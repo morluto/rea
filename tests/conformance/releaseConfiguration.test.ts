@@ -17,6 +17,8 @@ const pluginManifests = [
   ".codex-plugin/plugin.json",
 ] as const;
 const pluginServerConfig = ".codex-plugin/mcp.json";
+const antigravityPluginManifest = ".antigravity-plugin/plugin.json";
+const antigravityPluginServer = "mcp_config.json";
 const cursorPluginManifest = ".cursor-plugin/plugin.json";
 const cursorPluginServer = "mcp.json";
 
@@ -94,6 +96,12 @@ describe("plugin manifests", () => {
       expect.arrayContaining([
         ...pluginManifests,
         pluginServerConfig,
+        antigravityPluginManifest,
+        ".antigravity-plugin/README.md",
+        ".antigravity-plugin/skills",
+        "agents/rea-analyst.md",
+        antigravityPluginServer,
+        "scripts/antigravity-mcp-launcher.mjs",
         cursorPluginManifest,
         ".cursor-plugin/skills",
         cursorPluginServer,
@@ -135,6 +143,30 @@ describe("plugin manifests", () => {
       });
     },
   );
+});
+
+describe("Antigravity plugin release pin", () => {
+  it("pins the Antigravity server launcher and manifest to the package version", async () => {
+    const packageJson = (await readJson("package.json")) as { version: string };
+    expect(await readJson(antigravityPluginManifest)).toMatchObject({
+      name: "rea",
+      version: packageJson.version,
+      skills: ".antigravity-plugin/skills",
+      logo: "assets/rea-plugin.png",
+    });
+    expect(await readJson(antigravityPluginServer)).toEqual({
+      mcpServers: {
+        rea: {
+          command: "node",
+          args: [
+            "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+            packageJson.version,
+          ],
+          timeoutSeconds: 450,
+        },
+      },
+    });
+  });
 });
 
 describe("Cursor Marketplace release pin", () => {
@@ -208,16 +240,28 @@ it("advances the version exposed in metadata, installation examples, and plugin 
       [...installationAfter.matchAll(example)].map((match) => match[1]),
     ).toEqual([nextVersion]);
   }
-  for (const [content, pin] of [
-    [installationBefore, packageJson.version],
-    [installationAfter, nextVersion],
-  ] as const) {
-    for (const [block] of content.matchAll(
-      /<!-- x-release-please-start-version -->[\s\S]*?<!-- x-release-please-end -->/gu,
-    ))
-      expect(new Set(block.match(/rea-agents@[^\s"`]+/gu))).toEqual(
-        new Set([`rea-agents@${pin}`]),
-      );
+  for (const docPath of [
+    "docs/getting-started/installation.md",
+    ".antigravity-plugin/README.md",
+  ]) {
+    const docBefore = await readFile(docPath, "utf8");
+    const docAfter = updated.get(docPath) ?? "";
+    for (const [content, pin] of [
+      [docBefore, packageJson.version],
+      [docAfter, nextVersion],
+    ] as const) {
+      const blocks = [
+        ...content.matchAll(
+          /<!-- x-release-please-start-version -->[\s\S]*?<!-- x-release-please-end -->/gu,
+        ),
+      ];
+      expect(blocks.length).toBeGreaterThan(0);
+      for (const [block] of blocks) {
+        expect(new Set(block.match(/rea-agents@[^\s"`]+/gu))).toEqual(
+          new Set([`rea-agents@${pin}`]),
+        );
+      }
+    }
   }
   const actionsExample = updated.get(
     "examples/github-actions/rea-analysis.yml",
@@ -264,6 +308,22 @@ it("advances the version exposed in metadata, installation examples, and plugin 
     mcpServers: {
       rea: {
         args: ["./scripts/plugin-mcp-launcher.mjs", nextVersion],
+      },
+    },
+  });
+  expect(updatedJson(antigravityPluginManifest)).toMatchObject({
+    version: nextVersion,
+    skills: ".antigravity-plugin/skills",
+  });
+  expect(updatedJson(antigravityPluginServer)).toMatchObject({
+    mcpServers: {
+      rea: {
+        command: "node",
+        args: [
+          "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+          nextVersion,
+        ],
+        timeoutSeconds: 450,
       },
     },
   });
@@ -316,6 +376,8 @@ describe("plugin release pins", () => {
   it.each([
     ...pluginManifests,
     pluginServerConfig,
+    antigravityPluginManifest,
+    antigravityPluginServer,
     cursorPluginManifest,
     cursorPluginServer,
   ])("stores %s in the form Release Please rewrites it to", async (path) => {

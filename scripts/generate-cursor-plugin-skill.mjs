@@ -1,12 +1,8 @@
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+#!/usr/bin/env node
 
 import { syncCursorPluginSkill } from "./lib/cursor-plugin-bundle.mjs";
-import { checkOnly } from "./lib/generated-file.mjs";
+import { runSkillSyncCli } from "./lib/plugin-skill-sync.mjs";
 
-const check = checkOnly("Cursor plugin skill");
-
-await syncCursorPluginSkill({
-  root: join(dirname(fileURLToPath(import.meta.url)), ".."),
-  check,
+await runSkillSyncCli({
+  sync: syncCursorPluginSkill,
 });
