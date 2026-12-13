@@ -374,6 +374,7 @@
 * **managed:** resolve analysis-view summaries for retained Evidence ([#17125](https://github.com/morluto/rea/issues/17125)) ([9bedf8f](https://github.com/morluto/rea/commit/9bedf8f0c59e9902de7eff5fc1441cb0d26244fc))
 * **maven:** read POMs in their declared XML encoding ([e2fce6b](https://github.com/morluto/rea/commit/e2fce6bb6c99d090bd9e0eb5ad958e653e9b6451)), refs [#15664](https://github.com/morluto/rea/issues/15664)
 * **mcp:** admit declared hosts on a loopback HTTP bind ([#15439](https://github.com/morluto/rea/issues/15439)) ([b26c2dd](https://github.com/morluto/rea/commit/b26c2ddd57a5ff94135167ea1ee67d6f86a89685))
+* **mcp:** bind typed budgets to stdio delivery refusals ([#19293](https://github.com/morluto/rea/issues/19293)) ([f5219d9](https://github.com/morluto/rea/commit/f5219d947b53b21dcad35bf5a044a794d88c2193))
 * **mcp:** bound delivery when an oversized result summary cannot be retained ([#17807](https://github.com/morluto/rea/issues/17807)) ([4fdfef4](https://github.com/morluto/rea/commit/4fdfef4fac607595b221dfc025341f626ca014ff))
 * **mcp:** drain in-flight stdio requests on stdin EOF ([#17846](https://github.com/morluto/rea/issues/17846)) ([00d3507](https://github.com/morluto/rea/commit/00d350730cfb749ad9ef16354c69ed11631aa50b))
 * **mcp:** name a capable provider in capability_unavailable recovery ([#17439](https://github.com/morluto/rea/issues/17439)) ([413e8e6](https://github.com/morluto/rea/commit/413e8e68222f6e7788c6e847cfd1fc6b1117fa68))
