@@ -61,7 +61,7 @@
   },
   {
     "file": "licenses/frida-17.31.1-COPYING.txt",
-    "source": "https://raw.githubusercontent.com/frida/frida/17.31.1/COPYING",
+    "source": "https://raw.githubusercontent.com/frida/frida/092525e0cacade471d68a336eaa30ffdacf38e6d/COPYING",
     "sha256": "5ea1544b51a28bc823b03159190d4108f9fb4f4ef912389f5137c6d295e175b2"
   },
   {
