@@ -4,6 +4,7 @@ import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
+import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
 import { readUint16At, readUint32At } from "../../domain/binaryContainer.js";
 import {
@@ -184,7 +185,8 @@ export class GzipTarStream implements TarByteStream {
     let offset = 0;
     do {
       const body = await this.#memberBody(offset);
-      if (body === undefined || this.#closeSignal.signal.aborted) return undefined;
+      if (body === undefined || this.#closeSignal.signal.aborted)
+        return undefined;
       const member = await this.#inflateMember(body);
       if (member === undefined) return undefined;
       offset = body + member.consumed;
@@ -403,7 +405,7 @@ export class GzipTarStream implements TarByteStream {
   }
 
   close(): void {
-    this.#closeSignal.abort();
+    this.#closeSignal.abort(OwnerCancellation.ownerClosed);
     this.#pending = Buffer.alloc(0);
     this.#queue.length = 0;
     this.#queuedBytes = 0;
