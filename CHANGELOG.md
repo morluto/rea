@@ -50,6 +50,8 @@
 
 - Bound desktop application pages by serialized size while retaining oversized selected rows, IDs, filters and continuation. [#18565](https://github.com/morluto/rea/pull/18565). Thanks @ShuaixinHuang.
 
+- Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
+
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
 
 - Keep JADX Java launches from leaving JVM performance data in REA's runtime temporary directory. [#3772](https://github.com/morluto/rea/pull/3772). Thanks @FabioLima77.

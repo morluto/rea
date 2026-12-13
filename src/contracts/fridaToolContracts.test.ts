@@ -4,6 +4,8 @@ import { toolContract, TOOL_CONTRACTS } from "./toolContracts.js";
 import { FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION } from "./fridaToolContracts.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
 import { resolve } from "node:path";
+import { z } from "zod";
+import { advertisedInputJsonSchema } from "./toolSchemaMetadata.js";
 
 /** The contract admits only an absolute script file; the CLI resolves a relative one first. */
 const script = resolve("script.js");
@@ -216,4 +218,50 @@ it("keeps request defaults out of observed Frida policies", () => {
     ...identity,
     capture_limits,
   });
+});
+
+it.each([
+  "list_frida_devices",
+  "list_frida_processes",
+  "start_frida_session",
+  "instrument_with_frida",
+] as const)("advertises the remote address character filter for %s", (name) => {
+  const {
+    properties: {
+      remote: {
+        properties: { address },
+      },
+    },
+  } = z
+    .object({
+      properties: z.object({
+        remote: z.object({
+          properties: z.object({ address: z.object({ pattern: z.string() }) }),
+        }),
+      }),
+    })
+    .parse(advertisedInputJsonSchema(toolContract(name)));
+
+  for (const mode of ["u", "v"]) {
+    const pattern = new RegExp(address.pattern, mode);
+    for (const value of [
+      "127.0.0.1:27042",
+      "frida-target.example",
+      "[::1]:27042",
+    ]) {
+      expect(pattern.test(value), value).toBe(true);
+      expect(isValidFridaRemoteAddress(value), value).toBe(true);
+    }
+    for (const value of [
+      " ",
+      "host\n",
+      "user@host",
+      "host/path",
+      "host?query",
+      "host#fragment",
+    ]) {
+      expect(pattern.test(value), value).toBe(false);
+      expect(isValidFridaRemoteAddress(value), value).toBe(false);
+    }
+  }
 });
