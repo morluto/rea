@@ -1,25 +1,22 @@
-import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
+import type { Evidence } from "../../domain/evidence.js";
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import type { InvestigationRecordPort } from "../investigation/InvestigationRecordPort.js";
 import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
 import type { ResetInvestigationReceipt } from "../../domain/investigationLifecycle.js";
-import type { TargetFormatHint } from "../../domain/targetFormats.js";
-import type {
-  BinaryArchitecture,
-  BinaryTarget,
-} from "../../domain/binaryTargetTypes.js";
+import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
-import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type { BinarySessionStatusOptions } from "./BinarySessionStatus.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { Result } from "../../domain/result.js";
 import type { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import type { AnalysisSnapshotLoader } from "./BinarySessionOpen.js";
+import type { BinarySessionOpenOptions } from "./BinarySessionOpen.js";
 import type { WorkflowSnapshotRecordInput } from "./BinarySessionRecords.js";
 import type { ResolvedAppBundleResourceRoot } from "../../domain/apple/bundleResourceRoot.js";
 import type { binaryTargetSummary } from "./BinaryTargetSummary.js";
+import type { SessionLane } from "./sessionAdmission.js";
 
 import type {
   AnalysisExecution,
@@ -29,7 +26,10 @@ import type {
   ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
 
-import type { SavedAnalysisSnapshot } from "../../domain/savedAnalysisSnapshot.js";
+import type {
+  ClosedWithSnapshot,
+  EngineCloseReport,
+} from "../../domain/engineCloseReport.js";
 
 /** Selection observed at the end of one serialized open attempt. */
 export type OpenSelectionReceipt =
@@ -62,6 +62,10 @@ export type BinaryOpenResult =
 /** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort {
+  retainedEvidenceCount(): number;
+  /** Borrow the current immutable Evidence records without constructing a bundle. */
+  recordsForAnalysis(): readonly Evidence[];
+  evidenceInspectionRecords(): EvidenceInspectionRecords;
   readonly admitRecoveryObservation: RecoveryAdmission;
   /** Execute only against a positively ready, already-created provider client. */
   executeIfProviderReady(
@@ -91,17 +95,7 @@ export interface BinarySessionPort
   ): Promise<Result<Result<Value, AnalysisError>, AnalysisError>>;
   open(
     path: string,
-    options?: {
-      readonly signal?: AbortSignal;
-      readonly targetKind?: BinaryTarget["kind"];
-      readonly formatHint?: TargetFormatHint;
-      readonly architecture?: BinaryArchitecture;
-      readonly entryPoint?: string;
-      readonly espFlash?: EspFlashSelection;
-      readonly snapshot?: AnalysisSnapshot;
-      readonly loadSnapshot?: AnalysisSnapshotLoader;
-      readonly providerId?: AnalysisProviderSelector;
-    },
+    options?: Readonly<BinarySessionOpenOptions>,
   ): Promise<BinaryOpenResult>;
   /** Open a resource-only app root without selecting or inventing an executable target. */
   openBundleResources(
@@ -117,7 +111,7 @@ export interface BinarySessionPort
       readonly retainProviderDocuments?: boolean;
       readonly cleanupRetry?: AnalysisCleanupRetry;
     },
-  ): Promise<Result<null, AnalysisError>>;
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>>;
   /** Seal runtime acquisition and release investigation state after successful cleanup. */
   dispose(
     options?: Pick<ExecutionOptions, "progress"> & {
@@ -141,14 +135,12 @@ export interface BinarySessionPort
     options?: Pick<ExecutionOptions, "progress"> & {
       readonly cleanupRetry?: AnalysisCleanupRetry;
     },
-  ): Promise<Result<SavedAnalysisSnapshot, AnalysisError>>;
+  ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;
   /** Default complete detail; summary omits provider diagnostics and candidate capabilities. */
-  status(options?: {
-    readonly signal?: AbortSignal;
-    readonly detail?: BinarySessionDetail;
-    readonly refreshCandidates?: boolean;
-  }): Promise<JsonValue>;
+  status(options?: BinarySessionStatusOptions): Promise<JsonValue>;
   activeTarget(): BinaryTarget | undefined;
+  /** What the session holds now, as session admission reads it. */
+  sessionLane(): SessionLane;
   /** Create an isolated session over this session's auxiliary providers. */
   createManagedBinarySession?():
     | ManagedBinarySessionPort

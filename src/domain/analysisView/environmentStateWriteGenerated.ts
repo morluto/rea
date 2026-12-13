@@ -7,6 +7,7 @@ import {
   type StateEntity,
 } from "./environmentStateRules.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
+import type { ChangeEvidence } from "./environmentStateWriteStamps.js";
 import { isUuid, seededUuid } from "./environmentStateWriteValues.js";
 
 /** The rules whose values the application generates. */
@@ -16,18 +17,8 @@ export const GENERATED: ReadonlySet<FieldRule["rule"]> = new Set([
   "unique",
 ]);
 
-interface GeneratedUpdateEvidence {
-  readonly before: JsonObject;
-  readonly after: JsonObject;
-  readonly call: { readonly body: JsonObject };
-  readonly others: readonly JsonObject[];
-}
-
 /** An independently generated UUID: not sent, held by another entity, or linked to another output field. */
-export const freshUuid = (
-  evidence: GeneratedUpdateEvidence,
-  field: string,
-): boolean => {
+export const freshUuid = (evidence: ChangeEvidence, field: string): boolean => {
   const before = ownMember(evidence.before, field);
   const after = ownMember(evidence.after, field);
   if (!isUuid(before) || !isUuid(after)) return false;
@@ -161,7 +152,7 @@ export const renewedRule = (
 /** Renewals whose identities are not fresh or whose links the shared nested generator cannot reproduce. */
 export const unexplainedRenewals = (
   rules: readonly FieldRule[],
-  evidence: GeneratedUpdateEvidence,
+  evidence: ChangeEvidence,
 ): string[] => {
   const { before, after, call, others } = evidence;
   const generated = new Set(

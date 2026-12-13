@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { posix } from "node:path";
 
 import { err, ok } from "../result.js";
+import { desktopLibraryPolicy } from "./libraryPolicy.js";
 import {
   elfLibraryIdentityMatches,
   type ElfLibraryIdentity,
@@ -13,6 +14,13 @@ import {
   libraryPackageNames,
   parseLinkerCache,
 } from "./libraryPackages.js";
+
+const expectedLibrary = (soname: string, path: string) => ({
+  soname,
+  path,
+  ownershipPath: path,
+  resolvedPath: path,
+});
 
 /** `ldconfig -p` lines from Ubuntu 24.04 arm64, plus an amd64 libc as a multiarch host lists it. */
 const LINKER_CACHE = [
@@ -112,98 +120,108 @@ describe("parseLinkerCache", () => {
   });
 });
 
-describe("libraryClosure denied probes", () => {
-  it("continues past a denied directory to the one the linker can search", async () => {
-    // A folder with denied search is not one the linker loads from, so a later
-    // readable directory holding the soname is the object actually in use.
-    const closure = await libraryClosure(
-      {
-        path: "/app/bin/app",
-        dependencies: elf(["libcore.so"], [], ["/denied", "/native"]),
-      },
-      [],
-      {
-        ...host({}),
-        dependencies: async (path: string) =>
-          path === "/app/bin/app"
-            ? ok(elf(["libcore.so"], [], ["/denied", "/native"]))
-            : path === "/native/libcore.so"
-              ? ok(elf([]))
-              : err({
-                  kind: "unreadable" as const,
-                  identity: null,
-                  reason: "EACCES",
-                }),
-        isFile: async (path: string) =>
-          path === "/denied/libcore.so"
-            ? { kind: "unknown" as const, unreachable: true }
-            : {
-                kind: "file" as const,
-                isFile: path === "/native/libcore.so",
-              },
-      },
-      10,
-    );
-    expect(closure).toEqual({
-      requiredAliases: [],
-      libraries: [
-        {
-          soname: "libcore.so",
-          path: "/native/libcore.so",
-          ownershipPath: "/native/libcore.so",
-          resolvedPath: "/native/libcore.so",
-        },
-      ],
-      missing: [],
-      unreadable: [],
-      truncated: false,
-    });
-  });
-
-  it.each([true, false])(
-    "keeps an unprobeable candidate unresolved with path resolution %s",
-    async (resolvable) => {
-      // Nothing else provides the soname, and the denied folder may hold it, so
-      // the walk records why it could not tell rather than claiming absence.
+describe("libraryClosure probe authority", () => {
+  const soname = "libcore.so";
+  const candidate = "/volatile/libcore.so";
+  const native = "/native/libcore.so";
+  const cached = "/cache/libcore.so";
+  const unknownPath = "the library's filesystem path could not be resolved";
+  it.each([
+    {
+      scenario: "denial before another search directory",
+      denied: true,
+      resolves: false,
+      fallback: "directory",
+      selected: native,
+      reason: null,
+    },
+    {
+      scenario: "denial before a cache entry",
+      denied: true,
+      resolves: false,
+      fallback: "cache",
+      selected: cached,
+      reason: null,
+    },
+    {
+      scenario: "denial with an unreadable file",
+      denied: true,
+      resolves: true,
+      fallback: null,
+      selected: null,
+      reason: "EACCES",
+    },
+    {
+      scenario: "denial with unresolved physical identity",
+      denied: true,
+      resolves: false,
+      fallback: null,
+      selected: null,
+      reason: unknownPath,
+    },
+    {
+      scenario: "transient probe with recovered identity",
+      denied: false,
+      resolves: true,
+      fallback: "cache",
+      selected: candidate,
+      reason: null,
+    },
+    {
+      scenario: "transient probe with unresolved identity",
+      denied: false,
+      resolves: false,
+      fallback: "cache",
+      selected: null,
+      reason: unknownPath,
+    },
+  ] as const)(
+    "preserves library selection after $scenario",
+    async ({ denied, resolves, fallback, selected, reason }) => {
+      const files = host({
+        [candidate]: denied ? { identity: null, reason: "EACCES" } : elf([]),
+        [native]: elf([]),
+        [cached]: elf([]),
+      });
       const closure = await libraryClosure(
+        app(
+          elf(
+            [soname],
+            [],
+            fallback === "directory" ? ["/volatile", "/native"] : ["/volatile"],
+          ),
+        ),
+        fallback === "cache"
+          ? [{ soname, flags: ["AArch64"], path: cached }]
+          : [],
         {
-          path: "/app/bin/app",
-          dependencies: elf(["libcore.so"], [], ["/denied"]),
-        },
-        [],
-        {
-          ...host({}),
-          resolvePath: async (path: string) =>
-            path === "/app/bin/app" || resolvable
-              ? host({}).resolvePath(path)
-              : undefined,
-          dependencies: async (path: string) =>
-            path === "/app/bin/app"
-              ? ok(elf(["libcore.so"], [], ["/denied"]))
-              : err({
-                  kind: "unreadable" as const,
-                  identity: null,
-                  reason: "EACCES",
-                }),
-          isFile: async () => ({
-            kind: "unknown" as const,
-            unreachable: true,
-          }),
+          ...files,
+          resolvePath: (path) =>
+            path === candidate && !resolves
+              ? Promise.resolve(undefined)
+              : files.resolvePath(path),
+          isFile: (path) =>
+            path === candidate
+              ? Promise.resolve({ kind: "unknown", unreachable: denied })
+              : files.isFile(path),
         },
         10,
       );
       expect(closure).toEqual({
         requiredAliases: [],
-        libraries: [],
+        libraries:
+          selected === null
+            ? []
+            : [
+                {
+                  soname,
+                  path: selected,
+                  resolvedPath: selected,
+                  ownershipPath: selected,
+                },
+              ],
         missing: [],
-        unreadable: [
-          {
-            path: "/denied/libcore.so",
-            reason: resolvable
-              ? "EACCES"
-              : "the library's filesystem path could not be resolved",
-          },
-        ],
+        unreadable: reason === null ? [] : [{ path: candidate, reason }],
         truncated: false,
       });
     },
@@ -211,60 +229,6 @@ describe("libraryClosure denied probes", () => {
 });
 
 describe("libraryClosure", () => {
-  it.each([true, false])(
-    "keeps a transiently unprobed candidate ahead of the cache with path resolution %s",
-    async (resolvable) => {
-      // A search directory that failed transiently may still be the one the
-      // linker loads from, so its candidate keeps search order.
-      const closure = await libraryClosure(
-        {
-          path: "/app/bin/app",
-          dependencies: elf(["libcore.so"], [], ["/volatile"]),
-        },
-        parseLinkerCache(LINKER_CACHE),
-        {
-          ...host({}),
-          resolvePath: async (path: string) =>
-            path === "/app/bin/app" || resolvable
-              ? host({}).resolvePath(path)
-              : undefined,
-          dependencies: async (path: string) =>
-            path === "/app/bin/app"
-              ? ok(elf(["libcore.so"], [], ["/volatile"]))
-              : path === "/volatile/libcore.so"
-                ? ok(elf([]))
-                : err({
-                    kind: "unreadable" as const,
-                    identity: null,
-                    reason: "missing",
-                  }),
-          isFile: async (path: string) =>
-            path === "/volatile/libcore.so"
-              ? { kind: "unknown" as const, unreachable: false }
-              : { kind: "file" as const, isFile: true },
-        },
-        10,
-      );
-      if (resolvable)
-        expect(closure).toMatchObject({
-          libraries: [{ soname: "libcore.so", path: "/volatile/libcore.so" }],
-        });
-      else
-        expect(closure).toEqual({
-          requiredAliases: [],
-          libraries: [],
-          missing: [],
-          unreadable: [
-            {
-              path: "/volatile/libcore.so",
-              reason: "the library's filesystem path could not be resolved",
-            },
-          ],
-          truncated: false,
-        });
-    },
-  );
-
   it("walks DT_NEEDED through RPATH and the cache for the executable's machine", async () => {
     const closure = await libraryClosure(
       typora,
@@ -281,30 +245,10 @@ describe("libraryClosure", () => {
 
     expect(closure).toEqual({
       libraries: [
-        {
-          soname: "libnss3.so",
-          path: "/lib/aarch64-linux-gnu/libnss3.so",
-          ownershipPath: "/lib/aarch64-linux-gnu/libnss3.so",
-          resolvedPath: "/lib/aarch64-linux-gnu/libnss3.so",
-        },
-        {
-          soname: "libc.so.6",
-          path: "/lib/aarch64-linux-gnu/libc.so.6",
-          ownershipPath: "/lib/aarch64-linux-gnu/libc.so.6",
-          resolvedPath: "/lib/aarch64-linux-gnu/libc.so.6",
-        },
-        {
-          soname: "ld-linux-aarch64.so.1",
-          path: "/lib/ld-linux-aarch64.so.1",
-          ownershipPath: "/lib/ld-linux-aarch64.so.1",
-          resolvedPath: "/lib/ld-linux-aarch64.so.1",
-        },
-        {
-          soname: "libnspr4.so",
-          path: "/lib/aarch64-linux-gnu/libnspr4.so",
-          ownershipPath: "/lib/aarch64-linux-gnu/libnspr4.so",
-          resolvedPath: "/lib/aarch64-linux-gnu/libnspr4.so",
-        },
+        expectedLibrary("libnss3.so", "/lib/aarch64-linux-gnu/libnss3.so"),
+        expectedLibrary("libc.so.6", "/lib/aarch64-linux-gnu/libc.so.6"),
+        expectedLibrary("ld-linux-aarch64.so.1", "/lib/ld-linux-aarch64.so.1"),
+        expectedLibrary("libnspr4.so", "/lib/aarch64-linux-gnu/libnspr4.so"),
       ],
       missing: ["libsecret-1.so.0"],
       unreadable: [],
@@ -361,18 +305,8 @@ describe("libraryClosure candidate identity", () => {
       );
       expect(closure).toEqual({
         libraries: [
-          {
-            soname: "libcore.so",
-            path: "/native/libcore.so",
-            ownershipPath: "/native/libcore.so",
-            resolvedPath: "/native/libcore.so",
-          },
-          {
-            soname: "libhelper.so",
-            path: "/native/libhelper.so",
-            ownershipPath: "/native/libhelper.so",
-            resolvedPath: "/native/libhelper.so",
-          },
+          expectedLibrary("libcore.so", "/native/libcore.so"),
+          expectedLibrary("libhelper.so", "/native/libhelper.so"),
         ],
         missing: [],
         unreadable: [],
@@ -402,14 +336,7 @@ describe("libraryClosure candidate identity", () => {
       10,
     );
     expect(closure).toEqual({
-      libraries: [
-        {
-          soname: "libcore.so",
-          path: "/cached/libcore.so",
-          ownershipPath: "/cached/libcore.so",
-          resolvedPath: "/cached/libcore.so",
-        },
-      ],
+      libraries: [expectedLibrary("libcore.so", "/cached/libcore.so")],
       missing: [],
       unreadable: [],
       requiredAliases: [],
@@ -477,14 +404,7 @@ describe("libraryClosure unresolved candidates", () => {
       10,
     );
     expect(closure).toMatchObject({
-      libraries: [
-        {
-          soname: "libcore.so",
-          path: "/valid/libcore.so",
-          ownershipPath: "/valid/libcore.so",
-          resolvedPath: "/valid/libcore.so",
-        },
-      ],
+      libraries: [expectedLibrary("libcore.so", "/valid/libcore.so")],
       missing: [],
     });
   });
@@ -558,12 +478,7 @@ describe("libraryClosure search paths", () => {
     );
     expect(closure).toEqual({
       libraries: [
-        {
-          soname: "liborigin.so",
-          path: "/opt/$build-$&/lib/liborigin.so",
-          ownershipPath: "/opt/$build-$&/lib/liborigin.so",
-          resolvedPath: "/opt/$build-$&/lib/liborigin.so",
-        },
+        expectedLibrary("liborigin.so", "/opt/$build-$&/lib/liborigin.so"),
       ],
       missing: ["libunsupported.so"],
       unreadable: [],
@@ -571,6 +486,23 @@ describe("libraryClosure search paths", () => {
       truncated: false,
     });
   });
+
+  it.each(["$LIB", "${LIB}", "$PLATFORM", "${PLATFORM}"])(
+    "leaves absolute DT_NEEDED with %s unresolved even when the literal path exists",
+    async (token) => {
+      const literal = `/opt/deps/${token}/libcore.so`;
+      const closure = await libraryClosure(
+        app(elf([literal])),
+        [],
+        host({ [literal]: elf([]) }),
+        10,
+      );
+      expect(closure.libraries).toEqual([]);
+      expect(closure.unreadable).toMatchObject([
+        { path: "/opt/app/bin/app", reason: expect.stringContaining(literal) },
+      ]);
+    },
+  );
 
   it("normalizes $ORIGIN/.. before telling the app's own folder from system libraries", async () => {
     const closure = await libraryClosure(
@@ -584,12 +516,7 @@ describe("libraryClosure search paths", () => {
     );
 
     expect(closure.libraries).toEqual([
-      {
-        soname: "libtool.so.1",
-        path: "/usr/lib/libtool.so.1",
-        ownershipPath: "/usr/lib/libtool.so.1",
-        resolvedPath: "/usr/lib/libtool.so.1",
-      },
+      expectedLibrary("libtool.so.1", "/usr/lib/libtool.so.1"),
     ]);
   });
 
@@ -622,18 +549,8 @@ describe("libraryClosure search paths", () => {
 
     expect(inherited).toMatchObject({
       libraries: [
-        {
-          soname: "libcore.so",
-          path: "/opt/app/lib/libcore.so",
-          ownershipPath: "/opt/app/lib/libcore.so",
-          resolvedPath: "/opt/app/lib/libcore.so",
-        },
-        {
-          soname: "libhelper.so",
-          path: "/opt/app/lib/libhelper.so",
-          ownershipPath: "/opt/app/lib/libhelper.so",
-          resolvedPath: "/opt/app/lib/libhelper.so",
-        },
+        expectedLibrary("libcore.so", "/opt/app/lib/libcore.so"),
+        expectedLibrary("libhelper.so", "/opt/app/lib/libhelper.so"),
       ],
       missing: [],
     });
@@ -686,31 +603,51 @@ describe("libraryPackageNames", () => {
   });
 });
 
-describe("absolute dependency lookup reuse", () => {
-  it("reports truncation before reading a new absolute dependency beyond the limit", async () => {
-    const admitted = "/native/admitted.so";
+it.each([
+  {
+    label: "selected limit",
+    policy: desktopLibraryPolicy({ libraries: 1 }),
+    count: 1,
+  },
+  { label: "default", policy: desktopLibraryPolicy(), count: 512 },
+])(
+  "stops before touching the next transitive library at the $label",
+  async ({ policy, count }) => {
+    const admitted = Array.from(
+      { length: count },
+      (_, index) => `/native/lib${index}.so`,
+    );
     const beyondLimit = "/native/over-budget.so";
-    const reads = host({ [admitted]: elf([]) });
+    const images = Object.fromEntries(
+      admitted.map((path, index) => [
+        path,
+        elf([admitted[index + 1] ?? beyondLimit]),
+      ]),
+    );
+    const reads = host(images);
     const result = await libraryClosure(
-      app(elf([admitted, beyondLimit])),
+      app(elf(admitted.slice(0, 1))),
       [],
       {
         ...reads,
         resolvePath: async (path) => {
-          if (path === beyondLimit) throw new Error("metadata read failed");
+          if (path === beyondLimit)
+            throw new Error("read a dependency beyond the selected limit");
           return reads.resolvePath(path);
         },
       },
-      1,
+      policy.libraries,
     );
-
+    expect(result.libraries.map(({ soname }) => soname)).toEqual(admitted);
     expect(result).toMatchObject({
-      libraries: [{ soname: admitted }],
+      missing: [],
       unreadable: [],
       truncated: true,
     });
-  });
+  },
+);
 
+describe("absolute dependency lookup reuse", () => {
   it("resolves each exact successful spelling once across repeated declarations", async () => {
     const paths = Array.from(
       { length: 8 },

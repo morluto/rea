@@ -4,7 +4,7 @@ import { inspectApkSignatureInputSchema } from "../../domain/apkSignature/apkSig
 import {
   apkSignaturePageViewResultSchema,
   apkSignatureSummaryViewResultSchema,
-} from "../../domain/analysisView/analysisViewResult.js";
+} from "../../domain/analysisView/summarySchemas/apkSignatureSummarySchema.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
@@ -16,7 +16,6 @@ export const INSPECT_APK_SIGNATURE_CONTRACT = {
   cli: true,
   ...toolContractMetadata("inspect_apk_signature", evidenceEffects),
   kind: "artifact-provider",
-  requiresActiveTarget: true,
   description:
     "Inspect declared APK v1/v2/v3/v3.1 signers, certificate fingerprints, digests, SDK ranges, rotation lineage and source stamp without executing Android code. Returns exact file SHA-256; identities include scheme/source ordinal and certificates retain DER digests. Default summary retains complete Evidence; optional view selects signers/digests/lineage by IDs/schemes/fields and pages. Reuse inspect_analysis_view kind apk-signature after removing the source. Matching content digests do not verify signatures or authenticity; lineage trust and v1 entry coverage remain unverified. No device, network or SDK; malformed structures and resource refusals are explicit.",
   inputSchema: inspectApkSignatureInputSchema,

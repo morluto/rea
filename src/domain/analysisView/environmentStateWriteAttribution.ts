@@ -1,3 +1,4 @@
+import type { EffectResult } from "./environmentStateWriteEffects.js";
 import {
   ownMember,
   renderStateEntity,
@@ -37,12 +38,12 @@ export const overlapsWrite = (
   start: number | undefined,
 ): boolean => until === undefined || start === undefined || until > start;
 
-/** What the gate tracks of the writes since each target's last check, and when each unmodelled write ran. */
+/** The writes since each target's last check and the last unmodelled write seen in timeline order. */
 export interface WriteHistory {
   readonly touched: TouchedTargets;
   readonly pending: PendingTargets;
   readonly checked: ReadonlyMap<string, number>;
-  readonly unmodelledAt: readonly number[];
+  readonly lastUnmodelledAt: number;
 }
 
 /** The tools a failed read's difference an unmodelled write may explain: it came after the tool's call on a target where its effect survives, and after every differing target's last check and pending writes. */
@@ -55,8 +56,7 @@ export const interference = (
   },
 ): ((tool: string) => boolean) => {
   const keys = [...read.targets, ...read.unheld];
-  const after = (since: number) =>
-    history.unmodelledAt.some((index) => index > since);
+  const after = (since: number) => history.lastUnmodelledAt > since;
   const explained = (read.differing ?? []).every((key) =>
     after(
       Math.max(
@@ -247,18 +247,10 @@ export class WriteEffects {
   supersede(
     touched: TouchedTargets,
     writer: string,
-    effect: {
-      readonly targets: readonly string[];
-      readonly fields?: readonly string[];
-      readonly changed?: {
-        readonly fields: readonly string[];
-        readonly accumulated: readonly string[];
-      };
-      /** Set when the fields are a document's pointers. */
-      readonly pointers?: boolean;
-      /** What the write overwrites of earlier effects, when more than the fields it claims. */
-      readonly overwrites?: readonly string[];
-    },
+    effect: Pick<
+      Extract<EffectResult, { kind: "applied" }>,
+      "targets" | "fields" | "changed" | "pointers" | "overwrites"
+    >,
   ): void {
     const [entity, collection] = effect.targets as [string, string?];
     const changed = effect.changed?.fields ?? effect.fields ?? [];
@@ -361,12 +353,21 @@ export const shownWrites = (
   const confirmed: string[] = [];
   const unseen = new Map<string, Set<string>>();
   for (const name of read.exercised) {
-    const on = read.keys.filter((key) => touched.get(key)?.has(name));
-    const seen = on.filter((key) => effects.shows(name, key, read.fields));
-    for (const key of on)
-      if (!seen.includes(key))
-        unseen.set(key, (unseen.get(key) ?? new Set()).add(name));
-    if (seen.length > 0) confirmed.push(name);
+    let showed = false;
+    for (const key of read.keys) {
+      if (!touched.get(key)?.has(name)) continue;
+      if (effects.shows(name, key, read.fields)) {
+        showed = true;
+      } else {
+        let bucket = unseen.get(key);
+        if (bucket === undefined) {
+          bucket = new Set<string>();
+          unseen.set(key, bucket);
+        }
+        bucket.add(name);
+      }
+    }
+    if (showed) confirmed.push(name);
   }
   return { confirmed, unseen };
 };

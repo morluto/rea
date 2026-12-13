@@ -167,7 +167,13 @@ it("preserves JSON page and envelope annotations while rejecting unsupported inv
   });
   expect(parseJadxClassPage(page)).toEqual(page);
   expect(Object.hasOwn(parseJadxClassPage(page), "__proto__")).toBe(true);
-  expect(() => parseJadxClassPage({ ...page, scope: "all_dex" })).toThrow();
+  expect(() => parseJadxClassPage({ ...page, scope: "all_dex" })).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({ code: "invalid_value", path: ["scope"] }),
+      ],
+    }),
+  );
   const response = {
     content: [
       {

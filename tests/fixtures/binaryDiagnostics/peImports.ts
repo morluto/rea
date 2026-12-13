@@ -1,3 +1,8 @@
+import {
+  writePeFixtureHeaders,
+  type PeFixtureLayout,
+} from "./peFixtureHeaders.js";
+
 const SECTION_RVA = 0x1000;
 const SECTION_OFFSET = 0x400;
 const SECTION_BYTES = 0x800;
@@ -7,6 +12,16 @@ const SPLIT_GAP_BYTES = 0x200;
 /** File offset of an RVA in an unsplit fixture image. */
 export const peImportFixtureOffset = (rva: number): number =>
   rva - SECTION_RVA + SECTION_OFFSET;
+
+const peImportLayout = (
+  requested: Partial<PeFixtureLayout> | undefined,
+): PeFixtureLayout => ({
+  sectionRva: requested?.sectionRva ?? SECTION_RVA,
+  sectionOffset: requested?.sectionOffset ?? SECTION_OFFSET,
+  headerBytes: requested?.headerBytes ?? HEADER_BYTES,
+  sectionAlignment: requested?.sectionAlignment,
+  fileAlignment: requested?.fileAlignment,
+});
 
 type PeImportFixtureFunction =
   | { readonly name: string; readonly hint?: number }
@@ -35,9 +50,19 @@ export const peImportImage = (
     readonly delayDirectory?: boolean;
     readonly sectionBytes?: number;
     readonly splitAt?: number;
+    /**
+     * Section geometry, when the image must not use the default one.
+     *
+     * `sectionAlignment`/`fileAlignment` are written only when supplied; the default fixtures
+     * leave those optional-header fields zero, and changing that would rewrite their bytes.
+     */
+    readonly layout?: Partial<PeFixtureLayout>;
   } = {},
 ): Buffer => {
   const sectionBytes = options.sectionBytes ?? SECTION_BYTES;
+  const layout = peImportLayout(options.layout);
+  const sectionRva = layout.sectionRva;
+  const sectionOffset = layout.sectionOffset;
   const bits = options.bits ?? 64;
   const dlls = options.dlls ?? [
     {
@@ -49,37 +74,23 @@ export const peImportImage = (
     },
   ];
   const delayDlls = options.delayDlls ?? [];
-  const bytes = Buffer.alloc(SECTION_OFFSET + sectionBytes);
+  const bytes = Buffer.alloc(sectionOffset + sectionBytes);
   const wide = bits === 64;
   const thunkSize = wide ? 8 : 4;
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt32LE(128, 60);
-  bytes.write("PE\0\0", 128, "ascii");
-  bytes.writeUInt16LE(wide ? 0x8664 : 0x14c, 132);
-  bytes.writeUInt16LE(1, 134);
-  const directoriesAt = wide ? 112 : 96;
-  const optionalSize = directoriesAt + 16 * 8;
-  bytes.writeUInt16LE(optionalSize, 148);
-  const optional = 152;
-  bytes.writeUInt16LE(wide ? 0x20b : 0x10b, optional);
-  if (wide) bytes.writeBigUInt64LE(0x180000000n, optional + 24);
-  else bytes.writeUInt32LE(0x10000000, optional + 28);
-  bytes.writeUInt32LE(16, optional + directoriesAt - 4);
-  bytes.writeUInt32LE(HEADER_BYTES, optional + 60);
-  const section = optional + optionalSize;
-  bytes.write(".idata", section, "ascii");
-  bytes.writeUInt32LE(sectionBytes, section + 8);
-  bytes.writeUInt32LE(SECTION_RVA, section + 12);
-  bytes.writeUInt32LE(sectionBytes, section + 16);
-  bytes.writeUInt32LE(SECTION_OFFSET, section + 20);
-  bytes.writeUInt32LE(0x40000040, section + 36);
+  const { directories, section } = writePeFixtureHeaders(
+    bytes,
+    wide,
+    ".idata",
+    sectionBytes,
+    layout,
+  );
 
-  const at = (rva: number) => rva - SECTION_RVA + SECTION_OFFSET;
+  const at = (rva: number) => rva - sectionRva + sectionOffset;
   const writeThunk = (rva: number, value: bigint): void => {
     if (wide) bytes.writeBigUInt64LE(value, at(rva));
     else bytes.writeUInt32LE(Number(value), at(rva));
   };
-  let cursor = SECTION_RVA;
+  let cursor = sectionRva;
   const place = (size: number): number => {
     const rva = cursor;
     cursor += size;
@@ -95,15 +106,12 @@ export const peImportImage = (
   const delayTable = delayCount === 0 ? 0 : place((delayCount + 1) * 32);
 
   if (options.importDirectory !== false) {
-    bytes.writeUInt32LE(importTable, optional + directoriesAt + 8);
-    bytes.writeUInt32LE((importCount + 1) * 20, optional + directoriesAt + 12);
+    bytes.writeUInt32LE(importTable, directories + 8);
+    bytes.writeUInt32LE((importCount + 1) * 20, directories + 12);
   }
   if (delayCount > 0) {
-    bytes.writeUInt32LE(delayTable, optional + directoriesAt + 13 * 8);
-    bytes.writeUInt32LE(
-      (delayCount + 1) * 32,
-      optional + directoriesAt + 13 * 8 + 4,
-    );
+    bytes.writeUInt32LE(delayTable, directories + 13 * 8);
+    bytes.writeUInt32LE((delayCount + 1) * 32, directories + 13 * 8 + 4);
   }
 
   const writeFunctions = (
@@ -152,18 +160,18 @@ export const peImportImage = (
   if (options.splitAt === undefined) return bytes;
   const head = options.splitAt;
   const tail = sectionBytes - head;
-  const moved = SECTION_OFFSET + sectionBytes + SPLIT_GAP_BYTES;
+  const moved = sectionOffset + sectionBytes + SPLIT_GAP_BYTES;
   const split = Buffer.alloc(moved + tail);
-  bytes.copy(split, 0, 0, SECTION_OFFSET + head);
-  split.fill(0xcc, SECTION_OFFSET + head, moved);
-  bytes.copy(split, moved, SECTION_OFFSET + head);
+  bytes.copy(split, 0, 0, sectionOffset + head);
+  split.fill(0xcc, sectionOffset + head, moved);
+  bytes.copy(split, moved, sectionOffset + head);
   split.writeUInt16LE(2, 134);
   split.writeUInt32LE(head, section + 8);
   split.writeUInt32LE(head, section + 16);
   const second = section + 40;
   split.write(".idata2", second, "ascii");
   split.writeUInt32LE(tail, second + 8);
-  split.writeUInt32LE(SECTION_RVA + head, second + 12);
+  split.writeUInt32LE(sectionRva + head, second + 12);
   split.writeUInt32LE(tail, second + 16);
   split.writeUInt32LE(moved, second + 20);
   split.writeUInt32LE(0x40000040, second + 36);

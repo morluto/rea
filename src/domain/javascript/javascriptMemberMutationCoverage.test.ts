@@ -4,7 +4,10 @@ import {
   analyzeJavaScriptSemantics,
   indexJavaScriptBindingsWithReceiversSteps,
 } from "./javascriptSemanticAnalysis.js";
-import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
+import {
+  onlyCallable,
+  resultValue,
+} from "./javascriptSemanticAnalysis.fixture.js";
 import { semanticResourceLimitReason } from "./javascriptSemanticResourceLimits.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
@@ -17,12 +20,6 @@ import {
   joinSemanticPropertyPaths,
   semanticPropertyPathKeyMatches,
 } from "./javascriptSemanticPropertyPaths.js";
-
-const resultValue = (body: string) =>
-  onlyCallable(
-    analyzeJavaScriptSemantics(`export function result() { ${body} }`),
-    "result",
-  ).returnSites[0]?.value;
 
 it("retains common copy exclusions and the union of array prefixes", () => {
   const path = joinSemanticPropertyPaths(

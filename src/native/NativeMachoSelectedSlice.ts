@@ -4,9 +4,13 @@ import {
   validateFatSlice,
   type FatSliceDeclaration,
 } from "../domain/apple/machoContainer.js";
-import { decodeLimit, malformedInput } from "../domain/parseFailure.js";
+import {
+  decodeLimit,
+  malformedInput,
+  truncatedInput,
+} from "../domain/parseFailure.js";
 import type { MachoCommandNames } from "../domain/apple/machoCommandNames.js";
-import type { NativeMachoSource } from "./NativeMachoSource.js";
+import type { MachoTargetSource } from "../resources/index.js";
 import {
   lipoDescribesCpu,
   type LipoArchitecture,
@@ -21,7 +25,7 @@ export interface ResolvedMachoSlice {
 
 /** Resolve a unique FAT declaration without replacing observed lipo facts. */
 export const resolveSelectedMachoSlice = async (
-  source: NativeMachoSource,
+  source: MachoTargetSource,
   selected: LipoArchitecture,
   maximumRecords: number,
 ): Promise<ResolvedMachoSlice> => {
@@ -50,10 +54,11 @@ export const resolveSelectedMachoSlice = async (
     );
   const entrySize = prefix.wide ? 32 : 20;
   const tableEnd = 8 + rows * entrySize;
-  if (!Number.isSafeInteger(tableEnd) || tableEnd > source.bytes)
-    throw malformedInput(
+  if (tableEnd > source.bytes)
+    throw truncatedInput(
       "macho",
-      "Selected Mach-O universal table is truncated",
+      `Selected Mach-O universal table is truncated: the file has ${source.bytes} bytes and the table needs ${tableEnd}`,
+      { extent: { availableBytes: source.bytes, requiredBytes: tableEnd } },
     );
   const matches: FatSliceDeclaration[] = [];
   const declarations: FatSliceDeclaration[] = [];
@@ -114,7 +119,7 @@ export const resolveSelectedMachoSlice = async (
 
 /** Bind the selected FAT declaration to the admitted thin header. */
 export const assertSelectedMachoSlice = (
-  source: NativeMachoSource,
+  source: MachoTargetSource,
   selected: ResolvedMachoSlice,
   binary: MachoCommandNames,
 ): void => {

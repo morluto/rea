@@ -1,4 +1,8 @@
-import { accessSync, constants, statSync } from "node:fs";
+import {
+  isExecutableFileSync,
+  isRegularFileSync,
+} from "../filesystem/regularFileProbe.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { isAbsolute } from "node:path";
 
 import {
@@ -21,12 +25,15 @@ export interface WiresharkExecutableIdentity {
   readonly sha256: string;
 }
 
-/** Retain only identity facts after a bounded executable read. */
+/** Retain only identity facts after a bounded executable read or stream hash. */
 export const wiresharkExecutableIdentity = (snapshot: {
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array | number;
   readonly sha256: string;
 }): WiresharkExecutableIdentity => ({
-  bytes: snapshot.bytes.byteLength,
+  bytes:
+    typeof snapshot.bytes === "number"
+      ? snapshot.bytes
+      : snapshot.bytes.byteLength,
   sha256: snapshot.sha256,
 });
 
@@ -52,7 +59,11 @@ export const TSHARK_COMMAND_ENV = "REA_TSHARK_COMMAND";
 export const CAPINFOS_COMMAND_ENV = "REA_CAPINFOS_COMMAND";
 
 /** Repair for any unusable caller-selected Wireshark tool; shared by readiness and execution. */
-export const PCAP_TOOL_REMEDIATION = `Supply Wireshark 4.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+const PCAP_TOOL_STEPS = `Supply Wireshark 4.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+export const PCAP_TOOL_REMEDIATION = toolSetupRemediation(
+  "tshark",
+  PCAP_TOOL_STEPS,
+);
 
 /**
  * Host-tool refusals concern the caller's Wireshark installation, not the
@@ -65,8 +76,9 @@ export const pcapToolUnavailable = (
   options?: AnalysisErrorOptions,
 ): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError("pcap", operation, reason, {
+    remediationAction: PCAP_TOOL_REMEDIATION,
     ...options,
-    userMessage: `${/[.!?]$/u.test(reason) ? reason : `${reason}.`} ${PCAP_TOOL_REMEDIATION}`,
+    userMessage: /[.!?]$/u.test(reason) ? reason : `${reason}.`,
   });
 
 /** How one caller-supplied Wireshark tool was selected. */
@@ -110,14 +122,6 @@ export const selectWiresharkTool = (
   return { command: configured, source: "environment" };
 };
 
-const isRegularFile = (path: string): boolean => {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
 /**
  * The first `.com` or `.exe` image Windows' PATH/PATHEXT search would start
  * for a bare tool name, from absolute PATH entries only, as on POSIX. The
@@ -150,7 +154,7 @@ const locateWiresharkToolOnWindowsPath = (
 export const resolvePcapTools = (
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
-  isFile: (path: string) => boolean = isRegularFile,
+  isFile: (path: string) => boolean = isRegularFileSync,
 ): PcapToolSelection => {
   // Report every configuration error before consulting PATH for either tool.
   const selected = {
@@ -192,12 +196,7 @@ export const locateWiresharkTool = (
     environment.PATH ?? "",
     { relativeEntries: "skip" },
   )) {
-    try {
-      accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      // Absent or non-executable candidates leave later PATH entries eligible.
-    }
+    if (isExecutableFileSync(candidate)) return candidate;
   }
   return undefined;
 };

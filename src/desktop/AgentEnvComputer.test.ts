@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { expect, it, vi } from "vitest";
 
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
 import { AgentEnvComputer } from "./AgentEnvComputer.js";
 import type { ComputerHelper } from "./AgentEnvComputerHelper.js";
@@ -48,9 +50,24 @@ it("refuses a home-file answer larger than the reported size", async () => {
       new AbortController().signal,
     );
     try {
-      await expect(computer.homeFiles(["out.json"], 1)).rejects.toMatchObject({
-        reportedLimits: { guest_file_bytes: 1, decoded_file_bytes: 6 },
+      const failure = await computer
+        .homeFiles(["out.json"], 1)
+        .catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+      if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
+      expect(failure.reportedLimits).toMatchObject({
+        guest_file_bytes: 1,
+        decoded_file_bytes: 6,
       });
+      expect(failure.fixedAllowance).toBeUndefined();
+      const projected = projectAnalysisError(failure);
+      expect(projected.retryable).toBe(false);
+      expect(projected.remediation.action).toContain(
+        "Correct the guest's file-size report",
+      );
+      expect(projected.remediation.action).not.toContain(
+        "--max-old-space-size",
+      );
     } finally {
       await computer.close();
     }

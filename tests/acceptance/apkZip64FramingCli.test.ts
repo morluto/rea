@@ -82,7 +82,7 @@ const expectRefusal = async (
 };
 
 cliTest(
-  "classifies damaged Zip64 framing as input errors through CLI and stdio MCP",
+  "classifies damaged Zip64 framing as a malformed target through CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-zip64-framing-");
     const path = join(root, "selected.apk");
@@ -142,22 +142,16 @@ cliTest(
     for (const scenario of cases) {
       const bytes = Uint8Array.from(fixture.bytes);
       new DataView(bytes.buffer).setUint32(scenario.at, scenario.value, true);
+      // Damaged framing is the selected target's bytes, not the request.
       await expectRefusal(cli, path, bytes, {
-        code: "invalid_request",
-        category: "invalid_input",
+        code: "unsupported_target",
+        category: "unsupported_target",
         retryable: false,
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "inspect_apk_signature",
-        },
         details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
-            },
-          ],
+          path,
+          failure_kind: "malformed",
+          offset: scenario.diagnosticOffset,
+          reason: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
         },
       });
     }
@@ -195,16 +189,11 @@ cliTest(
       const bytes = Uint8Array.from(original);
       new DataView(bytes.buffer).setUint16(eocd + 8, entriesOnDisk, true);
       await expectRefusal(cli, path, bytes, {
-        code: "invalid_request",
-        category: "invalid_input",
+        code: "unsupported_target",
+        category: "unsupported_target",
         details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: expect.stringContaining(`byte ${String(eocd + 8)}`),
-            },
-          ],
+          failure_kind: "malformed",
+          reason: expect.stringContaining(`byte ${String(eocd + 8)}`),
         },
       });
     }

@@ -37,7 +37,10 @@ export const resultFor = (
     case "Accessibility.getFullAXTree":
       return accessibilityTreeResult(options);
     case "Debugger.getScriptSource":
-      return scriptSourceResult();
+      return {
+        scriptSource:
+          options.scriptSource ?? "export const observed = 'source-secret';",
+      };
     case "Network.getResponseBody":
       return responseBodyResult();
     case "Page.captureScreenshot":
@@ -63,7 +66,7 @@ export const resultFor = (
     case "CacheStorage.requestEntries":
       return cacheEntriesResult(port);
     case "CacheStorage.requestCachedResponse":
-      return cachedResponseResult(options);
+      return cachedResponseResult();
     case "Page.enable":
     case "Page.disable":
     case "Page.setLifecycleEventsEnabled":
@@ -115,9 +118,7 @@ const frameTreeResult = (
     port,
     frameTreeReads > 1 && options.frameUrlAfterFirstRead !== undefined
       ? options.frameUrlAfterFirstRead
-      : frameTreeReads <= (options.transitionalFrameReads ?? 0)
-        ? ":"
-        : (options.electronFileUrl ?? options.attachedFrameUrl),
+      : options.electronFileUrl,
     options.extraCollections === true,
     options.webMcpFrameCount,
   );
@@ -135,10 +136,6 @@ const domSnapshotResult = (port: number, options: FakeOptions) =>
 
 const accessibilityTreeResult = (options: FakeOptions) =>
   accessibilityTree(options.extraCollections === true);
-
-const scriptSourceResult = () => ({
-  scriptSource: "export const observed = 'source-secret';",
-});
 
 const responseBodyResult = () => ({
   body: JSON.stringify({
@@ -257,11 +254,9 @@ const cacheEntriesResult = (port: number) => ({
   returnCount: 1,
 });
 
-const cachedResponseResult = (options: FakeOptions) => ({
+const cachedResponseResult = () => ({
   response: {
-    body: Buffer.from(
-      options.cachedResponseBody ?? "cache-body-secret",
-    ).toString("base64"),
+    body: Buffer.from("cache-body-secret").toString("base64"),
   },
 });
 

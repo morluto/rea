@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { peImageBaseSchema } from "./peAddressSpace.js";
 
 import {
   BINARY_ARCHITECTURES,
@@ -6,6 +7,7 @@ import {
 } from "../binaryTargetTypes.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
 /** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_BINARY_HARDENING_FILE_BYTES = 536870912;
@@ -25,13 +27,16 @@ export const inspectBinaryHardeningInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF, PE, or Mach-O image",
   ),
+  max_structure_bytes: maxStructureBytesSchema,
   max_file_bytes: z
     .number()
     .int()
     .min(64)
     .max(MAX_INSPECT_BINARY_HARDENING_FILE_BYTES)
     .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+    .describe(
+      "Maximum bytes this reader reads from the artifact: headers, directories and the ranges they reference (default 64 MiB). The file may be larger; its one hashing pass is not counted",
+    ),
 });
 export type InspectBinaryHardeningInput = z.infer<
   typeof inspectBinaryHardeningInputSchema
@@ -129,6 +134,24 @@ const rowSchema = z.strictObject({
 });
 export type BinaryHardeningRow = z.infer<typeof rowSchema>;
 
+/** A directly observed hardening property with explicit nullable evidence fields. */
+export const observedHardeningRow = (
+  property: BinaryHardeningRow["property"],
+  state: BinaryHardeningRow["state"],
+  basis: string,
+  location: BinaryHardeningRow["location"] = null,
+  note: string | null = null,
+  nextProbe: string | null = null,
+): BinaryHardeningRow => ({
+  property,
+  state,
+  confidence: "observed",
+  basis,
+  location,
+  note,
+  next_probe: nextProbe,
+});
+
 const sliceSchema = z.strictObject({
   index: uint,
   // A failed FAT64 slice may declare an offset or size of 2^32 or more.
@@ -154,6 +177,8 @@ const imageSchema = z.strictObject({
   byte_order: z.enum(["little", "big"]).nullable(),
   machine: uint.nullable(),
   slice: sliceSchema.nullable(),
+  /** PE images only. */
+  image_base: peImageBaseSchema,
   rows: z.array(rowSchema),
 });
 export type BinaryHardeningImage = z.infer<typeof imageSchema>;

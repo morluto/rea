@@ -5,11 +5,9 @@ import {
   mapArtifactFileFailure,
   resolveArtifactSourcePath,
   ArtifactReaderFailure,
-  ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
-  artifactFileCancellationCause,
-  bindArtifactFileCleanup,
+  artifactFileCancellationError,
   assertArtifactReadActive,
   withArtifactRegularFile,
   type ArtifactResourceScope,
@@ -33,13 +31,10 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { projectNativeFileCleanupFailure } from "./NativeFileCleanupFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   assertStableRegularFileIdentity,
@@ -200,41 +195,12 @@ interface PlistFileInput {
 export const nativePlistFailure = (
   cause: unknown,
   selection: NativePlistSelection | undefined,
-): AnalysisError => {
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const physical =
-      cause instanceof ArtifactFileCleanupFailure
-        ? cause.fileCleanupFailure
-        : undefined;
-    const previous =
-      physical?.outcome.kind === "failed"
-        ? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection)
-        : physical?.completionCancellation === undefined
-          ? undefined
-          : cancelledBy(
-              "inspect_plist",
-              carriedReason(physical.completionCancellation.reason),
-            );
-    const previousProjection =
-      previous === undefined ? null : projectAnalysisError(previous);
-    const failure = new ProviderCleanupError(
-      IDENTITY.id,
-      cause.cleanup.resources,
-      {
-        reason: cause.cleanup.reason,
-        previous_error: previousProjection,
-      },
-      {
-        operation: "inspect_plist",
-        cause,
-        cleanupPrimary: previous,
-      },
-    );
-    bindArtifactFileCleanup(cause, failure);
-    return failure;
-  }
-  return nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
-};
+): AnalysisError =>
+  projectNativeFileCleanupFailure(cause, {
+    providerId: IDENTITY.id,
+    operation: "inspect_plist",
+    classifyPrimary: (facts) => nativePlistPrimaryFailure(facts, selection),
+  }) ?? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
 
 const nativePlistPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,
@@ -243,10 +209,7 @@ const nativePlistPrimaryFailure = (
   if (origin === "owned-or-classified") {
     if (cause instanceof AnalysisError) return cause;
     if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
-      return cancelledBy(
-        "inspect_plist",
-        carriedReason(artifactFileCancellationCause(cause)),
-      );
+      return artifactFileCancellationError("inspect_plist", cause);
     if (
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable"
@@ -530,10 +493,15 @@ const readPlistSourceBytes = async (
 };
 
 /**
- * Bytes examined for leading markup when `file` reports only text.
+ * Bytes examined for leading markup when `file` does not name the format.
  * This is a probe window, not a document cap, and has no runtime override.
  */
 const PLIST_MARKUP_PROBE_BYTES = 4096;
+const PLIST_PROBE_DECODERS = {
+  "utf-8": new TextDecoder("utf-8"),
+  "utf-16le": new TextDecoder("utf-16le"),
+  "utf-16be": new TextDecoder("utf-16be"),
+} as const;
 
 /** Source classification remains independent of plutil's converted value format. */
 export const plistSourceFormat = (
@@ -543,7 +511,8 @@ export const plistSourceFormat = (
   if (/binary property list/iu.test(description)) return "binary";
   if (/\bXML\b/iu.test(description)) return "xml";
   if (/\bJSON\b/iu.test(description)) return "json";
-  if (!/\btext\b/iu.test(description)) return "unknown";
+  // `file` reports `data` for XML containing a control character or NUL byte,
+  // which CoreFoundation can still read, so the source decides the label.
   const head = source.subarray(0, PLIST_MARKUP_PROBE_BYTES);
   const encoding =
     head[0] === 0xff && head[1] === 0xfe
@@ -551,7 +520,7 @@ export const plistSourceFormat = (
       : head[0] === 0xfe && head[1] === 0xff
         ? "utf-16be"
         : "utf-8";
-  const text = new TextDecoder(encoding).decode(head).trimStart();
+  const text = PLIST_PROBE_DECODERS[encoding].decode(head).trimStart();
   return /^<(?:[!?]|(?:plist|dict|array|string|integer|real|data|date|true|false)[\s/>])/u.test(
     text,
   )

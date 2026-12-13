@@ -5,7 +5,10 @@ import {
   isImmutableJsonSnapshot,
 } from "../immutableJson.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import {
+  createAnalysisViewResultReader,
+  createReportProjector,
+} from "./analysisViewParent.js";
 
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   predicateType: "rea.analysis",
@@ -102,3 +105,76 @@ it("preserves explicit undefined normalization without freezing or caching non-J
   expect(source).toEqual({});
   expect(Object.hasOwn(source, "optional")).toBe(false);
 });
+
+it("caches and returns the frozen normalized snapshot when borrowing is rejected", () => {
+  const shared = { tag: "x" };
+  const source = freezeOwnedJsonTreeSnapshot({
+    first: shared,
+    second: shared,
+  });
+  let parseCount = 0;
+  const schema = z.strictObject({
+    first: z.strictObject({ tag: z.string() }),
+    second: z.strictObject({ tag: z.string() }),
+    added: z.string().default("normalized"),
+  });
+  const read = createAnalysisViewResultReader({
+    safeParse: (input) => {
+      parseCount += 1;
+      return schema.safeParse(input);
+    },
+  });
+  const first = read(parent(source));
+  const second = read({ ...parent(source) });
+  expect(parseCount).toBe(1);
+  if (!first.ok || !second.ok) throw new Error("Expected ok results");
+  expect(first.value).not.toBe(source);
+  expect(second.value).toBe(first.value);
+  expect(Object.isFrozen(first.value)).toBe(true);
+  expect(isImmutableJsonSnapshot(first.value)).toBe(true);
+  expect(first.value).toEqual({
+    first: { tag: "x" },
+    second: { tag: "x" },
+    added: "normalized",
+  });
+});
+
+it.each([{ fields: [] }, { fields: ["kind"] }])(
+  "rejects unsupported views before reading the retained report at $fields",
+  ({ fields }) => {
+    const unread = Object.defineProperty(
+      parent("retained"),
+      "normalizedResult",
+      {
+        get() {
+          throw new Error("Unsupported views must not open the report");
+        },
+      },
+    );
+    const project = createReportProjector(
+      z.string(),
+      ["summary"],
+      "Only summary views are supported.",
+      (_parent, _view: { readonly kind: "summary" }, report) =>
+        ({ ok: true, value: report }) as const,
+      ...fields,
+    );
+
+    const rejected = project(unread, { kind: "page" });
+    expect(rejected).toMatchObject({
+      ok: false,
+      error: {
+        issues: [
+          {
+            path: ["view", ...fields],
+            message: "Only summary views are supported.",
+          },
+        ],
+      },
+    });
+    expect(project(parent("retained"), { kind: "summary" })).toEqual({
+      ok: true,
+      value: "retained",
+    });
+  },
+);

@@ -1,18 +1,18 @@
-import { scheduler } from "node:timers/promises";
 import { primaryAnalysisError } from "../../domain/analysisErrorBase.js";
 import { expect, it, vi } from "vitest";
 
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
-import { ArtifactFileCancelled } from "../../resources/ArtifactFileOperation.js";
-import { completedStableArtifactObservation } from "../../resources/StableArtifactObservation.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import {
+  AnalysisCancelledError,
+  AnalysisResourceConstraintError,
+} from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import {
+  DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
   ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
-  MAX_ELF_DEBUG_CANDIDATE_BYTES,
   inspectElfDebugLinkInputSchema,
   elfDebugLinkSchema,
 } from "../../domain/native/elfDebugLink.js";
-import { elfFrameAllowanceFixture } from "../../../tests/fixtures/binaryDiagnostics/elfFrameAllowance.js";
 import { elfDebugLinkFixture } from "./ElfDebugLink.fixture.js";
 
 const image = elfDebugLinkFixture();
@@ -21,8 +21,38 @@ const candidateFailure: { current: unknown } = { current: undefined };
 
 vi.mock(import("../../resources/index.js"), async (original) => ({
   ...(await original()),
-  readStableArtifact: vi.fn(() =>
-    Promise.resolve({ bytes: imageBytes.current, sha256: "ab".repeat(32) }),
+  withStableArtifactHandle: vi.fn(
+    async (
+      _path: string,
+      _maxBytes: number,
+      options: {
+        readonly retainBytes?: (size: number) => number;
+        readonly onIdentity?: (identity: {
+          readonly sha256: string;
+          readonly bytes: number;
+        }) => void;
+      },
+      useFile: (handle: {
+        readonly size: number;
+        readonly sha256: string;
+        readonly prefix: Buffer;
+        readonly readRange: (offset: number, length: number) => Promise<Buffer>;
+      }) => Promise<unknown>,
+    ) => {
+      const bytes = imageBytes.current;
+      const sha256 = "ab".repeat(32);
+      options.onIdentity?.({ sha256, bytes: bytes.length });
+      const retained = options.retainBytes?.(bytes.length) ?? 0;
+      return useFile({
+        size: bytes.length,
+        sha256,
+        prefix: bytes.subarray(0, Math.min(retained, bytes.length)),
+        readRange: (offset, length) =>
+          Promise.resolve(
+            bytes.subarray(offset, Math.min(bytes.length, offset + length)),
+          ),
+      });
+    },
   ) as never,
   streamStableArtifact: vi.fn(() =>
     Promise.reject(candidateFailure.current),
@@ -52,36 +82,65 @@ it("degrades a changed candidate to candidate_unreadable", async () => {
     expect(result.value.verification?.reason).toBe("candidate_unreadable");
 });
 
-it("keeps a failed candidate close visible after an integrity or limit refusal", async () => {
-  for (const reason of ["integrity", "limit"] as const) {
+it.each([
+  {
+    refusal: new ArtifactReaderFailure(
+      "integrity",
+      "Candidate changed while read",
+      {
+        integrityCheck: "container-identity",
+      },
+    ),
+    primary: {
+      _tag: "AnalysisArtifactChangedError",
+      path: "/artifacts/prog.debug",
+      integrityCheck: "container-identity",
+    },
+  },
+  {
+    refusal: new ArtifactReaderFailure(
+      "limit",
+      "Candidate exceeded its read budget",
+      { observedBytes: BigInt(DEFAULT_ELF_DEBUG_CANDIDATE_BYTES) + 1n },
+    ),
+    primary: {
+      _tag: "AnalysisResourceConstraintError",
+      resource: "file-size",
+      reportedLimits: {
+        boundary: "max_candidate_bytes",
+        maximum: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+      },
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_candidate_bytes",
+        effective_value: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+        unit: "bytes",
+        minimum: 1,
+        maximum: Number.MAX_SAFE_INTEGER,
+        default_value: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+        applies_at: "next_call",
+        required_value: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES + 1,
+      },
+    },
+  },
+])(
+  "keeps candidate cleanup and the $refusal.reason primary",
+  async ({ refusal, primary }) => {
     const result = await inspect(
       ArtifactReaderFailure.withCleanup(
-        reason === "integrity"
-          ? new ArtifactReaderFailure(reason, "Candidate read refused", {
-              integrityCheck: "container-identity",
-            })
-          : new ArtifactReaderFailure(reason, "Candidate read refused"),
+        refusal,
         ArtifactReaderFailure.cleanupObservation(
           new Error("close failed"),
           "/artifacts/prog.debug",
         ),
       ),
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok && reason === "limit")
-      expect(primaryAnalysisError(result.error)).toMatchObject({
-        reportedLimits: {
-          boundary: "candidate_bytes",
-          maximum: MAX_ELF_DEBUG_CANDIDATE_BYTES,
-        },
-        fixedAllowance: {
-          kind: "input",
-          limit: MAX_ELF_DEBUG_CANDIDATE_BYTES,
-          unit: "bytes",
-        },
-      });
-  }
-});
+    if (result.ok) throw new Error("Expected a candidate cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toEqual(["/artifacts/prog.debug"]);
+    expect(primaryAnalysisError(result.error)).toMatchObject(primary);
+  },
+);
 
 it("degrades a candidate data-read EIO to candidate_unreadable", async () => {
   const result = await inspect(
@@ -119,95 +178,103 @@ it("retains the decoded image report when the candidate read is cancelled", asyn
   );
 });
 
-const completedCandidate = {
-  sha256: "cd".repeat(32),
-  size: 8192,
-  prefix: image.subarray(0, 64),
-};
-
-it("keeps a completed candidate stream's identity when cancellation arrives during close", async () => {
-  const result = await inspect(
-    new ArtifactFileCancelled({
-      reason: new Error("stop"),
-      outcome: { kind: "completed", value: completedCandidate },
+it("refuses a candidate exceeding max_candidate_bytes with details.limit and retains image linkage", async () => {
+  candidateFailure.current = new ArtifactReaderFailure(
+    "limit",
+    "Candidate exceeded its read budget",
+    { observedBytes: 512n },
+  );
+  const result = await new ElfDebugLinkProvider().inspect(
+    inspectElfDebugLinkInputSchema.parse({
+      path: "/artifacts/prog",
+      candidate_path: "/artifacts/prog.debug",
+      max_candidate_bytes: 256,
     }),
   );
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  const report = retainedReport(result.error);
-  expect(report?.artifact.sha256).toBe("ab".repeat(32));
-  expect(report?.candidate).toMatchObject({
-    path: "/artifacts/prog.debug",
-    sha256: "cd".repeat(32),
-    bytes: 8192,
+  if (result.ok) throw new Error("Expected max_candidate_bytes refusal");
+  if (!(result.error instanceof AnalysisResourceConstraintError))
+    throw new Error("Expected AnalysisResourceConstraintError");
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: {
+        boundary: "max_candidate_bytes",
+        maximum: 256,
+        required: "512",
+      },
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_candidate_bytes",
+        effective_value: 256,
+        unit: "bytes",
+        minimum: 1,
+        maximum: Number.MAX_SAFE_INTEGER,
+        default_value: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+        applies_at: "next_call",
+        required_value: 512,
+      },
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "inspect_elf_debug_link",
+        control: "max_candidate_bytes",
+      },
+    },
   });
-  expect(report?.limitations).not.toContain(
+  const report = retainedReport(result.error);
+  expect(report?.artifact).toEqual({
+    path: "/artifacts/prog",
+    sha256: "ab".repeat(32),
+    bytes: image.length,
+  });
+  expect(report?.candidate).toBeNull();
+  expect(report?.verification).toBeNull();
+  expect(report?.limitations).toContain(
     ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
   );
 });
 
-it("preserves the completed candidate when its ELF comparison is cancelled", async () => {
-  const { streamStableArtifact } = await import("../../resources/index.js");
-  const prefix = elfFrameAllowanceFixture();
-  const sha256 = "cd".repeat(32);
-  vi.mocked(streamStableArtifact).mockResolvedValueOnce({
-    prefix,
-    sha256,
-    size: prefix.length,
-  });
-  const provider = new ElfDebugLinkProvider();
-  const controller = new AbortController();
-  const reason = new Error("candidate comparison cancelled");
-  const originalYield = scheduler.yield.bind(scheduler);
-  const pause = vi
-    .spyOn(scheduler, "yield")
-    .mockImplementationOnce(async () => {
-      await originalYield();
-      controller.abort(reason);
-    });
-  try {
-    const result = await provider.inspect(
+it.each([
+  { label: "omitted observedBytes", observedBytes: undefined },
+  {
+    label: "observedBytes above MAX_SAFE_INTEGER",
+    observedBytes: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+  },
+])(
+  "omits required_value on max_candidate_bytes refusal when $label",
+  async ({ observedBytes }) => {
+    candidateFailure.current = new ArtifactReaderFailure(
+      "limit",
+      "Candidate exceeded its read budget",
+      observedBytes === undefined ? {} : { observedBytes },
+    );
+    const result = await new ElfDebugLinkProvider().inspect(
       inspectElfDebugLinkInputSchema.parse({
         path: "/artifacts/prog",
         candidate_path: "/artifacts/prog.debug",
+        max_candidate_bytes: 256,
       }),
-      { signal: controller.signal },
     );
-    if (result.ok) throw new Error("Expected interrupted comparison");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisCancelledError",
-      cause: reason,
-    });
-    expect(retainedReport(result.error)).toMatchObject({
-      candidate: {
-        path: "/artifacts/prog.debug",
-        sha256,
-        bytes: prefix.length,
-      },
-      verification: null,
-    });
-  } finally {
-    pause.mockRestore();
-    await provider.close();
-  }
-});
-
-it("recovers a completed stream's whole-file size, not its prefix length", () => {
-  expect(
-    completedStableArtifactObservation(
-      new ArtifactFileCancelled({
-        reason: new Error("stop"),
-        outcome: { kind: "completed", value: completedCandidate },
-      }),
-      "/artifacts/prog.debug",
-    ),
-  ).toEqual({
-    kind: "file-snapshot-hash",
-    path: "/artifacts/prog.debug",
-    sha256: "cd".repeat(32),
-    bytes: 8192,
-  });
-});
+    if (result.ok) throw new Error("Expected max_candidate_bytes refusal");
+    if (!(result.error instanceof AnalysisResourceConstraintError))
+      throw new Error("Expected AnalysisResourceConstraintError");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.code).toBe("resource_constraint");
+    const details = projected.details as {
+      limit?: Record<string, unknown>;
+      refusal?: Record<string, unknown>;
+      reported_limits?: Record<string, unknown>;
+    };
+    expect(details.limit).not.toHaveProperty("required_value");
+    expect(details.refusal).not.toHaveProperty("required_value");
+    if (observedBytes === undefined) {
+      expect(details.reported_limits).not.toHaveProperty("required");
+    } else {
+      expect(details.reported_limits?.required).toBe(String(observedBytes));
+    }
+  },
+);
 
 it("retains the completed image snapshot when ELF decoding fails", async () => {
   const garbage = Buffer.alloc(128, 0x41);

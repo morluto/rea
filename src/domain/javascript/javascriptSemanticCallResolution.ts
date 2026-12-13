@@ -6,13 +6,12 @@ import type {
   JavaScriptSemanticArgumentFlow,
   JavaScriptSemanticCallable,
 } from "./javascriptSemanticIr.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import {
-  unwrapJavaScriptExpression,
-  runtimeFunctionParameters,
-} from "./javascriptAstValues.js";
+import { runtimeFunctionParameters } from "./javascriptAstValues.js";
+import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticGlobalReference.js";
 import {
   resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
@@ -60,13 +59,15 @@ export const resolveLocalCallables = (
     bindingCache: input.bindingCache,
   });
 
+export { unwrapPureSemanticSequenceExpression };
+
 const resolveCallables = (
   node: t.Node,
   context: CallResolutionContext,
 ): LocalCallableResolution => {
-  // `unwrapJavaScriptExpression` strips all transparent layers iteratively,
-  // so a single recursion step suffices (no per-layer stack growth).
-  const unwrapped = unwrapJavaScriptExpression(node).node;
+  // `unwrapPureSemanticSequenceExpression` strips all transparent layers and
+  // pure-leading sequences iteratively, so a single recursion step suffices.
+  const unwrapped = unwrapPureSemanticSequenceExpression(node, context.state);
   if (unwrapped !== node) return resolveCallables(unwrapped, context);
   const direct = semanticCallableIdForNode(node);
   if (direct !== null && context.callableById.has(direct))
@@ -151,7 +152,7 @@ const resolveAlternatives = (
     resolveCallables(candidate, context),
   );
   return {
-    callableIds: uniqueCallableIds(
+    callableIds: uniqueSorted(
       candidates.flatMap(({ callableIds }) => callableIds),
     ),
     complete: candidates.every(({ complete }) => complete),
@@ -193,7 +194,7 @@ const resolveBindingCallables = (
           };
     },
   );
-  const callableIds = uniqueCallableIds(
+  const callableIds = uniqueSorted(
     candidates.flatMap((candidate) => candidate.callableIds),
   );
   // Pattern writes are owned reference facts, not ordinary initializers. A
@@ -271,6 +272,3 @@ const parameterAcceptsArgument = (
     t.isRestElement(parameters[parameterIndex])
   );
 };
-
-const uniqueCallableIds = (values: readonly string[]): string[] =>
-  [...new Set(values)].sort(compareUnicodeCodePoints);

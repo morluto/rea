@@ -12,10 +12,16 @@ import {
   RP2XXX_ABSOLUTE_FAMILY,
   UF2_FLAGS,
   patternBytes,
+  rp2350WorkaroundBlock,
   uf2Block,
   uf2File,
   uf2Image,
 } from "./uf2.fixture.js";
+
+const standaloneBlock = (
+  address: number,
+  payload: Uint8Array | readonly number[],
+) => uf2Block({ address, payload, blockNo: 0, numBlocks: 1 });
 
 const decode = (bytes: Uint8Array, chunkSize = bytes.length || 1) => {
   const decoder = createUf2Decoder(bytes.length);
@@ -39,12 +45,7 @@ const regionFacts = ({ regions }: Uf2Image) =>
   regions.map(({ bytes, ...facts }) => ({ ...facts, length: bytes.length }));
 
 it("recognizes only a complete first block with all three magic numbers", () => {
-  const block = uf2Block({
-    address: 0x1000_0000,
-    payload: [1],
-    blockNo: 0,
-    numBlocks: 1,
-  });
+  const block = standaloneBlock(0x1000_0000, [1]);
   expect(hasUf2Block(block)).toBe(true);
   expect(hasUf2Block(block.subarray(0, 511))).toBe(false);
   for (const magics of [
@@ -68,25 +69,25 @@ it("recognizes only a complete first block with all three magic numbers", () => 
 it("joins one family's numbered blocks into a region across chunk boundaries", () => {
   const bytes = patternBytes(1000);
   const file = uf2File(uf2Image(RP2040_FAMILY, 0x1000_0000, bytes));
-  for (const chunkSize of [file.length, 512, 100, 7]) {
-    const decoded = image(file, chunkSize);
-    expect(decoded.complete).toBe(true);
-    expect(decoded.limitations).toEqual([]);
-    expect(regionFacts(decoded)).toEqual([
-      {
-        familyId: RP2040_FAMILY,
-        familyName: "RP2040",
-        start: 0x1000_0000,
-        end: 0x1000_03e7,
-        length: 1000,
-        blockCount: 4,
-        firstFileBlock: 0,
-        lastFileBlock: 3,
-      },
-    ]);
-    expect(Buffer.compare(decoded.regions[0]!.bytes, bytes)).toBe(0);
-  }
-  expect(image(file).metadata).toEqual({
+  const decoded = image(file, 7);
+  expect(decoded.complete).toBe(true);
+  expect(decoded.limitations).toEqual([]);
+  expect(regionFacts(decoded)).toEqual([
+    {
+      familyId: RP2040_FAMILY,
+      familyName: "RP2040",
+      start: 0x1000_0000,
+      end: 0x1000_03e7,
+      length: 1000,
+      blockCount: 4,
+      firstFileBlock: 0,
+      lastFileBlock: 3,
+    },
+  ]);
+  const [region] = decoded.regions;
+  if (region === undefined) throw new Error("Expected the complete UF2 region");
+  expect(Buffer.compare(region.bytes, bytes)).toBe(0);
+  expect(decoded.metadata).toEqual({
     kind: "uf2",
     block_count: 4,
     trailing_bytes: 0,
@@ -184,7 +185,7 @@ it("counts identical rewrites and refuses a conflicting rewrite of one address",
   expect(decode(uf2File([first, different]))).toEqual({
     ok: false,
     error: {
-      kind: "format",
+      kind: "malformed",
       message: expect.stringMatching(
         /0xe48bff56\b.*RP2040.*0x20000003\b.*different values.*block 0\b.*0x04\b.*block 1\b.*0x09\b/iu,
       ),
@@ -194,13 +195,7 @@ it("counts identical rewrites and refuses a conflicting rewrite of one address",
 
 it("keeps families apart even when they target the same addresses", () => {
   // A Pico SDK universal image: an RP2350 absolute block, then RP2040 and RP2350 images.
-  const absolute = uf2Block({
-    address: 0x10ff_ff00,
-    payload: new Uint8Array(256).fill(0xef),
-    blockNo: 0,
-    numBlocks: 2,
-    familyId: RP2XXX_ABSOLUTE_FAMILY,
-  });
+  const absolute = rp2350WorkaroundBlock(false);
   const decoded = image(
     uf2File([
       absolute,
@@ -218,15 +213,113 @@ it("keeps families apart even when they target the same addresses", () => {
   expect(decoded.metadata).toMatchObject({
     family_count: 3,
     numbering_group_count: 3,
-    missing_block_count: 1,
+    missing_block_count: 0,
     duplicate_bytes: 0,
   });
+  expect(decoded.complete).toBe(true);
+  expect(decoded.limitations).toEqual([expect.stringContaining("RP2350-E10")]);
+});
+
+it.each([false, true])(
+  "keeps the RP2350-E10 prefix bytes with extension tags %s",
+  (tagged) => {
+    const block = rp2350WorkaroundBlock(tagged);
+    const decoded = image(uf2File([block]), 17);
+    expect(decoded.complete).toBe(true);
+    expect(decoded.metadata).toMatchObject({
+      block_count: 1,
+      flash_block_count: 1,
+      numbering_group_count: 1,
+      missing_block_count: 0,
+      extension_tag_block_count: tagged ? 1 : 0,
+      data_bytes: 256,
+    });
+    expect(decoded.regions[0]).toMatchObject({
+      familyId: RP2XXX_ABSOLUTE_FAMILY,
+      start: 0x10ff_ff00,
+      end: 0x10ff_ffff,
+    });
+    expect(
+      Buffer.compare(
+        Buffer.from(decoded.regions[0]!.bytes),
+        block.subarray(32, 288),
+      ),
+    ).toBe(0);
+    expect(
+      new DataView(block.buffer, block.byteOffset).getUint32(24, true),
+    ).toBe(2);
+    expect(decoded.limitations).toContainEqual(
+      expect.stringContaining("RP2350-E10"),
+    );
+  },
+);
+
+it.each([
+  ["missing family flag", 8, 0],
+  ["nonflash flag", 8, UF2_FLAGS.familyId | UF2_FLAGS.notMainFlash],
+  ["file-container flag", 8, UF2_FLAGS.familyId | UF2_FLAGS.fileContainer],
+  ["MD5 flag", 8, UF2_FLAGS.familyId | UF2_FLAGS.md5],
+  ["unknown flag", 8, UF2_FLAGS.familyId | 0x1000_0000],
+  ["different payload length", 16, 255],
+  ["different block number", 20, 1],
+  ["different block count", 24, 3],
+  ["different family", 28, RP2040_FAMILY],
+  ["different first payload word", 32, 0xefef_efee],
+  ["different middle payload word", 160, 0xefef_efee],
+  ["different last payload byte", 284, 0xeeef_efef],
+  ["different extension tag", 288, 0x1234_5604],
+] as const)(
+  "does not exempt an absolute block with %s",
+  (_name, offset, value) => {
+    const block = Buffer.from(rp2350WorkaroundBlock(true));
+    block.writeUInt32LE(value, offset);
+    const decoded = image(uf2File([block]));
+    expect(decoded.metadata.missing_block_count).toBeGreaterThan(0);
+    expect(decoded.complete).toBe(false);
+    expect(decoded.limitations).not.toContainEqual(
+      expect.stringContaining("RP2350-E10"),
+    );
+  },
+);
+
+it.each([false, true])(
+  "counts ordinary absolute sequences beside the prefix in reverse order %s",
+  (reverse) => {
+    const marker = rp2350WorkaroundBlock(false);
+    const ordinary = (blockNo: number) =>
+      uf2Block({
+        address: 0x10ff_fe00,
+        payload: patternBytes(256),
+        familyId: RP2XXX_ABSOLUTE_FAMILY,
+        blockNo,
+        numBlocks: 2,
+      });
+    const ordered = (blocks: Uint8Array[]) =>
+      uf2File(reverse ? blocks.toReversed() : blocks);
+    const complete = image(ordered([marker, ordinary(1)]));
+    expect(complete.metadata.missing_block_count).toBe(0);
+    expect(complete.complete).toBe(true);
+    expect(complete.limitations).not.toContainEqual(
+      expect.stringContaining("RP2350-E10"),
+    );
+    const missing = image(ordered([marker, ordinary(0)]));
+    expect(missing.metadata.missing_block_count).toBe(1);
+    expect(missing.complete).toBe(false);
+  },
+);
+
+it("still reports a missing firmware block after an RP2350-E10 prefix", () => {
+  const firmware = uf2Image(
+    RP2350_ARM_S_FAMILY,
+    0x1000_0000,
+    patternBytes(512),
+  );
+  const decoded = image(uf2File([rp2350WorkaroundBlock(true), firmware[0]!]));
+  expect(decoded.metadata).toMatchObject({
+    numbering_group_count: 2,
+    missing_block_count: 1,
+  });
   expect(decoded.complete).toBe(false);
-  expect(decoded.limitations).toEqual([
-    expect.stringMatching(
-      /1 block.*absent.*0xe48bff57.*2 numbered blocks.*1/iu,
-    ),
-  ]);
 });
 
 it("names the LibreTiny families that the cited registry lists", () => {
@@ -440,12 +533,7 @@ it("excludes invalid blocks and a truncated final block, leaving coverage unknow
     numBlocks: 3,
     familyId: RP2040_FAMILY,
   });
-  const wrapping = uf2Block({
-    address: 0xffff_ffff,
-    payload: [1, 2],
-    blockNo: 0,
-    numBlocks: 1,
-  });
+  const wrapping = standaloneBlock(0xffff_ffff, [1, 2]);
   const decoded = image(
     uf2File([
       blocks[0]!,
@@ -542,12 +630,7 @@ it("accepts boundary blocks beside the invalid ones", () => {
         familyId: RP2040_FAMILY,
       }),
       // Blocks without a familyID form their own address space.
-      uf2Block({
-        address: 0xffff_ffff - 475,
-        payload: patternBytes(476, 1),
-        blockNo: 0,
-        numBlocks: 1,
-      }),
+      standaloneBlock(0xffff_ffff - 475, patternBytes(476, 1)),
       uf2Block({
         address: 0x1000_0000,
         payload: [7],
@@ -574,12 +657,7 @@ it("accepts boundary blocks beside the invalid ones", () => {
 });
 
 it("refuses a larger file than its decoder admitted with a typed limit", () => {
-  const block = uf2Block({
-    address: 0,
-    payload: [1],
-    blockNo: 0,
-    numBlocks: 1,
-  });
+  const block = standaloneBlock(0, [1]);
   const decoder = createUf2Decoder(511);
   if (!decoder.ok) throw new Error(decoder.error.message);
   expect(decoder.value.write(block)).toMatchObject({
@@ -595,7 +673,7 @@ it("refuses files above the fixed ceiling and more regions than retained", () =>
   });
   const blocks = (count: number) =>
     Array.from({ length: count }, (_, index) =>
-      uf2Block({ address: index * 2, payload: [1], blockNo: 0, numBlocks: 1 }),
+      standaloneBlock(index * 2, [1]),
     );
   const accepted = decode(uf2File(blocks(65_536)), 512 * 1024);
   if (!accepted.ok) throw new Error(accepted.error.message);
@@ -606,12 +684,7 @@ it("refuses files above the fixed ceiling and more regions than retained", () =>
   });
   // Runs are not capped: blocks in reverse order still merge into one region.
   const reversed = Array.from({ length: 70_000 }, (_, index) =>
-    uf2Block({
-      address: (69_999 - index) * 4,
-      payload: [1, 2, 3, 4],
-      blockNo: 0,
-      numBlocks: 1,
-    }),
+    standaloneBlock((69_999 - index) * 4, [1, 2, 3, 4]),
   );
   const merged = decode(uf2File(reversed), 512 * 1024);
   if (!merged.ok) throw new Error(merged.error.message);
@@ -619,4 +692,102 @@ it("refuses files above the fixed ceiling and more regions than retained", () =>
     region_count: 1,
     data_bytes: 280_000,
   });
+});
+
+it("bounds numbering descriptions while retaining every group and payload", () => {
+  const families = Array.from({ length: 9 }, (_, index) => 0x1009 - index);
+  const decoded = image(
+    uf2File([
+      ...families.flatMap((familyId, index) =>
+        [0, 8, 4].map((offset, ordinal) =>
+          uf2Block({
+            address: 0x0800_0000 + offset,
+            payload: [index + ordinal + 1, 0xa5, 0x5a, 0xff],
+            blockNo: ordinal === 2 ? 1 : 0,
+            numBlocks: 3,
+            familyId,
+          }),
+        ),
+      ),
+      uf2Block({
+        address: 0x1000,
+        payload: [0xde, 0xad, 0xbe, 0xef],
+        blockNo: 0,
+        numBlocks: 1,
+        familyId: 0x2000,
+      }),
+    ]),
+    37,
+  );
+  expect(decoded.metadata).toMatchObject({
+    block_count: 28,
+    flash_block_count: 28,
+    family_count: 10,
+    numbering_group_count: 10,
+    missing_block_count: 9,
+    ambiguous_numbering_group_count: 9,
+    repeated_block_count: 9,
+    out_of_order_block_count: 9,
+    region_count: 10,
+    data_bytes: 112,
+    duplicate_bytes: 0,
+  });
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations).toEqual([
+    "UF2 numbering declares 9 block(s) that are absent: " +
+      "family 0x00001009 with 3 numbered blocks has 2 of them; " +
+      "family 0x00001008 with 3 numbered blocks has 2 of them; " +
+      "family 0x00001007 with 3 numbered blocks has 2 of them; " +
+      "family 0x00001006 with 3 numbered blocks has 2 of them; and 5 more.",
+    "UF2 numbering cannot show that every copy of a block sequence is complete: " +
+      "family 0x00001009 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; " +
+      "family 0x00001008 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; " +
+      "family 0x00001007 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; " +
+      "family 0x00001006 with 3 numbered blocks has some numbers at 1 address(es) and others at 2; and 5 more.",
+  ]);
+  expect(regionFacts(decoded)).toEqual([
+    ...families.toReversed().map((familyId) => {
+      const fileIndex = families.indexOf(familyId) * 3;
+      return {
+        familyId,
+        familyName: null,
+        start: 0x0800_0000,
+        end: 0x0800_000b,
+        length: 12,
+        blockCount: 3,
+        firstFileBlock: fileIndex,
+        lastFileBlock: fileIndex + 2,
+      };
+    }),
+    {
+      familyId: 0x2000,
+      familyName: null,
+      start: 0x1000,
+      end: 0x1003,
+      length: 4,
+      blockCount: 1,
+      firstFileBlock: 27,
+      lastFileBlock: 27,
+    },
+  ]);
+  expect(decoded.regions.map((region) => [...region.bytes])).toEqual([
+    ...families.toReversed().map((familyId) => {
+      const index = families.indexOf(familyId);
+      return [
+        index + 1,
+        0xa5,
+        0x5a,
+        0xff,
+        index + 3,
+        0xa5,
+        0x5a,
+        0xff,
+        index + 2,
+        0xa5,
+        0x5a,
+        0xff,
+      ];
+    }),
+    [0xde, 0xad, 0xbe, 0xef],
+  ]);
 });

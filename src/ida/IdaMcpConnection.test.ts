@@ -44,7 +44,10 @@ describe("upstream IDA tool result decoding", () => {
     ).toEqual({ evidence });
     expect(
       decodeIdaToolResult(
-        { content: [{ type: "text", text: JSON.stringify({ evidence }) }] },
+        {
+          content: [{ type: "text", text: JSON.stringify({ evidence }) }],
+          structuredContent: { result: [], _output_truncated: true },
+        },
         "native",
         redact,
       ),
@@ -105,13 +108,11 @@ describe("upstream IDA tool result decoding", () => {
       }),
     ).toEqual([{ address: "0x1000" }]);
   });
-  it.each([
-    ["truncated JSON", '{"code": "int main('],
-    ["ordinary text", "int main(void);"],
-  ])("rejects %s text", (_label, text) => {
-    expect(
-      () => decodeIdaToolResult({ content: [{ type: "text", text }] }),
-      "malformed JSON is never decoded as an ordinary string",
+  it("rejects truncated JSON text without a structured result", () => {
+    expect(() =>
+      decodeIdaToolResult({
+        content: [{ type: "text", text: '{"code": "int main(' }],
+      }),
     ).toThrow("IDA MCP returned malformed JSON text.");
   });
   it("preserves upstream failures and rejects truncated previews that still satisfy item schemas", () => {
@@ -795,20 +796,40 @@ it("keeps error, truncation and native-text precedence ahead of structured JSON 
       "native",
     ),
   ).toEqual({ complete: true });
+  const preview = {
+    content: [],
+    structuredContent: { result: [{ observed: true }] },
+  };
+  expect(() => decodeIdaToolResult(preview, "native")).toThrow(
+    "omitted its complete JSON text result",
+  );
+  expect(() =>
+    decodeIdaToolResult(
+      {
+        ...preview,
+        content: [{ type: "text", text: "broken JSON" }],
+      },
+      "native",
+    ),
+  ).toThrow("returned malformed JSON text");
 });
 
 it("requires a valid content array even when IDA supplies structured evidence", () => {
-  for (const content of [
-    "invalid",
-    undefined,
-    null,
-    {},
-    [null],
-    [{ type: "text", text: 42 }],
-  ])
+  for (const [content, path] of [
+    ["invalid", ["content"]],
+    [undefined, ["content"]],
+    [null, ["content"]],
+    [{}, ["content"]],
+    [[null], ["content", 0]],
+    [[{ type: "text", text: 42 }], ["content", 0, "text"]],
+  ] as const)
     expect(() =>
       decodeIdaToolResult({ content, structuredContent: { observed: true } }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path, code: "invalid_type" })],
+      }),
+    );
 });
 
 it("selects structured IDA evidence ahead of text while admitting mixed content", () => {
@@ -824,13 +845,22 @@ it("selects structured IDA evidence ahead of text while admitting mixed content"
       content: [image, { type: "text", text: '{"fallback":true}' }],
     }),
   ).toEqual({ fallback: true });
-  for (const structuredContent of [null, [], "invalid", { observed: Infinity }])
+  for (const [structuredContent, path] of [
+    [null, ["structuredContent"]],
+    [[], ["structuredContent"]],
+    ["invalid", ["structuredContent"]],
+    [{ observed: Infinity }, []],
+  ] as const)
     expect(() =>
       decodeIdaToolResult({
         content: [{ type: "text", text: "fallback" }],
         structuredContent,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path, code: "custom" })],
+      }),
+    );
   expect(() => decodeIdaToolResult({ content: [image] })).toThrow(
     "empty observation",
   );
@@ -845,13 +875,24 @@ it("selects structured IDA evidence ahead of text while admitting mixed content"
 });
 
 it("requires complete native IDA JSON text despite usable structured content", () => {
-  for (const content of [[], [{ type: "text", text: "plain text" }]])
+  for (const [content, refusal] of [
+    [[], "Native IDA MCP omitted its complete JSON text result."],
+    [
+      [{ type: "text", text: "plain text" }],
+      "IDA MCP returned malformed JSON text.",
+    ],
+  ] as const)
     expect(() =>
       decodeIdaToolResult(
         { content, structuredContent: { observed: true } },
         "native",
       ),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisProtocolError",
+        message: refusal,
+      }),
+    );
 });
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));

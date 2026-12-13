@@ -1,5 +1,5 @@
 import { err, ok, type Result } from "./result.js";
-import { BinaryReader } from "./binaryContainer.js";
+import { readUint32At } from "./binaryContainer.js";
 
 export const ELF_SHN_XINDEX = 0xffff;
 
@@ -68,36 +68,48 @@ export class ElfSymbolSectionIndexTables<Section extends SectionIndexLayout> {
   }
 }
 
-/** Resolve SHN_XINDEX to an actual section, not a reserved 16-bit sentinel. */
-const readElfExtendedSymbolSectionIndex = (
-  bytes: Uint8Array,
-  symbolIndex: number,
-  sectionCount: number,
-  little: boolean,
-): Result<number, SectionIndexFailure> => {
-  const offset = symbolIndex * 4;
-  if (
-    !Number.isSafeInteger(symbolIndex) ||
-    symbolIndex < 0 ||
-    offset > bytes.byteLength - 4
-  )
-    return err({
+const UNDEFINED_SECTION: ElfSymbolSection = Object.freeze({
+  kind: "undefined",
+});
+const ABSOLUTE_SECTION: ElfSymbolSection = Object.freeze({ kind: "absolute" });
+const COMMON_SECTION: ElfSymbolSection = Object.freeze({ kind: "common" });
+
+const UNDEFINED_RESULT: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(ok(UNDEFINED_SECTION));
+const ABSOLUTE_RESULT: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(ok(ABSOLUTE_SECTION));
+const COMMON_RESULT: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(ok(COMMON_SECTION));
+
+const EXTENDED_UNAVAILABLE_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(
+    err<SectionIndexFailure>({
+      kind: "malformed",
+      message: "extended symbol section-index table is unavailable",
+    }),
+  );
+const EXTENDED_TRUNCATED_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(
+    err<SectionIndexFailure>({
       kind: "malformed",
       message: "extended symbol section-index entry is truncated",
-    });
-  const index = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    little,
-    "elf",
-  ).u32(offset);
-  if (index === 0 || index >= sectionCount)
-    return err({
+    }),
+  );
+const EXTENDED_INVALID_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(
+    err<SectionIndexFailure>({
       kind: "malformed",
       message:
         "extended symbol section index does not name an existing section",
-    });
-  return ok(index);
-};
+    }),
+  );
+const INVALID_SECTION_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
+  Object.freeze(
+    err<SectionIndexFailure>({
+      kind: "malformed",
+      message: "symbol section index does not name an existing section",
+    }),
+  );
 
 /** Preserve special indices separately from actual (possibly equally numbered) sections. */
 export const readElfSymbolSectionReference = (
@@ -107,30 +119,25 @@ export const readElfSymbolSectionReference = (
   little: boolean,
   extended?: Uint8Array,
 ): Result<ElfSymbolSection, SectionIndexFailure> => {
-  if (rawIndex === 0) return ok({ kind: "undefined" });
-  if (rawIndex === 0xfff1) return ok({ kind: "absolute" });
-  if (rawIndex === 0xfff2) return ok({ kind: "common" });
+  if (rawIndex === 0) return UNDEFINED_RESULT;
+  if (rawIndex === 0xfff1) return ABSOLUTE_RESULT;
+  if (rawIndex === 0xfff2) return COMMON_RESULT;
   if (rawIndex === ELF_SHN_XINDEX) {
-    if (extended === undefined)
-      return err({
-        kind: "malformed",
-        message: "extended symbol section-index table is unavailable",
-      });
-    const resolved = readElfExtendedSymbolSectionIndex(
-      extended,
-      symbolIndex,
-      sectionCount,
-      little,
-    );
-    return resolved.ok
-      ? ok({ kind: "section", index: resolved.value })
-      : resolved;
+    if (extended === undefined) return EXTENDED_UNAVAILABLE_ERR;
+    const offset = symbolIndex * 4;
+    if (
+      !Number.isSafeInteger(symbolIndex) ||
+      symbolIndex < 0 ||
+      !Number.isSafeInteger(offset) ||
+      offset > extended.byteLength - 4
+    )
+      return EXTENDED_TRUNCATED_ERR;
+    const index = readUint32At(extended, offset, little);
+    if (index === 0 || index >= sectionCount) return EXTENDED_INVALID_ERR;
+    // A 32-bit index in the reserved 16-bit range can name an actual section.
+    return ok({ kind: "section", index });
   }
   if (rawIndex >= 0xff00) return ok({ kind: "reserved", index: rawIndex });
-  if (rawIndex >= sectionCount)
-    return err({
-      kind: "malformed",
-      message: "symbol section index does not name an existing section",
-    });
+  if (rawIndex >= sectionCount) return INVALID_SECTION_ERR;
   return ok({ kind: "section", index: rawIndex });
 };

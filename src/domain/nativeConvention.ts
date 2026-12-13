@@ -47,6 +47,12 @@ export const nativeRuntimeConvention = (
   return null;
 };
 
+/** Bridge candidate evidence follows the same inferred runtime family. */
+export const nativeRuntimeBridgeBasis = (path: string) => {
+  const convention = nativeRuntimeConvention(path);
+  return convention === null ? null : (`${convention}-convention` as const);
+};
+
 /** Swift runtime libraries are `libswift*.dylib` segments, not every dynamic library. */
 export const isSwiftRuntimeLibrary = (path: string): boolean =>
   path
@@ -56,6 +62,29 @@ export const isSwiftRuntimeLibrary = (path: string): boolean =>
 /** Unity names the pre-IL2CPP managed backup `<Product>_BackUpThisFolder_ButDontShipItWithYourGame`. */
 const UNITY_IL2CPP_BACKUP_SUFFIX =
   "_backupthisfolder_butdontshipitwithyourgame";
+
+/**
+ * An Electron application that `resources` holds: an ASAR archive, or an
+ * unpacked `resources/app` folder named by its `package.json`. `depth` counts
+ * the segments from this path up to the folder that holds `resources`.
+ */
+const electronApplicationLayout = (
+  folded: readonly string[],
+): { layout: "asar" | "directory"; depth: 2 | 3 } | null => {
+  const name = folded.at(-1);
+  if (
+    folded.at(-2) === "resources" &&
+    (name === "app.asar" || name === "default_app.asar")
+  )
+    return { layout: "asar", depth: 2 };
+  if (
+    folded.at(-3) === "resources" &&
+    folded.at(-2) === "app" &&
+    name === "package.json"
+  )
+    return { layout: "directory", depth: 3 };
+  return null;
+};
 
 /**
  * Parse desktop layout conventions once while preserving original path segments.
@@ -111,9 +140,7 @@ export const desktopPathConventions = (path: string, rootName?: string) => {
       unityManagedIndex === segments.length - 2 &&
       UNITY_PREDEFINED_ASSEMBLIES.has(name),
     il2cppLibrary: DESKTOP_IL2CPP_LIBRARIES.has(name),
-    electronArchive:
-      folded.at(-2) === "resources" &&
-      (name === "app.asar" || name === "default_app.asar"),
+    electronApplication: electronApplicationLayout(folded),
     electronFramework: folded.includes("electron framework.framework"),
     unrealContainer:
       (name.endsWith(".pak") || name.endsWith(".utoc")) &&

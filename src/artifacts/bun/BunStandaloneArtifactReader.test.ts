@@ -1,11 +1,11 @@
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
 import * as artifactPaths from "../../resources/ArtifactPaths.js";
 import { BunStandaloneArtifactReader } from "../BunStandaloneArtifactReader.js";
 import { inventoryArtifact } from "../inventory/ArtifactInventory.js";
@@ -19,18 +19,22 @@ import {
   elfAppendedBunPayload,
 } from "./BunStandalone.fixture.js";
 
+const writeAppendedBunGraph = (
+  prefix: string,
+  graph: Parameters<typeof bunModuleGraphPayload>[0],
+): Promise<string> =>
+  createTestTempFile(
+    prefix,
+    "app",
+    elfAppendedBunPayload(bunModuleGraphPayload(graph)),
+  );
+
 it.each(["close", "cancel"] as const)(
   "does not report a complete inventory after %s while iteration is paused",
   async (interruption) => {
-    const path = join(await createTestTempDirectory("rea-bun-paused-"), "app");
-    await writeFile(
-      path,
-      elfAppendedBunPayload(
-        bunModuleGraphPayload({
-          modules: [{ name: "main.js", contents: Buffer.from("body") }],
-        }),
-      ),
-    );
+    const path = await writeAppendedBunGraph("rea-bun-paused-", {
+      modules: [{ name: "main.js", contents: Buffer.from("body") }],
+    });
     const reader = new BunStandaloneArtifactReader(path);
     const controller = new AbortController();
     try {
@@ -47,20 +51,176 @@ it.each(["close", "cancel"] as const)(
   },
 );
 
-it("keeps duplicate and unsafe names distinct while extracting exact bytes", async () => {
-  const path = join(await createTestTempDirectory("rea-bun-reader-"), "app");
-  await writeFile(
+it.each([9, 12, 13])(
+  "does not use a %i-module budget to resolve an ambiguous Bun layout",
+  async (moduleCount) => {
+    // 468 bytes admit thirteen 36-byte records and nine 52-byte records.
+    const path = await writeAppendedBunGraph("rea-bun-layout-budget-", {
+      modules: [{ loader: 0, moduleFormat: 0 }],
+      tableLength: 468,
+    });
+    const limits = resolveArtifactReaderLimits({
+      bun: { module_count: moduleCount },
+    });
+    const reader = new BunStandaloneArtifactReader(path, undefined, limits.bun);
+    try {
+      await expect(collect(reader.entries())).rejects.toMatchObject({
+        reason: moduleCount < 13 ? "limit" : "unavailable",
+      });
+      expect(reader.formatMetadata()).toBeUndefined();
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("admits a unique nine-module layout at its exact budget", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-exact-layout-", {
+    modules: Array.from({ length: 9 }, (_, index) => ({
+      name: `module-${index}.js`,
+      contents: Buffer.from(`source-${index}`),
+    })),
+  });
+  const reader = new BunStandaloneArtifactReader(
     path,
-    elfAppendedBunPayload(
-      bunModuleGraphPayload({
-        modules: [
-          { name: "/$bunfs/a.js", contents: Buffer.from("first") },
-          { name: "/$bunfs/a.js", contents: Buffer.from("second") },
-          { name: "../../escape", contents: Buffer.from("third") },
-        ],
-      }),
-    ),
+    undefined,
+    resolveArtifactReaderLimits({ bun: { module_count: 9 } }).bun,
   );
+  try {
+    const entries = await collect(reader.entries());
+    expect(entries).toHaveLength(9);
+    expect(reader.formatMetadata()).toMatchObject({
+      layout_revision: "bun-1.3.9",
+      module_count: 9,
+    });
+    expect((await buffer(await reader.open(entries[8]!))).toString()).toBe(
+      "source-8",
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+const LINKED_BYTECODE_PAYLOAD = 1 << 13;
+
+/**
+ * Bun's linked bytecode payload: every module's bytecode runs from its cache
+ * entry to the end of one payload, which `payload.bin` stores. `data.json` has
+ * no bytecode. `separateLast` gives `c.js` bytecode outside the payload.
+ */
+const linkedBytecodeGraph = (
+  flags: number,
+  separateLast = false,
+): Parameters<typeof bunModuleGraphPayload>[0] => ({
+  flags,
+  modules: [
+    {
+      name: "a.js",
+      contents: Buffer.from("a"),
+      bytecodeWithin: { module: 3, skip: 1 },
+    },
+    {
+      name: "b.js",
+      contents: Buffer.from("b"),
+      bytecodeWithin: { module: 3, skip: 1 + "first".length },
+    },
+    {
+      name: "c.js",
+      contents: Buffer.from("c"),
+      ...(separateLast
+        ? { bytecode: Buffer.from("last") }
+        : { bytecodeWithin: { module: 3, skip: 12 } }),
+    },
+    {
+      name: "payload.bin",
+      contents: Buffer.from("p"),
+      bytecode: Buffer.from("_firstmiddlelast"),
+    },
+    { name: "data.json", contents: Buffer.from("d") },
+  ],
+});
+
+it("charges and extracts a linked Bun bytecode payload once", async () => {
+  const path = await writeAppendedBunGraph(
+    "rea-bun-linked-bytecode-",
+    linkedBytecodeGraph(LINKED_BYTECODE_PAYLOAD),
+  );
+  // Five contents bytes plus one copy of the 16-byte payload.
+  const reader = new BunStandaloneArtifactReader(
+    path,
+    undefined,
+    undefined,
+    21,
+  );
+  try {
+    const entries = await collect(reader.entries());
+    const bytecode = entries.filter((entry) =>
+      entry.path.endsWith(".bytecode"),
+    );
+    const read = async (index: number) =>
+      (await buffer(await reader.open(bytecode[index]!))).toString();
+    expect(bytecode.map((entry) => entry.path)).toEqual([
+      "a.js.bytecode",
+      "b.js.bytecode",
+      "c.js.bytecode",
+      "payload.bin.bytecode",
+    ]);
+    expect([
+      await read(0),
+      await read(1),
+      await read(2),
+      await read(3),
+    ]).toEqual(["first", "middle", "last", "_"]);
+    expect(
+      bytecode.map((entry) =>
+        entry.formatMetadata?.kind === "bun-standalone-entry"
+          ? entry.formatMetadata.bytecode_bytes
+          : null,
+      ),
+    ).toEqual([15, 10, 4, 16]);
+    for (const entry of bytecode)
+      expect(entry.limitations).toEqual([
+        expect.stringContaining("linked bytecode payload"),
+      ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each([
+  ["without the linked payload flag", 0, false],
+  ["whose pointers end at different offsets", LINKED_BYTECODE_PAYLOAD, true],
+] as const)(
+  "charges nested Bun bytecode pointers %s as declared",
+  async (_label, flags, separateLast) => {
+    const path = await writeAppendedBunGraph(
+      "rea-bun-nested-bytecode-",
+      linkedBytecodeGraph(flags, separateLast),
+    );
+    const reader = new BunStandaloneArtifactReader(
+      path,
+      undefined,
+      undefined,
+      21,
+    );
+    try {
+      await expect(collect(reader.entries())).rejects.toMatchObject({
+        reason: "limit",
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("keeps duplicate and unsafe names distinct while extracting exact bytes", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-reader-", {
+    modules: [
+      { name: "/$bunfs/a.js", contents: Buffer.from("first") },
+      { name: "/$bunfs/a.js", contents: Buffer.from("second") },
+      { name: "../../escape", contents: Buffer.from("third") },
+    ],
+  });
   const reader = new BunStandaloneArtifactReader(path);
   try {
     const entries = await collect(reader.entries());
@@ -96,7 +256,6 @@ it("keeps duplicate and unsafe names distinct while extracting exact bytes", asy
 });
 
 it("keeps exhausted Bun recognition distinct from a native ELF inventory and recovers the same carrier", async () => {
-  const path = join(await createTestTempDirectory("rea-bun-inventory-"), "app");
   const bytes = elfBunSection(
     bunPrefixedPayload(
       bunModuleGraphPayload({
@@ -104,7 +263,7 @@ it("keeps exhausted Bun recognition distinct from a native ELF inventory and rec
       }),
     ),
   );
-  await writeFile(path, bytes);
+  const path = await createTestTempFile("rea-bun-inventory-", "app", bytes);
   const rootSha256 = createHash("sha256").update(bytes).digest("hex");
   const scan = async (recognitionTableBytes: number) => {
     const scope = new ArtifactResourceScope();
@@ -195,12 +354,9 @@ it.each([
         stringTableSize,
       );
     }
-    const path = join(
-      await createTestTempDirectory("rea-bun-elf-section-"),
+    const path = await createTestTempFile(
+      "rea-bun-elf-section-",
       "app",
-    );
-    await writeFile(
-      path,
       declaration === "truncated section-header table"
         ? bytes.subarray(0, -1)
         : bytes,
@@ -218,22 +374,10 @@ it.each([
   },
 );
 
-async function collect<T>(values: AsyncIterable<T>): Promise<T[]> {
-  const result: T[] = [];
-  for await (const value of values) result.push(value);
-  return result;
-}
-
 it("cancels buffered member bytes after production finishes", async () => {
-  const path = join(await createTestTempDirectory("rea-bun-buffered-"), "app");
-  await writeFile(
-    path,
-    elfAppendedBunPayload(
-      bunModuleGraphPayload({
-        modules: [{ name: "main.js", contents: Buffer.from("buffered") }],
-      }),
-    ),
-  );
+  const path = await writeAppendedBunGraph("rea-bun-buffered-", {
+    modules: [{ name: "main.js", contents: Buffer.from("buffered") }],
+  });
   const reader = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();
   const reason = new Error("cancel buffered Bun member");
@@ -254,18 +398,9 @@ it("cancels buffered member bytes after production finishes", async () => {
 });
 
 it("allows an uncancelled inventory after a cancelled graph preparation", async () => {
-  const path = join(
-    await createTestTempDirectory("rea-bun-cancel-retry-"),
-    "app",
-  );
-  await writeFile(
-    path,
-    elfAppendedBunPayload(
-      bunModuleGraphPayload({
-        modules: [{ name: "/$bunfs/a.js", contents: Buffer.from("source") }],
-      }),
-    ),
-  );
+  const path = await writeAppendedBunGraph("rea-bun-cancel-retry-", {
+    modules: [{ name: "/$bunfs/a.js", contents: Buffer.from("source") }],
+  });
   const reader = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();
   const reason = { stop: "first inventory" };
@@ -302,18 +437,9 @@ it("allows an uncancelled inventory after a cancelled graph preparation", async 
 });
 
 it("keeps another caller's in-flight inventory independent of cancelled preparation", async () => {
-  const path = join(
-    await createTestTempDirectory("rea-bun-concurrent-cancel-"),
-    "app",
-  );
-  await writeFile(
-    path,
-    elfAppendedBunPayload(
-      bunModuleGraphPayload({
-        modules: [{ name: "/$bunfs/a.js", contents: Buffer.from("source") }],
-      }),
-    ),
-  );
+  const path = await writeAppendedBunGraph("rea-bun-concurrent-cancel-", {
+    modules: [{ name: "/$bunfs/a.js", contents: Buffer.from("source") }],
+  });
   const reader = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();
   const reason = { stop: "first inventory" };
@@ -359,18 +485,9 @@ it("keeps another caller's in-flight inventory independent of cancelled preparat
 });
 
 it("keeps an independent physical read failure when its caller also aborts", async () => {
-  const path = join(
-    await createTestTempDirectory("rea-bun-physical-failure-"),
-    "app",
-  );
-  await writeFile(
-    path,
-    elfAppendedBunPayload(
-      bunModuleGraphPayload({
-        modules: [{ name: "/$bunfs/a.js", contents: Buffer.from("source") }],
-      }),
-    ),
-  );
+  const path = await writeAppendedBunGraph("rea-bun-physical-failure-", {
+    modules: [{ name: "/$bunfs/a.js", contents: Buffer.from("source") }],
+  });
   const reader = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();
   const failure = Object.assign(new Error("physical graph read failed"), {
@@ -398,22 +515,13 @@ it("keeps an independent physical read failure when its caller also aborts", asy
 });
 
 it("does not publish partially built entries when preparation is cancelled", async () => {
-  const path = join(
-    await createTestTempDirectory("rea-bun-partial-build-"),
-    "app",
-  );
-  await writeFile(
-    path,
-    elfAppendedBunPayload(
-      bunModuleGraphPayload({
-        modules: [
-          { name: "/$bunfs/a.js", contents: Buffer.from("a") },
-          { name: "/$bunfs/b.js", contents: Buffer.from("b") },
-          { name: "/$bunfs/c.js", contents: Buffer.from("c") },
-        ],
-      }),
-    ),
-  );
+  const path = await writeAppendedBunGraph("rea-bun-partial-build-", {
+    modules: [
+      { name: "/$bunfs/a.js", contents: Buffer.from("a") },
+      { name: "/$bunfs/b.js", contents: Buffer.from("b") },
+      { name: "/$bunfs/c.js", contents: Buffer.from("c") },
+    ],
+  });
   const reader = new BunStandaloneArtifactReader(path);
   const control = new BunStandaloneArtifactReader(path);
   const controller = new AbortController();

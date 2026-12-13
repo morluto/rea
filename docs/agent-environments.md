@@ -3,9 +3,6 @@
 For a first environment, start with the
 [quickstart](agent-environments-quickstart.md): record an app or use a saved
 session, build and run the environment, and add tasks and reward checks.
-The [implementation index](specs/agent-environments/README.md) links
-the contributing PRs and their verification records. This page is the detailed
-command and behavior reference.
 
 Use `rea environment-build` to turn one recorded capture into an agent
 environment bundle in one offline step: a folder `agent-env run` builds and
@@ -205,14 +202,18 @@ scanned by event (`event 4 response /token` names
 `normalized_result.events.items[4]`): every retained request and response
 content event, including a response whose request began before the browser was
 attached and a transaction no record represents, and each transaction URL's
-query once. Bodies larger than 4 MiB of UTF-8 text are not
-scanned. A retained HAR base64 body must match its declared source text and
-representation before replay or state extraction; HAR's admitted ASCII whitespace
-differences do not change source identity. A mismatched or missing retained source
-is not promoted and is counted as unscanned, while its original Evidence is retained.
-`credential-scan-incomplete` counts these unavailable sources and oversized
-bodies, listing up to 20 record or event pointers, including base64 bodies whose
-decoded scan was cut. An empty name
+query once. The scan reads at most 524288 values in all: a body's values are
+bounded from its text before it is parsed, and a header list or query string
+is charged by its length before it is read, so a body larger than 4 MiB of
+UTF-8 text, or any body, header list or query string that would take the scan
+past its budget, is not scanned. A retained HAR base64 body must match its
+declared source text and representation before replay or state extraction;
+HAR's admitted ASCII whitespace differences do not change source identity. A
+mismatched or missing retained source is not promoted and is counted as
+unscanned, while its original Evidence is retained.
+`credential-scan-incomplete` counts these unavailable sources and the bodies,
+header lists and query strings the scan did not read, and lists up to 20 record
+or event pointers, including base64 bodies whose decoded scan was cut. An empty name
 warning does not establish that these bodies were checked. A browser scenario's
 saved values (`save` and `save_response`) named like credentials but not marked
 `secret: true` are recorded unredacted; `credential-named-saved-values` lists up
@@ -402,7 +403,8 @@ a catalog may therefore be refused even when its compact JSON is smaller.
 This was calibrated with 1500 query fields and eight concurrent SDK discovery
 requests (183,798-byte card, 507.27 MiB sampled process-family RSS). Over-capacity
 catalogs return `resource_constraint`, retain complete input Evidence, and require
-a smaller capture or manifest. Fields and tools are never silently omitted.
+a smaller capture or manifest. `details.refusal` names the reservation as a
+fixed allowance. Fields and tools are never silently omitted.
 Served from the state, each description is longer and the card declares the
 data plane, so a catalog replay admits can exceed the reservation; the state
 is then unavailable and the server serves replay instead (see
@@ -727,7 +729,8 @@ naming the entity, collection or document path, or `{"source": "recording",
 "reason": …}` with the view's reason, `no-view`, `unrecorded-request`, `page-exceeded` (a call naming a page of a whole list that the collection has outgrown), `projection` (a call to an item or list tool with replayed reads asking for a selection of fields the checked lines do not show, or leaving out a projection parameter every checked line names) or `variant` (a call matching another `projected_query_keys` key: a parameter, or a value of one, only lines showing the entities in another representation named, or leaving out a parameter every other line named). A `projection` or `variant` answer is a recording, so it does not show served writes. A
 state answer carries the base record's status, content type and `replay`
 provenance with `truncated: false`; one whose JSON would exceed 256 KiB is
-refused as a `resource_constraint` tool error rather than cut. Extraction does
+refused as a `resource_constraint` tool error rather than cut, and
+`details.refusal` names that size as a fixed allowance. Extraction does
 not state-back a document whose rendered JSON exceeds 256 KiB; that read stays
 recorded (`rendered-oversize`) and replays the captured body. Query `POST`s,
 and `POST` tools the capture shows only reading (a lookup answering as a `GET`

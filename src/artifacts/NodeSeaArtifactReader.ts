@@ -6,11 +6,12 @@ import {
 import { setImmediate } from "node:timers/promises";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import type { NodeSeaMetadata } from "../domain/artifactFormatMetadata.js";
+import type { NodeSeaMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import {
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
+  malformedArtifactFor,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
 import {
@@ -29,6 +30,7 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const SNAPSHOT_PATH = "__node_sea__/snapshot";
 const CODE_CACHE_PATH = "__node_sea__/code-cache";
@@ -37,9 +39,8 @@ const ASSET_FALLBACK_PREFIX = "__node_sea__/assets/";
 type NodeSeaRole = "main-script" | "snapshot" | "code-cache" | "asset";
 
 /** Read a Node.js SEA blob out of a Mach-O, ELF, or PE carrier without running it. */
-export class NodeSeaArtifactReader extends PositionalArtifactReader {
+export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetadata> {
   override readonly format = "node-sea" as const;
-  #header: NodeSeaMetadata | undefined;
   #admission: NodeSeaAdmission | undefined;
 
   constructor(
@@ -48,19 +49,16 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader {
     private readonly limits: NodeSeaReaderLimits = DEFAULT_NODE_SEA_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      "Node SEA",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    this.#admission = admission;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Node SEA", source);
+    this.#admission = format;
   }
 
-  formatMetadata(): NodeSeaMetadata | undefined {
-    if (this.#header === undefined) return undefined;
-    return { ...this.#header, exec_argv: [...this.#header.exec_argv] };
+  override formatMetadata(): NodeSeaMetadata | undefined {
+    return this.snapshotMetadata((metadata) => ({
+      ...metadata,
+      exec_argv: [...metadata.exec_argv],
+    }));
   }
 
   /** Also drop the admitted decode, which only a completed preparation releases. */
@@ -100,7 +98,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader {
 
   protected override async prepareEntries(
     signal?: AbortSignal,
-  ): Promise<PositionalArtifactEntries> {
+  ): Promise<PositionalArtifactEntries<NodeSeaMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const { location, decoded } = await this.#readBlob(
       { handle, initial },
@@ -151,7 +149,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader {
       entries.push(entry);
       index += 1;
     }
-    this.#header = {
+    const metadata: NodeSeaMetadata = {
       kind: "node-sea",
       magic: decoded.magic,
       flags: decoded.flags,
@@ -177,6 +175,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader {
     this.#admission = undefined;
     return {
       entries,
+      formatMetadata: metadata,
       coverage: {
         status: "complete",
         limitations:
@@ -256,5 +255,4 @@ function* seaMembers(decoded: DecodedNodeSeaBlob): Generator<{
     };
 }
 
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  new ArtifactReaderFailure("format", `Node SEA blob is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("node-sea", "Node SEA blob");

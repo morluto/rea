@@ -78,6 +78,8 @@ export type Il2cppBinaryReadOptions = Pick<
 > & {
   /** Also link genericMethodTable rows; unrequested paths read no generic table. */
   readonly genericInstances?: boolean;
+  /** Caller's ELF pointer index allowance (`max_native_index_bytes`). */
+  readonly maxNativeIndexBytes?: number;
 };
 
 const assertGenericLinkLayout = (
@@ -101,7 +103,12 @@ export function* linkIl2cppBinarySteps(
 ): Generator<void, Il2cppBinaryLink> {
   assertGenericLinkLayout(metadata, options);
   yield;
-  return yield* linkImageSteps(openImageSteps(bytes), metadata, facts, options);
+  return yield* linkImageSteps(
+    openImageSteps(bytes, undefined, options.maxNativeIndexBytes),
+    metadata,
+    facts,
+    options,
+  );
 }
 
 export const linkIl2cppBinaryCooperative = async (
@@ -115,7 +122,7 @@ export const linkIl2cppBinaryCooperative = async (
   await pause();
   const container = await readIl2cppBinaryContainerCooperative(bytes, pause);
   const steps = linkImageSteps(
-    openImageSteps(bytes, container),
+    openImageSteps(bytes, container, options.maxNativeIndexBytes),
     metadata,
     facts,
     options,
@@ -148,25 +155,6 @@ function* linkImageSteps(
         methodImage[type.method_start + method] = index;
       }
     }
-  const methodByImageAndRow = metadata.images.map(
-    () => new Map<number, number>(),
-  );
-  for (let index = 0; index < methodImage.length; index++) {
-    if (index % LINK_BATCH === 0) yield;
-    const owner = methodImage[index]!;
-    if (owner === -1) continue;
-    const token = facts.methodTokens[index]!;
-    const row = token & 0xffffff;
-    if (token >>> 24 !== 0x06 || row === 0) continue;
-    const methodsByRow = methodByImageAndRow[owner]!;
-    const earlier = methodsByRow.get(row);
-    if (earlier !== undefined)
-      throw new Il2cppBinaryFormatFailure(
-        "invalid-method-token",
-        `methods ${earlier} and ${index} in image ${metadata.images[owner]!.name} share MethodDef token 0x${token.toString(16)}`,
-      );
-    methodsByRow.set(row, index);
-  }
   yield;
   const methodAddress = (index: number): Il2cppMethodCode => {
     const owner = methodImage[index]!;
@@ -175,7 +163,9 @@ function* linkImageSteps(
     const module = modules[owner]!;
     const token = facts.methodTokens[index]!;
     const row = token & 0xffffff;
-    if (token >>> 24 !== 0x06 || row === 0 || row > module.method_pointer_count)
+    // The metadata reader admitted every owned token as a nonzero MethodDef
+    // row unique within its image; only the binary's row count is left.
+    if (row > module.method_pointer_count)
       throw new Il2cppBinaryFormatFailure(
         "invalid-method-token",
         `method ${index} token 0x${token.toString(16)} is outside module ${metadata.images[owner]!.name}'s ${module.method_pointer_count} method pointers`,
@@ -189,7 +179,8 @@ function* linkImageSteps(
         "invalid-method-pointer",
         `module ${metadata.images[owner]!.name} method pointer ${row - 1} is not file mapped`,
       );
-    if (address === "unknown") return "unknown";
+    // Code bound in another loaded object has no address in this image.
+    if (address === "unknown" || address === "imported") return "unknown";
     if (address === 0n) return "no-body";
     if (!isExecutable(image, address))
       throw new Il2cppBinaryFormatFailure(
@@ -240,7 +231,8 @@ function* linkImageSteps(
     // 27.0/27.1 and 27.2 share header version 27 but place byref differently.
     if (version === 27) return { type, name: null };
     const address = readSlot(image, registration.types + BigInt(type * 8));
-    if (address === "unknown") return { type, name: null };
+    if (address === "unknown" || address === "imported")
+      return { type, name: null };
     if (address === null)
       throw new Il2cppBinaryFormatFailure(
         "invalid-type",
