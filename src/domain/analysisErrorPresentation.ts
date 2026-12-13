@@ -291,6 +291,11 @@ export const analysisErrorRemediationAction = (
     return "Correct the reported load argument (format, architecture, architecture_variant, entry_point, base_address, or vector_table_address) and retry.";
   if (
     error instanceof BinaryTargetError &&
+    error.constraint === "target_in_use"
+  )
+    return "Wait for the file to become available or select a readable copy, then retry.";
+  if (
+    error instanceof BinaryTargetError &&
     error.constraint === "file_format_rejected"
   )
     return "Review the reported file-format reason and select a supported, well-formed target.";
@@ -619,11 +624,6 @@ const outcomeUserMessage = (error: AnalysisError): string => {
     error.constraint === "wasm_requires_static_inspection"
   )
     return `${error.message}. Static WebAssembly inspection uses a separate optional WABT lane, not a native analysis engine.`;
-  if (
-    error instanceof BinaryTargetError &&
-    error.constraint === "target_in_use"
-  )
-    return "The selected target is held open by another process without read sharing. Close that application or select a copy, then retry.";
   if (error instanceof BinaryTargetError)
     return error.constraint === "directory_requires_file"
       ? `This operation opens a file or an Apple bundle directory (${OPENABLE_APPLE_BUNDLE_TYPES_TEXT}); this target is another directory. Directory-capable operations are inspect_desktop_application, audit_release_exposure, and analyze_javascript_application for JavaScript/Electron applications.`

@@ -1312,7 +1312,6 @@ export const systemDoctorHost = (
       return {
         name: "target",
         ok: false,
-        // A target held by another process is supported; only its current read failed.
         classification:
           targetError?.constraint === "target_in_use"
             ? "runtime_failure"

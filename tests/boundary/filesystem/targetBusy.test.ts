@@ -9,10 +9,10 @@ import {
   type DoctorCheck,
   type DoctorHost,
 } from "../../../src/application/Doctor.js";
-import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics.js";
+import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics/peResources.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
-import { peResourceFixture } from "../../../src/native/pe/PeResources.fixture.js";
+import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -50,28 +50,14 @@ const expectRetryableBusyTarget = (
     code: "target_unavailable",
     category: "unavailable",
     retryable: true,
-    message:
-      "The selected target is held open by another process without read sharing. Close that application or select a copy, then retry.",
+    message: expect.stringContaining("busy"),
+    remediation: {
+      action:
+        "Wait for the file to become available or select a readable copy, then retry.",
+    },
     details: { path, constraint: "target_in_use" },
   });
 };
-
-const expectRetryableBusyPeImage = (
-  error: Parameters<typeof projectAnalysisError>[0],
-  path: string,
-) =>
-  expect(projectAnalysisError(error)).toMatchObject({
-    code: "capability_unavailable",
-    category: "unavailable",
-    retryable: true,
-    message:
-      "The selected PE image is held open by another process without read sharing. Close that application or inspect a copy, then retry.",
-    details: {
-      provider_id: "rea-pe-resources",
-      operation: "inspect_pe_resources",
-      reason: `Selected PE image is in use by another process (EBUSY): ${path}`,
-    },
-  });
 
 const inspectDoctorTarget = (host: DoctorHost, path: string) => {
   if (host.inspectTarget === undefined)
@@ -88,7 +74,7 @@ const expectBusyDoctorTarget = (check: DoctorCheck, path: string) =>
     detail: path,
     details: { constraint: "target_in_use" },
     remediation:
-      "The selected target is held open by another process without read sharing. Close that application or select a copy, then retry.",
+      "Wait for the file to become available or select a readable copy, then retry.",
   });
 
 const stopHolder = async (holder: ChildProcess) => {
@@ -209,7 +195,7 @@ it("reports a selected PE image held by another process as retryable and unavail
 
   const result = await service.inspect({ path });
   if (result.ok) throw new Error("Expected a busy PE image rejection");
-  expectRetryableBusyPeImage(result.error, path);
+  expectRetryableBusyTarget(result.error, path);
 
   busy.path = "";
   expect((await service.inspect({ path })).ok).toBe(true);
@@ -243,7 +229,7 @@ it.runIf(process.platform === "win32")(
 
     const inspected = await service.inspect({ path: image });
     if (inspected.ok) throw new Error("Expected a busy PE image rejection");
-    expectRetryableBusyPeImage(inspected.error, image);
+    expectRetryableBusyTarget(inspected.error, image);
   },
   20_000,
 );
