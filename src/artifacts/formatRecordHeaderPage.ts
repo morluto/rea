@@ -41,6 +41,7 @@ export const readFormatRecordHeaderPage = async (
       : request.format === "ntfs-mft"
         ? new NtfsMftArtifactReader(request.path, undefined, {
             recordHeaderStartOrdinal: request.start,
+            recordHeaderResolutionLimit: Math.max(0, request.limit),
           })
         : undefined;
   if (reader === undefined)

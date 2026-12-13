@@ -30,14 +30,19 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
   override readonly format = "ntfs-mft" as const;
 
   readonly #recordHeaderStartOrdinal: number;
+  readonly #recordHeaderResolutionLimit: number | undefined;
 
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
-    options: { readonly recordHeaderStartOrdinal?: number } = {},
+    options: {
+      readonly recordHeaderStartOrdinal?: number;
+      readonly recordHeaderResolutionLimit?: number;
+    } = {},
   ) {
     super(path, "$MFT stream", admitted);
     this.#recordHeaderStartOrdinal = options.recordHeaderStartOrdinal ?? 0;
+    this.#recordHeaderResolutionLimit = options.recordHeaderResolutionLimit;
   }
 
   override async open(
@@ -66,6 +71,7 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     const decoder = createMftDecoder(
       initial.size,
       this.#recordHeaderStartOrdinal,
+      this.#recordHeaderResolutionLimit,
     );
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)

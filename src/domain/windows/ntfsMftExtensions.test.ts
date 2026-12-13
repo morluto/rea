@@ -363,8 +363,12 @@ it("shares the additional-record budget across a page and replenishes it for ano
   });
 });
 
-const inspectStream = async (bytes: Buffer, start = 0) => {
-  const decoder = createMftDecoder(bytes.length, start);
+const inspectStream = async (
+  bytes: Buffer,
+  start = 0,
+  resolutionLimit?: number,
+) => {
+  const decoder = createMftDecoder(bytes.length, start, resolutionLimit);
   if (!decoder.ok) throw new Error(decoder.error.message);
   expect(decoder.value.write(bytes).ok).toBe(true);
   const readRange = vi.fn(async (offset: number, length: number) =>
@@ -372,7 +376,7 @@ const inspectStream = async (bytes: Buffer, start = 0) => {
   );
   const result = await decoder.value.finish(readRange);
   if (!result.ok) throw new Error(result.error.message);
-  if (start === 0)
+  if (start === 0 && resolutionLimit === undefined)
     expect(result.value.metadata).toEqual(inspect(bytes, 32).metadata);
   return { metadata: result.value.metadata, reads: readRange.mock.calls };
 };
@@ -419,7 +423,7 @@ it.each([1, 40])(
         return mftFileRecord(slot, 1, []);
       }),
     );
-    const { metadata, reads } = await inspectStream(bytes);
+    const { metadata, reads } = await inspectStream(bytes, 0, 1);
     expect(metadata.record_headers[0]?.attributeListResolution).toMatchObject({
       coverage: "complete",
       linkedFileNames: [{ name: "linked" }],
@@ -543,4 +547,21 @@ it("keeps a later page's linked extension and the same whole-stream counts", asy
       .slice(1)
       .every((record) => record.attributeListResolution === undefined),
   ).toBe(true);
+});
+
+it("keeps page totals without resolving links for an unselected base row", async () => {
+  const bytes = mftAttributedHeaderPageFixture();
+  const all = await inspectStream(bytes, 31);
+  const one = await inspectStream(bytes, 31, 1);
+  expect(wholeStreamCounts(one.metadata)).toEqual(
+    wholeStreamCounts(all.metadata),
+  );
+  expect(one.metadata.record_headers[0]).toEqual(
+    all.metadata.record_headers[0],
+  );
+  expect(one.metadata.next_record_header_index).toBe(
+    all.metadata.next_record_header_index,
+  );
+  expect(one.reads).toEqual([]);
+  expect(all.reads).toEqual([[1024, 1024]]);
 });

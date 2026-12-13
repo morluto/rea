@@ -515,6 +515,7 @@ const resolveMftAttributeLists = (
 function* resolveMftAttributeListSteps(
   records: readonly MftRecord[],
   totalSlots: number,
+  baseLimit = records.length,
 ): Generator<number, readonly MftRecord[], MftRecord | null> {
   const decoded = new Map(records.map((record) => [record.index, record]));
   const unavailable = new Set<number>();
@@ -550,8 +551,9 @@ function* resolveMftAttributeListSteps(
   }
 
   const resolved: MftRecord[] = [];
-  for (const base of records) {
+  for (const [ordinal, base] of records.entries()) {
     if (
+      ordinal >= baseLimit ||
       base.baseRecordReference !== null ||
       !base.attributes.some((attribute) => attribute.type === 0x20)
     ) {
@@ -888,6 +890,7 @@ interface MftDecoder {
 class StreamingMftDecoder implements MftDecoder {
   readonly #fileBytes: number;
   readonly #recordHeaderStartOrdinal: number;
+  readonly #recordHeaderResolutionLimit: number;
   readonly #headerPrefix = Buffer.allocUnsafe(NTFS_MFT_MIN_RECORD_BYTES);
   #headerFill = 0;
   #written = 0;
@@ -902,9 +905,14 @@ class StreamingMftDecoder implements MftDecoder {
   readonly #recordHeaders: MftRecord[] = [];
   #nextRecordHeaderIndex: number | null = null;
 
-  constructor(fileBytes: number, recordHeaderStartOrdinal: number) {
+  constructor(
+    fileBytes: number,
+    recordHeaderStartOrdinal: number,
+    recordHeaderResolutionLimit: number,
+  ) {
     this.#fileBytes = fileBytes;
     this.#recordHeaderStartOrdinal = recordHeaderStartOrdinal;
+    this.#recordHeaderResolutionLimit = recordHeaderResolutionLimit;
   }
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
@@ -1002,7 +1010,13 @@ class StreamingMftDecoder implements MftDecoder {
     const inventory = this.#inventory!;
     const { recordBytes } = inventory;
     const totalSlots = Math.floor(this.#fileBytes / recordBytes);
-    const steps = resolveMftAttributeListSteps(this.#recordHeaders, totalSlots);
+    // Retain the entire detail window for reference lookup, but only
+    // resolve links initiated by rows selected for the page.
+    const steps = resolveMftAttributeListSteps(
+      this.#recordHeaders,
+      totalSlots,
+      this.#recordHeaderResolutionLimit,
+    );
     let step = steps.next();
     while (!step.done) {
       const offset = step.value * recordBytes;
@@ -1031,11 +1045,18 @@ class StreamingMftDecoder implements MftDecoder {
 export const createMftDecoder = (
   fileBytes: number,
   recordHeaderStartOrdinal = 0,
+  recordHeaderResolutionLimit = MFT_INLINE_HEADER_LIMIT,
 ): Result<MftDecoder, RegionDecodeFailure> =>
   Number.isSafeInteger(fileBytes) &&
   fileBytes >= 0 &&
   fileBytes <= MFT_MAX_FILE_BYTES
-    ? ok(new StreamingMftDecoder(fileBytes, recordHeaderStartOrdinal))
+    ? ok(
+        new StreamingMftDecoder(
+          fileBytes,
+          recordHeaderStartOrdinal,
+          recordHeaderResolutionLimit,
+        ),
+      )
     : err(
         limit(
           `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(MFT_MAX_FILE_BYTES)}-byte (512 MiB) ceiling`,
