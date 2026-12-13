@@ -239,6 +239,38 @@ describe("createFileStringScanner", () => {
     expect(whole.strings[0]).not.toHaveProperty("window_edge");
   });
 
+  it.each([1, 3, 8])(
+    "keeps a positive prefix when an overlapping run starts at the window origin (chunk %s)",
+    (chunk) => {
+      const bytes = utf16le("aaaa");
+      const options = {
+        minLength: 1,
+        encodings: ["utf-8", "utf-16le"] as FileStringEncoding[],
+        maxStrings: 2,
+        chunk,
+      };
+      const refused = scan(bytes, options);
+      if (!("overflow" in refused)) throw new Error("expected overflow");
+      expect(refused.overflow.completeBefore).toBe(2);
+      const retry = scan(bytes, {
+        ...options,
+        window: { offset: 0, length: 2 },
+      });
+      expect(
+        strings(retry).map(({ encoding, value }) => ({ encoding, value })),
+      ).toEqual([
+        { encoding: "utf-8", value: "a" },
+        { encoding: "utf-16le", value: "a" },
+      ]);
+      expect(
+        strings(retry).some(({ window_edge }) => window_edge === "end"),
+      ).toBe(true);
+      expect(
+        strings(scan(bytes, { ...options, window: { offset: 2, length: 2 } })),
+      ).toHaveLength(2);
+    },
+  );
+
   it("names a fitting window that a mixed-encoding retry admits", () => {
     // Deterministic mix of ASCII, UTF-16LE, UTF-16BE and separator bytes.
     let seed = 7;

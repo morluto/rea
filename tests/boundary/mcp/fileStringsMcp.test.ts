@@ -8,6 +8,7 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -235,4 +236,46 @@ it("refuses a window over the string cap and names a length that fits", async ()
   expect(
     parseEvidence(accepted.structuredContent).normalized_result,
   ).toMatchObject({ summary: { string_count: MAX_FILE_STRINGS } });
+});
+
+it("retries an overlapping-encoding cap with a positive window and advances", async () => {
+  const root = await createTestTempDirectory("rea-file-strings-overlap-");
+  const path = join(root, "overlap.bin");
+  const bytes = Buffer.from("a".repeat(MAX_FILE_STRINGS + 1), "utf16le");
+  await writeFile(path, bytes);
+  const { client } = await connect("file-strings-overlap");
+  const arguments_ = { path, min_length: 1, encodings: ["utf-8", "utf-16le"] };
+  const refused = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: arguments_,
+  });
+  const failure = parseMcpToolError(refused).error;
+  expect(failure.code).toBe("resource_constraint");
+  const limit = analysisParameterLimitSchema.parse(failure.details?.limit);
+  expect(limit.parameter).toBe("length");
+  const fitting = limit.maximum;
+  expect(fitting).toBe((MAX_FILE_STRINGS - 1) * 2);
+  if (typeof fitting !== "number" || fitting <= 0)
+    throw new Error("Expected a positive retry length");
+  const first = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { ...arguments_, length: fitting, detail: "summary" },
+  });
+  expect(first.isError).not.toBe(true);
+  expect(
+    parseEvidence(first.structuredContent).normalized_result,
+  ).toMatchObject({ summary: { string_count: MAX_FILE_STRINGS } });
+  const next = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: {
+      ...arguments_,
+      offset: fitting,
+      length: bytes.length - fitting,
+      detail: "summary",
+    },
+  });
+  expect(next.isError).not.toBe(true);
+  expect(parseEvidence(next.structuredContent).normalized_result).toMatchObject(
+    { summary: { string_count: 3 } },
+  );
 });

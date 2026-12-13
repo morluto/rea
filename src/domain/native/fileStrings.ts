@@ -128,7 +128,7 @@ interface Run {
 
 /** Where the scan stopped because the retained string count reached its cap. */
 export interface FileStringOverflow {
-  /** No string starting before this file offset was dropped. */
+  /** Exclusive end of a fitting prefix; an open run may meet its window edge. */
   readonly completeBefore: number;
 }
 
@@ -156,6 +156,8 @@ export const createFileStringScanner = (options: {
   };
   let overflow: FileStringOverflow | undefined;
   const open = new Set<Run>();
+  let lastFittingEnd = windowStart;
+  let qualifyingOpenRuns = 0;
 
   const begin = (start: number, cutAtStart = false): Run => {
     const run = { start, bytes: 0, characters: 0, value: "", cutAtStart };
@@ -165,6 +167,7 @@ export const createFileStringScanner = (options: {
   const append = (run: Run, codePoint: number, bytes: number) => {
     run.bytes += bytes;
     run.characters += 1;
+    if (run.characters === options.minLength) qualifyingOpenRuns += 1;
     if (run.characters <= MAX_FILE_STRING_VALUE_CHARACTERS)
       run.value += String.fromCodePoint(codePoint);
   };
@@ -175,13 +178,17 @@ export const createFileStringScanner = (options: {
   ): undefined => {
     if (run === undefined) return undefined;
     open.delete(run);
-    if (run.characters < options.minLength || overflow !== undefined)
-      return undefined;
+    const qualifies = run.characters >= options.minLength;
+    if (qualifies) qualifyingOpenRuns -= 1;
+    if (!qualifies || overflow !== undefined) return undefined;
     if (strings.length === maxStrings) {
       let completeBefore = run.start;
       for (const other of open)
         completeBefore = Math.min(completeBefore, other.start);
-      overflow = { completeBefore };
+      overflow = {
+        completeBefore:
+          completeBefore > windowStart ? completeBefore : lastFittingEnd,
+      };
       return undefined;
     }
     const end = run.start + run.bytes;
@@ -346,8 +353,14 @@ export const createFileStringScanner = (options: {
     push(bytes: Uint8Array, offset: number): void {
       // Advance every encoding together, so strings close in byte order and
       // the cap's fitting window counts each encoding's strings up to there.
-      for (let index = 0; index < bytes.length; index += 1)
+      if (overflow !== undefined) return;
+      for (let index = 0; index < bytes.length; index += 1) {
         for (const lane of lanes) lane.push(bytes[index]!, offset + index);
+        if (overflow !== undefined) return;
+        // Ending this prefix would emit each qualifying open run once.
+        if (strings.length + qualifyingOpenRuns <= maxStrings)
+          lastFittingEnd = offset + index + 1;
+      }
     },
     /** Close every lane at the window end. */
     finish():
@@ -356,7 +369,11 @@ export const createFileStringScanner = (options: {
           readonly counts: Readonly<Record<FileStringEncoding, number>>;
         }
       | { readonly overflow: FileStringOverflow } {
-      for (const lane of lanes) lane.end();
+      if (overflow !== undefined) return { overflow };
+      for (const lane of lanes) {
+        lane.end();
+        if (overflow !== undefined) return { overflow };
+      }
       if (overflow !== undefined) return { overflow };
       strings.sort(
         (a, b) =>
