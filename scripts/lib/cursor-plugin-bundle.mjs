@@ -120,40 +120,29 @@ export const cursorPluginBundleIssues = ({
     add("skills.entries");
   if (frontmatter?.name !== CURSOR_PLUGIN_SKILL) add("skill.name");
   if (!isNonemptyString(frontmatter?.description)) add("skill.description");
-  // A shipped analysis command must run the version it ships with, not whatever
-  // `@latest` resolves to, while the documented `setup` update path stays on
-  // `@latest`. A mirror that keeps `@latest` on any other line means the two
-  // generators disagreed.
-  if (typeof skillContent === "string")
-    for (const line of skillContent.split("\n"))
-      if (line.includes("@latest") && !UPDATE_COMMAND.test(line)) {
-        add("skill.specifier");
-        break;
-      }
+  if (
+    typeof skillContent === "string" &&
+    pinnedSkillText(skillContent, "rea-agents", packageVersion) !== skillContent
+  )
+    add("skill.specifier");
   return issues;
 };
 
-/**
- * The Marketplace checkout has no `dist/`, so the pin is derived from
- * `package.json` instead of the built product identity: the same
- * `name@version` the plugin's own `mcp.json` launches.
- *
- * Only the commands that run an analysis are pinned. `npx rea-agents@latest
- * setup` is the documented onboarding and update path and must keep resolving
- * to the newest release, so an instruction that runs setup or repairs a
- * registration stays on `@latest` while every analysis command names the
- * version the plugin ships with.
- */
-const UPDATE_COMMAND = /\bsetup\b/;
+// Only an actual setup invocation follows the update channel; a target or
+// surrounding prose named "setup" does not change an analysis command's pin.
+const SETUP_ARGUMENT = /^[ \t]+setup(?=[ \t\r\n`"';&|()]|$)/u;
+const PACKAGE_NAME_CHARACTER = /[A-Za-z0-9_@./-]/u;
 const pinnedSkillText = (content, packageName, packageVersion) => {
-  const latest = `${packageName}@latest`;
-  const pinned = `${packageName}@${packageVersion}`;
-  return content
-    .split("\n")
-    .map((line) =>
-      UPDATE_COMMAND.test(line) ? line : line.replaceAll(latest, pinned),
+  const latest = packageName + "@latest";
+  const pinned = packageName + "@" + packageVersion;
+  return content.replaceAll(latest, (specifier, offset, source) => {
+    if (
+      (offset > 0 && PACKAGE_NAME_CHARACTER.test(source[offset - 1])) ||
+      SETUP_ARGUMENT.test(source.slice(offset + specifier.length))
     )
-    .join("\n");
+      return specifier;
+    return pinned;
+  });
 };
 
 /** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
