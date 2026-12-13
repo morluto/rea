@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **native:** inspect_plist Evidence names the plist file (format plist, its own sha256) instead of the open executable.
 * **release-exposure:** summary.no_exposure_observed_in_assessed_checks is now nullable. It is null when no check was assessed (previously true). A consumer that read the flag as a strict boolean must treat null as "unknown", not as "no exposure".
 * **javascript:** report React Native bundles, including Hermes bytecode, as application JavaScript ([#15135](https://github.com/morluto/rea/issues/15135))
 * **nuget:** dependency_groups[].dependencies[].development_dependency is removed. Read identity.development_dependency instead.
@@ -400,6 +401,7 @@
 * **native:** honor cancellation during PE alias expansion ([#9063](https://github.com/morluto/rea/issues/9063)) ([7dc0356](https://github.com/morluto/rea/commit/7dc03565311e11401e19e9730ff2c7dd3a907ee3))
 * **native:** keep inspect_macho usable when dyld_info rejects the chained-fixups seg_count ([#15147](https://github.com/morluto/rea/issues/15147)) ([c552392](https://github.com/morluto/rea/commit/c5523922480e7a9e13c7a4732a45e22ed656d2f5))
 * **native:** map delegated procedure_address input errors to caller tool ([#19202](https://github.com/morluto/rea/issues/19202)) ([11d637a](https://github.com/morluto/rea/commit/11d637a182b12a73bb6747abcbebfccfa3a1ef60))
+* **native:** name the inspected plist as the inspect_plist Evidence subject ([#15134](https://github.com/morluto/rea/issues/15134)) ([928c4bf](https://github.com/morluto/rea/commit/928c4bf1b0b2c92177c0fcba2e1d22346e8f54d6))
 * **native:** point unresolved xrefs names at data inventories ([#17127](https://github.com/morluto/rea/issues/17127)) ([14c058f](https://github.com/morluto/rea/commit/14c058fe4a048070471e100c480fd10cd8a27a7d))
 * **native:** read Objective-C metadata strings to their terminator ([#16356](https://github.com/morluto/rea/issues/16356)) ([141803a](https://github.com/morluto/rea/commit/141803ad5e3ed7d1eeccd9042a4470592031ee40))
 * **native:** report mapped WOW64 module paths ([#18622](https://github.com/morluto/rea/issues/18622)) ([56edbda](https://github.com/morluto/rea/commit/56edbda9ac458fa7e28ec9a511fc13347f71beb0))
