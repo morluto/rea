@@ -355,8 +355,9 @@
   },
   "src/hopper/HopperCallerReconciliation.ts": {
     "\"The Hopper caller reconciliation retention allowance\"": {
-      "class": "representation",
-      "reason": "Bounds the expanded caller-reference report at 4 MiB because each edge repeats procedure identities after the bridge's compact scan pages have already been admitted."
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 4 MiB expanded caller-reference report retention budget is a resource policy without a per-call control."
     }
   },
   "src/ida/IdaMcpConnection.ts": {
