@@ -1,4 +1,5 @@
 import type { DecompileDirectoryFunctionRecord } from "../../contracts/decompileDirectory.js";
+import type { PseudocodeRepresentation } from "../../domain/native/pseudocodeRepresentation.js";
 import type { ExportIdentity } from "./exportTree.js";
 
 export interface FunctionBodyFact {
@@ -22,6 +23,8 @@ export const functionFileText = (input: {
   };
   readonly body: FunctionBody;
   readonly identity: ExportIdentity;
+  readonly providerSource?: DecompileDirectoryFunctionRecord["provider_source"];
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation | undefined;
   readonly limitations: readonly string[];
   readonly pseudocode: string;
 }): string => {
@@ -32,8 +35,11 @@ export const functionFileText = (input: {
     ...bodyLines(input.body),
     `// provider: ${headerValue(providerLine(input.identity))}`,
     `// analysis_profile: ${input.identity.analysisProfileDigest ?? "unavailable"}`,
+    `// pseudocode_language: ${headerValue(input.pseudocodeRepresentation?.language ?? "unavailable")}`,
+    `// pseudocode_representation: ${headerValue(input.pseudocodeRepresentation?.representation ?? "unavailable")}`,
+    `// pseudocode_source: ${headerValue(pseudocodeSourceLine(input.providerSource))}`,
     ...limitationLines(input.limitations),
-    "// pseudocode: provider-specific; not original source",
+    "// pseudocode: provider-specific; not original source; .c extension is resume-stable path naming only and does not establish C syntax",
   ];
   return `${lines.join("\n")}\n\n${input.pseudocode}`;
 };
@@ -79,6 +85,11 @@ const limitationLines = (limitations: readonly string[]): readonly string[] => {
 
 const providerLine = (identity: ExportIdentity): string =>
   `${identity.provider.name} ${identity.provider.version ?? "unknown"} (${identity.provider.id})`;
+
+const pseudocodeSourceLine = (
+  source: DecompileDirectoryFunctionRecord["provider_source"],
+): string =>
+  source?.status === "reported" ? source.source.kind : "unavailable";
 
 /** Keep a provider string on one header line without control characters. */
 const headerValue = (value: string): string =>

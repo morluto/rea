@@ -8,6 +8,7 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import type { PseudocodeAbsence } from "../../domain/native/pseudocodeAbsence.js";
+import type { PseudocodeRepresentation } from "../../domain/native/pseudocodeRepresentation.js";
 
 import { ArtifactReaderFailure } from "../../resources/index.js";
 
@@ -494,6 +495,7 @@ type AttemptOutcome =
       readonly providerSource: NonNullable<
         DecompileDirectoryFunctionRecord["provider_source"]
       >;
+      readonly pseudocodeRepresentation?: PseudocodeRepresentation | undefined;
     }
   /** The export ends here, after everything before it is committed. */
   | { readonly kind: "stopped"; readonly error: AnalysisError };
@@ -773,6 +775,9 @@ const settle = async (
           relativePath: outcome.relativePath,
           limitations: outcome.caveats,
           providerSource: outcome.providerSource,
+          ...(outcome.pseudocodeRepresentation === undefined
+            ? {}
+            : { pseudocodeRepresentation: outcome.pseudocodeRepresentation }),
         }),
       );
       failureCode = reason.code;
@@ -788,6 +793,7 @@ const settle = async (
           committed.status === "matched"
             ? { status: "unknown", reason: "existing_file_origin_unknown" }
             : outcome.providerSource,
+        ...pseudocodeRepresentationFields(outcome.pseudocodeRepresentation),
         body: bodyRecord(outcome.body),
         // The header may truncate; the journal keeps the complete list.
         ...(outcome.caveats.length === 0
@@ -1106,6 +1112,9 @@ const observeOne = async (input: {
         limitations: [...new Set([...infoCaveats, ...original.limitations])],
         providerSource: originalSource,
         pseudocodeAbsence: original.pseudocodeAbsence,
+        ...(original.pseudocodeRepresentation === undefined
+          ? {}
+          : { pseudocodeRepresentation: original.pseudocodeRepresentation }),
       }),
     );
     superseded = true;
@@ -1179,6 +1188,12 @@ const observeOne = async (input: {
         ...(decompiled.value.pseudocodeAbsence === undefined
           ? {}
           : { pseudocodeAbsence: decompiled.value.pseudocodeAbsence }),
+        ...(decompiled.value.pseudocodeRepresentation === undefined
+          ? {}
+          : {
+              pseudocodeRepresentation:
+                decompiled.value.pseudocodeRepresentation,
+            }),
       },
       decompiled.value.pseudocodeAbsence,
     );
@@ -1196,6 +1211,8 @@ const observeOne = async (input: {
       procedure: input.procedure,
       body: body.fact,
       identity: input.identity,
+      providerSource: observationSource,
+      pseudocodeRepresentation: decompiled.value.pseudocodeRepresentation,
       limitations: caveats,
       pseudocode,
     }),
@@ -1209,6 +1226,7 @@ const observeOne = async (input: {
     body: body.fact,
     caveats,
     providerSource: observationSource,
+    pseudocodeRepresentation: decompiled.value.pseudocodeRepresentation,
   });
 };
 
@@ -1503,6 +1521,20 @@ const fitInlineFailure = (
     : undefined;
 };
 
+const pseudocodeRepresentationFields = (
+  representation: PseudocodeRepresentation | undefined,
+): Pick<
+  DecompileDirectoryFunctionRecord,
+  "pseudocode_language" | "pseudocode_representation"
+> => ({
+  ...(representation?.language === undefined
+    ? {}
+    : { pseudocode_language: representation.language }),
+  ...(representation?.representation === undefined
+    ? {}
+    : { pseudocode_representation: representation.representation }),
+});
+
 const failureRecord = (
   procedure: SelectedProcedure,
   body: FunctionBody,
@@ -1513,6 +1545,7 @@ const failureRecord = (
     readonly limitations?: readonly string[];
     readonly providerSource?: DecompileDirectoryFunctionRecord["provider_source"];
     readonly pseudocodeAbsence?: DecompileDirectoryFunctionRecord["pseudocode_absence"];
+    readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   } = {},
 ): DecompileDirectoryFunctionRecord => ({
   address: procedure.address,
@@ -1523,6 +1556,7 @@ const failureRecord = (
   ...(options.providerSource === undefined
     ? {}
     : { provider_source: options.providerSource }),
+  ...pseudocodeRepresentationFields(options.pseudocodeRepresentation),
   ...(options.pseudocodeAbsence === undefined
     ? {}
     : { pseudocode_absence: options.pseudocodeAbsence }),

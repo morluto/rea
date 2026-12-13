@@ -16,6 +16,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { Evidence, EvidenceLocation } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { PseudocodeAbsence } from "../domain/native/pseudocodeAbsence.js";
+import type { PseudocodeRepresentation } from "../domain/native/pseudocodeRepresentation.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { err, type Result } from "../domain/result.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -40,6 +41,7 @@ export type KunaAnswerSource =
 export interface KunaAnswer {
   readonly result: JsonValue;
   readonly pseudocodeAbsence?: PseudocodeAbsence;
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   readonly source: KunaAnswerSource | null;
   readonly files?: readonly KunaProjectFileSpan[];
   readonly locations: readonly EvidenceLocation[];
@@ -263,10 +265,14 @@ export const buildKunaExecution = (
       ...(answer.pseudocodeAbsence === undefined
         ? {}
         : { pseudocodeAbsence: answer.pseudocodeAbsence }),
+      ...(answer.pseudocodeRepresentation === undefined
+        ? {}
+        : { pseudocodeRepresentation: answer.pseudocodeRepresentation }),
       // Kuna's identity is in the analysis profile; the raw result records
       // only where file-backed text came from.
       ...(source === null &&
       answer.pseudocodeAbsence === undefined &&
+      answer.pseudocodeRepresentation === undefined &&
       answer.referenceSource === undefined &&
       answer.stringSource === undefined
         ? {}
@@ -275,6 +281,11 @@ export const buildKunaExecution = (
               ...(answer.pseudocodeAbsence === undefined
                 ? {}
                 : { pseudocode_absence: answer.pseudocodeAbsence }),
+              ...(answer.pseudocodeRepresentation === undefined
+                ? {}
+                : {
+                    pseudocode_representation: answer.pseudocodeRepresentation,
+                  }),
               ...(source === null
                 ? {}
                 : {

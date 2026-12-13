@@ -313,12 +313,18 @@ exhausted, remains unresolved.
 pseudocode file per analyzed function and returns only a manifest: counts, the
 output directory, capped failure reasons, provider identity, and the
 analysis-profile digest. The manifest and `decompile-index.json` do not contain
-pseudocode. Each file records the provider name, canonical address, inclusive
-body ranges when `procedure_info` supplies them, and the `procedure_info` and
-pseudocode limitations for that function. Header values are abbreviated to
-2,000 characters per value and the joined limitation line to 4,000 characters;
-the index retains the complete selected names, addresses, provider facts and
-caveats. Failure details retain at most 32 rows within 2,048 JSON-encoded
+pseudocode. Function files use resume-stable `.c` naming that does not establish
+C syntax; providers may emit Rust-like or other provider-specific pseudocode.
+Each file header records the provider name, canonical address, inclusive
+body ranges when `procedure_info` supplies them, the provider-reported
+`pseudocode_language`, `pseudocode_representation`, and `pseudocode_source`
+(`unavailable` when the provider does not establish them), and the
+`procedure_info` and pseudocode limitations for that function. Header values are
+abbreviated to 2,000 characters per value and the joined limitation line to 4,000
+characters; the index retains the complete selected names, addresses, provider
+facts (`provider_source`, and optional `pseudocode_language` and
+`pseudocode_representation` when established), and caveats. Failure details
+retain at most 32 rows within 2,048 JSON-encoded
 UTF-8 bytes; names may be omitted to keep complete addresses and reasons. The
 index retains every failure and its complete observed name.
 The manifest reports the procedure-inventory limitations of the current call in
