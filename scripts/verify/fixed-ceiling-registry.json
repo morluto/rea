@@ -353,6 +353,12 @@
       "reason": "Fallback fixed parser syntax ceiling (such as 128 tokens per PTX parameter declaration) so unmapped parser BinaryResourceFailure values stay inside the Result error contract."
     }
   },
+  "src/hopper/HopperCallerReconciliation.ts": {
+    "\"The Hopper caller reconciliation retention allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the expanded caller-reference report at 4 MiB because each edge repeats procedure identities after the bridge's compact scan pages have already been admitted."
+    }
+  },
   "src/ida/IdaMcpConnection.ts": {
     "{ ...outputLimit.ceiling, narrowing: \"Request a smaller result from IDA, such as a narrower address range or fewer items.\", }": {
       "class": "protocol",
