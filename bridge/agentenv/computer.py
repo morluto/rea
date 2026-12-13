@@ -52,6 +52,10 @@ def _stop_at_eof(eof: threading.Event) -> None:
 
 def main(argv: list[str]) -> int:
     protocol = _protocol()
+    if len(argv) not in (2, 3):
+        _say(protocol, {"error": f"usage: {os.path.basename(__file__)} <bundle folder> [task]; "
+                                 f"received {max(len(argv) - 1, 0)} arguments"})
+        return 2
     bundle, task = argv[1], argv[2] if len(argv) > 2 else "smoke"
     try:
         from agent_env.bundle import run_bundle

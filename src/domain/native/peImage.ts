@@ -18,7 +18,6 @@ import {
 import {
   declaredFileRange,
   BinaryFormatFailure,
-  BinaryReader,
   type BinaryContainer,
   type ImageSection,
 } from "../binaryContainer.js";
@@ -80,12 +79,6 @@ const admitPeHeaderEvidence = (
   requireFileRange(fileSize, BigInt(pe), 24n, "PE signature and COFF header");
   return pe;
 };
-
-const peHeaderOffset = (reader: BinaryReader): number =>
-  admitPeHeaderEvidence(
-    parseMzHeaderEvidence(reader.bytes),
-    reader.bytes.length,
-  );
 
 /** Declared PE fields retained by their parsing owner for format consumers. */
 export type PeImageSection = Extract<
@@ -384,12 +377,8 @@ export const readPeImage = (
   bytes: Buffer,
   sections: PeSectionAdmission = "mapped",
 ): PeImage => {
-  const reader = new BinaryReader(bytes, true, "pe");
-  const records = readPeImageRecords(
-    peHeaderOffset(reader),
-    bytes.length,
-    sections,
-  );
+  const pe = admitPeHeaderEvidence(parseMzHeaderEvidence(bytes), bytes.length);
+  const records = readPeImageRecords(pe, bytes.length, sections);
   let next = records.next();
   while (!next.done) {
     const { offset, size } = next.value;

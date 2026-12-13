@@ -1499,6 +1499,20 @@ it("keeps directory and link-only symlink TOC records without heap bodies", asyn
   }
 });
 
+const expectPausedMemberCancellation = async (
+  stream: Readable,
+  controller: AbortController,
+): Promise<void> => {
+  // Wait for buffered output without consuming the paused stream.
+  await expect.poll(() => stream.readableLength).toBeGreaterThan(0);
+  const closed = new Promise<unknown>((resolve) => {
+    stream.once("close", () => resolve(stream.errored));
+  });
+  controller.abort(new Error("caller stopped"));
+  await expect(closed).resolves.toMatchObject({ reason: "cancelled" });
+  expect(stream.destroyed).toBe(true);
+};
+
 it("cancels a paused memory-backed payload member before it is read", async () => {
   const decoded = 1024 * 1024;
   const { reader, entries } = await entriesOf(
@@ -1511,14 +1525,7 @@ it("cancels a paused memory-backed payload member before it is read", async () =
     expect(big).toBeDefined();
     const controller = new AbortController();
     const stream = await reader.open(big!, controller.signal);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(stream.readableLength).toBeGreaterThan(0);
-    const closed = new Promise<unknown>((resolve) => {
-      stream.once("close", () => resolve(stream.errored));
-    });
-    controller.abort(new Error("caller stopped"));
-    await expect(closed).resolves.toMatchObject({ reason: "cancelled" });
-    expect(stream.destroyed).toBe(true);
+    await expectPausedMemberCancellation(stream, controller);
   } finally {
     await reader.close();
   }
@@ -1540,14 +1547,7 @@ it("cancels a paused zlib member after its archived range is read", async () => 
     expect(member).toBeDefined();
     const controller = new AbortController();
     const stream = await reader.open(member!, controller.signal);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(stream.readableLength).toBeGreaterThan(0);
-    const closed = new Promise<unknown>((resolve) => {
-      stream.once("close", () => resolve(stream.errored));
-    });
-    controller.abort(new Error("caller stopped"));
-    await expect(closed).resolves.toMatchObject({ reason: "cancelled" });
-    expect(stream.destroyed).toBe(true);
+    await expectPausedMemberCancellation(stream, controller);
   } finally {
     await reader.close();
   }

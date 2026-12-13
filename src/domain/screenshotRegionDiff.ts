@@ -20,6 +20,13 @@ interface ScreenshotPixels extends ScreenshotDimensions {
   readonly rgba: Buffer;
 }
 
+const fullImageRegion = ({ width, height }: ScreenshotDimensions) => ({
+  x: 0,
+  y: 0,
+  width,
+  height,
+});
+
 // Reserve input and result records with a fixed-shape representation estimate.
 // The PNG owner includes this reservation in its existing memory allowance.
 const SCREENSHOT_REGION_METADATA_BYTES = 1024n;
@@ -35,25 +42,20 @@ export const admitScreenshotRegions = (
   maxPixelVisits: number,
 ): void => {
   let regionPixelVisits = 0n;
+  const images = [
+    ["before", fullImageRegion(beforePlan)],
+    ["after", fullImageRegion(afterPlan)],
+  ] as const;
   for (const [index, region] of regions.entries()) {
-    for (const [field, plan] of [
-      ["before", beforePlan],
-      ["after", afterPlan],
-    ] as const) {
-      if (
-        !containsScreenshotRegion(
-          { x: 0, y: 0, width: plan.width, height: plan.height },
-          region,
-        )
-      )
+    for (const [field, image] of images)
+      if (!containsScreenshotRegion(image, region))
         throw new AnalysisInputError("compare_web_screenshots", undefined, [
           {
             path: ["regions", index],
             reason: "out_of_range",
-            message: `Region must fit within the ${field} PNG dimensions (${String(plan.width)} x ${String(plan.height)}).`,
+            message: `Region must fit within the ${field} PNG dimensions (${String(image.width)} x ${String(image.height)}).`,
           },
         ]);
-    }
     regionPixelVisits += BigInt(region.width) * BigInt(region.height);
   }
   if (
@@ -92,12 +94,7 @@ export const compareScreenshotRegions = (
   threshold: number,
   regions?: readonly WebScreenshotRegion[],
 ) => {
-  const full = compareRegion(before, after, threshold, {
-    x: 0,
-    y: 0,
-    width: before.width,
-    height: before.height,
-  });
+  const full = compareRegion(before, after, threshold, fullImageRegion(before));
   const { region: _region, ...metrics } = full;
   const context = {
     ...metrics,

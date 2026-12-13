@@ -770,23 +770,14 @@ export const decodeBaml = (
         if (section !== undefined && section.keyDepth > 0)
           section.keyDepth -= 1;
         break;
-      case RECORD.DefAttributeKeyString: {
-        const valueId = cursor.i16();
-        const valuePosition = cursor.i32();
-        section?.keys.push({
-          key: stringValue(valueId),
-          valuePosition,
-          statics: [],
-          attached: false,
-        });
-        break;
-      }
+      case RECORD.DefAttributeKeyString:
       case RECORD.DefAttributeKeyType: {
-        const typeId = cursor.i16();
-        cursor.u8();
+        const valueId = cursor.i16();
+        const isType = type === RECORD.DefAttributeKeyType;
+        if (isType) cursor.u8();
         const valuePosition = cursor.i32();
         section?.keys.push({
-          key: `{x:Type ${typeName(typeId)}}`,
+          key: isType ? `{x:Type ${typeName(valueId)}}` : stringValue(valueId),
           valuePosition,
           statics: [],
           attached: false,
@@ -1025,6 +1016,8 @@ export const decodeBaml = (
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
   if (unbalanced > 0) coverage.recordOmission("records outside an element");
   if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
+  if (undecodedCustomValues > 0)
+    coverage.recordOmission("undecoded binary-serialized values");
   const root = elements[0];
   const rootClass =
     root !== undefined &&

@@ -44,7 +44,7 @@ import {
   type AgentBudgetDelivery,
 } from "../domain/agentResultBudget.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
-import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
+import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import { retainedEvidenceLink } from "./retainedEvidenceResource.js";
 import {
   boundedFailureSummary,

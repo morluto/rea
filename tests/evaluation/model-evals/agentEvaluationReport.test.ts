@@ -38,6 +38,42 @@ it("reports only rejected fixture outcomes, preserving their order", () => {
   );
 });
 
+it("reports non-zero client exits by recorded code, apart from rejected checks", () => {
+  const passing = {
+    id: "passing-fixture",
+    ...routingSuccess,
+    factualCorrectness: "passed" as const,
+  };
+  // Row recorded when a client rejected the launch arguments before any turn.
+  const clientExit = {
+    id: "rejected-launch",
+    exitCode: 2,
+    naturalUse: false,
+    correctFirstTool: false,
+    repeatedCallCount: 0,
+    inputValidationFailureCount: 0,
+    requiredToolSubsequenceMet: true,
+    inputTokens: 0,
+    answerHeuristicsMet: false,
+    epistemicCuePresent: false,
+    factualCorrectness: "failed" as const,
+  };
+
+  expect(() => assertAgentEvaluationReportPassed([clientExit])).toThrow(
+    /^Agent client exited non-zero \(exitCode and stderr are in the report\): rejected-launch \(exit 2\)$/u,
+  );
+  expect(() =>
+    assertAgentEvaluationReportPassed([
+      clientExit,
+      { ...passing, id: "incorrect-fixture", factualCorrectness: "failed" },
+      passing,
+      { ...passing, id: "exit-after-answer", exitCode: 1 },
+    ]),
+  ).toThrow(
+    /^Agent client exited non-zero \(exitCode and stderr are in the report\): rejected-launch \(exit 2\), exit-after-answer \(exit 1\); Agent routing\/workflow\/answer checks failed: incorrect-fixture$/u,
+  );
+});
+
 describe("scoped factual report", () => {
   it("requires a validated target clarification and zero REA calls for the negative route", () => {
     const clarification = {
