@@ -205,7 +205,7 @@ it("does not renew or issue a receipt for a retained bundle with a mismatched di
   const first = await run();
   const path = first.evidence_bundle!.path;
   const original = await readFile(path);
-  const old = new Date(Date.now() - 60_000);
+  const old = new Date(Math.floor(Date.now() / 1_000) * 1_000 - 60_000);
 
   // A parseable but changed file is still an explicit input to the view.
   await writeFile(path, Buffer.concat([original, Buffer.from("\n")]));
