@@ -274,6 +274,7 @@ export interface ArtifactReader {
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
+    | "axml"
     | "tar"
     | "ar"
     | "dotnet-resources"

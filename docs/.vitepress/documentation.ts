@@ -432,6 +432,121 @@ export const documentationSections = [
   {
     text: "Packages and metadata",
     items: [
+      {
+        text: "Offline API contract inventory",
+        source: "api-contracts.md",
+        route: "/api-contracts",
+      },
+      {
+        text: "CycloneDX dependencies",
+        source: "guides/native/cyclonedx-view.md",
+        route: "/cyclonedx-view",
+      },
+      {
+        text: "Maven POM and Gradle module metadata",
+        source: "maven-gradle-metadata.md",
+        route: "/maven-gradle-metadata",
+      },
+      {
+        text: "Release exposure",
+        source: "release-exposure.md",
+        route: "/release-exposure",
+      },
+      {
+        text: "Model file declarations",
+        source: "model-artifacts.md",
+        route: "/model-artifacts",
+      },
+      {
+        text: "Python packaged applications",
+        source: "python-packaged-applications.md",
+        route: "/python-packaged-applications",
+      },
+      {
+        text: "Debian package inspection",
+        source: "deb-package.md",
+        route: "/deb-package",
+      },
+      {
+        text: "CPython pyc inspection",
+        source: "python-pyc.md",
+        route: "/python-pyc",
+      },
+      {
+        text: "Erlang BEAM files",
+        source: "erlang-beam.md",
+        route: "/erlang-beam",
+      },
+      {
+        text: "Godot PCK archives",
+        source: "godot-pck.md",
+        route: "/godot-pck",
+      },
+      {
+        text: "UnityFS AssetBundle archives",
+        source: "unityfs.md",
+        route: "/unityfs",
+      },
+      {
+        text: "iNES containers",
+        source: "ines-containers.md",
+        route: "/ines-containers",
+      },
+      {
+        text: "Nintendo DS ROMs",
+        source: "guides/firmware/nds-roms.md",
+        route: "/nds-roms",
+      },
+      {
+        text: "Sega Mega Drive ROMs",
+        source: "guides/firmware/mega-drive-roms.md",
+        route: "/mega-drive-roms",
+      },
+      {
+        text: "Nintendo 64 ROMs",
+        source: "guides/firmware/n64-roms.md",
+        route: "/n64-roms",
+      },
+      {
+        text: "WeChat mini-program wxapkg archives",
+        source: "wxapkg.md",
+        route: "/wxapkg",
+      },
+      {
+        text: "Android binary XML (AXML)",
+        source: "guides/android/axml.md",
+        route: "/axml",
+      },
+      {
+        text: "macOS flat installer packages",
+        source: "macos-pkg.md",
+        route: "/macos-pkg",
+      },
+      {
+        text: "ISO 9660 disc images",
+        source: "guides/firmware/iso9660-images.md",
+        route: "/iso9660-images",
+      },
+      {
+        text: "tar and gzip-compressed tar archives",
+        source: "tar-archives.md",
+        route: "/tar-archives",
+      },
+      {
+        text: "Nintendo Switch NSO and NRO executables",
+        source: "guides/firmware/switch-executables.md",
+        route: "/switch-executables",
+      },
+      {
+        text: "GPU asset headers: DDS, GLB, KTX and KTX2",
+        source: "gpu-asset-headers.md",
+        route: "/gpu-asset-headers",
+      },
+      {
+        text: "Media and cache asset headers: Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline caches",
+        source: "media-asset-headers.md",
+        route: "/media-asset-headers",
+      },
       guideAtRoute("Offline API contract inventory", "/api-contracts"),
       guideAtRoute(
         "CycloneDX dependencies",

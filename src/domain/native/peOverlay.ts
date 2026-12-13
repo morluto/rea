@@ -84,6 +84,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "godot-pck",
   "unityfs",
   "wxapkg",
+  "axml",
   "uimage",
   "mcuboot",
   "nso",
