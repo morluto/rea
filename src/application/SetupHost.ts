@@ -1,3 +1,4 @@
+import { validateSetupPythonExecutable } from "./SetupPythonEnvironment.js";
 import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -212,6 +213,8 @@ export const systemSetupHost = (
     macosVersion: () => doctorHost.macosVersion(),
     linuxDistribution,
     close: () => cleanup.close(),
+    validatePythonExecutable: (path) =>
+      Promise.resolve(validateSetupPythonExecutable(path, platform)),
     initialSetupState: async (
       scope?: DoctorScope,
     ): Promise<SetupInitialState> => {

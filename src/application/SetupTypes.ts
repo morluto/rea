@@ -160,6 +160,10 @@ export interface SetupHost {
   validateSkillDirectories(
     clientIds: readonly string[],
   ): Promise<Result<void, SetupSkillInstallError>>;
+  /** The host owns path syntax, regular-file and executable admission. */
+  validatePythonExecutable(
+    path: string,
+  ): Promise<Result<void, { readonly reason: "invalid_path" | "unavailable" }>>;
   installSkill(clientIds: readonly string[]): Promise<SkillInstallResult>;
   doctor(scope?: DoctorScope): Promise<Awaited<ReturnType<typeof runDoctor>>>;
   /** Present where setup can prepare this host for desktop builds. */

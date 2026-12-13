@@ -1,9 +1,27 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  absoluteCallerPath,
+  isQualifiedCallerPath,
+} from "../filesystem/callerPath.js";
+import {
+  isExecutableFileSync,
+  isRegularFileSync,
+} from "../filesystem/regularFileProbe.js";
+import { err, ok, type Result } from "../domain/result.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { findExecutableOnPath } from "../process/executableSearch.js";
+
+/** Validate a caller-selected executable without running it or changing its path. */
+export const validateSetupPythonExecutable = (
+  path: string,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): Result<void, { readonly reason: "invalid_path" | "unavailable" }> => {
+  if (!isQualifiedCallerPath(path, platform))
+    return err({ reason: "invalid_path" });
+  const available =
+    platform === "win32" ? isRegularFileSync(path) : isExecutableFileSync(path);
+  return available ? ok(undefined) : err({ reason: "unavailable" });
+};
 
 /** An executable `uv` in one of the installer's usual directories. */
 const findUvInDirectories = (
@@ -12,15 +30,9 @@ const findUvInDirectories = (
 ): string | undefined => {
   const name = platform === "win32" ? "uv.exe" : "uv";
   for (const directory of directories) {
-    if (directory.length === 0 || !isAbsolute(directory)) continue;
-    const candidate = absoluteCallerPath(`${directory}/${name}`);
-    try {
-      if (platform !== "win32") accessSync(candidate, constants.X_OK);
-      if (statSync(candidate, { throwIfNoEntry: false })?.isFile() === true)
-        return candidate;
-    } catch {
-      // Not executable here; try the next directory.
-    }
+    if (!isQualifiedCallerPath(directory, platform)) continue;
+    const candidate = absoluteCallerPath(directory + "/" + name, { platform });
+    if (validateSetupPythonExecutable(candidate, platform).ok) return candidate;
   }
   return undefined;
 };
@@ -33,12 +45,11 @@ export const resolveUvPythonPath = (
   environment: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): string | undefined => {
-  if (
-    typeof environment.REA_PWNTOOLS_PYTHON === "string" &&
-    isAbsolute(environment.REA_PWNTOOLS_PYTHON)
-  ) {
-    return environment.REA_PWNTOOLS_PYTHON;
-  }
+  const selected = environment.REA_PWNTOOLS_PYTHON;
+  if (selected !== undefined && selected !== "")
+    return validateSetupPythonExecutable(selected, platform).ok
+      ? selected
+      : undefined;
 
   const userProfile = environment.USERPROFILE ?? environment.HOME ?? "";
   const fallbacks =
@@ -62,10 +73,7 @@ export const resolveUvPythonPath = (
       timeout: 5000,
       env: environment as NodeJS.ProcessEnv,
     }).trim();
-    if (output.length > 0 && isAbsolute(output)) {
-      accessSync(output, constants.X_OK);
-      return output;
-    }
+    if (validateSetupPythonExecutable(output, platform).ok) return output;
   } catch {
     // uv not working or no python installed under uv.
   }

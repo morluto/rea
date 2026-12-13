@@ -329,8 +329,9 @@ const runSetupCommand = async (
   const journey = createSetupJourney();
   const hasExplicitScope = setupHasExplicitScope(options);
 
-  let selectedRuntime = options.runtime;
-  let selectedPythonRunner = options.pythonRunner;
+  let selectedRuntime = options.runtime ?? (options.quick ? "node" : undefined);
+  let selectedPythonRunner =
+    options.pythonRunner ?? (options.quick ? "standard" : undefined);
 
   if (
     interactive &&

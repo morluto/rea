@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Configure setup with an installed Node or Bun runtime and a selected Python environment. Refuse unavailable interpreters before registration writes, clear saved Python selection when disabled, and apply quick-mode defaults. [#6923](https://github.com/morluto/rea/pull/6923). Thanks @Ercaner1988.
+
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
 
 ### Highlights

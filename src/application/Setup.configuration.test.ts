@@ -1,3 +1,4 @@
+import { err } from "../domain/result.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -854,7 +855,7 @@ it("discloses the selected catalog profile before applying it with the family sc
 });
 
 describe("setup python runner configuration", () => {
-  it("clears REA_PWNTOOLS_PYTHON and sets REA_PYTHON_RUNNER to none when pythonRunner is none", async () => {
+  it("masks saved Python selection when the none runner is chosen", async () => {
     const host = new FakeSetupHost();
     host.doctorHealthy = true;
     host.skill = "unchanged";
@@ -890,11 +891,11 @@ describe("setup python runner configuration", () => {
     expect(applied.status).toBe("ready");
     expect(host.configuredProviderEnvironments).toHaveLength(1);
     const configured = host.configuredProviderEnvironments[0];
-    expect(configured?.REA_PYTHON_RUNNER).toBe("none");
-    expect(configured?.REA_PWNTOOLS_PYTHON).toBeUndefined();
+    expect(configured?.REA_PWNTOOLS_PYTHON).toBe("");
+    expect(host.validatedPythonPaths).toEqual([]);
   });
 
-  it("sets REA_PYTHON_RUNNER to uv and populates REA_PWNTOOLS_PYTHON when uvPythonPath is provided", async () => {
+  it("validates and preserves the selected uv Python executable", async () => {
     const host = new FakeSetupHost();
     host.doctorHealthy = true;
     host.skill = "unchanged";
@@ -919,7 +920,93 @@ describe("setup python runner configuration", () => {
     expect(applied.status).toBe("ready");
     expect(host.configuredProviderEnvironments).toHaveLength(1);
     const configured = host.configuredProviderEnvironments[0];
-    expect(configured?.REA_PYTHON_RUNNER).toBe("uv");
+    expect(host.validatedPythonPaths).toEqual(["/path/to/uv/python"]);
     expect(configured?.REA_PWNTOOLS_PYTHON).toBe("/path/to/uv/python");
   });
+});
+
+it.each(["missing", "unavailable", "invalid_path"] as const)(
+  "refuses %s uv selection before planning or applying setup",
+  async (reason) => {
+    const host = new FakeSetupHost();
+    host.doctorHealthy = true;
+    host.skill = "unchanged";
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
+    if (reason !== "missing") host.pythonValidation = err({ reason });
+    const result = await runSetup(
+      {
+        ...options(true),
+        clientIds: ["cursor"],
+        pythonRunner: "uv",
+        ...(reason === "missing" ? {} : { uvPythonPath: "/selected/python" }),
+      },
+      host,
+    );
+    expect(result.status).toBe("needs_human");
+    expect(result.plannedActions).toEqual([]);
+    expect(host.configurations).toBe(0);
+    expect(host.hopperInstalls).toBe(0);
+    expect(host.skillInstalls).toBe(0);
+    expect(host.validatedPythonPaths).toEqual(
+      reason === "missing" ? [] : ["/selected/python"],
+    );
+  },
+);
+
+it("preserves an existing Python selection for the standard runner", async () => {
+  const host = new FakeSetupHost();
+  host.doctorHealthy = true;
+  host.skill = "unchanged";
+  host.clients = [cursorClient({ configPath: "/cursor.json" })];
+  const initial = host.initialSetupState;
+  host.initialSetupState = async (scope) => ({
+    ...(await initial(scope)),
+    providerEnvironment: { REA_PWNTOOLS_PYTHON: "/selected/python" },
+  });
+  const result = await runSetup(
+    {
+      ...options(true),
+      clientIds: ["cursor"],
+      pythonRunner: "standard",
+    },
+    host,
+  );
+  expect(result.status).toBe("ready");
+  expect(host.configuredProviderEnvironments[0]?.REA_PWNTOOLS_PYTHON).toBe(
+    "/selected/python",
+  );
+  expect(host.validatedPythonPaths).toEqual([]);
+});
+
+it("validates a Windows interpreter through the selected host", async () => {
+  const host = new FakeSetupHost("win32");
+  host.doctorHealthy = true;
+  host.skill = "unchanged";
+  host.clients = [cursorClient({ configPath: "/cursor.json" })];
+  const python = "C:\\Python\\python.exe";
+  const result = await runSetup(
+    {
+      ...options(true),
+      clientIds: ["cursor"],
+      pythonRunner: "uv",
+      uvPythonPath: python,
+    },
+    host,
+  );
+  expect(result.status).toBe("ready");
+  expect(host.validatedPythonPaths).toEqual([python]);
+  expect(host.configuredProviderEnvironments[0]?.REA_PWNTOOLS_PYTHON).toBe(
+    python,
+  );
+});
+
+it("refuses a missing alternate runtime on Windows", () => {
+  expect(
+    currentClientRegistrationCommand({
+      platform: "win32",
+      entrypointPath: "C:\\rea\\dist\\cli.js",
+      environment: { PATH: "", Path: "", PATHEXT: ".EXE" },
+      runtime: process.versions.bun === undefined ? "bun" : "node",
+    }),
+  ).toEqual([]);
 });

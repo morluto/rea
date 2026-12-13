@@ -144,7 +144,7 @@ export const defaultClientRegistrationBlocker = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): string | undefined => {
   if (command.length === 0)
-    return "REA could not determine persistent paths for the current runtime and REA entrypoint. Run the installed REA CLI from outside the session directory, then retry.";
+    return "REA could not determine persistent paths for the selected runtime and REA entrypoint. Make the runtime available on PATH and run the installed REA CLI from outside the session directory, then retry.";
   if (platform === "win32")
     return packagePrivateLauncherBlocker(
       command,
@@ -158,14 +158,14 @@ const resolveRuntimeExecutable = (
   currentExecPath: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-): string => {
+): string | undefined => {
   if (runtime === javaScriptRuntime(process.versions).id) {
     return currentExecPath;
   }
-  return findExecutableOnPath(runtime, environment, platform) ?? runtime;
+  return findExecutableOnPath(runtime, environment, platform);
 };
 
-/** Bind the selected REA entrypoint to the runtime already executing setup. */
+/** Bind the selected REA entrypoint to the chosen installed runtime. */
 export const currentClientRegistrationCommand = (
   selection: {
     readonly platform?: NodeJS.Platform;
@@ -174,7 +174,7 @@ export const currentClientRegistrationCommand = (
     readonly runtime?: "node" | "bun" | undefined;
   } = {},
 ): readonly string[] => {
-  // The registration names this process's runtime, so it defaults to this host.
+  // Omitting a selection preserves the runtime of this host.
   const platform = selection.platform ?? HOST_PLATFORM.platform;
   const environment = selection.environment ?? process.env;
   const entrypointPath = Object.hasOwn(selection, "entrypointPath")
@@ -192,13 +192,15 @@ export const currentClientRegistrationCommand = (
     );
     if (managed !== undefined) return aubeShimRegistration(managed);
   }
+  const selectedExecutable = resolveRuntimeExecutable(
+    targetRuntime,
+    process.execPath,
+    environment,
+    platform,
+  );
+  if (selectedExecutable === undefined) return [];
   const runtime = registrationRuntimePath(
-    resolveRuntimeExecutable(
-      targetRuntime,
-      process.execPath,
-      environment,
-      platform,
-    ),
+    selectedExecutable,
     targetRuntime,
     environment,
     platform,

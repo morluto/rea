@@ -225,6 +225,26 @@ const runSetupWorkflow = async (
   if (unsupported !== undefined) return fail(unsupported);
   const initialState = await host.initialSetupState(options.readinessScope);
   let { hopperPath, providerEnvironment } = initialState;
+  if (options.pythonRunner === "uv") {
+    const selected =
+      options.uvPythonPath ?? providerEnvironment.REA_PWNTOOLS_PYTHON;
+    if (selected === undefined || selected === "")
+      return fail(
+        "Choose an available uv Python interpreter, or select the standard or none Python runner, then retry setup.",
+      );
+    const validation = await host.validatePythonExecutable(selected);
+    if (!validation.ok)
+      return fail(
+        "The selected uv Python interpreter is not an available executable. Choose an available interpreter, or select the standard or none Python runner, then retry setup.",
+      );
+    providerEnvironment = {
+      ...providerEnvironment,
+      REA_PWNTOOLS_PYTHON: selected,
+    };
+  } else if (options.pythonRunner === "none") {
+    // A blank override masks both an inherited and a saved interpreter.
+    providerEnvironment = { ...providerEnvironment, REA_PWNTOOLS_PYTHON: "" };
+  }
   const discovery = await discoverSetupState({
     host,
     providerConfigured: initialState.providerConfigured,
@@ -247,23 +267,6 @@ const runSetupWorkflow = async (
       ...providerEnvironment,
       REA_MCP_TOOL_CATALOG_PROFILE: options.toolCatalogProfile,
     };
-  if (options.pythonRunner === "uv")
-    providerEnvironment = {
-      ...providerEnvironment,
-      REA_PYTHON_RUNNER: "uv",
-      ...(options.uvPythonPath !== undefined &&
-      providerEnvironment.REA_PWNTOOLS_PYTHON === undefined
-        ? { REA_PWNTOOLS_PYTHON: options.uvPythonPath }
-        : {}),
-    };
-  else if (options.pythonRunner === "none") {
-    const { REA_PWNTOOLS_PYTHON: _omittedPython, ...rest } =
-      providerEnvironment;
-    providerEnvironment = {
-      ...rest,
-      REA_PYTHON_RUNNER: "none",
-    };
-  }
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
   // Only an explicit request selects an installation this host cannot run;

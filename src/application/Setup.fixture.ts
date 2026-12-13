@@ -63,6 +63,9 @@ export class FakeSetupHost implements SetupHost {
   configurations = 0;
   skillInstalls = 0;
   skillDirectoryValidations: Array<readonly string[]> = [];
+  validatedPythonPaths: string[] = [];
+  pythonValidation: Awaited<ReturnType<SetupHost["validatePythonExecutable"]>> =
+    ok(undefined);
   doctorCalls = 0;
   doctorScopes: Array<DoctorScope | undefined> = [];
   checkedHopperPaths: Array<string | undefined> = [];
@@ -153,6 +156,10 @@ export class FakeSetupHost implements SetupHost {
   ): Promise<Result<void, SetupSkillInstallError>> => {
     this.skillDirectoryValidations.push(clientIds);
     return Promise.resolve(ok(undefined));
+  };
+  validatePythonExecutable: SetupHost["validatePythonExecutable"] = (path) => {
+    this.validatedPythonPaths.push(path);
+    return Promise.resolve(this.pythonValidation);
   };
   installSkill = () => {
     this.skillInstalls += 1;
