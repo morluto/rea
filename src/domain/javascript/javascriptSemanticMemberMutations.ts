@@ -410,6 +410,12 @@ const localPropertyMethods = (
 type AccessorEffectOperand =
   | { readonly kind: "escape"; readonly node: t.Node }
   | {
+      readonly kind: "store";
+      readonly node: t.Node;
+      readonly path: PropertyPath;
+      readonly target: t.MemberExpression;
+    }
+  | {
       readonly kind: "write" | "delete";
       readonly node: t.Node;
       readonly key: PropertyPath[number];
@@ -533,6 +539,14 @@ const accessorEffectOperands = (
     }
     for (const execution of javaScriptExecutions(node, parent))
       apply(execution);
+    for (const source of semanticIterationSources(node, parent))
+      if (source.kind === "reference-store" && source.target !== undefined)
+        operands.push({
+          kind: "store",
+          node: source.node,
+          path: source.projection,
+          target: source.target,
+        });
     for (const source of semanticPropertyReadSources(node, parent))
       operands.push({
         kind: "read",
@@ -614,6 +628,15 @@ export function* collectSemanticMemberMutationsSteps(
       t.isNewExpression(expression) ? undefined : expression,
     ).references;
   };
+  const referenceStoreEscapes = (target: t.MemberExpression): boolean =>
+    state.escapingReferenceStores.has(target) ||
+    (localPropertyMethods(
+      target.object,
+      [semanticStaticPropertyKey(target.property, target.computed)],
+      "set",
+      state,
+      accessorKeyMayExist,
+    )?.length ?? 1) > 0;
   const markPropertyReadEffects = (
     site: t.Node,
     root: t.Node,
@@ -694,6 +717,11 @@ export function* collectSemanticMemberMutationsSteps(
               continue;
             }
             if (
+              operand.kind === "store" &&
+              !referenceStoreEscapes(operand.target)
+            )
+              continue;
+            if (
               operand.kind === "read" &&
               ((!operand.invoke &&
                 !accessorKeyMayExist(operand.path.at(-1), "get")) ||
@@ -710,11 +738,15 @@ export function* collectSemanticMemberMutationsSteps(
               const targetRoot = receiverReference
                 ? selectedRoot
                 : reference.node;
-              const target = receiverReference
-                ? [...receiver, ...reference.path]
-                : reference.path;
+              const target = [
+                ...(receiverReference
+                  ? [...receiver, ...reference.path]
+                  : reference.path),
+                ...(operand.kind === "store" ? operand.path : []),
+              ];
               if (
                 operand.kind === "escape" ||
+                operand.kind === "store" ||
                 reference.escapes ||
                 t.isSuper(operand.node)
               )
@@ -2409,19 +2441,7 @@ export function* collectSemanticMemberMutationsSteps(
         if (
           source.kind === "reference-store" &&
           source.target !== undefined &&
-          !state.escapingReferenceStores.has(source.target) &&
-          (localPropertyMethods(
-            source.target.object,
-            [
-              semanticStaticPropertyKey(
-                source.target.property,
-                source.target.computed,
-              ),
-            ],
-            "set",
-            state,
-            accessorKeyMayExist,
-          )?.length ?? 1) === 0
+          !referenceStoreEscapes(source.target)
         )
           continue;
         deferIterable({

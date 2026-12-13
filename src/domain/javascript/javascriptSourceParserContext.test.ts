@@ -531,6 +531,24 @@ it.each([
 });
 
 it.each([
+  ["", "external.slot = this.owner", "unknown"],
+  ["", "external.slot = 0", "commonjs-loader"],
+  ["const local = {}", "local.slot = this.owner", "commonjs-loader"],
+  [
+    "const local = {set slot(value) { observe(value) }}",
+    "local.slot = this.owner",
+    "unknown",
+  ],
+])("tracks references stored by a getter: %s; %s", (setup, store, loader) => {
+  const { required, state } = unboundRequireCall(
+    `${setup}; const box={owner:module,get value(){${store}}}; void box.value; require('fs');`,
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
   ["this.owner.exports={}", "const copy={...box}", "commonjs-loader"],
   ["this.owner.require=custom", "const {value}=box", "unknown"],
   ["delete this.relay", "void box.value", "commonjs-loader"],
