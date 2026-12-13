@@ -58,6 +58,8 @@
 
 - Suggest an available provider when the selected provider cannot perform an operation. Recovery preserves explicit raw-load choices and uses each adapter's command names. [#17439](https://github.com/morluto/rea/pull/17439). Thanks @2SinceJuly.
 
+- Limit unauthenticated Hopper bridge requests and release rejected connections so the owner can connect. [#19333](https://github.com/morluto/rea/pull/19333). Thanks @RafuCyberSec.
+
 - Bound desktop application pages by serialized size while retaining oversized selected rows, IDs, filters and continuation. [#18565](https://github.com/morluto/rea/pull/18565). Thanks @ShuaixinHuang.
 
 - Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
