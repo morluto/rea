@@ -37,6 +37,7 @@ export interface JavaScriptSdkClientSummary {
   readonly origins: readonly string[];
   readonly exported_clients: readonly {
     readonly export_name: string;
+    readonly binding_id?: string;
     readonly origin: string | null;
   }[];
   readonly reexported_clients?: readonly {

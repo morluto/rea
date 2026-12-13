@@ -135,7 +135,13 @@ export const resolveBundleClientSdkFindings = <
   const markersByUnitProfile = new Map<string, Set<string>>();
   const exportedByUnit = new Map<
     string,
-    Map<string, Map<string, string | null>>
+    Map<
+      string,
+      Map<
+        string,
+        { readonly origin: string | null; readonly bindingId: string }
+      >
+    >
   >();
   const reexportedByUnit = new Map<
     string,
@@ -181,7 +187,10 @@ export const resolveBundleClientSdkFindings = <
           byProfile.set(summary.profile, exportsMap);
         }
         for (const exported of summary.exported_clients)
-          exportsMap.set(exported.export_name, exported.origin);
+          exportsMap.set(exported.export_name, {
+            origin: exported.origin,
+            bindingId: exported.binding_id ?? exported.export_name,
+          });
       }
       if ((summary.reexported_clients?.length ?? 0) > 0) {
         let byProfile = reexportedByUnit.get(unit.id);
@@ -236,7 +245,9 @@ export const resolveBundleClientSdkFindings = <
         readonly sourceId: string;
         readonly origin: string | null;
         readonly matchedClient: boolean;
+        readonly ambiguous?: false;
       }
+    | { readonly ambiguous: true }
     | undefined => {
     if (specifier === undefined || importedName === undefined) return undefined;
     const initialTarget = resolveRelativeUnitId(
@@ -252,6 +263,15 @@ export const resolveBundleClientSdkFindings = <
     ];
     const visited = new Set<string>();
     let markerUnitId: string | undefined;
+    const bindings = new Map<
+      string,
+      {
+        readonly sourceId: string;
+        readonly origin: string | null;
+        readonly matchedClient: boolean;
+      }
+    >();
+    let unresolved = false;
     while (queue.length > 0) {
       const current = queue.shift()!;
       const visitKey = compositeKey([current.unitId, current.name]);
@@ -260,18 +280,22 @@ export const resolveBundleClientSdkFindings = <
       const exportsMap = exportedByUnit.get(current.unitId)?.get(profile);
       if (exportsMap !== undefined) {
         if (exportsMap.has(current.name)) {
-          return {
+          const exported = exportsMap.get(current.name)!;
+          bindings.set(compositeKey([current.unitId, exported.bindingId]), {
             sourceId: current.unitId,
-            origin: exportsMap.get(current.name) ?? null,
+            origin: exported.origin,
             matchedClient: true,
-          };
+          });
+          continue;
         }
         if (current.name === "*" && exportsMap.size === 1) {
-          return {
+          const exported = exportsMap.values().next().value!;
+          bindings.set(compositeKey([current.unitId, exported.bindingId]), {
             sourceId: current.unitId,
-            origin: [...exportsMap.values()][0] ?? null,
+            origin: exported.origin,
             matchedClient: true,
-          };
+          });
+          continue;
         }
       }
       if (
@@ -285,7 +309,14 @@ export const resolveBundleClientSdkFindings = <
           .get(current.unitId)
           ?.get(profile)
           ?.has(current.name) === true;
-      if (localShadows) continue;
+      if (localShadows) {
+        bindings.set(visitKey, {
+          sourceId: current.unitId,
+          origin: null,
+          matchedClient: false,
+        });
+        continue;
+      }
       const reexportsMap = reexportedByUnit.get(current.unitId)?.get(profile);
       const forwarded = reexportsMap?.get(current.name);
       if (forwarded !== undefined) {
@@ -298,9 +329,10 @@ export const resolveBundleClientSdkFindings = <
         );
         if (nextUnit !== undefined) {
           queue.push({ unitId: nextUnit, name: forwarded.source_name });
-        }
+        } else unresolved = true;
         continue;
       }
+      if (current.name === "default") continue;
       const wildcards = wildcardsByUnit.get(current.unitId)?.get(profile) ?? [];
       for (const wildSpec of wildcards) {
         const nextUnit = resolveRelativeUnitId(
@@ -312,8 +344,15 @@ export const resolveBundleClientSdkFindings = <
         );
         if (nextUnit !== undefined) {
           queue.push({ unitId: nextUnit, name: current.name });
-        }
+        } else unresolved = true;
       }
+    }
+    // Resolve identities before selecting a client: distinct exports stay ambiguous
+    // even when they point at the same service; a diamond may reach one binding twice.
+    if (unresolved || bindings.size > 1) return { ambiguous: true };
+    if (bindings.size === 1) {
+      const binding = bindings.values().next().value!;
+      return binding.matchedClient ? binding : undefined;
     }
     return markerUnitId === undefined
       ? undefined
@@ -345,6 +384,7 @@ export const resolveBundleClientSdkFindings = <
         endpoint.binding_evidence.import_specifier,
         endpoint.binding_evidence.imported_name,
       );
+      if (resolvedImport?.ambiguous === true) return endpoint;
       const bundleOrigin = uniqueOriginFor(profile);
       const literalFactory =
         endpoint.binding_evidence.origin_source === "literal-factory";
@@ -406,7 +446,8 @@ export const resolveBundleClientSdkFindings = <
         deferred.import_specifier,
         deferred.imported_name,
       );
-      if (resolvedImport === undefined) continue;
+      if (resolvedImport === undefined || resolvedImport.ambiguous === true)
+        continue;
       // Table `.from(...)` chains require a proven exported client binding across chunks;
       // `.rpc(...)` also accepts an imported binding from a chunk carrying Supabase runtime markers.
       const isTableChain =

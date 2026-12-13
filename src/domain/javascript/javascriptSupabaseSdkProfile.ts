@@ -357,6 +357,7 @@ const HTTP_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 interface ClientBindingFact {
+  readonly bindingId?: string;
   readonly explicitFactory: boolean;
   readonly origin: string | null;
 }
@@ -382,37 +383,6 @@ const isSupabasePackage = (specifier: string): boolean =>
     (pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`),
   );
 
-const KNOWN_FOREIGN_PACKAGES: ReadonlySet<string> = new Set([
-  "knex",
-  "pg",
-  "postgres",
-  "mysql",
-  "mysql2",
-  "sqlite3",
-  "better-sqlite3",
-  "redis",
-  "@redis/client",
-  "ioredis",
-  "typeorm",
-  "sequelize",
-  "mongoose",
-  "drizzle-orm",
-  "@prisma/client",
-  "prisma",
-  "kysely",
-  "@mikro-orm/core",
-  "objection",
-  "@sanity/client",
-  "contentful",
-  "firebase",
-  "firebase-admin",
-  "appwrite",
-  "pocketbase",
-  "axios",
-  "got",
-  "ky",
-]);
-
 const BUNDLED_RUNTIME_MARKERS = [
   "@supabase/supabase-js",
   "@supabase/ssr",
@@ -424,20 +394,18 @@ const BUNDLED_RUNTIME_MARKERS = [
   "X-Client-Info",
 ] as const;
 
-const isKnownForeignPackage = (specifier: string): boolean => {
-  for (const pkg of KNOWN_FOREIGN_PACKAGES) {
-    if (specifier === pkg || specifier.startsWith(`${pkg}/`)) return true;
-  }
-  return false;
-};
+const isLocalModuleSpecifier = (specifier: string): boolean =>
+  [".", "/", "@/", "~/", "#"].some((prefix) => specifier.startsWith(prefix));
 
 const isExternalForeignBinding = (
   binding: JavaScriptSemanticBindingState | undefined,
 ): boolean =>
   binding !== undefined &&
   binding.runtimeImport &&
-  binding.directOrigins.some((origin) =>
-    isKnownForeignPackage(origin.specifier),
+  binding.directOrigins.some(
+    (origin) =>
+      !isLocalModuleSpecifier(origin.specifier) &&
+      !isSupabasePackage(origin.specifier),
   );
 
 /** Extract a clean HTTP(S) origin without credentials, path, or query. */
@@ -789,16 +757,21 @@ const classifyClientFactoryCall = (
       isSupabasePackage(origin.specifier),
     ) === true;
 
-  if (importedFromSupabase || SUPABASE_EXPLICIT_FACTORIES.has(shortName)) {
+  if (importedFromSupabase)
     return { explicitFactory: true, origin: literalOrigin ?? null };
-  }
-  if (shortName === "createClient") {
+  if (
+    SUPABASE_EXPLICIT_FACTORIES.has(shortName) ||
+    shortName === "createClient"
+  ) {
+    // Names and unrelated file markers cannot establish a locally bound factory.
     if (
       hostedOrigin ||
       looksLikeSupabaseKey(secondArg) ||
-      (hasBundledRuntimeMarker && unwrapped.arguments.length >= 2)
+      (calleeBinding === undefined &&
+        hasBundledRuntimeMarker &&
+        unwrapped.arguments.length >= 2)
     )
-      return { explicitFactory: true, origin: literalOrigin ?? null };
+      return { explicitFactory: false, origin: literalOrigin ?? null };
     return undefined;
   }
   // Minified factory call: Ve("https://<ref>.supabase.co", "eyJ...")
@@ -835,7 +808,7 @@ export const createSupabaseSdkScan = (
   const discoveredOrigins = new Set<string>();
   const foreignBindings = new Set<string>();
   const clientBindings = new Map<string, ClientBindingFact>();
-  const exportedClients = new Map<string, string | null>();
+  const exportedClients = new Map<string, ClientBindingFact>();
   const reexportedClients = new Map<
     string,
     { readonly source_specifier: string; readonly source_name: string }
@@ -892,11 +865,15 @@ export const createSupabaseSdkScan = (
     const existing = clientBindings.get(bindingId);
     if (existing !== undefined) {
       clientBindings.set(bindingId, {
+        bindingId: existing.bindingId ?? fact.bindingId ?? bindingId,
         explicitFactory: existing.explicitFactory || fact.explicitFactory,
         origin: existing.origin ?? fact.origin,
       });
     } else {
-      clientBindings.set(bindingId, fact);
+      clientBindings.set(bindingId, {
+        ...fact,
+        bindingId: fact.bindingId ?? bindingId,
+      });
     }
     if (fact.origin !== null) discoveredOrigins.add(fact.origin);
   };
@@ -938,15 +915,28 @@ export const createSupabaseSdkScan = (
     }
   }
 
-  const recordExport = (name: string, origin: string | null): void => {
+  const recordExport = (name: string, fact: ClientBindingFact): void => {
     const existing = exportedClients.get(name);
-    if (existing === undefined || existing === null)
-      exportedClients.set(name, origin);
+    if (existing === undefined || existing.origin === null)
+      exportedClients.set(name, fact);
   };
 
   const resolveBindingClient = (
     node: t.Node,
   ): ClientBindingFact | undefined => {
+    const unwrapped = unwrapJavaScriptExpression(node).node;
+    if (t.isIdentifier(unwrapped)) {
+      const binding = resolveSemanticBindingState(
+        index.bindings,
+        unwrapped,
+        unwrapped.name,
+      );
+      const fact =
+        binding === undefined
+          ? undefined
+          : clientBindings.get(binding.bindingId);
+      if (fact !== undefined) return fact;
+    }
     const resolved = resolveStableExpression(node, index);
     if (resolved === undefined) return undefined;
     const direct = classifyClientFactoryCall(
@@ -998,14 +988,17 @@ export const createSupabaseSdkScan = (
       const sourceSpecifier = node.source?.value;
       if (t.isVariableDeclaration(node.declaration)) {
         for (const declarator of node.declaration.declarations) {
-          if (!t.isIdentifier(declarator.id)) continue;
-          const fact = resolveBindingClient(declarator.id);
-          if (fact !== undefined) recordExport(declarator.id.name, fact.origin);
-          else {
-            const target = resolveImportTarget(declarator.id);
-            if (target !== undefined)
-              reexportedClients.set(declarator.id.name, target);
-            else localExports.add(declarator.id.name);
+          for (const identifier of Object.values(
+            t.getBindingIdentifiers(declarator.id),
+          )) {
+            const fact = resolveBindingClient(identifier);
+            if (fact !== undefined) recordExport(identifier.name, fact);
+            else {
+              const target = resolveImportTarget(identifier);
+              if (target !== undefined)
+                reexportedClients.set(identifier.name, target);
+              else localExports.add(identifier.name);
+            }
           }
         }
       } else if (
@@ -1045,7 +1038,7 @@ export const createSupabaseSdkScan = (
         }
         const fact = resolveBindingClient(spec.local);
         if (fact !== undefined) {
-          recordExport(exported, fact.origin);
+          recordExport(exported, fact);
           continue;
         }
         const target = resolveImportTarget(spec.local);
@@ -1057,7 +1050,7 @@ export const createSupabaseSdkScan = (
     if (t.isExportDefaultDeclaration(node)) {
       const fact = resolveBindingClient(node.declaration);
       if (fact !== undefined) {
-        recordExport("default", fact.origin);
+        recordExport("default", fact);
         return;
       }
       const target = resolveImportTarget(node.declaration);
@@ -1080,7 +1073,7 @@ export const createSupabaseSdkScan = (
       if (exportName === undefined) return;
       const fact = resolveBindingClient(node.right);
       if (fact !== undefined) {
-        recordExport(exportName, fact.origin);
+        recordExport(exportName, fact);
         return;
       }
       const target = resolveImportTarget(node.right);
@@ -1171,7 +1164,15 @@ export const createSupabaseSdkScan = (
       importSpecifier !== undefined && origin !== undefined
         ? (origin.importedPath[0] ?? "*")
         : undefined;
+    const resolved = resolveStableExpression(unwrapped, index);
+    const knownNonClient =
+      binding !== undefined &&
+      client === undefined &&
+      importSpecifier === undefined &&
+      resolved !== undefined &&
+      !t.isIdentifier(resolved);
     return {
+      ...(knownNonClient ? { foreign: true } : {}),
       ...(binding === undefined ? {} : { binding }),
       ...(client === undefined ? {} : { client }),
       ...(importSpecifier === undefined ? {} : { importSpecifier }),
@@ -1301,7 +1302,10 @@ export const createSupabaseSdkScan = (
         const key = receiverKey(resolution);
         return (
           resolution.client !== undefined ||
-          resolution.mentionsSupabase ||
+          (resolution.mentionsSupabase &&
+            (resolution.binding === undefined ||
+              (resolution.importSpecifier !== undefined &&
+                isLocalModuleSpecifier(resolution.importSpecifier)))) ||
           (resolution.importSpecifier !== undefined &&
             isSupabasePackage(resolution.importSpecifier)) ||
           (key !== null && corroboratedReceivers.has(key))
@@ -1661,7 +1665,13 @@ export const createSupabaseSdkScan = (
                   .sort(([left], [right]) =>
                     compareUnicodeCodePoints(left, right),
                   )
-                  .map(([export_name, origin]) => ({ export_name, origin })),
+                  .map(([export_name, fact]) => ({
+                    export_name,
+                    origin: fact.origin,
+                    ...(fact.bindingId === undefined
+                      ? {}
+                      : { binding_id: fact.bindingId }),
+                  })),
                 ...(reexportedList.length === 0
                   ? {}
                   : { reexported_clients: reexportedList }),

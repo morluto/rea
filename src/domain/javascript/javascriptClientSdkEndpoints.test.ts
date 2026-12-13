@@ -713,3 +713,110 @@ describe("supabase-js client SDK static endpoint detection", () => {
     });
   });
 });
+
+it.each([
+  'function createBrowserClient(){return {rpc(){return 1}}} const database=createBrowserClient(); database.rpc("local_only");',
+  'function createServerClient(){return {rpc(){return 1}}} const database=createServerClient(); database.rpc("local_only");',
+  'const marker="StorageClient"; function createClient(){return {rpc(){return 1}}} const database=createClient("https://api.example.test", "plain-key"); database.rpc("local_only");',
+  'import supabase from "unlisted-client-sdk"; supabase.from("local_only").select("*");',
+  'const supabase={rpc(){return 1}}; supabase.rpc("local_only");',
+  'const local={functions:{invoke(){return 1}}}; local.functions.invoke("local_only");',
+  'const local={storage:{from(){return {upload(){return 1}}}}}; local.storage.from("bucket").upload("local_only", file);',
+])(
+  "does not establish SDK provenance from local names or unrelated imports: %s",
+  (source) => {
+    expect(sdkEndpoints(source)).toEqual([]);
+  },
+);
+
+it.each([
+  [
+    'export * from "./one.js"; export * from "./two.js";',
+    'export const db = createClient("https://same.supabase.co", "eyJ1.a.b");',
+  ],
+  [
+    'export * from "./one.js"; export const { db } = localObject;',
+    "export const unused = 1;",
+  ],
+  [
+    'export * from "./one.js"; export const [db] = localArray;',
+    "export const unused = 1;",
+  ],
+])(
+  "does not promote ambiguous or destructured-shadowed exports",
+  (barrel, second) => {
+    const sources = [
+      [
+        "one.js",
+        'import { createClient } from "@supabase/supabase-js"; export const db = createClient("https://same.supabase.co", "key");',
+      ],
+      ["two.js", second],
+      ["index.js", barrel],
+      ["consumer.js", 'import { db } from "./index.js"; db.rpc("ping");'],
+    ];
+    const units = sources.map(([id, source]) => {
+      const analyzed = analyzeJavaScriptStaticSource(source!);
+      return {
+        id: id!,
+        endpoints: analyzed.endpoints,
+        sdkClients: analyzed.sdk_clients ?? [],
+        deferredCalls: analyzed.deferred_sdk_calls ?? [],
+      };
+    });
+    expect(resolveBundleClientSdkFindings(units).at(-1)?.promotedCalls).toEqual(
+      [],
+    );
+  },
+);
+
+it("deduplicates a diamond that forwards the same client binding", () => {
+  const sources = [
+    [
+      "client.js",
+      'import { createClient } from "@supabase/supabase-js"; export const db = createClient("https://same.supabase.co", "key");',
+    ],
+    ["one.js", 'export { db } from "./client.js";'],
+    ["two.js", 'export { db } from "./client.js";'],
+    ["index.js", 'export * from "./one.js"; export * from "./two.js";'],
+    ["consumer.js", 'import { db } from "./index.js"; db.rpc("ping");'],
+  ];
+  const units = sources.map(([id, source]) => {
+    const analyzed = analyzeJavaScriptStaticSource(source!);
+    return {
+      id: id!,
+      endpoints: analyzed.endpoints,
+      sdkClients: analyzed.sdk_clients ?? [],
+      deferredCalls: analyzed.deferred_sdk_calls ?? [],
+    };
+  });
+  expect(
+    resolveBundleClientSdkFindings(units).at(-1)?.promotedCalls[0]
+      ?.resolvedValue,
+  ).toBe("https://same.supabase.co/rest/v1/rpc/ping");
+});
+
+it("deduplicates differently named exports of the same original client", () => {
+  const sources = [
+    [
+      "client.js",
+      'import { createClient } from "@supabase/supabase-js"; const real = createClient("https://same.supabase.co", "key"); const alias = real; export { real as x, alias as y };',
+    ],
+    ["one.js", 'export { x as db } from "./client.js";'],
+    ["two.js", 'export { y as db } from "./client.js";'],
+    ["index.js", 'export * from "./one.js"; export * from "./two.js";'],
+    ["consumer.js", 'import { db } from "./index.js"; db.rpc("ping");'],
+  ];
+  const units = sources.map(([id, source]) => {
+    const analyzed = analyzeJavaScriptStaticSource(source!);
+    return {
+      id: id!,
+      endpoints: analyzed.endpoints,
+      sdkClients: analyzed.sdk_clients ?? [],
+      deferredCalls: analyzed.deferred_sdk_calls ?? [],
+    };
+  });
+  expect(
+    resolveBundleClientSdkFindings(units).at(-1)?.promotedCalls[0]
+      ?.resolvedValue,
+  ).toBe("https://same.supabase.co/rest/v1/rpc/ping");
+});
