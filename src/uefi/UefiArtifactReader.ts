@@ -29,6 +29,7 @@ import {
   readArtifactFileChunks,
   streamChunkToBuffer,
 } from "../resources/index.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const volumePath = (offset: number): string => `firmware-volume-${hex(offset)}`;
 
@@ -50,7 +51,7 @@ export class UefiArtifactReader implements ArtifactReader {
   readonly #entries = new Map<string, ArtifactEntry>();
   readonly #ownsSource: boolean;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(
     private readonly path: string,
@@ -398,11 +399,7 @@ export class UefiArtifactReader implements ArtifactReader {
 
   async close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= this.#closeSource().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeSource());
   }
 
   async #closeSource(): Promise<void> {

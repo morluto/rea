@@ -18,15 +18,8 @@ import {
 } from "../playwrightTrace/playwrightTrace.js";
 import { playwrightTraceViewRequestSchema } from "../playwrightTrace/playwrightTraceQuery.js";
 import { ok } from "../result.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
@@ -109,8 +102,17 @@ export const playwrightTraceViewItemsSchema = z.union([
   z.array(traceStreamSchema.partial().required(requiredFields.streams)),
   z.array(traceDiagnosticSchema.partial().required(requiredFields.diagnostics)),
 ]);
-const readReport = createAnalysisViewResultReader(playwrightTraceSchema);
 type View = z.output<typeof playwrightTraceViewRequestSchema>;
+const eventTextPage = (text: string, offset: number, limit: number) =>
+  analysisTextPage(text, offset, limit, "Recorded event text");
+
+const eventTextPreview = (text: string | null) => {
+  if (text === null) return null;
+  const page = eventTextPage(text, 0, 256);
+  if (!page.ok) throw page.error;
+  return { ...page.value.item, coverage: page.value.coverage };
+};
+
 const createEventProjector = (
   view: Extract<View, { collection: "events" }>,
 ) => {
@@ -127,16 +129,7 @@ const createEventProjector = (
   const preview =
     view.fields === undefined || view.fields.includes("text_preview");
   return (row: PlaywrightTrace["events"][number]) => {
-    let text_preview:
-      | (z.output<typeof analysisTextPageItemSchema> & {
-          coverage: z.output<typeof analysisViewCoverageSchema>;
-        })
-      | null = null;
-    if (preview && row.text !== null) {
-      const page = analysisTextPage(row.text, 0, 256, "Recorded event text");
-      if (!page.ok) throw page.error;
-      text_preview = { ...page.value.item, coverage: page.value.coverage };
-    }
+    const text_preview = preview ? eventTextPreview(row.text) : null;
     return {
       ...pickFields(row, selected),
       ...(preview ? { text_preview } : {}),
@@ -311,12 +304,7 @@ const selectEventText = (
       "Choose a retained event with interpreted text; events without a text value remain unknown.",
       "event_id",
     );
-  const page = analysisTextPage(
-    event.text,
-    view.offset,
-    view.limit,
-    "Recorded event text",
-  );
+  const page = eventTextPage(event.text, view.offset, view.limit);
   if (!page.ok) return page;
   return ok({
     items: [
@@ -327,55 +315,46 @@ const selectEventText = (
 };
 
 /** Counts do not materialize stream/member/event arrays into the initial agent response. */
-export const projectPlaywrightTraceView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView | View>(
-    admitted,
-    "summary",
-    "playwright-trace",
-  );
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Playwright trace inventories support summary and playwright-trace pages.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const {
-    streams,
-    members,
-    events: _events,
-    diagnostics,
-    limitations,
-    ...metadata
-  } = parsed.value;
-  const context = {
-    ...metadata,
-    counts: {
-      streams: streams.length,
-      members: members.length,
-      diagnostics: diagnostics.length,
-    },
-  };
-  const shared = {
-    ...viewParentIdentity(parent, PLAYWRIGHT_TRACE_OPERATION),
-    limitations: boundedViewLimitations(parent, limitations),
-    unknowns: [
-      "Recording completeness and cross-stream ordering remain unknown. Resource contents are not decoded.",
-    ],
-  };
-  if (view.kind === "summary")
-    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
-  const page = {
-    ...shared,
-    ...context,
-    kind: "playwright-trace" as const,
-    view,
-  };
-  if (view.collection === "event-text") {
-    const text = selectEventText(parsed.value, view);
-    return text.ok ? ok({ ...page, ...text.value }) : text;
-  }
-  return ok({ ...page, ...selectRows(parsed.value, view, page) });
-};
+export const projectPlaywrightTraceView = createReportProjector(
+  playwrightTraceSchema,
+  ["summary", "playwright-trace"],
+  "Playwright trace inventories support summary and playwright-trace pages.",
+  (parent, view: SummaryAnalysisView | View, retainedReport) => {
+    const {
+      streams,
+      members,
+      events: _events,
+      diagnostics,
+      limitations,
+      ...metadata
+    } = retainedReport;
+    const context = {
+      ...metadata,
+      counts: {
+        streams: streams.length,
+        members: members.length,
+        diagnostics: diagnostics.length,
+      },
+    };
+    const shared = {
+      ...viewParentIdentity(parent, PLAYWRIGHT_TRACE_OPERATION),
+      limitations: boundedViewLimitations(parent, limitations),
+      unknowns: [
+        "Recording completeness and cross-stream ordering remain unknown. Resource contents are not decoded.",
+      ],
+    };
+    if (view.kind === "summary")
+      return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
+    const page = {
+      ...shared,
+      ...context,
+      kind: "playwright-trace" as const,
+      view,
+    };
+    if (view.collection === "event-text") {
+      const text = selectEventText(retainedReport, view);
+      return text.ok ? ok({ ...page, ...text.value }) : text;
+    }
+    return ok({ ...page, ...selectRows(retainedReport, view, page) });
+  },
+);

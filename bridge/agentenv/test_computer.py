@@ -164,6 +164,16 @@ class ComputerHelperTests(unittest.TestCase):
     def test_no_computer_keeps_exit_two(self):
         self.run_helper(no_computer=True)
 
+    def test_wrong_argument_count_prints_one_error_line_and_exits_2(self):
+        for arguments in ([], ["bundle", "task", "extra"]):
+            with self.subTest(count=len(arguments)):
+                done = subprocess.run([sys.executable, "-I", str(HELPER), *arguments],
+                                      capture_output=True, text=True, timeout=60, check=False)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertEqual(done.stderr, "")
+                self.assertEqual(json.loads(done.stdout), {
+                    "error": f"usage: computer.py <bundle folder> [task]; received {len(arguments)} arguments"})
+
 
 if __name__ == "__main__":
     unittest.main()

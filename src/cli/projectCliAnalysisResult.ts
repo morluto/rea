@@ -150,13 +150,10 @@ export const projectCliCommandOutput = <Output>(
   if (!isRecord(candidate)) return output;
   if (typeof candidate.code === "string" && isRecord(candidate.details))
     return projectErrorRecord(candidate, context) as Output;
-  if (
-    isRecord(candidate.error) &&
-    typeof candidate.error.code === "string" &&
-    isRecord(candidate.error.details)
-  ) {
-    const nested = projectErrorRecord(candidate.error, context);
-    return nested === candidate.error
+  const { error } = candidate;
+  if (isRecord(error) && typeof error.code === "string") {
+    const nested = projectErrorRecord(error, context);
+    return nested === error
       ? output
       : ({ ...candidate, error: nested } as Output);
   }
@@ -653,9 +650,7 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
       cannotSatisfy(value, nested),
     );
   if (def.type !== "object") return false;
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    return true;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return true;
   const shape = def.shape as Record<string, z.ZodType>;
   const strict =
     (def.catchall as z.ZodType | undefined)?._zod.def.type === "never";
@@ -663,10 +658,10 @@ const cannotSatisfy = (value: unknown, option: z.ZodType): boolean => {
   return (
     Object.entries(shape).some(
       ([key, field]) =>
-        field._zod.optin === undefined && !Object.hasOwn(record, key),
+        field._zod.optin === undefined && !Object.hasOwn(value, key),
     ) ||
-    (strict && Object.keys(record).some((key) => !Object.hasOwn(shape, key))) ||
-    literals.some(([key, values]) => !values.has(record[key] as never))
+    (strict && Object.keys(value).some((key) => !Object.hasOwn(shape, key))) ||
+    literals.some(([key, values]) => !values.has(value[key] as never))
   );
 };
 
@@ -721,16 +716,10 @@ const recordedControlValues = (
       if (option !== undefined) pending.push([value, option]);
     } else if (def.type === "array" && Array.isArray(value)) {
       for (const item of value) pending.push([item, def.element as z.ZodType]);
-    } else if (
-      def.type === "object" &&
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
+    } else if (def.type === "object" && isRecord(value)) {
       const shape = def.shape as Record<string, z.ZodType>;
-      const record = value as Record<string, unknown>;
       for (const [key, field] of Object.entries(shape))
-        if (Object.hasOwn(record, key)) pending.push([record[key], field]);
+        if (Object.hasOwn(value, key)) pending.push([value[key], field]);
     }
   }
   return found;

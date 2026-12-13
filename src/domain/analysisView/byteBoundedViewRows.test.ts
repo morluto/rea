@@ -252,3 +252,28 @@ it("retains the oversized-final-row flag only in contracts that expose it", () =
   });
   expect(flat).not.toHaveProperty("byte_limited");
 });
+
+it("reuses ordered candidate indices without reading the skipped prefix", () => {
+  const visited: string[] = [];
+  const indices = new Proxy([1, 4, 7, 9], {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) visited.push(key);
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const page = selectByteBoundedViewRows(
+    Array.from({ length: 10 }, (_, index) => index),
+    { offset: 1, limit: 2 },
+    {
+      candidateIndices: indices,
+      matches: undefined,
+      project: (row) => row,
+    },
+    owner,
+  );
+  expect(page).toEqual({
+    ok: true,
+    value: { rows: [4, 7], total: 4, byte_limited: false },
+  });
+  expect(visited).toEqual(["1", "2"]);
+});

@@ -18,6 +18,7 @@ import {
 } from "../parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 /** Image4 DER nesting. Real containers sit well under this. */
 export const IMAGE4_MAX_DEPTH = 32;
@@ -276,13 +277,7 @@ const readExact = async (
   offset: number,
   length: number,
 ): Promise<Buffer> => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset + length > source.length
-  )
+  if (!isSafeByteRange(offset, length) || offset + length > source.length)
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} extends past the ${source.length}-byte file.`,

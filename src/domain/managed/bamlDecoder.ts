@@ -1016,6 +1016,8 @@ export const decodeBaml = (
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
   if (unbalanced > 0) coverage.recordOmission("records outside an element");
   if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
+  if (undecodedCustomValues > 0)
+    coverage.recordOmission("undecoded binary-serialized values");
   const root = elements[0];
   const rootClass =
     root !== undefined &&

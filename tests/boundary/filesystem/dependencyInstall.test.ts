@@ -16,6 +16,10 @@ const sourceRoot = process.cwd();
 const fixture = async (
   installedVersion?: string,
   omitDevDependency = false,
+  integrities?: {
+    readonly locked: string | undefined;
+    readonly installed: string | undefined;
+  },
 ) => {
   const root = await createTestTempDirectory("rea-deps-");
   await mkdir(join(root, "node_modules"));
@@ -27,7 +31,10 @@ const fixture = async (
           dependencies: { alpha: "1.0.0" },
           devDependencies: { beta: "2.0.0" },
         },
-        "node_modules/alpha": { version: "1.0.0" },
+        "node_modules/alpha": {
+          version: "1.0.0",
+          integrity: integrities?.locked,
+        },
         "node_modules/beta": { version: "2.0.0" },
       },
     }),
@@ -36,7 +43,10 @@ const fixture = async (
     join(root, "node_modules", ".package-lock.json"),
     JSON.stringify({
       packages: {
-        "node_modules/alpha": { version: installedVersion ?? "1.0.0" },
+        "node_modules/alpha": {
+          version: installedVersion ?? "1.0.0",
+          integrity: integrities?.installed,
+        },
         ...(omitDevDependency
           ? {}
           : { "node_modules/beta": { version: "2.0.0" } }),
@@ -291,3 +301,23 @@ const run = (
       resolve({ status: status ?? 1, stdout, stderr }),
     );
   });
+
+it.each([
+  ["matching", "sha512-YWJj", "sha512-YWJj", 0],
+  ["source-only", "sha512-YWJj", undefined, 0],
+  ["installed-only", undefined, "sha512-YWJj", 0],
+  ["different", "sha512-YWJj", "sha512-ZGVm", 1],
+] as const)(
+  "checks %s direct archive integrity",
+  async (_case, locked, installed, status) => {
+    const root = await fixture(undefined, false, { locked, installed });
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.stderr).toMatch(
+      status === 0 ? /^$/u : /alpha:[^\n]*integrity[\s\S]*npm ci/u,
+    );
+  },
+);

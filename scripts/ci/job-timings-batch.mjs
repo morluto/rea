@@ -245,12 +245,8 @@ async function writeManifest(outputDirectory, manifest, started, now, env) {
 }
 
 async function appendBatchSummary(summaryPath, manifest, manifestPath) {
-  const collected = manifest.runs.filter(
-    ({ status }) => status === "collected",
-  ).length;
-  const failed = manifest.runs.filter(
-    ({ status }) => status === "error",
-  ).length;
+  const { collectedRuns: collected } = manifest.coverage;
+  const failed = manifest.runs.length - collected;
   const shadows = manifest.runs.flatMap((run) =>
     run.selectionShadow ? [run.selectionShadow] : [],
   );
