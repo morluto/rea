@@ -14,6 +14,8 @@
 
 - Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
+- Use GNU floating-point ABI attributes for recordless MIPS32 o32 ELF analysis in Ghidra, preserving unknown ISA revisions and the effective compiler. [#18760](https://github.com/morluto/rea/pull/18760). Thanks @EiNSTeiN-.
+
 ### ⚠ BREAKING CHANGES
 
 - Report unknown release exposure as `null` in `summary.no_exposure_observed_in_assessed_checks` when no check was assessed. Consumers must accept the nullable value. [#15133](https://github.com/morluto/rea/pull/15133). Thanks @lennartorlando.
