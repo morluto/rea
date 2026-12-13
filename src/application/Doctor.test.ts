@@ -1113,6 +1113,27 @@ describe("Apple Events attribution advisory", () => {
     expect(appleEventsChecks(result.checks)).toHaveLength(1);
   });
 
+  it("adds no advisory for a disabled registration", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        configuredHopperPath: hopper,
+        clientRegistrations: () =>
+          Promise.resolve([
+            {
+              ...registration("claude_desktop"),
+              state: "stale",
+              remediation: "Enable the registration before using it.",
+              manual_conflict: "shared_disabled_activation",
+              records_hopper_launcher: true,
+            },
+          ]),
+      }),
+    );
+
+    expect(appleEventsChecks(result.checks)).toEqual([]);
+  });
+
   it("adds no advisory when the client has no REA registration", async () => {
     const result = await runDoctor(
       undefined,
