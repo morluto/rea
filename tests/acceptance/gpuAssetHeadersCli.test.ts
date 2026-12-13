@@ -10,6 +10,7 @@ import {
   ddsBc7Fixture,
   ddsDx10Fixture,
   glbFixture,
+  glbWithJson,
   ktx2Fixture,
   ktxFixture,
   ktxPalettedFixture,
@@ -193,14 +194,7 @@ cliTest(
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-glb-array-root-cli-");
     const source = join(directory, "array-root.glb");
-    const json = Buffer.from("[]  ", "utf8");
-    const header = Buffer.alloc(20);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(20 + json.length, 8);
-    header.writeUInt32LE(json.length, 12);
-    header.write("JSON", 16, "latin1");
-    await writeFile(source, Buffer.concat([header, json]));
+    await writeFile(source, glbWithJson("[]", Buffer.alloc(0)));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });

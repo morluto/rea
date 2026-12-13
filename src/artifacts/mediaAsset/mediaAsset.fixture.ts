@@ -72,13 +72,17 @@ export const opusHeadPacket = (
     Buffer.from([mappingFamily, ...mappingBytes]),
   ]);
 
-/** An OpusTags packet with the given vendor bytes and no comments. */
-export const opusTagsPacket = (vendor: Buffer): Buffer =>
+/** An OpusTags packet with the given vendor and comment bytes. */
+export const opusTagsPacket = (
+  vendor: Buffer,
+  comments: readonly Buffer[] = [],
+): Buffer =>
   Buffer.concat([
     Buffer.from("OpusTags", "latin1"),
     u32(vendor.length),
     vendor,
-    u32(0),
+    u32(comments.length),
+    ...comments.flatMap((comment) => [u32(comment.length), comment]),
   ]);
 
 /** Ogg Opus: OpusHead, OpusTags and one audio page (issue #14155 fixture). */
@@ -97,18 +101,20 @@ export const oggOpusFixture = (version = 1): Buffer => {
  * Ogg Opus whose OpusTags packet spans two pages (last lacing value 255 on
  * the first tags page), then one audio page whose payload is a marker.
  */
-export const oggOpusSpannedTagsFixture = (): Buffer => {
+export const oggOpusSpannedTagsFixture = ({
+  flags = 1,
+  sequence = 2,
+  tags = opusTagsPacket(Buffer.alloc(280, 0x41)),
+} = {}): Buffer => {
   const head = opusHeadPacket();
-  const vendor = Buffer.alloc(280, 0x41);
-  const tags = opusTagsPacket(vendor);
   const firstTags = tags.subarray(0, 255);
   const restTags = tags.subarray(255);
   const audioMarker = Buffer.from([0xab, 0xcd, 0xef]);
   return Buffer.concat([
     oggPage(0, 0n, head, 2),
     oggPage(1, 0n, firstTags, 0, { segmentSizes: [255] }),
-    oggPage(2, 0n, restTags, 1),
-    oggPage(3, 960n, audioMarker, 4),
+    oggPage(sequence, 0n, restTags, flags),
+    oggPage(sequence + 1, 960n, audioMarker, 4),
   ]);
 };
 
@@ -147,6 +153,15 @@ export const oggOpusManyTagsPagesFixture = (tagPages = 48): Buffer => {
   return Buffer.concat(pages);
 };
 
+/** A RIFF chunk without padding; callers can supply padding separately. */
+export const riffChunk = (id: string, payload: Buffer): Buffer =>
+  Buffer.concat([Buffer.from(id, "latin1"), u32(payload.length), payload]);
+
+export const riffWave = (chunks: readonly Buffer[]): Buffer => {
+  const body = Buffer.concat([Buffer.from("WAVE", "latin1"), ...chunks]);
+  return Buffer.concat([Buffer.from("RIFF", "latin1"), u32(body.length), body]);
+};
+
 /** RIFF WAVE with fmt tag 0x166 (XMA2WAVEFORMATEX, 52-byte fmt). */
 export const riffXma2Fixture = (dataBytes = 4096): Buffer => {
   const fmt = Buffer.concat([
@@ -168,16 +183,12 @@ export const riffXma2Fixture = (dataBytes = 4096): Buffer => {
     Buffer.from([4, 1]),
     u16(1),
   ]);
-  const body = Buffer.concat([
-    Buffer.from("WAVE", "latin1"),
-    Buffer.from("fmt ", "latin1"),
-    u32(fmt.length),
-    fmt,
+  return riffWave([
+    riffChunk("fmt ", fmt),
     Buffer.from("data", "latin1"),
     u32(dataBytes),
     fill(dataBytes),
   ]);
-  return Buffer.concat([Buffer.from("RIFF", "latin1"), u32(body.length), body]);
 };
 
 /** One declared Bink audio track. */

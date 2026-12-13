@@ -127,6 +127,11 @@ const summarizeImage = (
   limitations: [...facts.limitations],
 });
 
+const summarizeSlot = <Slot extends { facts: EspFlashImageFacts }>({
+  facts,
+  ...slot
+}: Slot) => ({ ...slot, summary: summarizeImage(facts) });
+
 /**
  * Root facts for the summary view: compact for an ESP flash layout, an
  * Android OTA payload, an Android vbmeta image, and a UBI image.
@@ -151,19 +156,7 @@ export const summaryRootMetadata = (
   return {
     ...rest,
     kind: "esp-flash-image-summary",
-    bootloader:
-      bootloader === null
-        ? null
-        : {
-            path: bootloader.path,
-            flash_address: bootloader.flash_address,
-            region_size: bootloader.region_size,
-            summary: summarizeImage(bootloader.facts),
-          },
-    apps: apps.map(({ path, partition_index, facts }) => ({
-      path,
-      partition_index,
-      summary: summarizeImage(facts),
-    })),
+    bootloader: bootloader === null ? null : summarizeSlot(bootloader),
+    apps: apps.map(summarizeSlot),
   };
 };

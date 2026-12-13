@@ -641,3 +641,124 @@ describe.skipIf(jdk === undefined)(
     });
   },
 );
+
+describe.skipIf(jdk === undefined)(
+  "ReaGhidraBridge instructionScalarMatches",
+  () => {
+    it("compares unmasked instruction scalars exactly as BigInteger and preserves masked bit semantics", async () => {
+      const cases: readonly {
+        readonly query: bigint;
+        readonly mask: bigint | null;
+        readonly signedValue: bigint;
+        readonly unsignedValue: bigint;
+        readonly expected: boolean;
+      }[] = [
+        // 0xffffffffffffffff must NOT match a 32-bit 0xffffffff immediate (signed -1, unsigned 4294967295)
+        {
+          query: 0xffffffffffffffffn,
+          mask: null,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffn,
+          expected: false,
+        },
+        // Other large unsigned queries must NOT collide with smaller negative immediates
+        {
+          query: 0xfffffffffffffffen,
+          mask: null,
+          signedValue: -2n,
+          unsignedValue: 0xfffffffen,
+          expected: false,
+        },
+        // Unmasked query > 64 bits must NOT truncate to 64-bit long and match
+        {
+          query: 0x10000000000000000n,
+          mask: null,
+          signedValue: 0n,
+          unsignedValue: 0n,
+          expected: false,
+        },
+        // 0xffffffffffffffff DOES match a 64-bit 0xffffffffffffffff scalar (signed -1, unsigned 2^64-1)
+        {
+          query: 0xffffffffffffffffn,
+          mask: null,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffffffffffn,
+          expected: true,
+        },
+        // -1 matches the 32-bit -1 scalar
+        {
+          query: -1n,
+          mask: null,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffn,
+          expected: true,
+        },
+        // 4294967295 matches the 32-bit 0xffffffff scalar
+        {
+          query: 4294967295n,
+          mask: null,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffn,
+          expected: true,
+        },
+        // 4294967295 does NOT match the 64-bit 0xffffffffffffffff scalar
+        {
+          query: 4294967295n,
+          mask: null,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffffffffffn,
+          expected: false,
+        },
+        // Masked query matches by masked bits (low byte 0x34)
+        {
+          query: 0x1234n,
+          mask: 0xffn,
+          signedValue: 0x5634n,
+          unsignedValue: 0x5634n,
+          expected: true,
+        },
+        // Masked query rejects non-matching masked bits
+        {
+          query: 0x1234n,
+          mask: 0xffn,
+          signedValue: 0x5635n,
+          unsignedValue: 0x5635n,
+          expected: false,
+        },
+        // Masked query preserves bitwise matching across signed/unsigned widths
+        {
+          query: 0xffffffffffffffffn,
+          mask: 0xffn,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffn,
+          expected: true,
+        },
+        {
+          query: 0xffffffffffffffffn,
+          mask: 0xffffffffffffffffn,
+          signedValue: -1n,
+          unsignedValue: 0xffffffffn,
+          expected: true,
+        },
+      ];
+
+      const stdin = cases
+        .map(({ query, mask, signedValue, unsignedValue }) =>
+          [
+            query.toString(),
+            mask === null ? "" : mask.toString(),
+            signedValue.toString(),
+            unsignedValue.toString(),
+          ].join("|"),
+        )
+        .join("\n");
+      const stdout = await runBridgeProbe(
+        requireProbe(),
+        "instruction-scalar-match",
+        stdin,
+      );
+      const observed = splitProbeLines(stdout).map((line) => line === "1");
+      expect(observed).toEqual(cases.map(({ expected }) => expected));
+    });
+  },
+);

@@ -143,12 +143,9 @@ export const readAsTextNotes = (
 ): FileNote[] => {
   const opening = textOpening(lines);
   if (!opensLikeXml(opening)) return [];
-  if (
-    !doctypeHasInternalSubset(opening) &&
-    isWellFormedXml(opening, XML_POLICY)
-  )
-    return [];
-  const why = doctypeHasInternalSubset(opening)
+  const hasSubset = doctypeHasInternalSubset(opening);
+  if (!hasSubset && isWellFormedXml(opening, XML_POLICY)) return [];
+  const why = hasSubset
     ? "its DOCTYPE has an internal subset, which can declare entities"
     : isWellFormedXml(opening, { doctype: "external" })
       ? "its XML names are not supported by the exported reader"

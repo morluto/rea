@@ -236,7 +236,8 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
   );
   let failure: unknown;
   try {
-    while (!(await supervisor.waitForOutputClose(100))) {
+    for (;;) {
+      const outputClosed = await supervisor.waitForOutputClose(100);
       checkRecoveryDeadline(context.deadline, context.signal);
       if (oversized)
         throw new AnalysisOutputError(
@@ -246,6 +247,7 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
             `Wakaru diagnostic stream exceeds the ${String(RECOVERY_LIMITS.reportBytes)}-byte report allowance`,
           ),
         );
+      if (outputClosed) break;
       if (context.staging !== undefined)
         await inventoryRecoveryFiles(
           context.staging,
@@ -253,15 +255,6 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
           context.resources,
         );
     }
-    checkRecoveryDeadline(context.deadline, context.signal);
-    if (oversized)
-      throw new AnalysisOutputError(
-        OPERATION,
-        "Wakaru diagnostic stream exceeds 8 MiB",
-        wakaruFixedLimitRecovery(
-          `Wakaru diagnostic stream exceeds the ${String(RECOVERY_LIMITS.reportBytes)}-byte report allowance`,
-        ),
-      );
   } catch (cause: unknown) {
     failure = cause;
   }

@@ -6,6 +6,7 @@ import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
 import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
+import { detachText } from "../../kernel/detachText.js";
 
 /** Retained representation and per-residual-class claim budgets, not file-size limits. */
 export const PROGUARD_MAPPING_LIMITS = Object.freeze({
@@ -197,17 +198,13 @@ interface ParseState {
 // Conservative accounting reserves UTF-16 strings plus container/entry/record
 // overhead. These are representation allowances, not claimed V8 heap measurements.
 const stringBytes = (value: string): number => 32 + value.length * 2;
-/** Own admitted UTF-16 code units; slices/regex captures can retain the whole file. */
-const ownString = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
-
 /** Share the already owned section name; qualified foreign owners need storage. */
 const ownMemberOwner = (
   mapped: { readonly class: string; readonly name: string },
   section: string,
 ): { readonly class: string; readonly name: string } => ({
-  class: mapped.class === section ? section : ownString(mapped.class),
-  name: ownString(mapped.name),
+  class: mapped.class === section ? section : detachText(mapped.class),
+  name: detachText(mapped.name),
 });
 const capacity = (
   state: ParseState,
@@ -253,19 +250,16 @@ const chargeProjection = (
   state.projectionBytes.set(record.residualName, bytes);
   return true;
 };
-const fieldProjectionBytes = (mapped: MappedField): number =>
-  128 +
-  jsonStringByteLength(mapped.class) +
-  jsonStringByteLength(mapped.name) +
-  jsonStringByteLength(mapped.type);
-const methodProjectionBytes = (mapped: MappedMethod): number => {
+const memberProjectionBytes = (mapped: MappedField | MappedMethod): number => {
+  const method = "parameter_types" in mapped;
   let bytes =
-    160 +
+    (method ? 160 : 128) +
     jsonStringByteLength(mapped.class) +
     jsonStringByteLength(mapped.name) +
-    jsonStringByteLength(mapped.return_type);
-  for (const type of mapped.parameter_types)
-    bytes += jsonStringByteLength(type) + 1;
+    jsonStringByteLength(method ? mapped.return_type : mapped.type);
+  if (method)
+    for (const type of mapped.parameter_types)
+      bytes += jsonStringByteLength(type) + 1;
   return bytes;
 };
 
@@ -277,11 +271,9 @@ export const proguardResolutionBytes = (
   >,
 ): number => {
   const mappedBytes = (mapped: MappedClass | MappedField | MappedMethod) =>
-    "parameter_types" in mapped
-      ? methodProjectionBytes(mapped)
-      : "type" in mapped
-        ? fieldProjectionBytes(mapped)
-        : 128 + jsonStringByteLength(mapped.name);
+    "parameter_types" in mapped || "type" in mapped
+      ? memberProjectionBytes(mapped)
+      : 128 + jsonStringByteLength(mapped.name);
   if (resolution.status === "unmapped") return 64;
   if (resolution.status === "mapped")
     return 64 + mappedBytes(resolution.mapped);
@@ -339,7 +331,7 @@ const closeGroup = (state: ParseState): void => {
   if (same !== undefined) {
     if (same.residual === undefined && group.residual !== undefined) {
       if (!chargeIndex(state, stringBytes(group.residual), group.line)) return;
-      same.residual = ownString(group.residual);
+      same.residual = detachText(group.residual);
       indexed?.byResidual.set(same.residual, same);
     }
     same.residualConflict ||= group.residualConflict;
@@ -356,7 +348,7 @@ const closeGroup = (state: ParseState): void => {
     !chargeProjection(
       state,
       group.record,
-      methodProjectionBytes(group.outermost),
+      memberProjectionBytes(group.outermost),
       group.line,
     )
   )
@@ -366,19 +358,19 @@ const closeGroup = (state: ParseState): void => {
     // duplicate line ranges never copy their discarded names or parameters.
     mapped: {
       ...ownMemberOwner(group.outermost, group.record.name),
-      return_type: ownString(group.outermost.return_type),
-      parameter_types: group.outermost.parameter_types.map(ownString),
+      return_type: detachText(group.outermost.return_type),
+      parameter_types: group.outermost.parameter_types.map(detachText),
     },
     residual:
-      group.residual === undefined ? undefined : ownString(group.residual),
+      group.residual === undefined ? undefined : detachText(group.residual),
     residualConflict: group.residualConflict,
   };
-  appendToMapList(group.record.methods, ownString(group.obfuscated), record);
+  appendToMapList(group.record.methods, detachText(group.obfuscated), record);
   const identity = indexed ?? { first: record, byResidual: new Map() };
   if (record.residual !== undefined)
     identity.byResidual.set(record.residual, record);
   if (indexed === undefined)
-    group.record.methodIndex.set(ownString(key), identity);
+    group.record.methodIndex.set(detachText(key), identity);
 };
 
 const parseClassLine = (state: ParseState, line: string, number: number) => {
@@ -407,8 +399,8 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
   )
     return;
   const record: ClassRecord = {
-    name: ownString(original),
-    residualName: ownString(residual),
+    name: detachText(original),
+    residualName: detachText(residual),
     fields: new Map(),
     methods: new Map(),
     methodIndex: new Map(),
@@ -442,15 +434,15 @@ const parseField = (
       state,
       memberIndexBytes(mapped, record.name) + stringBytes(obfuscated) + 96,
     ) ||
-    !chargeProjection(state, record, fieldProjectionBytes(mapped))
+    !chargeProjection(state, record, memberProjectionBytes(mapped))
   )
     return true;
   const field: MemberRecord<MappedField> = {
-    mapped: { ...ownMemberOwner(mapped, record.name), type: ownString(type) },
+    mapped: { ...ownMemberOwner(mapped, record.name), type: detachText(type) },
     residual: undefined,
     residualConflict: false,
   };
-  appendToMapList(record.fields, ownString(obfuscated), field);
+  appendToMapList(record.fields, detachText(obfuscated), field);
   state.records.fields++;
   state.last = field;
   return true;
@@ -609,7 +601,7 @@ const setReported = (
   )
     return;
   state.headerBytes += delta;
-  state.reported[key] = value === null ? null : ownString(value);
+  state.reported[key] = value === null ? null : detachText(value);
 };
 
 /** Attach R8 metadata the v1 resolver uses; other ids are ignored. */
@@ -650,7 +642,7 @@ const parseMetadata = (
     // its signature together with its selected method in closeGroup.
     target.residual = signature.data;
   } else if (chargeIndex(state, stringBytes(signature.data))) {
-    target.residual = ownString(signature.data);
+    target.residual = detachText(signature.data);
   }
 };
 

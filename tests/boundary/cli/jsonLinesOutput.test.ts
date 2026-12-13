@@ -1,4 +1,4 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -14,11 +14,7 @@ import { logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const capture = (args: readonly string[]) => {
-  const { destination, text: readText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(args),
-    destination,
-  );
+  const { output, destination, text: readText } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing output owner");
   return {
     output,

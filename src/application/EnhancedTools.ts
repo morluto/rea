@@ -1,4 +1,5 @@
 import { boundedList } from "../domain/boundedList.js";
+import { committedProvidersEqual } from "../domain/analysisProfile.js";
 import { withRequiredLimitedDirections } from "../domain/relationshipCoverage.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import { withOverviewInventoryCoverage } from "../domain/native/inventoryCoverage.js";
@@ -362,9 +363,15 @@ export class EnhancedTools {
       nameSubject.format !== bindingSubject.format ||
       native.data.target_sha256 !== nameSubject.sha256 ||
       native.data.target_architecture !== nameSubject.architecture ||
-      native.data.provider.id !== bindingsExecution.value.provider.id ||
-      namesExecution.analysisProfile?.provider.id !==
-        namesExecution.provider.id ||
+      !committedProvidersEqual(
+        native.data.provider,
+        bindingsExecution.value.provider,
+      ) ||
+      namesExecution.analysisProfile === undefined ||
+      !committedProvidersEqual(
+        namesExecution.analysisProfile.provider,
+        namesExecution.provider,
+      ) ||
       nativeSelection === undefined ||
       !machoTargetSelectionMatchesArchitecture(
         nativeSelection,

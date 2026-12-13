@@ -1,14 +1,14 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { Writable } from "node:stream";
+import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
+import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
 import { describe, expect, it } from "vitest";
 
 import { formatCliOutput } from "../../../src/cli/cliOutputFormatter.js";
-import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
-import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 
 const renderWindow = async (
   value: unknown,
@@ -18,7 +18,6 @@ const renderWindow = async (
   terminal = false,
   formatExplicit = true,
 ): Promise<{ readonly handled: boolean; readonly text: string }> => {
-  const { destination, text: readText } = captureOutput(terminal);
   const argv = [
     "fixture",
     ...(formatExplicit ? ["--format", "toon"] : []),
@@ -28,10 +27,7 @@ const renderWindow = async (
     "--token-offset",
     String(offset),
   ];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(argv, terminal);
   if (output === undefined) throw new Error("Missing TOON output surface");
   const handled = await output.write(value, {
     command: "fixture",
@@ -195,51 +191,126 @@ describe("token windows and CLI presentation policy", () => {
     { terminal: true, flags: ["--format", "toon"], visible: true },
     { terminal: true, flags: ["--full-output"], visible: true },
     { terminal: true, flags: ["--token-count"], visible: true },
+    { terminal: true, flags: ["--filter-output", "value"], visible: true },
   ])(
-    "honors agent-only presentation ($terminal, $flags)",
+    "follows the selected destination for agent-only presentation ($terminal, $flags)",
     async ({ terminal, flags, visible }) => {
-      const descriptor = Object.getOwnPropertyDescriptor(
-        process.stdout,
-        "isTTY",
-      );
-      Object.defineProperty(process.stdout, "isTTY", {
-        value: terminal,
-        configurable: true,
+      const argv = ["fixture", "--token-limit", "2", ...flags];
+      const captured = captureResultOutput(argv, terminal);
+      const { output } = captured;
+      if (output === undefined) throw new Error("Missing output owner");
+      const cli = createCommandCli(output);
+      let requestsDocument: boolean | undefined;
+      registerCliCommand(cli, "fixture", {
+        outputPolicy: "agent-only",
+        run: ({ structuredOutput }) => {
+          requestsDocument = structuredOutput;
+          return { value: "😀é".repeat(100) };
+        },
       });
-      try {
-        {
-          const argv = ["fixture", "--token-limit", "2", ...flags];
-          let text = "";
-          const destination = new Writable({
-            write(chunk, _encoding, callback) {
-              text += chunk.toString();
-              callback();
-            },
-          });
-          const output = createCliResultOutput(
-            parseCliOutputArguments(argv),
-            destination,
-          )!;
-          const cli = createCommandCli(output);
-          registerCliCommand(cli, "fixture", {
-            outputPolicy: "agent-only",
-            run: () => ({ value: "😀é".repeat(100) }),
-          });
-          await cli.serve(argv, {
-            stdout: (chunk) => {
-              if (!output.handled) text += chunk;
-            },
-            exit: () => {},
-          });
-          expect(text.length > 0).toBe(visible);
-          expect(text).not.toContain("\uFFFD");
-          if (visible && !flags.includes("--token-count"))
-            expect(text).toContain("showing tokens 0–2 of");
-        }
-      } finally {
-        if (descriptor)
-          Object.defineProperty(process.stdout, "isTTY", descriptor);
-        else Reflect.deleteProperty(process.stdout, "isTTY");
+      await cli.serve(argv, {
+        stdout: (chunk) => {
+          if (!output.handled) captured.destination.write(chunk);
+        },
+        exit: () => {},
+      });
+      const text = captured.text();
+      expect(requestsDocument).toBe(flags.length > 0);
+      if (visible) expect(text).not.toBe("");
+      else expect(text).toBe("");
+      expect(text).not.toContain("\uFFFD");
+      if (visible && !flags.includes("--token-count"))
+        expect(text).toContain("showing tokens 0–2 of");
+    },
+  );
+
+  it.each([
+    { terminal: true, flags: [], human: true },
+    { terminal: false, flags: [], human: false },
+    { terminal: true, flags: ["--format", "json"], human: false },
+  ])(
+    "uses the selected destination for command failure presentation ($terminal, $flags)",
+    async ({ terminal, flags, human }) => {
+      const argv = ["fixture", ...flags];
+      const captured = captureResultOutput(argv, terminal);
+      const { output } = captured;
+      if (output === undefined) throw new Error("Missing output owner");
+      const cli = createCommandCli(output);
+      registerCliCommand(cli, "fixture", {
+        outputPolicy: "agent-only",
+        run: () => {
+          throw new Error("fixture command failure");
+        },
+      });
+      let exitCode: number | undefined;
+      await cli.serve(argv, {
+        stdout: (chunk) => captured.destination.write(chunk),
+        exit: (code) => {
+          exitCode = code;
+        },
+      });
+      expect(exitCode).toBe(1);
+      const text = captured.text();
+      if (human) expect(text).toMatch(/^Error: fixture command failure/);
+      else if (flags.includes("json")) {
+        expect(JSON.parse(text)).toMatchObject({
+          code: "UNKNOWN",
+          message: "fixture command failure",
+        });
+        expect(text).toContain('\n  "code":');
+      } else {
+        expect(text).toContain("code: UNKNOWN");
+        expect(text).toContain("message: fixture command failure");
+        expect(text).not.toMatch(/^Error:/);
+      }
+    },
+  );
+
+  it.each([
+    { arguments_: ["missing-fixture"], failure: true },
+    { arguments_: ["mcp", "missing-fixture"], failure: true },
+    { arguments_: ["fixture", "--schema"], failure: false },
+  ])(
+    "uses the selected destination for JSON discovery ($arguments_)",
+    async ({ arguments_, failure }) => {
+      const values: unknown[] = [];
+      for (const terminal of [false, true]) {
+        const argv = [...arguments_, "--format", "json"];
+        const captured = captureResultOutput(argv, terminal);
+        if (captured.output === undefined)
+          throw new Error("Missing output owner");
+        const cli = createCommandCli(captured.output);
+        registerCliCommand(cli, "fixture", { run: () => ({ value: 1 }) });
+        await cli.serve(argv, {
+          stdout: (chunk) => captured.destination.write(chunk),
+          exit: () => {},
+        });
+        const text = captured.text();
+        const value: unknown = JSON.parse(text);
+        if (failure) expect(value).toMatchObject({ code: "COMMAND_NOT_FOUND" });
+        expect(text.includes('\n  "')).toBe(terminal);
+        values.push(value);
+      }
+      expect(values[1]).toEqual(values[0]);
+    },
+  );
+
+  it.each([["missing-fixture"], ["mcp", "missing-fixture"]])(
+    "uses the selected destination for human discovery (%j)",
+    async (...arguments_) => {
+      for (const terminal of [false, true]) {
+        const captured = captureResultOutput(arguments_, terminal);
+        if (captured.output === undefined)
+          throw new Error("Missing output owner");
+        const cli = createCommandCli(captured.output);
+        await cli.serve(arguments_, {
+          stdout: (chunk) => captured.destination.write(chunk),
+          exit: () => {},
+        });
+        const text = captured.text();
+        expect(text).toContain("missing-fixture");
+        if (terminal) expect(text).toMatch(/^Error:/);
+        else expect(text).toContain("code: COMMAND_NOT_FOUND");
       }
     },
   );

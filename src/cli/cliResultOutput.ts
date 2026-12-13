@@ -17,6 +17,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
@@ -194,6 +195,7 @@ const resolveHumanFailureProjection = (
 
 /** Optional executable-owned result surface for one CLI invocation. */
 export interface CliResultOutput {
+  readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
   readonly error: AnalysisErrorProjection | undefined;
@@ -210,6 +212,7 @@ export interface CliResultOutput {
 export const createCliResultOutput = (
   initialOptions: ParsedCliOutputArguments,
   destination: Writable,
+  finishRawOutput = () => writeOutputText(destination, ""),
 ): CliResultOutput | undefined => {
   let options = initialOptions;
   if (!options.validation.ok) return undefined;
@@ -221,6 +224,13 @@ export const createCliResultOutput = (
     | "md"
     | "csv"
     | "tsv";
+  const pendingPresentations = new Set<Promise<boolean>>();
+  const track = (presentation: Promise<boolean>): Promise<boolean> => {
+    pendingPresentations.add(presentation);
+    return presentation.finally(() => {
+      pendingPresentations.delete(presentation);
+    });
+  };
   let handled = false;
   let failed = false;
   let interrupted = false;
@@ -402,6 +412,9 @@ export const createCliResultOutput = (
     }
   };
   return {
+    get isTerminal() {
+      return isTerminalOutput(destination);
+    },
     get handled() {
       return handled;
     },
@@ -420,11 +433,13 @@ export const createCliResultOutput = (
       error = undefined;
       completed = undefined;
     },
-    finish() {
-      return interrupted ? Promise.resolve() : writeOutputText(destination, "");
+    async finish() {
+      if (!interrupted && pendingPresentations.size > 0)
+        await Promise.allSettled(pendingPresentations);
+      if (!interrupted) await finishRawOutput();
     },
-    write,
-    recoverFormattingFailure,
+    write: (value, metadata) => track(write(value, metadata)),
+    recoverFormattingFailure: (cause) => track(recoverFormattingFailure(cause)),
   };
 
   async function writeResult(
@@ -674,17 +689,14 @@ export const createCliResultOutput = (
           options.tokenOffset,
         )
       : undefined;
+    // Bare output keeps null and falls back to an empty object for omitted values.
     const document = options.fullOutput
       ? envelopeFailed
         ? errorDocument
         : filtered === undefined
           ? { ok: true, meta }
           : { ok: true, data: filtered, meta }
-      : // A selected null is a value; only a selection with no JSON value
-        // falls back to the empty document.
-        filtered === undefined ||
-          typeof filtered === "function" ||
-          typeof filtered === "symbol"
+      : isJsonOmittedValue(filtered)
         ? {}
         : filtered;
     if (options.tokenCount) {
@@ -1104,14 +1116,11 @@ const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
   let result: unknown[] | undefined;
   for (let index = 0; index < source.length; index += 1) {
     const value: unknown = source[index];
-    const normalized =
-      value === undefined ||
-      typeof value === "function" ||
-      typeof value === "symbol"
-        ? null
-        : Array.isArray(value)
-          ? normalizeJsonArrayValues(value)
-          : value;
+    const normalized = isJsonOmittedValue(value)
+      ? null
+      : Array.isArray(value)
+        ? normalizeJsonArrayValues(value)
+        : value;
     if (normalized !== value) {
       result ??= source.slice();
       result[index] = normalized;

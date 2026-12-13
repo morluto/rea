@@ -116,6 +116,17 @@ const MIN_QUEUED_FRAME_CHARGE_BYTES = 64;
 const MAX_RECENT_FRAME_BYTES = 16 * 1024;
 const MAX_DIAGNOSTIC_BYTES = 64 * 1024;
 
+const rizinCommandCleanupLimitations = (
+  stopped: OwnedDebuggerStopResult,
+): readonly string[] =>
+  stopped.status === "incomplete"
+    ? [
+        `The owned debugger session remains retained because cleanup could not be verified: ${stopped.reason}`,
+      ]
+    : inferiorUnknownReason(stopped) !== undefined
+      ? [RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION]
+      : [];
+
 interface RizinDebugSession {
   readonly id: string;
   readonly launched: SpawnedOwnedProviderProcess;
@@ -590,16 +601,9 @@ export class RizinDebugSessionManager {
       const stopped = await this.#stopDebuggerOnly(session);
       const capturedOutput = this.#startupCapturedOutput(session);
       if (stopped.status !== "incomplete") this.#sessions.remove(session);
-      let primary: AnalysisError;
-      if (cancellation !== undefined) {
-        primary = cancelledBy("start_rizin_debug_session", cancellation, {
-          capturedOutput,
-        });
-        // Cancellation stays the reported reason. The session is removed
-        // after the stop, so this is the caller's only record that the
-        // target may still be running.
+      const retainStartupDetachUncertainty = (error: AnalysisError): void => {
         if (inferiorUnknownReason(stopped) !== undefined)
-          primary.retainSecondaryFailure(
+          error.retainSecondaryFailure(
             new AnalysisCapabilityUnavailableError(
               "rizin",
               "start_rizin_debug_session",
@@ -615,6 +619,16 @@ export class RizinDebugSessionManager {
                   },
             ),
           );
+      };
+      let primary: AnalysisError;
+      if (cancellation !== undefined) {
+        primary = cancelledBy("start_rizin_debug_session", cancellation, {
+          capturedOutput,
+        });
+        // Cancellation stays the reported reason. The session is removed
+        // after the stop, so this is the caller's only record that the
+        // target may still be running.
+        retainStartupDetachUncertainty(primary);
       } else if (protocolFailure !== undefined)
         primary = new AnalysisCapabilityUnavailableError(
           "rizin",
@@ -650,23 +664,7 @@ export class RizinDebugSessionManager {
         );
         // The protocol error can race with the startup deadline while stop
         // waits for the command transport. Preserve that late uncertainty.
-        if (inferiorUnknownReason(stopped) !== undefined)
-          primary.retainSecondaryFailure(
-            new AnalysisCapabilityUnavailableError(
-              "rizin",
-              "start_rizin_debug_session",
-              session.protocolError === undefined
-                ? RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION
-                : `${session.protocolError.reason} ${RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION}`,
-              session.protocolError === undefined
-                ? undefined
-                : {
-                    diagnostics: {
-                      session_stop: session.protocolError.code,
-                    },
-                  },
-            ),
-          );
+        retainStartupDetachUncertainty(primary);
       }
       return err(
         this.#finalizeFailure(
@@ -956,13 +954,7 @@ export class RizinDebugSessionManager {
         const evidence = partialEvidence([
           protocolFailure.reason,
           "The Rizin protocol failed; retained command output is partial and completion is unknown.",
-          ...(stopped.status === "incomplete"
-            ? [
-                `The owned debugger session remains retained because cleanup could not be verified: ${stopped.reason}`,
-              ]
-            : inferiorUnknownReason(stopped) !== undefined
-              ? [RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION]
-              : []),
+          ...rizinCommandCleanupLimitations(stopped),
           "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
         ]);
         return err(
@@ -1025,13 +1017,7 @@ export class RizinDebugSessionManager {
           launchTarget: session.launchTarget,
           limitations: [
             "Rizin exited before the command-completion marker; retained frame output is partial and command completion is unknown.",
-            ...(stopped.status === "incomplete"
-              ? [
-                  `The owned debugger session remains retained because cleanup could not be verified: ${stopped.reason}`,
-                ]
-              : inferiorUnknownReason(stopped) !== undefined
-                ? [RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION]
-                : []),
+            ...rizinCommandCleanupLimitations(stopped),
             "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
           ],
         });
@@ -1053,13 +1039,7 @@ export class RizinDebugSessionManager {
       const stopped = await this.#stopDebuggerOnly(session, true);
       const evidence = partialEvidence([
         protocolFailureReason,
-        ...(stopped.status === "incomplete"
-          ? [
-              `The owned debugger session remains retained because cleanup could not be verified: ${stopped.reason}`,
-            ]
-          : inferiorUnknownReason(stopped) !== undefined
-            ? [RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION]
-            : []),
+        ...rizinCommandCleanupLimitations(stopped),
         "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
       ]);
       const errorOptions = {

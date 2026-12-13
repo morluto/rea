@@ -412,6 +412,7 @@ linuxIt("completes the one-shot CLI on a target that reads stdin", async () => {
   try {
     const result = await rizinCommand(current.launcher).run({
       structuredOutput: false,
+      stdoutIsTerminal: false,
       args: { path: "/usr/bin/cat", command: "dr" },
       options: { inferiorTty: current.terminal.path },
     });
@@ -491,6 +492,7 @@ linuxIt(
     try {
       const result = await rizinCommand(current.launcher).run({
         structuredOutput: false,
+        stdoutIsTerminal: false,
         args: { path: "/usr/bin/cat", command: "dr" },
         options: { inferiorTty: current.terminal.path },
       });

@@ -143,7 +143,8 @@ const registerAppleBundleCommands = (
       fields: {
         path: {
           name: "archive",
-          description: "Relative archive path when the target is a bundle",
+          description:
+            "Relative archive path (required for bundles; omit for a standalone archive)",
         },
         root: { description: "Named $top archive root" },
         offset: { description: "First original object-table index" },

@@ -135,3 +135,48 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(value).toMatchObject({ status: "literal", value: 1 });
   });
 });
+
+describe("recursive calls in sources with dynamic imports", () => {
+  it("closes a mutual return cycle and retains its non-recursive alternative", () => {
+    const ir = analyzeJavaScriptSemantics(
+      `const lazy = () => import("./page.js");
+       export function result(n) {
+         const shared = { x: 1 };
+         function first(i) { return i ? second(i - 1) : shared; }
+         function second(i) { return first(i); }
+         second(n).x = 2;
+         return shared.x;
+       }`,
+      undefined,
+      { aliasStates: 256, source: "request" },
+    );
+    expect(ir.coverage.resourceLimits ?? []).not.toContain("alias-selections");
+    expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject({
+      status: "unknown",
+    });
+  });
+
+  it.each([
+    ["shared", { status: "unknown" }],
+    ["{}", { status: "literal", value: 1 }],
+  ] as const)(
+    "collapses a growing call projection with %s at its base",
+    (base, expected) => {
+      const ir = analyzeJavaScriptSemantics(
+        `const lazy = () => import("./page.js");
+         export function result(n) {
+           const shared = { x: 1 };
+           function child(i) { return i ? child(i - 1).next : { next: ${base} }; }
+           child(n).next.x = 2;
+           return shared.x;
+         }`,
+        tightPrecision,
+        { aliasStates: 256, source: "request" },
+      );
+      expect(ir.coverage.resourceLimits).toContain("alias-selections");
+      expect(onlyCallable(ir, "result").returnSites[0]?.value).toMatchObject(
+        expected,
+      );
+    },
+  );
+});

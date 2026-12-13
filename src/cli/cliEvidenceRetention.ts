@@ -15,6 +15,8 @@ import type { Evidence } from "../domain/evidence.js";
 import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import { canonicalJsonParts, jsonParts } from "../domain/jsonSerialization.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isPathWithinRoot } from "../domain/localPath.js";
+import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { reaCacheDirectory } from "../filesystem/cacheDirectory.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -107,17 +109,34 @@ const isOwnedEntry = (stats: { readonly uid: number }): boolean =>
  */
 const admitDirectory = async (
   directory: string,
-): Promise<string | undefined> => {
+  inputPath: string | undefined,
+  rejectResolvedDirectory: ((path: string) => string | undefined) | undefined,
+): Promise<Result<string, string>> => {
+  // Resolve only this invocation's target, never paths from imported Evidence.
+  // Even creating an empty cache changes the digest of a directory input.
+  const target =
+    inputPath === undefined ? undefined : await realpath(inputPath);
+  const reject = (path: string) =>
+    target !== undefined && isPathWithinRoot(target, path)
+      ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --detail complete."
+      : rejectResolvedDirectory?.(path);
+  if (target !== undefined) {
+    const reason = reject(await canonicalCallerPath(directory));
+    if (reason !== undefined) return err(reason);
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const stats = await lstat(directory);
   if (!stats.isDirectory() || stats.isSymbolicLink() || !isOwnedEntry(stats))
-    return undefined;
+    return err(
+      "The retained-Evidence cache directory is not a private directory this user owns.",
+    );
+  // Check the actual directory before changing permissions or evicting files.
+  const resolved = await realpath(directory);
+  const reason = reject(resolved);
+  if (reason !== undefined) return err(reason);
   if (typeof process.getuid === "function" && (stats.mode & 0o077) !== 0)
-    await chmod(directory, 0o700);
-  // The checked directory as the filesystem resolves it, so later paths
-  // keep its meaning even when the selected spelling holds `..` after a
-  // symbolic link, which lexical joining would collapse.
-  return realpath(directory);
+    await chmod(resolved, 0o700);
+  return ok(resolved);
 };
 
 /** A regular file this user owns at `path`, its size; undefined when absent. */
@@ -200,6 +219,7 @@ export const retainCliEvidence = async <Committed>(input: {
   readonly cacheKey: string;
   readonly completeBytes: number;
   readonly retention: CliEvidenceRetention;
+  readonly inputPath?: string | undefined;
   readonly write: (path: string) => Promise<RetentionWrite<Committed>>;
   readonly rejectResolvedDirectory?: (directory: string) => string | undefined;
   readonly now?: number;
@@ -215,14 +235,13 @@ export const retainCliEvidence = async <Committed>(input: {
   if (input.completeBytes > capBytes) return err(tooLarge(input.completeBytes));
   const now = input.now ?? Date.now();
   try {
-    const admitted = await admitDirectory(directory);
-    if (admitted === undefined)
-      return err({
-        reason:
-          "The retained-Evidence cache directory is not a private directory this user owns.",
-      });
-    const rejected = input.rejectResolvedDirectory?.(admitted);
-    if (rejected !== undefined) return err({ reason: rejected });
+    const checked = await admitDirectory(
+      directory,
+      input.inputPath,
+      input.rejectResolvedDirectory,
+    );
+    if (!checked.ok) return err({ reason: checked.error });
+    const admitted = checked.value;
     const path = join(admitted, name);
     const reuse = async (): Promise<
       Result<RetainedEvidenceFile, RetentionStop<Committed>> | undefined

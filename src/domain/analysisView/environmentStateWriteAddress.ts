@@ -97,9 +97,7 @@ export const itemAction = (
   )
     return undefined;
   const views = facts.itemViews(target);
-  const itemKey = pathParameterKeys(tool.path_template).get(
-    segments.length - 2,
-  )!;
+  const itemKey = pathParameterKeys(segments).get(segments.length - 2)!;
   const showsEntity = (record: StateRecordFacts): boolean => {
     const id = pathValuesOf(tool.path_template, record.path)?.get(itemKey);
     if (id === undefined || record.status === 201) return false;

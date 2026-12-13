@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
-import { pngChunk } from "../../tests/fixtures/pngChunk.js";
+import { pngChunk, pngFromIdat } from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -352,14 +352,12 @@ describe("PNG chunk integrity", () => {
       }),
     ).toThrow("Invalid PNG end chunk");
 
-    const grayscaleHeader = Buffer.from(bytes.subarray(16, 29));
-    grayscaleHeader[9] = 0;
-    const grayscaleBytes = Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      pngChunk("IHDR", grayscaleHeader),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-      pngChunk("IEND", Buffer.alloc(0)),
-    ]);
+    const grayscaleBytes = pngFromIdat(
+      1,
+      1,
+      0,
+      deflateSync(Buffer.from([0, 30])),
+    );
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
       height: 1,
@@ -478,20 +476,14 @@ const encodePng = (
   height: number,
   scanlines: readonly number[],
   format?: { colorType: number; transparency: Buffer },
-): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  header[9] = format?.colorType ?? 6;
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk("IHDR", header),
-    ...(format === undefined ? [] : [pngChunk("tRNS", format.transparency)]),
-    pngChunk("IDAT", deflateSync(Buffer.from(scanlines))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-};
+): Buffer =>
+  pngFromIdat(
+    width,
+    height,
+    format?.colorType ?? 6,
+    deflateSync(Buffer.from(scanlines)),
+    format?.transparency,
+  );
 
 const transparencyArtifact = (
   colorType: number,

@@ -101,6 +101,12 @@
       "reason": "Forwards each Android boot or sparse parser's own named ceiling and reported maximum."
     }
   },
+  "src/artifacts/AuditLogArtifactReader.ts": {
+    "{ ...this.#decoding.fixedAllowance }": {
+      "class": "forwarding",
+      "reason": "Forwards the audit reader's independently registered file-size allowance."
+    }
+  },
   "src/artifacts/AuditdLogArtifactReader.ts": {
     "\"The auditd log file-size ceiling\"": {
       "class": "pending",
@@ -397,6 +403,13 @@
       "reason": "Bounds raw stdin bytes buffered before the MCP SDK's StdioServerTransport attaches; STDIO_DEFAULT_MAX_BUFFER_SIZE is the SDK's own stdio frame buffer capacity."
     }
   },
+  "src/model/ModelFormat.ts": {
+    "allowance(maximum)": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Model header, report, representation, exact-offset and nesting allowances are REA resource policies without a per-call control."
+    }
+  },
   "src/native/LldbCallTracer.ts": {
     "\"The combined LLDB result representation ceiling\"": {
       "class": "representation",
@@ -563,6 +576,24 @@
       "class": "pending",
       "issue": 14236,
       "reason": "VSIX manifest XML node and JSON value allowances are resource policies."
+    }
+  },
+  "src/artifacts/LuaBytecodeArtifactReader.ts": {
+    "\"The Lua bytecode chunk byte ceiling\"": {
+      "class": "format",
+      "reason": "A precompiled chunk is one unit: its prototype tree cannot be addressed without walking it from the first byte, so the reader admits 32 MiB of it in one read."
+    },
+    "\"The Lua chunk prototype allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the prototype records retained for one chunk (65,536) before their entries are built."
+    },
+    "\"The Lua chunk prototype nesting allowance\"": {
+      "class": "representation",
+      "reason": "Bounds prototype nesting (64 levels) so a crafted tree cannot drive the parser's recursion deeper."
+    },
+    "\"The Lua chunk prototype path allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
     }
   }
 }

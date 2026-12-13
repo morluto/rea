@@ -20,6 +20,13 @@ const fixture = new URL(
   "../../fixtures/openapi/petstore.json.txt",
   import.meta.url,
 );
+const petstoreOperationSelection = {
+  kind: "api-contract",
+  collection: "operations",
+  methods: ["GET"],
+  limit: 2,
+} as const;
+
 const asView = (response: Awaited<ReturnType<McpCall>>) => {
   expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
   return analysisViewResultSchema.parse(
@@ -151,12 +158,6 @@ const checkCliPublication = async (
     JSON.parse(await readFile(bundlePath, "utf8")),
   );
   expect(bundle.records).toEqual([{ ...parent, caller_input_path: path }]);
-  const request = {
-    kind: "api-contract",
-    collection: "operations",
-    methods: ["GET"],
-    limit: 2,
-  };
   const inline = await run({
     arguments: [
       "inspect-api-contract",
@@ -164,7 +165,7 @@ const checkCliPublication = async (
       "--detail",
       "summary",
       "--view",
-      JSON.stringify(request),
+      JSON.stringify(petstoreOperationSelection),
       "--evidence_output",
       join(root, "selected.bundle.json"),
       "--json",
@@ -183,7 +184,7 @@ const checkCliPublication = async (
         path: bundlePath,
         evidence_id: parent.evidence_id,
       },
-      view: request,
+      view: petstoreOperationSelection,
     }),
   );
   await rm(path);
@@ -201,7 +202,7 @@ const checkCliPublication = async (
       "inspect-api-contract",
       path,
       "--view",
-      JSON.stringify(request),
+      JSON.stringify(petstoreOperationSelection),
       "--json",
     ],
   });
@@ -267,12 +268,7 @@ cliTest(
     const selected = await call("inspect_api_contract", {
       path,
       detail: "complete",
-      view: {
-        kind: "api-contract",
-        collection: "operations",
-        methods: ["GET"],
-        limit: 2,
-      },
+      view: petstoreOperationSelection,
     });
     expect(asView(selected)).toMatchObject({
       kind: "api-contract",
@@ -547,4 +543,71 @@ it("reports only the invalid field when format is omitted through MCP", async ()
       expected: ["summary", "complete"],
     },
   ]);
+});
+
+it("pages an oversized retained OpenAPI row without losing its identity", async () => {
+  const root = await createTestTempDirectory("rea-openapi-large-row-");
+  const path = join(root, "openapi.json");
+  const oversizedId = "é".repeat(600_000);
+  await writeFile(
+    path,
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Large row", version: "1" },
+      paths: {
+        "/a-before": { get: { operationId: "before" } },
+        "/m-oversized": { get: { operationId: oversizedId } },
+        "/z-after": { get: { operationId: "after" } },
+      },
+    }),
+  );
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "application,session",
+  });
+  const summary = asView(
+    await call("inspect_api_contract", { path, detail: "summary" }),
+  );
+  const bundle = await call("get_evidence_bundle", { detail: "complete" });
+  expect(bundle.isError).not.toBe(true);
+  const records = z
+    .object({ result: evidenceBundleSchema })
+    .parse(bundle.structuredContent).result.records;
+  const parent = records.find(
+    (record) => record.evidence_id === summary.parent_evidence_id,
+  );
+  if (parent === undefined) throw new Error("Missing retained parent");
+  const report = apiContractSchema.parse(parent.normalized_result);
+  await rm(path);
+  for (const offset of [0, 1, 2] as const) {
+    const page = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "operations",
+      methods: ["GET"],
+      fields: ["declared_id"],
+      offset,
+      limit: 3,
+    });
+    if (page.kind !== "api-contract")
+      throw new Error("Expected an OpenAPI page");
+    const wanted = report.operations[offset];
+    if (wanted === undefined) throw new Error("Missing operation");
+    expect(page.items).toEqual([
+      {
+        operation_id: wanted.operation_id,
+        operation_key: wanted.operation_key,
+        source_pointer: wanted.source_pointer,
+        state: wanted.state,
+        reason: wanted.reason,
+        declared_id: wanted.declared_id,
+      },
+    ]);
+    expect(page.coverage).toMatchObject({
+      total: 3,
+      next_offset: offset === 2 ? null : offset + 1,
+    });
+    expect(page.source_coverage).toEqual(report.source_coverage);
+    const bytes = Buffer.byteLength(JSON.stringify(page));
+    if (offset === 1) expect(bytes).toBeGreaterThan(1024 * 1024);
+    else expect(bytes).toBeLessThanOrEqual(1024 * 1024);
+  }
 });
