@@ -15,7 +15,8 @@ import { createSwfDecoder } from "./swfMovie.js";
 
 // The public SWF acceptance test covers decoded metadata, embedded data and
 // most admission limits. These cases pin what it cannot reach: exact framing
-// refusals and how the decoder handles bytes that arrive in pieces.
+// refusals, stage widths and limits at their edges, and how the decoder handles
+// bytes that arrive in pieces.
 
 const END = 0;
 const SHOW_FRAME = 1;
@@ -28,8 +29,16 @@ const CWS = swfMovie([], "CWS");
 /** Header plus the fixture's 4-byte RECT, frame rate and frame count. */
 const TAGS_OFFSET = 8 + 4 + 2 + 2;
 
-const decode = (bytes: Uint8Array, fileBytes = bytes.length) => {
-  const decoder = createSwfDecoder(fileBytes, DEFAULT_SWF_READER_LIMITS);
+const decode = (
+  bytes: Uint8Array,
+  fileBytes = bytes.length,
+  expandedBytes?: number,
+) => {
+  const decoder = createSwfDecoder(
+    fileBytes,
+    DEFAULT_SWF_READER_LIMITS,
+    expandedBytes,
+  );
   if (!decoder.ok) return decoder;
   const written = decoder.value.write(bytes);
   if (!written.ok) return written;
@@ -60,6 +69,36 @@ const declaring = (bytes: Buffer, declaredBytes: number): Buffer =>
 /** An FWS movie holding `tags` with its closing End tag removed. */
 const unterminated = (tags: readonly Buffer[]): Buffer => {
   const bytes = swfMovie(tags).subarray(0, -2);
+  return declaring(bytes, bytes.length);
+};
+
+/** RECT: UB[5] Nbits, then Xmin, Xmax, Ymin, Ymax as SB[Nbits], MSB first. */
+const rect = (bits: number, twips: readonly number[]): Buffer => {
+  const stream = [
+    bits.toString(2).padStart(5, "0"),
+    ...twips.map((value) =>
+      bits === 0
+        ? ""
+        : (value < 0 ? 2 ** bits + value : value)
+            .toString(2)
+            .padStart(bits, "0"),
+    ),
+  ].join("");
+  const padded = stream.padEnd(Math.ceil(stream.length / 8) * 8, "0");
+  return Buffer.from(
+    Array.from({ length: padded.length / 8 }, (_, index) =>
+      Number.parseInt(padded.slice(index * 8, index * 8 + 8), 2),
+    ),
+  );
+};
+
+/** The shared FWS movie with its 4-byte stage RECT replaced. */
+const withStage = (bits: number, twips: readonly number[]): Buffer => {
+  const bytes = Buffer.concat([
+    FWS.subarray(0, 8),
+    rect(bits, twips),
+    FWS.subarray(12),
+  ]);
   return declaring(bytes, bytes.length);
 };
 
@@ -257,6 +296,62 @@ describe("SWF framing", () => {
 describe("SWF tag stream", () => {
   it.for(TAG_REFUSALS)("refuses $name", ({ bytes, expected }) => {
     expect(outcome(decode(bytes))).toEqual({ ok: false, error: expected });
+  });
+});
+
+describe("SWF decoding at the edges", () => {
+  it.for([
+    { bits: 0, twips: [0, 0, 0, 0] },
+    // SB[1] holds only 0 and -1.
+    { bits: 1, twips: [-1, 0, 0, -1] },
+    { bits: 16, twips: [-32_768, 32_767, -1, 1] },
+    { bits: 31, twips: [-(2 ** 30), 2 ** 30 - 1, -123_456_789, 987_654_321] },
+  ] as const)(
+    "decodes a $bits-bit signed stage rectangle",
+    ({ bits, twips }) => {
+      const result = decode(withStage(bits, twips));
+      if (!result.ok) throw new Error(result.error.message);
+      const [x_min, x_max, y_min, y_max] = twips;
+      expect(result.value.metadata).toMatchObject({
+        stage_twips: { x_min, x_max, y_min, y_max },
+        // The frame fields follow the RECT's whole bytes, whatever its width.
+        frame_rate: 24.5,
+        frame_count: 1,
+      });
+    },
+  );
+
+  it("merges a character's names across SymbolClass tags", () => {
+    const result = decode(
+      swfMovie([
+        swfBinaryData(9, Buffer.from("data")),
+        swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x09\0Example.Child\0")),
+        swfTag(SYMBOL_CLASS, Buffer.from("\x01\0\x09\0Example.Ω\0")),
+      ]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.binaryData[0]?.metadata.symbol_names).toEqual([
+      "Example.Child",
+      "Example.Ω",
+    ]);
+  });
+
+  it("admits a compressed body at exactly expanded_bytes and refuses one less", () => {
+    const body = FWS.length - 8;
+    expect(decode(CWS, CWS.length, body).ok).toBe(true);
+    expect(outcome(decode(CWS, CWS.length, body - 1))).toEqual({
+      ok: false,
+      error: {
+        kind: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: body - 1,
+          required: body,
+          unit: "bytes",
+        },
+        boundary: "memory",
+      },
+    });
   });
 });
 
