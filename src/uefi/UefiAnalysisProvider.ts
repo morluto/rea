@@ -1,5 +1,6 @@
 import { hexOffset as hex } from "./UefiBytes.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { UefiDecodeFormat } from "./FfsSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
@@ -36,6 +37,7 @@ import {
   type UefiInspectResult,
   type UefiNvramInspectResult,
   type UefiRequest,
+  type UefiPartialObservation,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import type {
   UefiImageScanSummary,
@@ -255,7 +257,7 @@ const selectTarget = (
  */
 export class UefiAnalysisProvider implements UefiAnalysisPort {
   #closing = false;
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   readonly #resources = new ArtifactResourceScope();
   readonly #workerModulePath: string;
   #lastScan:
@@ -284,7 +286,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    await this.#tail.catch(() => undefined);
+    await this.#operations.drain().catch(() => undefined);
     this.#lastScan = undefined;
     await this.#resources.close();
   }
@@ -310,7 +312,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     const signal = options?.signal;
     if (signal?.aborted) return this.#cancelled(request, signal.reason);
     const started = { value: false };
-    const queued = this.#serialize(async () => {
+    const queued = this.#operations.run(async () => {
       started.value = true;
       // A queued request cancelled while waiting must not run behind the active
       // one; skip it when it reaches the head of the queue.
@@ -366,15 +368,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         },
       );
     });
-  }
-
-  #serialize<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.#tail.then(task, task);
-    this.#tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
   }
 
   /** Bound the whole request with one deadline, including every decode stage. */
@@ -438,7 +431,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: value.result,
         provenance: jsonValueSchema.parse(value.subject),
-      });
+      } satisfies UefiPartialObservation);
     const finishObservation = (value: AnalysisExecution): AnalysisExecution => {
       try {
         checkpoint();
@@ -884,7 +877,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: ownedJsonValueSchema.parse(result),
         provenance: { path: input.path, sha256: imageSha256 },
-      });
+      } satisfies UefiPartialObservation);
     }
     const unpublishedCount =
       unpublished.max_output_files + unpublished.max_output_bytes;

@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { BamlPort } from "../../ports/managed/BamlPort.js";
@@ -15,13 +16,7 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_baml";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class BamlService {
-  constructor(readonly provider: BamlPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class BamlService extends ArtifactProviderService<BamlPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

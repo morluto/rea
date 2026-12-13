@@ -8,12 +8,16 @@ import {
 } from "../resources/ArtifactFileOperation.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
+import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "./classifyProviderFailure.js";
+import {
+  classifyProviderFailure,
+  projectOfflineArtifactFailure,
+} from "./classifyProviderFailure.js";
 import { artifactCloseFailureDialect } from "./artifactCloseFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
@@ -194,5 +198,81 @@ describe("classifyProviderFailure cancelled reads", () => {
       partialObservation: partial,
       diagnostics: { path: "/selected" },
     });
+  });
+});
+
+describe("projectOfflineArtifactFailure observations", () => {
+  const options = {
+    providerId: "fixture",
+    operation: "inspect",
+    path: "/fixture/input.bin",
+    description: "fixture",
+  };
+  const snapshot = { sha256: "a".repeat(64), bytes: 12 };
+  const report = { kind: "fixture-decoded-report", entries: 2 };
+
+  it("keeps a primary observation ahead of the report and snapshot", () => {
+    const existing = { kind: "fixture-earlier-observation" };
+    const cause = new AnalysisOutputError(options.operation, "fixture failure");
+    cause.retainPartialObservation(existing);
+
+    const projected = projectOfflineArtifactFailure(
+      cause,
+      options,
+      snapshot,
+      report,
+    );
+
+    expect(projected).toBe(cause);
+    expect(projected.partialObservation).toBe(existing);
+  });
+
+  it("keeps a decoded report ahead of the file snapshot", () => {
+    const cause = new AnalysisOutputError(options.operation, "fixture failure");
+
+    const projected = projectOfflineArtifactFailure(
+      cause,
+      options,
+      snapshot,
+      report,
+    );
+
+    expect(projected.partialObservation).toBe(report);
+  });
+
+  it("keeps file identity when there is no decoded report", () => {
+    const cause = new AnalysisOutputError(options.operation, "fixture failure");
+
+    const projected = projectOfflineArtifactFailure(cause, options, snapshot);
+
+    expect(projected.partialObservation).toEqual({
+      kind: "file-snapshot-hash",
+      path: options.path,
+      ...snapshot,
+    });
+  });
+
+  it("keeps a decoded report and the exact cleanup lease", async () => {
+    const lease = new AnalysisCleanupLease(async () => {}, [options.path]);
+    const cause = new ArtifactReaderFailure("io", "fixture cleanup failure", {
+      cleanup: { reason: "descriptor close failed", resources: [options.path] },
+      cleanupLeases: [lease],
+    });
+
+    const projected = projectOfflineArtifactFailure(
+      cause,
+      options,
+      snapshot,
+      report,
+    );
+
+    expect(projected.partialObservation).toBe(report);
+    expect(projected.cleanupIncomplete).toBe(true);
+    expect(projected.cleanupResources).toEqual([options.path]);
+
+    await lease.release();
+
+    expect(projected.cleanupIncomplete).toBe(false);
+    expect(projected.cleanupResources).toEqual([]);
   });
 });

@@ -37,7 +37,6 @@ const OPERATION = "trace_web_source_location";
 
 /** Integrate the pinned upstream codec through an independently bounded owned process. */
 export class SourceMapDecoder implements WebSourceMapPort {
-  #tail: Promise<void> = Promise.resolve();
   readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: SourceMapCleanupOwner | undefined;
 
@@ -55,11 +54,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
     options?: ExecutionOptions,
   ): Promise<Result<WebSourceMapReport, AnalysisError>> {
     if (this.#closeState.requested) return err(this.#closedError());
-    const predecessor = this.#tail;
-    let releaseTurn!: () => void;
-    this.#tail = new Promise<void>((resolve) => {
-      releaseTurn = resolve;
-    });
+    const { predecessor, releaseTurn } = this.#closeState.reserveTurn();
     const ready = await waitForAbortable(predecessor, options?.signal);
     if (ready instanceof AbortedWait) {
       // The caller can leave before admission, but later work still queues
@@ -160,7 +155,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
   }
 
   async close(): Promise<void> {
-    return this.#closeState.closeAfter(this.#tail, async () => {
+    return this.#closeState.close(async () => {
       const pending = await this.#retryCleanup();
       if (pending !== undefined) return pending;
       const codec = this.#session?.codec;

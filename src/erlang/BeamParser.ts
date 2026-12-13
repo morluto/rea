@@ -15,6 +15,7 @@ import type {
   InspectErlangBeamInput,
 } from "../domain/erlang/beam.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /** The bytes violate BEAM's IFF structure. */
 const fail = (message: string): never => {
@@ -41,13 +42,7 @@ const requireRange = (
   offset: number,
   length: number,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > fileSize - length
-  )
+  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     failTruncated(
       `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
     );

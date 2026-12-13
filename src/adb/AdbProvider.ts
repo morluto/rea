@@ -1000,7 +1000,9 @@ export class AdbProvider {
             device_paths: parsed.paths.map(({ device_path }) => device_path),
             coverage: "partial",
           },
-        });
+        } satisfies
+          | AdbAcquiredFilePartialObservation
+          | AdbPackagePullPartialObservation);
         return probe;
       }
       if (probe.value.matches)
@@ -1164,7 +1166,9 @@ export class AdbProvider {
           ],
           coverage: "partial",
         },
-      });
+      } satisfies
+        | AdbAcquiredFilePartialObservation
+        | AdbPackagePullPartialObservation);
       return err(error);
     };
     for (const entry of parsed.paths) {
@@ -1202,7 +1206,9 @@ export class AdbProvider {
               ],
               coverage: "partial",
             },
-          });
+          } satisfies
+            | AdbAcquiredFilePartialObservation
+            | AdbPackagePullPartialObservation);
           return err(pulled.error);
         }
         if (pulled.error instanceof AnalysisCancelledError)
@@ -1326,7 +1332,9 @@ export class AdbProvider {
           failures: observedFailures(),
           coverage: "partial",
         },
-      });
+      } satisfies
+        | AdbAcquiredFilePartialObservation
+        | AdbPackagePullPartialObservation);
       return failOwnedPackage(primary);
     }
     return ok(
@@ -1444,7 +1452,9 @@ export class AdbProvider {
             digest_status: "unknown",
             transfer_status: "unconfirmed",
           },
-        });
+        } satisfies
+          | AdbAcquiredFilePartialObservation
+          | AdbPackagePullPartialObservation);
       return pulled;
     }
     try {

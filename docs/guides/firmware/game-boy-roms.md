@@ -84,7 +84,7 @@ still reads the stored members, including `program.bin`, to hash them.
 ## CLI
 
 ```sh
-rea inspect-artifact ./game.gb --detail summary --json
+rea inspect-artifact ./game.gb --detail summary --evidence_output gameboy-evidence.json --json
 rea extract-artifact ./game.gbc --json
 ```
 

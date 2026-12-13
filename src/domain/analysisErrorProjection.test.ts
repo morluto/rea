@@ -96,6 +96,21 @@ it("projects nested workflow-publication recovery for the actual caller lifetime
   );
 });
 
+it("delivers a partial observation without its undefined members", () => {
+  const projected = projectAnalysisError(
+    new AnalysisOutputError("inspect_artifact", "Output failed", {
+      partialObservation: {
+        kind: "artifact-inventory",
+        inventory: { root_digest: undefined, limitations: [] },
+      },
+    }),
+  );
+  expect(projected.details?.partial_observation).toEqual({
+    kind: "artifact-inventory",
+    inventory: { limitations: [] },
+  });
+});
+
 describe("agent recovery metadata", () => {
   it("discovers duplicate unknown identity when the error has no stored facts", () => {
     const duplicate = projectAnalysisError(
