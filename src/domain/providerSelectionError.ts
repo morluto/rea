@@ -40,6 +40,11 @@ export interface ProviderSelectionErrorOptions extends Pick<
   readonly reason: ProviderSelectionFailureReason;
   readonly requestedProviderId: string;
   readonly candidateIds: readonly string[];
+  /**
+   * Providers the registry already observed as available and supporting this
+   * target. Selection recovery must not infer this from `candidateIds`.
+   */
+  readonly offeredProviderIds?: readonly string[];
   readonly rejections?: readonly ProviderSelectionRejection[];
 }
 
@@ -179,21 +184,15 @@ const providerSelectionUserMessage = (
   }
 };
 
-/** Name another supporting provider only when one remains among the candidates. */
+/** Next step after a target the selected provider cannot open. */
+export const unsupportedTargetNextStep = (
+  offeredProviderIds: readonly string[],
+): string =>
+  offeredProviderIds.length > 0
+    ? `Choose another provider (${offeredProviderIds.join(", ")}) or open a supported extracted binary.`
+    : "No other configured provider supports it either; open a supported extracted binary.";
+
 const unsupportedTargetRecovery = (
   options: ProviderSelectionErrorOptions,
-): string => {
-  const targetRejected = new Set(
-    (options.rejections ?? [])
-      .filter(({ origin }) => origin === "target")
-      .map(({ providerId }) => providerId),
-  );
-  const alternatives = options.candidateIds.filter(
-    (providerId) =>
-      providerId !== options.requestedProviderId &&
-      !targetRejected.has(providerId),
-  );
-  if (alternatives.length > 0)
-    return `The selected analysis provider does not support this target. Choose another provider (${alternatives.join(", ")}) or open a supported extracted binary.`;
-  return "The selected analysis provider does not support this target. No other configured provider supports it either; open a supported extracted binary.";
-};
+): string =>
+  `The selected analysis provider does not support this target. ${unsupportedTargetNextStep(options.offeredProviderIds ?? [])}`;

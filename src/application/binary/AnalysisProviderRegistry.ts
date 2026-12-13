@@ -28,6 +28,7 @@ import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import {
   ProviderSelectionError,
+  unsupportedTargetNextStep,
   type ProviderSelectionErrorOptions,
   type ProviderSelectionFailureReason,
   type ProviderSelectionRejection,
@@ -907,6 +908,20 @@ const replaceCandidate = (
     status.provider.id === replacement.provider.id ? replacement : status,
   );
 
+const offeredSupportingProviderIds = (
+  requestedProviderId: string,
+  candidates: readonly AnalysisProviderCandidateStatus[],
+): readonly string[] =>
+  candidates
+    .filter(
+      ({ provider, availability, targetSupport }) =>
+        provider.id !== requestedProviderId &&
+        availability.status === "available" &&
+        targetSupport.status === "supported",
+    )
+    .map(({ provider }) => provider.id)
+    .sort(compareUnicodeCodePoints);
+
 const selectionError = (
   reason: ProviderSelectionFailureReason,
   requestedProviderId: string,
@@ -924,17 +939,39 @@ const selectionError = (
       | "cause"
     >;
   } = {},
-): ProviderSelectionError =>
-  new ProviderSelectionError({
-    ...options.refusal,
+): ProviderSelectionError => {
+  const offeredProviderIds = offeredSupportingProviderIds(
+    requestedProviderId,
+    candidateChoices,
+  );
+  const nextStep = unsupportedTargetNextStep(offeredProviderIds);
+  const refusal = options.refusal;
+  const refusalWithOfferedRecovery =
+    reason === "target_unsupported" && refusal !== undefined
+      ? {
+          ...refusal,
+          ...(refusal.userMessage === undefined
+            ? {}
+            : { userMessage: `${refusal.userMessage} ${nextStep}` }),
+          ...(refusal.remediationAction === undefined
+            ? {}
+            : {
+                remediationAction: `${refusal.remediationAction} ${nextStep}`,
+              }),
+        }
+      : refusal;
+  return new ProviderSelectionError({
+    ...refusalWithOfferedRecovery,
     operation: options.operation ?? "open_binary",
     reason,
     requestedProviderId,
     candidateIds: candidateChoices.map(({ provider }) => provider.id),
+    offeredProviderIds,
     rejections: selectionRejections(
       options.rejectionCandidates ?? candidateChoices,
     ),
   });
+};
 
 const selectionRejections = (
   candidates: readonly AnalysisProviderCandidateStatus[],

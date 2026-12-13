@@ -518,55 +518,32 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
   ).toBe(selection.userMessage);
 });
 
-it("names another provider for target_unsupported only when one still supports the target", () => {
-  const withAlternative = projectAnalysisError(
+it("names another provider for target_unsupported only from registry-offered ids", () => {
+  const inferred = projectAnalysisError(
     new ProviderSelectionError({
       reason: "target_unsupported",
       requestedProviderId: "hopper",
-      candidateIds: ["hopper", "ghidra"],
-      rejections: [
-        {
-          providerId: "hopper",
-          origin: "target",
-          code: "target_kind_unsupported",
-          reason: "Hopper cannot open this format",
-          diagnostics: {},
-        },
-      ],
+      candidateIds: ["hopper", "ghidra", "ida"],
     }),
   );
-  expect(withAlternative.message).toContain("ghidra");
-  expect(withAlternative.message).toContain("Choose another provider");
-  expect(withAlternative.remediation.action).toBe(withAlternative.message);
-
-  const noneLeft = projectAnalysisError(
-    new ProviderSelectionError({
-      reason: "target_unsupported",
-      requestedProviderId: "hopper",
-      candidateIds: ["hopper", "ghidra"],
-      rejections: [
-        {
-          providerId: "hopper",
-          origin: "target",
-          code: "target_kind_unsupported",
-          reason: "Hopper cannot open this format",
-          diagnostics: {},
-        },
-        {
-          providerId: "ghidra",
-          origin: "target",
-          code: "target_kind_unsupported",
-          reason: "Ghidra cannot open this format",
-          diagnostics: {},
-        },
-      ],
-    }),
-  );
-  expect(noneLeft.message).toContain(
+  expect(inferred.message).not.toContain("ghidra");
+  expect(inferred.message).not.toContain("Choose another provider");
+  expect(inferred.message).toContain(
     "No other configured provider supports it either",
   );
-  expect(noneLeft.message).not.toContain("Choose another provider");
-  expect(noneLeft.remediation.action).toBe(noneLeft.message);
+
+  const offered = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+      offeredProviderIds: ["ghidra"],
+    }),
+  );
+  expect(offered.message).toContain("ghidra");
+  expect(offered.message).not.toContain("ida");
+  expect(offered.message).toContain("Choose another provider");
+  expect(offered.remediation.action).toBe(offered.message);
 });
 
 it.each([false, true])(
