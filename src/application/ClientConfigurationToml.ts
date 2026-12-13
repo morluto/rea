@@ -655,76 +655,22 @@ const editDelimitedServerEntries = (
   };
 };
 
-type DisabledServerListEdit =
-  | { readonly kind: "ignore" }
-  | { readonly kind: "keep" }
-  | { readonly kind: "delete"; readonly comment: string | undefined }
-  | { readonly kind: "replace"; readonly text: string };
-
-interface DisabledServerListInput {
-  readonly text: string;
-  readonly lineStart: number;
-  readonly valueOffset: number;
-  readonly valueEnd: number;
-  readonly statementEnd: number;
-  readonly tablePath: readonly string[];
-  readonly segments: readonly string[];
-  readonly serverKey: string;
-  readonly entry: unknown;
-}
-
-/** Drop `serverKey` from a root `disabled_mcp_servers` array while installing. */
-const disabledServerListEdit = (
-  input: DisabledServerListInput,
-): DisabledServerListEdit => {
-  if (
-    input.entry === undefined ||
-    input.tablePath.length !== 0 ||
-    input.segments.length !== 1 ||
-    input.segments[0] !== "disabled_mcp_servers"
-  )
-    return { kind: "ignore" };
-  const open = skipWsAndComments(input.text, input.valueOffset);
-  if (input.text[open] !== "[") return { kind: "ignore" };
-  const arrayText = input.text.slice(open, input.valueEnd);
-  const edited = editDelimitedServerEntries(arrayText, "[", input.serverKey);
-  if (edited === undefined || edited.text === arrayText)
-    return { kind: "keep" };
-  if (edited.text === "[]") {
-    const suffix = input.text.slice(input.valueEnd, input.statementEnd);
-    const hash = suffix.indexOf("#");
-    return {
-      kind: "delete",
-      comment: hash < 0 ? undefined : suffix.slice(hash),
-    };
-  }
-  return {
-    kind: "replace",
-    text: `${input.text.slice(input.lineStart, open)}${edited.text}${input.text.slice(input.valueEnd, input.statementEnd)}`,
-  };
-};
-
-/** Lines that replace a disabled-server assignment, or undefined to leave it. */
-const disabledServerListLines = (
-  edit: DisabledServerListEdit,
-  lines: readonly string[],
-  lineIndex: number,
-  endLine: number,
+/** Replacement lines for a root Grok disable list, or undefined to keep its source. */
+const disabledServerListReplacement = (
+  text: string,
+  { lineStart, valueEnd, statementEnd }: ReturnType<typeof tomlAssignmentSpan>,
+  open: number,
+  serverKey: string,
 ): readonly string[] | undefined => {
-  switch (edit.kind) {
-    case "ignore":
-      return undefined;
-    case "keep":
-      return lines.slice(lineIndex, endLine + 1);
-    case "replace":
-      return edit.text.split("\n");
-    case "delete":
-      return edit.comment === undefined ? [] : [edit.comment];
-    default: {
-      const unreachable: never = edit;
-      return unreachable;
-    }
+  const arrayText = text.slice(open, valueEnd);
+  const edited = editDelimitedServerEntries(arrayText, "[", serverKey);
+  if (edited === undefined || edited.text === arrayText) return undefined;
+  const suffix = text.slice(valueEnd, statementEnd);
+  if (edited.text === "[]") {
+    const hash = suffix.indexOf("#");
+    return hash < 0 ? [] : [suffix.slice(hash)];
   }
+  return `${text.slice(lineStart, open)}${edited.text}${suffix}`.split("\n");
 };
 
 /** Strip terminal LF without rescanning internal blank-line runs. */
@@ -852,8 +798,13 @@ const upsertTomlServerSection = (
     }
     const assignment = parseAssignment(line);
     if (assignment !== undefined) {
-      const { lineStart, valueOffset, valueEnd, statementEnd, endLine } =
-        tomlAssignmentSpan(text, lineStarts, lineIndex, assignment.equals);
+      const span = tomlAssignmentSpan(
+        text,
+        lineStarts,
+        lineIndex,
+        assignment.equals,
+      );
+      const { lineStart, valueOffset, valueEnd, statementEnd, endLine } = span;
       if (skipping) {
         discardPending();
         appendLines(tomlCommentLines(text.slice(lineStart, statementEnd)));
@@ -861,34 +812,28 @@ const upsertTomlServerSection = (
         mode = "none";
         continue;
       }
-      const disabledLines =
-        format === "grok"
-          ? disabledServerListLines(
-              disabledServerListEdit({
-                text,
-                lineStart,
-                valueOffset,
-                valueEnd,
-                statementEnd,
-                tablePath,
-                segments: assignment.segments,
-                serverKey,
-                entry,
-              }),
-              lines,
-              lineIndex,
-              endLine,
-            )
-          : undefined;
-      if (disabledLines !== undefined) {
+      const open = skipWsAndComments(text, valueOffset);
+      if (
+        format === "grok" &&
+        entry !== undefined &&
+        tablePath.length === 0 &&
+        assignment.segments.length === 1 &&
+        assignment.segments[0] === "disabled_mcp_servers" &&
+        text[open] === "["
+      ) {
+        const replacement = disabledServerListReplacement(
+          text,
+          span,
+          open,
+          serverKey,
+        );
         flushPending();
-        appendLines(disabledLines);
+        appendLines(replacement ?? lines.slice(lineIndex, endLine + 1));
         lineIndex = endLine + 1;
         mode = "none";
         continue;
       }
       const absolute = [...tablePath, ...assignment.segments];
-      const open = skipWsAndComments(text, valueOffset);
       const closesServerTable =
         absolute.length === 1 &&
         absolute[0] === "mcp_servers" &&
