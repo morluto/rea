@@ -1,3 +1,4 @@
+import { nulTerminatedPrintableAscii } from "./printableAscii.js";
 import type {
   PsxExeEntryMetadata,
   PsxExeMetadata,
@@ -88,16 +89,6 @@ export const psxExeRecognition = (
   return { state: "recognized" };
 };
 
-const regionMarker = (header: Uint8Array): string => {
-  let text = "";
-  for (let at = PSX_EXE_FIELD.regionMarker; at < PSX_EXE_HEADER_BYTES; at++) {
-    const byte = header[at] ?? 0;
-    if (byte === 0) break;
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : "?";
-  }
-  return text;
-};
-
 export interface PsxExeRegion {
   readonly path: string;
   readonly offset: number;
@@ -169,7 +160,9 @@ export const parsePsxExe = (
     base: word(PSX_EXE_FIELD.stackBase),
     offset: word(PSX_EXE_FIELD.stackOffset),
   };
-  const marker = regionMarker(header);
+  const marker = nulTerminatedPrintableAscii(
+    header.subarray(PSX_EXE_FIELD.regionMarker, PSX_EXE_HEADER_BYTES),
+  );
   const region = REGIONS.get(marker) ?? null;
   const textLength = Math.min(text.size, available);
 

@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NugetNupkgPort } from "../../ports/nuget/NugetNupkgPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -15,13 +16,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_nuget_nupkg";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NugetNupkgService {
-  constructor(readonly provider: NugetNupkgPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class NugetNupkgService extends ArtifactProviderService<NugetNupkgPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

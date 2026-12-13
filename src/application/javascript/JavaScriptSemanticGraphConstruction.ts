@@ -195,6 +195,19 @@ export const retainSemanticGraphNode = (
   );
 };
 
+/** Index each retained operation node by its canonical role key. */
+export const indexRetainedSemanticNodes = <Operation>(
+  operations: readonly Operation[],
+  retain: (operation: Operation) => JavaScriptSemanticGraphNode | null,
+): Map<string, JavaScriptSemanticGraphNode> => {
+  const nodes = new Map<string, JavaScriptSemanticGraphNode>();
+  for (const operation of operations) {
+    const node = retain(operation);
+    if (node !== null) nodes.set(node.identity.role_key, node);
+  }
+  return nodes;
+};
+
 /** Retain one canonical semantic node. */
 const addSemanticGraphNode = (
   state: SemanticGraphProjectionState,

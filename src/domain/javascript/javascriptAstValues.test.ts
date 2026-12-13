@@ -26,6 +26,9 @@ const emptyObjectMethod = (
 ) =>
   t.objectMethod(kind, t.identifier(name), [], t.blockStatement([]), computed);
 
+const objectSpread = (source: t.Expression) =>
+  t.objectExpression([t.spreadElement(source)]);
+
 const preloadProperty = () =>
   t.objectProperty(t.identifier("preload"), t.stringLiteral("./preload.js"));
 const frameOptions = () =>
@@ -234,11 +237,7 @@ it("keeps fallback and unresolved conditional spreads unknown", () => {
         t.objectProperty(t.identifier("key"), t.booleanLiteral(true), true),
       ]),
     ),
-    t.logicalExpression(
-      "&&",
-      comparison,
-      t.objectExpression([t.spreadElement(t.identifier("input"))]),
-    ),
+    t.logicalExpression("&&", comparison, objectSpread(t.identifier("input"))),
   ]) {
     const object = t.objectExpression([preload, t.spreadElement(argument)]);
     expect(staticObjectProperty(object, "preload")).toEqual({
@@ -309,13 +308,11 @@ it("reads an inline object nested in 1,024 spreads", () => {
   let object = t.objectExpression([
     t.objectProperty(t.identifier("stdio"), t.stringLiteral("inherit")),
   ]);
-  for (let depth = 0; depth < 1_024; depth++)
-    object = t.objectExpression([t.spreadElement(object)]);
+  for (let depth = 0; depth < 1_024; depth++) object = objectSpread(object);
   expect(staticObjectProperty(object, "stdio").status).toBe("explicit");
-  expect(
-    staticObjectProperty(t.objectExpression([t.spreadElement(object)]), "stdio")
-      .status,
-  ).toBe("explicit");
+  expect(staticObjectProperty(objectSpread(object), "stdio").status).toBe(
+    "explicit",
+  );
 });
 
 it("collects complete own-key sets through bounded literal spreads", () => {
@@ -377,13 +374,11 @@ it("keeps complete key sets across deeply nested finite inline spreads", () => {
   let object = t.objectExpression([
     t.objectProperty(t.identifier("query"), t.objectExpression([])),
   ]);
-  for (let depth = 0; depth < 1_024; depth++)
-    object = t.objectExpression([t.spreadElement(object)]);
+  for (let depth = 0; depth < 1_024; depth++) object = objectSpread(object);
   expect(staticObjectPropertyNames(object).status).toBe("complete");
-  expect(
-    staticObjectPropertyNames(t.objectExpression([t.spreadElement(object)]))
-      .status,
-  ).toBe("complete");
+  expect(staticObjectPropertyNames(objectSpread(object)).status).toBe(
+    "complete",
+  );
 });
 
 it("enumerates a wide inline spread without a variadic call overflow", () => {
@@ -391,7 +386,7 @@ it("enumerates a wide inline spread without a variadic call overflow", () => {
     t.objectProperty(t.identifier(`key${index}`), t.numericLiteral(index)),
   );
   const result = staticObjectPropertyNames(
-    t.objectExpression([t.spreadElement(t.objectExpression(properties))]),
+    objectSpread(t.objectExpression(properties)),
   );
   expect(result.status).toBe("complete");
   if (result.status === "complete") {

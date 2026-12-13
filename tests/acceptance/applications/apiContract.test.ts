@@ -20,6 +20,13 @@ const fixture = new URL(
   "../../fixtures/openapi/petstore.json.txt",
   import.meta.url,
 );
+const petstoreOperationSelection = {
+  kind: "api-contract",
+  collection: "operations",
+  methods: ["GET"],
+  limit: 2,
+} as const;
+
 const asView = (response: Awaited<ReturnType<McpCall>>) => {
   expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
   return analysisViewResultSchema.parse(
@@ -151,12 +158,6 @@ const checkCliPublication = async (
     JSON.parse(await readFile(bundlePath, "utf8")),
   );
   expect(bundle.records).toEqual([{ ...parent, caller_input_path: path }]);
-  const request = {
-    kind: "api-contract",
-    collection: "operations",
-    methods: ["GET"],
-    limit: 2,
-  };
   const inline = await run({
     arguments: [
       "inspect-api-contract",
@@ -164,7 +165,7 @@ const checkCliPublication = async (
       "--detail",
       "summary",
       "--view",
-      JSON.stringify(request),
+      JSON.stringify(petstoreOperationSelection),
       "--evidence_output",
       join(root, "selected.bundle.json"),
       "--json",
@@ -183,7 +184,7 @@ const checkCliPublication = async (
         path: bundlePath,
         evidence_id: parent.evidence_id,
       },
-      view: request,
+      view: petstoreOperationSelection,
     }),
   );
   await rm(path);
@@ -201,7 +202,7 @@ const checkCliPublication = async (
       "inspect-api-contract",
       path,
       "--view",
-      JSON.stringify(request),
+      JSON.stringify(petstoreOperationSelection),
       "--json",
     ],
   });
@@ -267,12 +268,7 @@ cliTest(
     const selected = await call("inspect_api_contract", {
       path,
       detail: "complete",
-      view: {
-        kind: "api-contract",
-        collection: "operations",
-        methods: ["GET"],
-        limit: 2,
-      },
+      view: petstoreOperationSelection,
     });
     expect(asView(selected)).toMatchObject({
       kind: "api-contract",

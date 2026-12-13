@@ -156,6 +156,7 @@ or logger.
 | `REA_EVM_PRLIMIT_COMMAND`            | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_FIRMWARE_PRLIMIT_COMMAND`       | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_GDB_COMMAND`                    | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected debugger binary.            |
+| `REA_GHIDRA_ANALYZER_OPTIONS`        | `src/config/environment.ts`                        | Provider analysis choice.                   |
 | `REA_GHIDRA_CHECKPOINT_DIR`          | `src/config/environment.ts`                        | Filesystem root.                            |
 | `REA_GHIDRA_COMPILER_SPEC_ID`        | `src/config/environment.ts`                        | Provider analysis choice.                   |
 | `REA_GHIDRA_DISABLED_ANALYZERS`      | `src/config/environment.ts`                        | Provider analysis choice.                   |
@@ -238,6 +239,7 @@ These parameters report that limit:
 | `annotate_native_function`                    | `parenthesis_max_depth`           | 8          |     1 |                                   12 | `src/domain/analysisResourceLimits.ts`    |
 | `inspect_il2cpp_metadata`                     | `max_native_index_bytes`          | 1073741824 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/il2cpp/il2cppMetadata.ts`     |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/elfReadBudgets.ts`     |
+| `inspect_elf_debug_link`                      | `max_candidate_bytes`             | 4294967295 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/native/elfDebugLink.ts`       |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_entries`                     | 128        |     1 |                                  256 | `src/domain/native/elfReadBudgets.ts`     |
 | `inspect_kernel_module`                       | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/kernelModule.ts`       |
 | `inspect_kernel_module`                       | `max_entries`                     | 8192       |     1 |                                65536 | `src/domain/native/kernelModule.ts`       |

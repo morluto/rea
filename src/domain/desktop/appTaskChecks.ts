@@ -20,6 +20,7 @@ import {
   viewlessEntryAt,
   zipArrayLeavesOut,
   zipEntryAt,
+  zipEntryFormatAt,
   zipLeavesOutAt,
 } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
@@ -38,15 +39,10 @@ export interface TaskFileView {
 const selectorFormat = (
   entry: TaskFileView | undefined,
   pointer: string,
-): string | null | undefined => {
-  if (entry?.format !== "zip") return entry?.format;
-  const member = zipEntryAt(entry.view, pointer);
-  return typeof member === "object" &&
-    member !== null &&
-    typeof member.format === "string"
-    ? member.format
-    : "zip";
-};
+): string | null | undefined =>
+  entry?.format === "zip"
+    ? (zipEntryFormatAt(entry.view, pointer) ?? "zip")
+    : entry?.format;
 
 /**
  * How one check came out against one set of views. `undecided` marks a failure
@@ -193,24 +189,6 @@ const lineVerdict = (
   );
 };
 
-/**
- * Whether `value` is an XML element whose joined text is the number: an XML
- * file, or an XML entry inside a zip. A JSON object with the same shape is
- * the value itself, not a cell.
- */
-const joinsElementText = (
-  format: string | null | undefined,
-  view: JsonValue | null,
-  pointer: string,
-  value: JsonValue,
-): boolean => {
-  if (!isXmlElement(value)) return false;
-  if (format === "xml") return true;
-  if (format !== "zip") return false;
-  const entry = zipEntryAt(view, pointer);
-  return typeof entry === "object" && entry.format === "xml";
-};
-
 /** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
 const nearVerdict = (
   at: string,
@@ -298,12 +276,9 @@ const valueVerdict = (
     if (located.kind === "none") return noValue(at, located, truncated);
     if (check.tolerance !== undefined && typeof check.value === "number") {
       // A cut element's kept runs can join into a number the file never held.
-      const join = joinsElementText(
-        entry?.format,
-        read.view,
-        check.pointer,
-        located.value,
-      );
+      const join =
+        isXmlElement(located.value) &&
+        selectorFormat(entry, check.pointer) === "xml";
       if (join && truncated) return undecided(check.file);
       return nearVerdict(
         at,
@@ -475,7 +450,7 @@ const tableOf = (
   check: Check<"row_present" | "row_absent" | "row_count">,
   view: JsonValue | null,
 ):
-  | { columns: JsonValue[]; rows: JsonValue[]; truncated: boolean }
+  | { columns: JsonValue[]; rows: JsonValue[][]; truncated: boolean }
   | Verdict => {
   const sqlite = isRecord(view) ? view : {};
   const tables = isRecord(sqlite.tables) ? sqlite.tables : {};
@@ -491,7 +466,7 @@ const tableOf = (
     );
   return {
     columns: Array.isArray(read.columns) ? read.columns : [],
-    rows: Array.isArray(read.rows) ? read.rows : [],
+    rows: Array.isArray(read.rows) ? read.rows.filter(Array.isArray) : [],
     truncated: read.truncated === true,
   };
 };
@@ -527,11 +502,7 @@ const rowVerdict = (
   if ("passed" in table) return table;
   const { columns, rows } = table;
   const name = `${check.file} table ${check.table}`;
-  const n = countTaskRows(
-    columns,
-    rows.filter(Array.isArray),
-    check.where ?? {},
-  );
+  const n = countTaskRows(columns, rows, check.where ?? {});
   if (check.kind === "row_present")
     return n > 0
       ? pass(`${name} has a row with ${shown(check.where)}`)
