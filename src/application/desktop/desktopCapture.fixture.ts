@@ -16,6 +16,8 @@ import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 
 export { change, checkpoint, retained };
 
+export { fixturePathExists as exists } from "../../../tests/fixtures/temporaryDirectory.js";
+
 /** A synthetic capture of a notes app: a settings key file, a document and a SQLite database. */
 export const HOME = "/home/ada";
 /** A retained file's content: text, or bytes such as a zip archive's. */

@@ -86,6 +86,18 @@ interface PlistSourceCase {
   readonly expectedLimitations?: readonly unknown[];
 }
 
+const xmlFallbackCase = (
+  description: string,
+  contents: string | Buffer,
+): PlistSourceCase => ({
+  description,
+  contents,
+  expected: "xml",
+  xmlFallback: true,
+  expectedTools: ["file", "plutil"],
+  expectedLimitations: [],
+});
+
 it.for<PlistSourceCase>([
   { description: "ASCII text\n", expected: "unknown", xmlFallback: false },
   {
@@ -107,32 +119,16 @@ it.for<PlistSourceCase>([
     },
   })),
   // `file` reports XML without a declaration as plain text.
-  {
-    description: "ASCII text, with no line terminators\n",
-    contents: `﻿ \n${XML}`,
-    expected: "xml",
-    xmlFallback: true,
-    expectedTools: ["file", "plutil"],
-    expectedLimitations: [],
-  },
-  {
-    description: "ASCII text\n",
-    contents: `<!-- source plist -->\n${XML}`,
-    expected: "xml",
-    xmlFallback: true,
-    expectedTools: ["file", "plutil"],
-    expectedLimitations: [],
-  },
-  ...[false, true].map((bigEndian) => ({
-    description: `Unicode text, UTF-16, ${bigEndian ? "big" : "little"}-endian text\n`,
-    contents: bigEndian
-      ? Buffer.from(`\uFEFF${XML}`, "utf16le").swap16()
-      : Buffer.from(`\uFEFF${XML}`, "utf16le"),
-    expected: "xml",
-    xmlFallback: true,
-    expectedTools: ["file", "plutil"],
-    expectedLimitations: [],
-  })),
+  xmlFallbackCase("ASCII text, with no line terminators\n", `﻿ \n${XML}`),
+  xmlFallbackCase("ASCII text\n", `<!-- source plist -->\n${XML}`),
+  ...[false, true].map((bigEndian) =>
+    xmlFallbackCase(
+      `Unicode text, UTF-16, ${bigEndian ? "big" : "little"}-endian text\n`,
+      bigEndian
+        ? Buffer.from(`\uFEFF${XML}`, "utf16le").swap16()
+        : Buffer.from(`\uFEFF${XML}`, "utf16le"),
+    ),
+  ),
   { description: "ASCII text\n", expected: "unknown", xmlFallback: true },
   {
     description: "Unicode text, UTF-8 text\n",
@@ -147,15 +143,10 @@ it.for<PlistSourceCase>([
     expectedValue: { ...VALUE, Blob: DATA },
     expectedTools: ["file", "plutil"],
   },
-  {
-    description:
-      "XML 1.0 document text, Unicode text, UTF-16, big-endian text\n",
-    contents: Buffer.from("\uFEFF" + XML, "utf16le").swap16(),
-    expected: "xml",
-    xmlFallback: true,
-    expectedTools: ["file", "plutil"],
-    expectedLimitations: [],
-  },
+  xmlFallbackCase(
+    "XML 1.0 document text, Unicode text, UTF-16, big-endian text\n",
+    Buffer.from("\uFEFF" + XML, "utf16le").swap16(),
+  ),
   {
     description: "Apple binary property list\n",
     contents: Buffer.from(

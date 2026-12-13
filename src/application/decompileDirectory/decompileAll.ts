@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import type { WorkflowAnalysisPort } from "../WorkflowEvidence.js";
 import type { ProgressReporter } from "../../ports/ProgressReporter.js";
 import {
@@ -7,6 +8,7 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import type { PseudocodeAbsence } from "../../domain/native/pseudocodeAbsence.js";
+import type { PseudocodeRepresentation } from "../../domain/native/pseudocodeRepresentation.js";
 
 import { ArtifactReaderFailure } from "../../resources/index.js";
 
@@ -37,8 +39,9 @@ import {
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { functionBodyEntryAgrees } from "../../domain/native/functionBody.js";
 import { procedureInfoSchema } from "../../domain/native/procedureInfo.js";
-import { listProceduresFact } from "../../domain/native/nativeOperationFacts.js";
+import { decompileExportInventoryFact } from "../../domain/native/nativeOperationFacts.js";
 import { executeFact } from "../AnalysisOperationFacts.js";
 import { addressCoordinate } from "../../domain/native/addressCoordinate.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -53,7 +56,7 @@ import {
 } from "./exportTree.js";
 import {
   bodyRecord,
-  functionFileText,
+  encodeFunctionFile,
   type FunctionBody,
 } from "./functionFile.js";
 import {
@@ -167,7 +170,7 @@ export const decompileAll = async (
   );
   if (!placement.ok) return placement;
   if (isAborted(signal)) return err(cancelledBy("decompile_all", signal));
-  const loaded = await loadProcedures(analysis, input.layout, signal);
+  const loaded = await loadProcedures(analysis, input, signal);
   if (!loaded.ok) return loaded;
   if (isAborted(signal)) return err(cancelledBy("decompile_all", signal));
   const selection = selectProcedures(
@@ -210,6 +213,7 @@ export const decompileAll = async (
       progress,
       limit: input.limit,
       retryFailed: input.retry_failed,
+      resume: input.resume,
       state,
     });
     limitations = exportLimitations(
@@ -327,7 +331,7 @@ const attemptOrder = (
 
 const loadProcedures = async (
   analysis: AnalysisOperationPort,
-  layout: DecompileDirectoryInput["layout"],
+  input: DecompileDirectoryInput,
   signal: AbortSignal | undefined,
 ): Promise<
   Result<
@@ -340,14 +344,24 @@ const loadProcedures = async (
     AnalysisError
   >
 > => {
+  const options = executionOptions(signal);
+  // Selected and resumed exports may need only a few bodies. Keep their
+  // per-function reads so verified or excluded functions incur no body work.
+  const enrich =
+    !input.resume &&
+    input.limit === undefined &&
+    input.name === undefined &&
+    input.namespace === undefined &&
+    input.address_start === undefined &&
+    input.address_end === undefined;
   const inventory = await executeFact(
     analysis,
-    listProceduresFact,
+    decompileExportInventoryFact,
     {},
-    executionOptions(signal),
+    enrich ? { ...options, includeExportBodyMetadata: true } : options,
   );
   if (!inventory.ok) return inventory;
-  const identity = identityFrom(inventory.value.execution, layout);
+  const identity = identityFrom(inventory.value.execution, input.layout);
   if (!identity.ok) return identity;
   // An empty address cannot name a file or a journal record.
   const addressed = inventory.value.fact.filter(
@@ -357,6 +371,16 @@ const loadProcedures = async (
     procedures: addressed.map((row) => ({
       address: row.address,
       name: row.value.length === 0 ? null : row.value,
+      ...(row.export_body_metadata !== undefined &&
+      row.procedure !== undefined &&
+      functionBodyEntryAgrees(row.export_body_metadata.body, row.address)
+        ? {
+            exportBodyMetadata: {
+              ...row.export_body_metadata,
+              external: row.procedure.external,
+            },
+          }
+        : {}),
     })),
     identity: identity.value,
     unaddressed: inventory.value.fact.length - addressed.length,
@@ -420,6 +444,7 @@ interface PublishInput {
   readonly progress: ProgressReporter | undefined;
   readonly limit: number | undefined;
   readonly retryFailed: DecompileDirectoryInput["retry_failed"];
+  readonly resume: boolean;
   readonly state: PublishState;
 }
 
@@ -465,6 +490,7 @@ type AttemptOutcome =
       readonly kind: "file";
       readonly relativePath: string;
       readonly bytes: Buffer;
+      readonly legacyDigest: () => string;
       /** Staging runs while later functions are decompiled. */
       readonly staged: Promise<StagedExportFile>;
       readonly body: FunctionBody;
@@ -472,6 +498,7 @@ type AttemptOutcome =
       readonly providerSource: NonNullable<
         DecompileDirectoryFunctionRecord["provider_source"]
       >;
+      readonly pseudocodeRepresentation?: PseudocodeRepresentation | undefined;
     }
   /** The export ends here, after everything before it is committed. */
   | { readonly kind: "stopped"; readonly error: AnalysisError };
@@ -731,6 +758,7 @@ const settle = async (
       outcome.relativePath,
       outcome.bytes,
       await outcome.staged,
+      input.resume ? outcome.legacyDigest : undefined,
     );
     if (committed.status === "error") return committed.error;
     if (committed.status === "conflict" || committed.status === "io") {
@@ -751,6 +779,9 @@ const settle = async (
           relativePath: outcome.relativePath,
           limitations: outcome.caveats,
           providerSource: outcome.providerSource,
+          ...(outcome.pseudocodeRepresentation === undefined
+            ? {}
+            : { pseudocodeRepresentation: outcome.pseudocodeRepresentation }),
         }),
       );
       failureCode = reason.code;
@@ -766,6 +797,10 @@ const settle = async (
           committed.status === "matched"
             ? { status: "unknown", reason: "existing_file_origin_unknown" }
             : outcome.providerSource,
+        // The original file had no representation metadata to recover.
+        ...(committed.status === "matched" && committed.format === "legacy"
+          ? {}
+          : pseudocodeRepresentationFields(outcome.pseudocodeRepresentation)),
         body: bodyRecord(outcome.body),
         // The header may truncate; the journal keeps the complete list.
         ...(outcome.caveats.length === 0
@@ -992,14 +1027,29 @@ const observeOne = async (input: {
   readonly state: PublishState;
   readonly providerWait: ProviderWait;
 }): Promise<Attempt> => {
-  const body = await readBody(
-    input.analysis,
-    input.procedure.address,
-    input.identity,
-    input.signal,
-    input.bodySupport,
-    input.providerWait,
-  );
+  const metadata = input.procedure.exportBodyMetadata;
+  if (metadata !== undefined)
+    input.analysis.recordItemLimitations?.("procedure_info", {
+      provider: input.identity.provider,
+      limitations: metadata.limitations,
+    });
+  const body =
+    metadata === undefined
+      ? await readBody(
+          input.analysis,
+          input.procedure.address,
+          input.identity,
+          input.signal,
+          input.bodySupport,
+          input.providerWait,
+        )
+      : {
+          kind: "body" as const,
+          fact: metadata.body,
+          support: input.bodySupport,
+          limitations: metadata.limitations,
+          ...(metadata.external ? { external: true as const } : {}),
+        };
   if (body.kind === "error")
     return {
       outcome: { kind: "stopped", error: body.error },
@@ -1069,6 +1119,9 @@ const observeOne = async (input: {
         limitations: [...new Set([...infoCaveats, ...original.limitations])],
         providerSource: originalSource,
         pseudocodeAbsence: original.pseudocodeAbsence,
+        ...(original.pseudocodeRepresentation === undefined
+          ? {}
+          : { pseudocodeRepresentation: original.pseudocodeRepresentation }),
       }),
     );
     superseded = true;
@@ -1142,6 +1195,12 @@ const observeOne = async (input: {
         ...(decompiled.value.pseudocodeAbsence === undefined
           ? {}
           : { pseudocodeAbsence: decompiled.value.pseudocodeAbsence }),
+        ...(decompiled.value.pseudocodeRepresentation === undefined
+          ? {}
+          : {
+              pseudocodeRepresentation:
+                decompiled.value.pseudocodeRepresentation,
+            }),
       },
       decompiled.value.pseudocodeAbsence,
     );
@@ -1154,24 +1213,24 @@ const observeOne = async (input: {
       kind: "stopped",
       error: cancelledBy("decompile_all", input.signal),
     });
-  const bytes = Buffer.from(
-    functionFileText({
-      procedure: input.procedure,
-      body: body.fact,
-      identity: input.identity,
-      limitations: caveats,
-      pseudocode,
-    }),
-    "utf8",
-  );
+  const file = encodeFunctionFile({
+    procedure: input.procedure,
+    body: body.fact,
+    identity: input.identity,
+    providerSource: observationSource,
+    pseudocodeRepresentation: decompiled.value.pseudocodeRepresentation,
+    limitations: caveats,
+    pseudocode,
+  });
   return attempt({
     kind: "file",
     relativePath: input.session.pathFor(input.procedure.address),
-    bytes,
-    staged: input.session.stageFunctionFile(bytes),
+    ...file,
+    staged: input.session.stageFunctionFile(file.bytes),
     body: body.fact,
     caveats,
     providerSource: observationSource,
+    pseudocodeRepresentation: decompiled.value.pseudocodeRepresentation,
   });
 };
 
@@ -1318,7 +1377,7 @@ const existingFile = async (
     };
   if (typeof digest === "string")
     return digest === record.sha256 ? "skip" : "conflict";
-  return nodeAbsent(digest) ? "write" : "io";
+  return reportedSystemCode(digest) === "ENOENT" ? "write" : "io";
 };
 
 const PROFILE_CHANGED: FailureReason = {
@@ -1466,6 +1525,20 @@ const fitInlineFailure = (
     : undefined;
 };
 
+const pseudocodeRepresentationFields = (
+  representation: PseudocodeRepresentation | undefined,
+): Pick<
+  DecompileDirectoryFunctionRecord,
+  "pseudocode_language" | "pseudocode_representation"
+> => ({
+  ...(representation?.language === undefined
+    ? {}
+    : { pseudocode_language: representation.language }),
+  ...(representation?.representation === undefined
+    ? {}
+    : { pseudocode_representation: representation.representation }),
+});
+
 const failureRecord = (
   procedure: SelectedProcedure,
   body: FunctionBody,
@@ -1476,6 +1549,7 @@ const failureRecord = (
     readonly limitations?: readonly string[];
     readonly providerSource?: DecompileDirectoryFunctionRecord["provider_source"];
     readonly pseudocodeAbsence?: DecompileDirectoryFunctionRecord["pseudocode_absence"];
+    readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   } = {},
 ): DecompileDirectoryFunctionRecord => ({
   address: procedure.address,
@@ -1486,6 +1560,7 @@ const failureRecord = (
   ...(options.providerSource === undefined
     ? {}
     : { provider_source: options.providerSource }),
+  ...pseudocodeRepresentationFields(options.pseudocodeRepresentation),
   ...(options.pseudocodeAbsence === undefined
     ? {}
     : { pseudocode_absence: options.pseudocodeAbsence }),
@@ -1613,9 +1688,3 @@ const executionOptions = (signal: AbortSignal | undefined) => ({
   ...(signal === undefined ? {} : { signal }),
   selectorOrigin: "provider" as const,
 });
-
-const nodeAbsent = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";

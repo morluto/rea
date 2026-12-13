@@ -1,4 +1,5 @@
 import { fc, it } from "@fast-check/vitest";
+import { completeSteps } from "../../tests/support/completeSteps.js";
 import { describe, expect } from "vitest";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 import {
@@ -6,13 +7,6 @@ import {
   digestCanonicalValue,
 } from "./canonicalDigest.js";
 import { jsonValueSchema, type JsonValue } from "./jsonValue.js";
-
-const complete = <Value>(steps: Iterator<void, Value>): Value => {
-  for (;;) {
-    const next = steps.next();
-    if (next.done) return next.value;
-  }
-};
 
 describe("cooperative canonical JSON digest", () => {
   const values: readonly JsonValue[] = [
@@ -35,15 +29,37 @@ describe("cooperative canonical JSON digest", () => {
     "preserves complete canonical meaning (%#)",
     ({ value }) => {
       expect(
-        complete(canonicalJsonDigestSteps(jsonValueSchema.parse(value))),
+        completeSteps(canonicalJsonDigestSteps(jsonValueSchema.parse(value))),
       ).toBe(digestCanonicalValue(value));
+    },
+  );
+
+  it.each(values.map((value) => ({ value })))(
+    "counts the exact UTF-8 bytes it hashes (%#)",
+    ({ value }) => {
+      const parsed = jsonValueSchema.parse(value);
+      const counted = { bytes: 0 };
+      expect(completeSteps(canonicalJsonDigestSteps(parsed, counted))).toBe(
+        digestCanonicalValue(value),
+      );
+      expect(counted.bytes).toBe(Buffer.byteLength(JSON.stringify(parsed)));
+    },
+  );
+
+  it.prop([fc.jsonValue()])(
+    "counts native serialization bytes across JSON values",
+    (value) => {
+      const parsed = jsonValueSchema.parse(value);
+      const counted = { bytes: 0 };
+      completeSteps(canonicalJsonDigestSteps(parsed, counted));
+      expect(counted.bytes).toBe(Buffer.byteLength(JSON.stringify(parsed)));
     },
   );
 
   it("supports repeated references without treating them as cycles", () => {
     const shared = { nested: ["value"] };
     const value = { a: shared, b: shared };
-    expect(complete(canonicalJsonDigestSteps(value))).toBe(
+    expect(completeSteps(canonicalJsonDigestSteps(value))).toBe(
       digestCanonicalValue(value),
     );
   });
@@ -52,7 +68,7 @@ describe("cooperative canonical JSON digest", () => {
     "matches the existing digest across JSON values",
     (value) => {
       expect(
-        complete(canonicalJsonDigestSteps(jsonValueSchema.parse(value))),
+        completeSteps(canonicalJsonDigestSteps(jsonValueSchema.parse(value))),
       ).toBe(digestCanonicalValue(value));
     },
   );
@@ -73,7 +89,7 @@ describe("cooperative canonical JSON digest", () => {
     const steps = canonicalJsonDigestSteps(value);
     expect(steps.next().done).toBe(false);
     delete value.b;
-    expect(complete(steps)).toBe(digestCanonicalValue(value));
+    expect(completeSteps(steps)).toBe(digestCanonicalValue(value));
   });
 
   it("rejects sparse arrays, nonfinite numbers and cycles", () => {
@@ -81,14 +97,16 @@ describe("cooperative canonical JSON digest", () => {
     sparse.length = 2;
     const cycle: { [key: string]: JsonValue } = {};
     cycle.self = cycle;
-    expect(() => complete(canonicalJsonDigestSteps(sparse))).toThrow();
+    expect(() => completeSteps(canonicalJsonDigestSteps(sparse))).toThrow(
+      "Canonical JSON digest requires dense JSON arrays",
+    );
     for (const [value, code] of [
       [Number.NaN, "nan"],
       [cycle, "circular"],
     ] as const) {
       let failure: unknown;
       try {
-        complete(canonicalJsonDigestSteps(value));
+        completeSteps(canonicalJsonDigestSteps(value));
       } catch (cause) {
         failure = cause;
       }

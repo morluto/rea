@@ -1,4 +1,4 @@
-import { findBinding } from "./bindings.mjs";
+import { findBinding, unwrap } from "./bindings.mjs";
 
 /**
  * Require an explicit cancellation reason when a directly checked caller signal
@@ -8,9 +8,6 @@ import { findBinding } from "./bindings.mjs";
  */
 
 const coreModule = /(?:^|\/)analysisErrorCore(?:\.js|\.ts)?$/;
-
-const unwrapChain = (node) =>
-  node?.type === "ChainExpression" ? node.expression : node;
 
 const propertyName = (property) =>
   property.computed
@@ -54,7 +51,7 @@ const unmodified = (variable) =>
   );
 
 const isOptionsSignal = (node, context, seen) => {
-  node = unwrapChain(node);
+  node = unwrap(node);
   if (node?.type !== "MemberExpression" || propertyName(node) !== "signal")
     return false;
   return isKnownBinding(node.object, "ExecutionOptions", context, seen);
@@ -78,11 +75,11 @@ const isKnownBinding = (node, kind, context, seen) => {
 };
 
 const isKnownSignal = (node, context, seen = new Set()) =>
-  isKnownBinding(unwrapChain(node), "AbortSignal", context, seen) ||
+  isKnownBinding(unwrap(node), "AbortSignal", context, seen) ||
   isOptionsSignal(node, context, seen);
 
 const isAbortRead = (node, context) => {
-  node = unwrapChain(node);
+  node = unwrap(node);
   return (
     node?.type === "MemberExpression" &&
     propertyName(node) === "aborted" &&

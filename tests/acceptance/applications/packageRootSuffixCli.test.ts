@@ -1,7 +1,6 @@
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect } from "vitest";
@@ -40,13 +39,7 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
         files[`${directory}/entry.cjs`] =
           `module.exports = ${JSON.stringify(name)};`;
       }
-    await Promise.all(
-      Object.entries(files).map(async ([path, text]) => {
-        const absolute = join(root, path);
-        await mkdir(dirname(absolute), { recursive: true });
-        await writeFile(absolute, text);
-      }),
-    );
+    await writeFixtureFiles(root, files);
     if (surface === "CLI") {
       const native = await promisify(execFile)(
         process.execPath,

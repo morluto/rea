@@ -173,7 +173,7 @@ const evidenceCandidates = (
 ): readonly string[] => {
   if (session === undefined) return [];
   const candidates: string[] = [];
-  for (const evidence of session.immutableEvidenceBundle().records)
+  for (const evidence of session.recordsForAnalysis())
     for (const value of evidenceValues(kind, evidence)) candidates.push(value);
   return candidates;
 };

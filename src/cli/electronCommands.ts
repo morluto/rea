@@ -21,10 +21,6 @@ import type { Logger } from "pino";
 
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
 
-import {
-  javaScriptApplicationCliProjection,
-  runJavaScriptApplicationCommand,
-} from "./javascriptApplicationAnalysis.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { ElectronActiveObservationPort } from "../ports/javascript/ElectronActiveObservationPort.js";
 import {
@@ -32,7 +28,7 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Register CLI equivalents of the Electron MCP tools. */
+/** Register Electron observation and fuse commands. */
 export const registerElectronCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -46,8 +42,6 @@ export const registerElectronCommands = (
   registerElectronObservationCommands(cli, logger, environment);
   registerElectronFuseCommand(cli, logger);
   registerElectronActiveCommand(cli, logger, environment, options);
-  registerJavaScriptApplicationCommand(cli, logger, environment);
-  registerJavaScriptRuntimeReconciliationCommand(cli, logger);
 };
 
 const registerElectronFuseCommand = (cli: CliInstance, logger: Logger): void =>
@@ -130,7 +124,7 @@ const registerElectronActiveCommand = (
   );
 };
 
-const registerJavaScriptRuntimeReconciliationCommand = (
+export const registerJavaScriptRuntimeReconciliationCommand = (
   cli: CliInstance,
   logger: Logger,
 ): void =>
@@ -277,28 +271,6 @@ const observeElectron =
       context.signal,
     ).then(projectCliAnalysisResult);
   };
-
-const registerJavaScriptApplicationCommand = (
-  cli: CliInstance,
-  logger: Logger,
-  environment: Readonly<Record<string, string | undefined>>,
-): void => {
-  registerContractCommand(
-    cli as CliInstance,
-    logger,
-    contractNamed(ELECTRON_TOOL_CONTRACTS, "analyze_javascript_application"),
-    {
-      description:
-        "Statically reconstruct a local JavaScript/Electron application",
-      ...javaScriptApplicationCliProjection(
-        "ASAR or extracted application path",
-      ),
-      evidenceDelivery: true,
-      viewDelivery: { invalidJson: "view must be valid JSON" },
-    },
-    runJavaScriptApplicationCommand(environment),
-  );
-};
 
 const createCliElectronObservationProvider = async (
   environment: Readonly<Record<string, string | undefined>>,

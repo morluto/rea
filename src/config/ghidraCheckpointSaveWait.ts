@@ -1,11 +1,7 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { createLaunchDurationParser } from "./launchDuration.js";
 
 import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
-import {
-  ConfigurationError,
-  type ConfigurationSettingIssue,
-} from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import type { ConfigurationSettingIssue } from "../domain/configurationErrors.js";
 
 export const GHIDRA_CHECKPOINT_SAVE_WAIT_SETTING =
   "REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS";
@@ -19,6 +15,8 @@ export const DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT_MS = 30_000;
 /**
  * One poll interval. A shorter wait would report the checkpoint busy without
  * observing the lease a second time, which is a refusal and not a wait.
+ *
+ * @alias The setting floor names the poll period for limit consumers.
  */
 export const MINIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS =
   GHIDRA_CHECKPOINT_SAVE_POLL_MS;
@@ -45,35 +43,16 @@ export const DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT: GhidraCheckpointSaveWait = {
   source: "default",
 };
 
-const constraint = `${GHIDRA_CHECKPOINT_SAVE_WAIT_SETTING} must be a decimal integer from ${String(MINIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS)} to ${String(MAXIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS)} ms; the default is ${String(DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT_MS)} ms`;
-
-const schema = positiveDecimalIntegerSchema(
-  MINIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
-  MAXIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
-  constraint,
-);
-
 /** Parse the launch value; an invalid value is refused, never replaced by the default. */
-export const parseGhidraCheckpointSaveWait = (
-  value: string | undefined,
-): Result<GhidraCheckpointSaveWait, ConfigurationError> => {
-  if (value === undefined) return ok(DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT);
-  const parsed = schema.safeParse(value);
-  return parsed.success
-    ? ok({ waitMs: parsed.data, source: "setting" })
-    : err(
-        new ConfigurationError(
-          `Invalid ${GHIDRA_CHECKPOINT_SAVE_WAIT_SETTING}`,
-          {
-            cause: parsed.error,
-            settings: [
-              { setting: GHIDRA_CHECKPOINT_SAVE_WAIT_SETTING, constraint },
-            ],
-            remediationAction: `Set ${GHIDRA_CHECKPOINT_SAVE_WAIT_SETTING} to a decimal integer from ${String(MINIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS)} to ${String(MAXIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS)} ms, or unset it for the ${String(DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT_MS)} ms default, in the environment that starts REA, then restart REA. update_analysis_settings does not change it.`,
-          },
-        ),
-      );
-};
+export const parseGhidraCheckpointSaveWait =
+  createLaunchDurationParser<GhidraCheckpointSaveWait>(
+    GHIDRA_CHECKPOINT_SAVE_WAIT_SETTING,
+    MINIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
+    MAXIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
+    DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
+    DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT,
+    (waitMs) => ({ waitMs, source: "setting" }),
+  );
 
 /** Report an invalid launch value to doctor and registration validation. */
 export const inspectGhidraCheckpointSaveWait = (

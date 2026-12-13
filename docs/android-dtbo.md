@@ -46,7 +46,8 @@ For every non-empty entry, the reader probes the first 4 bytes at `dt_offset`:
   absent), and record a limitation stating that compressed payloads are not
   decompressed.
 - Extra bytes beyond the 32-byte header/entry records and trailing file bytes
-  after `total_size` remain undecoded and are reported in limitations.
+  after `total_size` remain undecoded and are reported in limitations. Trailing
+  file bytes leave coverage `unknown` while the listed entries stay readable.
 - Entries that point at exactly the same payload range are valid: `mkdtimg`
   writes a repeated input file once and points every entry for it at that
   payload. Each entry is listed, and a limitation names the shared range.

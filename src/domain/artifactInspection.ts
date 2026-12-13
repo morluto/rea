@@ -16,10 +16,12 @@ import { z } from "zod";
 
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryResult,
 } from "./artifactGraph.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { isJavaScriptSourcePath } from "./javascript/javascriptArtifactFiles.js";
+import { isJavaScriptApplicationFormat } from "./javascript/javascriptApplicationFormats.js";
 import { admitRawBinary } from "./rawBinary.js";
 import {
   isStandaloneArtifactFormat,
@@ -185,18 +187,6 @@ export const createArtifactInspection = (
     inventoryEvidence.evidence_id,
     nextProbes,
   );
-  const retained = {
-    observations,
-    hypotheses,
-    branches,
-    probes: nextProbes,
-  };
-  const omissions = {
-    observations: 0,
-    hypotheses: 0,
-    branches: 0,
-    probes: 0,
-  };
   const semantic = {
     subject: {
       manifest_id: inventory.manifest.manifest_id,
@@ -219,22 +209,25 @@ export const createArtifactInspection = (
         evidence: inventoryEvidence,
       },
     ],
-    observations: retained.observations,
-    hypotheses: retained.hypotheses,
+    observations,
+    hypotheses,
     contradictions: contradictions(inventory, inventoryEvidence.evidence_id),
-    unexplored_branches: retained.branches,
-    next_probes: retained.probes,
+    unexplored_branches: branches,
+    next_probes: nextProbes,
     coverage: {
-      status: inspectionCoverage(inventory, omissions),
+      status:
+        inventory.coverage.status === "complete"
+          ? "complete-within-substeps"
+          : "partial",
       substeps_completed: 1 as const,
-      observations_retained: retained.observations.length,
-      observations_omitted: omissions.observations,
-      hypotheses_retained: retained.hypotheses.length,
-      hypotheses_omitted: omissions.hypotheses,
-      unexplored_branches_retained: retained.branches.length,
-      unexplored_branches_omitted: omissions.branches,
-      next_probes_retained: retained.probes.length,
-      next_probes_omitted: omissions.probes,
+      observations_retained: observations.length,
+      observations_omitted: 0,
+      hypotheses_retained: hypotheses.length,
+      hypotheses_omitted: 0,
+      unexplored_branches_retained: branches.length,
+      unexplored_branches_omitted: 0,
+      next_probes_retained: nextProbes.length,
+      next_probes_omitted: 0,
     },
     evidence_links: [inventoryEvidence.evidence_id],
     limitations: uniqueSorted([
@@ -468,14 +461,72 @@ const formatProbes = (
       : [];
   if (format === "bflt") return bfltProbes(inventory);
   if (format === "esp-image") return espFlashDumpProbes(inventory);
+  if (format === "esp-flash-image") return espFlashImageProbes(inventory);
   if (format === "zip") return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
+  if (
+    format === "swf" &&
+    inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "swf-binary-data" &&
+        row.format_metadata.nested_swf_signature !== null,
+    )
+  )
+    return [
+      extractionProbe(
+        "Extract a selected binary-data member, then inspect it separately to validate its embedded SWF signature.",
+      ),
+    ];
+  if (format === "mcuboot") {
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
+    const uncompressed = rootMeta?.kind === "mcuboot" && !rootMeta.compressed;
+    return uncompressed &&
+      inventory.occurrences.some(
+        (row) =>
+          row.format_metadata?.kind === "mcuboot-entry" &&
+          row.format_metadata.role === "payload" &&
+          !row.encrypted,
+      )
+      ? [
+          {
+            operation: "open_binary",
+            rationale:
+              'Extract payload.bin with extract_artifact, then open it as raw-binary (for ARM Cortex-M firmware, supply architecture: "arm", architecture_variant, and base_address set to ih_load_addr when ram-load is set or slot_base + header_size for XIP).',
+            authority: "native-analysis-provider",
+          },
+        ]
+      : [];
+  }
+  if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
     return nativeImageProbes({ format, managed: rootImage?.managed });
   return probesForFormat(format);
 };
+
+// A WPF assembly's resource set holds its compiled XAML views as `.baml`
+// members, which inspect_baml decodes once extracted.
+const dotnetResourcesProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => [
+  extractionProbe(
+    "Extract selected resources by occurrence ID into a fresh owned directory, then inspect each separately; serialized objects stay as stored bytes.",
+  ),
+  ...(inventory.occurrences.some(
+    ({ logical_path, entry_kind }) =>
+      entry_kind === "file" && logical_path.toLowerCase().endsWith(".baml"),
+  )
+    ? [
+        {
+          operation: "inspect_baml",
+          rationale:
+            "Extract a .baml member, then decode its element tree, names, bindings and resource references without loading WPF.",
+          authority: "artifact-bytes" as const,
+        },
+      ]
+    : []),
+];
 
 // text.bin starts with the 64-byte bFLT header at file offset 0 and the
 // header names no CPU. Only ARM M-profile (with architecture_variant)
@@ -484,9 +535,7 @@ const formatProbes = (
 const bfltProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  )?.format_metadata;
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
   const text = inventory.occurrences.some(
     (row) =>
       row.format_metadata?.kind === "bflt-segment" &&
@@ -527,9 +576,7 @@ const zipPackageProbes = (
 const espFlashDumpProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  )?.format_metadata;
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
   if (root?.kind !== "esp-image") return [];
   const dump = root.flash_dump;
   if (dump === null) return [];
@@ -538,6 +585,39 @@ const espFlashDumpProbes = (
     {
       operation: "open_binary",
       rationale: `Reopen the file with format esp-flash-image and flash_offset ${offset}, then inspect_artifact: it is a flash dump read from flash ${offset}, with a partition table at file offset ${offsetText(dump.table_file_offset)}.`,
+      authority: "artifact-bytes",
+    },
+  ];
+};
+
+// A flash dump holding a non-erased NVS partition can be decoded directly in
+// place at its 4096-byte aligned file offset, or from its extracted slice.
+const espFlashImageProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const nvs = inventory.occurrences.find(
+    (row) =>
+      row.artifact_format === "esp-nvs" ||
+      (row.format_metadata?.kind === "esp-flash-partition" &&
+        row.format_metadata.type_name === "data" &&
+        row.format_metadata.subtype_name === "nvs" &&
+        (row.format_metadata.written_bytes ?? 0) > 0 &&
+        row.source_location !== null &&
+        row.source_location.length >= 4096),
+  );
+  if (nvs === undefined) return [];
+  const loc = nvs.source_location;
+  const rationale =
+    loc !== null &&
+    loc.offset % 4096 === 0 &&
+    loc.length >= 4096 &&
+    loc.length % 4096 === 0
+      ? `Decode ${JSON.stringify(nvs.logical_path)} with inspect_esp_nvs using partition_offset ${String(loc.offset)} and partition_bytes ${String(loc.length)}, or extract_artifact first.`
+      : `Extract ${JSON.stringify(nvs.logical_path)} with extract_artifact, then decode it with inspect_esp_nvs.`;
+  return [
+    {
+      operation: "inspect_esp_nvs",
+      rationale,
       authority: "artifact-bytes",
     },
   ];
@@ -599,12 +679,9 @@ const androidDtboProbes = (
   );
   if (entries.length === 0) return [];
   const probes: ArtifactInspectionResult["next_probes"][number][] = [
-    {
-      operation: "extract_artifact",
-      rationale:
-        "Extract DTBO entry payloads with extract_artifact into a fresh owned directory to inspect individual .dtbo blobs or decompress compressed entries separately.",
-      authority: "artifact-bytes",
-    },
+    extractionProbe(
+      "Extract DTBO entry payloads with extract_artifact into a fresh owned directory to inspect individual .dtbo blobs or decompress compressed entries separately.",
+    ),
   ];
   if (entries.some(({ entry }) => entry.fdt_magic_valid)) {
     probes.push({
@@ -624,6 +701,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
   [
     "asar",
     "javascript-bundle",
+    "hermes-bytecode",
     "mach-o-universal",
     "mach-o",
     "elf",
@@ -640,45 +718,61 @@ const directoryProbes = (
     inventory.occurrences
       .filter(
         ({ entry_kind, artifact_format }) =>
-          entry_kind !== "symlink" || artifact_format !== "javascript-bundle",
+          entry_kind !== "symlink" ||
+          !isJavaScriptApplicationFormat(artifact_format),
       )
       .map(({ artifact_format }) => artifact_format),
   );
   const members = DIRECTORY_MEMBER_FORMATS.filter((memberFormat) =>
     present.has(memberFormat),
   );
-  return uniqueOperations(members.flatMap(probesForFormat));
+  return uniqueOperations(members.flatMap(directoryMemberProbes));
 };
+
+// A lone Hermes file is not an application input, so only a directory that
+// holds one proposes the application analysis.
+const directoryMemberProbes = (
+  format: ArtifactInventoryResult["manifest"]["root_format"],
+): ArtifactInspectionResult["next_probes"] =>
+  format === "hermes-bytecode"
+    ? [
+        {
+          operation: "analyze_javascript_application",
+          rationale:
+            "Recover the application's JavaScript graph. Hermes bytecode bundles are reported as present but unanalyzed; REA recognizes them and does not decompile them.",
+          authority: "ast-static-analysis",
+        },
+      ]
+    : probesForFormat(format);
 
 const probesForFormat = (
   format: ArtifactInventoryResult["manifest"]["root_format"],
 ): ArtifactInspectionResult["next_probes"] => {
   if (format === "bun-standalone")
     return [
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale:
-          "Extract the stored module regions into a fresh owned directory, then inspect compatible source separately. Bytecode and source-map regions remain stored evidence; they are not decoded or executed.",
-      },
+      extractionProbe(
+        "Extract the stored module regions into a fresh owned directory, then inspect compatible source separately. Bytecode and source-map regions remain stored evidence; they are not decoded or executed.",
+      ),
     ];
   if (format === "deno-standalone")
     return [
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale:
-          "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
-      },
+      extractionProbe(
+        "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
+      ),
+    ];
+  // The assembly's metadata stays the lead; its resources follow.
+  if (format === "dotnet-assembly")
+    return [
+      managedProbe("The PE declares a CLI header; read its managed metadata."),
+      extractionProbe(
+        "Extract the embedded manifest resources into a fresh owned directory, then inspect each separately; a .resources member is a .NET resource set that inspect_artifact lists by resource name.",
+      ),
     ];
   if (format === "dotnet-bundle")
     return [
-      {
-        operation: "extract_artifact",
-        rationale:
-          "Extract members into a fresh owned directory, then inspect candidate files separately; bundle declarations do not establish their format.",
-        authority: "artifact-bytes",
-      },
+      extractionProbe(
+        "Extract members into a fresh owned directory, then inspect candidate files separately; bundle declarations do not establish their format.",
+      ),
     ];
   if (["asar", "javascript-bundle"].includes(format))
     return [
@@ -716,6 +810,11 @@ const probesForFormat = (
 
 /** The dedicated execution-free reader for each single-file format. */
 const STANDALONE_FORMAT_READERS = {
+  evtx: {
+    operation: "inspect_evtx_archive",
+    rationale:
+      "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
   uefi: {
     operation: "inspect_uefi_firmware",
     rationale:
@@ -731,6 +830,11 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Read the Shell Link target, arguments and ExtraData without resolving or executing it.",
   },
+  baml: {
+    operation: "inspect_baml",
+    rationale:
+      "Decode the compiled XAML element tree, names, bindings and resource references without loading WPF.",
+  },
   "python-pyc": {
     operation: "inspect_python_pyc",
     rationale:
@@ -741,10 +845,20 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Decode the flattened devicetree header, reservations and node tree.",
   },
+  "esp-nvs": {
+    operation: "inspect_esp_nvs",
+    rationale:
+      "Decode ESP-IDF Non-Volatile Storage pages, CRC32 checksums, namespaces, keys and values without executing code.",
+  },
   deb: {
     operation: "inspect_deb_package",
     rationale:
       "Read the ar container, control metadata, maintainer scripts and data.tar inventory without installing or executing the package.",
+  },
+  "labview-rsrc": {
+    operation: "inspect_labview_artifact",
+    rationale:
+      "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
 } as const satisfies Record<
   "uefi" | StandaloneArtifactFormat,
@@ -794,6 +908,14 @@ const STATIC_READERS: Readonly<Record<NativeImageFormat, readonly string[]>> = {
     "audit_release_exposure",
   ],
 };
+
+const extractionProbe = (
+  rationale: string,
+): ArtifactInspectionResult["next_probes"][number] => ({
+  operation: "extract_artifact",
+  rationale,
+  authority: "artifact-bytes",
+});
 
 const managedProbe = (
   rationale: string,
@@ -893,17 +1015,6 @@ const branch = (
     branch_id: `aib_${digestCanonicalValue(semantic, "Artifact inspection")}`,
     ...semantic,
   };
-};
-
-// A completed substep establishes only the coverage its producer examined, so
-// unknown inventory traversal keeps the inspection partial, never complete.
-const inspectionCoverage = (
-  inventory: ArtifactInventoryResult,
-  omissions: Readonly<Record<string, number>>,
-): ArtifactInspectionResult["coverage"]["status"] => {
-  if (Object.values(omissions).some((count) => count > 0)) return "truncated";
-  if (inventory.coverage.status !== "complete") return "partial";
-  return "complete-within-substeps";
 };
 
 /** Select source records from a typed inspection, preserving sealed child ownership. */

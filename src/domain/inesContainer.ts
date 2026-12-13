@@ -6,25 +6,28 @@ import { err, ok, type Result } from "./result.js";
 type FailureSite = { readonly offset?: number; readonly field?: string };
 
 /** iNES-family failures in the shared parser algebra, with where they were found. */
-const malformed = (detail: string, at: FailureSite = {}): ParseFailure => ({
-  kind: "malformed",
-  format: "ines",
-  detail,
-  ...at,
-});
-const truncated = (detail: string, at: FailureSite = {}): ParseFailure => ({
-  kind: "truncated",
-  format: "ines",
-  detail,
-  ...at,
-});
-const unsupported = (detail: string, at: FailureSite = {}): ParseFailure => ({
-  kind: "unsupported",
-  format: "ines",
-  detail,
-  undecodedContent: true,
-  ...at,
-});
+const malformed = (detail: string, at: FailureSite = {}) =>
+  err<ParseFailure>({
+    kind: "malformed",
+    format: "ines",
+    detail,
+    ...at,
+  });
+const truncated = (detail: string, at: FailureSite = {}) =>
+  err<ParseFailure>({
+    kind: "truncated",
+    format: "ines",
+    detail,
+    ...at,
+  });
+const unsupported = (detail: string, at: FailureSite = {}) =>
+  err<ParseFailure>({
+    kind: "unsupported",
+    format: "ines",
+    detail,
+    undecodedContent: true,
+    ...at,
+  });
 
 /** Byte signatures select a container family, never an executable architecture. */
 export const nesContainerFormat = (
@@ -182,28 +185,22 @@ const classicDeclaration = (
   const flags6 = reader.u8(6);
   const flags7 = reader.u8(7);
   if ((flags7 & 0x0c) !== 0)
-    return err(
-      unsupported("unsupported iNES header variant", {
-        offset: 7,
-        field: "flags 7",
-      }),
-    );
+    return unsupported("unsupported iNES header variant", {
+      offset: 7,
+      field: "flags 7",
+    });
   // Dirty legacy headers make the upper mapper bits ambiguous. Do not repair
   // them or claim a mapper that the observed header cannot establish.
   if (reader.range(12, 4, "reserved header bytes").some((byte) => byte !== 0))
-    return err(
-      malformed(
-        "ambiguous iNES mapper: reserved header bytes 12..15 are nonzero",
-        { offset: 12, field: "bytes 12..15" },
-      ),
+    return malformed(
+      "ambiguous iNES mapper: reserved header bytes 12..15 are nonzero",
+      { offset: 12, field: "bytes 12..15" },
     );
   if (prgUnits === 0)
-    return err(
-      malformed("iNES requires at least one PRG-ROM unit", {
-        offset: 4,
-        field: "PRG-ROM size",
-      }),
-    );
+    return malformed("iNES requires at least one PRG-ROM unit", {
+      offset: 4,
+      field: "PRG-ROM size",
+    });
   return ok({
     prg: { bytes: prgUnits * 16_384, unitBytes: 16_384 },
     chr: { bytes: chrUnits * 8_192, unitBytes: 8_192 },
@@ -250,21 +247,20 @@ const nes2Declaration = (
     [15, 0x80],
   ] as const)
     if ((byte(index) & reserved) !== 0)
-      return err(
-        malformed(`reserved NES 2.0 header bits are nonzero in byte ${index}`, {
+      return malformed(
+        `reserved NES 2.0 header bits are nonzero in byte ${index}`,
+        {
           offset: index,
           field: `byte ${index}`,
-        }),
+        },
       );
   const prg = nes2RomArea(byte(4), byte(9) & 0x0f, 16_384);
   const chr = nes2RomArea(byte(5), byte(9) >>> 4, 8_192);
   if (prg.bytes === 0)
-    return err(
-      malformed("NES 2.0 requires at least one PRG-ROM unit", {
-        offset: 4,
-        field: "PRG-ROM size",
-      }),
-    );
+    return malformed("NES 2.0 requires at least one PRG-ROM unit", {
+      offset: 4,
+      field: "PRG-ROM size",
+    });
   return ok({
     prg,
     chr,
@@ -317,34 +313,26 @@ export const parseInesLayout = (
 ): Result<InesLayout, ParseFailure> => {
   const format = nesContainerFormat(prefix);
   if (format === undefined)
-    return err(
-      malformed("missing iNES byte signature", {
-        offset: 0,
-        field: "signature",
-      }),
-    );
+    return malformed("missing iNES byte signature", {
+      offset: 0,
+      field: "signature",
+    });
   if (format === "unif")
-    return err(
-      unsupported("unif containers are not supported by the iNES lane", {
-        offset: 0,
-        field: "signature",
-      }),
-    );
+    return unsupported("unif containers are not supported by the iNES lane", {
+      offset: 0,
+      field: "signature",
+    });
   const reader = new BinaryReader(prefix, true, "ines");
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
-    return err(
-      malformed(
-        "invalid iNES file extent: expected a nonnegative safe integer",
-        { field: "file extent" },
-      ),
+    return malformed(
+      "invalid iNES file extent: expected a nonnegative safe integer",
+      { field: "file extent" },
     );
   if (fileSize < 16 || prefix.length < 16)
-    return err(
-      truncated("truncated iNES header: expected 16 bytes", {
-        offset: 0,
-        field: "header",
-      }),
-    );
+    return truncated("truncated iNES header: expected 16 bytes", {
+      offset: 0,
+      field: "header",
+    });
   const declared =
     format === "ines" ? classicDeclaration(reader) : nes2Declaration(reader);
   if (!declared.ok) return declared;
@@ -356,51 +344,42 @@ export const parseInesLayout = (
   const declaredEnd =
     BigInt(16 + (trainer ? 512 : 0)) + BigInt(prg.bytes) + BigInt(chr.bytes);
   if (declaredEnd > BigInt(fileSize))
-    return err(
-      truncated(
-        `truncated ${label} payload: header declares ${declaredEnd} bytes; file has ${fileSize}`,
-        { field: "payload" },
-      ),
+    return truncated(
+      `truncated ${label} payload: header declares ${declaredEnd} bytes; file has ${fileSize}`,
+      { field: "payload" },
     );
-  const regions: InesRegion[] = [{ path: "header.bin", offset: 0, length: 16 }];
-  let offset = 16;
-  if (trainer) {
-    regions.push({ path: "trainer.bin", offset, length: 512 });
-    offset += 512;
-  }
+  const regions: InesRegion[] = [];
+  let offset = 0;
+  const appendRegion = (path: string, length: number) => {
+    regions.push({ path, offset, length });
+    offset += length;
+  };
+  appendRegion("header.bin", 16);
+  if (trainer) appendRegion("trainer.bin", 512);
   for (const [kind, area] of [
     ["prg", prg],
     ["chr", chr],
   ] as const) {
     if (area.unitBytes === undefined) {
-      regions.push({ path: `${kind}.bin`, offset, length: area.bytes });
-      offset += area.bytes;
+      appendRegion(`${kind}.bin`, area.bytes);
       continue;
     }
-    for (let index = 0; index < area.bytes / area.unitBytes; index += 1) {
-      regions.push({
-        path: `${kind}/${String(index).padStart(3, "0")}.bin`,
-        offset,
-        length: area.unitBytes,
-      });
-      offset += area.unitBytes;
-    }
-  }
-  if (miscRomCount > 0) {
-    // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
-    if (offset === fileSize)
-      return err(
-        truncated(
-          `${label} declares ${miscRomCount} miscellaneous ROM${miscRomCount === 1 ? "" : "s"} but no bytes follow CHR-ROM`,
-          { offset, field: "miscellaneous ROM" },
-        ),
+    for (let index = 0; index < area.bytes / area.unitBytes; index += 1)
+      appendRegion(
+        `${kind}/${String(index).padStart(3, "0")}.bin`,
+        area.unitBytes,
       );
-    regions.push({
-      path: "misc-rom.bin",
-      offset,
-      length: fileSize - offset,
-    });
-  } else if (offset < fileSize)
-    regions.push({ path: "trailing.bin", offset, length: fileSize - offset });
+  }
+  // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
+  if (offset < fileSize)
+    appendRegion(
+      miscRomCount > 0 ? "misc-rom.bin" : "trailing.bin",
+      fileSize - offset,
+    );
+  else if (miscRomCount > 0)
+    return truncated(
+      `${label} declares ${miscRomCount} miscellaneous ROM${miscRomCount === 1 ? "" : "s"} but no bytes follow CHR-ROM`,
+      { offset, field: "miscellaneous ROM" },
+    );
   return ok({ header, regions });
 };

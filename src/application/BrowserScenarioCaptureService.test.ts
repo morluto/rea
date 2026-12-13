@@ -263,10 +263,14 @@ it("returns Evidence when a completed capture reports incomplete cleanup", async
   expect(result.ok).toBe(true);
   if (!result.ok)
     throw new Error("Expected the completed capture returned as Evidence");
-  expect(result.value.evidence_id).toMatch(/^ev_/);
+  expect(result.value.evidence_id).toMatch(/^ev_[a-f0-9]{64}$/u);
   expect(result.value.normalized_result).toMatchObject({
     browser: { cleanup: "incomplete" },
   });
+  // The Evidence carries the cleanup limitation, not only the status.
+  expect(result.value.limitations).toContainEqual(
+    expect.stringContaining("browser_transport"),
+  );
 });
 
 it("rejects a successful capture that is not a completed scenario", async () => {
