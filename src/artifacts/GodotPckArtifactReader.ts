@@ -34,6 +34,7 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
@@ -53,14 +54,9 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     private readonly limits: GodotReaderLimits = DEFAULT_GODOT_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      "Godot PCK",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    this.#location = admission?.location;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Godot PCK", source);
+    this.#location = format?.location;
   }
 
   override formatMetadata(): GodotPckMetadata | undefined {

@@ -1,6 +1,6 @@
 import { managedModuleRow } from "./managedModuleIdentity.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { joinCoverageStatus } from "../coverage.js";
 import type { Evidence } from "../evidence.js";
 import { machoRuntimeSymbolName } from "../native/machoSymbolName.js";
 import type {
@@ -75,6 +75,10 @@ const lookupSymbolName = (native: NativeSymbol): string | null =>
 
 const sameSymbolName = (expected: string, native: NativeSymbol): boolean =>
   expected === lookupSymbolName(native);
+
+/** Both export inventories (Mach-O dlsym view, PE/ELF export tables) establish a verified name match. */
+const isExportInventory = (native: NativeSymbol): boolean =>
+  native.source === "macho-export" || native.source === "native-export";
 
 type ModuleCompatibility = "match" | "mismatch" | "unknown";
 
@@ -366,10 +370,9 @@ const matchPinvoke = (
   if (exact !== undefined)
     return {
       status: "verified",
-      basis:
-        selected.source === "macho-export"
-          ? "exact-export-name"
-          : "exact-function-name",
+      basis: isExportInventory(selected)
+        ? "exact-export-name"
+        : "exact-function-name",
       confidence: "observed",
       matched_native: selected,
       candidates,
@@ -495,18 +498,6 @@ export const verifyPinvoke = ({
   return { ...context, ...selection };
 };
 
-const countStatuses = (
-  items: readonly PinvokeVerification[],
-): Pick<
-  ManagedNativeVerificationResult["summary"],
-  "verified" | "inferred" | "unresolved" | "contradicted"
-> => ({
-  verified: items.filter(({ status }) => status === "verified").length,
-  inferred: items.filter(({ status }) => status === "inferred").length,
-  unresolved: items.filter(({ status }) => status === "unresolved").length,
-  contradicted: items.filter(({ status }) => status === "contradicted").length,
-});
-
 interface VerificationResultInput {
   readonly managedEvidence: Evidence;
   readonly managed: ManagedNativeBoundaryInspection;
@@ -533,7 +524,11 @@ export const buildVerificationResult = ({
   ManagedNativeVerificationResult,
   "verification_id"
 > => {
-  const counts = countStatuses(pinvokeImports);
+  const counts = { verified: 0, inferred: 0, unresolved: 0, contradicted: 0 };
+  pinvokeImports.forEach(({ status }) => {
+    if (typeof status === "string" && Object.hasOwn(counts, status))
+      counts[status] += 1;
+  });
   const nativeBodyUnresolved = managed.native_implementations.filter(
     ({ boundary_kind: kind }) =>
       kind !== "pinvoke" && kind !== "runtime-provided",
@@ -541,14 +536,11 @@ export const buildVerificationResult = ({
   // An unavailable boundary inspection read no P/Invoke declarations, so the
   // verification cannot tell what it would cover: unknown wins beside the
   // known gaps of skipped native Evidence or non-exhaustive exports.
-  const coverageAcc = new CoverageAccumulator()
-    .merge(managedInspectionCoverage(managed.coverage.state))
-    .recordComplete();
-  if (native.unsupported !== 0)
-    coverageAcc.recordOmission("unsupported native observations were skipped");
-  if (native.partialExports)
-    coverageAcc.recordOmission("native exports are partial");
-  const status = coverageAcc.finalize().status;
+  const status = joinCoverageStatus([
+    managedInspectionCoverage(managed.coverage.state),
+    ...(native.unsupported !== 0 ? ["partial" as const] : []),
+    ...(native.partialExports ? ["partial" as const] : []),
+  ]);
   const coverage: ManagedNativeVerificationResult["coverage"] = {
     status: status === "complete" ? "complete-within-inputs" : status,
   };

@@ -1,4 +1,3 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
   LUA_BYTECODE_DEPTH_LIMIT,
   LUA_BYTECODE_FILE_BYTES_LIMIT,
@@ -16,12 +15,11 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
-  positionalRegionEntry,
+  budgetedPositionalEntries,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
@@ -121,28 +119,11 @@ export class LuaBytecodeArtifactReader extends PositionalArtifactReader<LuaBytec
     this.assertOpen(signal);
     // Every prototype's code is a distinct extractable range; admit the
     // aggregate readable bytes before building entries.
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let declaredBytes = 0n;
-    for (const region of layout.regions) declaredBytes += BigInt(region.length);
-    if (declaredBytes > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
-    const entries = layout.regions.map((region) =>
-      positionalRegionEntry(region, "lua-bytecode", region.metadata),
+    return budgetedPositionalEntries(
+      layout,
+      this.format,
+      fileSize,
+      this.expandedBytes,
     );
-    return {
-      entries,
-      coverage: {
-        status: layout.complete ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
-      formatMetadata: layout.metadata,
-    };
   }
 }
