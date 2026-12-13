@@ -1354,7 +1354,10 @@ slots and `decoded` the established non-meta classes. Its status is:
   words has `list_membership: "unresolved"`, is not listed here and is not
   counted in `decoded`) and `class_roles_unknown`;
 - `unsupported` when no reader can decode the image;
-- `unknown` when the list was not read for the analyzed image;
+- `unknown` when the list was not read for the analyzed image, including a
+  universal file whose slice the reader read is not proven to be the selected
+  slice: its file range and raw CPU type and subtype must match, as must any
+  slice the names provider committed;
 - `not_applicable` for other formats.
 
 A filtered result with partial or unknown coverage does not establish that a

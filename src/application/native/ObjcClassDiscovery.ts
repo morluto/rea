@@ -22,6 +22,7 @@ import {
 } from "../../domain/native/objcSwiftMetadata.js";
 import { isMachOFormat } from "../../domain/binaryTargetTypes.js";
 import {
+  machoSelectionIsAdmittedSlice,
   machoTargetSelectionMatchesArchitecture,
   machoTargetSelectionMatchesFormat,
   profileMachoTargetSelection,
@@ -168,8 +169,6 @@ export const discoverObjcClasses = async (
   const nativeSelection = native.success
     ? native.data.result.target_selection
     : undefined;
-  // The native reader's records name the classes of the image it read.
-  // They need only that image to be the names' target slice.
   const sameImage =
     native.success &&
     nameSubject !== null &&
@@ -193,18 +192,22 @@ export const discoverObjcClasses = async (
       nameSubject.architecture,
     ) &&
     machoTargetSelectionMatchesFormat(nativeSelection, nameSubject.format);
-  // Joining import identities, or a universal slice's addresses, also needs
-  // the names provider's own selection proof.
+  const namesProfileSelection = profileMachoTargetSelection(
+    namesExecution.analysisProfile,
+  );
   const namesSelectionProven =
     namesExecution.analysisProfile !== undefined &&
     committedProvidersEqual(
       namesExecution.analysisProfile.provider,
       namesExecution.provider,
     ) &&
-    sameMachoTargetSelection(
-      profileMachoTargetSelection(namesExecution.analysisProfile),
-      nativeSelection,
-    );
+    sameMachoTargetSelection(namesProfileSelection, nativeSelection);
+  const sameSlice =
+    sameImage &&
+    (nameSubject.format === "mach-o" ||
+      (machoSelectionIsAdmittedSlice(nativeSelection, nameSubject.selection) &&
+        (namesProfileSelection === undefined ||
+          sameMachoTargetSelection(namesProfileSelection, nativeSelection))));
   const imageClasses: ObjcImageClassList = !machoNames
     ? noClassList
     : !sameImage
@@ -213,22 +216,28 @@ export const discoverObjcClasses = async (
           reason:
             "Native class-list facts did not prove the artifact, architecture and selected image of the name inventory.",
         })
-      : {
-          coverage: classListCoverage(native.data.result.coverage),
-          classes: selectObjcImageClasses(
-            native.data.result.objc_classes,
-            pattern,
-          ),
-          addresses: programUsesDeclaredAddresses(
-            namesExecution,
-            nameSubject.format,
-            namesSelectionProven,
-          )
-            ? "program"
-            : "file_declared",
-        };
+      : !sameSlice
+        ? unreadClassList({
+            status: "unknown",
+            reason:
+              "The metadata reader's universal slice was not proven to be the slice the name inventory analyzed: its file range and CPU identity must match the selected slice, and any slice the names provider committed.",
+          })
+        : {
+            coverage: classListCoverage(native.data.result.coverage),
+            classes: selectObjcImageClasses(
+              native.data.result.objc_classes,
+              pattern,
+            ),
+            addresses: programUsesDeclaredAddresses(
+              namesExecution,
+              nameSubject.format,
+              namesSelectionProven,
+            )
+              ? "program"
+              : "file_declared",
+          };
   if (
-    !sameImage ||
+    !sameSlice ||
     !namesSelectionProven ||
     native.data.result.objc_class_import_bindings === undefined ||
     native.data.result.objc_class_import_binding_coverage === undefined

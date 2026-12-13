@@ -76,6 +76,7 @@ const createPort = (
       decoded: number;
     } | null;
     nameProfileProvider: { id: string; name: string; version: string };
+    nameProfileSelection: MachoTargetSelection;
   }> = {},
 ): AnalysisOperationPort => ({
   execute: async (operation: AnalysisOperation) => {
@@ -99,7 +100,8 @@ const createPort = (
                       : createAnalysisProfile(
                           nativeOverrides.nameProfileProvider,
                           {
-                            target_selection: selection,
+                            target_selection:
+                              nativeOverrides.nameProfileSelection ?? selection,
                           },
                         ),
                 }),
@@ -450,27 +452,48 @@ describe("Objective-C class addresses without a proven program mapping", () => {
     });
   });
 
-  it("keeps a universal slice's classes apart without the names provider's slice selection", async () => {
-    const fat = {
-      ...selection,
-      container: "fat" as const,
-      offset: 16384,
-      container_table_sha256: "b".repeat(64),
-    };
+  // Two arm64 slices of one universal file share its digest and CPU family;
+  // only their file ranges and raw subtypes tell them apart.
+  const fat = {
+    ...selection,
+    container: "fat" as const,
+    offset: 16384,
+    container_table_sha256: "b".repeat(64),
+  };
+  const otherArm64 = { ...fat, offset: 32768, cpu_subtype: 0 };
+  const admittedSlice = {
+    kind: "universal-slice" as const,
+    offset: fat.offset,
+    size: fat.byte_length,
+    cpu_type: fat.cpu_type,
+    cpu_subtype: fat.cpu_subtype,
+  };
+  const universalTools = (
+    overrides: Parameters<typeof createPort>[0],
+    admitted: typeof admittedSlice = admittedSlice,
+  ) => {
     const port = createPort({
       ...rebased,
       imageDeclaredAddresses: true,
       targetSelection: fat,
+      ...overrides,
     });
-    const universal = { ...subject, format: "mach-o-universal" as const };
-    const tools = new EnhancedTools({
+    const universal = {
+      ...subject,
+      format: "mach-o-universal" as const,
+      selection: admitted,
+    };
+    return new EnhancedTools({
       execute: async (...call) => {
         const result = await port.execute(...call);
         return result.ok ? ok({ ...result.value, subject: universal }) : result;
       },
     });
+  };
+
+  it("keeps the selected universal slice's classes apart without the names provider's slice selection", async () => {
     await expect(
-      tools.executeValidated({
+      universalTools({}).executeValidated({
         name: "get_objc_classes",
         input: { pattern: "Viewer" },
       }),
@@ -479,12 +502,60 @@ describe("Objective-C class addresses without a proven program mapping", () => {
       value: {
         count: 0,
         classes: [],
+        class_list_coverage: { status: "complete" },
         file_declared_classes: [
           { name: "Viewer", file_declared_address: "0x100008050" },
         ],
       },
     });
   });
+
+  it.each([
+    [
+      "the reader read another arm64 slice of the file",
+      { targetSelection: otherArm64 },
+      admittedSlice,
+    ],
+    [
+      "the selected slice has no declared CPU identity",
+      {},
+      { ...admittedSlice, cpu_type: null, cpu_subtype: null },
+    ],
+    [
+      "the names provider committed another arm64 slice",
+      {
+        nameProfile: true,
+        nameProfileProvider: namesProvider,
+        nameProfileSelection: otherArm64,
+      },
+      admittedSlice,
+    ],
+  ] as const)(
+    "leaves the class list unknown when %s",
+    async (_case, overrides, admitted) => {
+      const response = await universalTools(
+        overrides,
+        admitted as typeof admittedSlice,
+      ).executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "Viewer" },
+      });
+      expect(response).toMatchObject({
+        ok: true,
+        value: {
+          count: 0,
+          classes: [],
+          class_list_coverage: {
+            status: "unknown",
+            reason: expect.stringContaining("universal slice"),
+          },
+        },
+      });
+      expect(response.ok && response.value).not.toHaveProperty(
+        "file_declared_classes",
+      );
+    },
+  );
 });
 
 describe("Objective-C class-list discovery coverage", () => {
