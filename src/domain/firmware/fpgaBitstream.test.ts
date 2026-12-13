@@ -17,6 +17,8 @@ import {
   XILINX7_RAMB18_DATA_BYTES,
   XILINX7_RAMB18_PARITY_BYTES,
   XILINX7_TAGGED_FRAME_BYTES,
+  XILINX7_TAGGED_FRAME_HEADER_BYTES,
+  XILINX7_UNKNOWN_FAR_FLAG,
   decodeXilinx7Far,
   decodeXilinx7Ramb18,
   encodeXilinx7Far,
@@ -273,9 +275,12 @@ describe("Xilinx 7-Series bitstream decoder", () => {
     );
     expect(clbEntry!.bytes.length).toBe(XILINX7_TAGGED_FRAME_BYTES);
     expect(Buffer.from(clbEntry!.bytes.subarray(0, 4)).readUInt32BE(0)).toBe(0);
-    expect(Buffer.from(clbEntry!.bytes.subarray(4)).equals(clb0Patched)).toBe(
-      true,
-    );
+    expect(Buffer.from(clbEntry!.bytes.subarray(4, 8)).readUInt32BE(0)).toBe(0);
+    expect(
+      Buffer.from(
+        clbEntry!.bytes.subarray(XILINX7_TAGGED_FRAME_HEADER_BYTES),
+      ).equals(clb0Patched),
+    ).toBe(true);
     expect(clbEntry!.formatMetadata.overwrite_count).toBe(1);
 
     const trailingEntry = parsed.value.regions.find(
@@ -786,7 +791,17 @@ describe("FPGA bitstream review regressions and independent golden fixtures", ()
     ).toBe(targetFar);
     expect(
       Buffer.from(
-        mfwClb!.bytes.subarray(XILINX7_TAGGED_FRAME_BYTES + 4),
+        mfwClb!.bytes.subarray(
+          XILINX7_TAGGED_FRAME_BYTES + 4,
+          XILINX7_TAGGED_FRAME_BYTES + XILINX7_TAGGED_FRAME_HEADER_BYTES,
+        ),
+      ).readUInt32BE(0),
+    ).toBe(0);
+    expect(
+      Buffer.from(
+        mfwClb!.bytes.subarray(
+          XILINX7_TAGGED_FRAME_BYTES + XILINX7_TAGGED_FRAME_HEADER_BYTES,
+        ),
       ).equals(realFrame),
     ).toBe(true);
 
@@ -946,6 +961,163 @@ describe("FPGA bitstream review regressions and independent golden fixtures", ()
         (r) => r.path === "config/registers.json",
       )!.bytes;
       expect(Buffer.from(bitCfg).equals(Buffer.from(binCfg))).toBe(true);
+    }
+
+    // 8) Split 1-frame FDRI writes without LOUT preserve all frames and mark unknown addresses explicitly.
+    const anchorClbFar = encodeXilinx7Far({
+      blockType: 0,
+      half: 0,
+      row: 0,
+      column: 4,
+      minor: 0,
+    });
+    const buildSplitClbStream = (frame0Fill: number): Buffer => {
+      const ws: number[] = [
+        0xffff_ffff,
+        0xaa99_5566,
+        type1Write(0x0c, 1),
+        0x0362_d093,
+        type1Write(0x01, 1),
+        anchorClbFar,
+        type1Write(0x04, 1),
+        0x0000_0001,
+        type1Write(0x02, 101),
+        ...Array<number>(101).fill(frame0Fill),
+        type1Write(0x02, 101),
+        ...Array<number>(101).fill(0x2222_2222),
+        type1Write(0x02, 101),
+        ...Array<number>(101).fill(0x3333_3333),
+        type1Write(0x04, 1),
+        0x0000_000d,
+        0x2000_0000,
+      ];
+      const out: number[] = [];
+      for (const w of ws) pushU32BE(out, w);
+      return Buffer.from(out);
+    };
+    const splitA = parseFpgaBitstream(buildSplitClbStream(0x1111_1111));
+    const splitB = parseFpgaBitstream(buildSplitClbStream(0x9999_9999));
+    expect(splitA.ok && splitB.ok).toBe(true);
+    if (splitA.ok && splitB.ok) {
+      expect(splitA.value.complete).toBe(false);
+      expect(splitA.value.metadata.frames.duplicate_far_overwrites).toBe(0);
+      const clbA = splitA.value.regions.find(
+        (r) => r.path === "frames/clb_logic.bin",
+      )!;
+      const clbB = splitB.value.regions.find(
+        (r) => r.path === "frames/clb_logic.bin",
+      )!;
+      expect(clbA.bytes.length).toBe(3 * XILINX7_TAGGED_FRAME_BYTES);
+      expect(clbA.limitations.length).toBeGreaterThan(0);
+      expect(
+        splitA.value.limitations.some((l) =>
+          l.includes("unknown hardware FAR"),
+        ),
+      ).toBe(true);
+      // Record 0 has exact FAR and seq=0; records 1 and 2 set XILINX7_UNKNOWN_FAR_FLAG with distinct seq 1 and 2.
+      const bufA = Buffer.from(clbA.bytes);
+      expect(bufA.readUInt32BE(0)).toBe(anchorClbFar);
+      expect(bufA.readUInt32BE(4)).toBe(0);
+      expect(bufA.readUInt32BE(XILINX7_TAGGED_FRAME_BYTES)).toBe(
+        (XILINX7_UNKNOWN_FAR_FLAG | anchorClbFar) >>> 0,
+      );
+      expect(bufA.readUInt32BE(XILINX7_TAGGED_FRAME_BYTES + 4)).toBe(1);
+      expect(bufA.readUInt32BE(2 * XILINX7_TAGGED_FRAME_BYTES)).toBe(
+        (XILINX7_UNKNOWN_FAR_FLAG | anchorClbFar) >>> 0,
+      );
+      expect(bufA.readUInt32BE(2 * XILINX7_TAGGED_FRAME_BYTES + 4)).toBe(2);
+      // Modifying frame 0 changes the extracted bytes (frame 0 was NOT overwritten by frames 1/2).
+      expect(bufA.equals(Buffer.from(clbB.bytes))).toBe(false);
+    }
+
+    // 9) Split 1-frame BRAM writes without LOUT route unknown-FAR continuations to frames/bram_unaddressed.bin.
+    const anchorBramFar = encodeXilinx7Far({
+      blockType: 1,
+      half: 0,
+      row: 0,
+      column: 2,
+      minor: 0,
+    });
+    const splitBramWords: number[] = [
+      0xffff_ffff,
+      0xaa99_5566,
+      type1Write(0x0c, 1),
+      0x0362_d093,
+      type1Write(0x01, 1),
+      anchorBramFar,
+      type1Write(0x04, 1),
+      0x0000_0001,
+      type1Write(0x02, 101),
+      ...Array<number>(101).fill(0xaaaa_1111),
+      type1Write(0x02, 101),
+      ...Array<number>(101).fill(0xbbbb_2222),
+      type1Write(0x04, 1),
+      0x0000_000d,
+      0x2000_0000,
+    ];
+    const splitBramBuf: number[] = [];
+    for (const w of splitBramWords) pushU32BE(splitBramBuf, w);
+    const splitBramParsed = parseFpgaBitstream(Buffer.from(splitBramBuf));
+    expect(splitBramParsed.ok).toBe(true);
+    if (splitBramParsed.ok) {
+      expect(splitBramParsed.value.complete).toBe(false);
+      expect(
+        splitBramParsed.value.regions.find(
+          (r) => r.path === "frames/bram_partial_bt1_top_r00_c002.bin",
+        )?.bytes.length,
+      ).toBe(XILINX7_TAGGED_FRAME_BYTES);
+      const unaddrBram = splitBramParsed.value.regions.find(
+        (r) => r.path === "frames/bram_unaddressed.bin",
+      );
+      expect(unaddrBram?.bytes.length).toBe(XILINX7_TAGGED_FRAME_BYTES);
+      expect(Buffer.from(unaddrBram!.bytes).readUInt32BE(0)).toBe(
+        (XILINX7_UNKNOWN_FAR_FLAG | anchorBramFar) >>> 0,
+      );
+      expect(Buffer.from(unaddrBram!.bytes).readUInt32BE(4)).toBe(1);
+    }
+
+    // 10) Bulk CLB FDRI beyond minor 127 flags frames 128+ with XILINX7_UNKNOWN_FAR_FLAG, distinct seqs, and a limitation.
+    const bulkClbWords: number[] = [
+      0xffff_ffff,
+      0xaa99_5566,
+      type1Write(0x0c, 1),
+      0x0362_d093,
+      type1Write(0x01, 1),
+      0x0000_0000,
+      type1Write(0x04, 1),
+      0x0000_0001,
+      type1Write(0x02, 0),
+      type2Write(130 * 101),
+    ];
+    for (let f = 0; f < 130; f++) {
+      for (let w = 0; w < 101; w++) bulkClbWords.push((f + 1) >>> 0);
+    }
+    bulkClbWords.push(type1Write(0x04, 1), 0x0000_000d, 0x2000_0000);
+    const bulkClbBuf: number[] = [];
+    for (const w of bulkClbWords) pushU32BE(bulkClbBuf, w);
+    const bulkParsed = parseFpgaBitstream(Buffer.from(bulkClbBuf));
+    expect(bulkParsed.ok).toBe(true);
+    if (bulkParsed.ok) {
+      expect(bulkParsed.value.complete).toBe(false);
+      const bulkClb = bulkParsed.value.regions.find(
+        (r) => r.path === "frames/clb_logic.bin",
+      )!;
+      expect(bulkClb.bytes.length).toBe(130 * XILINX7_TAGGED_FRAME_BYTES);
+      expect(bulkClb.limitations.length).toBeGreaterThan(0);
+      const buf = Buffer.from(bulkClb.bytes);
+      // Frames 0..127 are exact FARs sorted before unknown-FAR frames (sortFar=0, sortSeq=1..2).
+      expect(buf.readUInt32BE(0)).toBe(0);
+      expect(buf.readUInt32BE(4)).toBe(0);
+      expect(buf.readUInt32BE(XILINX7_TAGGED_FRAME_BYTES)).toBe(
+        (XILINX7_UNKNOWN_FAR_FLAG | 0) >>> 0,
+      );
+      expect(buf.readUInt32BE(XILINX7_TAGGED_FRAME_BYTES + 4)).toBe(1);
+      expect(buf.readUInt32BE(2 * XILINX7_TAGGED_FRAME_BYTES)).toBe(
+        (XILINX7_UNKNOWN_FAR_FLAG | 0) >>> 0,
+      );
+      expect(buf.readUInt32BE(2 * XILINX7_TAGGED_FRAME_BYTES + 4)).toBe(2);
+      expect(buf.readUInt32BE(3 * XILINX7_TAGGED_FRAME_BYTES)).toBe(1);
+      expect(buf.readUInt32BE(3 * XILINX7_TAGGED_FRAME_BYTES + 4)).toBe(0);
     }
   });
 });

@@ -40,17 +40,17 @@ Root `format_metadata` has kind `fpga-bitstream` (or compact
 Each bitstream projects onto orthogonal virtual entries so both soft-core
 extraction and `compare_artifacts` work directly:
 
-| Path                                                                    | Contents                                                                                                                    |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `config/registers.json`                                                 | Canonical register, security, and boot snapshot (excludes container `variant`, `.bit` timestamps, NOPs, and CRCs)           |
-| `frames/clb_logic.bin`, `frames/cfg_clb.bin`, `frames/other_frames.bin` | Canonical Xilinx address-tagged frame records (`uint32be FAR` + 404-byte frame payload)                                     |
-| `frames/cram_bank_*.bin`                                                | Lattice iCE40 CRAM bank bit matrices                                                                                        |
-| `frames/bram_partial_*.bin` / `frames/bram_bank_*_partial.bin`          | Observed raw frames/rows for incomplete BRAM columns or banks (full `bram/*.bin` extraction omitted, `coverage: "unknown"`) |
-| `bram/bt1_<half>_r<RR>_c<CCC>_t<TT>_y<0\|1>.bin`                        | De-swizzled 2 KiB Xilinx 7-Series `RAMB18` data (`INIT_00..3F`, parity stripped) for complete 128-minor columns             |
-| `bram/bank<B>_ebr<SS>.bin`                                              | De-interleaved 512-byte Lattice iCE40 EBR block (little-endian 16-bit word order) for complete 256-row slots                |
-| `multiboot/slot_<N>_0x<ADDR>.bin`                                       | Secondary in-file Lattice iCE40 `icemulti` MultiBoot sub-bitstream image                                                    |
-| `encrypted/payload.bin`                                                 | Opaque ciphertext entry (`encrypted: true`) when `CTL0.DEC = 1`; extraction is refused                                      |
-| `trailing/payload.bin`                                                  | Non-padding bytes trailing after `DESYNC` / `Wakeup` or past a `.bit` `'e'` payload                                         |
+| Path                                                                                                   | Contents                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config/registers.json`                                                                                | Canonical register, security, and boot snapshot (excludes container `variant`, `.bit` timestamps, NOPs, and CRCs)                                                 |
+| `frames/clb_logic.bin`, `frames/cfg_clb.bin`, `frames/other_frames.bin`, `frames/bram_unaddressed.bin` | Canonical Xilinx tagged frame records (`uint32be far_or_anchor_tag` with bit 31 set when hardware FAR is unknown + `uint32be seq_index` + 404-byte frame payload) |
+| `frames/cram_bank_*.bin`                                                                               | Lattice iCE40 CRAM bank bit matrices                                                                                                                              |
+| `frames/bram_partial_*.bin` / `frames/bram_bank_*_partial.bin`                                         | Observed raw frames/rows for incomplete BRAM columns or banks (full `bram/*.bin` extraction omitted, `coverage: "unknown"`)                                       |
+| `bram/bt1_<half>_r<RR>_c<CCC>_t<TT>_y<0\|1>.bin`                                                       | De-swizzled 2 KiB Xilinx 7-Series `RAMB18` data (`INIT_00..3F`, parity stripped) for complete 128-minor columns                                                   |
+| `bram/bank<B>_ebr<SS>.bin`                                                                             | De-interleaved 512-byte Lattice iCE40 EBR block (little-endian 16-bit word order) for complete 256-row slots                                                      |
+| `multiboot/slot_<N>_0x<ADDR>.bin`                                                                      | Secondary in-file Lattice iCE40 `icemulti` MultiBoot sub-bitstream image                                                                                          |
+| `encrypted/payload.bin`                                                                                | Opaque ciphertext entry (`encrypted: true`) when `CTL0.DEC = 1`; extraction is refused                                                                            |
+| `trailing/payload.bin`                                                                                 | Non-padding bytes trailing after `DESYNC` / `Wakeup` or past a `.bit` `'e'` payload                                                                               |
 
 Entry `format_metadata` has kind `fpga-bitstream-entry`. `compare_artifacts`
 compares `role`, `has_parity_bits`, `parity_sha256` (the SHA-256 of stripped

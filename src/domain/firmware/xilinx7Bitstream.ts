@@ -22,8 +22,13 @@ import type { RegionDecodeFailure } from "./regionDecoder.js";
 /** Every Xilinx 7-Series configuration frame is 101 32-bit words (404 bytes). */
 export const XILINX7_FRAME_WORDS = 101;
 export const XILINX7_FRAME_BYTES = XILINX7_FRAME_WORDS * 4;
-/** Canonical address-tagged frame record: 4-byte big-endian FAR + 404-byte frame payload. */
-export const XILINX7_TAGGED_FRAME_BYTES = 4 + XILINX7_FRAME_BYTES;
+/** Bit 31 set on a tagged frame header word means the exact hardware FAR is unknown (low 26 bits hold the last anchor FAR). */
+export const XILINX7_UNKNOWN_FAR_FLAG = 0x8000_0000;
+/** Header bytes per serialized Xilinx frame record: uint32be far_or_anchor_tag + uint32be seq_index. */
+export const XILINX7_TAGGED_FRAME_HEADER_BYTES = 8;
+/** Canonical tagged frame record: 8-byte header + 404-byte frame payload. */
+export const XILINX7_TAGGED_FRAME_BYTES =
+  XILINX7_TAGGED_FRAME_HEADER_BYTES + XILINX7_FRAME_BYTES;
 /** Every Xilinx 7-Series Block Type 1 BRAM column spans 128 minor frames. */
 export const XILINX7_BRAM_MINOR_FRAMES = 128;
 /** Ten RAMB36 tiles per clock-region column (5 below HCLK word 50, 5 above). */
@@ -644,19 +649,25 @@ const registerWriteBudgetBytes = (
 ): number => 64 + register.length * 2 + (decoded?.length ?? 4) * 2;
 
 interface TaggedFrameRecord {
+  /** Exact 26-bit hardware FAR when established, or null when only anchor+sequence order is known. */
+  readonly exactFar: number | null;
   readonly sortFar: number;
   readonly sortSeq: number;
   readonly bytes: Uint8Array;
 }
 
 /**
- * Serialize sorted address-tagged frames (`[uint32be FAR, frame[404]]`),
- * charging the shared expansion budget before allocation.
+ * Serialize sorted address-tagged frames (`[uint32be farTag, uint32be seqTag, frame[404]]`),
+ * setting bit 31 (`0x80000000`) on `farTag` and preserving the 1-based `seqTag` whenever
+ * the exact hardware FAR is unknown, charging the shared expansion budget before allocation.
  */
 const serializeTaggedFrames = (
   entries: Iterable<TaggedFrameRecord>,
   budget: FpgaExpansionBudget,
-): Result<Uint8Array, RegionDecodeFailure> => {
+): Result<
+  { readonly bytes: Uint8Array; readonly unknownAddressCount: number },
+  RegionDecodeFailure
+> => {
   const sorted = [...entries].sort((a, b) =>
     a.sortFar !== b.sortFar ? a.sortFar - b.sortFar : a.sortSeq - b.sortSeq,
   );
@@ -664,17 +675,31 @@ const serializeTaggedFrames = (
   const charged = budget.charge(totalBytes);
   if (!charged.ok) return charged;
   const out = new Uint8Array(totalBytes);
+  let unknownAddressCount = 0;
   for (let i = 0; i < sorted.length; i++) {
     const rec = sorted[i]!;
     const base = i * XILINX7_TAGGED_FRAME_BYTES;
-    const far = rec.sortFar >>> 0;
-    out[base] = (far >>> 24) & 0xff;
-    out[base + 1] = (far >>> 16) & 0xff;
-    out[base + 2] = (far >>> 8) & 0xff;
-    out[base + 3] = far & 0xff;
-    out.set(rec.bytes, base + 4);
+    let farTag: number;
+    let seqTag: number;
+    if (rec.exactFar !== null) {
+      farTag = rec.exactFar >>> 0;
+      seqTag = 0;
+    } else {
+      unknownAddressCount += 1;
+      farTag = (XILINX7_UNKNOWN_FAR_FLAG | (rec.sortFar & 0x03ff_ffff)) >>> 0;
+      seqTag = rec.sortSeq >>> 0;
+    }
+    out[base] = (farTag >>> 24) & 0xff;
+    out[base + 1] = (farTag >>> 16) & 0xff;
+    out[base + 2] = (farTag >>> 8) & 0xff;
+    out[base + 3] = farTag & 0xff;
+    out[base + 4] = (seqTag >>> 24) & 0xff;
+    out[base + 5] = (seqTag >>> 16) & 0xff;
+    out[base + 6] = (seqTag >>> 8) & 0xff;
+    out[base + 7] = seqTag & 0xff;
+    out.set(rec.bytes, base + XILINX7_TAGGED_FRAME_HEADER_BYTES);
   }
-  return ok(out);
+  return ok({ bytes: out, unknownAddressCount });
 };
 
 const decodeSbits = (
@@ -805,6 +830,7 @@ export const parseXilinx7Bitstream = (
   let cfgClbOverwriteCount = 0;
   const otherFrames = new Map<string, TaggedFrameRecord>();
   let otherOverwriteCount = 0;
+  const unaddressedBramFrames = new Map<string, TaggedFrameRecord>();
   const bramColumns = new Map<
     string,
     {
@@ -822,6 +848,7 @@ export const parseXilinx7Bitstream = (
   let pendingDebugFrame: {
     readonly tentativeFar: number;
     readonly checkOverwrite: boolean;
+    readonly seqIndex: number;
     readonly bytes: Uint8Array;
   } | null = null;
 
@@ -905,6 +932,7 @@ export const parseXilinx7Bitstream = (
       }
     }
     map.set(key, {
+      exactFar: seqIndex === 0 ? farWord : null,
       sortFar: farWord,
       sortSeq: seqIndex,
       bytes: frameBytes,
@@ -937,6 +965,18 @@ export const parseXilinx7Bitstream = (
 
     if (far.blockType === 1) {
       bramFramesCount += 1;
+      if (seqIndex > 0) {
+        return storeTaggedMapFrame(
+          unaddressedBramFrames,
+          farWord,
+          frameBytes,
+          false,
+          seqIndex,
+          () => {
+            // Unaddressed BRAM frames carry distinct monotonic seqIndex keys.
+          },
+        );
+      }
       const colKey = `${String(far.half)}:${String(far.row)}:${String(far.column)}`;
       let colEntry = bramColumns.get(colKey);
       if (colEntry === undefined) {
@@ -997,7 +1037,7 @@ export const parseXilinx7Bitstream = (
       pending.tentativeFar,
       pending.bytes,
       pending.checkOverwrite,
-      0,
+      pending.seqIndex,
     );
   };
 
@@ -1213,9 +1253,11 @@ export const parseXilinx7Bitstream = (
             ? encodeXilinx7Far({ ...startFar, minor: startFar.minor + f })
             : currentFar;
           if (frameCount === 1) {
+            const seq = withinSingleColumn ? 0 : ++autoIncrementSeq;
             pendingDebugFrame = {
               tentativeFar: exactFar,
               checkOverwrite: isExplicitFirst || withinSingleColumn,
+              seqIndex: seq,
               bytes: frameBytes,
             };
           } else {
@@ -1264,17 +1306,22 @@ export const parseXilinx7Bitstream = (
             minor: activeMinor,
           });
           if (frameCount === 1) {
+            const seq = farExplicitlySetSinceLastFrame ? 0 : ++autoIncrementSeq;
             pendingDebugFrame = {
-              tentativeFar: exactFar,
+              tentativeFar: farExplicitlySetSinceLastFrame
+                ? exactFar
+                : currentFar,
               checkOverwrite: farExplicitlySetSinceLastFrame,
+              seqIndex: seq,
               bytes: frameBytes,
             };
           } else {
+            const seq = farExplicitlySetSinceLastFrame ? 0 : ++autoIncrementSeq;
             const stored = storeFrameAtFar(
-              exactFar,
+              farExplicitlySetSinceLastFrame ? exactFar : currentFar,
               frameBytes,
-              farExplicitlySetSinceLastFrame || f > 0,
-              0,
+              farExplicitlySetSinceLastFrame,
+              seq,
             );
             if (!stored.ok) return stored;
           }
@@ -1297,9 +1344,11 @@ export const parseXilinx7Bitstream = (
             ? encodeXilinx7Far({ ...startFar, minor: startFar.minor + f })
             : currentFar;
           if (frameCount === 1) {
+            const seq = withinSingleColumn ? 0 : ++autoIncrementSeq;
             pendingDebugFrame = {
               tentativeFar: exactFar,
               checkOverwrite: farExplicitlySetSinceLastFrame,
+              seqIndex: seq,
               bytes: frameBytes,
             };
           } else {
@@ -1489,6 +1538,41 @@ export const parseXilinx7Bitstream = (
 
   const regions: FpgaDecodedRegion[] = [];
   let bramRegionsExtracted = 0;
+  let hasUnknownFarFrames = false;
+
+  const pushTaggedFrameRegion = (
+    regionPath: string,
+    entries: Iterable<TaggedFrameRecord>,
+    overwriteCount: number,
+  ): Result<void, RegionDecodeFailure> => {
+    const serialized = serializeTaggedFrames(entries, budget);
+    if (!serialized.ok) return serialized;
+    const regionLimitations: string[] = [];
+    if (serialized.value.unknownAddressCount > 0) {
+      hasUnknownFarFrames = true;
+      const notice = `${String(serialized.value.unknownAddressCount)} frame(s) in ${regionPath} had unknown hardware FARs (bulk auto-increment or split FDRI without FAR/LOUT); each record sets bit 31 (0x80000000 | anchor_far) and carries a 1-based stream sequence tag.`;
+      regionLimitations.push(notice);
+      limitations.push(notice);
+    }
+    regions.push({
+      path: regionPath,
+      byteOffset: null,
+      declaredSize: serialized.value.bytes.length,
+      encrypted: false,
+      limitations: regionLimitations,
+      formatMetadata: {
+        kind: "fpga-bitstream-entry",
+        role: "fabric-frames",
+        vendor: "xilinx",
+        bram: null,
+        has_parity_bits: false,
+        parity_sha256: null,
+        overwrite_count: overwriteCount,
+      },
+      bytes: serialized.value.bytes,
+    });
+    return ok(undefined);
+  };
 
   if (!familyEstablished) {
     limitations.push(
@@ -1533,69 +1617,40 @@ export const parseXilinx7Bitstream = (
     }
   } else if (familyEstablished) {
     if (clbFrames.size > 0) {
-      const clbConcat = serializeTaggedFrames(clbFrames.values(), budget);
-      if (!clbConcat.ok) return clbConcat;
-      regions.push({
-        path: "frames/clb_logic.bin",
-        byteOffset: null,
-        declaredSize: clbConcat.value.length,
-        encrypted: false,
-        limitations: [],
-        formatMetadata: {
-          kind: "fpga-bitstream-entry",
-          role: "fabric-frames",
-          vendor: "xilinx",
-          bram: null,
-          has_parity_bits: false,
-          parity_sha256: null,
-          overwrite_count: clbOverwriteCount,
-        },
-        bytes: clbConcat.value,
-      });
+      const clbRes = pushTaggedFrameRegion(
+        "frames/clb_logic.bin",
+        clbFrames.values(),
+        clbOverwriteCount,
+      );
+      if (!clbRes.ok) return clbRes;
     }
 
     if (cfgClbFrames.size > 0) {
-      const cfgConcat = serializeTaggedFrames(cfgClbFrames.values(), budget);
-      if (!cfgConcat.ok) return cfgConcat;
-      regions.push({
-        path: "frames/cfg_clb.bin",
-        byteOffset: null,
-        declaredSize: cfgConcat.value.length,
-        encrypted: false,
-        limitations: [],
-        formatMetadata: {
-          kind: "fpga-bitstream-entry",
-          role: "fabric-frames",
-          vendor: "xilinx",
-          bram: null,
-          has_parity_bits: false,
-          parity_sha256: null,
-          overwrite_count: cfgClbOverwriteCount,
-        },
-        bytes: cfgConcat.value,
-      });
+      const cfgRes = pushTaggedFrameRegion(
+        "frames/cfg_clb.bin",
+        cfgClbFrames.values(),
+        cfgClbOverwriteCount,
+      );
+      if (!cfgRes.ok) return cfgRes;
     }
 
     if (otherFrames.size > 0) {
-      const otherConcat = serializeTaggedFrames(otherFrames.values(), budget);
-      if (!otherConcat.ok) return otherConcat;
-      regions.push({
-        path: "frames/other_frames.bin",
-        byteOffset: null,
-        declaredSize: otherConcat.value.length,
-        encrypted: false,
-        limitations: [],
-        formatMetadata: {
-          kind: "fpga-bitstream-entry",
-          role: "fabric-frames",
-          vendor: "xilinx",
-          bram: null,
-          has_parity_bits: false,
-          parity_sha256: null,
-          overwrite_count: otherOverwriteCount,
-        },
-        bytes: otherConcat.value,
-      });
+      const otherRes = pushTaggedFrameRegion(
+        "frames/other_frames.bin",
+        otherFrames.values(),
+        otherOverwriteCount,
+      );
+      if (!otherRes.ok) return otherRes;
+    }
+
+    if (unaddressedBramFrames.size > 0) {
+      hasIncompleteBram = true;
+      const unaddrRes = pushTaggedFrameRegion(
+        "frames/bram_unaddressed.bin",
+        unaddressedBramFrames.values(),
+        0,
+      );
+      if (!unaddrRes.ok) return unaddrRes;
     }
 
     const sortedCols = [...bramColumns.values()].sort((a, b) => {
@@ -1627,14 +1682,16 @@ export const parseXilinx7Bitstream = (
         limitations.push(partialNotice);
         const partialRecords: TaggedFrameRecord[] = [];
         for (const [minor, frameBytes] of col.frames) {
+          const exactMinorFar = encodeXilinx7Far({
+            blockType: 1,
+            half: col.half,
+            row: col.row,
+            column: col.column,
+            minor,
+          });
           partialRecords.push({
-            sortFar: encodeXilinx7Far({
-              blockType: 1,
-              half: col.half,
-              row: col.row,
-              column: col.column,
-              minor,
-            }),
+            exactFar: exactMinorFar,
+            sortFar: exactMinorFar,
             sortSeq: 0,
             bytes: frameBytes,
           });
@@ -1644,7 +1701,7 @@ export const parseXilinx7Bitstream = (
         regions.push({
           path: partialPath,
           byteOffset: null,
-          declaredSize: partialConcat.value.length,
+          declaredSize: partialConcat.value.bytes.length,
           encrypted: false,
           limitations: [partialNotice],
           formatMetadata: {
@@ -1656,7 +1713,7 @@ export const parseXilinx7Bitstream = (
             parity_sha256: null,
             overwrite_count: col.overwrites,
           },
-          bytes: partialConcat.value,
+          bytes: partialConcat.value.bytes,
         });
         continue;
       }
@@ -1824,6 +1881,7 @@ export const parseXilinx7Bitstream = (
     familyEstablished &&
     !unestablishedFamilySkippedFrames &&
     !hasIncompleteBram &&
+    !hasUnknownFarFrames &&
     crcInvalidCount === 0 &&
     (trailingBytes === 0 || trailingPaddingOnly) &&
     !unalignedFdriLimitationAdded &&
