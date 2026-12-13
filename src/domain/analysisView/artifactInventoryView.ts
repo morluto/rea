@@ -57,6 +57,7 @@ import {
 import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSummary.js";
 import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
 import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
+import { corebootCbfsSummaryMetadataSchema } from "./corebootCbfsSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
 import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
@@ -226,6 +227,7 @@ export const artifactInventorySummarySchema = z.strictObject({
       androidOtaPayloadSummaryMetadataSchema,
       androidVbmetaSummaryMetadataSchema,
       mcubootSummaryMetadataSchema,
+      corebootCbfsSummaryMetadataSchema,
       ubiImageSummaryMetadataSchema,
     ])
     .exactOptional(),
@@ -394,6 +396,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "fit" ||
     inventory.manifest.root_format === "swf" ||
     inventory.manifest.root_format === "mcuboot" ||
+    inventory.manifest.root_format === "coreboot-cbfs" ||
     inventory.manifest.root_format === "game-boy-rom" ||
     inventory.manifest.root_format === "gba-rom" ||
     inventory.manifest.root_format === "nds" ||

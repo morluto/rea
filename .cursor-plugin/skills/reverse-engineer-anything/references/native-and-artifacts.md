@@ -1350,6 +1350,17 @@ leave `payload.bin` stored. Extract an unencrypted `payload.bin` and open it as
 `raw-binary` at the post-header slot address. See
 [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md).
 
+Coreboot CBFS and FMAP ROM images (`__FMAP__` flash maps and `LARCHIVE`/`ORBC`
+CBFS volumes) use `inspect_artifact`, `extract_artifact`, and
+`compare_artifacts` (`coreboot-cbfs`). Root metadata records FMAP areas, CBFS
+master header (version, architecture, alignment, ROM size), and member counts;
+each non-empty CBFS member is exposed under `cbfs/` with `cbfs_type`,
+`compression` (`none`/`lzma`/`lz4`/`zstd`), `decompressed_size`, stage
+`load_address`/`entry_offset`/`memory_length`, declared `hsaH` hash, and `SELF`
+payload entry/segments. Compressed members stay stored without decompression.
+See
+[Coreboot CBFS and FMAP ROM images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/coreboot-cbfs.md).
+
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
 partition table, dynamic groups and signature counts. Signatures are not

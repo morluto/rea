@@ -12,6 +12,10 @@ import {
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
+import {
+  hasCorebootCbfsInteriorSignature,
+  hasCorebootCbfsRootSignature,
+} from "./firmware/corebootCbfs.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
@@ -124,6 +128,7 @@ export type RecognizedArtifactFormat = Extract<
   | "fit"
   | "swf"
   | "mcuboot"
+  | "coreboot-cbfs"
   | "qualcomm-mbn"
   | "apple-img4"
   | "mql-program"
@@ -305,6 +310,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "mcuboot" }
         : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
     },
+    ({ prefix, fileSize }) =>
+      hasCorebootCbfsRootSignature(prefix, fileSize)
+        ? { state: "recognized", format: "coreboot-cbfs" }
+        : undefined,
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),
@@ -433,6 +442,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       hasAndroidSuperGeometry(prefix) &&
       !claimsExecutableHeader(prefix, fileSize)
         ? { state: "recognized", format: "android-super-image" }
+        : undefined,
+    // Interior FMAP (__FMAP__ past offset 0), interior CBFS master headers,
+    // and full-buffer EOF-4 ORBC discovery run after all root-anchored
+    // enclosing formats (such as DfuSe, FIT, and ISO 9660) and yield to native
+    // executable headers.
+    ({ prefix, fileSize }) =>
+      !claimsExecutableHeader(prefix, fileSize) &&
+      hasCorebootCbfsInteriorSignature(prefix, fileSize)
+        ? { state: "recognized", format: "coreboot-cbfs" }
         : undefined,
     // No magic: the boot logo at 0x104 claims a Game Boy image. Its first 24
     // bytes, the half every boot ROM compares, must match.

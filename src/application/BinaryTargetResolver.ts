@@ -107,6 +107,7 @@ import {
   hasTrailingZipArchive,
   zipRootPackageFormat,
 } from "../domain/zipPackageFormat.js";
+import { hasCorebootCbfsEofMasterHeader } from "../domain/firmware/corebootCbfs.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -931,6 +932,11 @@ const detectArtifactFormat = async (
     (await hasDiskImageSignature(initial.size, readCachedRange))
   )
     return "dmg";
+  if (
+    !claimsExecutableHeader(magic, initial.size) &&
+    (await hasCorebootCbfsEofMasterHeader(initial.size, readCachedRange))
+  )
+    return "coreboot-cbfs";
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: initial.size,

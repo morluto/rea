@@ -9,6 +9,7 @@ import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPa
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
+import { COREBOOT_CBFS_INVENTORY_SCOPE } from "../domain/firmware/corebootCbfs.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
 import {
   ZIP_PACKAGE_FORMATS,
@@ -43,6 +44,7 @@ import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
+import { CorebootCbfsArtifactReader } from "./CorebootCbfsArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
@@ -856,6 +858,16 @@ const NON_ZIP_FORMATS = {
     readerLimitation: MCUBOOT_INVENTORY_SCOPE,
     createReader: (path, options) =>
       new McubootArtifactReader(path, sourceOf(options), options.integrity),
+  }),
+  "coreboot-cbfs": container("coreboot-cbfs", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: COREBOOT_CBFS_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new CorebootCbfsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     ...EXTRACTABLE_ROLE_CONTAINER,
