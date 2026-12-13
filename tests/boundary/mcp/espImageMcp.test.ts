@@ -15,7 +15,7 @@ import {
   signedEspImage,
 } from "../../fixtures/espImage.js";
 import { ESP8266_REFUSAL } from "../../../src/domain/firmware/espImage.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 
 // The compiled stdio fixture checks advertised schemas against their dialect and
@@ -76,10 +76,7 @@ it.each(["compact"] as const)(
         ]),
       });
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(
         Buffer.compare(
@@ -88,11 +85,37 @@ it.each(["compact"] as const)(
         ),
       ).toBe(0);
       await call("close_binary", {});
-      await writeFile(path, esp8266Image());
+      await rm(outputRoot, { recursive: true, force: true });
+      outputRoot = undefined;
+      const esp8266 = esp8266Image();
+      await writeFile(path, esp8266);
       const refused = await call("open_binary", { path });
       expect(JSON.stringify(parseMcpToolError(refused))).toContain(
         ESP8266_REFUSAL,
       );
+      // Naming the chip reads the same bytes.
+      const named = await call("open_binary", {
+        path,
+        format: "esp8266-image",
+      });
+      expect(named.isError, JSON.stringify(named)).not.toBe(true);
+      expect(
+        (await inspectInventorySummary(call)).summary.root_format_metadata,
+      ).toMatchObject({
+        kind: "esp8266-image",
+        header: { segment_count: 2 },
+        checksum: { status: "valid" },
+        undescribed_trailing: [],
+      });
+      const segments = await call("extract_artifact", {});
+      const written = evidenceResult(segments, artifactExtractionResultSchema);
+      outputRoot = written.output_root;
+      expect(
+        Buffer.compare(
+          await readFile(join(written.output_root, "segment-00.bin")),
+          esp8266.subarray(16, 48),
+        ),
+      ).toBe(0);
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });

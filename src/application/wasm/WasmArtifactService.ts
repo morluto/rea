@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { AnalysisSettingsReader } from "../../domain/analysisSettings.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
 import { constants as bufferConstants } from "node:buffer";
@@ -30,15 +31,12 @@ import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js"
 const OPERATION = "inspect_wasm_artifact";
 
 /** Shared artifact validation and typed inline Evidence for CLI/MCP. */
-export class WasmArtifactService {
+export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPort> {
   constructor(
-    readonly provider: WasmArtifactPort,
+    provider: WasmArtifactPort,
     readonly settings?: AnalysisSettingsReader,
-  ) {}
-
-  /** Join provider cleanup during shutdown or an explicit retry. */
-  close(): Promise<void> {
-    return this.provider.close();
+  ) {
+    super(provider);
   }
 
   /** Preserve exact selected artifact identity and validated upstream observations. */
@@ -55,6 +53,11 @@ export class WasmArtifactService {
     if (!input.ok) return input;
     const maximumPaths =
       input.value.max_artifact_paths ?? DEFAULT_WASM_ARTIFACT_PATHS;
+    // Each selection field is bounded alone, so the retry needs the larger.
+    const requiredPaths = Math.max(
+      input.value.glue_paths.length,
+      input.value.candidate_paths.length,
+    );
     for (const field of ["glue_paths", "candidate_paths"] as const) {
       if (input.value[field].length > maximumPaths)
         return err(
@@ -74,7 +77,6 @@ export class WasmArtifactService {
             },
             {
               retryable: false,
-              remediationAction: `Raise max_artifact_paths to at least ${String(input.value[field].length)} (maximum ${String(MAX_WASM_ARTIFACT_PATHS)}); then retry the same selection. The value applies on the next inspection without restart. File and command byte budgets remain independent.`,
               limit: {
                 control_kind: "parameter",
                 parameter: "max_artifact_paths",
@@ -84,6 +86,7 @@ export class WasmArtifactService {
                 maximum: MAX_WASM_ARTIFACT_PATHS,
                 default_value: DEFAULT_WASM_ARTIFACT_PATHS,
                 applies_at: "next_call",
+                required_value: requiredPaths,
               },
             },
           ),

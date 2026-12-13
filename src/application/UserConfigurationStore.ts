@@ -1,4 +1,4 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import {
@@ -18,11 +18,13 @@ import { err, ok, type Result } from "../domain/result.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import {
+  assertStableRegularFileIdentity,
   NonRegularFileReadError,
   RejectedRegularFileSymlink,
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   bindRegularFileCleanup,
@@ -31,8 +33,10 @@ import {
 } from "../process/RegularFileRead.js";
 import {
   AnalysisCleanupLeaseGroup,
+  ArtifactFileCleanupFailure,
   ArtifactReaderFailure,
   ArtifactResourceScope,
+  withArtifactRegularFile,
   writeTextFile,
 } from "../resources/index.js";
 import { resolveClientConfigTransactionPath } from "./ClientConfigPath.js";
@@ -47,9 +51,6 @@ import { userConfigFilePath } from "./UserConfigurationLocation.js";
 const resources = new ArtifactResourceScope();
 type ConfigSnapshot = Awaited<ReturnType<typeof readRegularFileTextSnapshot>>;
 type FileErrorOptions = ConstructorParameters<typeof ConfigurationError>[1];
-const errorCode = (cause: unknown): unknown =>
-  cause instanceof Error && "code" in cause ? cause.code : undefined;
-
 const configFileError = (
   path: string,
   detail: string,
@@ -102,7 +103,7 @@ const readConfigSnapshot = async (
   try {
     return ok(await readRegularFileTextSnapshot(path, { symlinks, resources }));
   } catch (cause: unknown) {
-    return errorCode(cause) === "ENOENT"
+    return systemCodeFromError(cause) === "ENOENT"
       ? ok(undefined)
       : err(configReadFailure(path, cause));
   }
@@ -190,19 +191,80 @@ const serializeConfig = (settings: UserSettings): string =>
     2,
   ) + "\n";
 
+class HardLinkedBackupError extends Error {}
+
+const restrictExistingBackup = async (
+  backup: string,
+): Promise<Result<boolean, ConfigurationError>> => {
+  try {
+    await withArtifactRegularFile(
+      backup,
+      resources,
+      undefined,
+      async (file) => {
+        if (file.initial.nlink > 1) throw new HardLinkedBackupError(backup);
+        await file.handle.chmod(0o600);
+        const after = await file.handle.stat();
+        if (
+          after.nlink > 1 ||
+          (HOST_PLATFORM.platform !== "win32" && (after.mode & 0o777) !== 0o600)
+        )
+          throw new RegularFileChangedError(backup);
+        await assertStableRegularFileIdentity(file.handle, backup, after, {
+          symlinks: "reject",
+        });
+      },
+    );
+    return ok(true);
+  } catch (cause: unknown) {
+    if (systemCodeFromError(cause) === "ENOENT") return ok(false);
+    const cleanupFailure =
+      cause instanceof ArtifactFileCleanupFailure
+        ? cause.fileCleanupFailure
+        : cause;
+    const primary =
+      cleanupFailure instanceof RegularFileCleanupFailure &&
+      cleanupFailure.outcome.kind === "failed"
+        ? cleanupFailure.outcome.cause
+        : cause;
+    const cleanup =
+      cause instanceof RegularFileCleanupFailure
+        ? { reason: errorMessage(cause.cleanupCause), resources: [cause.path] }
+        : cause instanceof ArtifactReaderFailure
+          ? cause.cleanup
+          : undefined;
+    const failure = configFileError(
+      backup,
+      primary instanceof NonRegularFileReadError ||
+        primary instanceof RejectedRegularFileSymlink
+        ? "The backup is not a regular file, so the original configuration cannot be preserved there"
+        : primary instanceof HardLinkedBackupError
+          ? "The backup has multiple hard links, so the original configuration cannot be preserved there"
+          : primary instanceof RegularFileChangedError
+            ? "The backup changed while it was being checked; retry the edit"
+            : "The existing backup could not be secured before preserving the original configuration",
+      { cause, cleanup },
+    );
+    bindRegularFileCleanup(cause, failure);
+    return err(failure);
+  }
+};
+
 const preserveOriginal = async (
   path: string,
   text: string,
 ): Promise<Result<void, ConfigurationError>> => {
   const backup = `${path}.rea.backup`;
-  try {
-    await lstat(backup);
-    return ok(undefined);
-  } catch (cause: unknown) {
-    if (errorCode(cause) !== "ENOENT") throw cause;
-  }
+  const existing = await restrictExistingBackup(backup);
+  if (!existing.ok) return existing;
+  if (existing.value) return ok(undefined);
   const write = await writeTextFile(text, backup, false, resources);
-  if (write.ok || write.error.reason === "exists") return ok(undefined);
+  if (write.ok) return ok(undefined);
+  if (write.error.reason === "exists" || write.error.reason === "not-file") {
+    const raced = await restrictExistingBackup(backup);
+    if (!raced.ok) return raced;
+    if (raced.value) return ok(undefined);
+  }
   return err(
     withInheritedCleanupOwnership(
       configFileError(backup, "could not preserve the original configuration", {
@@ -305,9 +367,9 @@ export const updateUserConfig = async (
   try {
     await mkdir(lock);
   } catch (cause: unknown) {
-    if (errorCode(cause) === "ENOENT" && !hasNewSettings)
+    if (systemCodeFromError(cause) === "ENOENT" && !hasNewSettings)
       return { settings: {}, removed: [] };
-    if (errorCode(cause) === "EEXIST")
+    if (systemCodeFromError(cause) === "EEXIST")
       throw configFileError(
         path,
         `another edit holds ${lock}. Retry after it finishes. If a previous process was interrupted, remove the empty lock directory after confirming no edit is active`,

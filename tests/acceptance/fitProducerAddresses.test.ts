@@ -5,10 +5,8 @@ import { inflateSync } from "node:zlib";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const oracle = z
@@ -64,13 +62,7 @@ for (const sample of oracle.samples) {
       const response = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
-      expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-      const inspection = artifactInspectionResultSchema.parse(
-        parseEvidence(response.json).normalized_result,
-      );
-      const graph = artifactInventoryResultSchema.parse(
-        inspection.substeps[0]?.evidence.normalized_result,
-      );
+      const { graph } = readArtifactInspection(response);
       expect(graph.manifest.root_sha256).toBe(sample.sha256);
       expect(graph.manifest.root_format).toBe("fit");
       expect(graph.occurrences.map((row) => row.logical_path).sort()).toEqual(

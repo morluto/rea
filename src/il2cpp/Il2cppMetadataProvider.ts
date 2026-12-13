@@ -10,12 +10,16 @@ import {
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { Il2cppMetadataFormatFailure } from "./Il2cppMetadataFormat.js";
+import {
+  IL2CPP_METADATA_FORMAT,
+  Il2cppMetadataFormatFailure,
+} from "./Il2cppMetadataFormat.js";
 import { inspectIl2cppMetadataV108 } from "./Il2cppMetadataV108.js";
 import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { setImmediate } from "node:timers/promises";
 import {
+  closeArtifactScope,
   readStableArtifact,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -26,10 +30,9 @@ import {
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
   artifactFileCompletion,
-  bindArtifactFileCleanup,
+  withArtifactCleanupFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { Il2cppMetadataPort } from "../ports/il2cpp/Il2cppMetadataPort.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -42,10 +45,9 @@ import {
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisInputError,
+  AnalysisTargetFailureError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import {
@@ -57,7 +59,6 @@ import {
 import { ELF_VIRTUAL_POINTER_INDEX_LIMIT } from "../domain/native/elfPointerRelocations.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   readIl2cppMetadataForLinkingSteps,
@@ -89,27 +90,20 @@ const linkConflict = (
   binaryPath: string,
   metadataPath: string,
   cause: Il2cppBinaryFormatFailure,
-): AnalysisInputError =>
-  new AnalysisInputError(
+): AnalysisTargetFailureError =>
+  new AnalysisTargetFailureError(
     OPERATION,
+    metadataPath,
     {
-      cause,
-      conformsToInputContract: true,
-      remediationAction:
-        "Select the native binary and global-metadata.dat from the same build. If they are from the same build, either file may be damaged or the binary's registration layout may be outside coverage. Without the binary, the metadata alone can still be read.",
+      kind: "conflict",
+      format: IL2CPP_BINARY_FORMAT,
+      detail: `Selected metadata does not link to the selected binary: ${cause.message}`,
+      inputs: [
+        { field: "path", path: metadataPath },
+        { field: "binary_path", path: binaryPath },
+      ],
     },
-    [
-      {
-        path: ["path"],
-        reason: "invalid_value",
-        message: `Selected metadata ${metadataPath} does not link to the selected binary: ${cause.message}`,
-      },
-      {
-        path: ["binary_path"],
-        reason: "invalid_value",
-        message: `Selected binary ${binaryPath} does not link to the metadata: ${cause.message}`,
-      },
-    ],
+    { cause },
   );
 
 const failureForPrimary = (
@@ -127,11 +121,14 @@ const failureForPrimary = (
     isParseLimit(cause, IL2CPP_BINARY_FORMAT) &&
     cause.failure.limit.name === ELF_VIRTUAL_POINTER_INDEX_LIMIT
   ) {
-    const selected = cause.failure.limit.maximum;
+    const { maximum: selected, required } = cause.failure.limit;
+    // The typed limit lets the shared refusal owner state the recovery.
     return parseLimitConstraint(OPERATION, "memory", cause, {
       retryable: false,
-      limit: il2cppNativeIndexLimit(selected),
-      remediationAction: `The ELF pointer index allowance is max_native_index_bytes = ${String(selected)} bytes. Pass a larger max_native_index_bytes (up to ${String(Number.MAX_SAFE_INTEGER)}) on the next ${OPERATION} call with the same binary_path; no restart is required. Host memory and the binary file allowance are independent. Repeating the unchanged request fails the same way.`,
+      limit: {
+        ...il2cppNativeIndexLimit(selected),
+        ...(typeof required === "number" ? { required_value: required } : {}),
+      },
     });
   }
   if (
@@ -232,23 +229,18 @@ const failureFor = (
     maximum,
     metadataPath,
   );
+  if (!(cause instanceof ArtifactReaderFailure)) return primary;
   if (
-    cause instanceof ArtifactReaderFailure &&
     cause.partialObservation !== undefined &&
     primary.partialObservation === undefined
   )
     primary.retainPartialObservation(cause.partialObservation);
-  if (!(cause instanceof ArtifactReaderFailure) || cause.cleanup === undefined)
-    return primary;
-  const cleanup = new ProviderCleanupError(
+  return withArtifactCleanupFailure(
+    cause,
+    primary,
     IL2CPP_METADATA_PROVIDER_IDENTITY.id,
-    cause.cleanup.resources,
-    { reason: cause.cleanup.reason },
-    { operation: OPERATION, cause },
+    OPERATION,
   );
-  const error = analysisErrorWithCleanupFailure(primary, cleanup, OPERATION);
-  bindArtifactFileCleanup(cause, error);
-  return error;
 };
 
 /** Report fields for a linked binary, with addresses as exact hexadecimal strings. */
@@ -426,25 +418,13 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
     private readonly yieldControl: () => Promise<void> = setImmediate,
   ) {}
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
     this.#admissionStopped = true;
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      if (
-        !(cause instanceof ArtifactReaderFailure) ||
-        cause.cleanup === undefined
-      )
-        throw cause;
-      const error = new ProviderCleanupError(
-        IL2CPP_METADATA_PROVIDER_IDENTITY.id,
-        cause.cleanup.resources,
-        { reason: cause.cleanup.reason },
-        { cause, operation: OPERATION },
-      );
-      bindArtifactFileCleanup(cause, error);
-      throw error;
-    }
+    return closeArtifactScope(
+      this.#resources,
+      IL2CPP_METADATA_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
   /** Read every image, type and method name from one stable file snapshot. */
@@ -522,10 +502,17 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
         );
         assertArtifactReadActive(options?.signal);
         if (v108 !== null) {
-          const failure = new AnalysisUnsupportedTargetError(
+          const failure = new AnalysisTargetFailureError(
             OPERATION,
             input.path,
-            "unsupported-version: metadata version 108 has a partial header and string observation; type, method and binary layouts are not decoded",
+            {
+              kind: "unsupported",
+              format: IL2CPP_METADATA_FORMAT,
+              detail:
+                "unsupported-version: metadata version 108 has a partial header and string observation; type, method and binary layouts are not decoded",
+              field: "version",
+              undecodedContent: true,
+            },
           );
           failure.partialObservation = metadataSourceEvidence(
             artifact,
@@ -654,7 +641,7 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
               : `Method addresses come from the binary's code-generation module methodPointers, matched by module name, method count and metadata token; ${input.generic_instances === true ? "" : "generic method instances (see generic_instances), "}adjustor thunks and invokers are not linked, no-body means an observed zero slot, and unknown means no module claimed the method or its slot has an unresolved relocation.`,
             ...(linked.binary?.format === "elf"
               ? [
-                  "ELF symbolic pointers use the selected file's defined symbols to derive link-image addresses; runtime symbol interposition, external definitions, TLS addresses and IFUNC results are not established.",
+                  "ELF symbolic pointers, including JUMP_SLOT bindings, use the selected file's defined symbols to derive link-image addresses; an undefined symbol with no value is taken to bind another loaded object, never this file; runtime symbol interposition, external definition addresses, TLS addresses and IFUNC results are not established.",
                 ]
               : []),
             ...(binaryPath !== undefined && input.generic_instances === true

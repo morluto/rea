@@ -315,7 +315,7 @@ const retainSnapshot = <Failure extends AnalysisError>(
         file_offset: fileOffset,
         source_sha256: snapshot.sha256,
       },
-    };
+    } satisfies FileOffsetPartialObservation;
   return failure.retainDiagnostics({
     source_sha256: snapshot.sha256,
     ...(fileOffset === undefined
@@ -458,7 +458,7 @@ function originalOffset(
       size,
       layout.value.tableEnd,
     );
-    if (boundsIssue !== null) return err(boundsIssue.reason);
+    if (boundsIssue !== null) return err(boundsIssue.detail);
     if (
       slice.cpuType === loadedIdentity.cpuType &&
       slice.cpuSubtype === loadedIdentity.cpuSubtype

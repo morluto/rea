@@ -2,6 +2,7 @@ import { gt, valid } from "semver";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import type { Result } from "../domain/result.js";
+import type { OptionalProviderReadiness } from "../domain/OptionalProviderReadiness.js";
 import {
   unresolvedMaintenanceClients,
   unresolvedMaintenanceRemediation,
@@ -58,6 +59,9 @@ export interface UpdateHost {
   planMaintenance(
     installation: UpdateInstallation,
   ): Promise<IntegrationMaintenance>;
+  optionalProviderReadiness(
+    installation: UpdateInstallation,
+  ): Promise<readonly OptionalProviderReadiness[]>;
   close?(): Promise<string | undefined>;
 }
 
@@ -68,6 +72,7 @@ export type UpdateResult = (
       readonly currentVersion: string;
       readonly latestVersion: string;
       readonly installMethod: UpdateInstallation["manager"] | "unknown";
+      readonly optionalProviderReadiness?: readonly OptionalProviderReadiness[];
     }
   | {
       readonly status: "updated";
@@ -77,6 +82,7 @@ export type UpdateResult = (
       readonly installMethod: UpdateInstallation["manager"];
       readonly command: readonly string[];
       readonly maintenance: IntegrationMaintenance;
+      readonly optionalProviderReadiness: readonly OptionalProviderReadiness[];
       readonly remediation: string;
     }
   | {
@@ -207,6 +213,12 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       installMethod: installation?.manager ?? "unknown",
+      ...(installation === undefined
+        ? {}
+        : {
+            optionalProviderReadiness:
+              await host.optionalProviderReadiness(installation),
+          }),
     };
   if (installation === undefined)
     return {
@@ -214,8 +226,7 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       reason: "unknown-install-method",
-      remediation:
-        "Update this installation with the package manager or source checkout that owns it. For a one-off latest invocation, use npx rea-agents@latest.",
+      remediation: `This copy of REA was not installed with npm or Bun, so rea update cannot upgrade it. If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents. You can also ask your agent to update REA for you. If you installed REA another way, update it with the tool you used.`,
     };
   const installed = await host.installVersion(
     installation,
@@ -241,6 +252,8 @@ const runUpdateWorkflow = async (
       remediation: `${installation.manager} completed, but REA could not verify ${targetVersion} in ${installation.packageRoot}: ${verified.ok ? `the executable reported ${verified.value}` : verified.error}. The installation may have changed; repair it before retrying.`,
     };
   const maintenance = await host.planMaintenance(installation);
+  const optionalProviderReadiness =
+    await host.optionalProviderReadiness(installation);
   const unresolved = unresolvedMaintenanceClients(maintenance);
   const unresolvedNotice =
     maintenance.status === "unavailable" || unresolved.length === 0
@@ -254,6 +267,7 @@ const runUpdateWorkflow = async (
     installMethod: installation.manager,
     command: updateInstallCommand(installation, targetVersion),
     maintenance,
+    optionalProviderReadiness,
     remediation: `${
       maintenance.status === "planned"
         ? "REA is updated. Run the maintenance command to review and approve changes to existing REA integrations, then restart affected agents."

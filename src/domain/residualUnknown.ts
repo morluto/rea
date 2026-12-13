@@ -1,5 +1,6 @@
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
+import { NON_BLANK_MESSAGE, NON_BLANK_PATTERN } from "./stringPatterns.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -10,7 +11,7 @@ import { functionComparisonDimensionNameSchema } from "./functionComparisonSchem
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const unknownIdSchema = prefixedDigestSchema("unk");
-const text = z.string().trim().min(1);
+const text = z.string().regex(NON_BLANK_PATTERN, NON_BLANK_MESSAGE).trim();
 const environmentRequirementSchema = z.strictObject({
   id: z.string().min(1).nullable(),
   platform: z.string().min(1).nullable(),
@@ -52,7 +53,7 @@ const comparisonConclusionScopeSchema = z
   })
   .strict()
   .superRefine(({ dimensions }, context) => {
-    if (!sameOrderedValues(dimensions, uniqueSorted(dimensions)))
+    if (!sameOrderedStrings(dimensions, uniqueSorted(dimensions)))
       context.addIssue({
         code: "custom",
         message: "Comparison dimensions must be sorted and unique",
@@ -126,6 +127,9 @@ type UnknownRevision = Omit<
 >;
 
 const refineRevision = (value: UnknownRevision, context: z.RefinementCtx) => {
+  const fieldIssue = (field: keyof UnknownRevision, message: string): void => {
+    context.addIssue({ code: "custom", message, path: [field] });
+  };
   if (
     value.unknown_id !==
     stableUnknownId(
@@ -135,42 +139,31 @@ const refineRevision = (value: UnknownRevision, context: z.RefinementCtx) => {
       value.comparison_conclusion_scope,
     )
   )
-    context.addIssue({
-      code: "custom",
-      message: "Residual unknown ID does not match its immutable identity",
-      path: ["unknown_id"],
-    });
+    fieldIssue(
+      "unknown_id",
+      "Residual unknown ID does not match its immutable identity",
+    );
   if ((value.revision === 1) !== (value.previous_revision_digest === null))
-    context.addIssue({
-      code: "custom",
-      message: "Only the first revision has no predecessor",
-      path: ["previous_revision_digest"],
-    });
+    fieldIssue(
+      "previous_revision_digest",
+      "Only the first revision has no predecessor",
+    );
   if ((value.status === "resolved") !== (value.resolution !== null))
-    context.addIssue({
-      code: "custom",
-      message: "Only resolved unknowns carry a resolution",
-      path: ["resolution"],
-    });
+    fieldIssue("resolution", "Only resolved unknowns carry a resolution");
   if (
     value.status === "contradicted" &&
     value.contradicting_evidence_ids.length === 0
   )
-    context.addIssue({
-      code: "custom",
-      message: "Contradicted status requires contradicting evidence",
-      path: ["contradicting_evidence_ids"],
-    });
+    fieldIssue(
+      "contradicting_evidence_ids",
+      "Contradicted status requires contradicting evidence",
+    );
   if (
     value.relationships.some(
       (relationship) => relationship.unknown_id === value.unknown_id,
     )
   )
-    context.addIssue({
-      code: "custom",
-      message: "An unknown cannot relate to itself",
-      path: ["relationships"],
-    });
+    fieldIssue("relationships", "An unknown cannot relate to itself");
   for (const ids of [
     value.supporting_evidence_ids,
     value.contradicting_evidence_ids,
@@ -188,22 +181,18 @@ const refineRevision = (value: UnknownRevision, context: z.RefinementCtx) => {
       ...value.contradicting_evidence_ids,
     ].includes(value.comparison_conclusion_scope.comparison_evidence_id)
   )
-    context.addIssue({
-      code: "custom",
-      message:
-        "Scoped comparison Evidence must support or contradict the unknown",
-      path: ["comparison_conclusion_scope"],
-    });
+    fieldIssue(
+      "comparison_conclusion_scope",
+      "Scoped comparison Evidence must support or contradict the unknown",
+    );
   if (
     value.comparison_conclusion_scope !== undefined &&
     value.domain !== "function-comparison"
   )
-    context.addIssue({
-      code: "custom",
-      message:
-        "Comparison conclusion scope requires function-comparison domain",
-      path: ["comparison_conclusion_scope"],
-    });
+    fieldIssue(
+      "comparison_conclusion_scope",
+      "Comparison conclusion scope requires function-comparison domain",
+    );
   const contradictingEvidence = new Set(value.contradicting_evidence_ids);
   if (value.supporting_evidence_ids.some((id) => contradictingEvidence.has(id)))
     context.addIssue({
@@ -214,11 +203,7 @@ const refineRevision = (value: UnknownRevision, context: z.RefinementCtx) => {
     (relationship) => `${relationship.type}:${relationship.unknown_id}`,
   );
   if (new Set(relationships).size !== relationships.length)
-    context.addIssue({
-      code: "custom",
-      message: "Relationships must be unique",
-      path: ["relationships"],
-    });
+    fieldIssue("relationships", "Relationships must be unique");
 };
 
 export const residualUnknownSchema = residualUnknownObjectSchema.superRefine(
@@ -252,10 +237,22 @@ export const recordUnknownInputSchema = residualUnknownObjectSchema
     contradicting_evidence_ids: true,
     resolution: true,
     mutation_evidence_ids: true,
+    required_authority: true,
+    required_confidence: true,
+    required_environment: true,
+    recommended_probes: true,
+    relationships: true,
   })
   .extend({
     supporting_evidence_ids: z.array(evidenceIdSchema).default([]),
     contradicting_evidence_ids: z.array(evidenceIdSchema).default([]),
+    required_authority:
+      residualUnknownObjectSchema.shape.required_authority.default(null),
+    required_confidence:
+      residualUnknownObjectSchema.shape.required_confidence.default("inferred"),
+    required_environment: environmentRequirementSchema.nullable().default(null),
+    recommended_probes: z.array(probeSchema).default([]),
+    relationships: z.array(relationshipSchema).default([]),
   })
   .strict();
 
@@ -383,13 +380,6 @@ const computeRevisionDigest = (
   void _revisionDigest;
   return digestCanonicalValue(semantic, "Unknown identity");
 };
-
-const sameOrderedValues = (
-  left: readonly string[],
-  right: readonly string[],
-): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
 
 const sortedRelationships = (
   values: readonly z.infer<typeof relationshipSchema>[],

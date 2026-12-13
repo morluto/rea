@@ -25,6 +25,7 @@ import {
 import {
   inspectionFatBytesContext,
   inspectionFatContext,
+  inspectionInvocation,
   inspectionImage,
   inspectionReader,
   unreadEncryption,
@@ -212,16 +213,7 @@ describe("Mach-O tool architecture selection", () => {
         readOffsets.push(offset);
         return context.readCommandNames(offset, size, selected);
       },
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     expect(readOffsets).toEqual([8192]);
@@ -321,16 +313,7 @@ describe("Mach-O inspection container format", () => {
         : context.readCommandNames,
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
       readEncryption: unreadEncryption,
     });
   };
@@ -419,16 +402,7 @@ describe("Mach-O inspection container format", () => {
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: unreadEncryption,
-      invocation: (captured) => ({
-        tool: captured.tool,
-        command: [captured.executable, ...captured.arguments],
-        tool_version: captured.toolVersion,
-        version_reason: captured.versionReason,
-        executable_sha256: captured.executableSha256,
-        exit: { code: captured.exitCode, signal: captured.signal },
-        stdout_bytes: captured.stdoutBytes,
-        stderr_bytes: captured.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     expect(result.value.result).toMatchObject({
@@ -476,16 +450,7 @@ describe("Mach-O chained-fixup import names", () => {
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: unreadEncryption,
-      invocation: (captured) => ({
-        tool: captured.tool,
-        command: [captured.executable, ...captured.arguments],
-        tool_version: captured.toolVersion,
-        version_reason: captured.versionReason,
-        executable_sha256: captured.executableSha256,
-        exit: { code: captured.exitCode, signal: captured.signal },
-        stdout_bytes: captured.stdoutBytes,
-        stderr_bytes: captured.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     return { result: result.value, sliceReads };
@@ -527,16 +492,7 @@ describe("Mach-O UUID reconciliation", () => {
       target: nativeMachoTarget(targetPath),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: unreadEncryption,
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     return result;
   };
@@ -652,16 +608,7 @@ describe("Mach-O slice command scheduling", () => {
       target: nativeMachoTarget("/fixture/app"),
       run,
       readEncryption: unreadEncryption,
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
 
   it("runs independent slice commands together and keeps provenance in declared order", async () => {
@@ -721,7 +668,19 @@ describe("Mach-O encryption reporting", () => {
         slice_end: end,
         container_start: 32768 + start,
         container_end: 32768 + end,
-        mapping: { status: "mapped", fragments: [], sections: [] },
+        mapping: {
+          status: "mapped",
+          fragments: [
+            {
+              slice_start: start,
+              slice_end: end,
+              segment: "__TEXT",
+              vm_start: `0x${(0x100000000 + start).toString(16)}`,
+              vm_end: `0x${(0x100000000 + end).toString(16)}`,
+            },
+          ],
+          sections: [],
+        },
       },
     });
   const inspectEncryption = async (encryption: MachoEncryptionRead) => {
@@ -731,16 +690,7 @@ describe("Mach-O encryption reporting", () => {
       target: nativeMachoTarget("/fixture/app"),
       run: (tool, args) => runner.run(tool, args),
       readEncryption: () => Promise.resolve(encryption),
-      invocation: (capture) => ({
-        tool: capture.tool,
-        command: [capture.executable, ...capture.arguments],
-        tool_version: capture.toolVersion,
-        version_reason: capture.versionReason,
-        executable_sha256: capture.executableSha256,
-        exit: { code: capture.exitCode, signal: capture.signal },
-        stdout_bytes: capture.stdoutBytes,
-        stderr_bytes: capture.stderrBytes,
-      }),
+      invocation: inspectionInvocation,
     });
     if (!result.ok) throw result.error;
     return {
@@ -765,10 +715,8 @@ describe("Mach-O encryption reporting", () => {
       "x86_64",
       "arm64",
     ]);
-    expect(limitations).toContainEqual(
-      expect.stringMatching(
-        /36864-38912.*input file offsets.*end exclusive.*arm64.*ciphertext.*cryptid 1.*disassembly.*decompilation.*strings.*references.*do not describe program code/iu,
-      ),
+    expect(limitations).toContain(
+      "Bytes 36864-38912 (input file offsets, end exclusive) of the arm64 slice are ciphertext (cryptid 1), at VM addresses 0x100001000-0x100001800 (end exclusive); disassembly, decompilation, strings and references derived from them do not describe program code.",
     );
   });
 
@@ -927,7 +875,7 @@ describe("dSYM diagnostic admission", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error._tag).toBe(
-      accepted ? "AnalysisUnsupportedTargetError" : "AnalysisOutputError",
+      accepted ? "AnalysisTargetFailureError" : "AnalysisOutputError",
     );
     expect(result.error.capturedOutput).toMatchObject({
       stdout,

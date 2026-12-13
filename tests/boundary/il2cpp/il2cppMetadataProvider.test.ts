@@ -9,7 +9,7 @@ import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { Il2cppMetadataProvider } from "../../../src/il2cpp/Il2cppMetadataProvider.js";
@@ -28,6 +28,7 @@ import {
   FIXTURE_METHOD_ADDRESSES,
 } from "../../fixtures/il2cpp/binary.js";
 import {
+  assembleIl2cppMetadataFile,
   createIl2cppMetadataFixture,
   createLinkedIl2cppMetadataFixture,
 } from "../../fixtures/il2cpp/metadata.js";
@@ -144,7 +145,10 @@ it("accepts padding after the assumed v108 header", async () => {
   const result = await inspectMetadata(path);
   expect(result.ok).toBe(false);
   if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisUnsupportedTargetError);
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: { kind: "unsupported", format: "il2cpp-metadata" },
+  });
   expect(result.error.partialObservation).toMatchObject({
     normalized_result: {
       version_108_partial_inventory: {
@@ -192,7 +196,7 @@ it.each([
     const result = await inspectMetadata(path);
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error).toBeInstanceOf(AnalysisUnsupportedTargetError);
+    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
     expect(result.error.partialObservation).toMatchObject({
       normalized_result: { artifact: { path, bytes: bytes.length } },
     });
@@ -263,37 +267,27 @@ const sharedNameMetadata = (
   const records = Buffer.alloc(methods * 32);
   for (let index = 0; index < methods; index += 1)
     records.writeInt32LE(-1, index * 32 + 4);
-  const header = Buffer.alloc(256);
-  header.writeUInt32LE(0xfab11baf, 0);
-  header.writeInt32LE(29, 4);
-  let cursor = 256;
-  for (let section = 0; section < 31; section += 1) {
-    // strings is section 2 and methods is section 5.
-    const content = section === 2 ? name : section === 5 ? records : undefined;
-    header.writeInt32LE(cursor, 8 + section * 8);
-    header.writeInt32LE(content?.length ?? 0, 12 + section * 8);
-    cursor += content?.length ?? 0;
-  }
-  return Buffer.concat([header, name, records]);
+  return assembleIl2cppMetadataFile(
+    29,
+    new Map([
+      ["strings", { bytes: name, count: 1 }],
+      ["methods", { bytes: records, count: methods }],
+    ]),
+  ).bytes;
 };
 
 /** Fixed-width metadata whose literals share one span; no target code is involved. */
 const sharedLiteralMetadata = (literalBytes: Buffer, count: number) => {
-  const header = Buffer.alloc(256),
-    records = Buffer.alloc(count * 8);
-  header.writeUInt32LE(0xfab11baf, 0);
-  header.writeInt32LE(29, 4);
+  const records = Buffer.alloc(count * 8);
   for (let i = 0; i < count; i++)
     records.writeUInt32LE(literalBytes.length, i * 8);
-  let cursor = 256;
-  for (let section = 0; section < 31; section++) {
-    const size =
-      section === 0 ? records.length : section === 1 ? literalBytes.length : 0;
-    header.writeInt32LE(cursor, 8 + section * 8);
-    header.writeInt32LE(size, 12 + section * 8);
-    cursor += size;
-  }
-  return Buffer.concat([header, records, literalBytes]);
+  return assembleIl2cppMetadataFile(
+    29,
+    new Map([
+      ["stringLiterals", { bytes: records, count }],
+      ["stringLiteralData", { bytes: literalBytes, count: 1 }],
+    ]),
+  ).bytes;
 };
 
 it("bounds repeated literal output during decoding and reuses one span instead of allocating every repetition", async () => {
@@ -669,7 +663,7 @@ it("retains the exact source when recognized magic has no complete version", asy
 
   if (result.ok) throw new Error("Expected truncated metadata prefix");
   expect(result.error).toMatchObject({
-    _tag: "AnalysisMalformedTargetError",
+    _tag: "AnalysisTargetFailureError",
     path,
     failure: {
       kind: "truncated",
@@ -870,17 +864,19 @@ it.each([false, true])(
       expect(result).toMatchObject({
         ok: false,
         error: {
-          _tag: "AnalysisUnsupportedTargetError",
-          reason: expect.stringContaining(
-            "generic method instances are not decoded for metadata version 39",
-          ),
+          _tag: "AnalysisTargetFailureError",
+          failure: {
+            detail: expect.stringContaining(
+              "generic method instances are not decoded for metadata version 39",
+            ),
+          },
         },
       });
       const ordinary = await provider.inspect({ path, binary_path }, options);
       expect(ordinary).toMatchObject({
         ok: false,
         error: {
-          _tag: "AnalysisMalformedTargetError",
+          _tag: "AnalysisTargetFailureError",
           path: binary_path,
           failure: {
             kind: "malformed",
@@ -929,7 +925,7 @@ it("refuses duplicate MethodDef tokens before publishing linked Evidence or Ghid
       details: {
         path,
         format: "il2cpp-metadata",
-        format_failure: "malformed",
+        failure_kind: "malformed",
         reason: expect.stringMatching(/^invalid-method-definition-token:/u),
       },
     });
@@ -970,31 +966,20 @@ it("retains both observed file identities and the selected architecture when nat
     if (result.ok) throw new Error("Unresolved registration accepted");
     // Both files parse; neither is called malformed. The conflict lists each
     // selecting field and keeps each file's identity.
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      conformsToInputContract: true,
-      issues: [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: expect.stringContaining(
-            `Selected metadata ${path} does not link to the selected binary: code-registration-not-found:`,
-          ),
-        },
-        {
-          path: ["binary_path"],
-          reason: "invalid_value",
-          message: expect.stringContaining(
-            `Selected binary ${binary_path} does not link to the metadata: code-registration-not-found:`,
-          ),
-        },
-      ],
-    });
     expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "invalid_request",
+      code: "input_conflict",
       retryable: false,
       remediation: {
         action: expect.stringContaining("from the same build"),
+      },
+      details: {
+        failure_kind: "conflict",
+        path,
+        reason: expect.stringContaining("code-registration-not-found:"),
+        inputs: [
+          { field: "path", path },
+          { field: "binary_path", path: binary_path },
+        ],
       },
     });
     expect(projectAnalysisError(result.error)).not.toHaveProperty("recovery");
@@ -1179,7 +1164,7 @@ it("names the metadata, not the binary, when linking reads a malformed metadata 
     const result = await provider.inspect({ path, binary_path: binaryPath });
     if (result.ok) throw new Error("Expected the metadata name to be refused");
     expect(result.error).toMatchObject({
-      _tag: "AnalysisMalformedTargetError",
+      _tag: "AnalysisTargetFailureError",
       path,
       failure: {
         kind: "malformed",

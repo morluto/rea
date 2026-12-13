@@ -11,9 +11,10 @@ import { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
-import { readEvidence, readEvidencePayload } from "../evidenceValidation.js";
+import { readEvidence, readEvidenceResult } from "../evidenceValidation.js";
 import { err, ok, type Result } from "../result.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
+import { nativeExportsSchema } from "../native/nativeExports.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 import {
   managedNativeBoundaryInspectionSchema,
@@ -67,18 +68,15 @@ const readNativeObservation = (
   const read = readEvidence(raw);
   if (!read.ok) return read;
   const evidence = read.value;
-  const format = evidenceFileTarget(evidence)?.format;
+  const target = evidenceFileTarget(evidence);
+  const format = target?.format;
   const platform: ManagedNativePlatform = isMachOFormat(format)
     ? "mach-o"
     : format === "pe" || format === "elf"
       ? format
       : null;
   if (evidence.operation === "inspect_macho") {
-    const payload = readEvidencePayload(
-      inspectMachoSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const payload = readEvidenceResult(inspectMachoSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,
@@ -100,11 +98,7 @@ const readNativeObservation = (
     });
   }
   if (evidence.operation === "analyze_function") {
-    const payload = readEvidencePayload(
-      functionDossierSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const payload = readEvidenceResult(functionDossierSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,
@@ -121,6 +115,73 @@ const readNativeObservation = (
           source: "function-dossier" as const,
         },
       ],
+    });
+  }
+  if (evidence.operation === "inspect_native_exports") {
+    // #15342: PE/ELF export inventories are the documented native Evidence for
+    // non-Apple platforms; refusing them left P/Invoke verification unsupported.
+    const payload = readEvidenceResult(nativeExportsSchema, evidence);
+    if (!payload.ok) return payload;
+    const report = payload.value;
+    // The inventory belongs to one file; Evidence whose subject is a different
+    // file must not lend its exports to that subject's verification.
+    if (target !== undefined && target.sha256 !== report.artifact.sha256)
+      return err(
+        inputFailure(
+          ["subject", "identity", "sha256"],
+          "inspect_native_exports Evidence describes a different file than its subject",
+        ),
+      );
+    if (target !== undefined && target.format !== report.format)
+      return err(
+        inputFailure(
+          ["subject", "identity", "format"],
+          "inspect_native_exports Evidence format does not match its subject",
+        ),
+      );
+    const subject = evidenceSubjectDisplay(evidence);
+    const module_name = subject?.name ?? null;
+    const module_path = subject?.local_path ?? null;
+    const base = {
+      evidence_id: evidence.evidence_id,
+      operation: evidence.operation,
+      module_name,
+      module_path,
+      source: "native-export" as const,
+    };
+    // An ordinal-only PE export has no name to match a P/Invoke declaration against.
+    // An ELF name that is not UTF-8 is a Latin-1 display of other bytes, so it
+    // cannot be matched by string equality either (nativeExportsView does the same).
+    const symbols: NativeSymbol[] =
+      report.format === "pe"
+        ? report.exports.flatMap((row) =>
+            row.name === null
+              ? []
+              : [{ ...base, name: row.name, address: row.address }],
+          )
+        : report.exports.flatMap((row) =>
+            row.name_utf8_decodable
+              ? [{ ...base, name: row.name, address: row.value }]
+              : [],
+          );
+    return ok({
+      evidence,
+      platform,
+      supported: true,
+      exportCoverage: {
+        exhaustive: report.coverage.status === "complete",
+        limitations: [
+          ...report.limitations,
+          ...(report.coverage.reason === null
+            ? []
+            : [`Export inventory incomplete: ${report.coverage.reason}.`]),
+          ...report.issues.map(
+            (issue) =>
+              `Export entry ${issue.location ?? "?"}: ${issue.message} (${issue.code}).`,
+          ),
+        ],
+      },
+      symbols,
     });
   }
   return ok({

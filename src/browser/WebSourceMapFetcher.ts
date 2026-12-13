@@ -13,7 +13,10 @@ import {
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { isUrlLikeModuleSpecifier } from "../domain/webBundleAnalyzerAst.js";
-import { unwrapJavaScriptExpression } from "../domain/javascript/javascriptAstValues.js";
+import {
+  stringValue,
+  unwrapJavaScriptExpression,
+} from "../domain/javascript/javascriptAstValues.js";
 import { analyzeParsedJavaScriptReferences } from "../domain/javascript/javascriptSemanticAnalysis.js";
 import { traverseJavaScriptAst } from "../domain/javascript/javascriptSemanticTraversal.js";
 import {
@@ -24,11 +27,11 @@ import {
   semanticStaticModuleSource,
   semanticImportEqualsSpecifier,
 } from "../domain/javascript/javascriptModuleDeclaration.js";
-import { stringValue } from "../domain/javascript/javascriptStaticAnalysisHelpers.js";
 import type {
   AnalyzeWebBundleInput,
   WebSourceMapItem,
   WebSourceMaps,
+  WebSourceMapFetchPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webSourceMapsSchema,
@@ -194,7 +197,7 @@ export const fetchWebSourceMaps = async (
     error.retainPartialObservation({
       kind: "web-source-map-fetch",
       source_maps: completedMaps(),
-    });
+    } satisfies WebSourceMapFetchPartialObservation);
   // Responses are fetched with bounded lookahead, but every budget is still
   // consumed in request order, so inclusion and limitations stay deterministic.
   // One response ahead, started when the current body is read: the next

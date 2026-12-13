@@ -11,12 +11,12 @@ import {
   type ArtifactResourceScope,
   ArtifactFileCleanupFailure,
   ArtifactReaderFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
   bindArtifactFileCleanup,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   artifactFilePrimaryFacts,
-  artifactSelectedPathErrno,
+  projectSelectedArtifactFileFailure,
   readStableArtifact,
 } from "../../resources/index.js";
 import {
@@ -32,8 +32,8 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
+  AnalysisTargetFailureError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
@@ -424,10 +424,7 @@ export const historicalCaptureFailure = (
     cause instanceof ArtifactReaderFailure &&
     cause.reason === "cancelled"
   )
-    return cancelledBy(
-      OPERATION,
-      carriedReason(artifactFileCancellationCause(cause)),
-    );
+    return artifactFileCancellationError(OPERATION, cause);
   if (
     phase === "decoder" &&
     origin === "owned-or-classified" &&
@@ -450,26 +447,34 @@ export const historicalCaptureFailure = (
     phase !== "decoder" &&
     origin === "owned-or-classified" &&
     cause instanceof ArtifactReaderFailure &&
-    (cause.reason === "limit" ||
-      cause.reason === "format" ||
-      cause.reason === "path")
+    cause.parseFailure !== undefined
+  )
+    return new AnalysisTargetFailureError(
+      OPERATION,
+      input.capture_path,
+      cause.parseFailure,
+      { cause },
+    );
+  if (
+    phase !== "decoder" &&
+    origin === "owned-or-classified" &&
+    cause instanceof ArtifactReaderFailure &&
+    (cause.reason === "limit" || cause.reason === "path")
   )
     return new AnalysisInputError(
       OPERATION,
-      {
-        cause,
-        ...(cause.reason === "limit"
-          ? {
-              diagnostics: {
-                budget: webNetworkCaptureBudgetFacts(input, "max_input_bytes"),
-              },
-              remediationAction: webNetworkCaptureBudgetRecovery(
-                input,
-                "max_input_bytes",
-              ),
-            }
-          : stableArtifactInputRecovery(cause)),
-      },
+      cause.reason === "limit"
+        ? {
+            cause,
+            diagnostics: {
+              budget: webNetworkCaptureBudgetFacts(input, "max_input_bytes"),
+            },
+            remediationAction: webNetworkCaptureBudgetRecovery(
+              input,
+              "max_input_bytes",
+            ),
+          }
+        : stableArtifactInputOptions(cause),
       [
         {
           path: inputPath,
@@ -490,25 +495,17 @@ export const historicalCaptureFailure = (
         },
       ],
     );
-  if (
-    phase !== "decoder" &&
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "EACCES" || cause.code === "EPERM")
-  )
-    return new AnalysisAccessDeniedError(OPERATION, sourcePath, cause.code, {
-      cause,
-    });
-  const selectedPathErrno =
-    phase === "decoder" ? undefined : artifactSelectedPathErrno(cause);
-  if (selectedPathErrno !== undefined)
-    return new AnalysisInputError(OPERATION, { cause }, [
-      {
-        path: inputPath,
-        reason: "invalid_value",
-        message: `Selected ${sourceLabel} could not be read (${selectedPathErrno}): ${sourcePath}.`,
-      },
-    ]);
+  const selected =
+    phase === "decoder"
+      ? undefined
+      : projectSelectedArtifactFileFailure(
+          cause,
+          OPERATION,
+          sourcePath,
+          sourceLabel,
+          inputPath,
+        );
+  if (selected !== undefined) return selected;
   if (
     // Stable source reads report owned cancellation with ArtifactReaderFailure.
     // Bare syscall rejections remain physical even when they equal the abort reason.

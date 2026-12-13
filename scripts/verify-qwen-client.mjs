@@ -17,7 +17,8 @@ import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { publishClientReceipt } from "./verify/clients/receipt.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
   assertClientJavaScriptFixtureEvidence,
@@ -27,7 +28,7 @@ import {
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import {
   createQwenSkillReadback,
   hasQwenSuccessfulResult,
@@ -39,6 +40,11 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-qwen-client-",
 });
@@ -101,13 +107,13 @@ await withVerifierCleanup(async () => {
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {
-      clientVersion = (
-        await commands.exec(...launch(["--version"]), {
-          env: baseEnvironment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      const [binary, args] = launch(["--version"]);
+      clientVersion = await readClientVersion(
+        commands,
+        binary,
+        baseEnvironment,
+        { args },
+      );
     } catch (cause) {
       const windowsHint =
         process.platform === "win32"
@@ -257,6 +263,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             JSON.parse(artifact.toString("utf8")),
             target,
+            toolContract,
           );
           evidenceSeen = true;
           await writeFile(
@@ -274,6 +281,7 @@ await withVerifierCleanup(async () => {
             const { evidence } = await assertClientJavaScriptFixtureEvidence(
               candidate,
               target,
+              toolContract,
             );
             evidenceSeen = true;
             await writeFile(
@@ -452,7 +460,7 @@ await withVerifierCleanup(async () => {
 }, [
   async () => {
     const lineage = await completeVerifierRun(verifier);
-    const receipt = {
+    await publishReceipt({
       client: "Qwen Code",
       clientVersion,
       mode,
@@ -460,13 +468,7 @@ await withVerifierCleanup(async () => {
       ...(reducedPath ? { clientPath } : {}),
       registrationCommand,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback deterministic OpenAI-compatible endpoint; no live model-provider claim",
       skillDiscovery:
@@ -482,7 +484,6 @@ await withVerifierCleanup(async () => {
       finalSeen,
       fixtureFailure: fixture?.failure,
       verifier: lineage,
-    };
-    await publishClientReceipt(lab, receipt);
+    });
   },
 ]);

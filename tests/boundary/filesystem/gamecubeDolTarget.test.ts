@@ -105,6 +105,10 @@ describe("gamecube-dol admission", () => {
     const directory = await createTestTempDirectory("rea-dol-detect-");
     await writeFile(join(directory, "game.dol"), buildGamecubeDol());
     const target = await parseBinaryTarget("game.dol", { cwd: directory });
-    if (target.ok) expect(target.value.format).not.toBe("gamecube-dol");
+    // Without a format selection the DOL bytes match no detected format.
+    expect(target).toMatchObject({
+      ok: false,
+      error: { reason: "unsupported binary format" },
+    });
   });
 });

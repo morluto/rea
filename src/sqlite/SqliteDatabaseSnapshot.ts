@@ -1,7 +1,8 @@
-import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { constants, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import {
   ArtifactReaderFailure,
   type ArtifactResourceScope,
@@ -19,7 +20,10 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { SQLITE_PROVIDER_IDENTITY } from "../domain/sqlite/SqliteProviderIdentity.js";
-import { SQLITE_DATABASE_LIMITS } from "./SqliteDatabaseLimits.js";
+import {
+  DEFAULT_SQLITE_INPUT_BYTES,
+  sqliteInputLimit,
+} from "../domain/sqlite/sqliteDatabase.js";
 
 const fileSystem: StableArtifactFileSystem = {
   lstat: (path) => lstat(path, { bigint: true }),
@@ -178,29 +182,6 @@ class SnapshotDestinationWriteError extends Error {
   }
 }
 
-const writeSnapshotChunk = async (
-  handle: FileHandle,
-  chunk: Buffer,
-  destinationPath: string,
-  signal?: AbortSignal,
-): Promise<void> => {
-  let offset = 0;
-  while (offset < chunk.length) {
-    assertArtifactReadActive(signal);
-    const { bytesWritten } = await handle.write(
-      chunk,
-      offset,
-      chunk.length - offset,
-    );
-    if (bytesWritten === 0)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `Output stopped accepting bytes: ${destinationPath}`,
-      );
-    offset += bytesWritten;
-  }
-};
-
 const openSnapshotDestination = async (
   destinationPath: string,
   selectedFileSystem: StableArtifactFileSystem,
@@ -293,11 +274,15 @@ const copyObservedArtifact = async (options: {
               destinationPath,
               selectedFileSystem,
             );
-            await writeSnapshotChunk(
+            await writeFileHandleChunk(
               destination.handle,
               chunk,
-              destinationPath,
-              signal,
+              () =>
+                new ArtifactReaderFailure(
+                  "unavailable",
+                  `Output stopped accepting bytes: ${destinationPath}`,
+                ),
+              () => assertArtifactReadActive(signal),
             );
           } catch (cause: unknown) {
             if (cause instanceof SnapshotDestinationWriteError) throw cause;
@@ -418,17 +403,24 @@ const verifyInactiveJournal = async (
       if (
         before.size !== 0n &&
         (bytesRead !== header.length || header.some((byte) => byte !== 0))
-      )
+      ) {
+        if (phase === "initial") {
+          const detail = `Rollback journal may require recovery: ${path}. Supply a clean offline snapshot; only empty journals or a fully zeroed header are supported.`;
+          throw new ArtifactReaderFailure("unsupported", detail, {
+            parseFailure: {
+              kind: "unsupported",
+              format: "sqlite",
+              detail,
+              undecodedContent: true,
+            },
+          });
+        }
         throw new ArtifactReaderFailure(
-          phase === "initial" ? "format" : "integrity",
-          phase === "initial"
-            ? `Rollback journal may require recovery: ${path}. Supply a clean offline snapshot; only empty journals or a fully zeroed header are supported.`
-            : `Rollback journal became active or malformed during database acquisition: ${path}`,
-          {
-            integrityCheck:
-              phase === "initial" ? undefined : "container-identity",
-          },
+          "integrity",
+          `Rollback journal became active or malformed during database acquisition: ${path}`,
+          { integrityCheck: "container-identity" },
         );
+      }
     },
   );
 };
@@ -450,6 +442,8 @@ export const captureSqliteDatabaseSnapshot = async (
   resourceScope: ArtifactResourceScope,
   signal?: AbortSignal,
   selectedFileSystem: StableArtifactFileSystem = fileSystem,
+  /** The selected producer_limits.input_bytes for the database and WAL together. */
+  inputBytes: number = DEFAULT_SQLITE_INPUT_BYTES,
 ) => {
   const walPath = `${path}-wal`;
   const completedMembers: CompletedSnapshotMember[] = [];
@@ -503,17 +497,25 @@ export const captureSqliteDatabaseSnapshot = async (
     );
     const before = [database, wal, journal] as const;
     const selectedSize = database.size + (wal?.size ?? 0n);
-    if (selectedSize > BigInt(SQLITE_DATABASE_LIMITS.inputBytes))
+    if (selectedSize > BigInt(inputBytes))
       throw new AnalysisResourceConstraintError(
         "inspect_sqlite_database",
         "file-size",
-        `Selected SQLite database and WAL total ${selectedSize.toString()} bytes, exceeding the combined ${String(SQLITE_DATABASE_LIMITS.inputBytes)}-byte offline snapshot budget: ${path}`,
+        `Selected SQLite database and WAL total ${selectedSize.toString()} bytes, exceeding the combined ${String(inputBytes)}-byte offline snapshot budget (producer_limits.input_bytes): ${path}`,
         {
-          sqlite_snapshot_input_bytes: SQLITE_DATABASE_LIMITS.inputBytes,
+          sqlite_snapshot_input_bytes: inputBytes,
           observed_sqlite_snapshot_input_bytes: selectedSize.toString(),
         },
         {
-          remediationAction: `Use the application's supported export workflow to create a consistent, smaller offline SQLite snapshot containing only the relevant data, then inspect that snapshot. REA will not truncate or modify the selected source. The combined input allowance is ${String(SQLITE_DATABASE_LIMITS.inputBytes)} bytes. This release has no runtime override. worker_timeout_ms does not raise it.`,
+          // The database and WAL are the whole snapshot this budget admits,
+          // so their combined size is the complete need of an unchanged retry.
+          limit: sqliteInputLimit(
+            inputBytes,
+            selectedSize > BigInt(Number.MAX_SAFE_INTEGER)
+              ? undefined
+              : Number(selectedSize),
+          ),
+          retryable: false,
         },
       );
     if (journal !== null)
@@ -529,7 +531,7 @@ export const captureSqliteDatabaseSnapshot = async (
     const captured = await copyMember(
       "database",
       database,
-      SQLITE_DATABASE_LIMITS.inputBytes,
+      inputBytes,
       snapshotPath,
     );
     const artifact = {
@@ -542,7 +544,7 @@ export const captureSqliteDatabaseSnapshot = async (
       const capturedWal = await copyMember(
         "wal",
         wal,
-        SQLITE_DATABASE_LIMITS.inputBytes - artifact.bytes,
+        inputBytes - artifact.bytes,
         `${snapshotPath}-wal`,
       );
       walArtifact = {
