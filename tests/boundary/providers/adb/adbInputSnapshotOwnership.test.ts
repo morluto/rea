@@ -4,7 +4,10 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { adbDouble } from "../../../support/adb/adbProcessDouble.js";
 
-import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
+import {
+  AdbProvider,
+  type AdbProviderOptions,
+} from "../../../../src/adb/AdbProvider.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { primaryAnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
