@@ -718,3 +718,64 @@ describe("PNG changed regions", () => {
     ).toBe("identical");
   });
 });
+
+it("combines automatic regions and the diff PNG with duplicate selected regions", () => {
+  const pixels = Array.from({ length: 256 }, () => [0, 0, 0, 255]).flat();
+  const changed = [...pixels];
+  changed[(1 * 16 + 1) * 4] = 255;
+  changed[(14 * 16 + 14) * 4] = 255;
+  const result = compareFixture({
+    before: artifact(16, 16, pixels),
+    after: artifact(16, 16, changed),
+    regions: [
+      { x: 0, y: 0, width: 4, height: 4 },
+      { x: 0, y: 0, width: 4, height: 4 },
+    ],
+    region_cell_pixels: 4,
+    max_regions: 1,
+    include_diff_image: true,
+  });
+  expect(webScreenshotDiffSchema.safeParse(result).success).toBe(true);
+  if (result.status !== "different") throw new Error("Expected changed pixels");
+  expect(result.changed_pixels).toBe(2);
+  expect(result.changed_bounds).toEqual({ x: 1, y: 1, width: 14, height: 14 });
+  expect(result.region_diffs?.map((region) => region.changed_pixels)).toEqual([
+    1, 1,
+  ]);
+  expect(result.changed_regions).toMatchObject({
+    cell_pixels: 4,
+    total: 2,
+    omitted: 1,
+  });
+  expect(result.changed_regions?.items).toHaveLength(1);
+  expect(result.diff_image?.bytes).toBeGreaterThan(0);
+});
+
+it.each([2, 6])(
+  "admits diff-image memory before decoding a color-type %i PNG",
+  (colorType) => {
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(3000);
+    header.writeUInt32BE(3000, 4);
+    header[8] = 8;
+    header[9] = colorType;
+    const image = createWebScreenshotArtifact(
+      Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", Buffer.from([0])),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]),
+    );
+    expect(() =>
+      compareFixture({ before: image, after: image, include_diff_image: true }),
+    ).toThrow(AnalysisResourceConstraintError);
+    expect(() =>
+      compareFixture({
+        before: image,
+        after: image,
+        include_diff_image: false,
+      }),
+    ).toThrow(TypeError);
+  },
+);

@@ -602,3 +602,44 @@ describe("visual reconstruction coverage and corroboration", () => {
     },
   );
 });
+
+it("replays automatic and selected regions together with nondefault controls", () => {
+  const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+  const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+  const regions = [{ x: 0, y: 0, width: 1, height: 1 }];
+  const result = comparePngScreenshots(
+    compareWebScreenshotsInputSchema.parse({
+      before: webScreenshotSchema.parse(before.normalized_result).artifact,
+      after: webScreenshotSchema.parse(after.normalized_result).artifact,
+      regions,
+      region_cell_pixels: 4,
+      max_regions: 1,
+      include_diff_image: true,
+    }),
+  );
+  const base = comparison(before, after, "different");
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    browserProvider,
+    {
+      predicateType: "rea.web-screenshot-diff",
+      operation: "compare_web_screenshots",
+      parameters: {
+        ...(base.parameters as object),
+        regions,
+        region_cell_pixels: 4,
+        max_regions: 1,
+        include_diff_image: true,
+      },
+      result,
+      confidence: "derived",
+      authority: "analyst-inference",
+    },
+  );
+  const replayed = verify(evidence, [before, after]);
+  expect(replayed.status).toBe("fail");
+  expect(replayed.claims.items[0]).toMatchObject({
+    status: "fail",
+    observed_status: "changed",
+  });
+});
