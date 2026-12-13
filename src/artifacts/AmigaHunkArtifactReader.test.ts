@@ -179,3 +179,43 @@ it("lists object units in metadata and extracts no entries", async () => {
     },
   });
 });
+
+it("extracts both load hunks across a file-level debug block", async () => {
+  const plain = amigaLoadFile({
+    hunks: [
+      { type: "code", bytes: CODE },
+      { type: "data", bytes: DATA },
+    ],
+  });
+  const debug = Buffer.from([0, 0, 3, 0xf1, 0, 0, 0, 1, 68, 66, 71, 33]);
+  const bytes = Buffer.concat([
+    plain.subarray(0, 44),
+    debug,
+    plain.subarray(44),
+  ]);
+  const directory = await createTestTempDirectory("rea-hunk-file-debug-");
+  const path = join(directory, "program.hunk");
+  await writeFile(path, bytes);
+  const inventory = await scanCanonicalArtifactInventory(path);
+  expect(inventory.coverage.status).toBe("complete");
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "amiga-hunk",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    for (const [name, expected] of [
+      ["hunk-0-code.bin", CODE],
+      ["hunk-1-data.bin", DATA],
+    ] as const)
+      expect(
+        (await readFile(join(extracted.output_root, name))).equals(expected),
+      ).toBe(true);
+  } finally {
+    await resourceScope.close();
+  }
+});

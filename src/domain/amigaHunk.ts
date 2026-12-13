@@ -744,7 +744,7 @@ class AmigaHunkParser {
       return;
     }
     if (type === HUNK_DEBUG) {
-      this.readDebug(blockOffset, raw);
+      this.readDebug();
       return;
     }
     if (type === HUNK_END) {
@@ -1090,16 +1090,13 @@ class AmigaHunkParser {
     }
   }
 
-  private readDebug(blockOffset: number, raw: number): void {
-    // SAS/C writes a file-level HEADDBGV01 debug block before the first hunk,
-    // and LoadSeg skips debug blocks wherever they appear, so one that comes
-    // before any hunk is skipped rather than ending the walk. It belongs to the
-    // file, so no hunk is marked as carrying it.
-    const beforeFirstHunk = this.next === 0 && this.open === undefined;
-    const hunk = beforeFirstHunk
-      ? undefined
-      : this.requireBody(blockOffset, raw);
-    if (!beforeFirstHunk && hunk === undefined) return;
+  private readDebug(): void {
+    // LoadSeg skips bounded debug records anywhere in the file. Only an open
+    // body owns their debug metadata; file-level records do not move the hunk cursor.
+    const hunk =
+      this.open !== undefined && this.open.type !== null && !this.open.ended
+        ? this.open
+        : undefined;
     const at = this.offset;
     const nlongs = this.u32();
     if (nlongs === undefined) {

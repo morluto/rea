@@ -1134,3 +1134,54 @@ it("rejects a file that is not a hunk image", () => {
   const failure = limitOf(() => parseAmigaHunk(Buffer.from("bFLT")));
   expect(failure.kind).toBe("malformed");
 });
+
+it.each(["between", "after"] as const)(
+  "skips file-level debug %s load hunks",
+  (position) => {
+    const plain = amigaLoadFile({
+      hunks: [
+        { type: "code", bytes: CODE },
+        { type: "data", bytes: CODE },
+      ],
+    });
+    const at = position === "between" ? 44 : plain.length;
+    const debug = Buffer.from([0, 0, 3, 0xf1, 0, 0, 0, 1, 68, 66, 71, 33]);
+    const file = parseAmigaHunk(
+      Buffer.concat([plain.subarray(0, at), debug, plain.subarray(at)]),
+    );
+    expect(file.limitations).toEqual([]);
+    expect(
+      file.entries.map(({ role, storedBytes }) => [role, storedBytes]),
+    ).toEqual([
+      ["code", 4],
+      ["data", 4],
+    ]);
+    expect(file.hunks.map(({ debug }) => debug)).toEqual([false, false]);
+  },
+);
+
+it("reports truncated file-level debug between load hunks", () => {
+  const plain = amigaLoadFile({
+    hunks: [
+      { type: "code", bytes: CODE },
+      { type: "data", bytes: CODE },
+    ],
+  });
+  const bytes = Buffer.concat([
+    plain.subarray(0, 44),
+    Buffer.from([0, 0, 3, 0xf1, 0, 0, 0, 2, 68, 66, 71, 33]),
+  ]);
+  const file = parseAmigaHunk(bytes);
+  expect(file.entries).toHaveLength(1);
+  expect(file.limitations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "truncated",
+        detail: expect.stringContaining("debug hunk"),
+      }),
+    ]),
+  );
+  expect(file.limitations.some(({ kind }) => kind === "missing-body")).toBe(
+    false,
+  );
+});
