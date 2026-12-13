@@ -47,6 +47,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
+import { parseRomfsImage } from "./firmware/romfs.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -559,7 +560,7 @@ it("keeps a Godot pack whose content holds ustar at 257 without a valid tar head
   expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
 });
 
-it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS"])(
+it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS", "-rom1fs-"])(
   "recognizes a tar whose first member name %s spells another format's magic",
   (name) => {
     const block = tarHeader({ name, zeroMetadata: true }, 0);
@@ -758,4 +759,28 @@ it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
   expect(recognize(buildMcubootImage())).toMatchObject(
     recognizedFormat("mcuboot"),
   );
+});
+
+it("recognizes a valid romfs with ustar bytes inside file data", async () => {
+  const image = buildRomfsImage({
+    entries: [
+      { kind: "file", name: "payload", content: Buffer.alloc(600, 65) },
+    ],
+  });
+  const bytes = image.bytes;
+  expect(image.headerOffsets.get("payload")).toBe(96);
+  bytes.write("ustar\0", 257, "latin1");
+  bytes.writeUInt32BE(0, 12);
+  let sum = 0;
+  for (let at = 0; at < Math.min(512, image.fullSize); at += 4)
+    sum = (sum + bytes.readUInt32BE(at)) >>> 0;
+  bytes.writeUInt32BE(-sum >>> 0, 12);
+  const parsed = await parseRomfsImage(bytes.length, {
+    read: async (offset, length) =>
+      Buffer.from(bytes.subarray(offset, offset + length)),
+  });
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
+  expect(parsed.value.entries).toHaveLength(1);
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
 });

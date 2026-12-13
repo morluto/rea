@@ -228,6 +228,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ),
   when("apple-img4", hasImage4Prefix),
   when("mql-program", hasMqlProgramMagic),
+  when("romfs", hasRomfsMagic),
   // An invalid tar header is refused only after those magics: their own
   // content can hold `ustar` at 257 without a valid tar checksum.
   ({ prefix }) => {
@@ -266,7 +267,6 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   when("uf2", hasUf2Block),
   when("bflt", hasBfltMagic),
-  when("romfs", hasRomfsMagic),
   ({ prefix, suffix, fileSize }) => {
     if (!hasDfuSePrefix(prefix)) return undefined;
     if (suffix === undefined) return { state: "needs-input", format: "dfuse" };
