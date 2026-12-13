@@ -1,14 +1,18 @@
 # Model file declarations
 
 Use `inspect_model_artifact` (CLI: `inspect-model-artifact`) to inspect a local
-GGUF v2/v3 or safetensors file. Detection uses content, including GGUF byte
-order, rather than its extension. REA does not load a model, interpret weights,
-run inference, import Python, open external-data references or use the network.
+GGUF v2/v3 or safetensors file, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
+`.bin`, in the ZIP layout or the legacy `torch.save` layout) or a pickle stream.
+Detection uses content, including GGUF byte order, rather than its extension.
+REA does not load a model, interpret weights, run inference, unpickle, import
+Python, open external-data references or use the network. See
+[PyTorch checkpoints and pickle streams](#pytorch-checkpoints-and-pickle-streams).
 
-Unsupported GGUF versions remain refused. Their diagnostic preserves the four
-version bytes and both UINT32 interpretations with byte order unknown, rather
-than inferring big-endian from an unrecognized little-endian value. Little-endian
-v2/v3 and big-endian v3 remain supported; big-endian v2 remains refused.
+Little-endian GGUF v2/v3 and big-endian v3 are supported. Big-endian v2 is
+refused as "Big-endian GGUF requires version 3". Other versions are refused
+with the four version bytes and both UINT32 interpretations, byte order
+unknown, rather than inferring big-endian from an unrecognized little-endian
+value.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
@@ -58,20 +62,21 @@ byte length. Alignment accepts every positive UINT32 multiple of eight, includin
 non-powers of two. Partial Evidence retains explicit alignment once validated;
 the default alignment becomes known after metadata completes. Cancellation
 retains completed declarations with unknown digests and unverified final file
-identity. Metadata keys preserve their spelling and use lowercase
-ASCII alphanumeric components separated by dots, underscores or hyphens;
-standard numeric components such as `general.base_model.0.name` are preserved.
-Hyphenated components are retained for compatibility with the published
-llama.cpp v0.7.0 writer, which emits keys such as
-`gpt-oss.context_length` and `wavtokenizer-dec.context_length`; the current
+identity.
+
+Metadata keys preserve their spelling and use lowercase ASCII alphanumeric
+components separated by dots, underscores or hyphens, including numeric
+components such as `general.base_model.0.name`. Hyphens are accepted because
+the published llama.cpp v0.7.0 writer emits keys such as
+`gpt-oss.context_length` and `wavtokenizer-dec.context_length`, even though the
+current
 [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md#standardized-key-value-pairs)
-restricts `general.architecture` values to letters and digits.
-This documents producer output that conflicts with that written restriction,
-not a claim that the specification permits hyphens. See the pinned
+restricts `general.architecture` values to letters and digits. See the pinned
 [WAVTOKENIZER_DEC](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/constants.py#L1447)
 and [GPT_OSS](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/constants.py#L1466)
 architecture names, [context-length key template](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/constants.py#L110),
 and [writer method](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/gguf_writer.py#L698-L699).
+
 Scalar metadata is complete. Arrays have declared element types,
 counts and at most eight preview elements per array, with an explicit
 `preview_complete` flag. This includes tokenizer vocabularies: omitted values
@@ -123,7 +128,7 @@ to the default 32-byte alignment; the final column shows why even the same file
 extents need not distinguish these layouts.
 REA preserves each K type's name and enforces the common 64-element row
 multiple, which does not establish a storage block size. Nonempty K tensor
-lengths and affected totals are now unknown, including common modern files.
+lengths and affected totals are unknown, including common modern files.
 Empty K tensors still have derived zero-byte storage.
 
 Integer IDs also shifted each time IQ types were added. These released
@@ -149,7 +154,7 @@ multiple released meanings. REA keeps its numeric `type_id`, uses
 limitation. Nonempty byte lengths are unknown. Empty declarations still derive
 zero-byte storage, while their textual identity remains ambiguous. Type filters
 match the reported `AMBIGUOUS_<id>` label. ID 26 remains I32 across these
-snapshots; later stable entries retain their existing interpretation. This audit
+snapshots; later stable entries retain their existing interpretation. This
 does not establish compatibility with every producer fork or future revision.
 
 The inventory does not select a historical layout from model names, global
@@ -165,8 +170,12 @@ unknown fields on tensor entries are ignored within the reader's 32-level JSON
 nesting limit, while the required dtype, shape and data offsets are still
 validated. JSON duplicate keys, invalid UTF-8, out-of-file
 ranges, overlaps, gaps, trailing unindexed data and known dtype/shape byte-length
-contradictions are rejected with a typed `file_format_rejected` constraint (public code `target_unavailable`, category `unsupported_target`).
-A missing, non-regular or otherwise unusable selected path is also `target_unavailable`;
+contradictions are rejected as an invalid `path` (public code `invalid_request`,
+category `invalid_input`, issue reason `invalid_format`), like any other
+malformed or truncated model header. A form outside the reader's coverage, such
+as a ZIP archive without a `<name>/data.pkl` record or a pickle protocol above
+5, is `unsupported_target`.
+A missing, non-regular or otherwise unusable selected path is `target_unavailable`;
 host I/O or resource failures on a valid selection, such as `EMFILE` or `EIO`, are
 `execution_failure` with the path and reason in `details.diagnostics`. Empty
 tensors and scalar shapes are supported. The reader retains shape dimensions as
@@ -225,14 +234,17 @@ complete detail and a selection are rejected as conflicting choices.
 CLI uses `--view '{"collection":"tensors","names":["token_embd.weight"]}'`
 with `--detail summary --evidence_output FILE`.
 
-Call `inspect_analysis_view` with the historical query object above for further pages. `collection: "metadata"` accepts
+Call `inspect_analysis_view` with the query object above for further pages. `collection: "metadata"` accepts
 exact `keys`, indices, fields and paging; use it for `tokenizer.chat_template`
 or tokenizer array previews. `collection: "types"` pages derived storage and
 parameter totals and accepts exact `types`. Tensor pages also accept `types`.
 Filters intersect; omitted filters mean all recorded rows and empty arrays mean
 none. Every row retains its source-scoped index. Names, keys and type labels
 follow field selection; `fields: []` returns only indices. Omitted fields return
-all recorded columns. Compact warnings use the shared bounded view budget and
+all recorded columns. Pages fit the analysis-view page byte budget: a page may
+end before `limit` and continue via `coverage.next_offset`, while a single row
+larger than the budget is returned on its own for transport delivery. Compact
+warnings use the shared bounded view budget and
 link to complete parent Evidence when messages are omitted. Page offsets count filtered
 matches, while row indices retain their original scope. Each page carries source
 identity, header coverage, array omissions, unknowns and parent Evidence links.
@@ -254,14 +266,141 @@ The reader admits one active inspection per provider. It enforces a 100,000,000
 byte header ceiling (safetensors counts its declared JSON bytes separately from
 the fixed eight-byte length prefix; GGUF counts the complete header) and a separate 32 MiB
 retained representation budget before retaining rows or expanding strings.
+GGUF checks that a declared string leaves room for the minimum framing of
+later metadata rows, tensor descriptors and array elements before charging
+its representation budget.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals
 are typed, rather than returned as complete empty inventories. Cancellation
 joins descriptor finalization; failed cleanup remains owned for retry.
 
-PyTorch pickle and ZIP model deserialization are unsupported; convert using a
-trusted external workflow and supply GGUF or safetensors. ONNX, TFLite, Core ML,
-model execution and conversion are outside this operation.
+The pickle walker has two per-call admission limits that apply across every
+stream of one file: `max_pickle_opcodes` (default 4,000,000, at most
+16,000,000) and `max_pickle_memo_entries` (default 1,000,000, at most
+16,000,000). Each opcode may allocate one modeled value, so the opcode limit
+bounds memory as well as work. A refusal is `resource_constraint` with
+`details.limit` naming the parameter (`control_kind: "parameter"`) and its
+effective value; retry with a larger value. Pickle bytes count against the
+100,000,000 byte header allowance: the prefix of a legacy or standalone file,
+or the uncompressed `data.pkl` record of a ZIP checkpoint.
+
+ONNX, TFLite, Core ML, model execution and conversion are outside this
+operation.
+
+## PyTorch checkpoints and pickle streams
+
+REA walks pickle opcodes (protocols 0–5) statically. It never unpickles, imports
+a module, calls a callable or constructs an object; every value is a static
+model of what loading would build. Detection is by content: a ZIP local header,
+or a pickle `PROTO` opcode for protocol 2–5, when the bytes are not a
+safetensors length followed by `{`. A protocol 0 or 1 stream is walked inside a
+PyTorch ZIP but is not detected as a standalone file.
+
+`format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
+
+- `pytorch-zip`: the archive's single `<name>/data.pkl` record names the
+  archive prefix. `pytorch.records` lists `data.pkl`, `version` (or
+  `.data/version`), `byteorder`, `.data/serialization_id`, `.format_version`,
+  `.storage_alignment`, unreferenced `data/<key>` records and any other record,
+  with small text values. `version` and `alignment` come from the `version` and
+  `.storage_alignment` records. `byte_order` comes from the `byteorder` record;
+  when it is absent, PyTorch's loader assumes little-endian, but REA reports
+  `null`. `header_length` and `header_sha256` cover the uncompressed `data.pkl`
+  record, and header-mode `bytes_read` counts the record bytes REA read, not
+  ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
+  `tensor_data_offset` are `null`, `data_offset` is relative to the storage
+  record and `source_offset` is relative to `data.pkl`. A storage that the
+  pickle references but the archive lacks is malformed. A ZIP without a
+  `<name>/data.pkl` record stays `unsupported_target`.
+- `pytorch-legacy`: the non-ZIP `torch.save` layout of five pickles (magic
+  number, protocol version 1001, `sys_info`, data, storage keys), then an
+  8-byte element count and the bytes of each storage in key order.
+  `byte_order` comes from `sys_info.little_endian`, the header is the five
+  pickles, `tensor_data_offset` is the first storage count, and each storage
+  and tensor has a file offset. A storage count that disagrees with its
+  persistent ID, or storage bytes past the end of the file, is refused.
+- `pickle`: any other protocol 2–5 stream. Only the first stream is read;
+  trailing bytes are noted. A standalone pickle has no storage bytes, so
+  storage sizes and tensor file offsets are unknown.
+
+`pickle.streams` records each stream's role, record or file offset, length,
+protocol, opcode count, persistent IDs and values left on the stack at
+`STOP`. `pickle.opcodes` counts each opcode. `pickle.references` lists every
+`GLOBAL`, `STACK_GLOBAL`, `INST`, `OBJ`, `REDUCE`, `NEWOBJ`, `NEWOBJ_EX`, `BUILD`
+and `EXT1`/`EXT2`/`EXT4` in stream order, with its offset (a file offset, or an
+offset inside the stream's archive record) and `module.name`. A call or
+`BUILD` names its callable when the stream states it as a global, including
+through the memo; otherwise `name` is `null`. `BUILD` names the callable that
+produced the object it updates. An `EXT1`, `EXT2` or `EXT4` opcode states its
+callable by copyreg extension code instead of by name; that reference, and
+the calls and `BUILD` that use its result, carry the code as
+`extension_code`. Older Evidence omits it. `pickle.callables` groups
+references by name, or by extension code for a callable stated only by code,
+with counts and the first offset.
+
+`allow_listed` marks the callables PyTorch's own writer emits to rebuild
+tensors and state dicts: `collections.OrderedDict`, `torch.Size`, the tensor
+rebuild functions of torch 2.12's restricted loader (`torch._utils._rebuild_tensor_v2`,
+`_rebuild_tensor_v3`, `_rebuild_tensor`, `_rebuild_parameter`,
+`_rebuild_parameter_with_state`, `_rebuild_qtensor`, `_rebuild_sparse_tensor`,
+`_rebuild_nested_tensor`, `_rebuild_meta_tensor_no_storage`,
+`_rebuild_wrapper_subclass` and the two `_rebuild_device_tensor_from_*`
+functions) and `torch._tensor._rebuild_from_type_v2`, the `torch.<Type>Storage`
+classes and `torch.storage.UntypedStorage`, the `torch.<dtype>` global of each
+dtype `torch.save` serializes, and the other arguments those functions take:
+`torch.Tensor`, `torch.serialization._get_layout` and the `torch.per_*`
+quantization schemes. For every other name, a limitation states
+that loading the file with an unrestricted unpickler would import or call it.
+A separate limitation lists the extension codes the stream uses. An unpickler
+looks each code up in its own process's copyreg extension registry and imports
+and calls the callable registered there, or refuses the file when the code is
+unregistered, so the file does not say which callable it is. Unpicklers refuse
+an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
+refuse it too; REA reports both as malformed.
+This is an observation of what the stream states, not a malware verdict: an
+allow-listed name is not proof of safety, and a foreign name is not proof of
+intent.
+
+Tensor rows come from `_rebuild_tensor_v2`, `_rebuild_tensor_v3` and
+`_rebuild_tensor` calls whose arguments state a storage persistent ID, offset,
+shape and stride, including those wrapped by `_rebuild_parameter`. `type` is the
+storage dtype (for example `float32`, `bfloat16`) or, for an unknown storage
+class, its name with unknown byte lengths. `torch.save` writes dtypes without a
+typed storage class, such as `float8_e4m3fn`, `uint16` and `complex32`, through
+`torch.storage.UntypedStorage`, whose elements are bytes, and a
+`_rebuild_tensor_v3` call whose last argument is the dtype global. Such a row's
+`type` is that dtype, or its global name with unknown byte lengths when the
+dtype is unknown; its offset and stride count elements of that dtype.
+`byte_length` is the storage span the shape and stride cover, and an extent
+past the storage's declared size is malformed. A tensor is
+named by its key path from the pickled root, joined with `.`, when every step
+is a string or integer dict key, `OrderedDict` key or list index and no
+container on the path is shared; `json_pointer` then gives the exact path.
+Other tensors are named `#<index>` with a `null` pointer, and a key path that
+collides with another row is treated the same way. A rebuild call whose
+arguments cannot be read has no row; `coverage.storage_sizes` and
+`coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
+functions above, for quantized, sparse, nested, meta, subclass and device
+tensors, are not read either: a limitation names them and counts their calls,
+and both coverage fields are `partial`. Tensors stored inside them, such as a
+sparse tensor's indices and values, keep their own rows. A protocol 0 integer longer than
+an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
+storage persistent ID in the data pickle, whether or not a tensor uses it, with
+its key, class, dtype, location, element count, byte length and record or file
+offset. Each one must have its storage bytes in the archive or legacy file.
+
+Malformed opcodes, truncated streams and memo misuse are refused as target
+failures (`unsupported_target`) with `details.failure_kind` `malformed` or
+`truncated` and `details.offset`: a file offset, or, inside a ZIP, an offset in the record that
+`details.field` names. The MCP summary keeps `pickle.streams`,
+`pickle.callables`, a reference count, a storage count and the first 16
+`pytorch.records` with `record_count` and `records_omitted`; complete Evidence
+keeps every reference, record and storage. If full-file hashing fails or is
+cancelled, the partial observation keeps the completed tensors, `pickle` and
+`pytorch` facts. A PyTorch ZIP is read under the session ZIP member count,
+`artifact.member_count`. Format references:
+[pickletools opcodes](https://github.com/python/cpython/blob/v3.13.0/Lib/pickletools.py),
+[torch.serialization](https://github.com/pytorch/pytorch/blob/v2.5.0/torch/serialization.py).
 
 Format references: [GGUF specification](https://github.com/ggml-org/ggml/blob/da8e2a54b919557b816b1c2beb432ccb766f7ce0/docs/gguf.md),
 [ggml tensor layouts](https://github.com/ggml-org/ggml/blob/da8e2a54b919557b816b1c2beb432ccb766f7ce0/src/ggml-common.h),

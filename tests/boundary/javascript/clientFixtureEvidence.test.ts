@@ -1,9 +1,11 @@
+import { displayedEvidenceSubject } from "../../fixtures/evidenceSubject.js";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { clientCatalogFixture } from "../../../scripts/verify/clients/catalog.mjs";
 import { assertClientJavaScriptFixtureEvidence } from "../../../scripts/verify/clients/javascript-fixture.mjs";
 import {
   createJavaScriptApplicationGraph,
@@ -35,9 +37,25 @@ it("checks native client fixture Evidence, provenance, and every result observat
   expect(evidence.evidence_id).toBe(result.value.evidence_id);
   expect(validated.shapes.length).toBeGreaterThan(0);
 
+  const selectedContracts: string[] = [];
+  await assertClientJavaScriptFixtureEvidence(result.value, target, (name) => {
+    selectedContracts.push(name);
+    return toolContract(name);
+  });
+  expect(selectedContracts).toEqual(["analyze_javascript_application"]);
+  await expect(
+    assertClientJavaScriptFixtureEvidence(result.value, target, () => {
+      throw new Error("selected runtime schema refused this Evidence");
+    }),
+  ).rejects.toThrow("selected runtime schema refused");
+
   await expect(
     assertClientJavaScriptFixtureEvidence({}, target),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    issues: expect.arrayContaining([
+      expect.objectContaining({ code: "invalid_type", path: ["evidence_id"] }),
+    ]),
+  });
   await expect(
     assertClientJavaScriptFixtureEvidence(
       {
@@ -51,7 +69,9 @@ it("checks native client fixture Evidence, provenance, and every result observat
     assertClientJavaScriptFixtureEvidence(
       {
         ...evidence,
-        subject: { ...evidence.subject, local_path: target + "/other" },
+        subject: displayedEvidenceSubject(evidence.subject, {
+          local_path: target + "/other",
+        }),
       },
       target,
     ),
@@ -137,4 +157,30 @@ it("checks native client fixture Evidence, provenance, and every result observat
   await expect(
     assertClientJavaScriptFixtureEvidence(missingLiteral, target),
   ).rejects.toThrow("compatibility literal");
+});
+
+it("uses the selected contract reader for full and scoped client catalogs", () => {
+  const selected = [
+    toolContract("analyze_javascript_application"),
+    toolContract("binary_session"),
+  ];
+  const readContracts: NonNullable<
+    Parameters<typeof clientCatalogFixture>[1]
+  > = (families) =>
+    families === undefined
+      ? selected
+      : selected.filter(
+          ({ name }) => name === "analyze_javascript_application",
+        );
+  const full = clientCatalogFixture("call", readContracts);
+  expect(() =>
+    full.assertNames(["binary_session", "analyze_javascript_application"]),
+  ).not.toThrow();
+  const scoped = clientCatalogFixture("scoped-chat", readContracts);
+  expect(() =>
+    scoped.assertNames(["analyze_javascript_application"]),
+  ).not.toThrow();
+  expect(() => scoped.assertNames(["binary_session"])).toThrow(
+    "The native client must expose exactly the configured REA catalog",
+  );
 });

@@ -1,8 +1,10 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { parseEvidence } from "../../dist/domain/evidence.js";
@@ -37,9 +39,8 @@ export async function verifyBrowserUrlUserInfo(endpoint, origin) {
     );
     await loadFixturePage(connection, `${origin}/app?userinfo-probe`);
     const producerUrls = [];
-    connection.onEvent((event) => {
-      if (event.method === "Debugger.scriptParsed")
-        producerUrls.push(event.params.url);
+    connection.onRegisteredEvent("Debugger.scriptParsed", (registered) => {
+      producerUrls.push(registered.payload.facts.url);
     });
     await connection.send("Debugger.enable");
     const browserUrl = await connection.send("Runtime.evaluate", {
@@ -91,13 +92,11 @@ export async function verifyBrowserUrlUserInfo(endpoint, origin) {
         "0",
       ]),
     );
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: { ...process.env, REA_LOG_LEVEL: "silent" },
-      stderr: "pipe",
-    });
-    client = new Client({ name: "browser-url-userinfo-e2e", version: "1" });
+    transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      { ...process.env, REA_LOG_LEVEL: "silent" },
+    );
+    client = browserVerifierMcpClient("browser-url-userinfo-e2e");
     await client.connect(transport);
     const mcp = await client.callTool({
       name: "inspect_web_page",
@@ -142,12 +141,14 @@ async function loadFixturePage(connection, url) {
   const load = new Promise((resolve) => {
     resolveLoaded = resolve;
   });
-  const unsubscribe = connection.onEvent((event) => {
-    if (event.method !== "Page.lifecycleEvent" || event.params.name !== "load")
-      return;
-    loaded.add(event.params.loaderId);
-    if (event.params.loaderId === loaderId) resolveLoaded();
-  });
+  const unsubscribe = connection.onRegisteredEvent(
+    "Page.lifecycleEvent",
+    (registered) => {
+      if (registered.payload.name !== "load") return;
+      loaded.add(registered.payload.loaderId);
+      if (registered.payload.loaderId === loaderId) resolveLoaded();
+    },
+  );
   try {
     await connection.send("Page.enable");
     await connection.send("Page.setLifecycleEventsEnabled", { enabled: true });
@@ -166,7 +167,7 @@ async function loadFixturePage(connection, url) {
         }),
       ]);
     assert.equal(
-      (await connection.send("Page.getFrameTree")).frameTree.frame.url,
+      (await connection.send("Page.getFrameTree")).root.url.url,
       url,
     );
   } finally {

@@ -1,13 +1,22 @@
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactProvider } from "../ArtifactProvider.js";
-import { ArtifactReaderFailure } from "../ArtifactReader.js";
-import { ArtifactResourceScope } from "../ArtifactResourceScope.js";
-import { ZipArtifactReader } from "../ZipArtifactReader.js";
+import { AndroidSuperImageArtifactReader } from "../AndroidSuperImageArtifactReader.js";
+import { androidSuperFixture } from "../../../tests/fixtures/androidSuperImage.js";
+import {
+  ArtifactReaderFailure,
+  malformedArtifact,
+} from "../../resources/ArtifactReader.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import {
+  ZipArtifactReader,
+  DirectoryArtifactReader,
+} from "../../resources/index.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
@@ -16,6 +25,87 @@ import {
 } from "./scanCanonical.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each(["carrier change", "cancellation"] as const)(
+  "retains the record limit when %s prevents Android super revalidation",
+  async (interruption) => {
+    const root = await createTestTempDirectory(
+      "rea-inventory-super-revalidate-",
+    );
+    const path = join(root, "super.img");
+    const bytes = androidSuperFixture("raw");
+    await writeFile(path, bytes);
+    const controller = new AbortController();
+    const metadata = AndroidSuperImageArtifactReader.prototype.formatMetadata;
+    vi.spyOn(
+      AndroidSuperImageArtifactReader.prototype,
+      "formatMetadata",
+    ).mockImplementation(function (this: AndroidSuperImageArtifactReader) {
+      const observed = metadata.call(this);
+      expect(observed?.copies).toMatchObject([{ slot: 0, copy: "primary" }]);
+      if (interruption === "carrier change")
+        appendFileSync(path, Buffer.from([1]));
+      else controller.abort("cancel carrier revalidation");
+      return observed;
+    });
+    const client = new ArtifactProvider({}).createClient({
+      kind: "archive",
+      format: "android-super-image",
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+    try {
+      const result = await client.execute(
+        "inspect_artifact",
+        {
+          artifact_limits: { android_super_image: { record_count: 11 } },
+        },
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected carrier identity failure");
+      const failure = projectAnalysisError(result.error);
+      expect(failure).toMatchObject({
+        code:
+          interruption === "carrier change" ? "artifact_changed" : "cancelled",
+        details: {
+          secondary_failures: [
+            {
+              code: "resource_constraint",
+              details: {
+                reader_limit: { effective_value: 11, required_value: 12 },
+              },
+            },
+          ],
+        },
+      });
+      expect(failure.details).not.toHaveProperty("partial_observation");
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  },
+);
+
+it("reports a cancelled ChangeTime settle as inventory cancellation", async () => {
+  const root = await createTestTempDirectory("rea-inventory-settle-cancel-");
+  await writeFile(join(root, "main.js"), "export const observed = 1;\n");
+  const scope = new ArtifactResourceScope();
+  const controller = new AbortController();
+  const reason = new DOMException("This operation was aborted", "AbortError");
+  controller.abort(reason);
+  const failure: unknown = await scope
+    .run(() =>
+      scanCanonicalArtifactInventoryInScope(root, {
+        resourceScope: scope,
+        signal: controller.signal,
+      }),
+    )
+    .catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect(failure).toMatchObject({
+    reason: "cancelled",
+    cancellation: { reason },
+  });
+});
 
 const zipFixture = async () => {
   const directory = await createTestTempDirectory(
@@ -28,6 +118,41 @@ const zipFixture = async () => {
   await writeFile(path, bytes);
   return { path, sha256: createHash("sha256").update(bytes).digest("hex") };
 };
+
+it("does not complete a directory inventory after cancellation at the last entry", async () => {
+  const root = await createTestTempDirectory("rea-directory-paused-");
+  await writeFile(join(root, "member"), "data");
+  const reader = new DirectoryArtifactReader(root);
+  const controller = new AbortController();
+  try {
+    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+    expect((await entries.next()).done).toBe(false);
+    controller.abort();
+    await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each(["close", "cancel"] as const)(
+  "does not complete a ZIP inventory after %s at the last entry",
+  async (interruption) => {
+    const { path } = await zipFixture();
+    const reader = new ZipArtifactReader(path, "zip");
+    const controller = new AbortController();
+    try {
+      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+      expect((await entries.next()).done).toBe(false);
+      if (interruption === "close") await reader.close();
+      else controller.abort();
+      await expect(entries.next()).rejects.toMatchObject({
+        reason: interruption === "close" ? "unavailable" : "cancelled",
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it.each([
   { transfer: false, readerFails: false, rootFails: false, cancelAt: "reader" },
@@ -115,10 +240,7 @@ it("keeps an earlier inventory failure primary when cleanup is cancelled", async
   const { path } = await zipFixture();
   const scope = new ArtifactResourceScope();
   const controller = new AbortController();
-  const primary = new ArtifactReaderFailure(
-    "format",
-    "member enumeration failed",
-  );
+  const primary = malformedArtifact("zip", "member enumeration failed");
   const enumeration = vi
     .spyOn(ZipArtifactReader.prototype, "entries")
     .mockImplementation(async function* () {
@@ -172,7 +294,6 @@ it.each(["inventory_artifact", "inspect_artifact"] as const)(
         {},
         { signal: controller.signal },
       );
-      expect(result.ok).toBe(false);
       if (result.ok) throw new Error("Expected provider cancellation");
       expect(projectAnalysisError(result.error).code).toBe("cancelled");
       expect(result.error.cause).toBe(reason);

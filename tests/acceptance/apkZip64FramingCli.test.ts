@@ -3,16 +3,17 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { analysisErrorProjectionSchema } from "../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { apkSignatureResultSchema } from "../../src/domain/apkSignature/apkSignatureReport.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { zip64Tail } from "../fixtures/apkSignature/zip64Tail.js";
+import { zipWith } from "../fixtures/apkSignature/v1SignatureBlock.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
 const inspectBoth = async (cli: TestCli, path: string) => {
-  const output = await cli.sharedCliRun!({
+  const output = await cli.run({
     arguments: [
       "inspect-apk-signature",
       path,
@@ -29,7 +30,7 @@ const inspectBoth = async (cli: TestCli, path: string) => {
   return { output, response };
 };
 
-const expectUnsignedZip64 = async (
+const expectUnsignedArchive = async (
   cli: TestCli,
   path: string,
   bytes: Uint8Array,
@@ -43,7 +44,7 @@ const expectUnsignedZip64 = async (
     const evidence = parseEvidence(value);
     expect(evidence.subject).toMatchObject({
       local_path: path,
-      digest: { sha256 },
+      identity: { sha256 },
     });
     expect(
       apkSignatureResultSchema.parse(evidence.normalized_result),
@@ -72,6 +73,8 @@ const expectRefusal = async (
   expect(output.exitCode, output.stderr).toBe(1);
   const cliError = analysisErrorProjectionSchema.parse(output.json);
   expect(cliError).toMatchObject(expected);
+  expect(output.json).not.toHaveProperty("normalized_result");
+  expect(response).not.toHaveProperty("structuredContent.normalized_result");
   const mcpError = parseMcpToolError(response).error;
   expect(mcpError).toMatchObject(expected);
   expect(mcpError.message).toBe(cliError.message);
@@ -79,13 +82,13 @@ const expectRefusal = async (
 };
 
 cliTest(
-  "classifies damaged Zip64 framing as input errors through CLI and stdio MCP",
+  "classifies damaged Zip64 framing as a malformed target through CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-zip64-framing-");
     const path = join(root, "selected.apk");
     const fixture = await zip64Tail();
     const { recordOffset, locatorOffset, eocdOffset } = fixture;
-    await expectUnsignedZip64(cli, path, fixture.bytes);
+    await expectUnsignedArchive(cli, path, fixture.bytes);
     const cases = [
       {
         at: locatorOffset,
@@ -106,6 +109,18 @@ cliTest(
         detail: "Zip64 EOCD record extends beyond its locator",
       },
       {
+        at: recordOffset + 4,
+        value: 43,
+        diagnosticOffset: recordOffset + 4,
+        detail: "invalid Zip64 EOCD record size",
+      },
+      {
+        at: recordOffset + 4,
+        value: 45,
+        diagnosticOffset: recordOffset + 4,
+        detail: "invalid Zip64 EOCD record size",
+      },
+      {
         at: locatorOffset + 16,
         value: 0,
         diagnosticOffset: locatorOffset + 16,
@@ -117,31 +132,72 @@ cliTest(
         diagnosticOffset: locatorOffset + 4,
         detail: "Zip64 EOCD disk is outside the declared disk count",
       },
+      {
+        at: recordOffset + 24,
+        value: 0,
+        diagnosticOffset: recordOffset + 24,
+        detail: "single-disk Zip64 entry counts disagree",
+      },
     ];
     for (const scenario of cases) {
       const bytes = Uint8Array.from(fixture.bytes);
       new DataView(bytes.buffer).setUint32(scenario.at, scenario.value, true);
+      // Damaged framing is the selected target's bytes, not the request.
       await expectRefusal(cli, path, bytes, {
-        code: "invalid_request",
-        category: "invalid_input",
+        code: "unsupported_target",
+        category: "unsupported_target",
         retryable: false,
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "inspect_apk_signature",
-        },
         details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
-            },
-          ],
+          path,
+          failure_kind: "malformed",
+          offset: scenario.diagnosticOffset,
+          reason: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
         },
       });
     }
     // Restore the exact original bytes at the same caller-selected path.
-    await expectUnsignedZip64(cli, path, fixture.bytes);
+    await expectUnsignedArchive(cli, path, fixture.bytes);
+  },
+);
+
+cliTest(
+  "refuses classic disk declarations before returning signing Evidence through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-apk-classic-disks-");
+    const path = join(root, "selected.apk");
+    const original = await zipWith(
+      [
+        { name: "classes.dex", data: "inert", stored: true },
+        { name: "AndroidManifest.xml", data: "<manifest/>", stored: true },
+      ],
+      { dataDescriptor: false },
+    );
+    await expectUnsignedArchive(cli, path, original);
+    const eocd = original.length - 22;
+    for (const at of [4, 6]) {
+      const bytes = Uint8Array.from(original);
+      new DataView(bytes.buffer).setUint16(eocd + at, 1, true);
+      // Only disk declarations change; these are not genuine split APK sets.
+      await expectRefusal(cli, path, bytes, {
+        code: "unsupported_target",
+        category: "unsupported_target",
+        message: expect.stringContaining("multi-disk ZIP"),
+        details: { path },
+      });
+    }
+    for (const entriesOnDisk of [0, 3]) {
+      const bytes = Uint8Array.from(original);
+      new DataView(bytes.buffer).setUint16(eocd + 8, entriesOnDisk, true);
+      await expectRefusal(cli, path, bytes, {
+        code: "unsupported_target",
+        category: "unsupported_target",
+        details: {
+          failure_kind: "malformed",
+          reason: expect.stringContaining(`byte ${String(eocd + 8)}`),
+        },
+      });
+    }
+    await expectUnsignedArchive(cli, path, original);
   },
 );
 
@@ -158,11 +214,29 @@ cliTest(
       fixture.recordOffset + 48,
     ]) {
       const bytes = Uint8Array.from(fixture.bytes);
-      new DataView(bytes.buffer).setBigUint64(at, 1n << 53n, true);
+      const view = new DataView(bytes.buffer);
+      const tooWide = 1n << 53n;
+      view.setBigUint64(at, tooWide, true);
+      if (at === fixture.recordOffset + 32)
+        view.setBigUint64(fixture.recordOffset + 24, tooWide, true);
       await expectRefusal(cli, path, bytes, {
         code: "unsupported_target",
         category: "unsupported_target",
         message: expect.stringContaining("safe range"),
+        details: { path },
+      });
+    }
+    for (const at of [
+      fixture.eocdOffset + 6,
+      fixture.recordOffset + 16,
+      fixture.recordOffset + 20,
+    ]) {
+      const bytes = Uint8Array.from(fixture.bytes);
+      new DataView(bytes.buffer).setUint16(at, 1, true);
+      await expectRefusal(cli, path, bytes, {
+        code: "unsupported_target",
+        category: "unsupported_target",
+        message: expect.stringContaining("selected single disk"),
         details: { path },
       });
     }

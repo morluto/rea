@@ -6,8 +6,8 @@ import type {
   JavaScriptSemanticPromiseOperation,
 } from "./javascriptSemanticIr.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
-import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
 import {
+  readExactJavaScriptLiteral,
   semanticStaticPropertyName,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -15,15 +15,16 @@ import {
   resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticAmbientWrites.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
   assignedSemanticResultBindings,
   dataEffectMemberCallee,
   scalarAssignedResultBinding,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 type PromiseMethod = JavaScriptSemanticPromiseOperation["method"];
@@ -92,12 +93,54 @@ export const collectJavaScriptSemanticPromises = (
       location: range(candidate.node),
       ownerCallableId: candidate.ownerCallableId,
       ...ownership,
-      sourcePromiseIds: [...new Set(sources.promiseIds)].sort(
-        compareUnicodeCodePoints,
-      ),
+      sourcePromiseIds: uniqueSorted(sources.promiseIds),
       sourceResolution: sources.status,
     };
   });
+};
+
+/**
+ * Node's `Promise` constructor calls the executor synchronously and throws a
+ * `TypeError` when it is not callable, before any promise object exists. An
+ * exactly readable literal that cannot be a function — or a missing argument —
+ * is therefore not a promise construction, while an identifier, a call result or
+ * a spread may still supply a function and keeps its operation.
+ *
+ * A class expression is callable enough to pass Node's own check, so it is kept.
+ */
+const rejectsPromiseExecutor = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (!t.isNewExpression(node)) return false;
+  const executor = node.arguments[0];
+  if (executor === undefined) return true;
+  if (t.isSpreadElement(executor)) return false;
+  const value = unwrapJavaScriptExpression(executor).node;
+  if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
+    return false;
+  if (t.isClassExpression(value)) return false;
+  // `NaN` and `Infinity` are unshadowed globals rather than literals, and neither
+  // is callable.
+  if (
+    t.isIdentifier(value) &&
+    (value.name === "NaN" || value.name === "Infinity") &&
+    isUnmodifiedGlobalReference(value, state, value.name)
+  )
+    return true;
+  // Every unary operator yields a primitive, and a primitive is never callable.
+  // A numeric literal is read directly rather than through the exact-value
+  // reader, which refuses to price a non-finite literal such as `1e309`.
+  return (
+    t.isUnaryExpression(value) ||
+    t.isNumericLiteral(value) ||
+    readExactJavaScriptLiteral(value).found ||
+    t.isTemplateLiteral(value) ||
+    t.isBigIntLiteral(value) ||
+    t.isRegExpLiteral(value) ||
+    t.isArrayExpression(value) ||
+    t.isObjectExpression(value)
+  );
 };
 
 const collectCandidates = (
@@ -106,30 +149,18 @@ const collectCandidates = (
   callables: readonly JavaScriptSemanticCallable[],
 ): PromiseCandidate[] => {
   const output: PromiseCandidate[] = [];
-  const admittedCallables = new Set(
-    callables.map(({ callableId }) => callableId),
-  );
-  const callableStack = createSemanticCallableIdStack(admittedCallables);
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
-    enter: (node, parent) => {
-      callableStack.enter(node, parent);
-      const details = promiseCandidateDetails(node, state);
-      if (details !== null) {
-        output.push({
-          node,
-          ...details,
-          promiseId: semanticPromiseId(details.kind, node),
-          ownerCallableId: callableStack.callables.at(-1) ?? null,
-          ancestors: [...ancestors],
-        });
-      }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      callableStack.exit(node);
-    },
+  const context = createDataEffectTraversalContext(state, callables);
+  traverseDataEffects(program, context, (node) => {
+    const details = promiseCandidateDetails(node, state);
+    if (details !== null && !rejectsPromiseExecutor(node, state)) {
+      output.push({
+        node,
+        ...details,
+        promiseId: semanticPromiseId(details.kind, node),
+        ownerCallableId: context.callableStack.at(-1) ?? null,
+        ancestors: [...context.ancestors],
+      });
+    }
   });
   return output;
 };
@@ -443,7 +474,7 @@ const resolvePromiseExpression = (
   const binding = resolveSemanticBindingState(state, node, node.name);
   if (binding === undefined || seenBindings.has(binding.bindingId))
     return unresolvedPromise();
-  const read = semanticBindingAtRead(binding, node, state.parentsByNode);
+  const read = semanticBindingAtRead(binding, node, state);
   if (
     read.status !== "ordered" ||
     !read.hasDefiniteInitializer ||

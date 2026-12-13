@@ -48,6 +48,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { configureClientConfiguration } from "../../src/application/SetupClientConfiguration.js";
 import { failedConfigurationMessage } from "../../src/application/SetupClients.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { cursorJsonClient } from "../fixtures/clientRegistrationProfile.js";
 
 afterEach(() => {
   selected.operation = undefined;
@@ -65,11 +66,7 @@ it.each([
     const original = '{"caller":"retained"}\n';
     await writeFile(path, original);
     selected.operation = operation;
-    const result = await configureClientConfiguration({
-      name: "cursor",
-      configPath: path,
-      format: "json",
-    });
+    const result = await configureClientConfiguration(cursorJsonClient(path));
     expect(result).toMatchObject({
       status: "failed",
       reason: "write",
@@ -95,7 +92,7 @@ it.each([
       });
     expect(await readFile(path, "utf8")).toBe(original);
     expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
-    expect(await readdir(root)).toEqual([
+    expect((await readdir(root)).sort()).toEqual([
       "config.json",
       "config.json.rea.backup",
     ]);

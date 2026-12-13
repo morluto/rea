@@ -1,0 +1,147 @@
+/*
+ * The failure envelope, its terminal rendering and the token window of
+ * dispatcher-written documents are adapted from Incur's CLI output.
+ * Copyright (c) 2025-present weth, LLC
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to
+ * deal in the Software without restriction, including without limitation the
+ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+ * sell copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ * IN THE SOFTWARE.
+ */
+import { estimateTokenCount } from "tokenx";
+
+import {
+  renderCliDocument,
+  type CliOutputFormat,
+  type ParsedCliOutputArguments,
+} from "./cliOutput.js";
+import { jsonLinesErrorRecord } from "./jsonLines.js";
+import { formatTokenWindow } from "./tokenWindow.js";
+
+/** Suggested commands that follow a document. */
+export interface CallToAction {
+  readonly description: string;
+  readonly commands: readonly {
+    readonly command: string;
+    readonly description?: string;
+  }[];
+}
+
+export interface CliFailure {
+  readonly code: string;
+  readonly message: string;
+}
+
+/** How the caller asked for a dispatcher-written document. */
+export interface EnvelopePresentation {
+  readonly format: Exclude<CliOutputFormat, "csv" | "tsv">;
+  /** A terminal without an explicit format: plain text for a person. */
+  readonly human: boolean;
+  readonly fullOutput: boolean;
+  readonly tokenCount: boolean;
+  readonly tokenLimit: number | undefined;
+  readonly tokenOffset: number | undefined;
+}
+
+/** A failure stays a document when the caller requests a delimited table. */
+export const cliFailurePresentation = (
+  controls: ParsedCliOutputArguments,
+  human: boolean,
+  format = controls.format,
+): EnvelopePresentation => ({
+  format: format === "csv" || format === "tsv" ? "json" : format,
+  human,
+  fullOutput: controls.fullOutput,
+  tokenCount: controls.tokenCount,
+  tokenLimit: controls.tokenLimit,
+  tokenOffset: controls.tokenOffset,
+});
+
+/** `Error: message`, or `Error (CODE): message` for codes other than lookup failures. */
+const humanError = ({ code, message }: CliFailure): string =>
+  `${code === "UNKNOWN" || code === "COMMAND_NOT_FOUND" ? "Error" : `Error (${code})`}: ${message}`;
+
+/** A blank line, the description, then each command with its aligned comment. */
+export const formatCliCallToAction = ({
+  description,
+  commands,
+}: CallToAction): string => {
+  const width = Math.max(...commands.map(({ command }) => command.length));
+  return [
+    "",
+    description,
+    ...commands.map(
+      ({ command, description: comment }) =>
+        `  ${command}${comment === undefined ? "" : `  ${"".padEnd(width - command.length)}# ${comment}`}`,
+    ),
+  ].join("\n");
+};
+
+/** One line of output: a trailing newline unless the text already ends with one. */
+const line = (text: string): string =>
+  text.endsWith("\n") ? text : `${text}\n`;
+
+/**
+ * Render a failure the dispatcher reports itself, such as an unknown command.
+ * A person on a terminal reads the error and the suggested commands as text;
+ * otherwise the error and its suggestions form one document, or the
+ * `--full-output` envelope, in the chosen format and token window.
+ */
+export const renderFailure = (
+  failure: CliFailure,
+  {
+    command,
+    duration,
+  }: { readonly command: string; readonly duration: string },
+  cta: CallToAction | undefined,
+  presentation: EnvelopePresentation,
+  stdoutIsTerminal: boolean,
+): string => {
+  const { format } = presentation;
+  const encode = (value: unknown): string =>
+    renderCliDocument(value, format, stdoutIsTerminal).replace(/\n$/u, "");
+  const meta = { command, ...(cta === undefined ? {} : { cta }), duration };
+  const envelope = (error: CliFailure | string, nextOffset?: number) => ({
+    ok: false,
+    error,
+    meta: nextOffset === undefined ? meta : { ...meta, nextOffset },
+  });
+  const bare = cta === undefined ? failure : { ...failure, cta };
+  const document = presentation.fullOutput ? envelope(failure) : bare;
+  if (format === "jsonl")
+    return renderCliDocument(jsonLinesErrorRecord(document), "jsonl", false);
+  if (presentation.tokenCount)
+    return line(String(estimateTokenCount(line(encode(document)))));
+  if (
+    presentation.human &&
+    !presentation.fullOutput &&
+    presentation.tokenLimit === undefined &&
+    presentation.tokenOffset === undefined
+  )
+    return (
+      line(humanError(failure)) +
+      (cta === undefined ? "" : line(formatCliCallToAction(cta)))
+    );
+  if (presentation.fullOutput) {
+    const window = formatTokenWindow(encode(failure), presentation);
+    return line(
+      encode(
+        window.truncated ? envelope(window.text, window.nextOffset) : document,
+      ),
+    );
+  }
+  return line(formatTokenWindow(encode(bare), presentation).text);
+};

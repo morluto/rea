@@ -1,3 +1,4 @@
+import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import { z } from "zod";
 import { addressCoordinate } from "./addressCoordinate.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
@@ -21,21 +22,14 @@ export const bytePatternFields = {
     ),
 };
 
-const hexDigit = (code: number): number | undefined => {
-  if (code >= 48 && code <= 57) return code - 48;
-  if (code >= 65 && code <= 70) return code - 55;
-  if (code >= 97 && code <= 102) return code - 87;
-  return undefined;
-};
-
 const readBytePair = (
   value: string,
   offset: number,
 ): number | "wildcard" | undefined => {
   if (value[offset] === "?" && value[offset + 1] === "?") return "wildcard";
-  const high = hexDigit(value.charCodeAt(offset));
-  const low = hexDigit(value.charCodeAt(offset + 1));
-  return high === undefined || low === undefined ? undefined : high * 16 + low;
+  const high = hexDigitValue(value.charCodeAt(offset));
+  const low = hexDigitValue(value.charCodeAt(offset + 1));
+  return high < 0 || low < 0 ? undefined : high * 16 + low;
 };
 
 const nextPairOffset = (value: string, offset: number): number => {
@@ -137,19 +131,24 @@ const coverageBlock = z
       });
   });
 
-/** Inclusive page coverage; matches never span memory blocks. */
+/** Inclusive page coverage; match segment and file offset identify its start. */
 export const byteSearchResultSchema = z
   .strictObject({
     matches: z
       .array(
         z.strictObject({
           address: z.string(),
-          segment: z.string(),
+          segment: z
+            .string()
+            .describe("Memory block containing the match start."),
           file_offset: z
             .int()
             .nonnegative()
             .max(Number.MAX_SAFE_INTEGER)
-            .nullable(),
+            .nullable()
+            .describe(
+              "Source file offset of the match start, not a guarantee of a contiguous file span.",
+            ),
           procedure: z
             .strictObject({ address: z.string(), name: z.string() })
             .nullable(),
@@ -160,9 +159,22 @@ export const byteSearchResultSchema = z
       blocks: z.array(coverageBlock),
       bytes: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       skipped_uninitialized: z.array(coverageBlock),
-      skipped_not_loaded: z.array(coverageBlock),
+      skipped_not_loaded: z
+        .array(coverageBlock)
+        .describe(
+          "Unloaded blocks skipped by an unbounded search, including unloaded overlays.",
+        ),
+      skipped_overlays: z
+        .array(coverageBlock)
+        .describe(
+          "Loaded overlay blocks skipped by an unbounded search; select their address space with a bound.",
+        ),
     }),
-    complete: z.boolean(),
+    complete: z
+      .boolean()
+      .describe(
+        "No further matches remain in the eligible selection; skipped blocks were not searched.",
+      ),
     next_cursor: z.string().min(1).nullable(),
   })
   .superRefine((value, context) => {

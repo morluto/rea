@@ -13,6 +13,13 @@ interface HtmlScriptReference {
   readonly scriptPath: string;
   /** Null for data blocks and other non-JavaScript script types. */
   readonly scriptType: HtmlInlineScript["scriptType"] | null;
+  /**
+   * The first base href in effect where this script appears, or null when no
+   * base tag precedes it. A base tag only applies to scripts that follow it
+   * in the source, as browsers resolve a script against the base URL in
+   * effect when the script is prepared.
+   */
+  readonly baseHref: string | null;
   /** The opening tag's range in parse5 coordinates. */
   readonly location: JavaScriptSourceRange;
 }
@@ -22,6 +29,8 @@ export interface HtmlInlineScript {
   readonly scriptType: "classic" | "module";
   /** The body's range, between the opening and closing tags. */
   readonly location: JavaScriptSourceRange;
+  /** The body as the HTML parser decoded it. */
+  readonly text: string;
 }
 
 /**
@@ -80,14 +89,55 @@ const javaScriptType = (
 const asciiLowercase = (value: string): string =>
   value.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
-/**
- * Extract inert HTML script references, inline JavaScript bodies, and the
- * first document base href.
- */
+/** SVG uses href/XLink and has no HTML language fallback or src attribute. */
+const scriptAttributes = (node: DefaultTreeAdapterTypes.Element) => {
+  const html = node.namespaceURI === "http://www.w3.org/1999/xhtml";
+  const source = html
+    ? node.attrs.find(({ name }) => name === "src")
+    : (node.attrs.find(
+        ({ name, namespace }) => name === "href" && namespace === undefined,
+      ) ??
+      node.attrs.find(
+        ({ name, namespace }) =>
+          name === "href" && namespace === "http://www.w3.org/1999/xlink",
+      ));
+  return {
+    source,
+    scriptType: javaScriptType(
+      html
+        ? node.attrs
+        : node.attrs.filter(
+            ({ name, namespace }) => name === "type" && namespace === undefined,
+          ),
+    ),
+  };
+};
+
+interface LocatedBaseHref {
+  readonly href: string;
+  readonly startOffset: number;
+}
+
+/** First base in document order that the parser had reached at this offset. */
+const baseHrefForScript = (
+  bases: readonly LocatedBaseHref[],
+  scriptOffset: number,
+): string | null => {
+  // The retained bases have decreasing source offsets in document order.
+  let low = 0;
+  let high = bases.length;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (bases[middle]!.startOffset < scriptOffset) high = middle;
+    else low = middle + 1;
+  }
+  return bases[low]?.href ?? null;
+};
+
+/** Extract script references with the base href in effect when each was parsed. */
 export const htmlArtifactReferences = (
   text: string,
 ): {
-  readonly baseHref: string | null;
   readonly scripts: readonly HtmlScriptReference[];
   /** The first inline bodies in document order, up to the location limit. */
   readonly inlineScripts: readonly HtmlInlineScript[];
@@ -96,24 +146,38 @@ export const htmlArtifactReferences = (
   const pending: DefaultTreeAdapterTypes.Node[] = [
     parse(text, { sourceCodeLocationInfo: true }),
   ];
-  const scripts: HtmlScriptReference[] = [];
+  const scripts: (Omit<HtmlScriptReference, "baseHref"> & {
+    readonly startOffset: number;
+  })[] = [];
   const inlineScripts: HtmlInlineScript[] = [];
   let inlineScriptCount = 0;
-  let baseHref: string | null = null;
+  const bases: LocatedBaseHref[] = [];
   while (pending.length > 0) {
     const node = pending.pop();
     if (node === undefined) continue;
     if (
       defaultTreeAdapter.isElementNode(node) &&
-      node.namespaceURI === "http://www.w3.org/1999/xhtml"
+      (node.namespaceURI === "http://www.w3.org/1999/xhtml" ||
+        node.namespaceURI === "http://www.w3.org/2000/svg")
     ) {
-      if (node.tagName === "base" && baseHref === null) {
+      if (
+        node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
+        node.tagName === "base"
+      ) {
         const href = node.attrs.find(({ name }) => name === "href");
-        if (href !== undefined) baseHref = href.value;
+        const startOffset = node.sourceCodeLocation?.startTag?.startOffset;
+        // A later base in tree order can only have been active if the parser
+        // encountered it before every earlier base (e.g. table foster parenting).
+        const earliest = bases.at(-1);
+        if (
+          href !== undefined &&
+          startOffset !== undefined &&
+          (earliest === undefined || startOffset < earliest.startOffset)
+        )
+          bases.push({ href: href.value, startOffset });
       }
       if (node.tagName === "script") {
-        const scriptType = javaScriptType(node.attrs);
-        const src = node.attrs.find(({ name }) => name === "src");
+        const { scriptType, source: src } = scriptAttributes(node);
         const location = node.sourceCodeLocation?.startTag;
         if (src !== undefined && src.value !== "" && location !== undefined) {
           scripts.push({
@@ -123,13 +187,14 @@ export const htmlArtifactReferences = (
               start: sourcePoint(location.startLine, location.startCol),
               end: sourcePoint(location.endLine, location.endCol),
             },
+            startOffset: location.startOffset,
           });
         }
         const inline = src === undefined ? inlineScriptBody(node) : undefined;
         if (inline !== undefined && scriptType !== null) {
           inlineScriptCount += 1;
           if (inlineScripts.length < HTML_INLINE_SCRIPT_LOCATION_LIMIT)
-            inlineScripts.push({ scriptType, location: inline });
+            inlineScripts.push({ scriptType, ...inline });
         }
       }
     }
@@ -139,28 +204,40 @@ export const htmlArtifactReferences = (
       for (const child of node.childNodes.toReversed()) pending.push(child);
     }
   }
-  return { baseHref, scripts, inlineScripts, inlineScriptCount };
+  return {
+    scripts: scripts.map(({ startOffset, ...script }) => ({
+      ...script,
+      baseHref: baseHrefForScript(bases, startOffset),
+    })),
+    inlineScripts,
+    inlineScriptCount,
+  };
 };
 
 /** Locate a script element's non-blank body; browsers ignore it when src is set. */
 const inlineScriptBody = (
   node: DefaultTreeAdapterTypes.Element,
-): JavaScriptSourceRange | undefined => {
+): Pick<HtmlInlineScript, "location" | "text"> | undefined => {
   const startTag = node.sourceCodeLocation?.startTag;
   if (startTag === undefined) return undefined;
   let blank = true;
+  let text = "";
   let end: DefaultTreeAdapterTypes.TextNode["sourceCodeLocation"];
   for (const child of node.childNodes) {
     if (!defaultTreeAdapter.isTextNode(child)) continue;
     if (blank && /\S/u.test(child.value)) blank = false;
+    text += child.value;
     end = child.sourceCodeLocation ?? end;
   }
   // An unclosed script's element range ends at its opening tag, so the body's
   // own text location bounds it.
   if (blank || end == null) return undefined;
   return {
-    start: sourcePoint(startTag.endLine, startTag.endCol),
-    end: sourcePoint(end.endLine, end.endCol),
+    location: {
+      start: sourcePoint(startTag.endLine, startTag.endCol),
+      end: sourcePoint(end.endLine, end.endCol),
+    },
+    text,
   };
 };
 
