@@ -704,13 +704,13 @@ describe("macOS Hopper Python host", () => {
         HOME: "/Users/analyst",
         DEVELOPER_DIR: "/Applications/Xcode.app/Contents/Developer",
         PATH: "/opt/custom/bin",
-        CALLER_SETTING: "private^@value",
+        CALLER_SETTING: "private\0value",
       },
       run,
     ).run("/usr/bin/defaults", []);
     await systemHost(
       "arm64",
-      { HOME: "", DEVELOPER_DIR: "/broken^@dir" },
+      { HOME: "", DEVELOPER_DIR: "/broken\0dir" },
       run,
     ).run("/usr/bin/defaults", []);
 
