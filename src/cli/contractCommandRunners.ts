@@ -165,7 +165,10 @@ export const runOnSessionTarget =
       operation,
       signal,
       callerInputPath: sessionTarget,
-      ...delivery,
+      detail: delivery.detail,
+      evidenceOutput: delivery.evidenceOutput,
+      rerunRecoversResult: delivery.rerunRecoversResult,
+      ...(delivery.view === undefined ? {} : { view: delivery.view }),
     });
   };
 
@@ -393,7 +396,10 @@ export const deliverWithService =
       providerId,
       operation: context.operation,
       signal: context.signal,
-      ...delivery,
+      detail: delivery.detail,
+      evidenceOutput: delivery.evidenceOutput,
+      rerunRecoversResult: delivery.rerunRecoversResult,
+      ...(delivery.view === undefined ? {} : { view: delivery.view }),
     });
   };
 

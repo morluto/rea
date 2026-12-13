@@ -88,7 +88,10 @@ export const registerApktoolCommands = (
         providerId: "apktool",
         operation,
         signal,
-        ...delivery,
+        detail: delivery.detail,
+        evidenceOutput: delivery.evidenceOutput,
+        rerunRecoversResult: delivery.rerunRecoversResult,
+        ...(delivery.view === undefined ? {} : { view: delivery.view }),
       });
     },
   );
