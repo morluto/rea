@@ -302,6 +302,7 @@
 * **flutter:** bound retained Dart AOT string pages by bytes ([#19088](https://github.com/morluto/rea/issues/19088)) ([e91a183](https://github.com/morluto/rea/commit/e91a1839063be014ea8dd9184eab6c539390c75f))
 * **frida:** recover detached sessions and report why Frida detached them ([#15357](https://github.com/morluto/rea/issues/15357)) ([4d84c69](https://github.com/morluto/rea/commit/4d84c6919f25880e5032c378b7060610597d7d76))
 * **ghidra:** admit MIPS32 shared libraries with an interpreter ([#18759](https://github.com/morluto/rea/issues/18759)) ([e50ba4b](https://github.com/morluto/rea/commit/e50ba4b4032e6f7a2a6e627f1419b9670bc66a8c))
+* **ghidra:** allow parentheses in REA_GHIDRA_DISABLED_ANALYZERS names ([#16074](https://github.com/morluto/rea/issues/16074)) ([c74ffb9](https://github.com/morluto/rea/commit/c74ffb95a26625af672a004c5eae11963229769d))
 * **ghidra:** bound the value shown in an analyzer option refusal ([4505bd0](https://github.com/morluto/rea/commit/4505bd06fd6301696e90d3ff67a8ff71de361d40))
 * **ghidra:** close rejected shared startup once ([#15399](https://github.com/morluto/rea/issues/15399)) ([517e949](https://github.com/morluto/rea/commit/517e949f547db33b4bc3af5a2d428d3371b211f1))
 * **ghidra:** end resolved computed calls to no-return functions ([#13683](https://github.com/morluto/rea/issues/13683)) ([734df3b](https://github.com/morluto/rea/commit/734df3b0a565945b9dc573f20de596a24c7f9561))
