@@ -208,17 +208,6 @@ const evict = async (
   }
 };
 
-/** The cache size refusal shared by record admission and bundle publication. */
-export const retainedEvidenceCapacityRefusal = (
-  bytes: number,
-  capBytes: number,
-): { readonly reason: string } | undefined =>
-  bytes > capBytes
-    ? {
-        reason: `The complete Evidence (${String(bytes)} bytes) is larger than the retained-Evidence cache (${String(capBytes)} bytes).`,
-      }
-    : undefined;
-
 /**
  * Keep one over-budget record recoverable in the private cache. A record or
  * bundle larger than the cache, an unusable directory, or a failed write
@@ -240,11 +229,10 @@ export const retainCliEvidence = async <Committed>(input: {
   const name = `${cacheKey}.json`;
   if (!RETAINED_NAME.test(name))
     return err({ reason: `${cacheKey} is not a SHA-256 digest.` });
-  const capacityRefusal = retainedEvidenceCapacityRefusal(
-    input.completeBytes,
-    capBytes,
-  );
-  if (capacityRefusal !== undefined) return err(capacityRefusal);
+  const tooLarge = (bytes: number) => ({
+    reason: `The complete Evidence (${String(bytes)} bytes) is larger than the retained-Evidence cache (${String(capBytes)} bytes).`,
+  });
+  if (input.completeBytes > capBytes) return err(tooLarge(input.completeBytes));
   const now = input.now ?? Date.now();
   try {
     const checked = await admitDirectory(
@@ -267,18 +255,14 @@ export const retainCliEvidence = async <Committed>(input: {
         });
       // A prior invocation may have kept the bundle with a larger cap.
       // Its cited source records count towards the current invocation's cap.
-      const capacityRefusal = retainedEvidenceCapacityRefusal(bytes, capBytes);
-      if (capacityRefusal !== undefined) return err(capacityRefusal);
+      if (bytes > capBytes) return err(tooLarge(bytes));
       await renew(path, now);
       return ok({ path, bytes, cacheKey, reused: true });
     };
     let kept = await reuse();
     if (kept === undefined) {
       const written = await input.write(path);
-      const capacityRefusal = written.ok
-        ? retainedEvidenceCapacityRefusal(written.value.bytes, capBytes)
-        : undefined;
-      if (written.ok && capacityRefusal !== undefined) {
+      if (written.ok && written.value.bytes > capBytes) {
         // The bundle, with the sources it cites, outgrew the cache.
         try {
           await rm(path, { force: true });
@@ -294,7 +278,7 @@ export const retainCliEvidence = async <Committed>(input: {
             },
           });
         }
-        return err(capacityRefusal);
+        return err(tooLarge(written.value.bytes));
       }
       // Another run kept the same record between the check and the write.
       kept = written.ok

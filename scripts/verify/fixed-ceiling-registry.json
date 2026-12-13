@@ -95,6 +95,27 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/environment/environmentState.ts": {
+    "\"The served state intake allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 32 MiB data/add intake size is a resource policy without a control; a derived state above it could not be restored from its own data/get report."
+    }
+  },
+  "src/application/environment/environmentStateAnswer.ts": {
+    "\"The state answer body allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 256 KiB reply body size, shared with replay, is a resource policy without a control; a state answer is refused rather than cut."
+    }
+  },
+  "src/application/environment/environmentTools.ts": {
+    "\"The environment discovery reservation\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 1 MiB discovery reservation is a resource policy without a control, calibrated for concurrent discovery requests."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",
@@ -227,6 +248,18 @@
       "reason": "The ZIP reader's plaintext-work budget is derived from the admitted trace archive's own size, which trace_limits.archive_bytes bounds."
     }
   },
+  "src/cli/cliResultOutput.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "CLI formatting and token counting must materialize one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
+  },
+  "src/cli/jsonLinesOutput.ts": {
+    "\"The JavaScript runtime single-string length limit\"": {
+      "class": "representation",
+      "reason": "Token estimation must materialize one complete JSON Lines record as a JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
+    }
+  },
   "src/deb/DebPackageProvider.ts": {
     "DEB_PACKAGE_FIXED_ALLOWANCES[cause.allowance]": {
       "class": "forwarding",
@@ -351,6 +384,13 @@
     "\"The GPU parser syntax allowance\"": {
       "class": "representation",
       "reason": "Fallback fixed parser syntax ceiling (such as 128 tokens per PTX parameter declaration) so unmapped parser BinaryResourceFailure values stay inside the Result error contract."
+    }
+  },
+  "src/hopper/HopperCallerReconciliation.ts": {
+    "\"The Hopper caller reconciliation retention allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The 4 MiB expanded caller-reference report retention budget is a resource policy without a per-call control."
     }
   },
   "src/ida/IdaMcpConnection.ts": {
