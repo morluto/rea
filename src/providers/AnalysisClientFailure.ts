@@ -1,4 +1,5 @@
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
+import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisError,
   type AnalysisErrorOptions,
@@ -45,6 +46,9 @@ export const analysisClientFailureContext = (
       : attribute(cause.invocationDiagnostics);
   return {
     cause,
+    ...(cause.selectorRecovery === undefined
+      ? {}
+      : { selectorRecovery: cause.selectorRecovery }),
     ...(cause.limit === undefined ? {} : { limit: cause.limit }),
     ...(cause.related === undefined ? {} : { related: cause.related }),
     ...(cause.continuingCallerGuidance === undefined
@@ -147,11 +151,6 @@ export const analysisClientFailureForOperation = (
   } else if (cause instanceof AnalysisTimeoutError)
     result = new AnalysisTimeoutError(operation, cause.timeoutMs, {
       ...context,
-      ...(cause.elapsedMs === undefined ? {} : { elapsedMs: cause.elapsedMs }),
-      ...(cause.targetBytes === undefined
-        ? {}
-        : { targetBytes: cause.targetBytes }),
-      ...(cause.envName === undefined ? {} : { envName: cause.envName }),
       ...(cause.userMessage === undefined
         ? {}
         : { userMessage: cause.userMessage }),
@@ -196,7 +195,7 @@ export const analysisClientFailureForOperation = (
         ...(cause.siblingReasons === undefined
           ? {}
           : { siblingReasons: cause.siblingReasons }),
-        retryable: cause.retryable,
+        retry: cause.retry,
       },
     );
   else if (cause instanceof AnalysisAccessDeniedError)
@@ -235,7 +234,7 @@ export const analysisClientFailureForOperation = (
   // is pending, otherwise the source's completed release with the resources
   // kept as history.
   return cause.cleanupIncomplete
-    ? result.bindCleanupDependencies([cause])
+    ? withInheritedCleanupOwnership(result, cause)
     : result.bindCleanupReleaseClaim({
         get cleanupReleased() {
           return !cause.cleanupIncomplete;

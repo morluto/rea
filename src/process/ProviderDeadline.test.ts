@@ -1,3 +1,4 @@
+import { err, ok } from "../domain/result.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProviderStartupDeadline } from "./ProviderDeadline.js";
 
@@ -85,6 +86,29 @@ it("classifies elapsed time before a delayed timer callback and a later abort", 
     deadline.dispose();
   }
 });
+
+it.each([true, false])(
+  "uses the final monotonic cutoff for startup readiness (successful reply: %s)",
+  async (succeeded) => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const deadline = new ProviderStartupDeadline(1000);
+    const refusal = err(new Error("startup refusal already observed"));
+    const interrupted = err(new Error("startup deadline elapsed"));
+    const interrupt = vi.fn(async () => interrupted);
+    try {
+      const result = await deadline.finishStartup(async () => {
+        // The handshake settles before the timer callback can observe expiry.
+        now.mockReturnValue(1001);
+        return succeeded ? ok("ready") : refusal;
+      }, interrupt);
+      expect(deadline.signal.aborted).toBe(false);
+      expect(result).toBe(succeeded ? interrupted : refusal);
+      expect(interrupt).toHaveBeenCalledTimes(succeeded ? 1 : 0);
+    } finally {
+      deadline.dispose();
+    }
+  },
+);
 
 it("keeps remaining milliseconds integral for downstream request budgets", () => {
   const now = vi.spyOn(performance, "now").mockReturnValue(10.25);
@@ -190,42 +214,6 @@ it("releases the timer and listener on dispose with a pending wait", async () =>
     // The deadline expired while disposed, so the clamped wait resolves
     // "aborted" from the monotonic clock instead of polling past expiry.
     await expect(pending).resolves.toBe("aborted");
-  } finally {
-    deadline.dispose();
-    vi.useRealTimers();
-  }
-});
-
-it("measures elapsed monotonic milliseconds from construction through dispose", () => {
-  const now = vi.spyOn(performance, "now").mockReturnValue(100);
-  const deadline = new ProviderStartupDeadline(1000);
-  try {
-    expect(deadline.elapsedMs()).toBe(0);
-    now.mockReturnValue(120.75);
-    expect(deadline.elapsedMs()).toBe(20);
-    deadline.dispose();
-    now.mockReturnValue(150);
-    expect(deadline.elapsedMs()).toBe(50);
-  } finally {
-    deadline.dispose();
-  }
-});
-
-it("never reports less than the budget once the deadline times out", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let monotonic = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
-  const deadline = new ProviderStartupDeadline(40);
-  try {
-    monotonic = 39;
-    await vi.advanceTimersByTimeAsync(40);
-    monotonic = 40;
-    await vi.advanceTimersByTimeAsync(1);
-    expect(deadline.interruption).toBe("timeout");
-    expect(deadline.elapsedMs()).toBeGreaterThanOrEqual(40);
-    deadline.dispose();
-    monotonic = 1_000;
-    expect(deadline.elapsedMs()).toBeGreaterThanOrEqual(40);
   } finally {
     deadline.dispose();
     vi.useRealTimers();

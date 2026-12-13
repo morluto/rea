@@ -1,3 +1,4 @@
+import type { Result } from "../domain/result.js";
 import { Deadline } from "../domain/deadline.js";
 
 /** Result of an abort-aware interval wait. */
@@ -98,18 +99,6 @@ export class ProviderStartupDeadline {
   }
 
   /**
-   * Whole milliseconds spent under this deadline so far, mirroring the
-   * remainingMs() rounding direction so a timed-out startup never reports less
-   * time than the budget it exhausted.
-   */
-  elapsedMs(): number {
-    const elapsed = this.#budget.elapsedMs();
-    return this.interruption === "timeout"
-      ? Math.max(this.timeoutMs, elapsed)
-      : elapsed;
-  }
-
-  /**
    * Wait for at most one polling interval under the shared deadline signal.
    *
    * Treat the polling target and the startup deadline as separate absolute times.
@@ -135,6 +124,16 @@ export class ProviderStartupDeadline {
       });
     };
     return poll();
+  }
+
+  /** Settle readiness under this deadline while leaving failed startup primary. */
+  async finishStartup<Value, Failure>(
+    start: () => Promise<Result<Value, Failure>>,
+    interrupt: () => Promise<Result<never, Failure>>,
+  ): Promise<Result<Value, Failure>> {
+    const outcome = await start();
+    if (!outcome.ok) return outcome;
+    return this.interruption === undefined ? outcome : interrupt();
   }
 
   /**
