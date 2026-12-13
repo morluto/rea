@@ -47,7 +47,7 @@ Windows Ghidra P0 declines ELF executables and shared libraries, including
 Android native libraries, with `target_format_unsupported`. For an ELF
 import, run REA, Linux Ghidra, and a supported Linux JDK inside WSL2 or on a
 supported Linux host. Follow the
-[Ghidra installation instructions](https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#ghidra),
+[Ghidra installation instructions](../getting-started/installation.md#ghidra),
 then reopen the target using its Linux path. Launch the REA MCP server in that
 environment so it uses the Linux provider.
 
