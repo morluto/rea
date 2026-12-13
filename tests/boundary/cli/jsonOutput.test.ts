@@ -742,6 +742,12 @@ describe("CLI result output surface", () => {
           action: expect.stringContaining("Remove --token-count"),
         },
         details: {
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "inspect-managed-members",
+            allowance: "The JavaScript runtime single-string length limit",
+            allowance_kind: "report",
+          },
           reported_limits: {
             // Token counting uses the compact pipe encoding, unlike the
             // terminal digest above. Count leaves, separators and framing.

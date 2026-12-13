@@ -382,6 +382,12 @@ describe("CLI formatting capacity recovery for each presentation", () => {
                 }
               : {}),
           },
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "fixture",
+            allowance: "The JavaScript runtime single-string length limit",
+            allowance_kind: "report",
+          },
         },
       });
       const text = readOutput();
