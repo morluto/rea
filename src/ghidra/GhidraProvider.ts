@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { resolveGhidraCheckpoint } from "./GhidraCheckpoint.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -35,6 +36,7 @@ import type {
   RetainedResourceScope,
   AnalysisProfileResolutionOptions,
   AnalysisProfileResolution,
+  AnalysisProviderBoundClientFactory,
   AnalysisProviderCandidate,
   AnalysisProviderReadinessSnapshot,
   CapabilityDescriptor,
@@ -44,6 +46,7 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
 import {
+  analysisProfilesEqual,
   createAnalysisProfile,
   type AnalysisProfileCommitment,
 } from "../domain/analysisProfile.js";
@@ -82,10 +85,8 @@ import {
   readGhidraLanguageCatalog,
 } from "./GhidraLanguageCatalog.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
-import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraExtensions } from "./extensions/GhidraExtensions.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import {
@@ -113,6 +114,7 @@ const GHIDRA_ARCHITECTURES = {
   m68k: true,
   hexagon: true,
   xtensa: true,
+  "8051": true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 
 /** Names every admitted family, so the refusal cannot drift from the set. */
@@ -293,29 +295,33 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       };
     if (hostPlatform === "win32")
       return inspectWindowsP0TargetSupport(target, diagnostics);
-    const mipsReason =
+    const processorReason =
       isGhidraPspTarget(target) &&
       (hostPlatform !== "linux" ||
         (this.installationHost?.architecture ?? HOST_PLATFORM.architecture) !==
           "x64")
         ? "The initial PSP Allegrex profile is verified on Linux x64 only."
         : ghidraProcessorUnsupportedReason(target);
-    if (mipsReason !== null)
+    if (processorReason !== null)
       return {
         status: "unsupported",
         code: "architecture_unsupported",
-        reason: mipsReason,
+        reason: processorReason,
         diagnostics,
       };
+    // A universal Mach-O is thinned to its admitted slice before import. Any
+    // other multi-architecture Mach-O has no slice range Ghidra can enforce.
     if (
       isMachOFormat(target.format) &&
-      target.availableArchitectures.length > 1
+      (target.format === "mach-o-universal"
+        ? !target.availableArchitectures.includes(target.architecture)
+        : target.availableArchitectures.length > 1)
     )
       return {
         status: "unsupported",
         code: "architecture_unsupported",
         reason:
-          "Ghidra v1 cannot enforce the selected architecture when importing a universal Mach-O; analyze a thinned Mach-O slice instead.",
+          "Ghidra v1 can import only the admitted slice of a universal Mach-O, and this target has no admitted slice for its selected architecture; analyze a thinned Mach-O slice instead.",
         diagnostics,
       };
     if (!GHIDRA_ARCHITECTURES[target.architecture])
@@ -427,12 +433,54 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   async #resolveProfile(
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
-  ) {
+  ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
     const installation = await this.#inspectInstallation(
       options?.signal,
       "resolve_analysis_profile",
       options?.scope,
     );
+    const resolved = await this.#resolveProfileFor(
+      target,
+      installation,
+      options,
+    );
+    if (
+      !resolved.ok ||
+      resolved.value.profile === null ||
+      installation.status !== "available"
+    )
+      return resolved;
+    return ok({
+      ...resolved.value,
+      createClient: this.#installationBoundClient(
+        target,
+        resolved.value.profile,
+        installation,
+      ),
+    });
+  }
+
+  /**
+   * The client for the selected target and profile launches the installation
+   * that resolved them, instead of inspecting it and probing Java again.
+   */
+  #installationBoundClient(
+    target: BinaryTarget,
+    profile: AnalysisProfileCommitment,
+    installation: GhidraInstallationInspection,
+  ): AnalysisProviderBoundClientFactory {
+    return (requestedTarget, requestedProfile, context) =>
+      isDeepStrictEqual(requestedTarget, target) &&
+      analysisProfilesEqual(requestedProfile, profile)
+        ? this.#createClient(target, profile, context, installation)
+        : this.createClient(requestedTarget, requestedProfile, context);
+  }
+
+  async #resolveProfileFor(
+    target: BinaryTarget,
+    installation: GhidraInstallationInspection,
+    options?: AnalysisProfileResolutionOptions,
+  ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
     if (
       this.config.ghidraExistingProject !== undefined &&
       target.kind === "executable" &&
@@ -472,7 +520,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       this.#inspectionResources,
       options?.signal,
       this.config.ghidraLanguageOverride,
-      this.config.ghidraDisabledAnalyzers,
+      {
+        ...(this.config.ghidraDisabledAnalyzers === undefined
+          ? {}
+          : { disabledAnalyzers: this.config.ghidraDisabledAnalyzers }),
+        ...(this.config.ghidraAnalyzerOptions === undefined
+          ? {}
+          : { analyzerOptions: this.config.ghidraAnalyzerOptions }),
+      },
     );
     if (!resolved.ok || resolved.value.profile === null) return resolved;
     const override = this.config.ghidraLanguageOverride;
@@ -597,6 +652,15 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     profile?: AnalysisProfileCommitment,
     context?: AnalysisClientContext,
   ): AnalysisClient {
+    return this.#createClient(target, profile, context);
+  }
+
+  #createClient(
+    target: BinaryTarget,
+    profile: AnalysisProfileCommitment | undefined,
+    context: AnalysisClientContext | undefined,
+    resolvedInstallation?: GhidraInstallationInspection,
+  ): AnalysisClient {
     return new DeferredAnalysisClient(async (signal, resourceOwner) => {
       const admitted = admitGhidraClient(
         target,
@@ -604,10 +668,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         this.installationHost?.platform ?? HOST_PLATFORM.platform,
       );
       if (!admitted.ok) throw admitted.error;
-      const installation = await this.#observeInstallation(
-        signal,
-        resourceOwner,
-      );
+      const installation =
+        resolvedInstallation ??
+        (await this.#observeInstallation(signal, resourceOwner));
       const created = createGhidraProviderClient({
         config: this.config,
         environment: this.environment,

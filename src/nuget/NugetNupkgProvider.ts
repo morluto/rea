@@ -2,9 +2,7 @@ import { NUGET_NUPKG_PROVIDER_IDENTITY } from "./NugetNupkgProviderIdentity.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   translateArtifactFailure,
   withStableArtifactHandle,
 } from "../resources/index.js";
@@ -12,7 +10,6 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
@@ -24,35 +21,28 @@ import {
 } from "../domain/nuget/nupkg.js";
 import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailure.js";
+import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
 const OPERATION = "inspect_nuget_nupkg";
-
-/** The refusal options for an exhausted per-call budget. */
-const budgetRecovery = (parameter: NugetNupkgBudget, selected: number) => ({
-  limit: nugetNupkgBudgetLimit(parameter, selected),
-  remediationAction:
-    selected >= NUGET_NUPKG_BUDGETS[parameter].maximum
-      ? `${parameter} is at this operation's maximum of ${String(NUGET_NUPKG_BUDGETS[parameter].maximum)}; select a complete artifact within that bound.`
-      : `Raise ${parameter} above ${String(selected)}, up to ${String(NUGET_NUPKG_BUDGETS[parameter].maximum)}, or select a smaller artifact. The budget applies on the next call; repeating the unchanged request does not raise it.`,
-});
 
 const nupkgFailure = (
   cause: unknown,
   input: InspectNugetNupkgInput,
   identity?: { readonly sha256: string; readonly bytes: number },
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NUGET_NUPKG_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path: input.path,
       description: "NuGet package",
       recognise: (failure, origin) => {
+        const depth = xmlElementDepthConstraint(OPERATION, input.path, failure);
+        if (depth !== undefined) return depth;
         if (isParseLimit(failure, NUGET_NUPKG_FORMAT)) {
           const parameter = (
             Object.keys(NUGET_NUPKG_BUDGETS) as NugetNupkgBudget[]
@@ -68,7 +58,13 @@ const nupkgFailure = (
               retryable: false,
               ...(parameter === undefined
                 ? {}
-                : budgetRecovery(parameter, failure.failure.limit.maximum)),
+                : {
+                    limit: nugetNupkgBudgetLimit(
+                      parameter,
+                      failure.failure.limit.maximum,
+                      failure.failure.limit.required,
+                    ),
+                  }),
             },
           );
         }
@@ -98,21 +94,11 @@ const nupkgFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            NUGET_NUPKG_FORMAT,
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            ...budgetRecovery("max_file_bytes", input.max_file_bytes),
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        NUGET_NUPKG_FORMAT,
+        () => nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
       unclassified: (failure) =>
         new ArtifactOperationError(
           OPERATION,
@@ -121,14 +107,7 @@ const nupkgFailure = (
           errorMessage(failure),
           { cause: failure },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NUGET_NUPKG_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     identity,
   );
 };
@@ -139,8 +118,8 @@ export class NugetNupkgProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NUGET_NUPKG_PROVIDER_IDENTITY,
       OPERATION,
     );

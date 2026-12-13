@@ -176,6 +176,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private final NavigableMap<Address, LoaderInitializedRelocation> loaderInitializedRelocations =
         new TreeMap<>();
     private String admittedTargetSha256;
+    // Universal-file offset of an imported Mach-O slice. Public offsets add it.
+    private long targetFileOffsetBase;
     private static final Set<String> DESCRIPTOR_KEYS = Set.of(
         "transport",
         "endpoint_path",
@@ -200,6 +202,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         "inspect_native_load_image",
         "read_bytes",
         "search_bytes",
+        "search_instructions",
         "address_to_file_offset",
         "ping",
         "shutdown",
@@ -362,12 +365,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
                                      descriptor.targetSha256)) {
             identityAdmissionFailure = "import_identity_mismatch";
         }
+        // For an imported container, the FileBytes that hold the target are its slice.
+        admittedTargetSha256 = descriptor.targetSourceSha256;
+        if (identityAdmissionFailure == null &&
+            !admittedTargetSha256.equals(descriptor.targetSha256) &&
+            !holdsTargetSource()) {
+            identityAdmissionFailure = "import_identity_mismatch";
+        }
         if (identityAdmissionFailure != null) {
             end(false);
             serve(descriptor);
             return;
         }
-        admittedTargetSha256 = descriptor.targetSha256;
+        targetFileOffsetBase = descriptor.targetFileOffsetBase;
         // GhidraScript wraps run() in a transaction. End it before serving so
         // each edit owns a real outer transaction and can roll back immediately.
         end(true);
@@ -376,8 +386,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new IOException("Windows Ghidra P0 does not admit metadata recovery or database mutation.");
             analysisExtensions.analyze(descriptor.analysisExtensions, currentProgram, monitor);
             // Read-only sessions keep the discovered limitation but cannot mark blocks volatile.
-            protectLoaderInitializedRelocations(
-                !descriptor.existingProject && descriptor.transport.equals("unix-socket"));
+            protectLoaderInitializedRelocations(!descriptor.readOnly());
             initializeDecompiler();
             checkpointModification = currentProgram.getModificationNumber();
             serve(descriptor);
@@ -429,9 +438,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             JsonObject endpoint = new JsonObject();
             endpoint.addProperty("host", "127.0.0.1");
             endpoint.addProperty("port", address.getPort());
-            // The Windows native reader refuses a file while a writer still
-            // owns it. Closing CREATE_NEW publishes the complete record without
-            // requesting rename rights on the retained private directory guard.
+            // Windows publishes in place without requesting rename rights on
+            // the retained private directory guard. The final newline marks
+            // the complete record for a reader that can share the open writer.
             Files.writeString(
                 isWindowsHost() ? endpointPath : pendingPath,
                 GSON.toJson(endpoint) + "\n",
@@ -706,8 +715,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 "Ghidra auto-analysis did not complete for this Program"
             );
         }
-        if (descriptor.existingProject && isMutatingOperation(request.method))
-            throw new RequestFailure("method_unavailable", "Existing Ghidra project sessions are read-only");
+        if (descriptor.readOnly() && isMutatingOperation(request.method))
+            throw new RequestFailure("method_unavailable", descriptor.existingProject
+                ? "Existing Ghidra project sessions are read-only"
+                : "Windows P0 does not admit database mutation");
         switch (request.method) {
             case "list_names" -> writeStreamingSuccess(writer, request.id, listNames(request.params));
             case "list_procedures" -> writeStreamingSuccess(writer, request.id, listProcedures(request.params));
@@ -726,6 +737,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             case "inspect_native_load_image" -> inspectNativeLoadImage(request.params);
             case "read_bytes" -> readMemoryBytes(request.params);
             case "search_bytes" -> searchMemoryBytes(request.params, descriptor);
+            case "search_instructions" -> searchInstructions(request.params, descriptor);
             case "address_to_file_offset" -> addressToFileOffset(request.params);
             case "address_name" -> addressName(request.params);
             case "list_documents" -> listDocuments(request.params);
@@ -762,22 +774,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 if (observation.decompilerFailed()) result.addProperty("cache_policy", "live");
                 yield result;
             }
-            case "set_address_name", "set_addresses_names" -> {
-                if (!descriptor.transport.equals("unix-socket"))
-                    throw new RequestFailure("method_unavailable", "Windows P0 does not admit database mutation");
-                yield request.method.equals("set_address_name")
-                    ? setAddressName(request.params) : setAddressesNames(request.params);
-            }
-            case "annotate_native_function" -> {
-                if (!descriptor.transport.equals("unix-socket"))
-                    throw new RequestFailure("method_unavailable", "Windows P0 does not admit database mutation");
-                yield annotateNativeFunction(request.params);
-            }
-            case "define_native_data_types" -> {
-                if (!descriptor.transport.equals("unix-socket"))
-                    throw new RequestFailure("method_unavailable", "Windows P0 does not admit database mutation");
-                yield defineNativeDataTypes(request.params);
-            }
+            case "set_address_name" -> setAddressName(request.params);
+            case "set_addresses_names" -> setAddressesNames(request.params);
+            case "annotate_native_function" -> annotateNativeFunction(request.params);
+            case "define_native_data_types" -> defineNativeDataTypes(request.params);
             default -> throw new RequestFailure(
                 "method_unavailable",
                 "Bridge method is unavailable"
@@ -793,7 +793,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     /** Internal lifecycle request: the destination is inside this owned runtime. */
     private JsonObject checkpointProgram(JsonObject params, SessionDescriptor descriptor) throws Exception {
         requireKeys(params, Set.of("path", "force"));
-        if (descriptor.existingProject || !descriptor.transport.equals("unix-socket"))
+        if (descriptor.readOnly())
             throw new RequestFailure("method_unavailable", "This Program has no checkpoint authority");
         Path output = Path.of(requireString(params, "path")).toAbsolutePath().normalize();
         if (!output.getParent().equals(checkpointDirectory) ||
@@ -840,7 +840,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         result.addProperty("run_id", descriptor.runId);
         result.addProperty("profile_digest", descriptor.profileDigest);
         result.add("provider", provider);
-        boolean readOnly = descriptor.existingProject || !descriptor.transport.equals("unix-socket");
+        boolean readOnly = descriptor.readOnly();
         result.addProperty("read_only", readOnly);
         if (descriptor.existingProject) {
             result.add("analysis_complete", JsonNull.INSTANCE);
@@ -866,6 +866,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String disabledAnalyzers = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA disabled analyzers", null);
         if (disabledAnalyzers != null) result.add("disabled_analyzers", JsonParser.parseString(disabledAnalyzers));
+        // Written by ReaGhidraAnalyzerOptions before auto-analysis; REA checks it
+        // against the committed profile.
+        String analyzerOptions = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString("REA analyzer options", null);
+        if (analyzerOptions != null) result.add("analyzer_options", JsonParser.parseString(analyzerOptions));
         // Written by ReaGhidraMipsSoftFloat after analysis; REA requires it
         // exactly when the committed profile declares soft-float storage.
         String softFloat = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
@@ -1284,6 +1289,289 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
+    private static final String INSTRUCTION_SEARCH_BUDGET_SETTING = "ghidra.instruction_search_max_instructions";
+    private static final BigInteger SIGNED_64_MINIMUM = BigInteger.ONE.shiftLeft(63).negate();
+    private static final BigInteger UNSIGNED_64_MAXIMUM = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+
+    /** Parse a decimal or 0x hexadecimal integer, optionally negated, within 64 bits. */
+    private static BigInteger requireInstructionScalar(String text, String name) {
+        boolean negative = text.startsWith("-");
+        String digits = negative ? text.substring(1) : text;
+        BigInteger value;
+        try {
+            value = digits.regionMatches(true, 0, "0x", 0, 2)
+                ? (isHexadecimal(digits, 2, digits.length()) ? new BigInteger(digits.substring(2), 16) : null)
+                : (!digits.isEmpty() && digits.chars().allMatch(Character::isDigit) && digits.chars().allMatch(c -> c < 128)
+                    ? new BigInteger(digits) : null);
+            if (value == null) throw new NumberFormatException();
+        } catch (NumberFormatException failure) {
+            throw new RequestFailure("invalid_request", name + " must be a decimal or 0x hexadecimal integer within 64 bits");
+        }
+        if (negative) value = value.negate();
+        if (value.compareTo(SIGNED_64_MINIMUM) < 0 || value.compareTo(UNSIGNED_64_MAXIMUM) > 0)
+            throw new RequestFailure("invalid_request", name + " must be a decimal or 0x hexadecimal integer within 64 bits");
+        return value;
+    }
+
+    /** Parse a nonzero 0x hexadecimal mask within unsigned 64 bits. */
+    private static BigInteger requireInstructionMask(String text) {
+        BigInteger value = null;
+        if (text.regionMatches(true, 0, "0x", 0, 2) && isHexadecimal(text, 2, text.length())) {
+            try {
+                value = new BigInteger(text.substring(2), 16);
+            } catch (NumberFormatException failure) {
+                value = null;
+            }
+        }
+        if (value == null || value.signum() == 0 || value.compareTo(UNSIGNED_64_MAXIMUM) > 0)
+            throw new RequestFailure("invalid_request",
+                "scalar_mask must be a nonzero 0x hexadecimal mask within 64 bits");
+        return value;
+    }
+
+    private static ValueMatcher instructionTextMatcher(
+        String field,
+        String text,
+        boolean regex,
+        boolean caseSensitive,
+        boolean whole
+    ) {
+        if (regex) return regexMatcher(field, text, caseSensitive);
+        if (whole) return value -> caseSensitive ? value.equals(text) : value.equalsIgnoreCase(text);
+        return value -> {
+            if (caseSensitive) return value.contains(text);
+            for (int index = 0; index + text.length() <= value.length(); index++)
+                if (value.regionMatches(true, index, text, 0, text.length())) return true;
+            return false;
+        };
+    }
+
+    private static boolean instructionScalarMatches(
+        BigInteger query,
+        BigInteger mask,
+        long signedValue,
+        long unsignedValue
+    ) {
+        if (mask == null) {
+            return BigInteger.valueOf(signedValue).equals(query) ||
+                new BigInteger(Long.toUnsignedString(unsignedValue)).equals(query);
+        }
+        long maskBits = mask.longValue();
+        long maskedQuery = query.longValue() & maskBits;
+        return (signedValue & maskBits) == maskedQuery ||
+            (unsignedValue & maskBits) == maskedQuery;
+    }
+
+    private JsonObject searchInstructions(JsonObject params, SessionDescriptor descriptor) throws Exception {
+        // Optional query and scope fields are omitted when absent; JSON encoding drops those keys.
+        Set<String> keys = params.keySet();
+        if (!keys.containsAll(Set.of("document", "mode", "case_sensitive", "limit", "max_instructions")) ||
+            !Set.of("document", "mnemonic", "operand", "mode", "case_sensitive", "scalar", "scalar_mask",
+                "procedure", "start", "end", "limit", "cursor", "max_instructions").containsAll(keys))
+            throw new RequestFailure("invalid_request", "Bridge request fields are invalid");
+        requireDocument(params);
+        String mode = requireString(params, "mode");
+        if (!mode.equals("literal") && !mode.equals("regex"))
+            throw new RequestFailure("invalid_request", "mode must be literal or regex");
+        boolean regex = mode.equals("regex");
+        boolean caseSensitive = requireBoolean(params, "case_sensitive");
+        String mnemonicText = params.has("mnemonic") ? requireString(params, "mnemonic") : null;
+        String operandText = params.has("operand") ? requireString(params, "operand") : null;
+        BigInteger scalarValue = params.has("scalar")
+            ? requireInstructionScalar(requireString(params, "scalar"), "scalar") : null;
+        BigInteger maskValue = params.has("scalar_mask")
+            ? requireInstructionMask(requireString(params, "scalar_mask")) : null;
+        if (mnemonicText == null && operandText == null && scalarValue == null)
+            throw new RequestFailure("invalid_request", "Supply at least one of mnemonic, operand, or scalar");
+        if (maskValue != null && scalarValue == null)
+            throw new RequestFailure("invalid_request", "scalar_mask requires scalar");
+        if (params.has("procedure") && (params.has("start") || params.has("end")))
+            throw new RequestFailure("invalid_request", "Select either procedure or start/end bounds, not both");
+        int limit = requireBoundedInteger(params, "limit", 1, 1000);
+        int maxInstructions = requireBoundedInteger(params, "max_instructions", 1, Integer.MAX_VALUE);
+        ValueMatcher mnemonicMatcher = mnemonicText == null ? null
+            : instructionTextMatcher("mnemonic", mnemonicText, regex, caseSensitive, true);
+        ValueMatcher operandMatcher = operandText == null ? null
+            : instructionTextMatcher("operand", operandText, regex, caseSensitive, false);
+
+        // Scope: one function body, inclusive bounds, or loaded initialized non-overlay memory.
+        String scope;
+        AddressSet selected = new AddressSet();
+        JsonArray skipped = new JsonArray();
+        String procedureIdentity = "";
+        if (params.has("procedure")) {
+            scope = "procedure";
+            Function function = resolveProcedure(requireString(params, "procedure"));
+            procedureIdentity = canonicalAddress(function.getEntryPoint());
+            selected.add(function.getBody());
+        } else if (params.has("start") || params.has("end")) {
+            scope = "range";
+            Address start = params.has("start") ? requireAddress(params, "start") : null;
+            Address end = params.has("end") ? requireAddress(params, "end") : null;
+            if (start == null) start = end.getAddressSpace().getMinAddress();
+            if (end == null) end = start.getAddressSpace().getMaxAddress();
+            if (!start.getAddressSpace().equals(end.getAddressSpace()) || start.compareTo(end) > 0)
+                throw new RequestFailure("invalid_request", "Search bounds must be ordered in one address space");
+            selected.addRange(start, end);
+        } else {
+            scope = "program";
+            List<MemoryBlock> ordered = new ArrayList<>(List.of(currentProgram.getMemory().getBlocks()));
+            ordered.sort(Comparator.comparing(MemoryBlock::getStart));
+            for (MemoryBlock block : ordered) {
+                monitor.checkCancelled();
+                String reason = !block.isLoaded() ? "not_loaded" : block.isOverlay() ? "overlay"
+                    : !block.isInitialized() ? "uninitialized" : null;
+                if (reason == null) {
+                    selected.addRange(block.getStart(), block.getEnd());
+                    continue;
+                }
+                JsonObject row = new JsonObject();
+                row.addProperty("segment", block.getName());
+                row.addProperty("reason", reason);
+                skipped.add(row);
+            }
+        }
+        JsonArray identity = new JsonArray();
+        for (String value : new String[] { descriptor.targetSha256, descriptor.profileDigest, mode,
+                Boolean.toString(caseSensitive), mnemonicText == null ? "" : mnemonicText,
+                operandText == null ? "" : operandText, scalarValue == null ? "" : scalarValue.toString(),
+                maskValue == null ? "" : maskValue.toString(), scope, procedureIdentity,
+                params.has("start") ? canonicalAddress(requireAddress(params, "start")) : "",
+                params.has("end") ? canonicalAddress(requireAddress(params, "end")) : "",
+                String.valueOf(optionalString(params, "document")) }) identity.add(value);
+        String binding = bytesHex(MessageDigest.getInstance("SHA-256").digest(identity.toString().getBytes(StandardCharsets.UTF_8)));
+        AddressSetView remaining = selected;
+        if (params.has("cursor")) {
+            String cursor = requireString(params, "cursor");
+            // The prefix is a one-way digest of target, profile, query, scope
+            // and document. A mismatch cannot name which one differs.
+            if (!cursor.startsWith(binding + ":"))
+                throw new RequestFailure("instruction_search_cursor_mismatch",
+                    "Instruction search cursor does not match this search. It is bound to the target, analysis profile (including a selected Ghidra project), query, scope, and document, and does not identify which of those differs.");
+            Address resume = parseReaAddress(cursor.substring(binding.length() + 1));
+            if (!selected.contains(resume))
+                throw new RequestFailure("invalid_request", "Instruction search cursor lies outside the selected scope");
+            AddressSet after = new AddressSet();
+            for (AddressRange range : selected.getAddressRanges()) {
+                monitor.checkCancelled();
+                if (range.getMaxAddress().compareTo(resume) < 0) continue;
+                Address low = range.getMinAddress().compareTo(resume) < 0 ? resume : range.getMinAddress();
+                after.addRange(low, range.getMaxAddress());
+            }
+            remaining = after;
+        }
+
+        JsonArray matches = new JsonArray();
+        String next = null;
+        boolean truncated = false;
+        int examined = 0;
+        Address first = null;
+        Address last = null;
+        FunctionManager functions = currentProgram.getFunctionManager();
+        InstructionIterator instructions = currentProgram.getListing().getInstructions(remaining, true);
+        while (instructions.hasNext()) {
+            monitor.checkCancelled();
+            Instruction instruction = instructions.next();
+            Address at = instruction.getMinAddress();
+            if (examined == maxInstructions) {
+                next = binding + ":" + canonicalAddress(at);
+                truncated = true;
+                break;
+            }
+            if (mnemonicMatcher != null && !mnemonicMatcher.matches(instruction.getMnemonicString())) {
+                examined++;
+                if (first == null) first = at;
+                last = at;
+                continue;
+            }
+            int operandCount = instruction.getNumOperands();
+            int textOperand = -1;
+            if (operandMatcher != null) {
+                for (int index = 0; index < operandCount && textOperand < 0; index++)
+                    if (operandMatcher.matches(instruction.getDefaultOperandRepresentation(index))) textOperand = index;
+            }
+            int scalarOperand = -1;
+            Scalar matchedScalar = null;
+            if (scalarValue != null && (operandMatcher == null || textOperand >= 0)) {
+                for (int index = 0; index < operandCount && matchedScalar == null; index++) {
+                    for (Object object : instruction.getOpObjects(index)) {
+                        if (!(object instanceof Scalar scalar)) continue;
+                        if (instructionScalarMatches(
+                                scalarValue, maskValue, scalar.getSignedValue(), scalar.getUnsignedValue())) {
+                            matchedScalar = scalar;
+                            scalarOperand = index;
+                            break;
+                        }
+                    }
+                }
+            }
+            boolean matched = (operandMatcher == null || textOperand >= 0) &&
+                (scalarValue == null || matchedScalar != null);
+            if (matched && matches.size() == limit) {
+                // Unreported matches resume here; this instruction is examined again.
+                next = binding + ":" + canonicalAddress(at);
+                break;
+            }
+            examined++;
+            if (first == null) first = at;
+            last = at;
+            if (!matched) continue;
+            JsonObject match = new JsonObject();
+            match.addProperty("address", canonicalAddress(at));
+            Function function = functions.getFunctionContaining(at);
+            if (function == null) match.add("procedure", JsonNull.INSTANCE);
+            else {
+                JsonObject procedure = new JsonObject();
+                procedure.addProperty("address", canonicalAddress(function.getEntryPoint()));
+                procedure.addProperty("name", function.getName(true));
+                match.add("procedure", procedure);
+            }
+            match.addProperty("mnemonic", instruction.getMnemonicString());
+            JsonArray operands = new JsonArray();
+            for (int index = 0; index < operandCount; index++)
+                operands.add(instruction.getDefaultOperandRepresentation(index));
+            match.add("operands", operands);
+            match.addProperty("bytes", bytesHex(instruction.getBytes()));
+            int matchedOperand = scalarOperand >= 0 ? scalarOperand : textOperand;
+            match.add("matched_operand", matchedOperand < 0 ? JsonNull.INSTANCE : GSON.toJsonTree(matchedOperand));
+            if (matchedScalar == null) match.add("matched_scalar", JsonNull.INSTANCE);
+            else {
+                JsonObject value = new JsonObject();
+                value.addProperty("unsigned", "0x" + Long.toHexString(matchedScalar.getUnsignedValue()));
+                value.addProperty("signed", Long.toString(matchedScalar.getSignedValue()));
+                value.addProperty("bit_width", matchedScalar.bitLength());
+                match.add("matched_scalar", value);
+            }
+            matches.add(match);
+        }
+        JsonArray ranges = new JsonArray();
+        for (AddressRange range : selected.getAddressRanges()) {
+            monitor.checkCancelled();
+            JsonObject row = new JsonObject();
+            row.addProperty("start", canonicalAddress(range.getMinAddress()));
+            row.addProperty("end", canonicalAddress(range.getMaxAddress()));
+            ranges.add(row);
+        }
+        JsonObject searched = new JsonObject();
+        searched.addProperty("scope", scope);
+        searched.add("ranges", ranges);
+        searched.add("skipped", skipped);
+        searched.addProperty("instructions", examined);
+        searched.add("first", first == null ? JsonNull.INSTANCE : GSON.toJsonTree(canonicalAddress(first)));
+        searched.add("last", last == null ? JsonNull.INSTANCE : GSON.toJsonTree(canonicalAddress(last)));
+        JsonObject budget = new JsonObject();
+        budget.addProperty("setting", INSTRUCTION_SEARCH_BUDGET_SETTING);
+        budget.addProperty("max_instructions", maxInstructions);
+        JsonObject result = new JsonObject();
+        result.add("matches", matches);
+        result.add("searched", searched);
+        result.add("budget", budget);
+        result.addProperty("truncated", truncated);
+        result.addProperty("complete", next == null);
+        result.add("next_cursor", next == null ? JsonNull.INSTANCE : GSON.toJsonTree(next));
+        return result;
+    }
+
     private record TargetFileOffset(Long offset, int mappings) {}
 
     private TargetFileOffset targetFileOffset(MemoryBlock block, Address address) throws Exception {
@@ -1297,7 +1585,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             offset = candidate;
             mappings++;
         }
-        return new TargetFileOffset(mappings == 1 && offset <= 9007199254740991L ? offset : null, mappings);
+        return new TargetFileOffset(
+            mappings == 1 && offset <= 9007199254740991L - targetFileOffsetBase ? offset + targetFileOffsetBase : null,
+            mappings
+        );
     }
 
     private JsonObject addressToFileOffset(JsonObject params) throws Exception {
@@ -1563,6 +1854,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (parsed.compareTo(BigInteger.valueOf(9007199254740991L)) > 0)
             throw new RequestFailure("invalid_request", "File offset exceeds the exact JSON integer range");
         long offset = parsed.longValueExact();
+        // Selectors name universal-file offsets; the imported slice starts at the base.
+        long localOffset = offset - targetFileOffsetBase;
         monitor.checkCancelled();
         // Ghidra's convenience lookup spans every FileBytes and uses coordinates
         // local to each object. Only a complete, digest-matched target source
@@ -1573,7 +1866,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 monitor.checkCancelled();
                 FileBytes backing = source.getFileBytes().orElse(null);
                 if (backing == null || !isTargetSource(backing)) continue;
-                Address mapped = source.locateAddressForFileOffset(offset);
+                Address mapped = localOffset < 0 ? null : source.locateAddressForFileOffset(localOffset);
                 if (mapped != null) mappedAddresses.add(mapped);
             }
         }
@@ -1652,6 +1945,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             selection.get("undefined_function_entry").getAsString() +
             ", an entry inferred by following control flow back from the requested address. " +
             "The entry and extent are not an analyzed function boundary, and the Program is unchanged.";
+    }
+
+    private boolean holdsTargetSource() throws Exception {
+        for (FileBytes source : currentProgram.getMemory().getAllFileBytes()) {
+            if (isTargetSource(source)) return true;
+        }
+        return false;
     }
 
     private boolean isTargetSource(FileBytes source) throws Exception {
@@ -4249,22 +4549,94 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     }
                     found.add(new NameEntry(symbolAddress, symbol.getName(true), symbolFacts(symbol)));
                 }
-                found.sort(NAME_ORDER);
+                found.sort(ReaGhidraBridge::compareInventory);
                 entries = found;
             }
         } else {
             entries = names();
         }
         monitor.checkCancelled();
-        return out -> writeNameEntries(out, entries);
+        return out -> writeInventoryEntries(out, entries, "symbol");
     }
 
     private StreamingResult listProcedures(JsonObject params) throws Exception {
-        requireKeys(params, Set.of("document"));
+        boolean enriched = params.has("export_body_metadata");
+        requireKeys(params, enriched ? Set.of("document", "export_body_metadata") : Set.of("document"));
         requireDocument(params);
         List<ProcedureEntry> entries = procedures();
+        Map<ProcedureEntry, JsonObject> metadata = enriched
+            ? exportBodyMetadata(entries, requireInteger(params, "export_body_metadata")) : Map.of();
         monitor.checkCancelled();
-        return out -> writeProcedureEntries(out, entries);
+        return out -> writeProcedureEntries(out, entries, metadata);
+    }
+
+    private Map<ProcedureEntry, JsonObject> exportBodyMetadata(List<ProcedureEntry> entries, int replyBytes)
+            throws Exception {
+        // Count the ordinary rows with the real encoder. Reserve framing for the
+        // response object, request ID and newline before admitting any extra work.
+        Utf8CountingWriter counter = new Utf8CountingWriter();
+        JsonWriter plain = GSON.newJsonWriter(new SurrogateEscapingWriter(counter));
+        plain.setSerializeNulls(true);
+        plain.beginArray();
+        for (ProcedureEntry entry : entries) {
+            monitor.checkCancelled();
+            writeProcedureEntry(plain, entry, null);
+        }
+        plain.endArray();
+        ExportMetadataBudget budget = new ExportMetadataBudget(
+            Math.min(4 * 1024 * 1024L, replyBytes - counter.bytes - 64)
+        );
+        Map<ProcedureEntry, JsonObject> metadata = new IdentityHashMap<>();
+        for (ProcedureEntry entry : entries) {
+            monitor.checkCancelled();
+            // Covers the field name, fixed JSON members, extra punctuation and
+            // the single shared inferred-no-return explanation.
+            if (!budget.claim(1024)) break;
+            Function function = entry.function();
+            JsonObject body;
+            try {
+                body = functionBody(function, budget);
+            } catch (IllegalStateException unsupportedBody) {
+                continue; // The ordinary procedure_info path projects the refusal.
+            }
+            if (body == null) break;
+            FunctionBoundaryLimitations boundary = new FunctionBoundaryLimitations(function, budget);
+            for (Instruction instruction : currentProgram.getListing().getInstructions(function.getBody(), true)) {
+                boundary.observe(instruction);
+                if (boundary.budgetExhausted) break;
+            }
+            if (boundary.budgetExhausted) break;
+            JsonObject item = new JsonObject();
+            item.add("body", body);
+            item.add("limitations", GSON.toJsonTree(boundary.values()));
+            metadata.put(entry, item);
+        }
+        return metadata;
+    }
+
+    private static final class ExportMetadataBudget {
+        private long remaining;
+        private ExportMetadataBudget(long remaining) {
+            this.remaining = remaining;
+        }
+        private boolean claim(long bytes) {
+            if (bytes > remaining) return false;
+            remaining -= bytes;
+            return true;
+        }
+    }
+
+    private static final class Utf8CountingWriter extends Writer {
+        private long bytes;
+        @Override
+        public void write(char[] chars, int offset, int length) {
+            for (int i = offset; i < offset + length; i++) {
+                char ch = chars[i];
+                bytes += ch < 0x80 ? 1 : ch < 0x800 ? 2 : 3;
+            }
+        }
+        @Override public void flush() {}
+        @Override public void close() {}
     }
 
     private JsonArray listSegments(JsonObject params) {
@@ -4305,7 +4677,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             entries = strings();
         }
         monitor.checkCancelled();
-        return out -> writeStringEntries(out, entries);
+        return out -> writeInventoryEntries(out, entries, "string");
     }
 
     private JsonElement procedureAddress(JsonObject params) throws Exception {
@@ -4358,7 +4730,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new RequestFailure("invalid_request", "ASCII candidate applies only to insensitive literals");
             matcher = mode.equals("literal")
                 ? literalMatcher(expression)
-                : regexMatcher(expression, caseSensitive);
+                : regexMatcher("pattern", expression, caseSensitive);
         }
         if (procedureSearch) {
             // Search the names exact lookup accepts, keeping one row per
@@ -4397,9 +4769,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     matches.add(entry);
                 }
             }
-            matches.sort(STRING_ORDER);
+            matches.sort(ReaGhidraBridge::compareInventory);
         }
-        return out -> writeStringEntries(out, matches);
+        return out -> writeInventoryEntries(out, matches, "string");
     }
 
     /**
@@ -4459,7 +4831,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
             result.add(new NameEntry(address, symbol.getName(true), symbolFacts(symbol)));
         }
-        result.sort(NAME_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         nameInventory = List.copyOf(result);
         return nameInventory;
     }
@@ -4477,7 +4849,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Set<Address> seen = new HashSet<>();
         appendFunctions(result, seen, currentProgram.getFunctionManager().getFunctions(true));
         appendFunctions(result, seen, currentProgram.getFunctionManager().getExternalFunctions());
-        result.sort(PROCEDURE_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         return result;
     }
 
@@ -4549,7 +4921,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 result.add(entry);
             }
         }
-        result.sort(STRING_ORDER);
+        result.sort(ReaGhidraBridge::compareInventory);
         stringInventory = List.copyOf(result);
         return stringInventory;
     }
@@ -6776,6 +7148,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private final class FunctionBoundaryLimitations {
         private final Function function;
+        private final ExportMetadataBudget budget;
+        private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
         private final List<String> limitations = new ArrayList<>();
@@ -6785,7 +7159,21 @@ public final class ReaGhidraBridge extends HeadlessScript {
         private Instruction previous;
 
         private FunctionBoundaryLimitations(Function function) {
+            this(function, null);
+        }
+
+        private FunctionBoundaryLimitations(Function function, ExportMetadataBudget budget) {
             this.function = function;
+            this.budget = budget;
+        }
+
+        private boolean retain(String limitation) {
+            if (budget != null && !budget.claim(4L + 6L * limitation.length())) {
+                budgetExhausted = true;
+                return false;
+            }
+            limitations.add(limitation);
+            return true;
         }
 
         private void observe(Instruction instruction) throws Exception {
@@ -6796,7 +7184,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             monitor.checkCancelled();
             TerminalCall terminal = terminalCall(instruction);
             if (terminal != null) {
-                limitations.add(terminal.limitation());
+                if (!retain(terminal.limitation())) return;
                 if (terminal.inferredNoReturn()) inferredNoReturnCall = true;
             }
             if (checkLoaderRelocations && referencesFrom != null) {
@@ -6807,14 +7195,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     );
                     if (relocation == null || !observedLoaderRelocations.add(relocation.address()))
                         continue;
-                    limitations.add(loaderInitializedRelocationLimitation(relocation));
+                    if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
             }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
                     String seh = borlandSehHandlerLimitation(
                         function, beforePrevious, previous, instruction);
-                    if (seh != null) limitations.add(seh);
+                    if (seh != null && !retain(seh)) return;
                 }
                 beforePrevious = previous;
                 previous = instruction;
@@ -7790,20 +8178,27 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return value.replaceAll("[\\r\\n]+", " ");
     }
 
-    private static void writeNameEntries(JsonWriter out, List<NameEntry> entries) throws IOException {
+    private static void writeInventoryEntries(
+            JsonWriter out, List<? extends InventoryEntry> entries, String factsName) throws IOException {
         out.beginArray();
-        for (NameEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "symbol", entry.facts(), null, List.of());
+        for (InventoryEntry entry : entries) {
+            writeResultItem(out, entry.address(), entry.value(), factsName, entry.facts(), null, List.of());
         }
         out.endArray();
     }
 
-    private static void writeProcedureEntries(JsonWriter out, List<ProcedureEntry> entries) throws IOException {
+    private static void writeProcedureEntries(JsonWriter out, List<ProcedureEntry> entries,
+            Map<ProcedureEntry, JsonObject> metadata) throws IOException {
         out.beginArray();
-        for (ProcedureEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "procedure", entry.facts(), entry.symbol(), List.of());
-        }
+        for (ProcedureEntry entry : entries)
+            writeProcedureEntry(out, entry, metadata.get(entry));
         out.endArray();
+    }
+
+    private static void writeProcedureEntry(JsonWriter out, ProcedureEntry entry, JsonObject metadata)
+            throws IOException {
+        writeResultItem(out, entry.address(), entry.value(), "procedure", entry.facts(), entry.symbol(),
+            List.of(), metadata);
     }
 
     private static void writeMatchedProcedures(JsonWriter out, List<MatchedProcedure> matches) throws IOException {
@@ -7819,14 +8214,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 entry.symbol(),
                 match.matchedAliases()
             );
-        }
-        out.endArray();
-    }
-
-    private static void writeStringEntries(JsonWriter out, List<StringEntry> entries) throws IOException {
-        out.beginArray();
-        for (StringEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "string", entry.facts(), null, List.of());
         }
         out.endArray();
     }
@@ -7865,7 +8252,24 @@ public final class ReaGhidraBridge extends HeadlessScript {
         SymbolFacts symbol,
         List<String> matchedAliases
     ) throws IOException {
+        writeResultItem(out, address, value, factsName, facts, symbol, matchedAliases, null);
+    }
+
+    private static void writeResultItem(
+        JsonWriter out,
+        Address address,
+        String value,
+        String factsName,
+        InventoryFacts facts,
+        SymbolFacts symbol,
+        List<String> matchedAliases,
+        JsonObject exportBodyMetadata
+    ) throws IOException {
         out.beginObject();
+        if (exportBodyMetadata != null) {
+            out.name("export_body_metadata");
+            GSON.toJson(exportBodyMetadata, out);
+        }
         out.name("address").value(canonicalAddress(address));
         out.name("value").value(value);
         if (factsName != null) {
@@ -7920,6 +8324,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     /** Observe the entire AddressSet; range endpoints are inclusive, not a guessed span. */
     private static JsonObject functionBody(Function function) {
+        return functionBody(function, null);
+    }
+
+    private static JsonObject functionBody(Function function, ExportMetadataBudget budget) {
         JsonArray ranges = new JsonArray();
         BigInteger total = BigInteger.ZERO;
         Address first = null;
@@ -7934,9 +8342,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (start.getAddressSpace().getAddressableUnitSize() != 1) {
                 throw new IllegalStateException("Function body byte coverage requires a byte-addressed space");
             }
+            String startText = canonicalAddress(start);
+            String endText = canonicalAddress(end);
+            if (budget != null && !budget.claim(40L + 6L * (startText.length() + endText.length())))
+                return null;
             JsonObject value = new JsonObject();
-            value.addProperty("start", canonicalAddress(start));
-            value.addProperty("end", canonicalAddress(end));
+            value.addProperty("start", startText);
+            value.addProperty("end", endText);
             ranges.add(value);
             BigInteger begin = new BigInteger(Long.toUnsignedString(start.getOffset()));
             BigInteger finish = new BigInteger(Long.toUnsignedString(end.getOffset()));
@@ -8271,7 +8683,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return -1;
     }
 
-    private static ValueMatcher regexMatcher(String expression, boolean caseSensitive) {
+    private static ValueMatcher regexMatcher(String field, String expression, boolean caseSensitive) {
         Pattern pattern;
         try {
             pattern = Pattern.compile(
@@ -8284,7 +8696,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
             // without retaining its cause. This producer reason is not bad syntax.
             if (exception.getDescription().equals("Stack overflow during pattern compilation"))
                 throw regexStackExhausted(expression, "compiling");
-            throw new RequestFailure("invalid_regex_pattern", "Invalid regex pattern " + expression + ": " + exception.getDescription() + " at index " + exception.getIndex());
+            throw RequestFailure.forField(
+                "invalid_regex_pattern",
+                "Invalid regex pattern " + expression + ": " + exception.getDescription() + " at index " + exception.getIndex(),
+                field
+            );
         }
         catch (StackOverflowError exhausted) {
             throw regexStackExhausted(expression, "compiling");
@@ -8318,6 +8734,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             keys.add("decompile_timeout_seconds");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("existing_project"))
             keys.add("existing_project");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_file_offset_base"))
+            keys.add("target_file_offset_base");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_source_sha256"))
+            keys.add("target_source_sha256");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("entry_context_register"))
             keys.add("entry_context_register");
         JsonObject object = requireObject(parsed, keys);
@@ -8334,6 +8754,17 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (decompileTimeout < 1 || decompileTimeout > MAX_DECOMPILE_TIMEOUT_SECONDS)
                 throw new IllegalArgumentException("REA session descriptor is invalid");
         }
+        long fileOffsetBase = 0;
+        if (object.has("target_file_offset_base")) {
+            JsonElement value = object.get("target_file_offset_base");
+            try {
+                fileOffsetBase = value.getAsJsonPrimitive().getAsBigDecimal().longValueExact();
+            } catch (RuntimeException failure) {
+                throw new IllegalArgumentException("REA session descriptor is invalid");
+            }
+            if (fileOffsetBase < 0 || fileOffsetBase > 9007199254740991L)
+                throw new IllegalArgumentException("REA session descriptor is invalid");
+        }
         return new SessionDescriptor(
             requireString(object, "transport"),
             requireString(object, "endpoint_path"),
@@ -8345,6 +8776,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             object.has("analysis_extensions") ? object.getAsJsonArray("analysis_extensions") : new JsonArray(),
             decompileTimeout,
             object.has("existing_project") && requireBoolean(object, "existing_project"),
+            fileOffsetBase,
+            requireString(object, object.has("target_source_sha256") ? "target_source_sha256" : "target_sha256"),
             entryContext
         );
     }
@@ -8560,6 +8993,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         error.addProperty("message", failure.getMessage());
         if (failure.candidates != null) error.add("candidates", failure.candidates);
         if (failure.requiredValue != null) error.addProperty("required_value", failure.requiredValue);
+        if (failure.field != null) error.addProperty("field", failure.field);
         JsonObject response = new JsonObject();
         response.addProperty("id", id);
         response.addProperty("ok", false);
@@ -8585,10 +9019,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
     // writer while escaping surrogates so large replies avoid multi-x heap copies.
     private static final class SurrogateEscapingWriter extends Writer {
         private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
-        private final BufferedWriter delegate;
+        private final Writer delegate;
         private final char[] surrogateEscape = { '\\', 'u', '0', '0', '0', '0' };
 
-        private SurrogateEscapingWriter(BufferedWriter delegate) {
+        private SurrogateEscapingWriter(Writer delegate) {
             this.delegate = delegate;
         }
 
@@ -8703,33 +9137,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
         void write(JsonWriter out) throws IOException;
     }
 
+    private interface InventoryEntry {
+        Address address();
+        String value();
+        InventoryFacts facts();
+    }
+
     private interface InventoryFacts {
         JsonObject toJson();
         void writeJson(JsonWriter out) throws IOException;
     }
 
-    private static int compareInventory(
-        Address leftAddress,
-        String leftValue,
-        InventoryFacts leftFacts,
-        Address rightAddress,
-        String rightValue,
-        InventoryFacts rightFacts
-    ) {
-        int cmp = leftAddress.compareTo(rightAddress);
+    private static int compareInventory(InventoryEntry left, InventoryEntry right) {
+        int cmp = left.address().compareTo(right.address());
         if (cmp != 0) return cmp;
-        cmp = leftValue.compareTo(rightValue);
+        cmp = left.value().compareTo(right.value());
         if (cmp != 0) return cmp;
-        if (leftFacts.equals(rightFacts)) return 0;
-        return GSON.toJson(leftFacts.toJson()).compareTo(GSON.toJson(rightFacts.toJson()));
+        if (left.facts().equals(right.facts())) return 0;
+        return GSON.toJson(left.facts().toJson()).compareTo(GSON.toJson(right.facts().toJson()));
     }
 
-    private static final Comparator<NameEntry> NAME_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
-    private static final Comparator<ProcedureEntry> PROCEDURE_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
-    private static final Comparator<StringEntry> STRING_ORDER = (left, right) ->
-        compareInventory(left.address(), left.value(), left.facts(), right.address(), right.value(), right.facts());
     private static final Comparator<Reference> REFERENCE_ORDER =
         Comparator.comparing(Reference::getFromAddress)
             .thenComparing(Reference::getToAddress)
@@ -8830,7 +9257,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private record MatchedProcedure(ProcedureEntry entry, List<String> matchedAliases) {}
-    private record NameEntry(Address address, String value, SymbolFacts facts) {}
+    private record NameEntry(Address address, String value, SymbolFacts facts) implements InventoryEntry {}
     private record ProcedureAlias(String leaf, String qualified, boolean leafIsSuffix) {
         ProcedureAlias(String leaf, String qualified) {
             this(leaf, qualified, qualified.endsWith(leaf));
@@ -8845,7 +9272,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         List<ProcedureAlias> aliases,
         ProcedureFacts facts,
         SymbolFacts symbol
-    ) {
+    ) implements InventoryEntry {
         ProcedureEntry(
             Function function,
             Address address,
@@ -8858,7 +9285,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             this(function, address, value, leafName, value.endsWith(leafName), aliases, facts, symbol);
         }
     }
-    private record StringEntry(Address address, String value, StringFacts facts) {}
+    private record StringEntry(Address address, String value, StringFacts facts) implements InventoryEntry {}
     private record AddressNameRequest(String inputAddress, Address address, String name) {}
     private record AddressNameDestination(long namespace, String leaf) {}
     private record AddressNameTarget(Address address, Namespace namespace, String leaf) {
@@ -8905,8 +9332,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
         JsonArray analysisExtensions,
         int decompileTimeoutSeconds,
         boolean existingProject,
+        long targetFileOffsetBase,
+        String targetSourceSha256,
         List<String> entryContextRegisters
-    ) {}
+    ) {
+        /** Existing projects and Windows (non-unix-socket) sessions have no mutation or checkpoint authority. */
+        boolean readOnly() {
+            return existingProject || !transport.equals("unix-socket");
+        }
+    }
     private static ValueFlowLimits defaultValueFlowLimits() {
         return new ValueFlowLimits(DEFAULT_HIGH_PCODE_OPS, DEFAULT_HIGH_PCODE_INPUTS_PER_OP, DEFAULT_HIGH_PCODE_DEF_USE_EDGES);
     }
@@ -8925,28 +9359,38 @@ public final class ReaGhidraBridge extends HeadlessScript {
         private final String code;
         /** Every matching selector candidate, for an ambiguous selection only. */
         private final JsonArray candidates;
-
-        RequestFailure(String code, String message) {
-            this(code, message, null);
-        }
-
         /** The measured value a per-call control must admit, for a bounded refusal only. */
         private final Integer requiredValue;
+        /** The failing request parameter name, when one code covers multiple fields. */
+        private final String field;
+
+        RequestFailure(String code, String message) {
+            this(code, message, null, null, null);
+        }
 
         RequestFailure(String code, String message, JsonArray candidates) {
-            this(code, message, candidates, null);
+            this(code, message, candidates, null, null);
         }
 
         RequestFailure(String code, String message, JsonArray candidates, Integer requiredValue) {
+            this(code, message, candidates, requiredValue, null);
+        }
+
+        RequestFailure(String code, String message, JsonArray candidates, Integer requiredValue, String field) {
             super(message);
             this.code = code;
             this.candidates = candidates;
             this.requiredValue = requiredValue;
+            this.field = field;
+        }
+
+        static RequestFailure forField(String code, String message, String field) {
+            return new RequestFailure(code, message, null, null, field);
         }
 
         /** The same failure, its facts kept, with context before its message. */
         RequestFailure prefixed(String context) {
-            return new RequestFailure(code, context + getMessage(), candidates, requiredValue);
+            return new RequestFailure(code, context + getMessage(), candidates, requiredValue, field);
         }
     }
 

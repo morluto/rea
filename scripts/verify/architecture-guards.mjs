@@ -53,23 +53,22 @@ const readSourceText = async (path) => {
   return source;
 };
 
-const listFiles = async (dir) => {
+const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
+const isTypeScriptSource = (name) =>
+  name.endsWith(".ts") && !isTestSource(name);
+
+const listFiles = async (dir, acceptsName) => {
   const output = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listFiles(path)));
-    else if (
-      entry.name.endsWith(".ts") &&
-      !entry.name.endsWith(".test.ts") &&
-      !entry.name.endsWith(".spec.ts") &&
-      !entry.name.endsWith(".fixture.ts")
-    )
-      output.push(path);
+    if (entry.isDirectory())
+      output.push(...(await listFiles(path, acceptsName)));
+    else if (acceptsName(entry.name)) output.push(path);
   }
   return output;
 };
 
-const sources = await listFiles(join(root, "src"));
+const sources = await listFiles(join(root, "src"), isTypeScriptSource);
 const files = await mapWithConcurrency(sources, async (path) => {
   const source = await readSourceText(path);
   return {
@@ -105,6 +104,32 @@ check(
 );
 
 check("NUL-joined list key (use compositeKey)", files, /\.join\(["']\\0["']\)/);
+
+// The error-algebra root depends on the algebra and the facts every error
+// carries, not on features: a producer's partial observation keeps its own
+// type in its own module.
+const ERROR_ROOT = "src/domain/analysisErrorBase.ts";
+const ERROR_ROOT_IMPORTS = new Set([
+  "./analysisErrorClassification.js",
+  "./analysisErrorProjection.js",
+  "./analysisErrorRecovery.js",
+  "./analysisSettings.js",
+  "./evidence.js",
+  "./jsonValue.js",
+  "./process/processCapture.js",
+  "./selectorRecovery.js",
+]);
+for (const { path, content } of files.filter(
+  (file) => file.path === ERROR_ROOT,
+)) {
+  const outside = [...content.matchAll(/\bfrom\s+"([^"]+)"/gu)]
+    .map((match) => match[1])
+    .filter((specifier) => !ERROR_ROOT_IMPORTS.has(specifier));
+  if (outside.length > 0)
+    failures.push(
+      `error-algebra root imports a feature module (type partial observations in their producer's module):\n${outside.map((specifier) => `  ${path}: ${specifier}`).join("\n")}`,
+    );
+}
 
 // Opaque-effect checks are private to javascriptSemanticEffectLog.ts, so the
 // compiler keeps readers on its questions, and only the log and its record
@@ -524,10 +549,10 @@ checkCounted(
   "slice to a named maximum (use boundedList or BoundedListCollector from src/domain/boundedList so the omitted count travels with the items, or mark a generation or sample cap with its reason)",
   "constant-maximum-slice",
   files,
-  (_content, file) =>
+  (content, file) =>
     unmarkedMatchCount(
       file.source,
-      /\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu,
+      content.matchAll(/\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu),
       ["generation-cap", "sample-cap"],
     ),
   ["src/domain/boundedList.ts"],
@@ -936,21 +961,11 @@ checkCounted(
 // process.platform or process.arch stops exercising its branch once the module
 // under test takes the host from HostPlatform, and still passes. Each module
 // migration switches its tests to injection and lowers this baseline.
-const listTestFiles = async (dir) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listTestFiles(path)));
-    else if (/\.(?:test|spec|fixture)\.ts$/u.test(entry.name))
-      output.push(path);
-  }
-  return output;
-};
 const testFiles = await mapWithConcurrency(
   [
-    ...(await listTestFiles(join(root, "src"))),
-    ...(await listFiles(join(root, "tests"))),
-    ...(await listTestFiles(join(root, "tests"))),
+    ...(await listFiles(join(root, "src"), isTestSource)),
+    ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
+    ...(await listFiles(join(root, "tests"), isTestSource)),
   ],
   async (path) => ({
     path: relative(root, path).split(sep).join("/"),

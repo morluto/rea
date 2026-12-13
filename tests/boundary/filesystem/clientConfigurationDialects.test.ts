@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import { clientRegistrationOwnership } from "../../../src/application/ClientRegistration.js";
 import {
   currentClientRegistrationCommand,
   classifyClientRegistrationCommand,
 } from "../../../src/application/ClientRegistrationIdentity.js";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
@@ -23,6 +25,7 @@ import {
   normalizeEntrypointPath,
 } from "../../../src/process/CurrentEntrypointPath.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createOwnedPackageBin } from "../../fixtures/ownedPackageBin.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -257,7 +260,7 @@ describe("OpenCode JSONC registration edits", () => {
   });
 });
 
-const ownedCursorRow = '"rea": { "command": "rea", "args": ["mcp"] }';
+const ownedCursorRow = `"rea": { "command": ${JSON.stringify(command[0])}, "args": ${JSON.stringify(command.slice(1))} }`;
 const cursorPeer = '"peer": { "command": "peer" }';
 const cursorFollowing = '"following": { "command": "following" }';
 const peer = { peer: { command: "peer" } };
@@ -692,7 +695,7 @@ describe("platform-aware client config paths", () => {
       "win32",
       "C:/Users/a",
       {},
-      "C:/Users/a/AppData/Roaming/Code/User/mcp.json",
+      "C:\\Users\\a\\AppData\\Roaming\\Code\\User\\mcp.json",
     ],
     [
       "linux",
@@ -756,7 +759,7 @@ describe("platform-aware client config paths", () => {
       supportedClients("C:/Users/a", "win32", {
         APPDATA: "D:/Profile/Roaming",
       }).find(({ name }) => name === "devin")?.configPath,
-    ).toBe("D:/Profile/Roaming/devin/mcp_config.json");
+    ).toBe("D:\\Profile\\Roaming\\devin\\mcp_config.json");
   });
 
   it("prefers an existing OpenCode JSONC file and honors explicit harness roots", async () => {
@@ -919,13 +922,34 @@ describe("client launcher traversal semantics", () => {
       expect(
         classifyClientRegistrationCommand([nodeAlias, current, "mcp"], current),
       ).toBe("owned");
+      const missingNode = join(root, "removed-runtime", "node");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, current, "mcp"],
+          current,
+        ),
+      ).toBe("unknown");
+      const packageRoot = join(root, "node_modules", "rea-agents");
+      const packageScript = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(join(packageRoot, "scripts"), { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "rea-agents",
+          bin: { rea: "scripts/rea.mjs" },
+        }),
+      );
+      await writeFile(packageScript, "// package dispatcher\n");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, packageScript, "mcp"],
+          current,
+        ),
+      ).toBe("owned");
     },
   );
 
   it("recognizes prior exact REA releases while rejecting foreign package commands", () => {
-    expect(classifyClientRegistrationCommand(["rea", "mcp"], undefined)).toBe(
-      "owned",
-    );
     const cwdMatchingEntry = resolve("./rea");
     expect(
       classifyClientRegistrationCommand(["./rea", "mcp"], cwdMatchingEntry),
@@ -973,4 +997,104 @@ describe("client launcher traversal semantics", () => {
       ),
     ).toBe("unknown");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "owns a bare rea command only when PATH resolves to this package",
+    async () => {
+      const { bin, script } = await createOwnedPackageBin("rea-bare-path-");
+
+      const ownedPath = `${bin}${delimiter}${process.env.PATH ?? ""}`;
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], undefined, {
+          environment: { ...process.env, PATH: ownedPath },
+        }),
+      ).toBe("owned");
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { ...process.env, PATH: ownedPath },
+        }),
+      ).toBe("owned");
+
+      const foreignRoot = await createTestTempDirectory("rea-bare-foreign-");
+      const foreignBin = join(foreignRoot, "bin");
+      await mkdir(foreignBin, { recursive: true });
+      const foreign = join(foreignBin, PRODUCT_IDENTITY.cliBinary);
+      await writeFile(foreign, "#!/bin/sh\necho foreign\n");
+      await chmod(foreign, 0o755);
+      const foreignPath = `${foreignBin}${delimiter}${process.env.PATH ?? ""}`;
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], undefined, {
+          environment: { ...process.env, PATH: foreignPath },
+        }),
+      ).toBe("unknown");
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { ...process.env, PATH: foreignPath },
+        }),
+      ).toBe("foreign");
+
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: {
+            ...process.env,
+            PATH: `.${delimiter}${bin}`,
+          },
+        }),
+      ).toBe("unknown");
+
+      const cwdSpy = vi.spyOn(process, "cwd").mockImplementation(() => {
+        throw Object.assign(new Error("cwd removed"), { code: "ENOENT" });
+      });
+      try {
+        expect(
+          classifyClientRegistrationCommand(["rea", "mcp"], script, {
+            environment: {
+              ...process.env,
+              PATH: `..${delimiter}${bin}`,
+            },
+          }),
+        ).toBe("unknown");
+      } finally {
+        cwdSpy.mockRestore();
+      }
+
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          unresolvedPath: true,
+        }),
+      ).toBe("unknown");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "owns a bare rea command through a registration PATH override",
+    async () => {
+      const { root, bin, script } =
+        await createOwnedPackageBin("rea-bare-env-path-");
+
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { PATH: bin },
+        }),
+      ).toBe("owned");
+
+      const fxClient = {
+        name: "fx",
+        registrationProfile: supportedClientRegistrationProfile("fx"),
+        format: "fx",
+        configPath: join(root, "fx.json"),
+      } as const;
+      expect(
+        clientRegistrationOwnership(
+          {
+            type: "local",
+            command: ["rea", "mcp"],
+            environment: { PATH: bin },
+          },
+          fxClient,
+          script,
+        ),
+      ).toBe("owned");
+    },
+  );
 });

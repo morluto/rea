@@ -7,6 +7,12 @@ import { resolvePointer } from "./viewPointer.js";
 
 const FILE = "Documents/doc.xml";
 
+const expectedXmlEquality = (
+  kind: "text_equals" | "value_equals",
+  pointer: string,
+  value: string,
+) => ({ kind, file: FILE, pointer, value });
+
 /** The members of the array at a pointer into an XML text's view. */
 const membersAt = (text: string, pointer: string): JsonValue[] => {
   const members = resolvePointer(xml(text), pointer, "xml");
@@ -34,12 +40,11 @@ describe("draftTaskFiles for a change only position reaches", () => {
     const file = xmlDraft(before, after);
 
     expect(file.suggested).toEqual([
-      {
-        kind: "text_equals",
-        file: FILE,
-        pointer: "/root/children/[name=table][@name=Q1 Sales]",
-        value: "MonthSalesQ123100Q161425",
-      },
+      expectedXmlEquality(
+        "text_equals",
+        "/root/children/[name=table][@name=Q1 Sales]",
+        "MonthSalesQ123100Q161425",
+      ),
     ]);
     expect(passing(FILE, xml(before), file.suggested)).toEqual([false]);
     expect(passing(FILE, xml(after), file.suggested)).toEqual([true]);
@@ -55,18 +60,8 @@ describe("draftTaskFiles for a change only position reaches", () => {
     const row = (label: string) =>
       `/root/children/[name=table][>row=MonthSales]/children/[name=row][>cell=${label}]/children/[name=cell][@type=float]`;
     expect(file.suggested.slice(0, 2)).toEqual([
-      {
-        kind: "text_equals",
-        file: FILE,
-        pointer: row("February"),
-        value: "23100",
-      },
-      {
-        kind: "text_equals",
-        file: FILE,
-        pointer: row("Total"),
-        value: "61425",
-      },
+      expectedXmlEquality("text_equals", row("February"), "23100"),
+      expectedXmlEquality("text_equals", row("Total"), "61425"),
     ]);
     expect(passing(FILE, xml(before), file.suggested).some(Boolean)).toBe(
       false,
@@ -133,12 +128,11 @@ describe("identifiers an app numbers by position", () => {
     const tasks = "/root/children/[name=tasks]/children/[name=task]";
     // The new task holds its neighbour's defaults, so only its presence says what the user did.
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${tasks}[@name=User testing]/name`,
-        value: "task",
-      },
+      expectedXmlEquality(
+        "value_equals",
+        `${tasks}[@name=User testing]/name`,
+        "task",
+      ),
       {
         kind: "member_count",
         file: FILE,
@@ -291,12 +285,11 @@ describe("an element renamed", () => {
     const file = xmlDraft(stack("Untitled"), stack("Sun"));
 
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${LAYER}[@name=Sun]/attributes/name`,
-        value: "Sun",
-      },
+      expectedXmlEquality(
+        "value_equals",
+        `${LAYER}[@name=Sun]/attributes/name`,
+        "Sun",
+      ),
       {
         kind: "value_absent",
         file: FILE,
@@ -464,12 +457,7 @@ describe("shapes an ODF app numbers on every save", () => {
     const file = xmlDraft(page("Pick Items"), page("Pick and Scan"));
 
     expect(file.suggested).toEqual([
-      {
-        kind: "text_equals",
-        file: FILE,
-        pointer: shape(2),
-        value: "Pick and Scan",
-      },
+      expectedXmlEquality("text_equals", shape(2), "Pick and Scan"),
     ]);
     expect(file.guards.map(pointerOf)).toEqual([
       shape(1),

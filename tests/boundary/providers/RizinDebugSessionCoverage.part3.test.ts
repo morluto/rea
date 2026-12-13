@@ -26,7 +26,12 @@ it.skipIf(process.platform === "win32")(
     const injected = createInjectedProcess();
     const { manager, started } = await startInjected(
       injected.spawnProcess,
-      { stopProcess: async () => ({ status: "stopped" }) },
+      {
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
+      },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "10" },
     );
     if (!started.ok) throw started.error;
@@ -77,7 +82,10 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -151,7 +159,10 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
     );
@@ -303,7 +314,10 @@ it.skipIf(process.platform === "win32")(
       },
     });
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     });
     if (!started.ok) throw started.error;
     const signal = abortOnCheck(5, reason);
@@ -333,7 +347,10 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const injected = createInjectedProcess();
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     });
     if (!started.ok) throw started.error;
     const reason = { stage: "frame waiter installation" };
@@ -376,7 +393,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                 code: "stop-failed",
                 reason: "injected stop uncertainty",
               }
-            : { status: "stopped" },
+            : { status: "stopped", inferior: { state: "none_observed" } },
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -530,7 +547,7 @@ it
               code: "stop-failed",
               reason: "owned stop pending",
             }
-          : { status: "stopped" },
+          : { status: "stopped", inferior: { state: "none_observed" } },
     });
     if (!started.ok) throw started.error;
     const result = await manager.execute(
@@ -574,11 +591,15 @@ it.skipIf(process.platform === "win32")(
         // The injected stream has no OS process identity. Exercise protocol detach
         // here; real debugger process ownership is covered by process boundaries.
         stopProcess: async (session) => {
-          if (session.exited) return { status: "already_exited" };
+          if (session.exited)
+            return {
+              status: "already_exited",
+              inferior: { state: "none_observed" },
+            };
           try {
             await session.detachInferior?.();
             injected.control.exit();
-            return { status: "stopped" };
+            return { status: "stopped", inferior: { state: "none_observed" } };
           } catch (cause) {
             return {
               status: "incomplete",
@@ -707,7 +728,7 @@ it.skipIf(process.platform === "win32").each([
                 code: "stop-failed",
                 reason: "stop settlement pending",
               }
-            : { status: "stopped" };
+            : { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
       {
@@ -775,7 +796,7 @@ it.skipIf(process.platform === "win32")(
           try {
             await session.detachInferior?.();
             injected.control.exit();
-            return { status: "stopped" };
+            return { status: "stopped", inferior: { state: "none_observed" } };
           } catch (cause) {
             return {
               status: "incomplete",
@@ -794,7 +815,7 @@ it.skipIf(process.platform === "win32")(
     expect(Buffer.byteLength(cleanupReadback, "utf8")).toBeGreaterThan(8);
     const closed = await manager.close(started.value.session_id);
     if (!closed.ok) throw closed.error;
-    expect(closed.value).toEqual({ target_state: "unknown" });
+    expect(closed.value).toEqual({ target_state: "none_observed" });
   },
 );
 
@@ -845,7 +866,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                 code: "stop-failed",
                 reason: "stop settlement pending",
               }
-            : { status: "stopped" };
+            : { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
     );

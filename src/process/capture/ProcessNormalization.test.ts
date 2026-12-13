@@ -14,6 +14,18 @@ import {
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
+const boundedTestNormalizer = (
+  ...args: Parameters<typeof createBoundedProcessTextNormalizer>
+) => {
+  const bounded = createBoundedProcessTextNormalizer(...args);
+  return (text: string) => {
+    const result = bounded(text, 4096);
+    if (result.state !== "normalized")
+      throw new Error("unexpected budget failure");
+    return result.value;
+  };
+};
+
 const rootPid = 41_010;
 const samples = Object.freeze(
   [
@@ -284,17 +296,11 @@ it("lets a later pattern shrink text when an earlier pattern does not match", ()
 
 it("reuses matchers while observing the terminal PID after launch", () => {
   let pid = -1;
-  const bounded = createBoundedProcessTextNormalizer(
+  const normalize = boundedTestNormalizer(
     scenario({ ports: false, patterns: [] }),
     "/temporary",
     () => pid,
   );
-  const normalize = (text: string) => {
-    const result = bounded(text, 4096);
-    if (result.state !== "normalized")
-      throw new Error("unexpected budget failure");
-    return result.value;
-  };
   expect(normalize("root 41010 /workspace/item")).toBe(
     "root 41010 <working-directory>/item",
   );
@@ -661,17 +667,7 @@ it("shares sampled identifiers before custom patterns in terminal and command no
       { pattern: "200", replacement: "wrong-order" },
     ],
   });
-  const bounded = createBoundedProcessTextNormalizer(
-    declared,
-    "/temporary",
-    lookup,
-  );
-  const normalize = (text: string) => {
-    const result = bounded(text, 4096);
-    if (result.state !== "normalized")
-      throw new Error("unexpected budget failure");
-    return result.value;
-  };
+  const normalize = boundedTestNormalizer(declared, "/temporary", lookup);
   expect(normalize("root=100 child=200 other=201")).toBe(
     "root=selected child=wrong-order other=201",
   );

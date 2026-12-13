@@ -1,22 +1,26 @@
-import { appendCallerPath } from "../filesystem/callerPath.js";
+import {
+  appendCallerPath,
+  hasParentTraversal,
+} from "../filesystem/callerPath.js";
 import { basename, dirname } from "node:path";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import {
   defaultKunaCacheDirectory,
-  hasParentTraversal,
   sameLexicalDirectory,
   withinLexicalDirectory,
 } from "../filesystem/cacheDirectory.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { defaultDarwinHelperCacheDirectory } from "../process/DarwinHelperCache.js";
 import { linuxHopperReleaseCacheDirectory } from "./LinuxHopperCacheDirectory.js";
 
 import {
   isManagedSkillManifest,
   MANAGED_SKILL_FILES,
-  skillDestinationSelection,
+  type SkillDestination,
 } from "./SetupSkill.js";
 
 import {
-  isMissing,
+  aggregateUninstallStatus,
   item,
   type ManagedPathStats,
   type UninstallFileSystem,
@@ -70,10 +74,15 @@ export const purgeSelectedData = async (
   // because collapsing it lexically is wrong after a symbolic link.
   // `undefined` means the location could not be established.
   const resolve = async (path: string): Promise<string[] | undefined> => {
-    const resolved = await existingRealpath(fileSystem, path);
-    return resolved === undefined
-      ? undefined
-      : [...(hasParentTraversal(path) ? [] : [path]), ...resolved];
+    const lexical = hasParentTraversal(path) ? [] : [path];
+    if (fileSystem.realpath === undefined)
+      return lexical.length === 0 ? undefined : lexical;
+    try {
+      return [...lexical, await fileSystem.realpath(path)];
+    } catch (cause: unknown) {
+      const code = reportedSystemCode(cause);
+      return code === "ENOENT" || code === "ENOTDIR" ? lexical : undefined;
+    }
   };
   const selections = custom === undefined ? [] : await resolve(custom);
   const purge = async (root: string, names: readonly string[]) => {
@@ -123,25 +132,6 @@ export const purgeSelectedData = async (
   return items;
 };
 
-/**
- * Canonical spelling of an existing path, nothing when the path is absent,
- * or `undefined` when its location cannot be established (for example an
- * inaccessible parent, or `..` without a realpath to judge it).
- */
-const existingRealpath = async (
-  fileSystem: UninstallFileSystem,
-  path: string,
-): Promise<string[] | undefined> => {
-  if (fileSystem.realpath === undefined)
-    return hasParentTraversal(path) ? undefined : [];
-  try {
-    return [await fileSystem.realpath(path)];
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? [] : undefined;
-  }
-};
-
 const purgeManagedData = async (
   root: string,
   fileSystem: UninstallFileSystem,
@@ -160,7 +150,7 @@ const purgeManagedData = async (
       );
   } catch (cause: unknown) {
     return names.map((name) =>
-      isMissing(cause)
+      isEnoentError(cause)
         ? item(
             name,
             "skipped",
@@ -197,7 +187,7 @@ const removeManagedPath = async (
     await fileSystem.remove(path);
     return item(name, "removed", `Removed ${path}.`);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${path} does not exist.`)
       : item(
           name,
@@ -208,48 +198,17 @@ const removeManagedPath = async (
 };
 
 export const removeManagedSkills = async (
-  home: string,
+  destinations: readonly SkillDestination[],
   fileSystem: UninstallFileSystem,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
   writeBlocker?: (path: string) => string | undefined,
 ): Promise<UninstallItem> => {
-  const selection = skillDestinationSelection(
-    home,
-    undefined,
-    environment,
-    platform,
-  );
-  if (selection.issues.length > 0)
-    return item(
-      "skill",
-      "failed",
-      selection.issues
-        .map(({ path, detail }) => `${detail} (${path})`)
-        .join(" "),
-    );
   // Every destination shares one summary item; preserve both client and path.
   const results = await Promise.all(
-    selection.destinations.map(({ client, path }) =>
+    destinations.map(({ client, path }) =>
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );
-  const failed = results.find(({ status }) => status === "failed");
-  if (failed !== undefined)
-    return item(
-      "skill",
-      "failed",
-      results
-        .map(({ name, status, detail }) => `${name}: ${status} (${detail})`)
-        .join(" "),
-    );
-  const status = results.some(
-    ({ status: resultStatus }) => resultStatus === "removed",
-  )
-    ? "removed"
-    : results.some(({ status: resultStatus }) => resultStatus === "retained")
-      ? "retained"
-      : "skipped";
+  const status = aggregateUninstallStatus(results);
   return item(
     "skill",
     status,
@@ -271,7 +230,7 @@ export const inspectManagedSkill = async (
   try {
     root = await fileSystem.stat(path);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", "Skill directory does not exist.")
       : item(name, "failed", "Skill directory could not be inspected.");
   }
@@ -288,7 +247,7 @@ export const inspectManagedSkill = async (
     if (manifest.isFile?.() !== true)
       return item(name, "retained", "Skill manifest is not a regular file.");
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "retained", "Skill ownership could not be established.")
       : item(name, "failed", "Skill manifest could not be inspected.");
   }
@@ -297,7 +256,7 @@ export const inspectManagedSkill = async (
     content = await (fileSystem.readRegularText?.(manifestPath) ??
       fileSystem.readText(manifestPath));
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "retained", "Skill ownership could not be established.")
       : item(name, "failed", "Skill manifest could not be read.");
   }
@@ -429,7 +388,7 @@ const removeManagedSkillFile = async (
           `Managed path parent was retained: ${parent}.`,
         );
     } catch (cause: unknown) {
-      return isMissing(cause)
+      return isEnoentError(cause)
         ? item(
             name,
             "skipped",
@@ -448,7 +407,7 @@ const removeManagedSkillFile = async (
   try {
     stats = await fileSystem.stat(target);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${target} does not exist.`)
       : item(name, "failed", `Managed file could not be inspected: ${target}.`);
   }
@@ -468,7 +427,7 @@ const removeManagedSkillFile = async (
     await fileSystem.remove(target, false);
     return item(name, "removed", `Removed ${target}.`);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${target} does not exist.`)
       : item(name, "failed", `Managed file could not be removed: ${target}.`);
   }

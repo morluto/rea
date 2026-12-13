@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "../../tests/support/sha256.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -11,9 +11,6 @@ import { walkHomeState } from "./HomeStateWalker.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
-
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
 
 /** The walked state of every path under the root. */
 const walked = async (root: string) => {
@@ -45,7 +42,7 @@ it("DesktopContentStore leaves an occupied partial filename unowned", async () =
   await expect(content.retainBytes(bytes)).rejects.toMatchObject({
     code: "EEXIST",
   });
-  await expect(content.discard()).rejects.toThrow();
+  await expect(content.discard()).rejects.toMatchObject({ code: "ENOTEMPTY" });
   expect(await readFile(partial, "utf8")).toBe("foreign content");
 });
 
@@ -53,7 +50,9 @@ it("DesktopContentStore charges nothing for a write that fails", async () => {
   const root = await createTestTempDirectory("desktop-content-failed-charge-");
   const content = await store(root, 1024, 8);
   await mkdir(join(content.directory, sha256("12345678")));
-  await expect(content.retainBytes(Buffer.from("12345678"))).rejects.toThrow();
+  await expect(
+    content.retainBytes(Buffer.from("12345678")),
+  ).rejects.toMatchObject({ code: "EISDIR" });
   // The whole budget is still available to the next content.
   await expect(content.retainBytes(Buffer.from("abcdefgh"))).resolves.toEqual({
     kind: "retained",
@@ -68,9 +67,11 @@ it("DesktopContentStore retains every unpublished file until discard", async () 
   const digests = [sha256("first"), sha256("second")];
   for (const [index, text] of ["first", "second"].entries()) {
     await mkdir(join(content.directory, digests[index]!));
-    await expect(content.retainBytes(Buffer.from(text))).rejects.toThrow();
+    await expect(content.retainBytes(Buffer.from(text))).rejects.toMatchObject({
+      code: "EISDIR",
+    });
   }
-  await expect(content.discard()).rejects.toThrow();
+  await expect(content.discard()).rejects.toMatchObject({ code: "ENOTEMPTY" });
   expect((await readdir(content.directory)).sort()).toEqual(digests.sort());
 });
 
@@ -215,7 +216,7 @@ describe("DesktopContentStore", () => {
     await again.prepare();
     await again.retain(join(root, "files/a.txt"), state("a.txt"));
     await writeFile(join(root, "capture/content/foreign"), "kept");
-    await expect(again.discard()).rejects.toThrow();
+    await expect(again.discard()).rejects.toMatchObject({ code: "ENOTEMPTY" });
     expect(await readdir(join(root, "capture/content"))).toEqual(["foreign"]);
   });
 });

@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import type { JsonValue } from "../domain/jsonValue.js";
 import { utf8TailExcerpt } from "../domain/utf8Excerpt.js";
 import {
@@ -102,7 +104,11 @@ export const createGhidraDiagnostics = (
         }),
     ...(options.launch?.configuredMaxHeap === undefined
       ? {}
-      : { configured_jvm_max_heap: options.launch.configuredMaxHeap }),
+      : {
+          configured_jvm_max_heap: options.launch.configuredMaxHeap.value,
+          configured_jvm_max_heap_source:
+            options.launch.configuredMaxHeap.source,
+        }),
     ...(options.snapshot === undefined
       ? {}
       : {
@@ -175,6 +181,54 @@ const GHIDRA_MISSING_PROGRAM = "Requested project program file(s) not found: ";
 const JAVA_HOME_SAVE_DENIED =
   /FileNotFoundException:\s*(.*?java_home\.save)\s*\(Access is denied\)/iu;
 
+/**
+ * Ghidra's refusal to open a project whose recorded OWNER is a different user
+ * (`DefaultProjectData`), for example a project copied from another account.
+ */
+const GHIDRA_PROJECT_NOT_OWNED = "NotOwnerException: Project is owned by ";
+
+/**
+ * Ghidra's console log ends a message with the logging class and padding,
+ * for example `... Project is owned by windowsuser (HeadlessAnalyzer)  `.
+ */
+const GHIDRA_LOG_SOURCE_SUFFIX = /\s+\([A-Za-z_$][\w$]*\)\s*$/u;
+
+/**
+ * REA's pre-analysis scripts refuse a caller setting by throwing this marker
+ * followed by a one-line JSON object naming the setting and its constraint.
+ */
+const GHIDRA_SETTING_REJECTED = "REA setting rejected: ";
+
+/** Settings a pre-analysis script can refuse after Ghidra registers its analyzers. */
+export const GHIDRA_PRE_SCRIPT_SETTINGS = [
+  "REA_GHIDRA_DISABLED_ANALYZERS",
+  "REA_GHIDRA_ANALYZER_OPTIONS",
+] as const;
+
+const ghidraRejectedSettingSchema = z.strictObject({
+  setting: z.enum(GHIDRA_PRE_SCRIPT_SETTINGS),
+  constraint: z.string().min(1),
+});
+
+const rejectedSetting = (
+  line: string,
+): z.infer<typeof ghidraRejectedSettingSchema> | undefined => {
+  const marker = line.indexOf(GHIDRA_SETTING_REJECTED);
+  if (marker === -1) return undefined;
+  const tail = line.slice(marker + GHIDRA_SETTING_REJECTED.length);
+  // Ghidra can append its logging class after the exception message.
+  const end = tail.lastIndexOf("}");
+  if (end === -1) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(tail.slice(0, end + 1));
+  } catch {
+    return undefined;
+  }
+  const parsed = ghidraRejectedSettingSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
+
 /** A launcher failure recognized in one output line, with that line as evidence. */
 export type GhidraLauncherFailure =
   | {
@@ -183,6 +237,21 @@ export type GhidraLauncherFailure =
       readonly line: string;
       /** The text after Ghidra's refusal marker: the requested program list. */
       readonly requested: string;
+    }
+  | {
+      readonly kind: "project_not_owned";
+      readonly stream: "stdout" | "stderr";
+      readonly line: string;
+      /** The OWNER the project records, as Ghidra reported it. */
+      readonly owner: string;
+    }
+  | {
+      readonly kind: "setting_rejected";
+      readonly stream: "stdout" | "stderr";
+      readonly line: string;
+      readonly setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number];
+      /** Why the pre-analysis script refused the setting for this program. */
+      readonly constraint: string;
     }
   | {
       readonly kind: "java_home_save_denied";
@@ -207,6 +276,17 @@ export const ghidraLauncherFailure = (
       line,
       requested: line.slice(marker + GHIDRA_MISSING_PROGRAM.length),
     };
+  const notOwned = line.indexOf(GHIDRA_PROJECT_NOT_OWNED);
+  if (notOwned !== -1) {
+    const owner = line
+      .slice(notOwned + GHIDRA_PROJECT_NOT_OWNED.length)
+      .replace(GHIDRA_LOG_SOURCE_SUFFIX, "")
+      .trimEnd();
+    if (owner !== "") return { kind: "project_not_owned", stream, line, owner };
+  }
+  const rejected = rejectedSetting(line);
+  if (rejected !== undefined)
+    return { kind: "setting_rejected", stream, line, ...rejected };
   const path = JAVA_HOME_SAVE_DENIED.exec(line)?.[1]?.trim();
   return path === undefined || path === ""
     ? undefined
