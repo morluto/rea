@@ -304,8 +304,12 @@ const pwntoolsCommandContext = (
         ? {
             limits: reportedLimits,
             detail: `${reportFailure} ${allowance}`.trim(),
-            recovery: { remediationAction: fileSizeRecovery },
-            limit: fileSizeLimit,
+            recovery: {
+              remediationAction:
+                "Review the reported worker file-size limit and observed signal. Increase producer_limits.file_bytes above " +
+                String(limits.file_bytes) +
+                " on the next call only when that requested policy was limiting. A higher request cannot raise a tighter inherited limit. The signal alone does not establish exhaustion; pwntools_timeout_ms does not raise file-size admission.",
+            },
           }
         : {
             limits: reportedLimits,
@@ -314,11 +318,6 @@ const pwntoolsCommandContext = (
             recovery: {
               remediationAction: `Review the reported worker CPU limit and observed signal; the signal alone does not establish exhaustion. Increase producer_limits.cpu_seconds above ${String(limits.cpu_seconds)} on the next call when that policy was limiting. No restart is required; a tighter inherited limit remains enforced. pwntools_timeout_ms does not raise CPU admission.`,
             },
-            limit: producerLimitControl(
-              "cpu_seconds",
-              limits.cpu_seconds,
-              PWNTOOLS_LIMITS.cpu_seconds,
-            ),
           },
     launchUnavailable: (failure, details) =>
       pwntoolsUnavailable(

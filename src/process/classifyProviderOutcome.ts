@@ -254,8 +254,6 @@ export interface ProviderOutcomeContext {
   readonly resourceSignal?: (signal: "SIGXCPU" | "SIGXFSZ") => {
     readonly limits: ReportedLimits;
     readonly recovery: ResourceConstraintRecovery;
-    /** The per-call control that raises this allowance, when the caller selects it. */
-    readonly limit?: AnalysisLimit;
     /** Provider facts appended to the shared report, such as the selected allowance. */
     readonly detail?: string;
   };
@@ -362,14 +360,7 @@ export const classifyProviderOutcome = (
         reported?.limits ?? null,
         {
           ...details,
-          ...(reported?.limit !== undefined
-            ? {
-                limit: reported.limit,
-                ...(reported.recovery.retryable === undefined
-                  ? {}
-                  : { retryable: reported.recovery.retryable }),
-              }
-            : reported?.recovery),
+          ...reported?.recovery,
         },
       );
     }
