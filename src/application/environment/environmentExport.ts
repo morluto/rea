@@ -8,7 +8,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisOutputError,
-  type AnalysisResourceConstraintError,
+  AnalysisResourceConstraintError,
   measuredHeapConstraint,
   cancelledBy,
   type AnalysisInputIssue,
