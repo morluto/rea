@@ -250,6 +250,10 @@ const stageCompanionDsym = async (
         // the snapshot's unknown-symbol semantics instead of staging a fat
         // companion Ghidra cannot resolve.
         if (slice !== undefined && range === null) return null;
+        const expected = range?.size ?? Number(initial.size);
+        // An empty companion carries no DWARF; treat it like an absent one so
+        // staging does not commit the empty-file digest the probe rejects.
+        if (expected === 0) return null;
         await mkdir(dirname(stagedDwarf), { recursive: true });
         return await withArtifactFileHandle(
           stagedDwarf,
@@ -260,7 +264,6 @@ const stageCompanionDsym = async (
             await destination.chmod(0o600);
             const hash = createHash("sha256");
             const start = range?.offset ?? 0;
-            const expected = range?.size ?? Number(initial.size);
             const input = readArtifactFileChunks(source, {
               start,
               end: start + Math.max(expected, 1) - 1,

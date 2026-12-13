@@ -652,3 +652,25 @@ it("rejects a thin companion whose CPU identity differs from the admitted slice"
     await resources.retryCleanup();
   }
 });
+
+it("keeps unknown-symbol semantics for an empty companion DWARF", async () => {
+  const { root, runtime, source, sha256 } = await fixture();
+  await writeCompanionDwarf(root, Buffer.alloc(0));
+  const resources = new ArtifactResourceScope();
+  try {
+    // The probe and staging must agree: neither commits a digest for an
+    // empty companion, or the client rejects every start of the same target.
+    await expect(
+      ghidraCompanionDsymDigest(source, resources),
+    ).resolves.toBeNull();
+  } finally {
+    await resources.retryCleanup();
+  }
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+  });
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(
+    stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});

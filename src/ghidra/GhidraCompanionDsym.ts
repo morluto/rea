@@ -187,7 +187,10 @@ export const ghidraCompanionDsymDigest = async (
                 async ({ handle: target }) =>
                   selectCompanionDwarfRange(target, source, slice),
               );
-        if (range === null) return null;
+        // An empty companion carries no DWARF; treat it like an absent one so
+        // the digest probe and staging agree instead of committing a digest
+        // staging would compute as the empty-file hash.
+        if (range === null || range.size === 0) return null;
         const hash = createHash("sha256");
         const input = readArtifactFileChunks(source, {
           start: range.offset,
