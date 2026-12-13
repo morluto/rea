@@ -51,8 +51,9 @@ const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
 /**
  * Stop a package transaction that is still running after 15 minutes.
  * Hopper downloads use the same bound. A missing polkit agent or a held
- * dpkg lock must not wait without a bound. The same grace is given to a
- * privileged `timeout` before it sends KILL.
+ * dpkg lock must not wait without a bound. GNU timeout sends KILL after the
+ * same grace. For a non-root install, pkexec's program stays the package
+ * manager, so polkit still authorizes that path rather than timeout.
  */
 const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
 const PACKAGE_STOP_GRACE_SECONDS = 5;
@@ -1061,16 +1062,12 @@ const withPackagePrivilege = (
   args: readonly string[],
   isRoot: boolean,
 ): PackageCommand => {
-  const bounded = timeoutCommand(executable, args);
-  // GNU timeout owns the deadline after this process exits. pkexec is only
-  // the non-root authorization step.
-  return isRoot
-    ? bounded
-    : {
-        executable: "pkexec",
-        args: [bounded.executable, ...bounded.args],
-        completionBounded: true,
-      };
+  if (isRoot) return timeoutCommand(executable, args);
+  // pkexec authorizes the program it is asked to run. That program stays the
+  // package manager. GNU timeout is the parent, so the deadline still owns
+  // the tree after this process exits, and polkit does not see timeout as
+  // the executable being authorized.
+  return timeoutCommand("pkexec", [executable, ...args]);
 };
 
 const debianPythonLibraryCommand = (

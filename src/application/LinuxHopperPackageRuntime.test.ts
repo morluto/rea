@@ -1,6 +1,10 @@
+import { chmod, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
 import * as boundedCommands from "../process/ExecFileBoundedOutput.js";
 import { err, ok } from "../domain/result.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
@@ -49,7 +53,17 @@ const packageInvocation = (
   ];
   return isRoot
     ? ["/usr/bin/timeout", timeoutArgs]
-    : ["pkexec", ["/usr/bin/timeout", ...timeoutArgs]];
+    : [
+        "/usr/bin/timeout",
+        [
+          "--signal=TERM",
+          "--kill-after=5s",
+          "900s",
+          "pkexec",
+          executable,
+          ...args,
+        ],
+      ];
 };
 
 describe("Linux Hopper package runtime", () => {
@@ -503,10 +517,52 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     const disclosure = linuxHopperInstallDisclosure("deb", false);
     expect(disclosure.commands).toHaveLength(debCommands + 1);
     expect(disclosure.commands[debCommands]).toBe(
-      'pkexec /usr/bin/timeout --signal=TERM --kill-after=5s 900s apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
+      '/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
     );
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
+
+  it.skipIf(process.platform !== "linux")(
+    "authorizes the package command and stops descendants of that command",
+    async () => {
+      const directory = await createTestTempDirectory("rea-pkexec-stop-");
+      const programFile = join(directory, "program");
+      const childPidFile = join(directory, "child.pid");
+      const pkexec = join(directory, "pkexec");
+      const worker = join(directory, "worker");
+      await writeFile(
+        pkexec,
+        `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(programFile)}\nexec "$@"\n`,
+      );
+      await writeFile(
+        worker,
+        `#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'setInterval(() => {}, 1e9)' &\nprintf '%s\\n' "$!" > ${JSON.stringify(childPidFile)}\nwait\n`,
+      );
+      await chmod(pkexec, 0o755);
+      await chmod(worker, 0o755);
+      let child = Number.NaN;
+      try {
+        const output = await boundedCommands.execFileBoundedOutput(
+          "/usr/bin/timeout",
+          ["--signal=TERM", "--kill-after=2s", "8s", pkexec, worker],
+          { env: process.env, limit: 64 * 1024, timeoutMs: 20_000 },
+        );
+        expect((await readFile(programFile, "utf8")).trim()).toBe(worker);
+        child = Number((await readFile(childPidFile, "utf8")).trim());
+        expect(Number.isInteger(child)).toBe(true);
+        expect(await processHasStopped(child)).toBe(true);
+        expect(output.exitCode).toBe(124);
+      } finally {
+        if (Number.isInteger(child))
+          try {
+            process.kill(child, "SIGKILL");
+          } catch {
+            // The descendant already exited.
+          }
+      }
+    },
+    30_000,
+  );
 });
 
 describe("Linux Hopper package completion window", () => {
