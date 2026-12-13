@@ -35,7 +35,7 @@ import {
 import {
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  occupiedHostCapacityConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
@@ -1098,13 +1098,11 @@ const acquireExportLease = async (
     return acquisition.acquired
       ? ok({ lease: acquisition.lease, identity: stat })
       : err(
-          new AnalysisResourceConstraintError(
+          occupiedHostCapacityConstraint(
             "decompile_all",
-            "capacity",
             `another decompile_all run (process ${acquisition.owner.processId.toString()}) is using this output directory`,
             { holder_process_id: acquisition.owner.processId },
             {
-              retryable: true,
               remediationAction:
                 "Wait for the other decompile_all run on this output directory to finish, then retry with resume.",
             },
