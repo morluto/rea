@@ -245,6 +245,7 @@
 * **deb:** report partial coverage for bytes after the tar end marker ([#19322](https://github.com/morluto/rea/issues/19322)) ([0133bb3](https://github.com/morluto/rea/commit/0133bb3aff8d44cf20e199fa88cdc9bf0a0d3893))
 * **deb:** stop counting the triggers file as a maintainer script ([57956be](https://github.com/morluto/rea/commit/57956be4c43dbe1626903957845b89a866f3bd93))
 * **debuggers:** report the inferior disposition that debugger cleanup established ([#15353](https://github.com/morluto/rea/issues/15353)) ([d09fa76](https://github.com/morluto/rea/commit/d09fa76ecafce8a681c79947745eae80f23459e3))
+* **decompile:** retain typed pseudocode representation facts on bulk export ([#19365](https://github.com/morluto/rea/issues/19365)) ([972a3bc](https://github.com/morluto/rea/commit/972a3bc676f05d38fa909b4023fef8c2bbaec8fb))
 * **decompile:** write the export index in chunks ([#16311](https://github.com/morluto/rea/issues/16311)) ([c9bbc41](https://github.com/morluto/rea/commit/c9bbc417c78ba0ffc3e63bf59eb836c70187d1d9))
 * **delivery:** deliver over-budget results and errors inside the agent result budget ([#15396](https://github.com/morluto/rea/issues/15396)) ([0e07a3c](https://github.com/morluto/rea/commit/0e07a3c876c845cc9294e86b44fd8242376d4444))
 * **delivery:** read the open-target prerequisite from the availability declaration ([#15421](https://github.com/morluto/rea/issues/15421)) ([c18e776](https://github.com/morluto/rea/commit/c18e77607a0617527e6d650b47247b2a633cb203))
