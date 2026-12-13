@@ -776,7 +776,11 @@ jobs:
           CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
           CI_WINDOWS_SELECTED: ${{ needs.changes.outputs.package == 'true' }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/ci/test-report.mjs
+        run: |
+          node scripts/ci/test-report.mjs
+          if [ -s .cache/ci-windows-test-files.json ]; then
+            printf 'windows_test_files=%s\n' "$(cat .cache/ci-windows-test-files.json)" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.changes.outputs.code == 'true' && !cancelled() && hashFiles('test-results.json') != ''
         with:

@@ -11,8 +11,14 @@ import { parseTestSelection } from "./test-selection.mjs";
 const root = process.cwd();
 const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
+const windowsSelectionDirectory = join(root, ".cache");
+const windowsSelectionPath = join(
+  windowsSelectionDirectory,
+  "ci-windows-test-files.json",
+);
 // Never let a failed or partial rerun leave a previous successful history file.
 await rm(historyPath, { force: true });
+await rm(windowsSelectionPath, { force: true });
 const report = z
   .object({
     version: z.literal(1),
@@ -110,19 +116,15 @@ if (passed && verifyInventory) {
     const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
     macosOnlySelection = appleSelected && gated.every(Boolean);
     if (!macosOnlySelection) {
-      if (
-        !selected ||
-        process.env.CI_WINDOWS_SELECTED !== "true" ||
-        !process.env.GITHUB_OUTPUT
-      )
+      if (!selected || process.env.CI_WINDOWS_SELECTED !== "true")
         throw new Error("Every portable test module was skipped");
       windowsTestFiles = actual.filter(
         (_, index) => !appleSelected || !gated[index],
       );
-      await appendFile(
-        process.env.GITHUB_OUTPUT,
-        "windows_test_files=" + JSON.stringify(windowsTestFiles) + "\n",
-      );
+      await mkdir(windowsSelectionDirectory, { recursive: true });
+      await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
+        flag: "wx",
+      });
     }
   }
 }

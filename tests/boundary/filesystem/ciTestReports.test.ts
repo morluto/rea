@@ -47,7 +47,6 @@ const executeTimingReport = async (
       CI_TEST_SELECTION: "",
       CI_APPLE_SELECTED: "",
       CI_WINDOWS_SELECTED: "",
-      GITHUB_OUTPUT: "",
       CI_COMPARE_TEST_SHADOW: "false",
       ...environment,
       GITHUB_STEP_SUMMARY: summary,
@@ -465,7 +464,7 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
     files: [file],
     shards: 1,
   });
-  const output = join(root, "output");
+  const output = join(root, ".cache/ci-windows-test-files.json");
   await mkdir(join(root, "tests"));
   await writeFile(
     join(root, file),
@@ -479,7 +478,6 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
   const args = {
     CI_VERIFY_TEST_INVENTORY: "true",
     CI_TEST_SELECTION: selection,
-    GITHUB_OUTPUT: output,
   };
   await expect(executeTimingReport(root, args)).rejects.toMatchObject({
     stderr: expect.stringContaining("Every portable test module was skipped"),
@@ -489,9 +487,8 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
     CI_WINDOWS_SELECTED: "true",
   });
   expect(reported.summary).toContain("verify Windows execution");
-  const line = await readFile(output, "utf8");
-  const pending = JSON.stringify([file]);
-  expect(line.trim()).toBe("windows_test_files=" + pending);
+  const pending = await readFile(output, "utf8");
+  expect(JSON.parse(pending)).toEqual([file]);
 
   const required = new URL("../../../scripts/ci/required.mjs", import.meta.url);
   const flags = await scopeFlags();
