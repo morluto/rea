@@ -12,7 +12,6 @@
   "src/cli/environmentCommands.ts": 1,
   "src/cli/jsonLinesOutput.ts": 1,
   "src/cutter/CutterBridgeClient.ts": 1,
-  "src/desktop/AgentEnvComputer.ts": 1,
   "src/desktop/BuildComputerController.ts": 2,
   "src/hopper/HopperCallerReconciliation.ts": 1,
   "src/il2cpp/Il2cppMetadataProvider.ts": 2,

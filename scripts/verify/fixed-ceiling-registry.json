@@ -233,6 +233,12 @@
       "reason": "Reports the Debian parser's named ar name, tar extension, relationship alternative, Zstandard window, or XZ dictionary allowance using the parser's maximum."
     }
   },
+  "src/desktop/AgentEnvComputer.ts": {
+    "\"The AgentEnv guest-file answer working allowance\"": {
+      "class": "derived",
+      "reason": "Derives one response's working allowance from a quarter of the current Node heap limit divided by the three raw, buffered and decoded copies held during parsing."
+    }
+  },
   "src/domain/analysisErrorCore.ts": {
     "text(recovery.fixedAllowance.name)": {
       "class": "forwarding",

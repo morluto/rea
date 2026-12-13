@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { Deadline } from "../domain/deadline.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import { isCanonicalBase64 } from "../domain/stringPatterns.js";
@@ -95,7 +96,16 @@ const guestFileAnswerError = (
       ceiling_source: GUEST_FILE_ANSWER_SOURCE,
       ...limits,
     },
-    { remediationAction: remediation, retryable: false },
+    fixedAllowanceOptions(
+      "The AgentEnv guest-file answer working allowance",
+      "report",
+      {
+        limit: guestFileAnswerWorkingBytes(answerCeiling),
+        unit: "bytes",
+        narrowing:
+          "Restart REA with a larger Node --max-old-space-size so the v8.heap_size_limit/4 working allowance covers the answer.",
+      },
+    ),
   );
 
 /**
