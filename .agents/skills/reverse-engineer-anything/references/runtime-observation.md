@@ -124,15 +124,13 @@ A bundle observed at runtime does not prove every contained module executed.
 
 An existing browser keeps its own background scheduling. When its window is
 minimized or covered, Chromium can mark the page hidden, pause
-`requestAnimationFrame` and throttle timers. Passive captures and
-`capture_web_screenshot` still succeed and do not record page visibility, so
-animation positions, canvas frames and time-driven text can be stale. Two
-unchanged captures from a background window cannot tell throttling apart from a
-page that stopped updating. Before reporting time-dependent behavior, ask the
-user to bring the window to the front and capture again; until then, report
-unchanged time-driven content as possibly limited by observation. Launch-mode
-scenarios use Playwright's default Chromium switches, which disable this
-throttling.
+`requestAnimationFrame` and throttle timers. Passive captures, including
+screenshots, can succeed while animation positions, canvas frames and
+time-driven text are stale. Page visibility is unknown from these results.
+Repeated unchanged captures from a background window leave the cause unknown.
+Before interpreting timing, ask the user to bring the window to the foreground
+and capture again. Until then, report the observed content and flag possible
+background throttling.
 
 ## Fiddler Everywhere traffic debugging
 
