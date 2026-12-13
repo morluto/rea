@@ -26,6 +26,8 @@
 
 ### Fixes
 
+- Seed launched browser popups before their first script, match coverage by target identity, and retain initialization when named blank windows are reused across origins. [#19368](https://github.com/morluto/rea/pull/19368). Thanks @imawais004.
+
 - Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
 
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
