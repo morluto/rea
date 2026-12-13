@@ -67,7 +67,9 @@ export const comparePngScreenshots = (
         SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
     );
   const before = decodePng(beforePlan, "retained");
-  const after = decodePng(afterPlan, "temporary");
+  const after = beforePlan.bytes.equals(afterPlan.bytes)
+    ? before
+    : decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",

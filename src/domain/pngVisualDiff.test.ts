@@ -83,8 +83,15 @@ describe("PNG visual diff", () => {
         before: one,
         after: near,
         channel_threshold: 2,
-      }).status,
-    ).toBe("identical");
+      }),
+    ).toMatchObject({
+      status: "identical",
+      compared_pixels: 1,
+      changed_pixels: 0,
+      changed_ratio: 0,
+      maximum_channel_delta: 2,
+      mean_absolute_channel_delta: 0.5,
+    });
     expect(
       compareFixture({
         before: one,

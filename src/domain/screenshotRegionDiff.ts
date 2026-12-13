@@ -94,7 +94,14 @@ export const compareScreenshotRegions = (
   threshold: number,
   regions?: readonly WebScreenshotRegion[],
 ) => {
-  const full = compareRegion(before, after, threshold, fullImageRegion(before));
+  const pixelsEqual = before.rgba === after.rgba;
+  const full = compareRegion(
+    before,
+    after,
+    threshold,
+    fullImageRegion(before),
+    pixelsEqual,
+  );
   const { region: _region, ...metrics } = full;
   const context = {
     ...metrics,
@@ -102,7 +109,7 @@ export const compareScreenshotRegions = (
       ? {}
       : {
           region_diffs: regions.map((region) =>
-            compareRegion(before, after, threshold, region),
+            compareRegion(before, after, threshold, region, pixelsEqual),
           ),
         }),
   };
@@ -126,6 +133,7 @@ const compareRegion = (
   after: ScreenshotPixels,
   threshold: number,
   region: WebScreenshotRegion,
+  pixelsEqual: boolean,
 ): WebScreenshotRegionDiff => {
   let changedPixels = 0;
   let maximumDelta = 0;
@@ -134,7 +142,8 @@ const compareRegion = (
   let minY = region.y + region.height;
   let maxX = -1;
   let maxY = -1;
-  for (let y = region.y; y < region.y + region.height; y += 1) {
+  const lastRow = region.y + (pixelsEqual ? 0 : region.height);
+  for (let y = region.y; y < lastRow; y += 1) {
     for (let x = region.x; x < region.x + region.width; x += 1) {
       const offset = (y * before.width + x) * 4;
       let changed = false;
