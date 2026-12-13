@@ -106,6 +106,7 @@
 * **adb:** refuse device directories before pulling ([#15433](https://github.com/morluto/rea/issues/15433)) ([cad578e](https://github.com/morluto/rea/commit/cad578e74a637f01cf45a4954f9bda7eaedbea86))
 * **adb:** report listing pages as facts instead of partial coverage ([#15620](https://github.com/morluto/rea/issues/15620)) ([d59cfed](https://github.com/morluto/rea/commit/d59cfed040cc5190d584745d97c5d8c5b2700378))
 * **adb:** validate resolved launcher identity before starting apps ([#15420](https://github.com/morluto/rea/issues/15420)) ([4e4ad4c](https://github.com/morluto/rea/commit/4e4ad4cba3b24d65067596730848a94a048dedbe))
+* **agentenv:** distinguish incorrect guest file size reports ([#19363](https://github.com/morluto/rea/issues/19363)) ([111d543](https://github.com/morluto/rea/commit/111d543db4e31c6e37607a3099ac960ab3740804))
 * **agentenv:** reject COM0 and LPT0 bundle names ([#14971](https://github.com/morluto/rea/issues/14971)) ([b5ff2de](https://github.com/morluto/rea/commit/b5ff2dece25f6860288de894755d69521907c4ba))
 * **agentenv:** stop dry-run tarball reads on cancellation ([#15205](https://github.com/morluto/rea/issues/15205)) ([d0694fb](https://github.com/morluto/rea/commit/d0694fb5b7d8426d7c776f6ecc904f8e03839976))
 * **analysis-view:** bound retained byte entropy pages ([#19047](https://github.com/morluto/rea/issues/19047)) ([94de979](https://github.com/morluto/rea/commit/94de979ef72202c73606cec24335aa9b4569f6a1))
