@@ -529,8 +529,9 @@ it("names another provider for target_unsupported only from registry-offered ids
   expect(inferred.message).not.toContain("ghidra");
   expect(inferred.message).not.toContain("Choose another provider");
   expect(inferred.message).toContain(
-    "No other available provider has confirmed support for it.",
+    "No other available provider has confirmed support for it. Open a supported extracted binary.",
   );
+  expect(inferred.remediation.action).toBe(inferred.message);
 
   const offered = projectAnalysisError(
     new ProviderSelectionError({

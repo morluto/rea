@@ -538,12 +538,15 @@ describe("analysis provider registry: target_unsupported offered providers", () 
     });
     const projected = projectAnalysisError(selected.error);
     expect(projected.message).toContain(
-      "No other available provider has confirmed support for it.",
+      "No other available provider has confirmed support for it. Open a supported extracted binary.",
     );
     expect(projected.message).not.toContain("Choose another provider");
     expect(projected.message).not.toContain("ida");
     expect(projected.message).not.toContain("kuna");
     expect(projected.remediation.action).toBe(projected.message);
+    expect(projected.remediation.action).toContain(
+      "Open a supported extracted binary.",
+    );
     expect([...hopper.created, ...ida.created, ...kuna.created]).toEqual([]);
   });
 });
@@ -1176,12 +1179,12 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(failure.cause).toBe(refusal);
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
-      message: `${refusal.message} No other available provider has confirmed support for it.`,
+      message: `${refusal.message} No other available provider has confirmed support for it. Open a supported extracted binary.`,
       // The refusal's recovery comes from the target-failure table and names
       // the operation the refusing provider points to.
       remediation: {
         action:
-          "The selected target's fixture form is outside what resolve_analysis_profile reads. Use open_binary for this target. No other available provider has confirmed support for it.",
+          "The selected target's fixture form is outside what resolve_analysis_profile reads. Use open_binary for this target. No other available provider has confirmed support for it. Open a supported extracted binary.",
       },
       details: {
         selection_reason: "target_unsupported",
