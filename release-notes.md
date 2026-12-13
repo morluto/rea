@@ -194,6 +194,7 @@
 * **browser:** compare saved captures without a CDP provider ([#16756](https://github.com/morluto/rea/issues/16756)) ([ee76d1a](https://github.com/morluto/rea/commit/ee76d1a05a3da619e30dbabee6d54538aa29c7a5))
 * **browser:** disclose unobserved out-of-process frame coverage ([#18556](https://github.com/morluto/rea/issues/18556)) ([78765fc](https://github.com/morluto/rea/commit/78765fc7d15e28bf86da9cdd22d7493a80403bd3))
 * **browser:** name inspect_web_page when HTTP-only CDP fields reject ws ([#15880](https://github.com/morluto/rea/issues/15880)) ([105eec1](https://github.com/morluto/rea/commit/105eec1a8514e28e4e72bd44c0458e84727a4daa))
+* **browser:** name the HTTP-only CDP consumers in endpoint refusals ([#19397](https://github.com/morluto/rea/issues/19397)) ([a6426b3](https://github.com/morluto/rea/commit/a6426b3253eea67c57d4b503b13f1f7806f91d0d))
 * **browser:** redact literal credentials in browser scenarios unless retained ([#15347](https://github.com/morluto/rea/issues/15347)) ([2d17481](https://github.com/morluto/rea/commit/2d1748117e42d9d724cebcf74f9b1d534e76c410))
 * **browser:** reject overdue Electron action completions ([#19298](https://github.com/morluto/rea/issues/19298)) ([beffc15](https://github.com/morluto/rea/commit/beffc15d2c4e79fc4b4d0f4d4d22c5bf8b741737))
 * **build:** detect different locked dependency archives at the same version ([#19035](https://github.com/morluto/rea/issues/19035)) ([aa669a4](https://github.com/morluto/rea/commit/aa669a480bc57e8049fde0b2c05f8d660eea4769))
