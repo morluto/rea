@@ -1592,8 +1592,14 @@ it("applies one startup deadline and removes the private runtime", async () => {
 
   expect(result).toMatchObject({
     ok: false,
-    error: { kind: "timeout", timeoutMs: 30 },
+    error: {
+      kind: "timeout",
+      timeoutMs: 30,
+      diagnostics: { elapsed_ms: expect.any(Number) },
+    },
   });
+  if (!result.ok)
+    expect(result.error.diagnostics.elapsed_ms).toBeGreaterThanOrEqual(30);
   await expectRemoved(launcher.runtimeRoots[0]);
   await client.close();
   await expect(waitForExit(child)).resolves.toBe(true);

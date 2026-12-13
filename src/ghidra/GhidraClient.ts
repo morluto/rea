@@ -1116,6 +1116,11 @@ export class GhidraClient {
     primary: GhidraSessionError,
     deadline?: ProviderStartupDeadline,
   ): Promise<Result<never, GhidraSessionError>> {
+    const elapsedMs =
+      primary.kind === "timeout" &&
+      primary.message === GHIDRA_STARTUP_DEADLINE_ELAPSED
+        ? deadline?.timeoutElapsedMs
+        : undefined;
     const finalization = deadline?.finalize();
     await this.#drainOutputBounded(
       finalization?.signal,
@@ -1138,7 +1143,12 @@ export class GhidraClient {
       },
     );
     primary = await this.#withMemoryCgroupEvidence(
-      primary.withDiagnostics(refreshed.diagnostics, refreshed.message),
+      primary.withDiagnostics(
+        elapsedMs === undefined
+          ? refreshed.diagnostics
+          : { ...refreshed.diagnostics, elapsed_ms: elapsedMs },
+        refreshed.message,
+      ),
     );
     try {
       await this.#cleanup();
