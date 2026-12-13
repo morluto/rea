@@ -1,6 +1,5 @@
 import { constants as bufferConstants } from "node:buffer";
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
@@ -22,19 +21,6 @@ export const DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_APKTOOL_DECODE_OUTPUT_BYTES =
   bufferConstants.MAX_STRING_LENGTH;
 
-/** The decode output capture control, as the per-call parameter that raises it. */
-export const apktoolDecodeOutputLimit = (
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "producer_limits.output_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
-  default_value: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
-  applies_at: "next_call",
-});
 const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "car",
   "desk",

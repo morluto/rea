@@ -744,7 +744,7 @@ describe("workflow residual question retention", () => {
   });
 
   it("preserves registry failures rather than presenting a completed workflow", () => {
-    const error = new UnknownRegistryError("limit");
+    const error = new UnknownRegistryError("integrity");
     expect(
       recordWorkflowUnknowns({
         name: "trace_feature",

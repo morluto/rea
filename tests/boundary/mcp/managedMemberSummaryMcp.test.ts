@@ -14,10 +14,8 @@ import {
   parseEvidence,
   type Evidence,
 } from "../../../src/domain/evidence.js";
-import {
-  analysisViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { managedMemberSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import {
   managedMemberInspectionSchema,
   type ManagedMemberInspection,
@@ -30,6 +28,7 @@ import { createManagedStaticTestSession } from "../../fixtures/managedStaticSess
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 
 const COLLECTIONS = [
   "types",
@@ -48,6 +47,65 @@ const createHarness = async () => {
   onTestFinished(harness.close);
   return harness;
 };
+
+it("delivers complete oversized retained user strings and continues through MCP", async () => {
+  const original = MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members;
+  const report = managedMemberInspectionSchema.parse(
+    original.normalized_result,
+  );
+  const literals = [
+    {
+      token: "0x70000001",
+      offset: 1,
+      value: "é".repeat(ANALYSIS_VIEW_PAGE_BYTES / 2),
+    },
+    {
+      token: "0x70000002",
+      offset: ANALYSIS_VIEW_PAGE_BYTES + 10,
+      value: "next",
+    },
+  ];
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    original.provider,
+    {
+      operation: original.operation,
+      parameters: original.parameters,
+      result: {
+        ...report,
+        user_strings: { state: "complete", issues: [], literals },
+      },
+    },
+  );
+  const { client, session } = await createHarness();
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = async (offset: number) => {
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: {
+          kind: "managed-members",
+          collection: "user_strings",
+          offset,
+          limit: 2,
+        },
+      },
+    });
+    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    return analysisViewResultSchema.parse(
+      parseEvidence(reply.structuredContent).normalized_result,
+    );
+  };
+  const first = await read(0);
+  if (first.kind !== "managed-members") throw new Error("Expected member page");
+  expect(first.page.rows).toMatchObject([literals[0]]);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const last = await read(first.coverage.next_offset!);
+  if (last.kind !== "managed-members") throw new Error("Expected member page");
+  expect(last.page.rows).toMatchObject([literals[1]]);
+  expect(last.coverage).toMatchObject({ total: 2, next_offset: null });
+});
 
 type ToolDefinition = Awaited<
   ReturnType<ApplicationMcpHarness["client"]["listTools"]>
