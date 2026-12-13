@@ -84,6 +84,8 @@
 
 - Bound native load-image pages by their serialized size while retaining oversized observations, selected fields and source-order continuation. [#18566](https://github.com/morluto/rea/pull/18566). Thanks @ShuaixinHuang01.
 
+- Identify network endpoints called through proven Electron `net.fetch` and `net.request` methods, preserving uncertainty for unproven receivers. [#9534](https://github.com/morluto/rea/pull/9534). Thanks @pedrocormann.
+
 - Bound UF2 numbering diagnostics while preserving every group, count and payload. [#17914](https://github.com/morluto/rea/pull/17914). Thanks @Afloat16.
 
 - Report oversized JavaScript package wildcard substitutions as unavailable before allocation, preserving the selected target and source evidence. [#18589](https://github.com/morluto/rea/issues/18589).
