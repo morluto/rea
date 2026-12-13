@@ -91,12 +91,7 @@ export const readAnalysisSnapshot = async (
   } catch (cause: unknown) {
     if (signal?.aborted === true)
       return err(cancelledBy(READ_OPERATION, signal));
-    return err(
-      new EvidenceIntegrityError(snapshotValidationMessage(cause), {
-        cause,
-        ...validationIssueOptions(cause, []),
-      }),
-    );
+    return err(snapshotValidationError(cause));
   }
 };
 
@@ -163,21 +158,21 @@ export const writeAnalysisSnapshot = async (
   try {
     encoded = serializeAnalysisSnapshot(snapshot);
   } catch (cause: unknown) {
-    return err(
-      new EvidenceIntegrityError(snapshotValidationMessage(cause), {
-        cause,
-        ...validationIssueOptions(cause, []),
-      }),
-    );
+    return err(snapshotValidationError(cause));
   }
   return writeTextFile(encoded, path, overwrite, resources);
 };
 
-const snapshotValidationMessage = (cause: unknown): string => {
-  if (cause instanceof z.ZodError)
-    return `Analysis snapshot validation failed ${describeValidationFailure(cause)}`;
+const snapshotValidationError = (cause: unknown): EvidenceIntegrityError => {
   // The Evidence format owner's refusal carries the recreate guidance.
-  return cause instanceof TypeError || isUnsupportedEvidenceFormat(cause)
-    ? cause.message
-    : "Analysis snapshot validation failed";
+  const message =
+    cause instanceof z.ZodError
+      ? `Analysis snapshot validation failed ${describeValidationFailure(cause)}`
+      : cause instanceof TypeError || isUnsupportedEvidenceFormat(cause)
+        ? cause.message
+        : "Analysis snapshot validation failed";
+  return new EvidenceIntegrityError(message, {
+    cause,
+    ...validationIssueOptions(cause, []),
+  });
 };

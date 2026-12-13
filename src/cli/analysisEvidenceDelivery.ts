@@ -12,6 +12,7 @@ import { recordCliDeliveredEvidence } from "./cliResultControls.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import {
   isImmutableEvidence,
+  indexEvidenceById,
   parseEvidence,
   withEvidenceCallerInputPath,
   type Evidence,
@@ -133,6 +134,9 @@ export const deliverCliAnalysisEvidence = async (
     signal,
     detail,
     evidenceOutput,
+    ...(input.callerInputPath === undefined
+      ? {}
+      : { callerInputPath: input.callerInputPath }),
     ...(input.sensitiveValues === undefined
       ? {}
       : { sensitiveValues: input.sensitiveValues }),
@@ -425,6 +429,7 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
+    inputPath: input.callerInputPath,
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
         ? sensitiveCachePathReason
@@ -869,11 +874,10 @@ const prepareDeliveredEvidence = async (
       delivered: selected,
     });
   const records = [
-    ...new Map(
-      [...(input.sourceEvidence ?? []), ...inspectionSources.value].map(
-        (record) => [record.evidence_id, record],
-      ),
-    ).values(),
+    ...indexEvidenceById([
+      ...(input.sourceEvidence ?? []),
+      ...inspectionSources.value,
+    ]).values(),
   ];
   // Sealed records already carry authentication; mutable producers still need
   // the writer's allocation admission before publication.

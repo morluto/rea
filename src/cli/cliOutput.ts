@@ -131,15 +131,18 @@ export const parseCliOutputArguments = (
 
 /**
  * Whether the caller asked for the result document rather than terminal
- * presentation: a selected format, the full-output envelope, or a token count.
+ * presentation, for example by choosing a format or selecting result fields.
  */
 export const structuredOutputRequested = (
   controls: Pick<
     ParsedCliOutputArguments,
-    "formatExplicit" | "fullOutput" | "tokenCount"
+    "formatExplicit" | "fullOutput" | "tokenCount" | "filterOutput"
   >,
 ): boolean =>
-  controls.formatExplicit || controls.fullOutput || controls.tokenCount;
+  controls.formatExplicit ||
+  controls.fullOutput ||
+  controls.tokenCount ||
+  controls.filterOutput !== undefined;
 
 /**
  * Read effective output controls from one invocation's global arguments. The
@@ -292,6 +295,8 @@ const validateCliOutputControls = (
       {
         unclosed_slice:
           "The --filter-output expression has a slice without a closing ]. Close the slice or remove --filter-output.",
+        unexpected_slice_close:
+          "The --filter-output expression has a closing ] without a matching [. Remove the extra ] or remove --filter-output.",
         extra_slice_bounds:
           "The --filter-output expression has a slice with more than two bounds. Use [start,end].",
         invalid_slice_bound:

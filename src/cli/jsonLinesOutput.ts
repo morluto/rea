@@ -8,13 +8,13 @@ import {
   type AnalysisErrorProjection,
 } from "../domain/analysisErrorProjection.js";
 import {
-  jsonLineParts,
   jsonLinesErrorRecord,
   jsonLinesParts,
   jsonLinesRecords,
   prepareJsonLines,
 } from "./jsonLines.js";
 import {
+  jsonLineParts,
   writeJsonOutput,
   writeOutputParts,
   writeOutputText,

@@ -538,9 +538,11 @@ export const registrationPersistenceDetail = (
   const packageDetail =
     msix === undefined
       ? undefined
-      : client.configPath === msix.privateConfigPath
-        ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this package-private file instead of ${msix.appDataConfigPath}.`
-        : `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file until it saves its own copy at ${msix.privateConfigPath}.`;
+      : client.configPath === msix.dataConfigPath
+        ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which keeps its data in ${dirname(msix.dataConfigPath)} and reads this file instead of ${msix.privateConfigPath} or ${msix.appDataConfigPath}.`
+        : client.configPath === msix.privateConfigPath
+          ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this package-private file instead of ${msix.appDataConfigPath}.`
+          : `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file until it saves its own copy at ${msix.privateConfigPath}.`;
   const quitDetail =
     client.quitBeforeSetup === true
       ? `Quit ${name} fully before approving; closing its window is not enough. A running ${name} can rewrite this file from memory and drop the registration. Start it again after setup.`
@@ -588,12 +590,17 @@ export const registrationWriteBlocker = (
   if (msix === undefined || msix.processView === "direct") return undefined;
   const name = client.displayName ?? client.name;
   if (msix.processView === "redirected")
-    return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${msix.privateConfigPath} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
-  // Registration writes the configuration the app reads; uninstall cleans both files.
+    return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${msix.dataConfigPath ?? msix.privateConfigPath} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
+  // Registration writes the configuration the app reads; uninstall cleans every file it can read.
+  const readable = [
+    ...(msix.dataConfigPath === undefined ? [] : [msix.dataConfigPath]),
+    msix.privateConfigPath,
+    msix.appDataConfigPath,
+  ];
   const manualEdit =
     operation !== "uninstall"
       ? `Add REA's entry to ${client.configPath} by hand`
-      : `Remove REA's entry by hand from each of ${msix.privateConfigPath} and ${msix.appDataConfigPath} that has one`;
+      : `Remove REA's entry by hand from each of ${readable.slice(0, -1).join(", ")} and ${readable.at(-1) ?? ""} that has one`;
   return `REA cannot tell whether ${name}'s MSIX package ${msix.packageFamilyName} started this process, because no private file under ${dirname(dirname(msix.privateConfigPath))} could be compared with ${dirname(dirname(msix.appDataConfigPath))}, and a ${name} that started it would overwrite the change from memory. ${manualEdit} while ${name} is fully quit, or rerun ${operation} from a terminal that ${name} did not start once REA can compare a private file there.`;
 };
 
@@ -1625,16 +1632,22 @@ export const supportedClients = (
       ? definitions
       : definitions.filter(({ name }) => name === only);
   return selected.map((definition) => {
+    const pathErrorRow = (
+      configPath: string,
+      configPathError: string,
+    ): SetupClient => ({
+      name: definition.name,
+      registrationProfile: definition.registrationProfile,
+      displayName: definition.displayName,
+      format: definition.format,
+      configPath,
+      configPathError,
+    });
     try {
       const location = resolveLocation(definition, context);
       if (!location.ok)
         return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: location.error.path,
-          configPathError: location.error.message,
+          ...pathErrorRow(location.error.path, location.error.message),
           ...(location.error.msixPackage === undefined
             ? {}
             : { msixPackage: location.error.msixPackage }),
@@ -1648,14 +1661,7 @@ export const supportedClients = (
             )
           : undefined;
       if (kiroAgents !== undefined && !kiroAgents.ok)
-        return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: kiroAgents.error.path,
-          configPathError: kiroAgents.error.detail,
-        };
+        return pathErrorRow(kiroAgents.error.path, kiroAgents.error.detail);
       const userOverridePaths =
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
@@ -1728,23 +1734,12 @@ export const supportedClients = (
       };
     } catch (cause: unknown) {
       if (cause instanceof HermesClientPathError)
-        return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: cause.path,
-          configPathError: cause.message,
-        };
+        return pathErrorRow(cause.path, cause.message);
       if (definition.name !== "pi") throw cause;
-      return {
-        name: definition.name,
-        registrationProfile: definition.registrationProfile,
-        displayName: definition.displayName,
-        format: definition.format,
-        configPath: env.PI_CODING_AGENT_DIR ?? "",
-        configPathError: `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
-      };
+      return pathErrorRow(
+        env.PI_CODING_AGENT_DIR ?? "",
+        `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
+      );
     }
   });
 };

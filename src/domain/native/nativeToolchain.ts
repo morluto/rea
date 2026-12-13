@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { z } from "zod";
 import { coverageStatusSchema } from "../coverage.js";
 import {
@@ -480,11 +481,9 @@ export interface ToolchainMarkerHit {
 const MARKERS_BY_EXACT = new Map<string, ToolchainMarkerDefinition[]>();
 const OTHER_MARKERS: ToolchainMarkerDefinition[] = [];
 for (const marker of TOOLCHAIN_MARKERS) {
-  if (marker.match.kind === "exact") {
-    const list = MARKERS_BY_EXACT.get(marker.match.text) ?? [];
-    list.push(marker);
-    MARKERS_BY_EXACT.set(marker.match.text, list);
-  } else OTHER_MARKERS.push(marker);
+  if (marker.match.kind === "exact")
+    appendToMapList(MARKERS_BY_EXACT, marker.match.text, marker);
+  else OTHER_MARKERS.push(marker);
 }
 
 const isSymbolKind = (kind: ToolchainMarkerKind): boolean =>

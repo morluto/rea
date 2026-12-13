@@ -10,7 +10,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, matchesGlob, relative, sep } from "node:path";
+import { dirname, join, matchesGlob, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import ts from "typescript6";
@@ -225,6 +225,14 @@ it.each([
   ["tests/support/analysis-efficiency/test_catalog_eval.py", "python"],
   ["scripts/run-python-tests.py", "python"],
   ["scripts/verify-browser-request.mjs", "browser"],
+  ["scripts/verify-screenshot-regions.mjs", "browser"],
+  ["scripts/fixtures/visual-coding-page.html", "browser"],
+  ["src/domain/pngVisualDiff.ts", "browser"],
+  ["src/domain/screenshotRegion.ts", "browser"],
+  ["src/domain/screenshotRegionDiff.ts", "browser"],
+  ["src/application/BrowserEvidence.ts", "browser"],
+  ["src/contracts/browserToolContracts.ts", "browser"],
+  ["src/cli/browserAdvancedCommands.ts", "browser"],
   ["scripts/lib/browser-request-e2e.mjs", "browser"],
   ["scripts/fixtures/browser-request-site.mjs", "browser"],
   ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
@@ -269,6 +277,10 @@ it.each([
   ["src/server/browserToolBindings.ts", "web_runtime"],
   ["src/go/GoBinaryProvider.ts", "go_binary"],
   ["scripts/verify-go-binary.mjs", "go_binary"],
+  // The real Rizin gates' own helpers import this shared process owner, so
+  // it selects the Rizin lane even on the fast tier's shared boundary.
+  ["src/process/ownedDebuggerSession.ts", "rizin_provider"],
+  ["src/process/ownedDebuggerSession.ts", "reverse_tools"],
   ["bridge/android/ReaJadxBridge.java", "android_metadata"],
   ["src/android/JadxRelease.ts", "android_metadata"],
   [
@@ -282,6 +294,32 @@ it.each([
   expect(await classifyPaths([path])).toMatchObject({
     [scope]: true,
   });
+});
+
+it("selects the real Rizin lane for its gates and every file they import", async () => {
+  const root = new URL("../../../", import.meta.url);
+  const workflow = await readFile(
+    new URL(".github/workflows/real-rizin.yml", root),
+    "utf8",
+  );
+  const gates = [...new Set(workflow.match(/tests\/\S+\.test\.ts/gu))];
+  expect(gates).not.toEqual([]);
+  const inputs = new Set(gates);
+  for (const gate of gates)
+    for (const { fileName } of ts.preProcessFile(
+      await readFile(new URL(gate, root), "utf8"),
+    ).importedFiles)
+      if (fileName.startsWith("."))
+        inputs.add(
+          posix
+            .join(posix.dirname(gate), fileName)
+            .replace(/\.(m?)js$/u, ".$1ts"),
+        );
+  const unselected: string[] = [];
+  for (const input of inputs)
+    if ((await classifyPaths([input])).rizin_provider !== true)
+      unselected.push(input);
+  expect(unselected).toEqual([]);
 });
 
 it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
@@ -827,6 +865,29 @@ it("does not charge a documentation PR for unrelated implementation updates on m
   });
 });
 
+it.each(["modify", "delete", "rename"])(
+  "keeps the packaged portable guide on the package lane after %s",
+  async (operation) => {
+    const { directory } = await fixture();
+    const path = "docs/getting-started/portable-windows.md";
+    const base = await change(directory, [path], "Portable artifact input\n");
+    if (operation === "modify")
+      await writeFile(join(directory, path), "Updated portable guide\n");
+    else if (operation === "delete") await rm(join(directory, path));
+    else await rename(join(directory, path), join(directory, "docs/moved.md"));
+    const head = await commit(directory);
+    expect(await classify(directory, base, head)).toMatchObject({
+      code: true,
+      package: true,
+      runtime: true,
+      docs: true,
+      apple: false,
+      browser: false,
+      evm: false,
+    });
+  },
+);
+
 it.each([
   "src/gdb/GdbSessionManager.ts",
   "src/rizin/RizinDebugSessionManager.ts",
@@ -1366,6 +1427,18 @@ it.each([
     },
   ],
   [
+    "scripts/verify-real-ghidra-arm.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "src/application/ArmElfAttributes.ts",
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
+  ],
+  [
     "scripts/verify-ghidra-bridge-sources.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
   ],
@@ -1570,6 +1643,38 @@ it.each([
     { code: true, runtime: true, package: true, javascript_recovery: true },
   ],
   ["install.sh", { code: true, runtime: true, package: true, evm: false }],
+  [
+    "scripts/package-portable-windows.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/verify-portable-windows.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/lib/portable-dependencies.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/lib/portable-inventory.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/lib/portable-launcher.ps1",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "tests/process-global/runnerCancellation.test.ts",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "tests/process-global/portableCommand.test.ts",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "tests/process-global/portableInventory.test.ts",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
   [
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     {
@@ -1918,6 +2023,7 @@ it.each([
   ["web_runtime", "real-web-runtime"],
   ["web_source_map", "real-web-source-map"],
   ["agentenv", "real-agentenv"],
+  ["rizin_provider", "real-rizin"],
   ["nativeaot", "nativeaot-fixtures"],
   ["ghidra_bridge", "ghidra-bridge-sources"],
   ["website", "website-check"],
@@ -2421,6 +2527,12 @@ it("owns every explicit native-host test path with the lane that runs it", async
     );
   expect(listed("apple-artifacts").length).toBeGreaterThan(0);
   expect(listed("windows-curated").length).toBeGreaterThan(0);
+  expect(listed("windows-curated")).toContain(
+    "tests/process-global/portableCommand.test.ts",
+  );
+  expect(listed("windows-curated")).toContain(
+    "tests/process-global/portableInventory.test.ts",
+  );
   expect(unowned("apple-artifacts", "apple")).toEqual([]);
   expect(unowned("windows-curated", "package")).toEqual([]);
 });

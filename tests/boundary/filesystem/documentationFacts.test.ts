@@ -1,10 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, matchesGlob } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { join, matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 import {
   LIVING_PROSE_ROOTS,
@@ -18,24 +19,17 @@ const root = fileURLToPath(new URL("../../..", import.meta.url));
 describe("literal tool counts", () => {
   it("refuses catalog-size restatements in living prose only", async () => {
     const directory = await createTestTempDirectory("rea-tool-count-facts-");
-    const write = async (path: string, content: string) => {
-      await mkdir(dirname(join(directory, path)), { recursive: true });
-      await writeFile(join(directory, path), content);
-    };
-    await write("README.md", "REA exposes 255 tools.\n");
-    await write(
-      "docs/guides/a.md",
-      "One line.\nThe client saw all 1,024 MCP tools.\nIt registered 0 tools.\n",
-    );
-    await write("website/public/index.html", "<p>240 public tools</p>");
-    await write("docs/guides/rea.md", "The client saw 207 REA tools.\n");
-    await write(
-      "docs/.vitepress/dist/verification/run.html",
-      "<p>234 tools</p>",
-    );
-    await write("docs/verification/run.md", "The catalog had 240 tools.\n");
-    await write("docs/releases/1.0.md", "Adds 12 tools.\n");
-    await write("docs/guides/b.md", "Six initial tools, then 34 loaded.\n");
+    await writeFixtureFiles(directory, {
+      "README.md": "REA exposes 255 tools.\n",
+      "docs/guides/a.md":
+        "One line.\nThe client saw all 1,024 MCP tools.\nIt registered 0 tools.\n",
+      "website/public/index.html": "<p>240 public tools</p>",
+      "docs/guides/rea.md": "The client saw 207 REA tools.\n",
+      "docs/.vitepress/dist/verification/run.html": "<p>234 tools</p>",
+      "docs/verification/run.md": "The catalog had 240 tools.\n",
+      "docs/releases/1.0.md": "Adds 12 tools.\n",
+      "docs/guides/b.md": "Six initial tools, then 34 loaded.\n",
+    });
     await expect(literalToolCountIssues(directory)).resolves.toEqual([
       'README.md:1: literal tool count "255 tools"; link the generated catalog instead',
       'docs/guides/a.md:2: literal tool count "1,024 MCP tools"; link the generated catalog instead',
@@ -78,7 +72,8 @@ describe("literal tool counts", () => {
 describe("translated README facts", () => {
   it("keeps translated readmes linked to canonical setup and tool details", async () => {
     const directory = await createTestTempDirectory("rea-readme-facts-");
-    const translatedPath = join(directory, "docs/readme/README_zh.md");
+    const readme = "docs/readme/README_zh.md";
+    const translatedPath = join(directory, readme);
     const links = [
       "[Agents](docs/getting-started/installation.md#supported-agents)",
       "[MCP](docs/getting-started/installation.md#mcp-registry)",
@@ -90,14 +85,13 @@ describe("translated README facts", () => {
     const translated = links
       .replaceAll("docs/", "../")
       .replace("rea.tools/guides/", "rea.tools/zh-CN/guides/");
-    await mkdir(dirname(translatedPath), { recursive: true });
-    await mkdir(join(directory, "website/locales"), { recursive: true });
-    await writeFile(join(directory, "README.md"), links);
-    await writeFile(translatedPath, translated);
-    await writeFile(
-      join(directory, "website/locales/languages.json"),
-      JSON.stringify([{ code: "zh-CN", readme: "docs/readme/README_zh.md" }]),
-    );
+    await writeFixtureFiles(directory, {
+      "README.md": links,
+      [readme]: translated,
+      "website/locales/languages.json": JSON.stringify([
+        { code: "zh-CN", readme },
+      ]),
+    });
     await expect(readmeFactIssues(directory)).resolves.toEqual([]);
     for (const [original, changed] of [
       ["#supported-agents", "#missing-agents"],

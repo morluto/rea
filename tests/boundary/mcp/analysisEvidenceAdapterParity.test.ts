@@ -145,6 +145,27 @@ const authoredResults = new Map<string, JsonValue>([
       complete: false,
     },
   ],
+  [
+    "search_instructions",
+    {
+      matches: [],
+      searched: {
+        scope: "program",
+        ranges: [],
+        skipped: [],
+        instructions: 0,
+        first: null,
+        last: null,
+      },
+      budget: {
+        setting: "ghidra.instruction_search_max_instructions",
+        max_instructions: 1,
+      },
+      truncated: false,
+      complete: true,
+      next_cursor: null,
+    },
+  ],
   ["observe_native_ui", nativeUiResult],
   [
     "capture_native_ui_scenario",
