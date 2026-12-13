@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { byteBoundedList } from "../boundedList.js";
 import {
   autoitAutohotkeyFieldsSchema,
   autoitAutohotkeySchema,
@@ -20,7 +21,19 @@ import {
 } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
+/** Serialized bytes of each list; together at most half the default 32 KiB agent budget. */
+const SCRIPT_LIST_BYTES = 12 * 1024;
+const CONTAINER_LIST_BYTES = 3 * 1024;
+const PACKER_SECTION_BYTES = 1024;
+
 const count = z.int().nonnegative();
+
+const boundedItems = <Item extends z.ZodType>(item: Item, bytes: number) =>
+  z
+    .strictObject({ items: z.array(item), omitted: count })
+    .describe(
+      `Leading items within ${String(bytes)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
+    );
 
 /**
  * Verdict, containers and script facts; script text stays in the parent,
@@ -32,11 +45,17 @@ export const autoitAutohotkeySummarySchema = autoitAutohotkeyFieldsSchema
     format: true,
     architecture: true,
     verdict: true,
-    autoit_containers: true,
-    packer_sections: true,
   })
   .extend({
-    autohotkey_scripts: z.array(
+    autoit_containers: boundedItems(
+      autoitAutohotkeyFieldsSchema.shape.autoit_containers.element,
+      CONTAINER_LIST_BYTES,
+    ),
+    packer_sections: boundedItems(
+      autoitAutohotkeyFieldsSchema.shape.packer_sections.element,
+      PACKER_SECTION_BYTES,
+    ),
+    autohotkey_scripts: boundedItems(
       z.strictObject({
         resource:
           autoitAutohotkeyFieldsSchema.shape.autohotkey_scripts.element.shape
@@ -52,6 +71,7 @@ export const autoitAutohotkeySummarySchema = autoitAutohotkeyFieldsSchema
         /** Text lines; null when the report has no text for the script. */
         lines: count.nullable(),
       }),
+      SCRIPT_LIST_BYTES,
     ),
     limitation_count: count,
   });
@@ -79,18 +99,27 @@ export const projectAutoitAutohotkeyView = (
     format: report.format,
     architecture: report.architecture,
     verdict: report.verdict,
-    autoit_containers: report.autoit_containers,
-    packer_sections: report.packer_sections,
-    autohotkey_scripts: report.autohotkey_scripts.map((script) => ({
-      resource: script.resource,
-      offset: script.offset,
-      bytes: script.bytes,
-      sha256: script.sha256,
-      compiler_version: script.compiler_version,
-      encoding: script.encoding,
-      text_omitted: script.text_omitted,
-      lines: lineCount(script),
-    })),
+    autoit_containers: byteBoundedList(
+      report.autoit_containers,
+      CONTAINER_LIST_BYTES,
+    ),
+    packer_sections: byteBoundedList(
+      report.packer_sections,
+      PACKER_SECTION_BYTES,
+    ),
+    autohotkey_scripts: byteBoundedList(
+      report.autohotkey_scripts.map((script) => ({
+        resource: script.resource,
+        offset: script.offset,
+        bytes: script.bytes,
+        sha256: script.sha256,
+        compiler_version: script.compiler_version,
+        encoding: script.encoding,
+        text_omitted: script.text_omitted,
+        lines: lineCount(script),
+      })),
+      SCRIPT_LIST_BYTES,
+    ),
     limitation_count: report.limitations.length,
   };
   return ok({

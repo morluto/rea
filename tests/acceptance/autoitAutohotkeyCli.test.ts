@@ -107,14 +107,17 @@ cliTest(
       .parse(reply.json);
     expect(budgeted.summary.normalized_result.summary).toMatchObject({
       verdict: { compiler: "autohotkey" },
-      autohotkey_scripts: [
-        {
-          compiler_version: "1.1.37.01",
-          encoding: "utf-8",
-          lines: 4001,
-          bytes: Buffer.byteLength(text),
-        },
-      ],
+      autohotkey_scripts: {
+        items: [
+          {
+            compiler_version: "1.1.37.01",
+            encoding: "utf-8",
+            lines: 4001,
+            bytes: Buffer.byteLength(text),
+          },
+        ],
+        omitted: 0,
+      },
       limitation_count: 3,
     });
     expect(reply.stdout).not.toContain("MsgBox, line");
@@ -131,5 +134,49 @@ cliTest(
         parent_evidence_id: budgeted.delivery.evidence_id,
       },
     });
+  },
+);
+
+cliTest(
+  "keeps the summary within the agent budget for an image with many scripts",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-autoit-ahk-cli-many-");
+    const path = join(root, "many.exe");
+    const scripts = 400;
+    await writeFile(
+      path,
+      peResourceFixture(
+        false,
+        Array.from({ length: scripts }, (_unused, language) => ({
+          type: 10,
+          name: ">AUTOHOTKEY SCRIPT<",
+          language,
+          payload: Buffer.from(`MsgBox ${String(language)}`),
+        })),
+        131_072,
+      ).bytes,
+    );
+    const reply = await cli.run({
+      delivery: "budgeted",
+      arguments: ["inspect-autoit-autohotkey", path, "--json"],
+    });
+    expect(reply.exitCode, reply.stderr).toBe(0);
+    expect(Buffer.byteLength(reply.stdout)).toBeLessThan(32 * 1024);
+    const { autohotkey_scripts: listed } = z
+      .object({
+        summary: z.object({
+          normalized_result: z.object({
+            summary: z.object({
+              autohotkey_scripts: z.object({
+                items: z.array(z.unknown()),
+                omitted: z.number(),
+              }),
+            }),
+          }),
+        }),
+      })
+      .parse(reply.json).summary.normalized_result.summary;
+    expect(listed.items.length).toBeGreaterThan(0);
+    expect(listed.omitted).toBe(scripts - listed.items.length);
   },
 );

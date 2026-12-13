@@ -89,7 +89,9 @@ Without `detail`, the result is the complete Evidence when it fits the agent
 result budget. A larger result, usually a long script, is retained and
 replaced by a summary with the verdict, containers, packer sections and each
 script's resource, range, digest, compiler version, encoding and line count,
-without its text. `inspect_analysis_view` with kind `evidence-json` pages the
+without its text. Each of those lists is `items` and `omitted`: the leading
+rows that fit a fixed share of the summary, and how many more the complete
+record holds. `inspect_analysis_view` with kind `evidence-json` pages the
 complete record. Pass `detail: "complete"` to return it directly.
 
 `max_file_bytes` (default 64 MiB) bounds the bytes read: the headers, the
