@@ -56,33 +56,6 @@ export const renderCliDocument = (
   format === "json" || format === "jsonl"
     ? [...jsonOutputParts(value, format, stdoutIsTerminal)].join("")
     : `${formatCliOutput(value, format)}\n`;
-/**
- * Validate a spaced output-flag value before Incur dispatch. REA narrows token
- * coordinates to nonnegative safe integers so slice metadata remains coherent.
- */
-export const cliOutputValueRejection = (
-  flag: string,
-  value: string,
-): string | undefined => {
-  if (flag === "--format")
-    return CLI_OUTPUT_FORMAT_SET.has(value)
-      ? undefined
-      : `Invalid format: "${value}". Expected one of: ${[...CLI_OUTPUT_FORMAT_SET].join(", ")}`;
-  if (flag === "--columns") {
-    const columns = value.split(",").map((column) => column.trim());
-    return columns.length > 0 &&
-      columns.every((column) => column.length > 0) &&
-      new Set(columns).size === columns.length
-      ? undefined
-      : `Invalid value for --columns: "${value}". Expected unique, nonempty comma-separated column names.`;
-  }
-  if (
-    (flag === "--token-limit" || flag === "--token-offset") &&
-    (!/^[0-9]+$/u.test(value) || !Number.isSafeInteger(Number(value)))
-  )
-    return `Invalid value for ${flag}: "${value}". Expected a nonnegative safe integer.`;
-  return undefined;
-};
 
 export type CliOutputArgumentValidation =
   | { readonly ok: true }
@@ -131,15 +104,18 @@ export const parseCliOutputArguments = (
 
 /**
  * Whether the caller asked for the result document rather than terminal
- * presentation: a selected format, the full-output envelope, or a token count.
+ * presentation, for example by choosing a format or selecting result fields.
  */
 export const structuredOutputRequested = (
   controls: Pick<
     ParsedCliOutputArguments,
-    "formatExplicit" | "fullOutput" | "tokenCount"
+    "formatExplicit" | "fullOutput" | "tokenCount" | "filterOutput"
   >,
 ): boolean =>
-  controls.formatExplicit || controls.fullOutput || controls.tokenCount;
+  controls.formatExplicit ||
+  controls.fullOutput ||
+  controls.tokenCount ||
+  controls.filterOutput !== undefined;
 
 /**
  * Read effective output controls from one invocation's global arguments. The
@@ -188,19 +164,26 @@ export const readCliOutputArguments = (
       missingValue ??= argument;
       continue;
     }
-    const rejection = cliOutputValueRejection(argument, value);
-    if (rejection !== undefined) {
-      invalidValue ??= rejection;
-      continue;
+    if (argument === "--format") {
+      if (isCliOutputFormat(value)) {
+        format = value;
+        formatExplicit = true;
+      } else
+        invalidValue ??= `Invalid format: "${value}". Expected one of: ${[...CLI_OUTPUT_FORMAT_SET].join(", ")}`;
+    } else if (argument === "--filter-output") {
+      filterOutput = value;
+    } else if (argument === "--columns") {
+      const names = value.split(",").map((column) => column.trim());
+      if (names.includes("") || new Set(names).size !== names.length)
+        invalidValue ??= `Invalid value for --columns: "${value}". Expected unique, nonempty comma-separated column names.`;
+      else columns = names;
+    } else if (argument === "--token-limit" || argument === "--token-offset") {
+      const count = /^[0-9]+$/u.test(value) ? Number(value) : Number.NaN;
+      if (!Number.isSafeInteger(count))
+        invalidValue ??= `Invalid value for ${argument}: "${value}". Expected a nonnegative safe integer.`;
+      else if (argument === "--token-limit") tokenLimit = count;
+      else tokenOffset = count;
     }
-    if (argument === "--format" && isCliOutputFormat(value)) {
-      format = value;
-      formatExplicit = true;
-    } else if (argument === "--filter-output") filterOutput = value;
-    else if (argument === "--columns")
-      columns = value.split(",").map((column) => column.trim());
-    else if (argument === "--token-limit") tokenLimit = Number(value);
-    else if (argument === "--token-offset") tokenOffset = Number(value);
   }
   const parseError = invalidValue !== undefined;
   const controls: CliOutputControls = {
@@ -235,8 +218,7 @@ export const readCliOutputArguments = (
       !parseError &&
       missingValue === undefined &&
       format !== "csv" &&
-      format !== "tsv" &&
-      isCliOutputFormat(format)
+      format !== "tsv"
         ? format
         : undefined,
   };
@@ -292,6 +274,8 @@ const validateCliOutputControls = (
       {
         unclosed_slice:
           "The --filter-output expression has a slice without a closing ]. Close the slice or remove --filter-output.",
+        unexpected_slice_close:
+          "The --filter-output expression has a closing ] without a matching [. Remove the extra ] or remove --filter-output.",
         extra_slice_bounds:
           "The --filter-output expression has a slice with more than two bounds. Use [start,end].",
         invalid_slice_bound:

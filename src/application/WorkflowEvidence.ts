@@ -20,7 +20,10 @@ import type {
 import { err, ok } from "../domain/result.js";
 import type { EnhancedResult } from "./EnhancedToolTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisError,
+  PartialObservationEnvelope,
+} from "../domain/analysisErrorBase.js";
 import type { WorkflowSnapshotRecordInput } from "./binary/BinarySessionRecords.js";
 import {
   analysisProfileSchema,
@@ -454,7 +457,7 @@ export const retainPartialWorkflowEvidence = (
         admitted.error._tag === "AnalysisResourceConstraintError"
           ? "insufficient-authentication-headroom"
           : "recovery-input-invalid",
-    });
+    } satisfies PartialObservationEnvelope);
     return;
   }
   const evidence = createObservedWorkflowEvidence(context, outcome.partial);

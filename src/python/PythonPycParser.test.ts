@@ -12,6 +12,8 @@ import {
 } from "../domain/python/pythonPyc.js";
 import {
   marshalCode,
+  marshalInt32 as marshalInt,
+  marshalUnicode,
   marshalSmallTuple as tuple,
   pythonPycFixture,
   pythonPycHeader,
@@ -334,8 +336,6 @@ const marshalSlice = (
   flagged = false,
 ): Buffer =>
   Buffer.concat([Buffer.from([flagged ? 0xba : 0x3a]), start, stop, step]);
-const marshalInt = (value: number): Buffer =>
-  Buffer.concat([Buffer.from([0x69]), i32(value)]);
 const setOf = (...members: Buffer[]): Buffer =>
   Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
 const marshalFrozenset = (...members: Buffer[]): Buffer =>
@@ -492,8 +492,6 @@ const marshalLong = (digits: readonly number[], negative = false): Buffer =>
       return bytes;
     }),
   ]);
-const marshalUnicode = (bytes: Buffer): Buffer =>
-  Buffer.concat([Buffer.from([0x75]), u32(bytes.length), bytes]);
 const withConsts = (consts: Buffer[]): Buffer =>
   pythonPycWithCode(3531, "py311", { consts });
 const CO_VARARGS = 0x04;

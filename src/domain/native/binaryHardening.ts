@@ -134,6 +134,24 @@ const rowSchema = z.strictObject({
 });
 export type BinaryHardeningRow = z.infer<typeof rowSchema>;
 
+/** A directly observed hardening property with explicit nullable evidence fields. */
+export const observedHardeningRow = (
+  property: BinaryHardeningRow["property"],
+  state: BinaryHardeningRow["state"],
+  basis: string,
+  location: BinaryHardeningRow["location"] = null,
+  note: string | null = null,
+  nextProbe: string | null = null,
+): BinaryHardeningRow => ({
+  property,
+  state,
+  confidence: "observed",
+  basis,
+  location,
+  note,
+  next_probe: nextProbe,
+});
+
 const sliceSchema = z.strictObject({
   index: uint,
   // A failed FAT64 slice may declare an offset or size of 2^32 or more.

@@ -1,8 +1,10 @@
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
+import type { BoundedList } from "../boundedList.js";
 import { excerptEnd } from "../excerpt.js";
 import { ok, type Result } from "../result.js";
 import { z } from "zod";
+import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 import {
   pageViewCoverage,
   type AnalysisViewCoverage,
@@ -33,6 +35,20 @@ export const createSummaryTextBound = (maximum: number) => {
   };
 };
 
+/** Point to parent Evidence when a summary only includes part of a collection. */
+export const omissionNotice = (
+  { items, omitted }: BoundedList<unknown>,
+  subject: string,
+  evidenceId: string,
+  verb: "lists" | "omits" = "lists",
+): string[] => {
+  if (omitted <= 0) return [];
+  const count = verb === "lists" ? items.length : omitted;
+  return [
+    `The summary ${verb} ${String(count)} of ${String(items.length + omitted)} ${subject}; inspect parent Evidence ${evidenceId} for the rest.`,
+  ];
+};
+
 /** Exact text pages use UTF-16 code-unit offsets without splitting surrogate pairs. */
 export const analysisTextPageItemSchema = z.strictObject({
   text: z.string(),
@@ -53,19 +69,12 @@ export const analysisTextPage = (
   AnalysisError
 > => {
   const start = Math.min(offset, body.length);
-  const high = (n: number) => n >= 0xd800 && n <= 0xdbff;
-  const low = (n: number) => n >= 0xdc00 && n <= 0xdfff;
-  const splitsPair = (index: number) =>
-    index > 0 &&
-    index < body.length &&
-    high(body.charCodeAt(index - 1)) &&
-    low(body.charCodeAt(index));
-  if (splitsPair(start))
+  if (splitsSurrogatePair(body, start))
     return invalidAnalysisView(
       `${label} offset splits a UTF-16 surrogate pair.`,
     );
   let end = Math.min(start + limit, body.length);
-  if (end > start && splitsPair(end)) end--;
+  if (end > start && splitsSurrogatePair(body, end)) end--;
   if (end === start && start < body.length)
     return invalidAnalysisView(
       `Increase ${label.toLowerCase()} limit to include the next complete Unicode character.`,

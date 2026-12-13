@@ -38,10 +38,22 @@ export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
 
 /** Select one archive within the active bundle and optionally one named root. */
 export const keyedArchiveInputSchema = z.strictObject({
-  path: localPathStringSchema.default("."),
+  path: localPathStringSchema
+    .optional()
+    .describe(
+      'Archive path relative to the active app bundle; required for bundles. For a standalone archive, omit it or use "." or the archive basename.',
+    ),
   root: z.string().optional(),
   offset: z.number().int().min(0).default(0),
-  limit: z.number().int().min(1).max(20_000).default(20_000),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(20_000)
+    .default(256)
+    .describe(
+      "Maximum objects per page. Defaults to 256; page with offset and the result next_offset, up to 20000 per page.",
+    ),
 });
 const linkSchema = z.strictObject({
   source: z.int().nonnegative().nullable(),

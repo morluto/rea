@@ -6,7 +6,7 @@ import {
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
   completedStableArtifactObservation,
-  closeArtifactResources,
+  closeArtifactScope,
   projectOwnedArtifactInputFailure,
   translateArtifactFailure,
   type StableArtifactSnapshot,
@@ -194,8 +194,8 @@ export class VsixPackageProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       VSIX_PACKAGE_PROVIDER_IDENTITY,
       OPERATION,
     );
