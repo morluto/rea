@@ -85,6 +85,10 @@ import {
   androidDtboMetadataSchema,
   androidOtaPartitionMetadataSchema,
   androidOtaPayloadMetadataSchema,
+  arscDocumentMetadataSchema,
+  arscMetadataSchema,
+  axmlDocumentMetadataSchema,
+  axmlMetadataSchema,
   androidVbmetaEntryMetadataSchema,
   androidVbmetaDescriptorEntryMetadataSchema,
   androidVbmetaMetadataSchema,
@@ -152,6 +156,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   nodeSeaEntryMetadataSchema,
   hexRecordsMetadataSchema,
   hexRecordRegionMetadataSchema,
+  axmlMetadataSchema,
+  axmlDocumentMetadataSchema,
+  arscMetadataSchema,
+  arscDocumentMetadataSchema,
   uImageMetadataSchema,
   uImageEntryMetadataSchema,
   androidOtaPayloadMetadataSchema,
@@ -292,6 +300,12 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  arsc: "Its fields come from the table's own chunk stream, which content comparison covers.",
+  "arsc-document":
+    "The counts describe the decoded table projection, and length follows from them; the region's bytes are compared by content.",
+  axml: "Its fields come from the document's own chunk stream, which content comparison covers.",
+  "axml-document":
+    "The counts describe the decoded document, and length follows from them; the region's bytes are compared by content.",
   "dotnet-resources":
     "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
   /** Value identity that member bytes alone do not carry. */

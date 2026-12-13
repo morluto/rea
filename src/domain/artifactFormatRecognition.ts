@@ -4,6 +4,8 @@ import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
+import { hasArscHeader } from "./arscFormat.js";
+import { hasAxmlHeader } from "./axmlFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
@@ -92,6 +94,8 @@ export type RecognizedArtifactFormat = Extract<
   | "godot-pck"
   | "unityfs"
   | "wxapkg"
+  | "axml"
+  | "arsc"
   | "tar"
   | "ar"
   | "dotnet-resources"
@@ -279,6 +283,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       "wxapkg",
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
+    when("axml", hasAxmlHeader),
+    when("arsc", hasArscHeader),
     when("apple-img4", hasImage4Prefix),
     when("mql-program", hasMqlProgramMagic),
     // An invalid tar header is refused only after those magics: their own
