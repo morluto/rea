@@ -10,6 +10,7 @@ import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { hashStableRootArtifactHandle } from "./StableRootArtifact.js";
 import { targetDigestChangedFailure } from "./withArtifactTargetIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /** A positional reader for one slice of the descriptor bound to the target. */
 export interface MachoTargetSource {
@@ -103,14 +104,8 @@ export const withMachoTargetSource = <T>(
         bytes: initial.size,
         async readSlice(sliceOffset, sliceSize, offset, length) {
           if (
-            !Number.isSafeInteger(sliceOffset) ||
-            !Number.isSafeInteger(sliceSize) ||
-            !Number.isSafeInteger(offset) ||
-            !Number.isSafeInteger(length) ||
-            sliceOffset < 0 ||
-            sliceSize < 0 ||
-            offset < 0 ||
-            length < 0 ||
+            !isSafeByteRange(sliceOffset, sliceSize) ||
+            !isSafeByteRange(offset, length) ||
             sliceOffset > initial.size - sliceSize ||
             offset > sliceSize - length
           )

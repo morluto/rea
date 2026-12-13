@@ -673,6 +673,12 @@ non-TTY, and JSON modes without applying configuration changes.
 
 ## Released package and main
 
+For a Windows x64 directory with its own Node runtime and production
+dependencies, see [Windows portable preparation](portable-windows.md). The
+preparation machine needs the development toolchain; the resulting directory
+starts without npm on the destination machine. External analysis engines remain
+separate prerequisites.
+
 Repository main documents its current code and generated catalog. `@latest`
 selects the npm release, and managed MCP registrations bind the installation
 that performed setup. Installing newer instructions does not update a
@@ -2031,9 +2037,10 @@ The value is a comma-separated list of exact Ghidra analyzer names. A pre-script
 disables each name before auto-analysis, the analysis profile records the
 override in `analyzer_preset` (for example
 `ghidra-default+disabled:Objective-C Message Analyzer`), and a session fails to
-open when its committed profile and the setting differ. A name starts with a
-letter or digit and contains only letters, digits, spaces, periods, underscores,
-and hyphens; at most 32 names are admitted, each at most 120 characters.
+open when its committed profile and the setting differ. A name starts with an
+ASCII letter or digit and contains only ASCII letters, digits, spaces, periods,
+underscores, hyphens, and parentheses; at most 32 names are admitted, each at
+most 120 characters.
 
 The setting applies to every import in the REA server, but Ghidra registers
 format-specific analyzers, such as `Objective-C Message Analyzer` or

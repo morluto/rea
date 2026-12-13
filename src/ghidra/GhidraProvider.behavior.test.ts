@@ -103,6 +103,7 @@ import { GhidraProvider } from "./GhidraProvider.js";
 import type { GhidraExtensionResult } from "./extensions/GhidraExtensions.js";
 import { GhidraClient, type GhidraTargetSnapshot } from "./GhidraClient.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
+import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import {
   ghidraMissingProgramGuidance,
   ghidraProjectOwnerGuidance,
@@ -491,6 +492,50 @@ it("carries the inspected release identity into the production launcher", async 
   await client.close();
 });
 
+it("launches the installation that resolved the profile without probing Java again", async () => {
+  const base = installationHost();
+  let probes = 0;
+  const launchers: GhidraHeadlessLauncher[] = [];
+  const ghidra = provider(
+    {
+      ...base,
+      probeJava: (command, environment, options) => {
+        probes++;
+        return base.probeJava(command, environment, options);
+      },
+    },
+    (options) => {
+      launchers.push(options.launcher as GhidraHeadlessLauncher);
+      return {
+        start: () => Promise.resolve(ok(sessionInfo())),
+        callTool: () => Promise.resolve(ok(null)),
+        close: () => Promise.resolve(ok(null)),
+      };
+    },
+  );
+  const target = executableTarget("elf", "x86_64");
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok || resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const { profile, createClient } = resolved.value;
+  if (createClient === undefined)
+    throw new Error("Expected an installation-bound client factory");
+  expect(probes).toBe(1);
+
+  const bound = createClient(target, profile);
+  expect((await bound.execute("health", {})).ok).toBe(true);
+  await bound.close();
+  expect(probes).toBe(1);
+  expect(launchers).toHaveLength(1);
+
+  // Another target is not the resolved selection, so it inspects again.
+  const other = createClient(executableTarget("pe", "x86_64"), profile);
+  expect((await other.execute("health", {})).ok).toBe(true);
+  await other.close();
+  expect(probes).toBe(2);
+  await ghidra.closeOwnedResources();
+});
+
 describe("Ghidra provider", () => {
   it("commits DOS loader and real-mode language while retaining the CPU family", async () => {
     const ghidra = provider();
@@ -842,7 +887,7 @@ describe("Ghidra Mach-O slice support", () => {
       ]),
     );
   });
-  it("refuses universal targets whose selected slice cannot be enforced", () => {
+  it("admits universal targets with an admitted slice and refuses unenforceable ones", () => {
     const ghidra = provider();
     const universal: BinaryTarget = {
       path: "/tmp/fixture",
@@ -855,24 +900,75 @@ describe("Ghidra Mach-O slice support", () => {
     };
 
     expect(ghidra.inspectTargetSupport(universal)).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-      reason: expect.stringContaining("universal Mach-O"),
-      diagnostics: {
-        architecture: "arm64",
-        available_architectures: ["x86_64", "arm64"],
-      },
+      status: "supported",
     });
     expect(
       ghidra.inspectTargetSupport(executableTarget("mach-o", "arm64")),
     ).toMatchObject({ status: "supported" });
-
-    expect(
-      ghidra.inspectTargetSupport({
-        ...universal,
-        availableArchitectures: ["arm64"] as const,
-      }),
-    ).toMatchObject({ status: "supported" });
+    for (const unenforceable of [
+      { ...universal, availableArchitectures: ["x86_64"] as const },
+      {
+        path: universal.path,
+        sha256: universal.sha256,
+        kind: "executable",
+        format: "mach-o",
+        architecture: "arm64",
+        availableArchitectures: ["x86_64", "arm64"],
+      } satisfies BinaryTarget,
+    ])
+      expect(ghidra.inspectTargetSupport(unenforceable)).toMatchObject({
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: expect.stringContaining("universal Mach-O"),
+        diagnostics: {
+          architecture: "arm64",
+          available_architectures: unenforceable.availableArchitectures,
+        },
+      });
+  });
+  it("opens a selected project's universal Program under its container digest", async () => {
+    const root = await createTestTempDirectory("rea-universal-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    const options: GhidraClientOptions[] = [];
+    const ghidra = provider(
+      installationHost(),
+      (clientOptions) => {
+        options.push(clientOptions);
+        return {
+          start: async () => ok(sessionInfo()),
+          callTool: async () => ok(null),
+          close: async () => ok(null),
+        };
+      },
+      { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+    );
+    onTestFinished(async () => {
+      await ghidra.closeOwnedResources();
+    });
+    const target: BinaryTarget = {
+      path: "/tmp/fixture",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "mach-o-universal",
+      architecture: "arm64",
+      availableArchitectures: ["x86_64", "arm64"],
+      universalSlice: { offset: 0, size: 32 },
+    };
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok) throw resolved.error;
+    if (resolved.value.profile === null)
+      throw new Error("Expected a bound Ghidra profile");
+    const client = ghidra.createClient(target, resolved.value.profile);
+    await client.execute("list_procedures", {});
+    await client.close();
+    expect(options).toMatchObject([
+      {
+        existingProject: true,
+        universalSlice: { offset: 0, size: 32 },
+        universalContainerImport: true,
+      },
+    ]);
   });
 });
 
@@ -2328,7 +2424,6 @@ describe("Ghidra program addresses on a thin Mach-O", () => {
     expect(execution.imageDeclaredAddresses).toBeUndefined();
   });
 });
-
 /** A Mach-O session whose encryption reads follow `reads` in order, then succeed. */
 const encryptionReadSession = async (
   reads: (() => Promise<GhidraSessionError | undefined>)[],

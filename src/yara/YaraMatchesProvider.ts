@@ -28,7 +28,7 @@ import {
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   assertStableArtifactState,
-  closeArtifactResources,
+  closeArtifactScope,
   completedStableArtifactObservation,
   completedStableArtifactStream,
   projectStableArtifactFailure,
@@ -57,8 +57,7 @@ import {
 } from "../process/classifyProviderOutcome.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
-  processInspectionCancellationError,
-  retainArtifactCommandCleanup,
+  projectArtifactCommandFailure,
   retainProcessInspectionCleanup,
 } from "../providers/OwnedCommandCleanup.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
@@ -510,35 +509,11 @@ const yaraCommandFailure = (
   context: ProviderOutcomeContext,
   resources: ArtifactResourceScope,
 ) => {
-  if (cause instanceof AnalysisError) return cause;
-  const outcome = providerOutcomeOf(cause);
-  // A command that exited 0 failed only because its cleanup is unproven.
-  if (
-    outcome?.kind === "exited" &&
-    outcome.exitCode === 0 &&
-    outcome.signal === null
-  ) {
-    const [cleanup, ...more] = retainArtifactCommandCleanup(
-      cause,
-      resources,
-      OPERATION,
-      outcome.output === undefined
-        ? undefined
-        : { capturedOutput: capturedProviderOutput(outcome.output.snapshot) },
-    );
-    if (cleanup !== undefined)
-      return more.reduce(
-        (primary, failure) =>
-          analysisErrorWithCleanupDependencies(primary, failure, OPERATION),
-        cleanup,
-      );
-  }
-  const primary =
-    processInspectionCancellationError(cause, OPERATION) ??
-    (outcome === undefined
+  return projectArtifactCommandFailure(cause, resources, OPERATION, (outcome) =>
+    outcome === undefined
       ? new ProviderAdapterError(PROVIDER_ID, OPERATION, { cause })
-      : classifyProviderOutcome(outcome, context));
-  return retainProcessInspectionCleanup(cause, primary, resources, OPERATION);
+      : classifyProviderOutcome(outcome, context),
+  );
 };
 
 interface CompletedScan {
@@ -645,8 +620,8 @@ export class YaraMatchesProvider implements YaraMatchesPort {
 
   /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       YARA_PROVIDER_IDENTITY,
       OPERATION,
     );

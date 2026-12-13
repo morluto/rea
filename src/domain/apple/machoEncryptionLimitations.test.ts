@@ -87,6 +87,12 @@ describe("programs that keep a Mach-O slice's declared addresses", () => {
     ).toBe(true);
     expect(
       machoProgramKeepsDeclaredAddresses(thin, {
+        kind: "rea-thin-image-unverified-base",
+        engine: "Engine",
+      }),
+    ).toBe(false);
+    expect(
+      machoProgramKeepsDeclaredAddresses(thin, {
         kind: "rea-universal-container",
         engine: "Engine",
       }),
@@ -115,7 +121,6 @@ describe("programs that keep a Mach-O slice's declared addresses", () => {
     ).toBe(false);
   });
 });
-
 /**
  * A thin arm64 executable whose __TEXT segment, mapping file 0x0-0x80000 at
  * VM 0x100000000, declares `sections` empty sections, and whose

@@ -96,6 +96,7 @@ import {
   analysisClientFailureForOperation,
 } from "../providers/AnalysisClientFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 
 const modernTools = [
   "idb_open",
@@ -313,7 +314,7 @@ const idaAttribution = (
 
 /** Serial read-only session whose lifecycle authority excludes an attached GUI. */
 export class IdaSessionClient implements AnalysisClient {
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   #startup: Promise<void> | undefined;
   #closed = false;
   #closing = false;
@@ -344,7 +345,7 @@ export class IdaSessionClient implements AnalysisClient {
   readonly #sourceReads = new ArtifactResourceScope();
   /**
    * Read once after startup; every later result carries it. Executions are
-   * serialized on #tail, so one read is in flight at a time.
+   * serialized on #operations, so one read is in flight at a time.
    */
   #encryptionLimitations: readonly string[] | undefined;
 
@@ -364,14 +365,9 @@ export class IdaSessionClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ) {
-    const call = this.#tail.then(() =>
+    return this.#operations.run(() =>
       this.#execute(operation, parameters, options),
     );
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
   }
 
   async executeIfReady(
@@ -380,16 +376,12 @@ export class IdaSessionClient implements AnalysisClient {
     options?: ExecutionOptions,
   ) {
     if (!this.#readyForReadyOnly()) return Promise.resolve(undefined);
-    const call = this.#tail.then(() => {
+    const call = this.#operations.run(() => {
       if (!this.#readyForReadyOnly()) return undefined;
       if (isAborted(options?.signal))
         return err(cancelledBy(operation, options?.signal));
       return this.#execute(operation, parameters, options, true);
     });
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
     const result = await waitForAbortable(call, options?.signal);
     return result instanceof AbortedWait
       ? err(cancelledBy(operation, result))
@@ -1231,7 +1223,7 @@ export class IdaSessionClient implements AnalysisClient {
 
   async #closeSession(): Promise<Result<null, AnalysisError>> {
     this.#closing = true;
-    await this.#tail;
+    await this.#operations.drain();
     if (this.#closed) return ok(null);
     try {
       const workspace = this.#workspace;

@@ -1,3 +1,4 @@
+import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -18,6 +19,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { hopperDeclinedArchitectureReason } from "./HopperAnalysisProfile.js";
 import { HopperClient } from "./HopperClient.js";
+import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
@@ -78,25 +80,7 @@ describe("Hopper provider target support", () => {
     if (!config.ok) throw new Error("expected valid configuration");
     const provider = new HopperProvider(config.value, silentLogger, {});
     expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/game.dol",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "gamecube-dol",
-        architecture: "powerpc",
-        availableArchitectures: ["powerpc"],
-        byteOrder: "big",
-        bits: 32,
-        entryPoint: "0x80003100",
-        entryPointSource: "dol-header",
-        dol: {
-          sections: [],
-          bss: { address: 0, size: 0 },
-          bssOverlaps: [],
-          bssGaps: [],
-          entryPoint: 0x8000_3100,
-        },
-      }),
+      provider.inspectTargetSupport(gamecubeDolTargetFixture()),
     ).toMatchObject({
       status: "unsupported",
       code: "target_format_unsupported",
@@ -244,13 +228,6 @@ describe("Hopper relationship coverage", () => {
     async (operation, directions) => {
       const config = parseConfig({});
       if (!config.ok) throw config.error;
-      const identity = (address: string) => ({
-        address,
-        name: address,
-        symbol: null,
-        classification: null,
-        body: { available: false as const, reason: "unknown" },
-      });
       const source =
         operation === "analyze_function"
           ? {
@@ -368,13 +345,6 @@ describe("Hopper caller reconciliation failures", () => {
   it("keeps the native caller reply when a later scan page fails", async () => {
     const config = parseConfig({});
     if (!config.ok) throw config.error;
-    const identity = (address: string) => ({
-      address,
-      name: address,
-      symbol: null,
-      classification: null,
-      body: { available: false as const, reason: "unknown" },
-    });
     const native = {
       target: identity("0x1000"),
       instructions: ["0x1000"],

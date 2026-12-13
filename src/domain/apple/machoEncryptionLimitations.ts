@@ -94,7 +94,6 @@ export const machoProgramKeepsDeclaredAddresses = (
 ): boolean =>
   machoTargetSliceOffset(target) !== undefined &&
   unestablishedMapping(program) === undefined;
-
 /** Why the slice a program holds is unknown, for a file with several slices. */
 const unestablishedSlice = (program: MachoProgramInput): string =>
   program.kind === "rea-universal-container"

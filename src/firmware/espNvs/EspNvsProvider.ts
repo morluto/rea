@@ -6,10 +6,8 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   type StableArtifactSnapshot,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -21,11 +19,8 @@ import {
 } from "../../domain/firmware/espNvs.js";
 import { parseEspNvsPartition } from "../../domain/firmware/espNvsParser.js";
 import { ESP_NVS_PROVIDER } from "../../domain/investigationProviders.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  offlineArtifactFailureDialect,
-} from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_esp_nvs";
 
@@ -40,11 +35,7 @@ export class EspNvsProvider implements EspNvsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      ESP_NVS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, ESP_NVS_PROVIDER, OPERATION);
   }
 
   inspect(input: EspNvsProviderInput, options?: ExecutionOptions) {
@@ -110,10 +101,9 @@ const espNvsFailure = (
   input: EspNvsProviderInput,
   snapshot: StableArtifactSnapshot | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ESP_NVS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -136,14 +126,7 @@ const espNvsFailure = (
       fileSize: artifactFileSizeConstraintFor(OPERATION, "esp-nvs", () =>
         espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
       ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ESP_NVS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

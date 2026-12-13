@@ -39,8 +39,6 @@ const isNamedRecord = (node: JsonValue, key: string) =>
  * and the nodes in it, each holding `TEXT`, are no runs.
  */
 const runsOf = (element: JsonValue, key: string) => {
-  const holds = (node: JsonValue) =>
-    isXmlElement(node) && typeof node.attributes[key] === "string";
   let runs = 0;
   const pending: { node: JsonValue; inside: boolean }[] = [
     { node: element, inside: false },
@@ -48,11 +46,12 @@ const runsOf = (element: JsonValue, key: string) => {
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const { node, inside } = next;
     if (!isXmlElement(node)) continue;
-    if (holds(node) && (inside || node === element || isNamedRecord(node, key)))
+    const holds = typeof node.attributes[key] === "string";
+    if (holds && (inside || node === element || isNamedRecord(node, key)))
       return undefined;
-    runs += holds(node) ? 1 : 0;
+    runs += holds ? 1 : 0;
     for (const child of node.children)
-      pending.push({ node: child, inside: inside || holds(node) });
+      pending.push({ node: child, inside: inside || holds });
   }
   return runs;
 };
