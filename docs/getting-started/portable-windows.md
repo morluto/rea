@@ -78,7 +78,7 @@ Linux, macOS, or Windows ARM64 packages.
 
 ### Check files without launching the bundle
 
-From a trusted source checkout, use your own Node.js installation to check an
+From a trusted source checkout, use the Node.js version in `.nvmrc` to check an
 extracted directory before running any of its programs. This also works on
 non-Windows hosts.
 
@@ -90,6 +90,11 @@ The command checks the exact file inventory, byte sizes and SHA-256 digests
 against the included `portable.json`. A match only establishes consistency
 with that manifest. Verify the source of the bundle separately. The command
 does not run the packaged Node.js, launchers, setup or analysis tools.
+
+If either verifier cannot read or parse `portable.json`, it stops before launch
+and writes a JSON error to standard error. Check `error.diagnostics.reason`.
+For `invalid_entry`, the zero-based `index` and `field` identify the bad value
+in `files`. For `byte_limit` or `file_limit`, compare `observed` with `limit`.
 
 ### Exercise the bundle on Windows
 

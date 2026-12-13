@@ -67,13 +67,64 @@ it("bounds portable manifest bytes and file entries before inventory work", asyn
   const { root } = await fixture();
   const path = join(root, "portable.json");
   await writeFile(path, Buffer.alloc(8 * 1024 * 1024 + 1));
-  await expect(readPortableManifest(path)).rejects.toThrow(
-    "exceeds the 8 MiB limit",
-  );
+  await expect(readPortableManifest(path)).resolves.toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      diagnostics: {
+        reason: "byte_limit",
+        limit: 8 * 1024 * 1024,
+        observed: 8 * 1024 * 1024 + 1,
+      },
+    },
+  });
   await writeFile(path, JSON.stringify({ files: Array(50_001).fill({}) }));
-  await expect(readPortableManifest(path)).rejects.toThrow(
-    "exceeds the 50,000-file limit",
-  );
+  await expect(readPortableManifest(path)).resolves.toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      diagnostics: { reason: "file_limit", limit: 50_000, observed: 50_001 },
+    },
+  });
+});
+
+it("returns named manifest failures before any directory traversal", async () => {
+  const { root } = await fixture();
+  const path = join(root, "portable.json");
+  const valid = { path: "runtime/node.exe", size: 1, sha256: "a".repeat(64) };
+  const cases = [
+    [Buffer.from([0xff]), { reason: "invalid_utf8" }],
+    ["{", { reason: "invalid_json" }],
+    ["null", { reason: "invalid_files" }],
+    ['{"files":{}}', { reason: "invalid_files" }],
+    [
+      JSON.stringify({ files: [null] }),
+      { reason: "invalid_entry", index: 0, field: "path" },
+    ],
+    [
+      JSON.stringify({ files: [valid, { ...valid, size: -1 }] }),
+      { reason: "invalid_entry", index: 1, field: "size" },
+    ],
+    [
+      JSON.stringify({ files: [{ ...valid, sha256: "xyz" }] }),
+      { reason: "invalid_entry", index: 0, field: "sha256" },
+    ],
+  ] as const;
+  for (const [input, diagnostics] of cases) {
+    await writeFile(path, input);
+    await expect(readPortableManifest(path)).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisInputError", diagnostics },
+    });
+  }
+  await unlink(path);
+  await expect(readPortableManifest(path)).resolves.toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      diagnostics: { reason: "read_failed", code: "ENOENT" },
+    },
+  });
 });
 
 it("accepts the complete regular-file set excluding its own manifest", async () => {

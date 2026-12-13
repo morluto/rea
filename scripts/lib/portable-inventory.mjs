@@ -3,70 +3,34 @@ import { createHash } from "node:crypto";
 import { open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 
-const MAX_PORTABLE_MANIFEST_BYTES = 8 * 1024 * 1024;
-const MAX_PORTABLE_MANIFEST_FILES = 50_000;
+import { importVerifierSource } from "./verifier-source-loader.mjs";
 
-/** Read and bound an untrusted portable inventory before using its entries. */
+/** Load the shared error and Result types from this checkout before any build. */
 export async function readPortableManifest(path) {
-  const file = await open(path, "r");
-  let chunks;
-  let size = 0;
-  try {
-    const metadata = await file.stat();
-    if (!metadata.isFile())
-      throw new Error("Portable manifest must be a regular file.");
-    if (metadata.size > MAX_PORTABLE_MANIFEST_BYTES)
-      throw new Error("Portable manifest exceeds the 8 MiB limit.");
-    chunks = [];
-    const buffer = Buffer.alloc(64 * 1024);
-    while (size <= MAX_PORTABLE_MANIFEST_BYTES) {
-      const { bytesRead } = await file.read(
-        buffer,
-        0,
-        Math.min(buffer.length, MAX_PORTABLE_MANIFEST_BYTES + 1 - size),
-        size,
-      );
-      if (bytesRead === 0) break;
-      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
-      size += bytesRead;
-    }
-    if (size > MAX_PORTABLE_MANIFEST_BYTES)
-      throw new Error("Portable manifest exceeds the 8 MiB limit.");
-  } finally {
-    await file.close();
-  }
-
-  const manifest = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks, size),
-    ),
+  const reader = await importVerifierSource(
+    "./portable-manifest.mts",
+    import.meta.url,
   );
-  if (
-    typeof manifest !== "object" ||
-    manifest === null ||
-    !Array.isArray(manifest.files)
-  )
-    throw new Error("Portable manifest must contain a files array.");
-  if (manifest.files.length > MAX_PORTABLE_MANIFEST_FILES)
-    throw new Error("Portable manifest exceeds the 50,000-file limit.");
-  if (manifest.files.length === 0)
-    throw new Error("Portable manifest must list at least one file.");
-  for (const file of manifest.files)
-    if (
-      typeof file?.path !== "string" ||
-      !Number.isSafeInteger(file.size) ||
-      file.size < 0 ||
-      typeof file.sha256 !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(file.sha256)
-    )
-      throw new Error("Expected a portable file path, byte size and SHA-256.");
-  return manifest;
+  return reader.readPortableManifest(path);
+}
+
+/** Keep arbitrary manifest values, causes and stack traces out of command output. */
+export function formatPortableManifestFailure(error) {
+  return JSON.stringify({
+    ok: false,
+    error: {
+      _tag: error._tag,
+      message: error.userMessage ?? error.reason,
+      diagnostics: error.diagnostics,
+    },
+  });
 }
 
 /** Read and check the declared contents without invoking a bundled executable. */
 export async function verifyPortableDirectory(directory) {
   const manifest = await readPortableManifest(join(directory, "portable.json"));
-  await verifyPortableContents(directory, manifest.files);
+  if (!manifest.ok) return manifest;
+  await verifyPortableContents(directory, manifest.value.files);
   return manifest;
 }
 

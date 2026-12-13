@@ -3,7 +3,34 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { processTest as test } from "../../support/process/processFixture.js";
+import {
+  processTest as test,
+  type ProcessResult,
+} from "../../support/process/processFixture.js";
+
+const expectInvalidManifest = (result: ProcessResult, diagnostics: object) => {
+  expect(result.exitCode).toBe(1);
+  expect(result.stdout).toBe("");
+  const line = result.stderr.split("\n").find((text) => text.startsWith("{"));
+  expect(JSON.parse(line ?? "null"), result.stderr).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError", diagnostics },
+  });
+};
+
+test.skipIf(process.platform !== "win32")(
+  "the Windows verifier reports the manifest failure before inspecting launchers",
+  async ({ processes }) => {
+    const root = await createTestTempDirectory("rea-portable-windows-check-");
+    await writeFile(join(root, "portable.json"), "{");
+    const result = await processes.run(process.execPath, [
+      "scripts/verify-portable-windows.mjs",
+      "--directory",
+      root,
+    ]);
+    expectInvalidManifest(result, { reason: "invalid_json" });
+  },
+);
 
 test("checks an inert portable directory without starting its runtime", async ({
   processes,
@@ -24,9 +51,13 @@ test("checks an inert portable directory without starting its runtime", async ({
   await mkdir(join(root, "runtime"));
   await writeFile(runtime, content);
   await manifest([]);
-  expect((await check()).exitCode).toBe(1);
+  expectInvalidManifest(await check(), { reason: "empty_inventory" });
   await manifest([{ path, sha256 }]);
-  expect((await check()).exitCode).toBe(1);
+  expectInvalidManifest(await check(), {
+    reason: "invalid_entry",
+    index: 0,
+    field: "size",
+  });
 
   await manifest([{ path, size: content.length, sha256 }]);
   const valid = await check();
