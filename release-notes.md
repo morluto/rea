@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **elf:** inspect_elf_debug_link now accepts an optional max_candidate_bytes parameter (requiring candidate_path), widens candidate.bytes to safe integers, and refuses candidates exceeding max_candidate_bytes with resource_constraint and details.limit while retaining the decoded image linkage in partial_observation instead of degrading to candidate_unreadable.
 * **native:** inspect_plist Evidence names the plist file (format plist, its own sha256) instead of the open executable.
 * **release-exposure:** summary.no_exposure_observed_in_assessed_checks is now nullable. It is null when no check was assessed (previously true). A consumer that read the flag as a strict boolean must treat null as "unknown", not as "no exposure".
 * **javascript:** report React Native bundles, including Hermes bytecode, as application JavaScript ([#15135](https://github.com/morluto/rea/issues/15135))
@@ -56,6 +57,7 @@
 * **desktop:** suggest the resource, protobuf and UniFFI readers ([#17338](https://github.com/morluto/rea/issues/17338)) ([2827a32](https://github.com/morluto/rea/commit/2827a327d667bd6153e150278ed5a769e49ca7de))
 * **doctor:** report the configured workflow beside an audit-wide result ([#7004](https://github.com/morluto/rea/issues/7004)) ([7e7fb5b](https://github.com/morluto/rea/commit/7e7fb5b3e0fc819a32f5a0b0fe16d3646313c18c))
 * **dotnet:** inventory a managed assembly's enums, enum arguments and GUID literals ([#17366](https://github.com/morluto/rea/issues/17366)) ([c2ed07f](https://github.com/morluto/rea/commit/c2ed07fdc063a1e5cfc11c04326ecf0e3631fa36))
+* **elf:** add per-call max_candidate_bytes budget to inspect_elf_debug_link ([#14863](https://github.com/morluto/rea/issues/14863)) ([56cca5f](https://github.com/morluto/rea/commit/56cca5fd3ca905a308c3419873ff696156a1e596))
 * **evidence:** cluster artifacts from retained Evidence references and summaries ([#4589](https://github.com/morluto/rea/issues/4589)) ([7878d98](https://github.com/morluto/rea/commit/7878d98f302bb33db38055cb206eeffb00f98ce5))
 * **evidence:** page retained procedure aliases ([#9325](https://github.com/morluto/rea/issues/9325)) ([6a728ba](https://github.com/morluto/rea/commit/6a728ba419aa09867b4adff5477b9fcf99e631c2))
 * **evtx:** inventory Windows event log records offline ([aea385c](https://github.com/morluto/rea/commit/aea385cda1f940cc069ddabe469f94d49f03134b))
@@ -80,6 +82,7 @@
 * **native:** add read-only Windows process sampling (sample_windows_process) ([#17483](https://github.com/morluto/rea/issues/17483)) ([a4cb2b3](https://github.com/morluto/rea/commit/a4cb2b386675ff538a4bc674ce4ed90cc0cd3a48))
 * **native:** add Windows UI Automation and PrintWindow backend for observe_native_ui ([#17457](https://github.com/morluto/rea/issues/17457)) ([db62a2b](https://github.com/morluto/rea/commit/db62a2b31b8035be90166d77c3804d021bbe8904))
 * **native:** attribute Cortex-M MMIO regions on Ghidra instruction references ([#17386](https://github.com/morluto/rea/issues/17386)) ([6fb9643](https://github.com/morluto/rea/commit/6fb9643cbed4796d48d25cfbe35dd40367a0128b))
+* **native:** identify Fortran toolchains ([#16822](https://github.com/morluto/rea/issues/16822)) ([16b46e4](https://github.com/morluto/rea/commit/16b46e44dbfdcc73bc0fcc065ca1bbb7222a4f1e))
 * **native:** identify Nim, Zig, GHC, OCaml and D toolchains ([#16252](https://github.com/morluto/rea/issues/16252)) ([73582aa](https://github.com/morluto/rea/commit/73582aa342a731361de9d0b7f4658f6629ccb6a8))
 * **native:** recover UniFFI library interfaces from exports ([#17215](https://github.com/morluto/rea/issues/17215)) ([e1b66df](https://github.com/morluto/rea/commit/e1b66df5bc61072b5a4a7a641b6a12ce6a61cabd))
 * **native:** search instructions by mnemonic, operand and immediate ([#17094](https://github.com/morluto/rea/issues/17094)) ([47bc1d7](https://github.com/morluto/rea/commit/47bc1d7a85b1ffb47f27a26490d6d32feebda32b))
@@ -3686,6 +3689,7 @@
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
 * **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
+* report progress from fast built test shards ([#14685](https://github.com/morluto/rea/issues/14685)) ([68a7e55](https://github.com/morluto/rea/commit/68a7e551277c9d5a6e014c4698880de847e95d9e))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
 * **website:** refresh the contributor list weekly ([#17116](https://github.com/morluto/rea/issues/17116)) ([bce9e5d](https://github.com/morluto/rea/commit/bce9e5dbe97f20d21c818b7a595d34dfe569ed56))
