@@ -1,5 +1,5 @@
 import { getEventListeners } from "node:events";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { PendingOperations } from "./PendingOperations.js";
 
 it("drains every pending reply even if one failure projection throws", async () => {
@@ -31,18 +31,70 @@ it("drains every pending reply even if one failure projection throws", async () 
   }
 });
 
-it("rejects the wait with the cancellation error after removing the key", async () => {
+it("releases the timer before projecting a cancellation that throws", async () => {
+  vi.useFakeTimers();
   const pending = new PendingOperations<number, string>();
   const owner = new AbortController();
   const failure = new Error("cannot project cancellation");
-  const reply = pending.wait(1, {
-    signal: owner.signal,
-    cancelledValue: () => {
-      expect(pending.has(1)).toBe(false);
-      throw failure;
-    },
-  });
-  owner.abort();
-  await expect(reply).rejects.toBe(failure);
-  expect(pending.settle(1, "late")).toBe(false);
+  try {
+    const reply = pending.wait(1, {
+      signal: owner.signal,
+      timeoutMs: 1_000,
+      timeoutValue: () => "late timeout",
+      cancelledValue: () => {
+        expect(pending.has(1)).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+        throw failure;
+      },
+    });
+    const rejected = expect(reply).rejects.toBe(failure);
+    owner.abort();
+    await rejected;
+    expect(pending.settle(1, "late")).toBe(false);
+  } finally {
+    owner.abort();
+    vi.useRealTimers();
+  }
+});
+
+it("rejects a timed-out wait with its original projection error", async () => {
+  vi.useFakeTimers();
+  const pending = new PendingOperations<number, string>();
+  const owner = new AbortController();
+  const failure = new Error("cannot project timeout");
+  try {
+    const reply = pending.wait(1, {
+      signal: owner.signal,
+      timeoutMs: 1_000,
+      cancelledValue: () => "cancelled",
+      timeoutValue: () => {
+        expect(pending.has(1)).toBe(false);
+        expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+        throw failure;
+      },
+    });
+    const rejected = expect(reply).rejects.toBe(failure);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await rejected;
+    expect(pending.settle(1, "late")).toBe(false);
+  } finally {
+    owner.abort();
+    vi.useRealTimers();
+  }
+});
+
+it("returns a rejected promise when an already-aborted wait cannot project cancellation", async () => {
+  const pending = new PendingOperations<number, string>();
+  const signal = AbortSignal.abort();
+  const failure = new Error("cannot project cancellation");
+  await expect(
+    pending.wait(1, {
+      signal,
+      cancelledValue: () => {
+        throw failure;
+      },
+    }),
+  ).rejects.toBe(failure);
+  expect(pending.size).toBe(0);
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
 });
