@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { afterEach, expect, it, vi, type MockInstance } from "vitest";
 
@@ -82,6 +82,100 @@ const writeCompanionDwarf = async (root: string, bytes: Buffer) => {
   });
   await writeFile(dwarf, bytes);
   return dwarf;
+};
+
+interface FatSliceFixture {
+  readonly cpuType: number;
+  readonly cpuSubtype: number;
+  readonly payload: Buffer;
+  readonly offset: number;
+  readonly size: number;
+}
+
+const CPU_TYPE_ARM64 = 0x0100000c;
+const CPU_TYPE_X86_64 = 0x01000007;
+
+/** Build a big-endian 32-bit universal Mach-O container with aligned slices. */
+const createFatMachO = (
+  slices: readonly {
+    readonly cpuType: number;
+    readonly cpuSubtype: number;
+    readonly payload: Buffer;
+  }[],
+): { readonly bytes: Buffer; readonly slices: readonly FatSliceFixture[] } => {
+  const alignment = 4096;
+  let next = Math.ceil((8 + slices.length * 20) / alignment) * alignment;
+  const placed = slices.map((slice) => {
+    const offset = next;
+    next +=
+      Math.ceil(Math.max(slice.payload.length, 1) / alignment) * alignment;
+    return { ...slice, offset, size: slice.payload.length };
+  });
+  const bytes = Buffer.alloc(next);
+  bytes.writeUInt32BE(0xcafebabe, 0);
+  bytes.writeUInt32BE(slices.length, 4);
+  placed.forEach((slice, index) => {
+    const base = 8 + index * 20;
+    bytes.writeUInt32BE(slice.cpuType, base);
+    bytes.writeUInt32BE(slice.cpuSubtype, base + 4);
+    bytes.writeUInt32BE(slice.offset, base + 8);
+    bytes.writeUInt32BE(slice.size, base + 12);
+    bytes.writeUInt32BE(12, base + 16);
+    slice.payload.copy(bytes, slice.offset);
+  });
+  return { bytes, slices: placed };
+};
+
+const createThinMachO = (
+  cpuType: number,
+  cpuSubtype: number,
+  payload: Buffer,
+): Buffer => {
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0xfeedfacf, 0);
+  header.writeUInt32LE(cpuType, 4);
+  header.writeUInt32LE(cpuSubtype, 8);
+  return Buffer.concat([header, payload]);
+};
+
+const writeCompanionAt = async (
+  targetPath: string,
+  bytes: Buffer,
+): Promise<string> => {
+  const dwarf = join(
+    `${targetPath}.dSYM`,
+    "Contents",
+    "Resources",
+    "DWARF",
+    basename(targetPath),
+  );
+  await mkdir(dirname(dwarf), { recursive: true });
+  await writeFile(dwarf, bytes);
+  return dwarf;
+};
+
+const sha256Of = (bytes: Buffer): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+const universalFixture = async () => {
+  const { root, runtime } = await fixture();
+  const target = createFatMachO([
+    {
+      cpuType: CPU_TYPE_ARM64,
+      cpuSubtype: 0,
+      payload: Buffer.from("arm64 target bytes"),
+    },
+    {
+      cpuType: CPU_TYPE_X86_64,
+      cpuSubtype: 3,
+      payload: Buffer.from("x86_64 target bytes"),
+    },
+  ]);
+  const targetPath = join(root, "universal");
+  await writeFile(targetPath, target.bytes);
+  const armSlice = target.slices[0];
+  if (armSlice === undefined) throw new Error("missing arm64 fixture slice");
+  return { root, runtime, target, targetPath, armSlice };
 };
 
 let spies: MockInstance[] = [];
@@ -384,6 +478,176 @@ it("refuses to continue without the companion when the staged bundle removal fai
     expect(removal.cause).toBeInstanceOf(RegularFileChangedError);
     // The leftover bundle stays with the failure for the runtime owner.
     expect((await stat(stagedBundle)).isDirectory()).toBe(true);
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("commits only the admitted universal slice's companion DWARF", async () => {
+  const { targetPath, armSlice } = await universalFixture();
+  const armDwarf = Buffer.from("arm64 dwarf companion bytes");
+  await writeCompanionAt(
+    targetPath,
+    createFatMachO([
+      { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
+      {
+        cpuType: CPU_TYPE_X86_64,
+        cpuSubtype: 3,
+        payload: Buffer.from("x86_64 dwarf companion bytes"),
+      },
+    ]).bytes,
+  );
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      ghidraCompanionDsymDigest(targetPath, resources, undefined, {
+        offset: armSlice.offset,
+        size: armSlice.size,
+      }),
+    ).resolves.toBe(sha256Of(armDwarf));
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("stages only the admitted universal slice's companion DWARF", async () => {
+  const { runtime, target, targetPath, armSlice } = await universalFixture();
+  const armDwarf = Buffer.from("arm64 dwarf companion bytes");
+  await writeCompanionAt(
+    targetPath,
+    createFatMachO([
+      { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
+      {
+        cpuType: CPU_TYPE_X86_64,
+        cpuSubtype: 3,
+        payload: Buffer.from("x86_64 dwarf companion bytes"),
+      },
+    ]).bytes,
+  );
+  const targetSha256 = sha256Of(target.bytes);
+  const snapshot = await createGhidraTargetSnapshot(
+    targetPath,
+    runtime,
+    targetSha256,
+    {
+      platform: "linux",
+      slice: { offset: armSlice.offset, size: armSlice.size },
+    },
+  );
+  expect(snapshot.companionDsymSha256).toBe(sha256Of(armDwarf));
+  const stagedName = `target-${targetSha256.slice(0, 12)}.bin`;
+  const stagedDwarf = join(
+    runtime,
+    `${stagedName}.dSYM`,
+    "Contents",
+    "Resources",
+    "DWARF",
+    stagedName,
+  );
+  expect(Buffer.compare(await readFile(stagedDwarf), armDwarf)).toBe(0);
+});
+
+it("stages the admitted slice's companion DWARF when the universal container is kept", async () => {
+  const { runtime, target, targetPath, armSlice } = await universalFixture();
+  const armDwarf = Buffer.from("arm64 dwarf companion bytes");
+  await writeCompanionAt(
+    targetPath,
+    createFatMachO([
+      { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
+    ]).bytes,
+  );
+  const targetSha256 = sha256Of(target.bytes);
+  const snapshot = await createGhidraTargetSnapshot(
+    targetPath,
+    runtime,
+    targetSha256,
+    {
+      platform: "linux",
+      slice: { offset: armSlice.offset, size: armSlice.size },
+      keepContainer: true,
+    },
+  );
+  expect(snapshot.companionDsymSha256).toBe(sha256Of(armDwarf));
+  const stagedName = `target-${targetSha256.slice(0, 12)}.bin`;
+  const stagedDwarf = join(
+    runtime,
+    `${stagedName}.dSYM`,
+    "Contents",
+    "Resources",
+    "DWARF",
+    stagedName,
+  );
+  expect(Buffer.compare(await readFile(stagedDwarf), armDwarf)).toBe(0);
+});
+
+it("keeps unknown-symbol semantics when the universal companion has no matching slice", async () => {
+  const { runtime, target, targetPath, armSlice } = await universalFixture();
+  await writeCompanionAt(
+    targetPath,
+    createFatMachO([
+      {
+        cpuType: CPU_TYPE_X86_64,
+        cpuSubtype: 3,
+        payload: Buffer.from("x86_64 dwarf companion bytes"),
+      },
+    ]).bytes,
+  );
+  const targetSha256 = sha256Of(target.bytes);
+  const snapshot = await createGhidraTargetSnapshot(
+    targetPath,
+    runtime,
+    targetSha256,
+    {
+      platform: "linux",
+      slice: { offset: armSlice.offset, size: armSlice.size },
+    },
+  );
+  expect(snapshot.companionDsymSha256).toBeNull();
+  const stagedName = `target-${targetSha256.slice(0, 12)}.bin`;
+  await expect(stat(join(runtime, `${stagedName}.dSYM`))).rejects.toMatchObject(
+    { code: "ENOENT" },
+  );
+});
+
+it("accepts a thin companion whose CPU identity matches the admitted slice", async () => {
+  const { targetPath, armSlice } = await universalFixture();
+  const dwarfBytes = createThinMachO(
+    CPU_TYPE_ARM64,
+    0,
+    Buffer.from("thin arm64 dwarf companion bytes"),
+  );
+  await writeCompanionAt(targetPath, dwarfBytes);
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      ghidraCompanionDsymDigest(targetPath, resources, undefined, {
+        offset: armSlice.offset,
+        size: armSlice.size,
+      }),
+    ).resolves.toBe(sha256Of(dwarfBytes));
+  } finally {
+    await resources.retryCleanup();
+  }
+});
+
+it("rejects a thin companion whose CPU identity differs from the admitted slice", async () => {
+  const { targetPath, armSlice } = await universalFixture();
+  await writeCompanionAt(
+    targetPath,
+    createThinMachO(
+      CPU_TYPE_X86_64,
+      3,
+      Buffer.from("thin x86_64 dwarf companion bytes"),
+    ),
+  );
+  const resources = new ArtifactResourceScope();
+  try {
+    await expect(
+      ghidraCompanionDsymDigest(targetPath, resources, undefined, {
+        offset: armSlice.offset,
+        size: armSlice.size,
+      }),
+    ).resolves.toBeNull();
   } finally {
     await resources.retryCleanup();
   }

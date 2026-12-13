@@ -573,6 +573,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       options?.signal,
     );
     if (!seeds.ok) return seeds;
+    const universalSlice =
+      "universalSlice" in target ? target.universalSlice : undefined;
     const companionDsymSha256 =
       installation.platform === "win32"
         ? null
@@ -580,6 +582,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
             target.path,
             this.#inspectionResources,
             options?.signal,
+            universalSlice,
           );
     if (
       companionDsymSha256 === null &&

@@ -31,6 +31,7 @@ import {
   companionCancelled,
   companionCleanupFailure,
   companionDwarfPath,
+  selectCompanionDwarfRange,
 } from "./GhidraCompanionDsym.js";
 
 /** Immutable target copy admitted to one ephemeral Ghidra import. */
@@ -198,6 +199,7 @@ export const createGhidraTargetSnapshot = async (
             snapshotPath,
             resources,
             options.signal,
+            slice,
           );
     return { ...snapshot, companionDsymSha256 };
   } catch (cause: unknown) {
@@ -212,6 +214,7 @@ const stageCompanionDsym = async (
   snapshotPath: string,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
+  slice?: UniversalMachOSlice,
 ): Promise<string | null> => {
   const sourceDwarf = companionDwarfPath(sourcePath);
   const stagedBundle = `${snapshotPath}.dSYM`;
@@ -224,7 +227,6 @@ const stageCompanionDsym = async (
   );
   try {
     if (!(await stat(sourceDwarf)).isFile()) return null;
-    await mkdir(dirname(stagedDwarf), { recursive: true });
     // Copy in bounded chunks so cancellation and startup-deadline expiry
     // interrupt even a large dSYM instead of blocking on one whole-file copy.
     return await withArtifactRegularFile(
@@ -234,6 +236,21 @@ const stageCompanionDsym = async (
       async ({ handle: source }) => {
         const initial = await source.stat({ bigint: true });
         assertArtifactReadActive(signal);
+        const range =
+          slice === undefined
+            ? undefined
+            : await withArtifactRegularFile(
+                sourcePath,
+                resources,
+                signal,
+                async ({ handle: target }) =>
+                  selectCompanionDwarfRange(target, source, slice),
+              );
+        // A universal target whose dSYM has no matching architecture keeps
+        // the snapshot's unknown-symbol semantics instead of staging a fat
+        // companion Ghidra cannot resolve.
+        if (slice !== undefined && range === null) return null;
+        await mkdir(dirname(stagedDwarf), { recursive: true });
         return await withArtifactFileHandle(
           stagedDwarf,
           await open(stagedDwarf, "wx", 0o600),
@@ -242,8 +259,11 @@ const stageCompanionDsym = async (
           async (destination) => {
             await destination.chmod(0o600);
             const hash = createHash("sha256");
+            const start = range?.offset ?? 0;
+            const expected = range?.size ?? Number(initial.size);
             const input = readArtifactFileChunks(source, {
-              end: initial.size,
+              start,
+              end: start + Math.max(expected, 1) - 1,
               signal,
             });
             for await (const chunk of input) {
@@ -255,8 +275,10 @@ const stageCompanionDsym = async (
             // A companion that shifts mid-copy would stage truncated or mixed
             // bytes; treat it like the digest probe and fall into the
             // optional-companion skip below instead of staging bad DWARF.
+            const coverage = input.readCoverage();
             if (
-              input.readCoverage().kind !== "complete" ||
+              coverage.kind !== "complete" ||
+              coverage.bytes !== BigInt(expected) ||
               !sameRegularFileState(
                 initial,
                 await source.stat({ bigint: true }),
