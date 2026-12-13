@@ -22,7 +22,8 @@ rea inspect-squirrel-package /absolute/path/to/releases/RELEASES --json
 With `--detail summary --evidence_output /absolute/path/squirrel.json`, the CLI
 saves the complete Evidence as a new bundle and prints a summary with the
 input kind, flavor, payload location, package identities, release check counts,
-coverage, and limitation count. MCP `detail: "summary"` returns the same summary
+coverage, and limitation count. `packages` holds the leading packages that fit a
+fixed share of the summary as `items`, and counts the rest in `omitted`. MCP `detail: "summary"` returns the same summary
 and keeps the complete Evidence in the session. With `detail` omitted, complete
 Evidence is returned when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
@@ -82,7 +83,9 @@ selected `.nupkg`), its SHA-1 and size, `kind`
 `app_root` and `app_files` list the app folder (`lib/net45/` or `lib/app/`).
 `electron` names an Electron app's `resources/app.asar` or unpacked
 `resources/app/` directory and its `package.json` when present; otherwise it is
-`null`.
+`null`. Each file, folder and delta part has a `path` with `/` separators and the
+`name` the package stores, which can use `\`. Artifact inventory and extraction
+use the stored name.
 
 For a delta package, `delta_parts` lists each `.bsdiff`, `.zsdiff`, `.diff`, and
 `.shasum` member with the app file it targets. The parts are listed, not applied.

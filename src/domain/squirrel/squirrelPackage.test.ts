@@ -80,12 +80,21 @@ it("names bundle member roles from their file names", () => {
 
 it("reports delta parts only for a delta package", () => {
   const contents = [
-    { path: "lib/net45/App.exe", uncompressed_size: 10 },
-    { path: "lib/net45/notes.diff", uncompressed_size: 3 },
+    {
+      name: "lib/net45/App.exe",
+      path: "lib/net45/App.exe",
+      uncompressed_size: 10,
+    },
+    {
+      name: "lib/net45/notes.diff",
+      path: "lib/net45/notes.diff",
+      uncompressed_size: 3,
+    },
   ];
   expect(squirrelPackageLayout(contents, "full").delta_parts).toEqual([]);
   expect(squirrelPackageLayout(contents, "delta").delta_parts).toEqual([
     {
+      name: "lib/net45/notes.diff",
       path: "lib/net45/notes.diff",
       kind: "diff",
       target: "lib/net45/notes",
@@ -97,7 +106,13 @@ it("reports delta parts only for a delta package", () => {
 it("leaves a package without a known app folder unknown", () => {
   expect(
     squirrelPackageLayout(
-      [{ path: "tools/install.ps1", uncompressed_size: 1 }],
+      [
+        {
+          name: "tools/install.ps1",
+          path: "tools/install.ps1",
+          uncompressed_size: 1,
+        },
+      ],
       "full",
     ),
   ).toEqual({
@@ -113,11 +128,31 @@ it("selects the first app root convention and the first Electron members", () =>
   expect(
     squirrelPackageLayout(
       [
-        { path: "lib/app/Other.exe", uncompressed_size: 1 },
-        { path: "Lib/Net45/Resources/App/main.js", uncompressed_size: 2 },
-        { path: "lib/net45/resources/APP.asar", uncompressed_size: 3 },
-        { path: "lib/net45/resources/app.asar", uncompressed_size: 4 },
-        { path: "lib/net45/resources/app/package.json", uncompressed_size: 5 },
+        {
+          name: "lib/app/Other.exe",
+          path: "lib/app/Other.exe",
+          uncompressed_size: 1,
+        },
+        {
+          name: "Lib/Net45/Resources/App/main.js",
+          path: "Lib/Net45/Resources/App/main.js",
+          uncompressed_size: 2,
+        },
+        {
+          name: "lib/net45/resources/APP.asar",
+          path: "lib/net45/resources/APP.asar",
+          uncompressed_size: 3,
+        },
+        {
+          name: "lib/net45/resources/app.asar",
+          path: "lib/net45/resources/app.asar",
+          uncompressed_size: 4,
+        },
+        {
+          name: "lib/net45/resources/app/package.json",
+          path: "lib/net45/resources/app/package.json",
+          uncompressed_size: 5,
+        },
       ],
       "full",
     ),
@@ -125,16 +160,85 @@ it("selects the first app root convention and the first Electron members", () =>
     flavor: "squirrel",
     app_root: "lib/net45/",
     app_files: [
-      { path: "Lib/Net45/Resources/App/main.js", uncompressed_size: 2 },
-      { path: "lib/net45/resources/APP.asar", uncompressed_size: 3 },
-      { path: "lib/net45/resources/app.asar", uncompressed_size: 4 },
-      { path: "lib/net45/resources/app/package.json", uncompressed_size: 5 },
+      {
+        name: "Lib/Net45/Resources/App/main.js",
+        path: "Lib/Net45/Resources/App/main.js",
+        uncompressed_size: 2,
+      },
+      {
+        name: "lib/net45/resources/APP.asar",
+        path: "lib/net45/resources/APP.asar",
+        uncompressed_size: 3,
+      },
+      {
+        name: "lib/net45/resources/app.asar",
+        path: "lib/net45/resources/app.asar",
+        uncompressed_size: 4,
+      },
+      {
+        name: "lib/net45/resources/app/package.json",
+        path: "lib/net45/resources/app/package.json",
+        uncompressed_size: 5,
+      },
     ],
     electron: {
-      asar: "lib/net45/resources/APP.asar",
-      app_directory: "Lib/Net45/Resources/App/",
-      package_json: "lib/net45/resources/app/package.json",
+      asar: {
+        name: "lib/net45/resources/APP.asar",
+        path: "lib/net45/resources/APP.asar",
+      },
+      app_directory: {
+        name: "Lib/Net45/Resources/App/",
+        path: "Lib/Net45/Resources/App/",
+      },
+      package_json: {
+        name: "lib/net45/resources/app/package.json",
+        path: "lib/net45/resources/app/package.json",
+      },
     },
     delta_parts: [],
   });
+});
+
+it("keeps each member's stored name beside its normalized path", () => {
+  const member = (name: string) => ({
+    name,
+    path: name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, ""),
+    uncompressed_size: 1,
+  });
+  const layout = squirrelPackageLayout(
+    [
+      member(String.raw`lib\net45\resources\app.asar`),
+      member("lib/net45/resources/app.asar"),
+      member(String.raw`.\lib\net45\resources\app\package.json`),
+      member(String.raw`lib\net45\App.exe.diff`),
+    ],
+    "delta",
+  );
+  expect(layout.app_files.map(({ name }) => name)).toEqual([
+    String.raw`lib\net45\resources\app.asar`,
+    "lib/net45/resources/app.asar",
+    String.raw`.\lib\net45\resources\app\package.json`,
+    String.raw`lib\net45\App.exe.diff`,
+  ]);
+  expect(layout.electron).toEqual({
+    asar: {
+      name: String.raw`lib\net45\resources\app.asar`,
+      path: "lib/net45/resources/app.asar",
+    },
+    app_directory: {
+      name: String.raw`.\lib\net45\resources\app` + "\\",
+      path: "lib/net45/resources/app/",
+    },
+    package_json: {
+      name: String.raw`.\lib\net45\resources\app\package.json`,
+      path: "lib/net45/resources/app/package.json",
+    },
+  });
+  expect(layout.delta_parts).toMatchObject([
+    {
+      name: String.raw`lib\net45\App.exe.diff`,
+      path: "lib/net45/App.exe.diff",
+      target: "lib/net45/App.exe",
+    },
+  ]);
 });

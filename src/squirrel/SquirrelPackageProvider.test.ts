@@ -92,7 +92,10 @@ it("locates the DATA/131 bundle and reports the packaged Electron app", async ()
     identity: { id: "DemoApp", version: "1.2.3" },
     app_root: "lib/net45/",
     electron: {
-      asar: "lib/net45/resources/app.asar",
+      asar: {
+        name: "lib/net45/resources/app.asar",
+        path: "lib/net45/resources/app.asar",
+      },
       app_directory: null,
       package_json: null,
     },
@@ -128,8 +131,27 @@ it("reports an unpacked resources/app directory and a PE32+ stub", async () => {
   expect(report.setup?.image_format).toBe("pe32-plus");
   expect(report.packages[0]?.electron).toEqual({
     asar: null,
-    app_directory: "lib/net45/resources/app/",
-    package_json: "lib/net45/resources/app/package.json",
+    app_directory: {
+      name: "lib/net45/resources/app/",
+      path: "lib/net45/resources/app/",
+    },
+    package_json: {
+      name: "lib/net45/resources/app/package.json",
+      path: "lib/net45/resources/app/package.json",
+    },
+  });
+});
+
+it("names an Electron archive as the package stores it", async () => {
+  const report = reportOf(
+    await inspectFile(
+      "DemoApp-1.2.3-full.nupkg",
+      await squirrelFullPackage({ appRoot: String.raw`lib\net45` + "\\" }),
+    ),
+  );
+  expect(report.packages[0]?.electron?.asar).toEqual({
+    name: String.raw`lib\net45` + "\\resources/app.asar",
+    path: "lib/net45/resources/app.asar",
   });
 });
 

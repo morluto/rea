@@ -212,9 +212,15 @@ const releaseEntrySchema = z.strictObject({
   check: releaseCheckSchema,
 });
 
-const appFileSchema = z.strictObject({
-  /** Package member path. */
+/** A package member, or a folder that several members share. */
+const packageMemberSchema = z.strictObject({
+  /** ZIP member name as stored; artifact inventory and extraction use it. */
+  name: z.string().min(1),
+  /** Name with separators normalized and leading `./` removed. */
   path: z.string().min(1),
+});
+
+const appFileSchema = packageMemberSchema.extend({
   uncompressed_size: uint.nullable(),
 });
 
@@ -238,15 +244,15 @@ const packageSchema = z.strictObject({
   app_files: z.array(appFileSchema),
   electron: z
     .strictObject({
-      asar: z.string().min(1).nullable(),
-      app_directory: z.string().min(1).nullable(),
-      package_json: z.string().min(1).nullable(),
+      asar: packageMemberSchema.nullable(),
+      app_directory: packageMemberSchema.nullable(),
+      package_json: packageMemberSchema.nullable(),
     })
     .nullable(),
   delta_parts: z.array(
-    z.strictObject({
-      path: z.string().min(1),
+    packageMemberSchema.extend({
       kind: z.enum(SQUIRREL_DELTA_PART_KINDS),
+      /** Normalized path of the app file the part patches. */
       target: z.string().min(1),
       uncompressed_size: uint.nullable(),
     }),
@@ -349,6 +355,7 @@ export const parseSquirrelReleases = (
  */
 export const squirrelPackageLayout = (
   contents: readonly {
+    readonly name: string;
     readonly path: string;
     readonly uncompressed_size: number | null;
   }[],
@@ -376,34 +383,41 @@ export const squirrelPackageLayout = (
       delta_parts: [],
     };
   const { root, flavor } = selected;
-  const appFiles: { path: string; uncompressed_size: number | null }[] = [];
+  const appFiles: SquirrelPackageEntry["app_files"][number][] = [];
   const deltaParts: SquirrelPackageEntry["delta_parts"][number][] = [];
-  let asar: string | null = null;
-  let packageJson: string | null = null;
-  let appDirectory: string | null = null;
+  type Member = z.infer<typeof packageMemberSchema>;
+  let asar: Member | null = null;
+  let packageJson: Member | null = null;
+  let appDirectory: Member | null = null;
   for (const [index, member] of contents.entries()) {
     const path = lower[index]!;
     if (!path.startsWith(root)) continue;
+    const stored = { name: member.name, path: member.path };
     appFiles.push({
-      path: member.path,
+      ...stored,
       uncompressed_size: member.uncompressed_size,
     });
     const relative = path.slice(root.length);
-    if (asar === null && relative === "resources/app.asar") asar = member.path;
+    if (asar === null && relative === "resources/app.asar") asar = stored;
     if (packageJson === null && relative === "resources/app/package.json")
-      packageJson = member.path;
-    if (appDirectory === null && relative.startsWith("resources/app/"))
-      appDirectory = member.path.slice(
-        0,
-        root.length + "resources/app/".length,
-      );
+      packageJson = stored;
+    if (appDirectory === null && relative.startsWith("resources/app/")) {
+      // Normalizing replaces separators one for one and drops only leading
+      // characters, so both spellings end in the same number of characters.
+      const below =
+        member.path.length - (root.length + "resources/app/".length);
+      appDirectory = {
+        name: member.name.slice(0, member.name.length - below),
+        path: member.path.slice(0, member.path.length - below),
+      };
+    }
     // Only a delta package's members are patch parts; a full package can
     // ship its own `.diff` or `.shasum` files.
     if (kind !== "delta") continue;
     const part = squirrelDeltaPart(member.path);
     if (part !== undefined)
       deltaParts.push({
-        path: member.path,
+        ...stored,
         kind: part.kind,
         target: part.target,
         uncompressed_size: member.uncompressed_size,
