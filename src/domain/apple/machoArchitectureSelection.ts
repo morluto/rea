@@ -6,7 +6,6 @@ import {
   X86_64_HOST_SUBTYPE_PREFERENCE,
   X86_HOST_SUBTYPE_PREFERENCE,
 } from "./machoCpuIdentity.js";
-import { keyedBy, uniqueKeyed } from "../keyedCollection.js";
 import { err, ok, type Result } from "../result.js";
 import type {
   AdmittedMachoSlice,
@@ -227,29 +226,25 @@ export const selectLipoArchitecture = (
       kind: "ambiguous_architecture",
       message: `lipo listed multiple slices addressable as ${selector}; refusing to associate a slice offset with an ambiguous tool selection`,
     });
-  if (request.mode === "admitted") {
-    const { slice } = request;
-    const matches = available.filter(
-      (candidate) =>
-        candidate.file_offset === slice.offset &&
-        (candidate.size === null || candidate.size === slice.size),
-    );
-    const [admitted] = matches;
-    if (admitted === undefined) return absent("admitted_slice_mismatch");
-    if (matches.length > 1) return ambiguous(spelled);
-    return ok({ architecture: admitted, toolName: toolName(admitted) });
-  }
+  const admitted = request.mode === "admitted";
   let selected: LipoArchitecture | undefined;
-  if (policy === undefined) {
-    const named = uniqueKeyed(
-      keyedBy(available, ({ name }) => name),
-      spelled,
+  if (admitted || policy === undefined) {
+    const matches = available.filter(
+      admitted
+        ? (candidate) =>
+            candidate.file_offset === request.slice.offset &&
+            (candidate.size === null || candidate.size === request.slice.size)
+        : (candidate) => candidate.name === spelled,
     );
-    if (!named.ok) return ambiguous(spelled);
-    selected = named.value;
+    if (matches.length > 1) return ambiguous(spelled);
+    [selected] = matches;
   } else selected = selectPreferredArchitecture(policy, available);
-  if (selected === undefined) return absent("architecture_not_present");
+  if (selected === undefined)
+    return absent(
+      admitted ? "admitted_slice_mismatch" : "architecture_not_present",
+    );
   const name = toolName(selected);
+  if (admitted) return ok({ architecture: selected, toolName: name });
   const selector = architectureBaseName(name);
   return available.some(
     (candidate) =>

@@ -1,6 +1,6 @@
 import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
-import { canonicalJson } from "../comparisonSemantics.js";
+import { canonicalJson, sameJsonValue } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import type {
   JavaScriptExportShapeComparisonChange,
@@ -94,19 +94,23 @@ export const buildJavaScriptExportShapeChanges = (
     input.leftSelection.selection.status !== "selected" ||
     input.rightSelection.selection.status !== "selected"
   )
-    return unknownExportChanges(
-      selectionAvailability(input.leftSelection.selection, "left"),
-      selectionAvailability(input.rightSelection.selection, "right"),
-      input.evidenceLinks,
-      "Both selectors must resolve one exact export with trusted static return shapes before comparison.",
-    );
+    return [
+      unknownExportChange(
+        selectionAvailability(input.leftSelection.selection, "left"),
+        selectionAvailability(input.rightSelection.selection, "right"),
+        input.evidenceLinks,
+        "Both selectors must resolve one exact export with trusted static return shapes before comparison.",
+      ),
+    ];
   if (input.leftShapes.length === 0 && input.rightShapes.length === 0)
-    return unknownExportChanges(
-      emptyShapeAvailability(input.leftShapes, "left"),
-      emptyShapeAvailability(input.rightShapes, "right"),
-      input.evidenceLinks,
-      "At least one selected export has no retained direct return shape.",
-    );
+    return [
+      unknownExportChange(
+        emptyShapeAvailability(input.leftShapes, "left"),
+        emptyShapeAvailability(input.rightShapes, "right"),
+        input.evidenceLinks,
+        "At least one selected export has no retained direct return shape.",
+      ),
+    ];
   const paired = input.pairing.pairs.flatMap((pair) => {
     const left = input.leftShapes[pair.leftIndex];
     const right = input.rightShapes[pair.rightIndex];
@@ -248,12 +252,16 @@ const compareDiscriminants = (
     canonicalJson(right, "JavaScript export shape comparison"),
   );
 
-const unknownExportChanges = (
+const unknownExportChange = (
   left: ValueAvailability,
   right: ValueAvailability,
   evidenceLinks: [string, string],
   limitation: string,
-): JavaScriptExportShapeComparisonChange[] => [
+  variant?: {
+    readonly side: "left" | "right";
+    readonly range: Shape["source_range"];
+  },
+): JavaScriptExportShapeComparisonChange =>
   changeWithId({
     status: "unknown",
     path: "",
@@ -261,12 +269,11 @@ const unknownExportChanges = (
     presence: UNKNOWN_COVERAGE_PRESENCE,
     left,
     right,
-    left_source_range: null,
-    right_source_range: null,
+    left_source_range: variant?.side === "left" ? variant.range : null,
+    right_source_range: variant?.side === "right" ? variant.range : null,
     evidence_links: evidenceLinks,
     limitations: [limitation],
-  }),
-];
+  });
 
 const diffPair = (
   left: Shape,
@@ -366,11 +373,7 @@ const fieldChangeStatus = (
   if (leftField?.state === "unknown" || rightField?.state === "unknown")
     return "unknown";
   if (leftField !== undefined && rightField !== undefined) {
-    if (
-      canonicalJson(leftField, "JavaScript export shape comparison") ===
-      canonicalJson(rightField, "JavaScript export shape comparison")
-    )
-      return null;
+    if (sameJsonValue(leftField, rightField)) return null;
     return leftField.state === "container" || rightField.state === "container"
       ? "unknown"
       : "changed";
@@ -461,32 +464,25 @@ const unpairedChange = (
   shape: Shape,
   evidenceLinks: [string, string],
 ): JavaScriptExportShapeComparisonChange =>
-  changeWithId({
-    status: "unknown",
-    path: "",
-    discriminant: null,
-    presence: UNKNOWN_COVERAGE_PRESENCE,
-    left: {
+  unknownExportChange(
+    {
       availability: "unknown",
       reason:
         side === "left"
           ? "Left return variant has no unique exact cross-version pairing."
           : "No left return variant was uniquely paired with this right variant.",
     },
-    right: {
+    {
       availability: "unknown",
       reason:
         side === "right"
           ? "Right return variant has no unique exact cross-version pairing."
           : "No right return variant was uniquely paired with this left variant.",
     },
-    left_source_range: side === "left" ? shape.source_range : null,
-    right_source_range: side === "right" ? shape.source_range : null,
-    evidence_links: evidenceLinks,
-    limitations: [
-      "The return variant was not paired because no reciprocal unique literal discriminant exists.",
-    ],
-  });
+    evidenceLinks,
+    "The return variant was not paired because no reciprocal unique literal discriminant exists.",
+    { side, range: shape.source_range },
+  );
 
 const changeWithId = (
   semantic: Omit<JavaScriptExportShapeComparisonChange, "change_id">,

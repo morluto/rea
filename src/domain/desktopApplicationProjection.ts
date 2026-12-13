@@ -341,18 +341,15 @@ export const projectDesktopApplication = (
   ) => {
     const key = `${operation}:${reason}`;
     const group = deferred.get(key);
-    deferred.set(
-      key,
-      group === undefined
-        ? {
-            operation,
-            reason,
-            count: 1,
-            example_file_id: file.file_id,
-            rationale,
-          }
-        : { ...group, count: group.count + 1 },
-    );
+    if (group !== undefined) group.count++;
+    else
+      deferred.set(key, {
+        operation,
+        reason,
+        count: 1,
+        example_file_id: file.file_id,
+        rationale,
+      });
   };
   const protobufRuntime = files.some(
     (file) => baseName(file.path).toLowerCase() === "google.protobuf.dll",

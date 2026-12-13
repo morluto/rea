@@ -37,7 +37,7 @@ export const SREC_DATA_LIMITS: Readonly<Record<string, number>> = {
   S3: 0xffff_ffff,
 };
 /** File variant implied by each data and termination record type. */
-export const SREC_WIDTH_OF: Readonly<Record<string, string>> = {
+export const SREC_WIDTH_OF: Readonly<Record<string, "S19" | "S28" | "S37">> = {
   S1: "S19",
   S2: "S28",
   S3: "S37",
