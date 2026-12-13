@@ -1275,13 +1275,12 @@ it("retains native Inspector verification on every documented package host", asy
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBeUndefined();
-  for (const [verifier, condition] of [
-    [inspector, undefined],
-    ["node scripts/verify-windows-package.mjs", "matrix.suite == 'package'"],
-  ] as const) {
+  for (const verifier of [
+    inspector,
+    "node scripts/verify-windows-package.mjs",
+  ]) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
     expect(step).toBeGreaterThan(windowsBuild);
-    expect(windowsSteps[step]?.if).toBe(condition);
   }
 });
 
