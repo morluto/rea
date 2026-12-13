@@ -527,6 +527,92 @@ describe("parsePerfData section accounting", () => {
     expect(archive.summary.identifiers_present).toBe(true);
   });
 
+  it("preserves event attributes when the empty data section has an unsafe offset", () => {
+    const bytes = buildPerfRecording();
+    bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x28);
+    bytes.writeBigUInt64LE(0n, 0x30);
+    const archive = parsed(bytes);
+    expect(archive.events[0]?.ids).toEqual([7]);
+    expect(archive.data_section).toEqual({
+      offset: null,
+      size: 0,
+      within_file: false,
+    });
+    expect(archive.summary.identifiers_present).toBe(true);
+    expect(archive.diagnostics.map(({ code }) => code)).toEqual([
+      "unsafe-section-extent",
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
+    expect(perfDataSchema.safeParse(archive).success).toBe(true);
+
+    // A feature table starts at the end of data, even when data is empty.
+    bytes.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+    const contested = parsed(bytes);
+    expect(contested.events).toEqual([]);
+    expect(contested.summary.identifiers_present).toBe(false);
+    expect(contested.diagnostics.map(({ code }) => code)).toContain(
+      "invalid-feature-section",
+    );
+  });
+
+  it("keeps an empty IDs declaration complete when its offset is unsafe", () => {
+    const bytes = buildPerfRecording({
+      little: false,
+      entries: [perfEntry({ ids: [] }), perfEntry({ ids: [42] })],
+    });
+    bytes.writeBigUInt64BE(
+      0xffffffffffffffffn,
+      PERF_HEADER_BYTES + PERF_ATTR_BYTES,
+    );
+    const archive = parsed(bytes);
+    expect(archive.summary).toMatchObject({
+      identifiers: 1,
+      identifiers_present: true,
+    });
+    expect(archive.events.map(({ ids }) => ids)).toEqual([[], [42]]);
+    expect(archive.events[0]?.ids_section).toEqual({
+      offset: null,
+      size: 0,
+      within_file: false,
+    });
+    expect(archive.diagnostics).toEqual([
+      expect.objectContaining({ code: "invalid-ids-section", ordinal: 0 }),
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
+    expect(perfDataSchema.safeParse(archive).success).toBe(true);
+  });
+
+  it("keeps a known empty attribute inventory when its offset is unsafe", () => {
+    const bytes = buildPerfRecording({ entries: [] });
+    bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x18);
+    const archive = parsed(bytes);
+    expect(archive.attribute_section).toEqual({
+      offset: null,
+      size: 0,
+      within_file: false,
+    });
+    expect(archive.data_section.size).toBe(8);
+    expect(archive.summary).toMatchObject({
+      events: 0,
+      identifiers_present: true,
+    });
+    expect(archive.diagnostics.map(({ code }) => code)).toContain(
+      "unsafe-section-extent",
+    );
+  });
+
+  it("keeps readable attributes when an empty feature payload has an unsafe offset", () => {
+    const recording = buildPerfRecording();
+    recording.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+    const descriptor = Buffer.alloc(16);
+    descriptor.writeBigUInt64LE(0xffffffffffffffffn);
+    const archive = parsed(Buffer.concat([recording, descriptor]));
+    expect(archive.events[0]?.ids).toEqual([7]);
+    expect(archive.diagnostics.map(({ code }) => code)).toEqual([
+      "invalid-feature-section",
+    ]);
+  });
+
   it("reports an unrepresentable section extent as its own fact", () => {
     const bytes = buildPerfRecording();
     bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x30);

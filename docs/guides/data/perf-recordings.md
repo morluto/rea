@@ -47,6 +47,12 @@ host's order, and `file_header.byte_order` states which one was used. The two
 header layouts `perf` writes are distinguished by
 `file_header.feature_bitmap`.
 
+An empty section with an offset above `Number.MAX_SAFE_INTEGER` reports
+`offset: null`, `size: 0` and `within_file: false`. The diagnostic marks
+coverage as partial. An empty id array still contributes exactly zero
+identifiers. An empty data section leaves readable event attributes available
+unless its offset is needed to locate a feature descriptor table.
+
 ## What this step does not do
 
 Feature payloads and sample records are not decoded. Callchains, sampled

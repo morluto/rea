@@ -28,12 +28,20 @@ export const perfDataArtifactSchema = z.strictObject({
 });
 export type PerfDataArtifact = z.output<typeof perfDataArtifactSchema>;
 
-export const perfFileSectionSchema = z.strictObject({
-  offset: z.int().nonnegative(),
-  size: z.int().nonnegative(),
-  /** Whether the declared range lies inside the file. */
-  within_file: z.boolean(),
-});
+export const perfFileSectionSchema = z.union([
+  z.strictObject({
+    offset: z.int().nonnegative(),
+    size: z.int().nonnegative(),
+    /** Whether the declared range lies inside the file. */
+    within_file: z.boolean(),
+  }),
+  // A size of zero remains exact even when the offset exceeds the safe range.
+  z.strictObject({
+    offset: z.null(),
+    size: z.literal(0),
+    within_file: z.literal(false),
+  }),
+]);
 
 /**
  * One event attribute group as its entry states it. Samples, callchains and
