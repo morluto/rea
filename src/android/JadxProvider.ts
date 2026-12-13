@@ -42,6 +42,7 @@ import {
 } from "./JadxConfiguration.js";
 import type { JadxLauncher } from "./JadxMcpTransport.js";
 
+import { JADX_JVM_BASE_ARGUMENTS } from "./JadxJavaProbe.js";
 import { JadxSession } from "./JadxSession.js";
 import { captureJadxFailure } from "./JadxFailure.js";
 
@@ -544,6 +545,7 @@ export class JadxProvider implements AndroidAnalysisPort {
           {
             command: configuration.java,
             arguments: [
+              ...JADX_JVM_BASE_ARGUMENTS,
               ...configuration.jvmArguments,
               "--class-path",
               engine.path,
