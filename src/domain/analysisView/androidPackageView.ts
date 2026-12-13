@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -8,7 +9,7 @@ import {
   type AndroidManifestComponent,
 } from "../android/androidManifestComponents.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -23,12 +24,12 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -143,15 +144,8 @@ export const projectAndroidPackageView = (
       "Android package Evidence supports summary, manifest and component views.",
     );
   if (parent.operation !== "inspect_android_package")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message:
-            "Android package views require inspect_android_package Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Android package views require inspect_android_package Evidence.",
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
@@ -178,23 +172,17 @@ export const projectAndroidPackageView = (
   if (view.kind === "summary") {
     const { text, ...manifest } = report.manifest;
     const { items, ...components } = report.components;
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...report,
-        manifest: {
-          ...manifest,
-          text_code_units: text.length,
-          text_included: false as const,
-        },
-        components: {
-          ...components,
-          ...countComponents(items, () => true),
-        },
+    return completeSummaryView(shared, view, {
+      ...report,
+      manifest: {
+        ...manifest,
+        text_code_units: text.length,
+        text_included: false as const,
       },
-      coverage: completeWithinViewCoverage(1),
+      components: {
+        ...components,
+        ...countComponents(items, () => true),
+      },
     });
   }
   if (view.facet === "manifest") {
@@ -245,12 +233,12 @@ export const projectAndroidPackageView = (
       "The Android component view exceeds the analysis-view byte budget; select fewer fields or a smaller page. Complete parent Evidence remains retained.",
       { facet: view.facet },
     );
+  const exceedsPageBytes = (value: object) =>
+    viewPageBytesWithDigest(value as JsonValue) > PAGE_BYTES;
+  const finish = <Page extends object>(result: Page) =>
+    exceedsPageBytes(result) ? tooLarge() : ok(result);
   // Admit caller selections and provenance before building filter indexes or output rows.
-  if (
-    viewPageBytesWithDigest({ ...context, view } as unknown as JsonValue) >
-    PAGE_BYTES
-  )
-    return tooLarge();
+  if (exceedsPageBytes({ ...context, view })) return tooLarge();
   const kinds = filterSet(view.kinds);
   const names = filterSet(view.names);
   const actions = filterSet(view.actions);
@@ -270,17 +258,14 @@ export const projectAndroidPackageView = (
 
   if (view.facet === "component-summary") {
     const summary = countComponents(rows, matches);
-    const result = {
+    return finish({
       ...context,
       kind: "android" as const,
       facet: "component-summary" as const,
       view,
       summary,
       coverage: completeWithinViewCoverage(rows.length),
-    };
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge()
-      : ok(result);
+    });
   }
 
   const envelope = {
@@ -312,14 +297,5 @@ export const projectAndroidPackageView = (
   );
   if (!selectedRows.ok) return tooLarge();
 
-  const { rows: items, total, byte_limited } = selectedRows.value;
-  const result = {
-    ...envelope,
-    items,
-    byte_limited,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  };
-  return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-    ? tooLarge()
-    : ok(result);
+  return finish(byteBoundedItemsPage(envelope, selectedRows.value));
 };

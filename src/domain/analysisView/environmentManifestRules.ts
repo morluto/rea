@@ -1,4 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
+import type { jsonValueType } from "../jsonShape.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   spelledLikeObserved,
@@ -20,13 +21,7 @@ export type TemplateRule = (typeof TEMPLATE_RULES)[number];
 /** The opt-in rules whose parameters a prefix-variance parameter can share; never itself, so shared evidence does not chain. */
 type SharedRule = Exclude<TemplateRule, "prefix-variance">;
 
-export type JsonTypeName =
-  | "string"
-  | "number"
-  | "boolean"
-  | "object"
-  | "array"
-  | "null";
+export type JsonTypeName = ReturnType<typeof jsonValueType>;
 
 /** Value-free top-level JSON key types of one recorded request body. */
 export interface BodyShape {
@@ -235,16 +230,11 @@ const mergeLiteralSiblings = (
   const shape = withParts(
     first,
     first.parts.map((part, index) =>
-      index === position
-        ? param("sibling-variance", [literalAt(first, position)])
-        : part,
+      index === position ? param("sibling-variance", []) : part,
     ),
   );
   return [
-    mergeGroups(
-      groups.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
+    mergeGroups(groups, shape),
     ...literal.filter((group) => !eligible.has(group)),
   ];
 };
@@ -362,18 +352,13 @@ const mergePairBucket = (
     first.parts.map((part, index) =>
       index === position || index === position + 1
         ? {
-            ...param("sibling-pair-variance", [literalAt(first, index)]),
+            ...param("sibling-pair-variance", []),
             pairRole: index === position ? "namespace" : "name",
           }
         : part,
     ),
   );
-  return [
-    mergeGroups(
-      bucket.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
-  ];
+  return [mergeGroups(bucket, shape)];
 };
 
 /** Merge groups that differ in two adjacent literals after a plural literal, such as `/repos/{owner}/{repo}/…`. */

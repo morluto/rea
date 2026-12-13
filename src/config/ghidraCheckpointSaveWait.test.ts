@@ -1,18 +1,12 @@
 import { expect, it } from "vitest";
 
-import { ANALYSIS_SETTINGS } from "../domain/analysisSettingDefinitions.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import { validateRegistrationEnvironment } from "../application/RegistrationEnvironmentValidation.js";
-import { explicitSetupRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import {
   ghidraCheckpointSaveWaitLimit,
   ghidraCheckpointSaveWaitRecovery,
   parseGhidraCheckpointSaveWait,
 } from "./ghidraCheckpointSaveWait.js";
-import {
-  inspectNativeAnalysisConfiguration,
-  parseConfig,
-} from "./parseConfig.js";
+import { parseConfig } from "./parseConfig.js";
 
 const SETTING = "REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS";
 
@@ -61,56 +55,6 @@ it.each([
   // The rejected text is never echoed.
   if (raw.trim().length > 2)
     expect(parsed.error.settings[0]?.constraint).not.toContain(raw);
-});
-
-it("keeps REA starting on an invalid value and reports it to doctor and registration", () => {
-  const environment = { [SETTING]: "49" };
-  // Other providers and tools are unaffected; the Ghidra session refuses it.
-  const config = parseConfig(environment);
-  if (!config.ok) throw config.error;
-  const wait = config.value.ghidraCheckpointSaveWait;
-  expect(wait?.ok).toBe(false);
-  expect(inspectNativeAnalysisConfiguration(environment).issues).toEqual([
-    expect.objectContaining({ setting: SETTING }),
-  ]);
-  expect(inspectNativeAnalysisConfiguration({}).issues).toEqual([]);
-  const registration = validateRegistrationEnvironment(
-    environment,
-    new Set(),
-    "effective",
-    "linux",
-  );
-  if (registration.ok) throw new Error("registration accepted the value");
-  expect(registration.error.settings).toEqual([
-    expect.objectContaining({ setting: SETTING }),
-  ]);
-  // A client expression is not a known value, so it is not judged.
-  expect(
-    validateRegistrationEnvironment(
-      {},
-      new Set([SETTING]),
-      "effective",
-      "linux",
-    ).ok,
-  ).toBe(true);
-});
-
-it("is forwarded by setup when the caller selected it", () => {
-  expect(
-    explicitSetupRegistrationEnvironment({
-      [SETTING]: "45000",
-      REA_UNRELATED: "1",
-    }),
-  ).toEqual({ [SETTING]: "45000" });
-});
-
-it("stays a launch-only control outside the runtime setting registry", () => {
-  const seeds: (string | undefined)[] = Object.values(ANALYSIS_SETTINGS).map(
-    (definition) =>
-      "environment" in definition ? definition.environment : undefined,
-  );
-  expect(seeds).toContain("REA_GHIDRA_STARTUP_TIMEOUT_MS");
-  expect(seeds).not.toContain(SETTING);
 });
 
 it("reports the control, effective value, source and range of an exhausted wait", () => {

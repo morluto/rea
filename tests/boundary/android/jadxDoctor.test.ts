@@ -3,11 +3,11 @@ import {
   HOST_PLATFORM,
   type HostPlatform,
 } from "../../../src/platform/HostPlatform.js";
-import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it as test, onTestFinished } from "vitest";
+import { expect, it as test } from "vitest";
 
 import { inspectJadxProvider as inspectProvider } from "../../../src/android/JadxDoctor.js";
 import { JADX_RELEASE } from "../../../src/android/JadxRelease.js";
@@ -15,15 +15,15 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 
-const inspectionOwner = () => {
-  const resources = createInspectionResources();
-  onTestFinished(() => resources.close());
-  return resources.owner;
-};
 const inspectJadxProvider = (
   environment: Parameters<typeof inspectProvider>[0],
   host: HostPlatform = HOST_PLATFORM,
-) => inspectProvider(environment, inspectionOwner(), host);
+) =>
+  inspectProvider(
+    environment,
+    createTestArtifactResourceScope().forCloseOwners(),
+    host,
+  );
 
 const it = test.skipIf(process.platform === "win32");
 

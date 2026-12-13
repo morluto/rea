@@ -70,7 +70,10 @@ import {
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 
 import { hopperCapabilities } from "./HopperProviderCapabilities.js";
-import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
+import {
+  HOPPER_LAUNCHER_MISSING_REMEDIATION,
+  HOPPER_PROVIDER_IDENTITY,
+} from "./HopperProviderMetadata.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Concrete analysis provider backed by REA's private Hopper bridge. */
@@ -152,8 +155,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
         status: "unavailable",
         code: "executable_missing",
         reason: `Hopper launcher is missing or not executable: ${this.#launcherSpelling}`,
-        remediation:
-          "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH to an executable Hopper launcher in the environment that starts REA, then restart REA.",
+        remediation: HOPPER_LAUNCHER_MISSING_REMEDIATION,
         diagnostics,
       };
     }

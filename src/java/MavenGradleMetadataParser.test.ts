@@ -713,24 +713,25 @@ it("reads a namespace-free POM that declares another modelVersion with the 4.0.0
   ).toBe(false);
 });
 
+const pomDependencyBlock = (
+  indent: string,
+  artifactId: string,
+  version: string,
+) =>
+  `${indent}<dependencies>
+${indent}  <dependency>
+${indent}    <groupId>com.example</groupId>
+${indent}    <artifactId>${artifactId}</artifactId>
+${indent}    <version>${version}</version>
+${indent}  </dependency>
+${indent}</dependencies>`;
+
 it("refuses a POM with two top-level dependencies blocks", () => {
   expectFailure(
     `<project>
   <artifactId>demo</artifactId>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>first</artifactId>
-      <version>1.0.0</version>
-    </dependency>
-  </dependencies>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>second</artifactId>
-      <version>2.0.0</version>
-    </dependency>
-  </dependencies>
+${pomDependencyBlock("  ", "first", "1.0.0")}
+${pomDependencyBlock("  ", "second", "2.0.0")}
 </project>`,
     "malformed",
   );
@@ -741,20 +742,8 @@ it("refuses a POM with two dependencies blocks inside dependencyManagement", () 
     `<project>
   <artifactId>demo</artifactId>
   <dependencyManagement>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>first</artifactId>
-        <version>1.0.0</version>
-      </dependency>
-    </dependencies>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>second</artifactId>
-        <version>2.0.0</version>
-      </dependency>
-    </dependencies>
+${pomDependencyBlock("    ", "first", "1.0.0")}
+${pomDependencyBlock("    ", "second", "2.0.0")}
   </dependencyManagement>
 </project>`,
     "malformed",
@@ -1120,4 +1109,38 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
   } finally {
     await provider.close();
   }
+});
+
+it("distinguishes omitted Gradle coordinates from malformed declarations", () => {
+  const metadata = (variant: object, component: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      component,
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const field of ["group", "module", "version"]) {
+    for (const value of [42, null, ["lib"], { name: "lib" }]) {
+      const invalid = { [field]: value };
+      expectFailure(metadata({}, invalid), "malformed");
+      expectFailure(metadata({ "available-at": invalid }), "malformed");
+      if (field === "version") continue;
+      expectFailure(metadata({ dependencies: [invalid] }), "malformed");
+      expectFailure(
+        metadata({ dependencyConstraints: [invalid] }),
+        "malformed",
+      );
+      expectFailure(
+        metadata({ dependencies: [{ excludes: [invalid] }] }),
+        "malformed",
+      );
+    }
+  }
+  const report = parse(
+    metadata({ "available-at": { group: " g ", version: "1" } }),
+  );
+  expect(report.gradle?.variants[0]?.available_at).toMatchObject({
+    group_id: " g ",
+    artifact_id: null,
+    version: "1",
+  });
 });

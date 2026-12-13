@@ -356,6 +356,13 @@ export const resolveSemanticBindingState = (
   return lookup.kind === "binding" ? lookup.binding : undefined;
 };
 
+/** Resolve an identifier's own lexical binding ID. */
+export const identifierBindingId = (
+  state: JavaScriptSemanticAnalysisState,
+  identifier: t.Identifier,
+): string | undefined =>
+  resolveSemanticBindingState(state, identifier, identifier.name)?.bindingId;
+
 /** Report whether an omitted or dynamic binding blocks a trustworthy miss. */
 export const semanticResolutionBlocked = (
   state: JavaScriptSemanticAnalysisState,
@@ -543,8 +550,7 @@ const semanticWithPropertyName = (
     !key.computed &&
     t.isIdentifier(key.object, { name: "Symbol" }) &&
     semanticStaticPropertyKey(key.property, false) === "unscopables" &&
-    resolveSemanticBindingState(state, key.object, "Symbol") === undefined &&
-    !semanticResolutionBlocked(state, key.object, "Symbol")
+    semanticBindingLookupAt(state, key.object, "Symbol").kind === "ambient"
   )
     return semanticUnscopablesKey;
   return semanticStaticPropertyKey(key, computed);

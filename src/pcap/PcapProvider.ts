@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { BigIntStats } from "node:fs";
 import { stat } from "node:fs/promises";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
@@ -458,16 +459,13 @@ export class PcapProvider {
       });
       commandReturned = true;
       if (selected !== undefined) {
-        await assertArtifactCommandPath(selected, operation, {
+        const options = {
           get capturedOutput() {
             return output.capturedOutput;
           },
-        });
-        await this.verifyWiresharkExecutable(operation, selected, {
-          get capturedOutput() {
-            return output.capturedOutput;
-          },
-        });
+        };
+        await assertArtifactCommandPath(selected, operation, options);
+        await this.verifyWiresharkExecutable(operation, selected, options);
       }
       assertValidPcapCommandText(operation, stage, output);
     } catch (cause) {
@@ -562,11 +560,7 @@ export class PcapProvider {
             signal,
           );
         } catch (cause) {
-          if (
-            cause instanceof Error &&
-            "code" in cause &&
-            (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-          )
+          if (isMissingPathError(cause))
             throw new PcapConfigurationFailure(
               `${name}_missing`,
               `The selected ${name} executable ${selected.command} could not be found at its configured path.`,

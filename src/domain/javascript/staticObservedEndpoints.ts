@@ -1,4 +1,4 @@
-import { digestCanonicalValue } from "../canonicalDigest.js";
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { parseRecordedTransportUrl } from "../recordedTransportUrl.js";
 import { err, ok, type Result } from "../result.js";
@@ -19,8 +19,6 @@ import type { StaticObservedEndpointComparison } from "./staticObservedEndpointS
 type Endpoint = StaticObservedEndpointComparison["static_endpoints"][number];
 type Group = StaticObservedEndpointComparison["observed_groups"][number];
 type Match = StaticObservedEndpointComparison["matches"][number];
-const identity = (prefix: string, facts: unknown) =>
-  `${prefix}_${digestCanonicalValue(facts)}`;
 const routeKey = (origin: string, path: string, rules: string) =>
   JSON.stringify([origin, path, rules]);
 
@@ -134,7 +132,7 @@ const indexObservedGroups = (
     );
     if (!admitted.ok) return admitted;
     const row: Group = {
-      group_id: identity("observed_endpoint", [
+      group_id: prefixedCanonicalId("observed_endpoint", [
         input.captureEvidenceId,
         source.method,
         source.origin,
@@ -185,7 +183,7 @@ const readStaticEndpoint = (
     reason = "unconfirmed-static-observation";
   else if (partial) reason = "partial-target";
   return ok({
-    endpoint_id: identity("static_endpoint", [
+    endpoint_id: prefixedCanonicalId("static_endpoint", [
       input.applicationEvidenceId,
       node.node_id,
       observation.observation_id,
@@ -254,7 +252,7 @@ const matchEndpoint = (
         ? ("exact" as const)
         : ("template-compatible" as const);
     return ok({
-      match_id: identity("endpoint_match", [
+      match_id: prefixedCanonicalId("endpoint_match", [
         endpoint.endpoint_id,
         selected.row.group_id,
         basis,

@@ -1,4 +1,9 @@
 import {
+  inspectUniffiLibraryInputSchema,
+  uniffiLibrarySchema,
+} from "../../domain/native/uniffiLibrary.js";
+import { uniffiLibrarySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/uniffiLibrarySummarySchema.js";
+import {
   inspectDevicetreeInputSchema,
   devicetreeSchema,
 } from "../../domain/firmware/devicetree.js";
@@ -533,6 +538,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect a Windows Shell Link shortcut",
         input: { path: "/artifacts/shortcut.lnk" },
+      },
+    ],
+  },
+  {
+    name: "inspect_uniffi_library",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_uniffi_library", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Recover the interface a Rust library exposes through UniFFI from its PE or ELF exports, without loading or calling it. Groups the UniFFI scaffolding symbols by namespace into objects (named by their free and clone functions) with constructors and methods, free functions and callback interfaces, and reads the contract version and each item's API checksum from function bodies that only return that constant (x86, x86-64, arm64). NAMESPACE and UDL_FILE metadata buffers are decoded; other metadata kinds are listed by kind code. Argument and return types are not recovered. A method that two object names could own is listed under the longer one and counted as a limitation. Unsupported formats and exhausted budgets fail without partial success. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained per-namespace counts; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectUniffiLibraryInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      uniffiLibrarySchema,
+      uniffiLibrarySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Recover a UniFFI library's objects, methods and checksums",
+        input: { path: "/artifacts/app_core.dll" },
       },
     ],
   },

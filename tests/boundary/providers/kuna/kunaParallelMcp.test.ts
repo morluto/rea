@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { writeKunaTarget } from "./kunaSessionFixture.js";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -7,7 +7,6 @@ import { AnalysisProviderRegistry } from "../../../../src/application/binary/Ana
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createServer } from "../../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../../support/mcp/mcpFixture.js";
@@ -25,8 +24,7 @@ for (const jobs of [1, 2]) {
     const kuna = await writeFakeKuna(root, {
       functions: [{ name: "main", addr: "0x1000" }],
     });
-    const target = join(root, "program");
-    await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+    const target = await writeKunaTarget(root);
     const session = composeBinarySession(
       new AnalysisProviderRegistry(
         [

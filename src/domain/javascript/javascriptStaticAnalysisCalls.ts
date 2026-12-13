@@ -39,6 +39,7 @@ import {
 } from "./javascriptAstValues.js";
 import type {
   JavaScriptAnalysisAccumulator as AnalysisAccumulator,
+  JavaScriptCallLike,
   JavaScriptEndpointInput as EndpointInput,
   JavaScriptFindingContext as FindingContext,
   JavaScriptReferenceInput as ReferenceInput,
@@ -70,11 +71,6 @@ import {
   semanticModuleRequireCallAt,
   semanticModuleRequireReceiver,
 } from "./javascriptSemanticRequireOrigin.js";
-
-type JavaScriptCallLike =
-  | t.CallExpression
-  | t.OptionalCallExpression
-  | t.NewExpression;
 
 /** Inspect one call or new expression for references, endpoints, storage, and roles. */
 export const inspectCall = (

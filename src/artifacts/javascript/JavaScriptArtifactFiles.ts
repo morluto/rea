@@ -1,3 +1,4 @@
+import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
@@ -27,8 +28,9 @@ import type {
   JavaScriptUnanalyzedArtifactLookup,
   JavaScriptArtifactFileSet,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 interface ExpectedFile {
   readonly path: string;
@@ -94,7 +96,10 @@ export const readJavaScriptArtifactFiles = async (
       "unavailable",
       `Selected source discovery is unavailable under incomplete artifact traversal: ${undiscoveredPath}`,
       {
-        partialObservation: { kind: "artifact-inventory", inventory: snapshot },
+        partialObservation: {
+          kind: "artifact-inventory",
+          inventory: snapshot,
+        } satisfies ArtifactInventoryPartialObservation,
       },
     );
   const issues = (sourcePaths ?? []).flatMap((path, index) =>
@@ -134,7 +139,10 @@ export const readJavaScriptArtifactFiles = async (
       "path",
       `JavaScript artifact path collision: ${JSON.stringify(inventory.ambiguousPath)}. Multiple occurrences share this normalized logical path; inventory retains each occurrence.`,
       {
-        partialObservation: { kind: "artifact-inventory", inventory: snapshot },
+        partialObservation: {
+          kind: "artifact-inventory",
+          inventory: snapshot,
+        } satisfies ArtifactInventoryPartialObservation,
       },
     );
   const unavailablePath = sourcePaths?.find((path) =>
@@ -145,7 +153,10 @@ export const readJavaScriptArtifactFiles = async (
       "unavailable",
       `Selected inventoried source bytes are unavailable: ${unavailablePath}`,
       {
-        partialObservation: { kind: "artifact-inventory", inventory: snapshot },
+        partialObservation: {
+          kind: "artifact-inventory",
+          inventory: snapshot,
+        } satisfies ArtifactInventoryPartialObservation,
       },
     );
   const context: ReadContext = {
@@ -390,11 +401,12 @@ const readText = async (
   try {
     return {
       included: true,
-      value: strictUtf8Decoder(
+      value: decodeStrictUtf8(
+        bytes,
         input.expected.kind === "javascript" || input.expected.kind === "html"
           ? "preserve"
           : "strip-signature",
-      ).decode(bytes),
+      ),
     };
   } catch (cause: unknown) {
     // Non-UTF8 bytes are counted; the fixed reason preserves the schema.
@@ -531,16 +543,12 @@ const lowerBound = <T>(
   key: string,
   identity: (row: T) => string,
 ): number => {
-  let low = 0;
-  let high = rows.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
+  return partitionPoint(rows.length, (middle) => {
     const row = rows[middle];
-    if (row !== undefined && compareUnicodeCodePoints(identity(row), key) < 0)
-      low = middle + 1;
-    else high = middle;
-  }
-  return low;
+    return (
+      row !== undefined && compareUnicodeCodePoints(identity(row), key) < 0
+    );
+  });
 };
 
 const createUnanalyzedArtifactLookup = (

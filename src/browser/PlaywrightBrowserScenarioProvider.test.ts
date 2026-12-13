@@ -7,7 +7,7 @@ import type { BrowserContext, Page, Request, Response } from "playwright-core";
 import { capturePlaywrightStepArtifacts } from "./PlaywrightScenarioArtifacts.js";
 import { resolveScenarioSecrets } from "../../tests/fixtures/browserScenarioSecrets.js";
 import {
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
@@ -1182,7 +1182,7 @@ it("retains a profile-only opening lease without adding transport labels or wait
   const provider = new PlaywrightBrowserScenarioProvider(
     async (_scenario, options) => {
       try {
-        return await failBrowserScenarioOperation(lease, primary);
+        return await failBrowserOpen(lease, primary);
       } catch (cause: unknown) {
         options.retainCleanup?.(lease);
         throw cause;

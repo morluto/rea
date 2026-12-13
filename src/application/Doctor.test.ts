@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { join, posix } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1269,7 +1270,12 @@ describe("doctor Linux and Hopper discovery", () => {
     );
     expect(
       result.checks.find(({ name }) => name === "hopper")?.remediation,
-    ).toBe("Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.");
+    ).toBe(
+      toolSetupRemediation(
+        "hopper",
+        "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+      ),
+    );
   });
   it("explains how to recover from an unsupported configured launcher", async () => {
     const path = "/custom/Hopper";

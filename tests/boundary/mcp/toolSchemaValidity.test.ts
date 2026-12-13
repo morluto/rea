@@ -8,6 +8,7 @@ import { advertisedInputExamples } from "../../../src/contracts/advertisedInputE
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { emptyArraySchema } from "../../../src/domain/emptyArraySchema.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import {
   arrayItemSchemaError,
   unsupportedInputLiteralSchemaError,
@@ -233,9 +234,6 @@ function expectMeaningfulPropertyDescriptions(
       );
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Follow SDK-shared local definitions at each schema path component. */
 function schemaAt(

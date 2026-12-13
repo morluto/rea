@@ -116,8 +116,8 @@ it("keeps explicit unknown labels separate from an absent owner label", () => {
     { close: async () => {} },
     "owned-path",
   );
-  expect(unknown.cleanupResources).toBeUndefined();
-  expect(absent.cleanupResources).toEqual(["owned-path"]);
+  expect(unknown.asCloseOwner().cleanupResources).toBeUndefined();
+  expect(absent.asCloseOwner().cleanupResources).toEqual(["owned-path"]);
 });
 
 it.each([false, true])(
@@ -144,8 +144,9 @@ it("shares an in-flight release and permits one new attempt after failure", asyn
       );
     });
   }, ["owned control"]);
+  const owner = lease.asCloseOwner();
   try {
-    const first = lease.release();
+    const first = owner.close();
     const shared = lease.release();
     const rejected = Promise.allSettled([first, shared]);
     await Promise.resolve();
@@ -154,15 +155,17 @@ it("shares an in-flight release and permits one new attempt after failure", asyn
     pending[0]!(failure);
     for (const outcome of await rejected)
       expect(outcome).toEqual({ status: "rejected", reason: failure });
+    expect(owner.cleanupResources).toEqual(["owned control"]);
     expect(lease.released).toBe(false);
-    const retry = lease.release();
+    const retry = owner.close();
     const sharedRetry = lease.release();
     await Promise.resolve();
     expect(attempts).toBe(2);
     pending[1]!();
     await Promise.all([retry, sharedRetry]);
     expect(lease.released).toBe(true);
-    await lease.release();
+    expect(owner.cleanupResources).toEqual([]);
+    await owner.close();
     expect(attempts).toBe(2);
   } finally {
     for (const settle of pending) settle();

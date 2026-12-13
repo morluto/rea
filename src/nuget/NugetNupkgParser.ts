@@ -275,9 +275,6 @@ const parseDependencies = (
     version: xmlTrimmedAttribute(element, "version"),
     include: xmlTrimmedAttribute(element, "include"),
     exclude: xmlTrimmedAttribute(element, "exclude"),
-    development_dependency: parseTrueFalseText(
-      xmlTrimmedAttribute(element, "developmentDependency"),
-    ),
   });
   const fromGroup = (
     element: Element,
@@ -340,10 +337,6 @@ const parseNuspecDocument = (
   const metadataNamespace = metadata.lookupNamespaceURI("") ?? "";
   const metadataElement = (local: string) =>
     xmlFirstChildNamed(metadata, local, metadataNamespace);
-  const metadataText = (local: string): string | null => {
-    const element = metadataElement(local);
-    return element === undefined ? null : xmlTrimmedDirectText(element);
-  };
   const licenseElement = metadataElement("license");
   const licenseType = licenseElement
     ? xmlTrimmedAttribute(licenseElement, "type")?.toLowerCase()
@@ -351,10 +344,14 @@ const parseNuspecDocument = (
   const repositoryElement = metadataElement("repository");
   return {
     identity: {
-      id: metadataText("id"),
-      version: metadataText("version"),
+      id: xmlTrimmedDirectText(metadataElement("id")),
+      version: xmlTrimmedDirectText(metadataElement("version")),
       authors: indexedMetadataText(metadata, "authors"),
       description: indexedMetadataText(metadata, "description"),
+      // NuGet reads this flag from package metadata, not from dependency rows.
+      development_dependency: parseTrueFalseText(
+        xmlTrimmedDirectText(metadataElement("developmentDependency")),
+      ),
     },
     license:
       licenseElement === undefined

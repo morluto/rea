@@ -1,310 +1,191 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · **Roman Urdu** · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything ka logo" width="200">
 
 # REA: Reverse Engineer Anything
 
-<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
-
-### Binaries, applications aur runtime behavior ki reverse engineering ke liye ek MCP.
-
 **Koi feature pasand aaya? Samjhein ke woh kaise kaam karta hai, binary level tak.**
 
+Apne coding agent se kisi app, game ya website ke bare mein poochhein. REA use andar jhankne,<br />
+feature kaise kaam karta hai samjhane, saboot dikhane aur aapke project ke liye uska ek version banane deta hai.
+
 [![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![Mahana npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[Jaldi shuru karein](#jaldi-shuru-karein) · [Amli misaalein](https://rea.tools/ur-Latn/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · **Roman Urdu** · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-<a href="https://rea.tools/ur-Latn/"><img alt="REA ki website dekhein" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord par REA community mein shamil hon" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X par REA ko follow karein" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[REA kaise kaam karta hai](#rea-kaise-kaam-karta-hai) · [Kya kuch analyze kar sakte hain](#kya-kuch-analyze-kar-sakte-hain) · [RL environments banayein](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> REA [morluto/rea](https://github.com/morluto/rea),
-> [rea.tools](https://rea.tools/) ya [rea-agents npm package](https://www.npmjs.com/package/rea-agents) se hasil karein.
-> Installation aur release ke links inhi official sources se kholein. Sirf milta-julta
-> repository naam ya copy kiya hua README kisi download ko official sabit nahi karta.
-
-<div align="center">
+<a href="https://rea.tools/ur-Latn/get-started/"><img alt="Shuru karein" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Discord par hamare saath shamil hon" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X par REA ko follow karein" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA ek native binary inspect karte hue Hopper ke andar apna analysis bridge shuru kar raha hai" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Aapka coding agent REA se poochhta hai ke /usr/bin/true kya karta hai. REA use Hopper mein kholta hai, 0x100000368 par entry point dhoondta hai aur do instructions dikhata hai: mov w0, #0x0 aur ret. Program kamyabi report karke band ho jata hai." width="1000" />
 
-<br /><br />
-
-<table aria-label="REA community">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Reverse Engineering Community mein shamil hon</strong>
-  </a><br />
-  <sub>Discord · Sawal jawab · Apna kaam dikhayein</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>X par REA ko follow karein</strong>
-  </a><br />
-  <sub>@reatools · Releases · Showcases</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA ek agent ke liye ek asli program Hopper mein khol raha hai. Jawab ke saath uske peechhe ki instructions bhi milti hain.</sub>
 
 </div>
 
----
+## REA kya karta hai
 
-Kisi app mein aisa feature dekha jo aap apne product mein chahte hain? Apne agent se kahein ke REA ke zariye uski jaanch kare. Woh app ka source code mile baghair bhi use inspect kar sakta hai, feature kaam kaise karta hai samjha sakta hai, saboot dikha sakta hai aur aapke project ke liye uska ek version bana sakta hai.
+Kisi app mein aisa feature dekha jo aap apne product mein chahte hain? Apne agent
+se kahein ke REA ke zariye uski jaanch kare. Woh app ka source code mile baghair
+bhi use inspect kar sakta hai, feature kaise kaam karta hai samjha sakta hai,
+saboot dikha sakta hai aur aapke project ke liye uska ek version bana sakta hai.
 
-REA aapke agent ko native binaries, JavaScript aur Electron apps, .NET assemblies aur websites inspect karne wale tools se jorta hai. Yehi tools terminal se bhi use kar sakte hain. Analysis local machine par hota hai, aur har natije ke saath uske saboot aur limitations bhi milti hain.
+REA aapke agent ko native binaries, JavaScript aur Electron apps, .NET assemblies
+aur websites inspect karne wale tools se jorta hai. Yehi tools aap apne terminal
+se bhi use kar sakte hain. Analysis aapke computer par hota hai, aur har natije
+ke saath uske saboot aur limitations bhi milti hain.
 
-Setup REA ko aapke agent ke saath register karta hai aur uske mutabiq workflow instructions install karta hai. Native analysis ke liye pehle se installed Hopper, Ghidra, IDA ya Kuna use ho sakta hai; aapki approval par setup Hopper bhi install kar sakta hai. Static JavaScript analysis ke liye native analysis engine ki zaroorat nahi.
+## Shuru karein
 
-## Jaldi shuru karein
+**[rea.tools par setup guide follow karein](https://rea.tools/ur-Latn/get-started/)**.
+Yeh aapke computer aur agent ke hisaab se har qadam samjhata hai, aur ek prompt
+deta hai jo aap paste kar sakte hain taa ke aapka agent khud REA set up kar de.
 
-**[Jaldi shuru karein · rea.tools](https://rea.tools/ur-Latn/get-started/)**
+Kabhi AI agent istemal nahin kiya? [Naye logon ki guide](https://rea.tools/ur-Latn/guides/new-to-ai-agents/) se shuru karein. Yeh lafz naya hai? Parhein [reverse engineering kya hai](https://rea.tools/ur-Latn/guides/what-is-reverse-engineering/).
 
-### Apna agent setup karein (MCP)
-
-[Node.js aur npm](../reference/supported-targets.md) install karne ke baad yeh command target project se bahar kisi bharosemand directory mein chalayein.
+[Node.js](https://rea.tools/ur-Latn/get-started/#install-node) install hone ke
+baad, yeh command us project se bahar kisi bharosemand folder se chalayein jise
+aap analyze karna chahte hain:
 
 ```bash
 npx rea-agents setup
 ```
 
-Apne agents select karein, proposed changes dekhein aur approve karein. Setup
-REA ka MCP server aur matching workflow instructions add karta hai, aur existing
-configuration ke backups banata hai. Iske baad apna agent restart karein.
+Apna agent chunein, setup plan approve karein, phir apna agent restart karein.
+Setup pehle aapki maujooda configuration ka backup banata hai. Agar aapke paas
+Hopper, Ghidra, IDA ya Kuna hai to native analysis use istemal kar sakta hai;
+setup aapse poochh kar Hopper bhi install kar sakta hai. Phir
+[apni pehli investigation](https://rea.tools/ur-Latn/first-investigation/) try
+karein.
 
-[installation aur setup](../getting-started/installation.md)
+Baad mein update karne ke liye `npx rea-agents@latest setup` dobara chalayein, ya
+apne agent se REA update karne ko kahein. REA sirf isi repository,
+[rea.tools](https://rea.tools/ur-Latn/) ya
+[rea-agents npm package](https://www.npmjs.com/package/rea-agents) se hasil karein.
 
-Apne agent se kahein:
+Setup [supported agents](../getting-started/installation.md#supported-agents) ke
+saath kaam karta hai; local MCP servers support karne wale doosre agents
+[manual registration](../getting-started/installation.md#mcp-registry) use kar
+sakte hain. [Installation guide](../getting-started/installation.md) mein updates
+aur masail ka hal bhi maujood hai.
 
-```text
-Samjho ke Notes app mein search kaise kaam karti hai, mujhe saboot dikhao aur
-mere project ke liye aisa hi feature banao.
-```
+## Misalein
 
-Notes ki jagah apni target app aur jis feature ko samajhna hai uska naam likhein.
+Har misal agent se ek sawal se shuru hoti hai. REA ne kaun se saboot diye aur
+natija kaise check hua, yeh dekhne ke liye case study parhein.
 
-### Terminal se use karein (CLI)
+### Dinosaur game: iski raftar badlein
 
-Extract ki hui JavaScript/Electron app directory ya ASAR inspect karein:
+<a href="https://rea.tools/ur-Latn/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Dobara banaya gaya dinosaur game chhalang ke beech, speed slider ke saath, aur saath mein agent ka jawab: raftar 6 se shuru hoti hai aur jab tak 13 se kam ho, har update par 0.001 barhti hai." width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+Woh qaida dhoondein jo game ko tez karta hai, phir use speed slider ke saath
+dobara banayein.
+[Dobara banaya gaya game khelein](https://rea.tools/ur-Latn/examples/dino-lab/)
 
-Natije mein modules, imports, Electron boundaries aur unke saboot milte hain.
-Path ko apne target se badlein, jaise Windows par `"D:/apps/example"`.
+### Notion: page se clipboard tak ek copy ka peechha karein
 
-Rozmarra use ke liye `rea` command install karne ke liye:
+<a href="https://rea.tools/ur-Latn/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion ke copy action ka raasta, page se preload aur main process ke zariye Electron ke clipboard tak, notion:clipboard:write channel se juda hua." width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+Dekhein ke Notion ki desktop app text aur HTML kaise copy karti hai, qadam ba
+qadam, har qadam ke code ke saath.
+[Case study parhein](https://rea.tools/ur-Latn/showcase/notion/)
 
-Native analysis se pehle provider configure karein. Native commands, provider
-selection, snapshots aur scripting ke liye
-[CLI aur Evidence guide](../getting-started/cli.md) dekhein.
+### Aegis: ek Android app ke login codes dobara banayein
 
-[Linux ki zaroori cheezein](../getting-started/installation.md#linux-owned-process-prerequisite)
+<a href="https://rea.tools/ur-Latn/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Ek demo jo ghari ke waqt ko 30 second ke block aur chhe hindson ke code mein badalta hai, aur saath mein agent ka jawab: app block number ko account key ke saath milati hai." width="800" /></a>
 
-### REA update karein
+Maloom karein ke Aegis authenticator apne chhe hindson wale login codes kaise
+banata hai, phir woh hisaab ek aisi ghari ke saath dobara banayein jise aap aage
+peechhe kar sakein.
+[Case study parhein](https://rea.tools/ur-Latn/showcase/aegis/)
 
-Agar CLI `npm install --global` ya `bun add --global` se install ki hai:
+### DX-Ball: game ki sound panning wapas hasil karein
 
-```bash
-rea update
-```
+<a href="https://rea.tools/ur-Latn/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="DX-Ball ka sound-pan hisaab, 0x00406400 wale function se le kar maintained C code tak, jo 3,205 asli cases ke muqable mein check kiya gaya." width="800" /></a>
 
-Agar aap `npx` use karte hain to agent setup is tarah update karein:
+Maloom karein ke eent ki jagah yeh kaise tay karti hai ke takkar ki awaaz kahan
+se sunai de, aur dobara banaye gaye C ko 3,205 cases mein asal ke muqable mein
+check karein.
+[Case study parhein](https://rea.tools/ur-Latn/showcase/dx-ball/) ·
+[Reconstruction repository](https://github.com/N0zoM1z0/dx-ball)
 
-```bash
-npx rea-agents@latest setup
-```
+### CTF: flag checker hal karein
 
-[Update aur uninstall](../getting-started/installation.md#diagnose-update-and-remove)
+<a href="https://rea.tools/ur-Latn/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Flag checker ka ek mask jo sirf ek position chunta hai, aur saath mein agent ka jawab: 26 masks se 26 equations banti hain, aur unhe hal karne se flag milta hai." width="800" /></a>
 
-## Amli misaalein
+DownUnderCTF ke masked squares challenge mein checks dhoondein, unhe equations
+mein badlein, aur asli program ke saath flag ki tasdeeq karein.
+[Case study parhein](https://rea.tools/ur-Latn/showcase/ctf/)
 
-<a href="https://rea.tools/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="DX-Ball sound-pan, Notion clipboard-bridge aur TH04 bullet-ring case studies ki tasveerein" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+### TH04: DOS game ke bullet rings wapas hasil karein
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: sound-pan calculation dobara banayein</h3>
-<p>Sound call se uske position-to-pan helper tak jayein, instructions inspect
-karein aur adhoore pseudocode ko C mein badlein. Dobara banaya gaya code 3,205
-original-x86 cases pass karta hai aur compiled function ke tamam 63 bytes
-dobara hasil karta hai.</p>
-<p><a href="https://rea.tools/showcase/dx-ball/">Case study parhein</a> ·
-<a href="https://github.com/N0zoM1z0/dx-ball">Reconstruction repository</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: Electron clipboard bridge trace karein</h3>
-<p>Renderer ki clipboard API dhoondein, preload aur IPC ke raste main process tak
-uska flow follow karein aur rich clipboard format inspect karein.</p>
-<p><a href="https://rea.tools/showcase/notion/">Case study parhein</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: DOS bullet-ring calculation recover karein</h3>
-<p>Original PC-98 game ki 16-bit instructions inspect karein, fixed aur aimed angle
-calculations recover karein aur dobara banaye gaye C++ ko purane compiler ke
-output se compare karein.</p>
-<p><a href="https://rea.tools/showcase/th04/">Case study parhein</a> ·
-<a href="https://github.com/N0zoM1z0/th04">Reconstruction repository</a></p>
-</td></tr>
-</tbody>
-</table>
+<a href="https://rea.tools/ur-Latn/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="16 bullets wale do rings, ek fixed aur ek player ki taraf nishana liye hue, 16 angle units ke faasle par." width="800" /></a>
 
-Agar aapne REA se koi dilchasp kaam kiya hai to hum dekhna chahenge. Apna case
-[issue](https://github.com/morluto/rea/issues) ya
-[pull request](https://github.com/morluto/rea/pulls) mein share karein. Target,
-apna sawal, REA ne kaise madad ki aur kya mila, yeh sab batayein.
+Maloom karein ke PC-98 game bullets ke ring mein faasla kaise rakhta hai aur use
+player ki taraf kaise nishana banata hai.
+[Case study parhein](https://rea.tools/ur-Latn/showcase/th04/) ·
+[Reconstruction repository](https://github.com/N0zoM1z0/th04)
+
+[Tamam case studies dekhein](https://rea.tools/ur-Latn/showcase/)
+
+REA ko kisi dilchasp cheez par use kiya? Target, apna sawal aur jo aapne paya,
+woh ek [issue](https://github.com/morluto/rea/issues) ya
+[pull request](https://github.com/morluto/rea/pulls) mein share karein.
 
 ## REA kaise kaam karta hai
 
-Aapka agent MCP ke zariye REA ko call karta hai, taake target inspect kare aur
-relevant code trace kare. REA apni findings saboot ke saath wapas deta hai.
-Agent unki bunyaad par agle sawal poochta hai, behavior samjhata hai ya
-implementation likh kar test karta hai. CLI commands bhi yehi workflows use
-karti hain.
+1. **Aap poochhte hain**: apne agent se apne computer par kisi app, game ya
+   website ke bare mein.
+2. **REA andar jhankta hai**: aapke agent ke liye, Hopper, Ghidra ya IDA jaise
+   tools ke zariye, aur feature ke peechhe ka code dhoondta hai.
+3. **Aapka agent saboot parhta hai**: code, woh kahan use hota hai, aur kya abhi
+   tak maloom nahi. Woh REA se mazeed sawal bhi poochh sakta hai.
+4. **Aapka agent seekhi hui baat use karta hai**: feature samjhane ke liye, ya
+   aapke project ke liye uska version bana kar test karne ke liye.
 
-![REA ki jaanch ka flow: agent local target ke bare mein sawal karta hai, REA analysis tools se use inspect aur trace karta hai, phir agent wapas milne wale code, references aur unknowns se samjhata, implement aur test karta hai.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Puri size mein figure kholein](../../website/public/assets/figures/rea-investigation-flow.svg).
+Agents MCP ke zariye REA se jurte hain, aur command-line tool bhi yehi qadam
+chalata hai.
 
 <a id="current-status"></a>
 
-## Kya kuch analyze kar sakte hain
+## Aap kya analyze kar sakte hain
 
-Native binaries · JavaScript / Electron · Websites · .NET assemblies · Android APKs · Firmware · Process behavior
-
-[Supported formats aur zaroori cheezein](../reference/supported-targets.md)
+REA native binaries, JavaScript aur Electron apps, websites, .NET assemblies,
+Android apps, firmware, aur record ki gayi runtime aur network activity cover
+karta hai. [Supported targets aur requirements](../reference/supported-targets.md)
+aur [guides](https://rea.tools/ur-Latn/guides/) dekhein.
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Analysis provider ka intikhab](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Native decompilation ke liye aisa provider chunein jo aapke target ka format aur
+host OS support karta ho.
+[Deep analysis provider chunna](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+dekhein. Pehle se Ghidra ya IDA istemal karte hain? Dekhein [Ghidra ya IDA ko AI agent ke saath istemal karein](https://rea.tools/ur-Latn/guides/ghidra-ida-ai-agent/).
 
-<a id="build-rl-environments"></a>
+## Saath mein yeh bhi
 
-## RL environments banayein
+- **Ek command-line tool.** Yehi analysis apne terminal se chalayein, maslan
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  [CLI aur Evidence guide](../getting-started/cli.md) dekhein.
+- **Agents ke liye practice environments.** Record kiye gaye web session ya
+  Linux desktop app ki local copy banayein taa ke agent koi kaam practice kar
+  sake aur apna natija check kar sake.
+  [RL environment banayein](https://rea.tools/ur-Latn/guides/rl-environments/)
+  dekhein.
 
-Record kiye gaye web session ya Linux desktop app se ek local environment banayein jahan agent task ki practice kare aur natija check kare.
+## Sawalat
 
-[RL environments banayein](https://rea.tools/guides/rl-environments/)
-
-## FAQ
-
-<details>
-<summary><strong>Kaun se agents REA use kar sakte hain?</strong></summary>
-
-Har woh agent jo local MCP servers support karta ho. Setup
-[supported agents](../getting-started/installation.md#supported-agents) configure karta hai;
-doosre clients [manual MCP registration](../getting-started/installation.md#mcp-registry)
-use kar sakte hain.
-
-</details>
-
-<details>
-<summary><strong>Kya mujhe Hopper, Ghidra, IDA ya Kuna chahiye?</strong></summary>
-
-Deep native analysis in mein se ek use karta hai. Static JavaScript aur .NET
-inspection native analysis engine ke baghair kaam karti hai. Approval ke baad
-setup Hopper install kar sakta hai; Ghidra, IDA aur Kuna ke liye aapki existing
-installations use hoti hain. [Provider setup](../getting-started/installation.md#hopper) dekhein.
-
-</details>
-
-<details>
-<summary><strong>Kya pehle Hopper shuru karna hoga?</strong></summary>
-
-Jab kisi operation ko Hopper chahiye hota hai to REA use shuru karta hai.
-macOS par pehli dafa khulne wala dialog demo mode select karne ya license
-activate karne ko keh sakta hai. Pehle CLI/MCP operation ya unattended job se
-pehle usi user session mein yeh prompt complete karein. Zaroorat ho to Hopper
-manually kholein.
-[Hopper startup aur troubleshooting](../getting-started/installation.md#launcher-paths-and-troubleshooting)
-dekhein.
-
-</details>
-
-<details>
-<summary><strong>skills.sh se skill install karne se kya hota hai?</strong></summary>
-
-Skill aapke agent ko jaanch karne ki instructions deti hai. REA ka MCP server
-register karne aur matching instructions install karne ke liye
-`npx rea-agents setup` use karein, phir agent restart karein.
-[Sirf skill ki installation](../getting-started/installation.md#skill-only-installation) dekhein.
-
-</details>
-
-<details>
-<summary><strong>REA kis tarah ka code wapas deta hai?</strong></summary>
-
-Native analysis pseudocode aur assembly wapas deta hai. JavaScript/Electron
-analysis modules aur unke relationships recover karta hai. Aapka agent in
-findings se implementation likhta aur test karta hai;
-[amli misaalein](#amli-misaalein) iska tareeqa dikhati hain.
-
-</details>
-
-<details>
-<summary><strong>Kya REA meri app upload karta hai?</strong></summary>
-
-REA targets ko local machine par analyze karta hai. Aapke agent ko tool results
-milte hain, aur uske model provider ki apni data policy hoti hai.
-
-</details>
-
-<details>
-<summary><strong>Bug mile to kya karun?</strong></summary>
-
-Pehle update karein; ho sakta hai recent release mein masla hal ho chuka ho.
-
-Agar CLI `npm install --global` ya `bun add --global` se install ki hai:
-
-```bash
-rea update
-```
-
-`npx` se agent setup ke liye:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Agar agent use kar rahe hain to [setup refresh](#rea-update-karein) complete
-karke agent restart karein. Wohi task dobara try karein. Masla phir bhi ho to
-REA version, target type, reproduce karne ke steps aur error output ke saath
-[issue kholein](https://github.com/morluto/rea/issues).
-
-</details>
+Soch rahe hain ke Hopper chahiye ya nahi, aapki app upload hoti hai ya nahi, ya
+kuch kharab ho jaye to kya karein? [FAQ](https://rea.tools/ur-Latn/faq/) mein
+jawab maujood hain, aur aap hamesha [Discord](https://discord.gg/GkcryMnJDM) par
+bhi poochh sakte hain.
 
 ## Documentation
 
-Website ki [amli guides](https://rea.tools/guides/) se shuru karein.
+Website ki [amli guides](https://rea.tools/ur-Latn/guides/) se shuru karein.
 Exact options, prerequisites aur result contracts ke liye:
 
 - [Installation aur setup](../getting-started/installation.md): agent registration, provider configuration, updates aur uninstall.
@@ -315,18 +196,22 @@ Exact options, prerequisites aur result contracts ke liye:
 
 Security vulnerabilities [SECURITY.md](../../SECURITY.md) ke zariye report karein.
 
-## Community aur madad
+## Community
 
-- **Discord** — Sawal poochhein aur apni tehqeeq hamari community ke saath share karein, jahan 50,000 se zyada log reverse engineering aur naye projects banane ka shauq rakhte hain! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Nayi khabron aur updates ke liye [@reatools](https://x.com/reatools) ko follow karein.
-- **Raye aur tajaveez** — Koi naya feature chahiye ya kisi file format ki support? [GitHub](https://github.com/morluto/rea/issues) ya [Discord](https://discord.gg/GkcryMnJDM) par hamein batayein.
+- **[Discord](https://discord.gg/GkcryMnJDM)**: sawal poochhein aur jo aap investigate kar rahe hain woh share karein.
+- **[X (@reatools)](https://x.com/reatools)**: naye releases aur nayi misalein.
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: bug report karein, ya koi feature ya file format maangein.
 
-## Stars ki history
+## Hissa dalein
 
-🎉 **400,000 GitHub stars — shukriya!**
+REA mein aapki madad ka khairmaqdam hai! Bug report karne ya feature suggest
+karne ke liye [issue kholein](https://github.com/morluto/rea/issues), ya code aur
+docs behtar karne ke liye [pull request bhejein](https://github.com/morluto/rea/pulls).
+Development setup aur checks ke liye [CONTRIBUTING.md](../../CONTRIBUTING.md), aur
+verification lanes ke liye [testing guide](../development/testing.md) dekhein.
 
-REA use karne, bugs report karne, features suggest karne, builds test karne aur
-fixes contribute karne wale sab logon ka shukriya.
+REA use karne, bugs report karne, builds test karne aur fixes contribute karne
+wale sab logon ka shukriya.
 
 <a href="https://rea.tools/ur-Latn/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="REA mein hissa lene wale" />
@@ -339,15 +224,6 @@ fixes contribute karne wale sab logon ka shukriya.
     <img alt="REA ke GitHub stars ki history" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
   </picture>
 </a>
-
-## Hissa dalein
-
-REA mein aapki madad ka khairmaqdam hai! Bug report karne ya feature suggest
-karne ke liye [issue kholein](https://github.com/morluto/rea/issues), ya code aur
-docs behtar karne ke liye [pull request bhejein](https://github.com/morluto/rea/pulls).
-
-Development setup aur checks ke liye [CONTRIBUTING.md](../../CONTRIBUTING.md),
-verification lanes ke liye [testing](../development/testing.md) dekhein.
 
 ## Zimmedarana istemal
 
