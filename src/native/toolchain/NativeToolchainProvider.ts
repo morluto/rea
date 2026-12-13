@@ -20,7 +20,6 @@ import {
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
 import { err, ok } from "../../domain/result.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
 import { readBinaryContainerFromReader } from "../../domain/native/readBinaryContainer.js";
@@ -152,9 +151,7 @@ const nativeToolchainFailure = (
       recognise: (failure) => {
         if (failure instanceof ZstandardFrameAllowanceError)
           return projectZstandardFrameAllowance(OPERATION, failure);
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
-        return undefined;
+        return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
         parseLimitConstraint(

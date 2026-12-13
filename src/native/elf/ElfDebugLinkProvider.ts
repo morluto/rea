@@ -28,7 +28,6 @@ import {
 import { err, ok } from "../../domain/result.js";
 import type { AnalysisPartialObservation } from "../../domain/analysisErrorBase.js";
 import { ELF_DEBUG_LINK_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   continueGnuDebuglinkCrc32,
@@ -294,14 +293,13 @@ const elfDebugLinkFailure = (
       field,
       fallbackMessage: "ELF debug-link inspection failed.",
       recognise: (failure) =>
-        isNativeStructureFailure(failure)
-          ? nativeStructureConstraint(OPERATION, failure)
-          : elfNoteLimitConstraint(
-              OPERATION,
-              failure,
-              input,
-              ELF_DEBUG_LINK_READ_BUDGETS,
-            ),
+        nativeStructureConstraint(OPERATION, failure) ??
+        elfNoteLimitConstraint(
+          OPERATION,
+          failure,
+          input,
+          ELF_DEBUG_LINK_READ_BUDGETS,
+        ),
       fileSize: (failure) => {
         const candidate = field === "candidate_path";
         return parseLimitConstraint(

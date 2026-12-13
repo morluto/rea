@@ -1,10 +1,12 @@
 import { posix } from "node:path";
+import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
   unrecognizedInput,
   ParseFailureError,
@@ -172,6 +174,9 @@ const readMemberBytes = async (
 };
 
 const DEFAULT_COMMAND_TITLES_PATH = "extension/package.nls.json";
+const CATALOG_JSONC_OPTIONS = { allowTrailingComma: true };
+
+class InvalidCommandTitleCatalog extends SyntaxError {}
 const commandTitleKey = (title: string | null): string | undefined =>
   title !== null &&
   title.length > 2 &&
@@ -188,13 +193,41 @@ const addDefaultCommandTitles = (
 ): VsixPackage["contributes"] => {
   let messages: unknown;
   if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) <=
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(
+      stripComments(text, " "),
+      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+    ) <= MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
   ) {
     try {
       messages = JSON.parse(text) as unknown;
-    } catch {
-      // Preserve the declared command rows if the optional defaults are malformed.
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      try {
+        // Validate before allocating a tree or collecting recovery diagnostics.
+        visit(
+          text,
+          {
+            onError: () => {
+              throw new InvalidCommandTitleCatalog();
+            },
+          },
+          CATALOG_JSONC_OPTIONS,
+        );
+        const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+        if (root?.type === "object") messages = getNodeValue(root);
+      } catch (cause) {
+        if (cause instanceof InvalidCommandTitleCatalog) {
+          limitations.push(
+            `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
+          );
+          return contributes;
+        }
+        if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+        limitations.push(
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+        );
+        return contributes;
+      }
     }
   }
   if (!isRecord(messages)) {

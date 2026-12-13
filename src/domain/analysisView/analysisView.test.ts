@@ -44,6 +44,12 @@ import {
 } from "./analysisViewRequest.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  NATIVE_INVENTORY_OPERATIONS,
+  NATIVE_OBSERVATION_OPERATIONS,
+} from "../native/nativeOperations.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
 
@@ -331,6 +337,42 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
   expect(silent.value).toMatchObject({
     summary: { facet_availability: null, counts: { comments: 0 } },
   });
+});
+
+it("requires each retained view operation's declared parent Evidence predicate", () => {
+  const analysisParents = new Set<string>([
+    ...NATIVE_OBSERVATION_OPERATIONS,
+    ...NATIVE_INVENTORY_OPERATIONS,
+    "analyze_function",
+    "procedure_references",
+    "procedure_pseudo_code",
+    "inspect_native_instruction",
+    "trace_feature",
+    "batch_decompile",
+  ]);
+  const requiredPredicate = (operation: string) => {
+    const result = projectAnalysisView(
+      { ...nativeParent(), operation, predicateType: "rea.unrelated" },
+      { kind: "summary" },
+    );
+    if (result.ok || !(result.error instanceof AnalysisInputError))
+      return undefined;
+    const [issue] = result.error.issues;
+    return issue?.path.join(".") === "source.predicate_type"
+      ? issue.expected
+      : undefined;
+  };
+  for (const operation of Object.keys(RETAINED_VIEW_OPERATIONS))
+    expect({ operation, predicate: requiredPredicate(operation) }).toEqual({
+      operation,
+      predicate:
+        operation === "match_native_functions"
+          ? "rea.native-function-matching"
+          : analysisParents.has(operation)
+            ? "rea.analysis"
+            : undefined,
+    });
+  expect(requiredPredicate("unregistered_operation")).toBeUndefined();
 });
 
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
