@@ -51,8 +51,7 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
             }
             if (installed == null) installed = installedAnalyzerNames();
             if (!installed.contains(name)) {
-                throw new IllegalArgumentException(SETTING + " names " + name +
-                    ", which is not an analyzer in this Ghidra installation");
+                throw rejected(SETTING, "names " + name + ", which is not an analyzer in this Ghidra installation");
             }
         }
         for (int index = 0; index < names.length; index++) {
@@ -80,8 +79,16 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
         println("REA disabled analyzers: " + report);
     }
 
+    /** REA classifies this marker as a configuration error naming the setting. */
+    static IllegalArgumentException rejected(String setting, String constraint) {
+        JsonObject rejection = new JsonObject();
+        rejection.addProperty("setting", setting);
+        rejection.addProperty("constraint", constraint);
+        return new IllegalArgumentException("REA setting rejected: " + rejection);
+    }
+
     /** The same analyzer universe AutoAnalysisManager filters by canAnalyze(program). */
-    private static Set<String> installedAnalyzerNames() {
+    static Set<String> installedAnalyzerNames() {
         Set<String> names = new HashSet<>();
         for (Analyzer analyzer : ClassSearcher.getInstances(Analyzer.class)) {
             names.add(analyzer.getName());

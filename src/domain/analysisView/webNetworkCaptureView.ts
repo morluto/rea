@@ -1,7 +1,7 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { slashPrefixes } from "../../kernel/slashPrefixes.js";
@@ -570,7 +570,7 @@ export const projectWebNetworkCaptureView = (
         : []),
     ],
   };
-  const selected = selectByteBoundedViewRows(
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
     report.records,
     view,
     {
@@ -578,14 +578,9 @@ export const projectWebNetworkCaptureView = (
       project: (record) =>
         view.detail === "complete" ? record : preview(record, report.format),
     },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: { ...envelope, items: [], coverage: PLACEHOLDER_COVERAGE },
-      facet: "capture record",
-    },
+    itemsPageOwner(parent.evidenceId, "capture record", envelope),
   );
-  if (!selected.ok) return selected;
-  const { rows, total } = selected.value;
+  const { rows, total } = selected;
   return ok({
     ...envelope,
     items: captureViewItemsSchema.parse(rows),

@@ -126,36 +126,29 @@ const parseDocument = (
     });
   }
 
-  if (!isRecord(record))
-    return Object.freeze({
-      source: snapshot.source,
-      status: "included",
-      nextDependency: "unproven",
-      packageFields: null,
-      topLevelKeys: Object.freeze([]),
-    });
-
+  const object = isRecord(record) ? record : null;
   const topLevelKeys = Object.freeze(
-    Object.keys(record).sort(compareUnicodeCodePoints),
+    object === null ? [] : Object.keys(object).sort(compareUnicodeCodePoints),
   );
   // Absent source fields must stay absent when consumers read named properties.
-  const packageFields: Partial<
-    Record<(typeof PACKAGE_PROPERTIES)[number], unknown>
-  > | null = snapshot.kind === "package-json" ? Object.create(null) : null;
-  if (packageFields !== null) {
+  let packageFields: JavaScriptJsonDocumentFacts["packageFields"] = null;
+  let nextDeclared = false;
+  if (object !== null && snapshot.kind === "package-json") {
+    const fields: Partial<
+      Record<(typeof PACKAGE_PROPERTIES)[number], unknown>
+    > = Object.create(null);
     for (const key of PACKAGE_PROPERTIES)
-      if (Object.hasOwn(record, key))
-        packageFields[key] = Reflect.get(record, key);
-    Object.freeze(packageFields);
+      if (Object.hasOwn(object, key)) fields[key] = Reflect.get(object, key);
+    packageFields = Object.freeze(fields);
+    nextDeclared = ["dependencies", "devDependencies", "peerDependencies"].some(
+      (key) => {
+        const dependencies = ownField(object, key);
+        if (!isRecord(dependencies)) return false;
+        const version = ownField(dependencies, "next");
+        return typeof version === "string" && version.length > 0;
+      },
+    );
   }
-  const nextDeclared =
-    snapshot.kind === "package-json" &&
-    ["dependencies", "devDependencies", "peerDependencies"].some((key) => {
-      const dependencies = ownField(record, key);
-      if (!isRecord(dependencies)) return false;
-      const version = ownField(dependencies, "next");
-      return typeof version === "string" && version.length > 0;
-    });
   return Object.freeze({
     source: snapshot.source,
     status: "included",

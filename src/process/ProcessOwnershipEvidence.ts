@@ -45,6 +45,17 @@ export interface ProcessOwnershipEvidenceCoverage {
   readonly processTableCoverage: "unreported-by-host";
 }
 
+const projectObservedRelation = (
+  relation: ProcessNativeRelationObservation | undefined,
+): RetainedProcessOwnershipCandidate["relation"] =>
+  relation?.state === "observed"
+    ? {
+        state: "observed",
+        parentPid: relation.parentPid,
+        processGroupId: relation.processGroupId,
+      }
+    : undefined;
+
 /** Per-run facts retained across failed cleanup attempts; identity is required for authority. */
 export class ProcessOwnershipEvidenceOwner {
   readonly #candidates = new Map<number, RetainedProcessOwnershipCandidate>();
@@ -299,14 +310,6 @@ export class ProcessOwnershipEvidenceOwner {
         });
         continue;
       }
-      const relation =
-        identity.relation?.state === "observed"
-          ? {
-              state: "observed" as const,
-              parentPid: identity.relation.parentPid,
-              processGroupId: identity.relation.processGroupId,
-            }
-          : undefined;
       this.#candidates.set(pid, {
         pid,
         identity: identity.identity,
@@ -320,7 +323,7 @@ export class ProcessOwnershipEvidenceOwner {
             ? "run-token"
             : (related(pid) ?? "previously-related-generation"),
         token: fact.token,
-        relation,
+        relation: projectObservedRelation(identity.relation),
         ...(fact.token.state === "unavailable"
           ? { diagnostic: fact.token.reason }
           : {}),
@@ -370,14 +373,6 @@ export class ProcessOwnershipEvidenceOwner {
       }
       const unresolvedScope = matched ? undefined : related(pid);
       if (!matched && unresolvedScope === undefined) continue;
-      const relation =
-        identity.relation?.state === "observed"
-          ? {
-              state: "observed" as const,
-              parentPid: identity.relation.parentPid,
-              processGroupId: identity.relation.processGroupId,
-            }
-          : undefined;
       this.#candidates.set(pid, {
         pid,
         identity: identity.identity,
@@ -389,7 +384,7 @@ export class ProcessOwnershipEvidenceOwner {
           ? "run-token"
           : (unresolvedScope ?? "previously-related-generation"),
         token: fact.token,
-        relation,
+        relation: projectObservedRelation(identity.relation),
         ...(fact.token.state === "unavailable"
           ? { diagnostic: fact.token.reason }
           : {}),
