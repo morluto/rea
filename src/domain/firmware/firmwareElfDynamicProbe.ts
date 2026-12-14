@@ -275,34 +275,6 @@ const zeroEntry = (bytes: Buffer, at: number, size: number): boolean => {
   return true;
 };
 
-/**
- * The NUL-terminated printable name at `start`, cut at MAX_SYMBOL_NAME
- * characters when it runs longer, or undefined when it holds a byte outside
- * printable ASCII or reaches `end` without a NUL.
- */
-const printableName = async (
-  bytes: Buffer,
-  start: number,
-  end: number,
-  pause: () => Promise<void>,
-): Promise<{ readonly name: string; readonly cut: boolean } | undefined> => {
-  for (let at = start; at < end; at += 1) {
-    if (at !== start && ((at - start) & 0xffff) === 0) await pause();
-    const byte = bytes[at]!;
-    if (byte === 0)
-      return {
-        name: bytes.toString(
-          "latin1",
-          start,
-          Math.min(at, start + MAX_SYMBOL_NAME),
-        ),
-        cut: at - start > MAX_SYMBOL_NAME,
-      };
-    if (byte < 0x20 || byte > 0x7e) return undefined;
-  }
-  return undefined;
-};
-
 interface RawSymbol {
   readonly name: string;
   readonly nameCut: boolean;
@@ -313,45 +285,51 @@ interface RawSymbol {
   readonly shndx: number;
 }
 
-/** The symbol at `at` with its name, or undefined when it is not one. */
-const symbolAt = async (
+/**
+ * Validate every requested string-table suffix in one backwards pass.
+ * A NUL starts a valid suffix; a nonprintable byte invalidates it until the
+ * next NUL to its left. Only requested offsets retain an end position.
+ */
+const readSymbolNames = async (
   bytes: Buffer,
-  at: number,
   strtab: number,
   strsz: number,
-  layout: Layout,
+  requested: readonly number[],
   pause: () => Promise<void>,
-): Promise<RawSymbol | undefined> => {
-  if (zeroEntry(bytes, at, layout.sym)) return undefined;
-  const raw = readElfSymbolAt(
-    bytes,
-    at,
-    layout.elfClass,
-    layout.byteOrder === "little",
-  );
-  if (raw === null || raw.name_offset >= strsz) return undefined;
-  const name = await printableName(
-    bytes,
-    strtab + raw.name_offset,
-    strtab + strsz,
-    pause,
-  );
-  if (name === undefined) return undefined;
-  return {
-    name: name.name,
-    nameCut: name.cut,
-    value: raw.value,
-    size: raw.size,
-    type: raw.type,
-    binding: raw.binding,
-    shndx: raw.section_index,
-  };
+): Promise<Map<number, number>> => {
+  const ends = new Map<number, number>();
+  const pending = [...new Set(requested)]
+    .filter((offset) => {
+      if (bytes[strtab + offset] === 0) {
+        ends.set(offset, offset);
+        return false;
+      }
+      return true;
+    })
+    .sort((left, right) => right - left);
+  let query = 0;
+  let end: number | undefined;
+  for (
+    let offset = strsz - 1;
+    query < pending.length && offset >= 0;
+    offset--
+  ) {
+    if (((strsz - 1 - offset) & 0xffff) === 0 && offset !== strsz - 1)
+      await pause();
+    const byte = bytes[strtab + offset]!;
+    if (byte === 0) end = offset;
+    else if (byte < 0x20 || byte > 0x7e) end = undefined;
+    if (offset === pending[query]) {
+      if (end !== undefined) ends.set(offset, end);
+      query++;
+    }
+  }
+  return ends;
 };
 
 /**
- * Symbols 1..count-1 at `symtab`. With `exact`, any entry that is not a
- * symbol rejects the placement; otherwise reading stops at the first one, so
- * `count` is an upper bound such as the gap before the string table.
+ * Read fixed symbol records, then validate their names together. Gap-based
+ * counts still stop at the first invalid record/name; exact counts reject it.
  */
 const readSymbols = async (
   bytes: Buffer,
@@ -365,19 +343,53 @@ const readSymbols = async (
 ): Promise<RawSymbol[] | undefined> => {
   if (symtab + layout.sym > bytes.length) return undefined;
   if (!zeroEntry(bytes, symtab, layout.sym)) return undefined;
-  const symbols: RawSymbol[] = [];
-  for (let index = 1; index < count; index += 1) {
-    if (index !== 0 && (index & 0x3ff) === 0) await pause();
+  const records: NonNullable<ReturnType<typeof readElfSymbolAt>>[] = [];
+  for (let index = 1; index < count; index++) {
+    if ((index & 0x3ff) === 0) await pause();
     const at = symtab + index * layout.sym;
-    const symbol =
-      at + layout.sym > bytes.length
-        ? undefined
-        : await symbolAt(bytes, at, strtab, strsz, layout, pause);
-    if (symbol === undefined) {
+    const raw =
+      at + layout.sym > bytes.length || zeroEntry(bytes, at, layout.sym)
+        ? null
+        : readElfSymbolAt(
+            bytes,
+            at,
+            layout.elfClass,
+            layout.byteOrder === "little",
+          );
+    if (raw === null || raw.name_offset >= strsz) {
       if (exact) return undefined;
       break;
     }
-    symbols.push(symbol);
+    records.push(raw);
+  }
+  const ends = await readSymbolNames(
+    bytes,
+    strtab,
+    strsz,
+    records.map((raw) => raw.name_offset),
+    pause,
+  );
+  const symbols: RawSymbol[] = [];
+  for (const raw of records) {
+    const end = ends.get(raw.name_offset);
+    if (end === undefined) {
+      if (exact) return undefined;
+      break;
+    }
+    const length = end - raw.name_offset;
+    symbols.push({
+      name: bytes.toString(
+        "latin1",
+        strtab + raw.name_offset,
+        strtab + raw.name_offset + Math.min(length, MAX_SYMBOL_NAME),
+      ),
+      nameCut: length > MAX_SYMBOL_NAME,
+      value: raw.value,
+      size: raw.size,
+      type: raw.type,
+      binding: raw.binding,
+      shndx: raw.section_index,
+    });
   }
   return symbols;
 };

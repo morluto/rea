@@ -582,3 +582,46 @@ it("yields so queued cancellation can stop a large scan", async () => {
     (await scanElfDynamicTables(Buffer.alloc(1 << 20), 1 << 20)).total,
   ).toBe(0);
 });
+
+it("validates shared long string suffixes without rescanning them per symbol", async () => {
+  const symbols = 256;
+  const strtab = (symbols + 1) * 24;
+  const strsz = 256 * 1024;
+  const dynamic = Math.ceil((strtab + strsz) / 16) * 16;
+  const hash = dynamic + 6 * 16;
+  const bytes = Buffer.alloc(hash + 8);
+  bytes.fill(65, strtab + 1, strtab + strsz - 1);
+  for (let index = 1; index <= symbols; index++) {
+    bytes.writeUInt32LE(index, index * 24);
+    bytes[index * 24 + 4] = 0x12;
+    bytes.writeUInt16LE(1, index * 24 + 6);
+  }
+  const base = 0x10000000n;
+  [
+    [6n, base],
+    [5n, base + BigInt(strtab)],
+    [10n, BigInt(strsz)],
+    [11n, 24n],
+    [4n, base + BigInt(hash)],
+    [0n, 0n],
+  ].forEach(([tag, value], index) => {
+    bytes.writeBigUInt64LE(tag!, dynamic + index * 16);
+    bytes.writeBigUInt64LE(value!, dynamic + index * 16 + 8);
+  });
+  bytes.writeUInt32LE(1, hash);
+  bytes.writeUInt32LE(symbols + 1, hash + 4);
+  let checkpoints = 0;
+  const result = await scanElfDynamicTables(bytes, bytes.length, () => {
+    checkpoints++;
+  });
+  const candidate = result.items
+    .find((table) => table.file_offset === dynamic)
+    ?.load_base_candidates.find((value) => value.base_address === "0x10000000");
+  expect(candidate?.symbols.total).toBe(symbols);
+  expect(candidate?.symbols.items.every((symbol) => symbol.name_cut)).toBe(
+    true,
+  );
+  // Input windows are visited a bounded number of times, independent of how
+  // many symbol offsets refer into the same long printable suffix.
+  expect(checkpoints).toBeLessThan(10 * (Math.ceil(bytes.length / 65536) + 1));
+});
