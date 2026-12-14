@@ -22,8 +22,22 @@ export interface GhidraStartupHandshakeOptions {
     value: JsonValue,
   ) => Result<GhidraSessionInfo, GhidraSessionError>;
   readonly failure: GhidraSessionFailureFactory;
-  readonly startupTimeoutMs: number;
 }
+
+/** Capture one startup deadline observation for every phase that times out. */
+export const ghidraStartupTimeout = (
+  deadline: ProviderStartupDeadline,
+  failure: GhidraSessionFailureFactory,
+  cause?: unknown,
+): GhidraSessionError => {
+  const error = failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, cause, {
+    timeoutMs: deadline.timeoutMs,
+  });
+  const elapsedMs = deadline.timeoutElapsedMs;
+  return elapsedMs === undefined
+    ? error
+    : error.withDiagnostics({ ...error.diagnostics, elapsed_ms: elapsedMs });
+};
 
 /** Ping and validate the bridge after its socket is attached. */
 export async function completeGhidraStartupHandshake(
@@ -87,6 +101,4 @@ const interruptionFailure = (
         options.deadline.signal.reason,
         { cancellation: { reason: options.deadline.signal.reason } },
       )
-    : options.failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, undefined, {
-        timeoutMs: options.startupTimeoutMs,
-      });
+    : ghidraStartupTimeout(options.deadline, options.failure);

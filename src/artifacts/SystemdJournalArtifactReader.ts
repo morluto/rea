@@ -1,7 +1,5 @@
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
-import type { Readable } from "node:stream";
 
-import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import { systemdJournalMetadataSchema } from "../domain/formatMetadata/androidAndSystemMetadata.js";
 import type { RegionDecodeFailure } from "../domain/firmware/regionDecoder.js";
 import {
@@ -13,11 +11,7 @@ import {
   ArtifactReaderFailure,
   readArtifactFileChunks,
   type ArtifactEntry,
-  type ArtifactReader,
   type ArtifactTraversalOptions,
-  ArtifactResourceScope,
-  assertArtifactReadActive,
-  ArtifactFileSource,
   artifactParseFailure,
 } from "../resources/index.js";
 import {
@@ -25,7 +19,7 @@ import {
   truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
-import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { RootObservationArtifactReader } from "./RootObservationArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /**
@@ -33,14 +27,8 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
  * system, not members inside the file, so header facts are attached to the
  * root occurrence.
  */
-export class SystemdJournalArtifactReader implements ArtifactReader {
+export class SystemdJournalArtifactReader extends RootObservationArtifactReader {
   readonly format = "systemd-journal" as const;
-  readonly #scope = new ArtifactResourceScope();
-  readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
-  #metadata: ArtifactFormatMetadata | undefined;
-  #limitations: readonly string[] = [];
-  #closing = false;
   /** First object header the inventory window retains. */
   readonly #objectHeaderStart: number;
   readonly #pageSha256: string | undefined;
@@ -57,86 +45,32 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
       readonly pageSha256?: string;
     } = {},
   ) {
-    this.#source = new ArtifactFileSource(
-      path,
-      "systemd journal file",
-      admitted,
-    );
+    super(path, "systemd journal file", admitted, "systemd journal");
     this.#objectHeaderStart = options.objectHeaderStart ?? 0;
     this.#pageSha256 = options.pageSha256;
-  }
-
-  formatMetadata(): ArtifactFormatMetadata | undefined {
-    return structuredClone(this.#metadata);
-  }
-
-  async prepareContainer(
-    expectedSha256: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#source.bindSha256(expectedSha256, signal);
-    });
   }
 
   async *entries(
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
-      this.#assertOpen(signal);
-      await this.#source.read(signal);
-    });
+    await this.prepareEntries(signal);
     // A journal declares no members, so the root occurrence is the whole
     // inventory; the coverage callback reports what its parse did not establish.
-    options?.onCoverage?.(readerCoverageFromLimitations(this.#limitations));
+    options?.onCoverage?.(readerCoverageFromLimitations(this.limitations));
   }
 
-  async open(entry: ArtifactEntry, _signal?: AbortSignal): Promise<Readable> {
-    return this.#scope.run(async () => {
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `systemd journal file declares no member to open for ${entry.path}`,
-      );
-    });
-  }
-
-  async close(): Promise<void> {
-    this.#closing = true;
-    await this.#scope.close();
-    await this.#source.close();
-    this.#metadata = undefined;
-  }
-
-  provenance(): readonly [] {
-    return [];
-  }
-
-  #assertOpen(signal?: AbortSignal): void {
-    assertArtifactReadActive(signal);
-    if (this.#closing)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        "systemd journal reader is closed",
-      );
-  }
-
-  async #prepare(signal?: AbortSignal): Promise<void> {
+  protected async prepareObservation(signal?: AbortSignal): Promise<void> {
     const image = await this.#decode(signal);
-    await this.#source.read(signal);
-    this.#metadata = systemdJournalMetadataSchema.parse(image.metadata);
-    this.#limitations = image.limitations;
+    await this.source.read(signal);
+    this.publishObservation(
+      systemdJournalMetadataSchema.parse(image.metadata),
+      image.limitations,
+    );
   }
 
   async #decode(signal?: AbortSignal): Promise<JournalInventory> {
-    const { handle, initial } = await this.#source.read(signal);
+    const { handle, initial } = await this.source.read(signal);
     const decoder = createJournalDecoder(initial.size, this.#objectHeaderStart);
     const prefix = Buffer.alloc(8);
     let prefixBytes = 0;
@@ -156,7 +90,7 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
     };
     const parserFailure = async (cause: RegionDecodeFailure) => {
       // A changing file must surface as an identity failure, not parse damage.
-      await this.#source.read(signal);
+      await this.source.read(signal);
       return this.#failure(
         cause,
         hasSystemdJournalHeader(prefix.subarray(0, prefixBytes)),
@@ -164,14 +98,14 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
     };
     if (this.#pageSha256 !== undefined) {
       // Compare the complete digest before exposing any rows or parse failure.
-      await this.#source.bindSha256(this.#pageSha256, signal, write);
+      await this.source.bindSha256(this.#pageSha256, signal, write);
     } else if (initial.size > 0) {
       for await (const chunk of readArtifactFileChunks(
         handle,
         { end: initial.size - 1, signal },
         () => "systemd journal read cancelled",
       ) as AsyncIterable<Buffer>) {
-        this.#assertOpen(signal);
+        this.assertOpen(signal);
         write(chunk);
         if (failure !== undefined) throw await parserFailure(failure);
       }

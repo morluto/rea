@@ -1,10 +1,11 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
   artifactOccurrenceRelationshipCoverage,
+  artifactRootOccurrence,
   type ArtifactNode,
   type ArtifactOccurrence,
 } from "./artifactGraph.js";
@@ -12,6 +13,7 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import {
   ArtifactInventoryCarrierError,
+  declaresCompleteInventory,
   hasCompleteInventoryCoverage,
   parseArtifactInventoryEvidence,
   type InventorySet,
@@ -244,19 +246,14 @@ const comparisonCoverage = (left: InventorySet, right: InventorySet) => {
   const sameScope = left.coverage.scope === right.coverage.scope;
   const rootCoverageComplete =
     sameScope &&
-    left.complete &&
-    right.complete &&
-    left.coverage.status === "complete" &&
-    right.coverage.status === "complete";
+    declaresCompleteInventory(left) &&
+    declaresCompleteInventory(right);
   const entryCoverageComplete =
     rootCoverageComplete && left.coverage.scope === "container-entries";
   const fullyCovered =
-    sameScope &&
-    hasCompleteInventoryCoverage(left, left.coverage.scope) &&
-    hasCompleteInventoryCoverage(right, right.coverage.scope) &&
+    rootCoverageComplete &&
     (entryCoverageComplete ||
-      (rootCoverageComplete &&
-        left.manifest.occurrence_count === 1 &&
+      (left.manifest.occurrence_count === 1 &&
         right.manifest.occurrence_count === 1));
   return {
     sameScope,
@@ -370,9 +367,7 @@ const compareOccurrences = (
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
   const rightRelationsFor = relationsForOccurrence(right);
-  const paths = [
-    ...new Set([...leftByPath.keys(), ...rightByPath.keys()]),
-  ].sort(compareUnicodeCodePoints);
+  const paths = uniqueSorted([...leftByPath.keys(), ...rightByPath.keys()]);
   const output: ArtifactChange[] = [];
   let hasAmbiguousDuplicatePaths = false;
   let hasUnknownAsarPacking = false;
@@ -474,19 +469,13 @@ const classifyPresence = (
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
   const covered = input.absenceCovered;
-  if (input.leftOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "added" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  if (input.rightOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "removed" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  return null;
+  const leftMissing = input.leftOccurrence === undefined;
+  if (!leftMissing && input.rightOccurrence !== undefined) return null;
+  return {
+    ...base,
+    classification: covered ? (leftMissing ? "added" : "removed") : "unknown",
+    dimensions: [covered ? "content" : "availability"],
+  };
 };
 
 const classifyIntegrity = (
@@ -902,10 +891,7 @@ const compareRelations = (
   right: readonly string[] | undefined,
 ): FactComparison => {
   if (left === undefined || right === undefined) return "unknown";
-  if (left.length !== right.length) return "changed";
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return "changed";
-  return "unchanged";
+  return sameOrderedStrings(left, right) ? "unchanged" : "changed";
 };
 
 const summarize = (
@@ -1017,12 +1003,8 @@ const applyRootHashChange = (
     };
     return;
   }
-  const leftRoot = left.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
-  const rightRoot = right.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
+  const leftRoot = artifactRootOccurrence(left);
+  const rightRoot = artifactRootOccurrence(right);
   changes.push({
     classification: "changed",
     logical_path: ".",

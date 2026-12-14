@@ -492,9 +492,6 @@ section[id] {
 .home-setup .code-inline {
   margin-block: 1rem;
 }
-.home-setup > .caption {
-  margin-bottom: 0;
-}
 .code-block {
   margin-block: 1.3rem;
   border: 1px solid var(--line);
@@ -689,9 +686,6 @@ pre code {
   font-size: clamp(2.6rem, 5.5vw, 4.25rem);
 }
 .page-heading .lede {
-  max-width: 730px;
-}
-.page-heading .evidence-details {
   max-width: 730px;
 }
 .breadcrumb {
@@ -1321,23 +1315,6 @@ pre code {
 .prompt p {
   margin: 0;
 }
-.provider {
-  display: grid;
-  grid-template-columns: 105px minmax(0, 1fr);
-  gap: 1.3rem;
-  padding-block: 1.2rem;
-  border-top: 1px solid var(--line);
-}
-.provider h3 {
-  font-size: 1rem;
-  margin-top: 0.2rem;
-}
-.provider p {
-  margin-bottom: 0.5rem;
-}
-.provider a {
-  font-size: 0.9rem;
-}
 .small-heading {
   margin-top: 1.8rem;
 }
@@ -1867,6 +1844,80 @@ main:has(.home-art) {
     background-image: url("hero/paper-boat-end.jpg");
   }
 }
+/* A one-line teaser above the headline. The separator dot and the external
+   arrow are drawn here, so translations carry only the words. */
+.home-announcement {
+  margin-block: -2.25rem 2.25rem;
+  font-family: var(--font-mono);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+/* The teaser and its link wrap as two units, so a narrow screen puts
+   "learn more" on its own line instead of splitting a word. */
+.home-announcement a {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 1.4ch;
+  padding: 0.55rem 1.25rem;
+  border: 1px solid rgb(20 25 30 / 50%);
+  border-radius: 6px;
+  color: #36404a;
+  text-decoration: none;
+  transition: border-color 150ms ease;
+}
+.home-announcement a:hover,
+.home-announcement a:focus-visible {
+  border-color: currentColor;
+}
+.home-announcement-teaser::after {
+  content: "";
+  display: inline-block;
+  width: 0.32em;
+  height: 0.32em;
+  margin-inline-start: 1.4ch;
+  vertical-align: 0.2em;
+  background: currentColor;
+}
+.home-announcement-more {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.home-announcement-more::after {
+  content: "";
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-inline-start: 0.9ch;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 9 9 3M4 3h5v5' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.home-announcement-more:dir(rtl)::after {
+  scale: -1 1;
+}
+.home-announcement a:hover .home-announcement-more,
+.home-announcement a:focus-visible .home-announcement-more {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+:root[data-theme="dark"] .home-announcement a {
+  border-color: rgb(255 255 255 / 70%);
+  background: rgb(0 0 0 / 45%);
+  color: rgb(236 240 244 / 88%);
+  text-shadow: 0 1px 12px rgb(0 0 0 / 70%);
+}
+:root[data-theme="dark"] .home-announcement a:hover,
+:root[data-theme="dark"] .home-announcement a:focus-visible {
+  border-color: #fff;
+}
+@media (max-width: 850px) {
+  .home-announcement {
+    margin-block: -1rem 1.75rem;
+    font-size: 0.9rem;
+  }
+}
 /* A question to the reader between the introduction and the buttons. */
 .home-question {
   margin-block: 1.4rem 0;
@@ -2161,9 +2212,6 @@ main:has(.home-art) {
   margin-block: 1.8rem 1.2rem;
   font-size: 1.05rem;
   color: var(--muted);
-}
-.comparison-question strong {
-  color: var(--ink);
 }
 .comparison-label {
   padding-bottom: 0.8rem;
@@ -2496,7 +2544,6 @@ main:has(.home-art) {
   margin-top: 1rem;
   font-size: 0.9rem;
 }
-.percent-figure figcaption,
 .dino-demo figcaption {
   margin-top: 0.8rem;
   color: var(--muted);
@@ -2616,9 +2663,6 @@ main:has(.home-art) {
 .dino-rule {
   color: var(--muted);
   font-size: 0.95rem;
-}
-.dino-rule strong {
-  color: var(--ink);
 }
 .dino-loop {
   margin-top: 2rem;
@@ -2848,10 +2892,6 @@ main:has(.home-art) {
   }
   .article .stats {
     gap: 1rem;
-  }
-  .provider {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.25rem;
   }
   .evidence-details[open]::details-content {
     padding-inline-start: 0.65rem;
