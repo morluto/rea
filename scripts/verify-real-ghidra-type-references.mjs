@@ -20,6 +20,7 @@ import {
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
+import { parseEvidence } from "../dist/domain/evidence.js";
 import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 
@@ -476,6 +477,49 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
   await call("close_binary");
   assert.equal(await sha256File(target), digest);
   await owner.close();
+  assert.deepEqual(await readdir(env.TMPDIR), []);
+  const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
+  const cliPage = async (cursor) => {
+    const { stdout } = await commands
+      .exec(
+        process.execPath,
+        [
+          entrypoint,
+          "find-native-type-references",
+          target,
+          bitType.id,
+          "--field",
+          "low",
+          "--limit",
+          "1",
+          "--provider",
+          "ghidra",
+          "--json",
+          ...(cursor === undefined ? [] : ["--cursor", cursor]),
+        ],
+        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      )
+      .catch((cause) => {
+        const detail = cause?.snapshot?.stdout?.text ?? String(cause);
+        throw new Error(
+          `CLI ${cursor === undefined ? "initial page" : "continuation"} failed: ${detail.slice(-16384)}`,
+          { cause },
+        );
+      });
+    return parseEvidence(JSON.parse(stdout)).normalized_result;
+  };
+  const firstCliPage = await cliPage();
+  assert.equal(firstCliPage.references.length, 1);
+  assert.ok(firstCliPage.next_cursor);
+  const secondCliPage = await cliPage(firstCliPage.next_cursor);
+  assert.equal(secondCliPage.references.length, 1);
+  assert.equal(secondCliPage.total_references, firstCliPage.total_references);
+  assert.deepEqual(secondCliPage.coverage, firstCliPage.coverage);
+  assert.deepEqual(
+    [...firstCliPage.references, ...secondCliPage.references],
+    lows.references.slice(0, 2),
+  );
+  report.cliPagination = { invocations: 2, exactOrderedRows: true };
   assert.deepEqual(await readdir(env.TMPDIR), []);
   const installation = await requireVerifierGhidraInstallation(process.env);
   const project = join(root, "cancel-project");

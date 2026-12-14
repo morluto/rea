@@ -2340,9 +2340,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             );
         Function scope = procedureSelector == null ? null : resolveProcedure(procedureSelector);
         long revision = currentProgram.getModificationNumber();
-        String queryBinding = typeReferenceQueryBinding(params, descriptor, selected, scope, revision);
+        String queryBinding = typeReferenceQueryBinding(params, descriptor, selected, scope);
         if (cursor != null && !cursor.query().equals(queryBinding))
-            throw new RequestFailure("type_reference_cursor_mismatch", "Type-reference cursor belongs to another session, analysis revision, query or decompilation control");
+            throw new RequestFailure("type_reference_cursor_mismatch", "Type-reference cursor belongs to another target, analysis profile, query or decompilation control");
         TypeReferenceProgress progress = new TypeReferenceProgress();
         try {
 
@@ -2512,14 +2512,17 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private String typeReferenceQueryBinding(JsonObject params, SessionDescriptor descriptor,
-            DataType selected, Function scope, long revision) throws Exception {
+            DataType selected, Function scope) throws Exception {
         JsonArray identity = new JsonArray();
         identity.add("tr1");
-        identity.add(descriptor.runId());
+        // One-shot CLI calls open new sessions; bind stable analysis facts instead.
         identity.add(descriptor.targetSha256());
         identity.add(descriptor.profileDigest());
-        identity.add(Long.toString(revision));
+        identity.add(descriptor.providerVersion());
+        identity.add(currentProgram.getLanguageID().toString());
+        identity.add(currentProgram.getCompilerSpec().getCompilerSpecID().toString());
         identity.add(selected.getPathName());
+        identity.add(dataTypeKind(selected));
         identity.add(optionalString(params, "field"));
         identity.add(scope == null ? null : canonicalAddress(scope.getEntryPoint()));
         identity.add(optionalString(params, "document"));

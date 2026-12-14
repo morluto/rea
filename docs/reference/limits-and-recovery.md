@@ -124,7 +124,7 @@ and the first 16 are named in `coverage.failed_functions` with Ghidra's reason;
 a `decompile_timed_out` entry recovers by raising
 `ghidra.decompile_timeout_seconds`.
 `limit` (default 100, at most 1000) sizes a page of rows; `next_cursor`
-continues with an opaque cursor bound to the session, analysis revision,
+continues with an opaque cursor bound to the target bytes, analysis profile, provider,
 query, decompilation controls and result. After a cursor refusal, repeat
 without the cursor. Cancellation returns observed rows in
 `details.partial_observation` with unknown totals and explicit omitted-row and

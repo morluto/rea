@@ -253,8 +253,9 @@ cache. Results are not replayed from an analysis snapshot, so a raised timeout
 or payload allowance takes effect on the next query. An unknown type or field is refused with `invalid_request`
 naming `type` or `field`. Rows are ordered by address and paged with `limit`
 and `next_cursor`. Pass the returned opaque cursor unchanged. It binds the
-session, analysis revision, query, decompilation controls and ordered result;
-`limit` may change between pages. An annotation edit or changed result refuses
+target bytes, analysis profile, provider, query, decompilation controls and ordered result;
+`limit` may change between pages, and equivalent fresh CLI analyses may
+continue the same cursor. An annotation edit that changes the result refuses
 the cursor with `invalid_request` naming `cursor`. Repeat without the cursor
 to start from the current analysis. If analysis changes during a query, wait
 for that change to finish and retry the call.
