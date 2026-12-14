@@ -42,6 +42,8 @@ import {
   WEBOS_PACKAGE_FORMAT,
   tvPackageBudgetLimit,
   webosPackageSchema,
+  tizenPackageSchema,
+  type TizenPackage,
   type WebosPackage,
   type InspectTizenPackageInput,
   type InspectWebosPackageInput,
@@ -235,7 +237,7 @@ const tvFailure = (
   cause: unknown,
   input: InspectTizenPackageInput | InspectWebosPackageInput,
   snapshot?: StableArtifactSnapshot,
-  partial?: WebosPackage,
+  partial?: TizenPackage | WebosPackage,
 ) => {
   const failure = classifyProviderFailure(
     cause,
@@ -271,6 +273,7 @@ export class TvPackageProvider {
     input: InspectTizenPackageInput,
     options?: { readonly signal?: AbortSignal },
   ) {
+    let partial: TizenPackage | undefined;
     return inspectScopedBufferedArtifact(
       this.#resources,
       input,
@@ -282,6 +285,9 @@ export class TvPackageProvider {
           bytes,
           input,
           options?.signal,
+          (stage) => {
+            partial = tizenPackageSchema.parse({ artifact, ...stage });
+          },
         ).catch((cause: unknown) => {
           if (
             options?.signal?.aborted &&
@@ -290,6 +296,7 @@ export class TvPackageProvider {
             throw cancelledBy("inspect_tizen_package", options.signal);
           throw cause;
         });
+        partial = tizenPackageSchema.parse({ artifact, ...parsed });
         if (options?.signal?.aborted)
           throw cancelledBy("inspect_tizen_package", options.signal);
         return { artifact, ...parsed };
@@ -302,6 +309,7 @@ export class TvPackageProvider {
           cause,
           input,
           snapshot,
+          partial,
         ),
     );
   }

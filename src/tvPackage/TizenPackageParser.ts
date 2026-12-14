@@ -616,6 +616,79 @@ const createMemberReader = (
   };
 };
 
+const archiveObservation = (
+  state: TizenArchiveState,
+  totalEntries: number,
+  listingStatus: "complete" | "partial" | "unknown",
+  completed: boolean,
+): ParsedTizenArchive => {
+  const {
+    interestingItems,
+    input,
+    truncated,
+    limitations,
+    distributorSignatures,
+    referencedUris,
+    contents,
+  } = state;
+  const authorSigPresent = state.entryByLogicalPath.has("author-signature.xml");
+  const interestingList = boundedList(interestingItems, input.max_entries);
+
+  const hasPartial =
+    !completed ||
+    truncated ||
+    state.encryptedEntries > 0 ||
+    state.unreadableEntries > 0 ||
+    state.configXml === null ||
+    !state.configXml.well_formed ||
+    !state.referencesComplete;
+
+  return {
+    package_kind: "wgt",
+    config_xml:
+      listingStatus !== "complete" &&
+      state.configXml?.content_src_present === false
+        ? { ...state.configXml, content_src_present: null }
+        : state.configXml,
+    signatures: {
+      author_signature_present: authorSigPresent
+        ? true
+        : !completed || truncated || listingStatus !== "complete"
+          ? null
+          : false,
+      distributor_signatures: [...distributorSignatures].sort(),
+      referenced_uris: [...referencedUris].sort(),
+      references_complete: completed && state.referencesComplete && !truncated,
+      verified: false,
+    },
+    contents: [...contents],
+    interesting_members: [...interestingList.items],
+    coverage: {
+      status: !completed
+        ? "partial"
+        : listingStatus === "unknown"
+          ? "unknown"
+          : hasPartial || listingStatus !== "complete"
+            ? "partial"
+            : "complete",
+      entries: contents.length,
+      total_entries: totalEntries,
+      truncated,
+      examined_manifest_bytes: state.examinedManifestBytes,
+      encrypted_entries: state.encryptedEntries,
+      unreadable_entries: state.unreadableEntries,
+      limitations: [
+        ...limitations,
+        ...(!completed
+          ? [
+              "Tizen package inspection stopped before completion; retained observations cover completed stages only.",
+            ]
+          : []),
+      ],
+    },
+  };
+};
+
 const finishArchive = async (
   state: TizenArchiveState,
   reader: ZipReader<Uint8Array>,
@@ -633,27 +706,6 @@ const finishArchive = async (
       "ZIP physical-record verification stopped at max_entries; unexamined records leave source coverage unknown.",
     );
   }
-  const {
-    interestingItems,
-    input,
-    truncated,
-    limitations,
-    signal,
-    distributorSignatures,
-    referencedUris,
-    contents,
-  } = state;
-  const authorSigPresent = state.entryByLogicalPath.has("author-signature.xml");
-  const interestingList = boundedList(interestingItems, input.max_entries);
-
-  const hasPartial =
-    truncated ||
-    state.encryptedEntries > 0 ||
-    state.unreadableEntries > 0 ||
-    state.configXml === null ||
-    !state.configXml.well_formed ||
-    !state.referencesComplete;
-
   const listingCoverage = zipListingCoverage(
     !directoryComplete || reader.directoryOffset === undefined
       ? undefined
@@ -663,47 +715,10 @@ const finishArchive = async (
           (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
         ),
   );
-  for (const note of listingCoverage.limitations) limitations.add(note);
-  if (
-    listingCoverage.status !== "complete" &&
-    state.configXml?.content_src_present === false
-  ) {
-    state.configXml.content_src_present = null;
-  }
-  signal?.throwIfAborted();
+  for (const note of listingCoverage.limitations) state.limitations.add(note);
+  state.signal?.throwIfAborted();
 
-  return {
-    package_kind: "wgt",
-    config_xml: state.configXml,
-    signatures: {
-      author_signature_present: authorSigPresent
-        ? true
-        : truncated || listingCoverage.status !== "complete"
-          ? null
-          : false,
-      distributor_signatures: distributorSignatures.sort(),
-      referenced_uris: [...referencedUris].sort(),
-      references_complete: state.referencesComplete && !truncated,
-      verified: false,
-    },
-    contents,
-    interesting_members: [...interestingList.items],
-    coverage: {
-      status:
-        listingCoverage.status === "unknown"
-          ? "unknown"
-          : hasPartial || listingCoverage.status !== "complete"
-            ? "partial"
-            : "complete",
-      entries: contents.length,
-      total_entries: totalEntries,
-      truncated,
-      examined_manifest_bytes: state.examinedManifestBytes,
-      encrypted_entries: state.encryptedEntries,
-      unreadable_entries: state.unreadableEntries,
-      limitations: [...limitations],
-    },
-  };
+  return archiveObservation(state, totalEntries, listingCoverage.status, true);
 };
 
 const createArchiveState = (
@@ -774,6 +789,7 @@ export const parseTizenPackage = async (
   bytes: Uint8Array,
   input: InspectTizenPackageInput,
   signal?: AbortSignal,
+  observe?: (partial: ParsedTizenArchive) => void,
 ): Promise<ParsedTizenArchive> => {
   signal?.throwIfAborted();
   if (!hasZipSignature(bytes)) {
@@ -832,18 +848,20 @@ export const parseTizenPackage = async (
     );
     collectEntries(state);
 
-    await readConfig(state);
-
-    await readSignatures(state);
-
-    await collectInterestingMembers(state);
-
-    return await finishArchive(state, reader, {
-      records,
-      bytes,
-      totalEntries,
-      directoryComplete,
-    });
+    try {
+      await readConfig(state);
+      await readSignatures(state);
+      await collectInterestingMembers(state);
+      return await finishArchive(state, reader, {
+        records,
+        bytes,
+        totalEntries,
+        directoryComplete,
+      });
+    } catch (cause) {
+      observe?.(archiveObservation(state, totalEntries, "unknown", false));
+      throw cause;
+    }
   } catch (cause) {
     signal?.throwIfAborted();
     if (

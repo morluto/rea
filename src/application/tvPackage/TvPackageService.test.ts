@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { tizenPackageSchema } from "../../domain/tvPackage/tvPackage.js";
 import { writeFile } from "node:fs/promises";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { join } from "node:path";
@@ -190,6 +192,73 @@ it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
           },
         },
       });
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+it.each(["author-signature.xml", "signature1.xml"])(
+  "retains completed widget facts when %s exceeds XML depth",
+  async (name) => {
+    const dir = await createTestTempDirectory("rea-tv-partial-test-");
+    const service = new TvPackageService(new TvPackageProvider());
+    try {
+      const path = join(dir, "app.wgt");
+      const earlier =
+        name === "author-signature.xml"
+          ? "signature1.xml"
+          : "author-signature.xml";
+      const bytes = await zip({
+        "config.xml":
+          '<widget id="retained.app"><content src="index.html"/></widget>',
+        "index.html": "html",
+        [earlier]: '<Signature><Reference URI="index.html"/></Signature>',
+        [name]:
+          "<Signature>" +
+          "<x>".repeat(1024) +
+          "</x>".repeat(1024) +
+          "</Signature>",
+      });
+      await writeFile(path, bytes);
+      const result = await service.inspectTizen({ path });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisResourceConstraintError",
+          reportedLimits: {
+            boundary: "xml-element-depth",
+            maximum: 1024,
+            required: 1025,
+          },
+          partialObservation: {
+            package_kind: "wgt",
+            artifact: {
+              path,
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+            },
+            config_xml: {
+              widget_id: "retained.app",
+              content_src: "index.html",
+              well_formed: true,
+            },
+            signatures: {
+              referenced_uris: ["index.html"],
+              references_complete: false,
+              verified: false,
+            },
+            coverage: { status: "partial", entries: 4, total_entries: 4 },
+          },
+        },
+      });
+      if (result.ok) throw new Error("Expected depth refusal");
+      const partial = tizenPackageSchema.parse(result.error.partialObservation);
+      expect(partial.contents.map(({ path: member }) => member)).toEqual([
+        "config.xml",
+        "index.html",
+        earlier,
+        name,
+      ]);
     } finally {
       await service.close();
     }
