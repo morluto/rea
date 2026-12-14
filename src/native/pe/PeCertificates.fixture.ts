@@ -1,5 +1,4 @@
-import { concatBytes } from "../../../tests/fixtures/bufferConcat.js";
-const concat = concatBytes;
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
 
 const encodeLength = (length: number): Buffer => {
   if (length < 0x80) return Buffer.from([length]);

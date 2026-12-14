@@ -1,7 +1,5 @@
-import { concatBytes } from "../../tests/fixtures/bufferConcat.js";
+import { concatBytes as concat } from "../../tests/fixtures/bufferConcat.js";
 import { uint32BE } from "../native/BinaryInteger.fixture.js";
-
-const concat = concatBytes;
 
 const pad4 = (bytes: Buffer): Buffer => {
   const pad = (4 - (bytes.length % 4)) % 4;

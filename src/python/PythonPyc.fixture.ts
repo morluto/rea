@@ -1,4 +1,4 @@
-import { concatBytes } from "../../tests/fixtures/bufferConcat.js";
+import { concatBytes as concat } from "../../tests/fixtures/bufferConcat.js";
 import {
   uint32LE as u32,
   int32LE as i32,
@@ -8,7 +8,6 @@ import type { PythonPycCodeLayout } from "../domain/python/pythonPyc.js";
 const FLAG_REF = 0x80;
 
 const u8 = (value: number): Buffer => Buffer.from([value]);
-const concat = concatBytes;
 
 /** 16-byte CPython 3.7+ pyc header. Hash-based pycs store an 8-byte source hash. */
 export const pythonPycHeader = (
