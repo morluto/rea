@@ -10,6 +10,8 @@ import {
   FakeSetupHost,
   options,
 } from "./Setup.fixture.js";
+import { runDoctor } from "./Doctor.js";
+import { createDoctorHostFixture } from "./Doctor.fixture.js";
 import { runSetup } from "./Setup.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
@@ -18,6 +20,7 @@ import {
   unsupportedLinuxHopperSetupRemediation,
   type LinuxDistribution,
 } from "./LinuxHopper.js";
+import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
 import { setupCleanupError, SetupCleanupOwner } from "./SetupCleanupOwner.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -320,6 +323,106 @@ describe("setup failure cleanup projection", () => {
 });
 
 describe("setup next step", () => {
+  const ghidra = (
+    classification: "missing_analysis_engine" | "unsupported_host" | "unknown",
+  ): DoctorProviderInspection => ({
+    id: "ghidra",
+    configured: classification === "unknown" ? null : false,
+    available: classification === "unknown" ? null : false,
+    providerVersion: null,
+    registrationEnvironment: {},
+    checks: [
+      {
+        name:
+          classification === "unsupported_host"
+            ? "architecture"
+            : "configuration",
+        ok: false,
+        code: null,
+        classification,
+        detail: classification,
+        remediation: null,
+      },
+    ],
+  });
+  const missing = ghidra("missing_analysis_engine");
+  const readyIda: DoctorProviderInspection = {
+    ...missing,
+    id: "ida",
+    configured: true,
+    available: true,
+    checks: [],
+  };
+  const setupAdvice = async (
+    host: FakeSetupHost,
+    inspections: readonly DoctorProviderInspection[] = [missing],
+  ) => {
+    if (host.platform === "linux")
+      host.distribution = parseLinuxDistribution(
+        "ID=ubuntu\nVERSION_ID=24.04",
+        host.architecture,
+      );
+    host.doctor = (scope) =>
+      runDoctor(
+        undefined,
+        createDoctorHostFixture({
+          platform: host.platform,
+          architecture: host.architecture,
+          linuxDistribution: host.linuxDistribution,
+          macosVersion: host.macosVersion,
+          executable: async () => false,
+          providerInspections: async () => inspections,
+        }),
+        scope,
+      );
+    const result = await runSetup(
+      { ...options(true), installSkill: false },
+      host,
+    );
+    expect(result.status).toBe("ready");
+    expect(result.nextStep?.action).toBe("connect_client");
+    return result.nextStep?.addAnalysisTool;
+  };
+
+  it.each([
+    ["linux", "arm64", ["Ghidra"]],
+    ["linux", "x64", ["Hopper", "Ghidra"]],
+    ["darwin", "arm64", ["Hopper", "Ghidra"]],
+    ["win32", "x64", ["Ghidra"]],
+    ["win32", "arm64", []],
+    ["freebsd", "x64", []],
+  ] as const)(
+    "uses the host check and install plan for %s %s",
+    async (platform, architecture, tools) => {
+      const advice = await setupAdvice(
+        new FakeSetupHost(platform, architecture),
+      );
+      expect(advice?.match(/Hopper|Ghidra/gu) ?? []).toEqual(tools);
+    },
+  );
+
+  it.each([
+    ["unsupported host", [ghidra("unsupported_host")]],
+    ["unresolved client settings", [ghidra("unknown")]],
+    ["no provider inspection", []],
+    ["a ready provider", [missing, readyIda]],
+  ] as const)(
+    "keeps client instructions without an installation suggestion for %s",
+    async (_, inspections) => {
+      const host = new FakeSetupHost("linux", "arm");
+      expect(await setupAdvice(host, inspections)).toBeUndefined();
+    },
+  );
+
+  it.each(["11.7", undefined])(
+    "keeps the client step when macOS %s cannot be qualified",
+    async (version) => {
+      const host = new FakeSetupHost("darwin", "arm64");
+      host.version = version;
+      expect(await setupAdvice(host)).toBeUndefined();
+    },
+  );
+
   it.each([
     { closeFails: false, status: "ready", nextStep: true },
     { closeFails: true, status: "needs_human", nextStep: false },

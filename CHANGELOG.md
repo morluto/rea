@@ -140,6 +140,8 @@
 
 - Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
 
+- Limit setup’s optional analysis-tool suggestions to compatible hosts and offer Hopper only where setup can install it.
+
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
 
 - Warn in doctor when a Claude Desktop registration may block Hopper automation on macOS. [#11685](https://github.com/morluto/rea/pull/11685). Thanks @Diego-9612.
