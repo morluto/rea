@@ -9,19 +9,19 @@ import {
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
-import { WabtRuntime } from "./WabtRuntime.js";
-import { wabtFailureDialect } from "./WabtFailures.js";
+import { WasmToolsRuntime } from "./WasmToolsRuntime.js";
+import { wasmToolsFailureDialect } from "./WasmToolsFailures.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
-const wabtFailure = (
+const wasmToolsFailure = (
   cause: unknown,
-  ...dialect: Parameters<typeof wabtFailureDialect>
-) => classifyProviderFailure(cause, wabtFailureDialect(...dialect));
+  ...dialect: Parameters<typeof wasmToolsFailureDialect>
+) => classifyProviderFailure(cause, wasmToolsFailureDialect(...dialect));
 
 it("retries exact command owners before runtime removal and preserves mixed outcomes", async () => {
   const resources = new ArtifactResourceScope();
   const close = vi.fn(async () => undefined);
-  const runtime = new WabtRuntime({ path: "owned-runtime", close });
+  const runtime = new WasmToolsRuntime({ path: "owned-runtime", close });
   const controls = [true, false].map((allowed, index) => {
     const process = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(),
@@ -51,12 +51,12 @@ it("retries exact command owners before runtime removal and preserves mixed outc
       [`command-${String(index)}`],
       owner,
     );
-    const error = wabtFailure(cause, "producer", "input.wasm");
+    const error = wasmToolsFailure(cause, "producer", "input.wasm");
     runtime.retainCommandFailure(cause, error, resources);
     return { owner, state, stop, error };
   });
   const rootError = new ProviderCleanupError(
-    "wabt-artifact",
+    "wasm-tools-artifact",
     [runtime.path],
     {},
   );
@@ -80,7 +80,7 @@ it("retries exact command owners before runtime removal and preserves mixed outc
         cause.cleanupLeases === undefined
       )
         throw cause;
-      aggregate = new ProviderCleanupError("wabt-artifact", [], {});
+      aggregate = new ProviderCleanupError("wasm-tools-artifact", [], {});
       new AnalysisCleanupLeaseGroup(aggregate, cause.cleanupLeases);
     }
     expect(controls[0]?.error.cleanupIncomplete).toBe(false);
@@ -107,7 +107,7 @@ it("retries exact command owners before runtime removal and preserves mixed outc
 
 it("keeps runtime removal unconfirmed when a failed command supplies no ownership capability", async () => {
   const close = vi.fn(async () => undefined);
-  const runtime = new WabtRuntime({ path: "owned-runtime", close });
+  const runtime = new WasmToolsRuntime({ path: "owned-runtime", close });
   const cause = new OwnedCommandFailure(
     "process",
     "unconfirmed command",
@@ -116,7 +116,7 @@ it("keeps runtime removal unconfirmed when a failed command supplies no ownershi
   );
   runtime.retainCommandFailure(
     cause,
-    wabtFailure(cause, "producer", "input.wasm"),
+    wasmToolsFailure(cause, "producer", "input.wasm"),
     new ArtifactResourceScope(),
   );
   await expect(runtime.lease.release()).rejects.toThrow("commands must stop");

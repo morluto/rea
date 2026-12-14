@@ -334,18 +334,18 @@ it("replays imported rebound WASM Evidence in views and comparisons", async () =
 });
 
 it.each([
-  { release: "1.0.42", knownCommit: true, accepted: true },
-  { release: "1.0.42", knownCommit: false, accepted: true },
-  { release: "1.0.44", knownCommit: false, accepted: true },
-  { release: "1.0.44", knownCommit: true, accepted: false },
+  { release: "1.264.0", knownCommit: true, accepted: true },
+  { release: "1.264.0", knownCommit: false, accepted: true },
+  { release: "1.265.0", knownCommit: false, accepted: true },
+  { release: "1.265.0", knownCommit: true, accepted: false },
 ])(
-  "admits only release-consistent WABT provenance ($release, known commit $knownCommit)",
+  "admits only release-consistent wasm-tools provenance ($release, known commit $knownCommit)",
   async ({ release, knownCommit, accepted }) => {
     const value = wasmArtifactFixture();
     value.tool_profile.release = release;
     if (!knownCommit) value.tool_profile.source_commit = null;
     for (const command of value.tool_profile.commands)
-      command.version_banner = `${release}\n`;
+      command.version_banner = `wasm-tools ${release}\n`;
     const service = new WasmArtifactService({
       close: async () => {},
       inspect: async () => ok(wasmArtifactExecution(value)),

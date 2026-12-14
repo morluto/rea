@@ -469,7 +469,7 @@ export const ANALYSIS_SETTINGS = {
     ...timer,
     defaultValue: DEFAULT_WASM_COMMAND_TIMEOUT_MS,
     maximum: MAX_NODE_TIMER_DELAY_MS,
-    provider: "wabt-artifact",
+    provider: "wasm-tools-artifact",
     operations: ["inspect_wasm_artifact"],
     parameter: "command_timeout_ms",
   },

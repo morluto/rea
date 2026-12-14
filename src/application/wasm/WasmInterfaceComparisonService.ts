@@ -236,7 +236,7 @@ export const compareWasmInterfaces = async (
       joined === "complete" ? ("complete-within-inputs" as const) : joined;
     const limitations = [
       "Exact declared interface equality is not runtime/ABI compatibility, successful linking or original-source identity.",
-      "Typed facts come from the selected validated WABT decoding; unsupported signature semantics and duplicate names remain unknown.",
+      "Typed facts come from each input's validated producer decoding (wasm-tools, or WABT for historical Evidence); unsupported signature semantics and duplicate names remain unknown.",
     ];
     const observedReport = {
       left: {

@@ -1,58 +1,71 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { WabtArtifactProvider } from "../../../src/wasm/WabtArtifactProvider.js";
+import { WasmToolsArtifactProvider } from "../../../src/wasm/WasmToolsArtifactProvider.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
+import { moduleWasmBytes } from "../../fixtures/wasm/artifact.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const fixture = (name: string) =>
+  readFile(new URL(`../../fixtures/wasm/${name}`, import.meta.url), "utf8");
+
 it.skipIf(process.platform === "win32")(
-  "keeps one WABT inspection coherent while accepting environment changes on the next call",
+  "keeps one wasm-tools inspection coherent while accepting environment changes on the next call",
   async () => {
-    const directory = await createTestTempDirectory("rea-wabt-environment-");
+    const directory = await createTestTempDirectory(
+      "rea-wasm-tools-environment-",
+    );
     const path = join(directory, "selected.wasm");
     const log = join(directory, "children.jsonl");
-    await writeFile(path, Buffer.alloc(76, 1));
-    const dump = await readFile(
-      new URL("../../fixtures/wasm/objdump.txt", import.meta.url),
-      "utf8",
-    );
-    for (const tool of ["wasm-validate", "wasm-objdump", "wasm2wat"]) {
-      const output =
-        tool === "wasm-objdump"
-          ? dump
-          : tool === "wasm2wat"
-            ? '(module (@custom "test" "payload"))\n'
-            : "";
-      await writeFile(
-        join(directory, tool),
-        `#!${process.execPath}
+    const executable = join(directory, "wasm-tools");
+    await writeFile(path, moduleWasmBytes());
+    const replies = {
+      dump: await fixture("objdump.txt"),
+      wat: await fixture("decoded.wat"),
+      skeleton: await fixture("skeleton.wat"),
+    };
+    await writeFile(
+      executable,
+      `#!${process.execPath}
 const fs = require("node:fs");
+const replies = ${JSON.stringify(replies)};
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
   marker: process.env.REA_TEST_MARKER,
   empty: process.env.REA_TEST_EMPTY,
   absent: Object.hasOwn(process.env, "REA_TEST_ABSENT")
 }) + "\\n");
-process.stdout.write(process.argv[2] === "--version" ? "1.0.42\\n" : ${JSON.stringify(output)});
+const args = process.argv.slice(2);
+process.stdout.write(
+  args[0] === "--version" ? "wasm-tools 1.264.0\\n"
+  : args[0] === "objdump" ? replies.dump
+  : args[0] === "print" ? (args.includes("--skeleton") ? replies.skeleton : replies.wat)
+  : "",
+);
 `,
-        { mode: 0o700 },
-      );
-    }
+      { mode: 0o700 },
+    );
     const environment: NodeJS.ProcessEnv = {
-      REA_WABT_BIN_DIRECTORY: directory,
+      REA_WASM_TOOLS_PATH: executable,
       REA_TEST_MARKER: "selected-environment",
       REA_TEST_EMPTY: "",
     };
     let runtimeCreations = 0;
-    const provider = new WabtArtifactProvider(environment, undefined, () => {
-      runtimeCreations += 1;
-      if (runtimeCreations === 2) {
-        environment.REA_WABT_BIN_DIRECTORY = join(directory, "unselected");
-        environment.REA_TEST_MARKER = "changed-environment";
-        environment.REA_TEST_EMPTY = "changed";
-        environment.REA_TEST_ABSENT = "added";
-      }
-      return PrivateRuntimeRoot.create({ prefix: "rea-wabt-environment-" });
-    });
+    const provider = new WasmToolsArtifactProvider(
+      environment,
+      undefined,
+      () => {
+        runtimeCreations += 1;
+        if (runtimeCreations === 2) {
+          environment.REA_WASM_TOOLS_PATH = join(directory, "unselected");
+          environment.REA_TEST_MARKER = "changed-environment";
+          environment.REA_TEST_EMPTY = "changed";
+          environment.REA_TEST_ABSENT = "added";
+        }
+        return PrivateRuntimeRoot.create({
+          prefix: "rea-wasm-tools-environment-",
+        });
+      },
+    );
     onTestFinished(() => provider.close());
     const input = { path, glue_paths: [], candidate_paths: [] };
     const first = await provider.inspect(input);

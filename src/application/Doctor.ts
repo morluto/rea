@@ -187,7 +187,7 @@ export type DoctorProviderProbeHost = Pick<
 export type StaticDoctorProviderSettings = Readonly<
   Partial<
     Record<
-      "HOPPER_LAUNCHER_PATH" | "REA_ILSPY_CMD_PATH" | "REA_WABT_BIN_DIRECTORY",
+      "HOPPER_LAUNCHER_PATH" | "REA_ILSPY_CMD_PATH" | "REA_WASM_TOOLS_PATH",
       DoctorProviderSetting
     >
   >

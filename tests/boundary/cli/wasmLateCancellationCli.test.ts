@@ -29,7 +29,7 @@ it("delivers cancellation with completed WASM Evidence through the CLI boundary"
       finishAnalysisCommand(
         () => service.inspect({ path: value.artifact.path }, { signal }),
         service,
-        "wabt-artifact",
+        "wasm-tools-artifact",
         "inspect_wasm_artifact",
         signal,
       ).then(projectCliAnalysisResult),

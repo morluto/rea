@@ -34,6 +34,11 @@ import {
 } from "../ports/DoctorProviderInspection.js";
 import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
+import {
+  RETIRED_WABT_DIRECTORY_SETTING,
+  WASM_TOOLS_PATH_SETTING,
+  selectWasmToolsCommand,
+} from "../process/wasmToolsCommand.js";
 
 export interface DoctorDiagnostics {
   readonly checks: readonly DoctorCheck[];
@@ -134,6 +139,8 @@ const collectProviderDiagnostics = async (
     checks.push(...providerInspections.flatMap(providerDoctorChecks));
   if (ilspyCheck !== undefined) checks.push(ilspyCheck);
   if (hopperDemoCheck !== undefined) checks.push(hopperDemoCheck);
+  const retiredWabt = retiredWabtSettingCheck(configuration);
+  if (retiredWabt !== undefined) checks.push(retiredWabt);
 
   const { configuredHopperPath, configuredIlspyCmdPath } = providerHost;
   const settings =
@@ -153,8 +160,9 @@ const collectProviderDiagnostics = async (
           ),
           ...staticSetting(
             configuration,
-            "REA_WABT_BIN_DIRECTORY",
-            configuration.environment.REA_WABT_BIN_DIRECTORY,
+            WASM_TOOLS_PATH_SETTING,
+            configuration.environment[WASM_TOOLS_PATH_SETTING],
+            discoveredWasmTools(configuration, providerHost.platform),
           ),
         };
   return {
@@ -169,6 +177,31 @@ const collectProviderDiagnostics = async (
 };
 
 type StaticProviderSettingName = keyof StaticDoctorProviderSettings;
+
+const discoveredWasmTools = (
+  configuration: DoctorProviderConfiguration,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  if (configuration.environment[WASM_TOOLS_PATH_SETTING] !== undefined)
+    return undefined;
+  const selected = selectWasmToolsCommand(configuration.environment, platform);
+  return selected.status === "selected" ? selected.path : undefined;
+};
+
+const retiredWabtSettingCheck = (
+  configuration: DoctorProviderConfiguration | undefined,
+): DoctorCheck | undefined => {
+  if (configuration?.environment[RETIRED_WABT_DIRECTORY_SETTING] === undefined)
+    return undefined;
+  const saved =
+    configuration.savedDefaults?.has(RETIRED_WABT_DIRECTORY_SETTING) === true;
+  return {
+    name: "wasm-tools-retired-wabt-setting",
+    ok: true,
+    classification: "healthy",
+    detail: `${RETIRED_WABT_DIRECTORY_SETTING} is set${saved ? " in the REA config file" : " in the environment"} but no longer used: WebAssembly inspection now runs wasm-tools (brew install wasm-tools), found on PATH or set with ${WASM_TOOLS_PATH_SETTING}. ${saved ? `Remove it with rea config --unset ${RETIRED_WABT_DIRECTORY_SETTING}.` : "Remove it from the environment or client registration."}`,
+  };
+};
 
 const staticProviderFailure = (
   configuration: DoctorProviderConfiguration | undefined,
