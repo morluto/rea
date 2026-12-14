@@ -1066,6 +1066,31 @@ it("grades an arm64 process's slices as dyld does with pointer-authentication ke
   ]);
 });
 
+it("keeps plain arm64 grading for an iOS simulator process", async () => {
+  // dyld_sim is plain arm64, so a simulator process must pick the simulator
+  // arm64 slice of a fat arm64 (IOSSIMULATOR) + arm64e (IOS) library rather
+  // than the device slice, which would then fail the platform check.
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({
+        platform: 7,
+        dependencies: [dependency("@executable_path/libFixture.dylib")],
+      }),
+      "Contents/MacOS/libFixture.dylib": parsed(
+        slice({ platform: 7 }),
+        slice({ architecture: "arm64e", cpu_subtype: 0x80000002, platform: 2 }),
+      ),
+    }),
+    { roots: [MAIN] },
+  );
+  const edge = edgeFor(trace, MAIN, "@executable_path/libFixture.dylib");
+  expect([edge.candidates[0]?.outcome, edge.resolution.status]).toEqual([
+    "resolved",
+    "resolved",
+  ]);
+  expect(trace.findings.map(({ kind }) => kind)).toEqual([]);
+});
+
 describe("dyld slice compatibility and coverage", () => {
   it("keeps an unmodeled ARM32 subtype uncertain when matching slices exist", async () => {
     const trace = await traceDylibLoading(
