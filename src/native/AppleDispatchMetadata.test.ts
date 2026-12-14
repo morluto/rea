@@ -3286,6 +3286,34 @@ describe("Objective-C adopted protocol lists continue past an unreadable entry",
     }
     return bytes;
   };
+  const bindProtocolPointer = (bytes: Buffer, field: number) => {
+    const command = 32 + bytes.readUInt32LE(20);
+    bytes.writeUInt32LE(bytes.readUInt32LE(16) + 1, 16);
+    bytes.writeUInt32LE(command - 32 + 48, 20);
+    bytes.writeUInt32LE(0x80000022, command);
+    bytes.writeUInt32LE(48, command + 4);
+    const offset: number[] = [];
+    let remaining = field;
+    do {
+      const byte = remaining & 0x7f;
+      remaining >>>= 7;
+      offset.push(remaining === 0 ? byte : byte | 0x80);
+    } while (remaining !== 0);
+    const bindings = Buffer.from([
+      0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
+      0x40,
+      ...Buffer.from("_OBJC_PROTOCOL_$_External\0"),
+      0x51, // SET_TYPE_IMM pointer
+      0x70, // SET_SEGMENT_AND_OFFSET_ULEB: segment 0
+      ...offset,
+      0x90, // DO_BIND
+      0x00,
+    ]);
+    bindings.copy(bytes, 0xf00);
+    bytes.writeUInt32LE(0xf00, command + 16);
+    bytes.writeUInt32LE(bindings.length, command + 20);
+  };
+
   const bad = 0xffffffffffffffffn;
   const protocolRecord = (
     result: ReturnType<typeof decodeAppleDispatchMetadata>,
@@ -3397,6 +3425,42 @@ describe("Objective-C adopted protocol lists continue past an unreadable entry",
     expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
       decode: { status: "decoded" },
     });
+  });
+  it("retains the bound protocol identity and later local declarations", () => {
+    const bytes = adoptedListBytes([base + 0xa40n, 0n, base + 0xc00n]);
+    bindProtocolPointer(bytes, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "AdoptedQ", decode: { status: "decoded" } },
+      { name: "AdoptedR", decode: { status: "decoded" } },
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: ["AdoptedQ", "AdoptedR"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(listCoverage(result)?.reason).toContain("_OBJC_PROTOCOL_$_External");
+    expect(listCoverage(result)?.reason).toContain("0x100000a10");
+    expect(
+      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
+    ).toMatchObject({ status: "complete", examined: 1, decoded: 1 });
+  });
+
+  it("does not read a bound protocol-list field as an empty list", () => {
+    const bytes = adoptedListBytes([]);
+    bytes.writeBigUInt64LE(0n, 0x750);
+    bindProtocolPointer(bytes, 0x750);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records).toMatchObject([
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: [],
+        methods: [{ selector: "requiredAction:" }],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(listCoverage(result)?.reason).toContain("_OBJC_PROTOCOL_$_External");
+    expect(listCoverage(result)?.reason).toContain("0x100000750");
   });
 });
 
