@@ -62,3 +62,34 @@ it("treats comment and form punctuation inside quoted WAT as string data", () =>
     }),
   );
 });
+
+it("decodes the WAT \\u{hexnum} and \\' escapes that wasm-tools prints", () => {
+  const imported = String.raw`(import "e\u{a}v" "q\u{22}\u{0}\u{feff}\u{1_f600}\'" (func (;0;) (type 0)))`;
+  const report = parseWatModule(`(module
+    (type (;0;) (func))
+    ${imported})`);
+  expect(report.imports).toEqual([imported]);
+  expect(report.interface.entries).toMatchObject([
+    { module: "e\nv", name: "q\"\0﻿\u{1f600}'" },
+  ]);
+});
+
+it("rejects \\u{} escapes that do not name one Unicode scalar value", () => {
+  for (const escape of [
+    "\\u{d800}",
+    "\\u{110000}",
+    "\\u{}",
+    "\\u{_1}",
+    "\\u{1__2}",
+    "\\u{20000000000000000}",
+    `\\u{${"0".repeat(4096)}`,
+  ])
+    expect(() =>
+      parseWatModule(`(module (import "env" "${escape}" (func)))`),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "WasmAdmissionError",
+        code: "unsupported_escape",
+      }),
+    );
+});

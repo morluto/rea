@@ -63,7 +63,11 @@ const scanNestedFormEnd = (form: string, start: number): number => {
   return i;
 };
 
+const startsQuotedIdentifier = (form: string, start: number): boolean =>
+  form.charCodeAt(start) === 0x24 && form.charCodeAt(start + 1) === 0x22;
+
 const scanAtomEnd = (form: string, start: number): number => {
+  if (startsQuotedIdentifier(form, start)) return watStringEnd(form, start + 2);
   let i = start;
   while (i < form.length) {
     const code = form.charCodeAt(i);

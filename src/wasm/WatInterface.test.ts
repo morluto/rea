@@ -303,3 +303,32 @@ it("marks type index space unknown for commented rec forms and enforces tight in
     ),
   ).toBe(true);
 });
+
+it("resolves quoted identifiers whose text contains whitespace, parentheses and escapes", () => {
+  const report = parseWatModule(String.raw`(module
+  (type $t (;0;) (func (param i32)))
+  (import "env" "a b" (func $"a b" (;0;) (type $t) (param i32)))
+  (export "x" (func $dup))
+  (export "y" (func $"#func2 dup"))
+  (export "z" (func $"(paren) \u{22}q\u{22}"))
+  (export "w" (func $"a b"))
+  (func $dup (;1;) (type $t) (param i32))
+  (func $"#func2 dup" (@name "dup") (;2;) (type $t) (param i32))
+  (func $"(paren) \u{22}q\u{22}" (;3;) (type $t) (param i32))
+)`).interface;
+  expect(report.issues).toEqual([]);
+  expect(
+    report.entries.map(({ direction, name, index, signature }) => ({
+      direction,
+      name,
+      index,
+      params: signature?.kind === "func" ? signature.params : null,
+    })),
+  ).toEqual([
+    { direction: "import", name: "a b", index: 0, params: ["i32"] },
+    { direction: "export", name: "x", index: 1, params: ["i32"] },
+    { direction: "export", name: "y", index: 2, params: ["i32"] },
+    { direction: "export", name: "z", index: 3, params: ["i32"] },
+    { direction: "export", name: "w", index: 0, params: ["i32"] },
+  ]);
+});
