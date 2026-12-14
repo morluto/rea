@@ -1,4 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { cliDecimalField } from "./options.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { z } from "zod";
 
@@ -147,11 +148,13 @@ const registerSetupCommand = (
         .describe(
           "Python environment to connect for analysis tools (standard, uv, or none)",
         ),
-      pythonDiscoveryTimeoutMs: timerDurationMsSchema
-        .default(DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS)
-        .describe(
-          "Deadline for uv Python discovery in milliseconds; default 5000",
-        ),
+      pythonDiscoveryTimeoutMs: cliDecimalField(
+        timerDurationMsSchema
+          .default(DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS)
+          .describe(
+            "Deadline for uv Python discovery in milliseconds; default 5000",
+          ),
+      ),
       quick: z
         .boolean()
         .default(false)
