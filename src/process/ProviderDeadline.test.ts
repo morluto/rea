@@ -78,10 +78,14 @@ it("classifies elapsed time before a delayed timer callback and a later abort", 
     vi.setSystemTime(Date.now() - 3_600_000);
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.remainingMs()).toBe(0);
+    expect(deadline.timeoutElapsedMs).toBe(1001);
     controller.abort();
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.signal.reason).toMatchObject({ name: "TimeoutError" });
     expect(vi.getTimerCount()).toBe(0);
+    vi.spyOn(performance, "now").mockReturnValue(1600);
+    deadline.finalize();
+    expect(deadline.timeoutElapsedMs).toBe(1001);
   } finally {
     deadline.dispose();
   }

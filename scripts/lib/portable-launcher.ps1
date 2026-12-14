@@ -1,5 +1,10 @@
 # Use PowerShell's native boundary for CLI cwd, pipelines and interactive TTY.
 $ErrorActionPreference = 'Stop'
+$reaTrace = $env:REA_PORTABLE_LAUNCHER_TRACE -eq '1'
+if ($reaTrace) {
+  [Console]::Error.WriteLine('{"portable_launcher":{"event":"ps1_started"}}')
+  [Console]::Error.Flush()
+}
 # File URLs canonicalize localhost to an empty host, losing UNC identity.
 if (
   $PSScriptRoot.StartsWith('\\localhost\', [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -43,7 +48,15 @@ if ($reaMcp -or ($reaReadsStdin -and -not $reaObjectPipeline)) {
   $reaStart.RedirectStandardError = $true
   $reaStart.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path
   $reaStart.Arguments = $reaQuotedArguments -join ' '
+  if ($reaTrace) {
+    [Console]::Error.WriteLine('{"portable_launcher":{"event":"ps1_spawning_node"}}')
+    [Console]::Error.Flush()
+  }
   $reaChild = [System.Diagnostics.Process]::Start($reaStart)
+  if ($reaTrace) {
+    [Console]::Error.WriteLine(('{"portable_launcher":{"event":"ps1_node_started","pid":' + $reaChild.Id + '}}'))
+    [Console]::Error.Flush()
+  }
   try {
     $reaErrorCopy = $reaChild.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
     $reaChild.WaitForExit()
