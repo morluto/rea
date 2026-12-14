@@ -1,3 +1,4 @@
+import { scanCanonicalWithMemberAccessInScope } from "./inventory/scanCanonical.js";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -8,6 +9,7 @@ import {
   inventoryArtifact,
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
+  withArtifactResourceScope,
 } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -161,3 +163,32 @@ it("refuses a Setup.exe reader whose file has no bundle", async () => {
     await reader.close();
   }
 });
+
+it.each(["squirrel", "velopack"] as const)(
+  "preserves native PE facts while classifying %s",
+  async (kind) => {
+    const { bundle } = await squirrelBundle();
+    const bytes =
+      kind === "squirrel"
+        ? squirrelSetupImage(bundle)
+        : appendedPackageImage(
+            await squirrelFullPackage({ appRoot: "lib/app/" }),
+          );
+    const path = await write("Setup.exe", bytes);
+    await withArtifactResourceScope((resourceScope) =>
+      scanCanonicalWithMemberAccessInScope(
+        path,
+        { resourceScope },
+        async (snapshot, members) => {
+          expect(snapshot.manifest.root_format).toBe(
+            kind === "squirrel" ? "squirrel-setup" : "pe",
+          );
+          expect(members.rootNativeFacts).toEqual({
+            nativeFormat: "pe",
+            malformedPe: false,
+          });
+        },
+      ),
+    );
+  },
+);

@@ -669,7 +669,10 @@ const classifyRootFormat = async (
         archiveBytes,
       );
       if (bundle !== undefined)
-        return { kind: "squirrel-setup", source, payload: bundle };
+        return {
+          admission: { kind: "squirrel-setup", source, payload: bundle },
+          rootNativeFacts,
+        };
     }
     if (
       format === "elf" &&
