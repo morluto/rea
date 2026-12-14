@@ -901,6 +901,32 @@ const repeatedVariantModule = () =>
 
 it.each([
   {
+    boundary: "rejected_versions",
+    source: JSON.stringify({
+      formatVersion: "1.1",
+      variants: [
+        {
+          dependencies: [
+            {
+              group: "g",
+              module: "a",
+              version: { rejects: Array(32_768).fill("1") },
+            },
+          ],
+          dependencyConstraints: [
+            {
+              group: "g",
+              module: "b",
+              version: { rejects: Array(32_769).fill("2") },
+            },
+          ],
+        },
+      ],
+    }),
+    maximum: 65_536,
+    required: 65_537,
+  },
+  {
     boundary: "repeated_variant_name_chars",
     source: repeatedVariantModule(),
     maximum: 4_194_304,
