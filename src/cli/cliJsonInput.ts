@@ -226,7 +226,7 @@ const readCliJsonStdin = async (
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        chunks.push(Buffer.from(chunk));
       }
     } catch (cause: unknown) {
       if (
