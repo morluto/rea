@@ -38,8 +38,8 @@ import {
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedAnalysisTextPage,
 } from "./analysisViewText.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 
@@ -186,23 +186,30 @@ export const projectAndroidPackageView = (
     });
   }
   if (view.facet === "manifest") {
-    const page = analysisTextPage(
-      report.manifest.text,
-      view.offset,
-      view.limit,
-      "Manifest",
-    );
-    if (!page.ok) return page;
-    return ok({
+    const itemMeta = {
+      source_status: report.manifest.status,
+      reported_total_bytes: report.manifest.reported_total_bytes,
+    };
+    const base = {
       kind: "android" as const,
       facet: "manifest" as const,
       view,
       ...shared,
-      item: {
-        ...page.value.item,
-        source_status: report.manifest.status,
-        reported_total_bytes: report.manifest.reported_total_bytes,
-      },
+    };
+    const page = byteBoundedAnalysisTextPage(
+      report.manifest.text,
+      view,
+      {
+        ...base,
+        item: { text: "", unit: "utf16-code-units" as const, ...itemMeta },
+        coverage: WIDEST_VIEW_PAGE_COVERAGE,
+      } as JsonValue,
+      "Manifest",
+    );
+    if (!page.ok) return page;
+    return ok({
+      ...base,
+      item: { ...page.value.item, ...itemMeta },
       coverage: page.value.coverage,
     });
   }
