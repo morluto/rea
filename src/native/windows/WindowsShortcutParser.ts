@@ -285,30 +285,31 @@ const fileNameSegment = (path: string): string => {
   return name === "" ? path : `${path.slice(0, at)}${name}`;
 };
 
-/**
- * Text Win32 would open as a path. A URL with an explicit scheme is not one, and text
- * starting `//` is either a scheme-relative URL or a forward-slash UNC path whose
- * bytes carry nothing that separates them, so neither takes the Win32 name pass.
- */
-const isWin32PathText = (path: string): boolean => {
-  // Only a backslash after a drive designator is unambiguously a path; `C://x`
-  // spells the same as a one-letter custom URI, so it stays unknown below.
-  if (/^[A-Za-z]:\\/u.test(path)) return true;
-  // Any other `scheme:` form is a URI, or a drive-relative name the bytes do not
-  // separate from a one-letter scheme, so its name stays as written.
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(path)) return false;
-  // `//` is either a scheme-relative URL or a forward-slash UNC path.
-  return !path.startsWith("//");
+/** The interpretations supported by a recorded name's source and prefix. */
+type PathNameSemantics = "win32" | "literal" | "ambiguous";
+
+/** One-letter schemes and forward-slash shares also admit Windows path readings. */
+const pathNameSemantics = (path: string): PathNameSemantics => {
+  if (/^[A-Za-z]:\\/u.test(path)) return "win32";
+  if (/^[A-Za-z]:/u.test(path)) return "ambiguous";
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(path)) return "literal";
+  return path.startsWith("//") ? "ambiguous" : "win32";
 };
 
 const extensionOf = (
   path: string,
   ansi: boolean,
-  win32Names = true,
+  semantics: PathNameSemantics = "win32",
 ): string | null => {
   if (path.length === 0) return null;
+  if (semantics === "ambiguous") {
+    // Report a fact only when both possible interpretations agree.
+    const literal = extensionOf(path, ansi, "literal");
+    return literal === extensionOf(path, ansi, "win32") ? literal : null;
+  }
   const normalized = path.replaceAll("/", "\\");
-  const named = win32Names ? fileNameSegment(normalized) : normalized;
+  const named =
+    semantics === "win32" ? fileNameSegment(normalized) : normalized;
   const trimmed = named.replace(/^[a-z]:/iu, "");
   const slash = trimmed.lastIndexOf("\\");
   const name = slash === -1 ? trimmed : trimmed.slice(slash + 1);
@@ -320,7 +321,7 @@ const extensionOf = (
   // prefix is tested on the folded value: a producer may spell it with forward
   // slashes, and both forms reach Windows verbatim.
   if (
-    win32Names &&
+    semantics === "win32" &&
     hasUnexpandedVariable(path) &&
     !DEVICE_PATH.test(normalized) &&
     name.endsWith(" ")
@@ -419,13 +420,17 @@ type TargetPathUncertainty = {
 const isAscii = (text: string): boolean =>
   [...text].every((char) => char <= "\u007f");
 
-const recorded = (path: string, ansi: boolean, win32Names: boolean = true) => {
+const recorded = (
+  path: string,
+  ansi: boolean,
+  semantics: PathNameSemantics = "win32",
+) => {
   const nonAscii = !isAscii(path);
   return {
     path,
     ansi: ansi && nonAscii,
     unicode: !ansi && nonAscii,
-    extension: extensionOf(path, ansi, win32Names),
+    extension: extensionOf(path, ansi, semantics),
   };
 };
 
@@ -546,7 +551,7 @@ const targetPaths = (
       recorded(
         relative.value,
         relative.encoding === "ansi",
-        isWin32PathText(relative.value),
+        pathNameSemantics(relative.value),
       ),
     );
   if (report.id_list !== null) {
@@ -556,7 +561,11 @@ const targetPaths = (
     // Type bit 0x04 marks a UTF-16LE name; otherwise the name is ANSI.
     if (lastFile?.kind === "file_entry")
       values.push(
-        recorded(lastFile.short_name, (lastFile.type_byte & 0x04) === 0, false),
+        recorded(
+          lastFile.short_name,
+          (lastFile.type_byte & 0x04) === 0,
+          "literal",
+        ),
       );
   }
   // A stored literal target, never expanded: `%VAR%` text stays as written.

@@ -1831,6 +1831,12 @@ it.each([
   ["x://example.test/launcher.exe.", null],
   ["//example.test/app.exe.", null],
   ["C:.profile.", null],
+  ["C:Tools\\app.exe ", null],
+  ["C:/Tools/app.exe ", null],
+  ["C:Tools\\app.exe", ".exe"],
+  ["C:/Tools/app.exe", ".exe"],
+  ["//example.test/app.exe ", null],
+  ["//example.test/app.exe", ".exe"],
 ] as const)("reads %s as the Win32 name pass does", async (path, expected) => {
   expect(await extensionForRelativePath(path)).toBe(expected);
 });

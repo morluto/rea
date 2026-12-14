@@ -453,3 +453,42 @@ cliTest(
     }
   },
 );
+
+cliTest(
+  "keeps ambiguous drive-prefixed target extensions unknown through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-shortcut-ambiguous-cli-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const [index, relativePath] of [
+      "C:Tools\\app.exe ",
+      "C:/Tools/app.exe ",
+    ].entries()) {
+      const path = join(root, `drive-${index}.lnk`);
+      const bytes = windowsShortcutBytes({
+        idList: null,
+        linkInfo: null,
+        relativePath,
+        iconLocation: "",
+        extraData: [],
+      });
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: ["inspect-windows-shortcut", path, "--json"],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const response = await call("inspect_windows_shortcut", { path });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      for (const value of [result.json, response.structuredContent]) {
+        const { normalized_result: report } =
+          shortcutContract.outputSchema.parse(value);
+        expect(report.string_data.relative_path?.value).toBe(relativePath);
+        expect(report.observations).toContainEqual({
+          kind: "target_extension",
+          evidence_kind: "derived",
+          extension: null,
+        });
+      }
+    }
+  },
+);
