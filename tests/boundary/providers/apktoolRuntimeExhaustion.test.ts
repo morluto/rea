@@ -43,30 +43,36 @@ it("reports the decoder JVM's heap exhaustion as memory, not a target refusal", 
   expect(projected.code).not.toBe("unsupported_target");
   expect(projected).toMatchObject({
     code: "resource_constraint",
-    details: { resource: "memory" },
+    details: {
+      resource: "memory",
+      diagnostics: {
+        runtime_exhaustion_report: { runtime: "jvm", area: "heap" },
+      },
+    },
   });
-  expect(projected.message).toContain("heap");
-  expect(projected.remediation.action).toContain("-Xmx");
 });
 
 it.each([
-  ["Metaspace", "MaxMetaspaceSize", "memory"],
-  ["Requested array size exceeds VM limit", "smaller APK", "memory"],
-  ["unable to create native thread", "native memory", "capacity"],
-])(
-  "advises the limit that governs a %s report rather than the heap",
-  async (detail, advice, resource) => {
+  ["Metaspace", "metaspace", "memory", false],
+  ["Requested array size exceeds VM limit", "array-size", "memory", false],
+  // Native threads free as other host work ends, so the same call may succeed.
+  ["unable to create native thread", "native-thread", "capacity", true],
+] as const)(
+  "names the memory area a %s report exhausted",
+  async (detail, area, resource, retryable) => {
     const projected = await failingDecode(
       `printf 'Exception in thread "main" java.lang.OutOfMemoryError: ${detail}\\n' >&2`,
     );
     expect(projected).toMatchObject({
       code: "resource_constraint",
-      details: { resource },
+      retryable,
+      details: {
+        resource,
+        diagnostics: {
+          runtime_exhaustion_report: { runtime: "jvm", area },
+        },
+      },
     });
-    expect(projected.remediation.action).toContain(advice);
-    expect(projected.remediation.action).not.toMatch(/Raise the maximum heap/u);
-    // Repeating the unchanged decode is expected to fail the same way.
-    expect(projected.retryable).toBe(false);
   },
 );
 
@@ -77,11 +83,13 @@ it("observes the heap report while output streams, even past the capture allowan
   );
   expect(projected).toMatchObject({
     code: "resource_constraint",
-    details: { resource: "memory" },
+    details: {
+      resource: "memory",
+      diagnostics: {
+        runtime_exhaustion_report: { runtime: "jvm", area: "heap" },
+      },
+    },
   });
-  // The cause is the heap, not the capture allowance the trace overflowed.
-  expect(projected.message).toContain("heap");
-  expect(projected.remediation.action).toContain("-Xmx");
   // The retained stderr tail no longer holds the report; the claim keeps it.
   expect(projected.details).toMatchObject({
     diagnostics: {

@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createInspectorDiscoveryFixture } from "../../tests/fixtures/inspector/inspectorDiscoveryFixture.js";
 import type { Duplex } from "node:stream";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,31 +29,9 @@ it("cancels a held inspector WebSocket handshake and admits the next observation
   const root = await createTestTempDirectory("rea-inspector-handshake-");
   const scriptPath = join(root, "target.js");
   await writeFile(scriptPath, "globalThis.fixture = true;\n");
-  let endpoint = "";
-  const server = createServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (request.url === "/json/version")
-      response.end(
-        JSON.stringify({
-          Browser: "Node.js/v24.18.0",
-          "Protocol-Version": "1.3",
-          "V8-Version": "fixture",
-        }),
-      );
-    else if (request.url === "/json/list")
-      response.end(
-        JSON.stringify([
-          {
-            id: "fixture",
-            type: "node",
-            url: pathToFileURL(scriptPath).href,
-            attached: false,
-            webSocketDebuggerUrl: endpoint.replace("http:", "ws:") + "/fixture",
-          },
-        ]),
-      );
-    else response.writeHead(404).end();
-  });
+  const { server, listen } = createInspectorDiscoveryFixture(
+    pathToFileURL(scriptPath).href,
+  );
   const sockets = new WebSocketServer({ noServer: true });
   sockets.on("connection", (socket) => {
     socket.on("message", (raw) => {
@@ -111,11 +89,7 @@ it("cancels a held inspector WebSocket handshake and admits the next observation
       },
     ]);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Inspector fixture did not bind a TCP port");
-  endpoint = `http://127.0.0.1:${String(address.port)}`;
+  const endpoint = await listen();
   const input = observeJavaScriptRuntimeInputSchema.parse({
     inspector_endpoint: endpoint,
     target_id: "fixture",

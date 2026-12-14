@@ -8,7 +8,6 @@ import {
   NO_RETAIN_FLAG,
   type CliEvidenceRetention,
 } from "./cliEvidenceRetention.js";
-import { Writable } from "node:stream";
 
 import {
   declaredSensitiveValues,
@@ -17,6 +16,7 @@ import {
 import {
   readCliOutputArguments,
   renderCliOutputArgumentError,
+  structuredOutputRequested,
 } from "./cliOutput.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -53,6 +53,7 @@ import {
   type UpdateEnvironment,
 } from "./updateNotice.js";
 import type { CliInstance, CliServeOptions } from "./types.js";
+import { cliResultDestination } from "./cliDestination.js";
 
 const writer = (options: CliServeOptions) =>
   options.stdout ??
@@ -62,25 +63,6 @@ const writer = (options: CliServeOptions) =>
 const exit = (options: CliServeOptions, code: number) => {
   if (options.exit !== undefined) options.exit(code);
   else process.exitCode = code;
-};
-
-/** A callback owns captured output; otherwise the process owns stdout directly. */
-const destinationFor = (options: CliServeOptions): Writable => {
-  if (options.stdout === undefined) return process.stdout;
-  const destination = new Writable({
-    write(chunk: Buffer, _encoding, done) {
-      try {
-        options.stdout!(chunk.toString("utf8"));
-        done();
-      } catch (cause) {
-        done(cause instanceof Error ? cause : new Error(String(cause)));
-      }
-    },
-  });
-  Object.defineProperty(destination, "isTTY", {
-    value: process.stdout.isTTY === true,
-  });
-  return destination;
 };
 
 /**
@@ -144,17 +126,25 @@ export const runCliCommand = async (
     return;
   }
   const output =
-    providedOutput ?? createCliResultOutput(controls, destinationFor(options));
+    providedOutput ??
+    createCliResultOutput(controls, cliResultDestination(options.stdout));
   if (output === undefined)
     throw new Error("Admitted CLI output has no output owner");
   output.begin(controls);
   const started = performance.now();
-  const human = process.stdout.isTTY === true && !controls.formatExplicit;
-  const update = human
-    ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
-    : undefined;
+  const stdoutIsTerminal = output.isTerminal;
+  const structuredOutput = structuredOutputRequested(controls);
+  const human = stdoutIsTerminal && !structuredOutput;
+  // Terminal notices may accompany an implicit full envelope.
+  const update =
+    stdoutIsTerminal &&
+    !structuredOutputRequested({ ...controls, fullOutput: false })
+      ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
+      : undefined;
   const cta =
-    update === undefined ? undefined : updateNoticeCta(cli.name, update);
+    update === undefined
+      ? undefined
+      : updateNoticeCta(cli.name, update, environment);
   const sensitive =
     entry.definition.options?.shape.sensitiveValue === undefined
       ? []
@@ -165,7 +155,7 @@ export const runCliCommand = async (
         cli: cli.name,
         entry,
         duration: `${Math.round(performance.now() - started)}ms`,
-        stdoutIsTerminal: process.stdout.isTTY === true,
+        stdoutIsTerminal,
         controls,
         cta,
       }),
@@ -193,7 +183,8 @@ export const runCliCommand = async (
             () =>
               entry.definition.run({
                 ...parsed.value,
-                formatExplicit: controls.formatExplicit,
+                structuredOutput,
+                stdoutIsTerminal,
               }),
           );
           const value = projectCliCommandOutput(rawValue, projection);

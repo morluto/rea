@@ -11,6 +11,7 @@ import { toolFamilyId } from "../contracts/toolFamilies.js";
 import { SCOPED_NO_TARGET_RECOVERY } from "./recoveryInstructions.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseMcpInputBudget } from "../config/mcpInputBudget.js";
+import { parseMcpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { serverInstructions } from "./serverInstructions.js";
 import {
   registerServiceTools,
@@ -29,6 +30,7 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
@@ -62,6 +64,7 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
 import {
   withAdmittedAnalysis,
+  toolAdmission,
   type ServerAnalysisSource,
 } from "./analysisAdmission.js";
 import {
@@ -100,9 +103,12 @@ const createMcpServer = (
   outputSchemaProfile: McpOutputSchemaProfile,
   advertisedToolFamilies: ReadonlySet<string> | undefined,
   inputElementBudget: string | undefined,
+  toolsListPageBudget: string | undefined,
 ): EvidenceMcpServer => {
   const configured = parseMcpInputBudget(inputElementBudget);
   if (!configured.ok) throw configured.error;
+  const pageBudget = parseMcpToolsListPageBudget(toolsListPageBudget);
+  if (!pageBudget.ok) throw pageBudget.error;
   return new EvidenceMcpServer(
     {
       name: PRODUCT_IDENTITY.mcpServerKey,
@@ -127,8 +133,20 @@ const createMcpServer = (
       advertisedToolFamilies,
     ),
     advertisedToolFamilies,
+    pageBudget.value,
   );
 };
+
+/** A scoped connection without session tools cannot open a target itself. */
+const scopedNoTargetRecovery = (
+  hasSession: boolean,
+  advertisedToolFamilies: ReadonlySet<string> | undefined,
+): string | undefined =>
+  hasSession &&
+  advertisedToolFamilies !== undefined &&
+  !advertisedToolFamilies.has("session")
+    ? SCOPED_NO_TARGET_RECOVERY
+    : undefined;
 
 /**
  * Construct one MCP server without acquiring subprocess resources.
@@ -161,12 +179,14 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
+  const noTargetRecovery = scopedNoTargetRecovery(
+    session !== undefined,
+    advertisedToolFamilies,
+  );
   const delivery =
-    session !== undefined &&
-    advertisedToolFamilies !== undefined &&
-    !advertisedToolFamilies.has("session")
-      ? baseDelivery.withNoTargetRecovery(SCOPED_NO_TARGET_RECOVERY)
-      : baseDelivery;
+    noTargetRecovery === undefined
+      ? baseDelivery
+      : baseDelivery.withNoTargetRecovery(noTargetRecovery);
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,
@@ -192,8 +212,13 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
+    uniffiLibrary,
+    labviewArtifact,
     nativeExports,
     devicetree,
+    espNvs,
+    firmwareMmio,
+    firmwareVectorTable,
     elfNotes,
     elfDebugLink,
     nativeInitializers,
@@ -203,16 +228,27 @@ export const createServer = (
     kernelBuildConfig,
     peLoadConfig,
     peUnwindRanges,
+    machoFunctionStarts,
+    peOverlay,
     binaryHardening,
     peCertificates,
     peImports,
     windowsShortcut,
+    firmwareArchitectureCandidates,
     electronFuses,
     releaseExposure,
     nugetNupkg,
+    vsixPackage,
+    ociImageLayout,
+    yaraMatches,
     pythonPyc,
+    baml,
+    protobufDescriptors,
+    managedFeatureInventory,
+    debPackage,
     mavenGradleMetadata,
     dwarfUnits,
+    nativeToolchain,
     elfDependencies,
     webNetworkCapture,
     javascriptRecovery,
@@ -247,6 +283,7 @@ export const createServer = (
       selectedOutputSchemaProfile,
       advertisedToolFamilies,
       environment.REA_MCP_MAX_INPUT_ELEMENTS,
+      environment.REA_MCP_TOOLS_LIST_PAGE_BYTES,
     );
   server.analysisSettings = analysisSettings;
   if (options.mcpServer !== undefined) {
@@ -323,6 +360,7 @@ export const createServer = (
   if (evidenceById !== undefined) server.serveRetainedEvidence(evidenceById);
   const analysisAdmission = withAdmittedAnalysis(source);
   server.withAdmittedAnalysis = analysisAdmission;
+  server.toolAdmission = toolAdmission(source, noTargetRecovery);
   server.registerTransportCloseHook(() => {
     void closeProviders().catch((cause: unknown) => {
       logger.error(
@@ -385,9 +423,15 @@ export const createServer = (
       registerServices({
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
+        fileStrings: createFileStringsService(artifactResources),
         peResources,
+        uniffiLibrary,
+        labviewArtifact,
         nativeExports,
         devicetree,
+        espNvs,
+        firmwareMmio,
+        firmwareVectorTable,
         elfNotes,
         elfDebugLink,
         nativeInitializers,
@@ -397,13 +441,17 @@ export const createServer = (
         kernelBuildConfig,
         peLoadConfig,
         peUnwindRanges,
+        machoFunctionStarts,
+        peOverlay,
         releaseExposure,
         binaryHardening,
         peCertificates,
         peImports,
         windowsShortcut,
+        firmwareArchitectureCandidates,
         recordedCrash,
         dwarfUnits,
+        nativeToolchain,
         elfDependencies,
       });
     },
@@ -427,7 +475,14 @@ export const createServer = (
         il2cppMetadata,
         rustBinary,
         nugetNupkg,
+        vsixPackage,
+        ociImageLayout,
+        yaraMatches,
         pythonPyc,
+        baml,
+        protobufDescriptors,
+        managedFeatureInventory,
+        debPackage,
         erlangBeam,
         v8CodeCache,
         wasmArtifact,
@@ -538,13 +593,20 @@ export const createServer = (
           settings: analysisSettings,
           delivery: server.delivery,
         },
-        analysisView: { resources: artifactResources },
+        analysisView: {
+          resources: artifactResources,
+          agentBudgetSeed: server.delivery.agentBudgetSeed,
+        },
         webScripts: artifactResources,
         guidance: artifactResources,
         webModuleTrace,
         webSourceLocation,
         javascriptRecovery: javascriptRecoveryService,
-        applicationWorkflows: { resources: artifactResources },
+        applicationWorkflows: {
+          resources: artifactResources,
+          environment,
+          settings: analysisSettings.read,
+        },
         guidedWorkflows: promptsForToolFamilies(server.advertisedToolFamilies),
       });
       // Build tool responses are redacted as a whole; they record nothing.

@@ -162,34 +162,26 @@ describe("merging a later create into a plan", () => {
   const unshelvedExemplar = { id: 3, name: "Third" };
 
   it("adds an optional reference and keeps it through later omission and return", () => {
-    const added = mergedCreatePlan(
-      plan,
-      unshelvedExemplar,
-      shelved(4, "Fourth"),
-    )!;
+    const merge = (
+      prior: Parameters<typeof mergedCreatePlan>[0],
+      call: ReturnType<typeof later>,
+    ) => mergedCreatePlan(prior, unshelvedExemplar, call);
+    const added = merge(plan, shelved(4, "Fourth"))!;
     expect(added).toMatchObject({
       rules: expect.arrayContaining([reference]),
       body: { accepted: ["name", "shelf_id"], required: ["name"] },
     });
-    const omitted = mergedCreatePlan(
-      added,
-      unshelvedExemplar,
-      unshelved(5, "Fifth"),
-    );
+    const omitted = merge(added, unshelved(5, "Fifth"));
     expect(omitted).toMatchObject({
       rules: expect.arrayContaining([reference]),
       body: { accepted: ["name", "shelf_id"], required: ["name"] },
     });
-    expect(
-      mergedCreatePlan(omitted!, unshelvedExemplar, shelved(6, "Sixth")),
-    ).toMatchObject({ rules: expect.arrayContaining([reference]) });
+    expect(merge(omitted!, shelved(6, "Sixth"))).toMatchObject({
+      rules: expect.arrayContaining([reference]),
+    });
     // A call that sends the member yet stores no shelf contradicts the reference.
     expect(
-      mergedCreatePlan(
-        added,
-        unshelvedExemplar,
-        unshelved(7, "Seventh", { shelf_id: 1 }),
-      ),
+      merge(added, unshelved(7, "Seventh", { shelf_id: 1 })),
     ).toBeUndefined();
   });
 });

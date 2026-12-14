@@ -1,3 +1,5 @@
+import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
+import { bindSnapshotReplayExecution } from "./SessionEvidenceReuse.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import { analysisProfilesEqual } from "../../domain/analysisProfile.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
@@ -33,10 +35,15 @@ import { err, ok, type Result } from "../../domain/result.js";
 import type {
   AnalysisExecution,
   AnalysisOperation,
+  ExecutionOptions,
   RetainedResourceScope,
 } from "../../ports/AnalysisProvider.js";
-import { AnalysisSnapshotCache } from "./AnalysisSnapshotCache.js";
+import {
+  AnalysisSnapshotCache,
+  replaysOnlyFromImportedSnapshot,
+} from "./AnalysisSnapshotCache.js";
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
+import { overwriteExceptOpenTarget } from "./openTargetOverwrite.js";
 import {
   ArtifactResourceScope,
   ArtifactReaderFailure,
@@ -53,8 +60,10 @@ import {
   profilelessSnapshotMismatch,
 } from "./ProfilelessNativeWorkflowSnapshot.js";
 
-const SNAPSHOT_MUTATION_RECOVERY =
-  "Export session observations through export_evidence_bundle if needed. Close the active target without saving a snapshot, then reopen it before importing or saving a snapshot.";
+const invalidatedSnapshot = (reason: string) =>
+  new EvidenceIntegrityError(reason, {
+    userMessage: `${reason}. Export session observations through export_evidence_bundle if needed. Close the active target without saving a snapshot, then reopen it before importing or saving a snapshot.`,
+  });
 
 /** A missing replay prerequisite is not an Evidence integrity failure. */
 const snapshotUnavailable = (reason: string) =>
@@ -124,9 +133,15 @@ export abstract class BinarySessionRecords {
   ): Result<"added" | "duplicate", AnalysisError> {
     if (this.#investigationDisposed)
       return err(cancelledBy("record_evidence", OwnerCancellation.ownerClosed));
-    const recorded = this.#records.recordEvidence(evidence);
-    if (recorded.ok && recorded.value === "added") this.#emitSnapshotChanged();
-    return recorded;
+    const recorded = this.#records.recordEvidenceWithMetadata(evidence);
+    if (!recorded.ok) return recorded;
+    this.#snapshot.refreshEvidenceMetadata(recorded.value.replacements);
+    if (
+      recorded.value.disposition === "added" ||
+      recorded.value.replacements.length > 0
+    )
+      this.#emitSnapshotChanged();
+    return ok(recorded.value.disposition);
   }
 
   admitRecoveryObservation(
@@ -138,6 +153,10 @@ export abstract class BinarySessionRecords {
     },
   ): Result<void, AnalysisError> {
     return this.#records.admitRecoveryObservation(input, operation, additional);
+  }
+
+  retainedEvidenceCount(): number {
+    return this.#records.statistics().evidenceRecords;
   }
 
   hasEvidence(evidenceId: string): boolean {
@@ -153,8 +172,16 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceForAnalysis(evidenceId);
   }
 
+  recordsForAnalysis(): readonly Evidence[] {
+    return this.#records.recordsForAnalysis();
+  }
+
   exportEvidenceBundle(): EvidenceBundle {
     return this.#records.exportEvidenceBundle();
+  }
+
+  evidenceInspectionRecords(): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords();
   }
 
   /** Borrow the record owner's immutable bundle for read-only workflows. */
@@ -175,7 +202,15 @@ export abstract class BinarySessionRecords {
   ): Promise<
     Result<{ readonly path: string; readonly bytes: number }, AnalysisError>
   > {
-    return writeSnapshotFile(snapshot, path, overwrite, this.fileResources);
+    return writeSnapshotFile(
+      snapshot,
+      path,
+      overwriteExceptOpenTarget(
+        overwrite,
+        this.activeAnalysisBinding()?.target,
+      ),
+      this.fileResources,
+    );
   }
 
   /** Retry retained target reads and snapshot files at the owning session shutdown. */
@@ -223,11 +258,8 @@ export abstract class BinarySessionRecords {
     const active = this.activeAnalysisBinding();
     if (this.#snapshotInvalidated)
       return err(
-        new EvidenceIntegrityError(
+        invalidatedSnapshot(
           "Analysis snapshots are unavailable because analysis metadata may have changed",
-          {
-            userMessage: `Analysis snapshots are unavailable because analysis metadata may have changed. ${SNAPSHOT_MUTATION_RECOVERY}`,
-          },
         ),
       );
     const target = active?.target;
@@ -277,11 +309,8 @@ export abstract class BinarySessionRecords {
     const active = this.activeAnalysisBinding();
     if (active !== undefined && this.#snapshotInvalidated)
       return err(
-        new EvidenceIntegrityError(
+        invalidatedSnapshot(
           "Analysis snapshots cannot be imported because analysis metadata may have changed",
-          {
-            userMessage: `Analysis snapshots cannot be imported because analysis metadata may have changed. ${SNAPSHOT_MUTATION_RECOVERY}`,
-          },
         ),
       );
     const profile = active?.profile ?? active?.profilelessWorkflowProfile;
@@ -339,11 +368,26 @@ export abstract class BinarySessionRecords {
     parameters: Readonly<
       Record<string, import("../../domain/jsonValue.js").JsonValue>
     >,
+    context?: ExecutionOptions["snapshotContext"],
   ): AnalysisExecution | undefined {
     if (this.#snapshotInvalidated) return undefined;
-    return this.#snapshot.lookup(target, profile, operation, parameters, (id) =>
-      this.evidenceForAnalysis(id),
+    if (
+      !this.#snapshot.holdsImportedSnapshot &&
+      replaysOnlyFromImportedSnapshot(operation, parameters, context)
+    )
+      return undefined;
+    const replay = this.#snapshot.lookup(
+      target,
+      profile,
+      operation,
+      parameters,
+      (id) => this.evidenceForAnalysis(id),
     );
+    if (replay?.evidenceId === undefined) return replay;
+    const source = this.evidenceForAnalysis(replay.evidenceId);
+    return source === undefined
+      ? replay
+      : bindSnapshotReplayExecution(replay, source);
   }
 
   /** Why recording this execution would keep no replay entry, if anything. */

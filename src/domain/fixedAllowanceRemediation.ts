@@ -7,6 +7,7 @@ export const FIXED_ALLOWANCE_KINDS = [
   "count",
   "bytes",
   "report",
+  "output",
   "input",
   "capture",
   "live",
@@ -30,6 +31,8 @@ export const fixedAllowanceRemediation = (
       return `${allowance} is a fixed byte allowance. Waiting for an active analysis to finish does not raise it. ${unchangedRequest}`;
     case "report":
       return `${allowance} is a fixed report allowance. This refusal does not leave a completed report or Evidence record to retrieve, and complete CLI JSON does not raise it. ${unchangedRequest}`;
+    case "output":
+      return `${allowance} is a fixed output representation allowance. This refusal may leave a completed report or Evidence record to retrieve, and complete CLI JSON can stream the result without this allowance. ${unchangedRequest}`;
     case "input":
       return `Select a suitable complete artifact within ${allowance}. Increasing an evidence-reply file-size allowance does not admit this input. Do not truncate required bytes. ${unchangedRequest}`;
     case "capture":

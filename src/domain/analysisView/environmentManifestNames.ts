@@ -1,7 +1,4 @@
-import {
-  compareUnicodeCodePoints as compare,
-  compositeKey,
-} from "../unicodeCodePointOrder.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import { VERSION_TOKEN, type RoutePart } from "./environmentManifestRules.js";
 import { ROUTE_RULES } from "./webNetworkRouteTemplates.js";
 
@@ -148,10 +145,3 @@ export const toolName = (
   registry.used.add(candidate);
   return candidate;
 };
-
-/** Sort tools by template then method with locale-independent ordering. */
-export const compareTools = (
-  left: { readonly template: string; readonly method: string },
-  right: { readonly template: string; readonly method: string },
-): number =>
-  compare(left.template, right.template) || compare(left.method, right.method);

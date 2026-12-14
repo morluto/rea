@@ -31,6 +31,7 @@ import type {
   AnalyzeWebBundleInput,
   WebSourceMapItem,
   WebSourceMaps,
+  WebSourceMapFetchPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webSourceMapsSchema,
@@ -196,7 +197,7 @@ export const fetchWebSourceMaps = async (
     error.retainPartialObservation({
       kind: "web-source-map-fetch",
       source_maps: completedMaps(),
-    });
+    } satisfies WebSourceMapFetchPartialObservation);
   // Responses are fetched with bounded lookahead, but every budget is still
   // consumed in request order, so inclusion and limitations stay deterministic.
   // One response ahead, started when the current body is read: the next

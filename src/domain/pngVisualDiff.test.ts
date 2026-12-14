@@ -1,18 +1,25 @@
 import { crc32, deflateSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
+import { pngChunk, pngFromIdat } from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
+import { projectAnalysisError } from "./analysisErrorProjection.js";
 import {
   compareWebScreenshotsInputSchema,
   createWebScreenshotArtifact,
   webScreenshotDiffSchema,
 } from "./webScreenshot.js";
+
+const compareFixture = (
+  input: z.input<typeof compareWebScreenshotsInputSchema>,
+) => comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
 
 describe("PNG header admission", () => {
   it.each([16, 20])(
@@ -25,12 +32,10 @@ describe("PNG header admission", () => {
         expect(readPngHeaderDimensions(bytes)).toBeUndefined();
         const image = createWebScreenshotArtifact(bytes);
         expect(() =>
-          comparePngScreenshots(
-            compareWebScreenshotsInputSchema.parse({
-              before: image,
-              after: image,
-            }),
-          ),
+          compareFixture({
+            before: image,
+            after: image,
+          }),
         ).toThrow("Invalid PNG header");
       }
     },
@@ -45,12 +50,10 @@ describe("PNG header admission", () => {
       expect(readPngHeaderDimensions(bytes)).toBeUndefined();
       const image = createWebScreenshotArtifact(bytes);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: image,
-            after: image,
-          }),
-        ),
+        compareFixture({
+          before: image,
+          after: image,
+        }),
       ).toThrow("Invalid PNG header");
     },
   );
@@ -60,9 +63,7 @@ describe("PNG visual diff", () => {
   it("reports exact changed-pixel and channel metrics", () => {
     const before = artifact(1, 1, [0, 0, 0, 255]);
     const after = artifact(1, 1, [10, 0, 0, 255]);
-    const result = comparePngScreenshots(
-      compareWebScreenshotsInputSchema.parse({ before, after }),
-    );
+    const result = compareFixture({ before, after });
 
     expect(result).toMatchObject({
       status: "different",
@@ -78,49 +79,33 @@ describe("PNG visual diff", () => {
     const one = artifact(1, 1, [0, 0, 0, 255]);
     const near = artifact(1, 1, [2, 0, 0, 255]);
     expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: one,
-          after: near,
-          channel_threshold: 2,
-        }),
-      ).status,
+      compareFixture({
+        before: one,
+        after: near,
+        channel_threshold: 2,
+      }).status,
     ).toBe("identical");
     expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: one,
-          after: artifact(2, 1, [0, 0, 0, 255, 0, 0, 0, 255]),
-        }),
-      ),
+      compareFixture({
+        before: one,
+        after: artifact(2, 1, [0, 0, 0, 255, 0, 0, 0, 255]),
+      }),
     ).toMatchObject({ status: "dimension_mismatch", compared_pixels: 0 });
   });
 
   it("preserves RGB transparent-color samples when comparing RGBA pixels", () => {
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(2, 0);
-    header.writeUInt32BE(1, 4);
-    header[8] = 8;
-    header[9] = 2;
     const transparent = Buffer.alloc(6);
     transparent.writeUInt16BE(10, 0);
     transparent.writeUInt16BE(20, 2);
     transparent.writeUInt16BE(30, 4);
     const rgb = createWebScreenshotArtifact(
-      Buffer.concat([
-        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        chunk("IHDR", header),
-        chunk("tRNS", transparent),
-        chunk("IDAT", deflateSync(Buffer.from([0, 10, 20, 30, 10, 20, 31]))),
-        chunk("IEND", Buffer.alloc(0)),
-      ]),
+      encodePng(2, 1, [0, 10, 20, 30, 10, 20, 31], {
+        colorType: 2,
+        transparency: transparent,
+      }),
     );
     const rgba = artifact(2, 1, [10, 20, 30, 0, 10, 20, 31, 255]);
-    expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: rgb, after: rgba }),
-      ),
-    ).toMatchObject({
+    expect(compareFixture({ before: rgb, after: rgba })).toMatchObject({
       status: "identical",
       changed_pixels: 0,
       maximum_channel_delta: 0,
@@ -133,12 +118,10 @@ describe("PNG visual diff", () => {
     key.writeUInt16BE(0xfe14, 2);
     key.writeUInt16BE(0xff1e, 4);
     const rgb = transparencyArtifact(2, key, [10, 20, 30]);
-    const result = comparePngScreenshots(
-      compareWebScreenshotsInputSchema.parse({
-        before: rgb,
-        after: artifact(1, 1, [10, 20, 30, 0]),
-      }),
-    );
+    const result = compareFixture({
+      before: rgb,
+      after: artifact(1, 1, [10, 20, 30, 0]),
+    });
     expect(result).toMatchObject({ status: "identical", changed_pixels: 0 });
     expect(result.limitations).toContainEqual(
       expect.stringMatching(
@@ -149,39 +132,31 @@ describe("PNG visual diff", () => {
 
   it.each([0, 5, 7])("rejects an RGB tRNS chunk of length %i", (length) => {
     const image = transparencyArtifact(2, Buffer.alloc(length), [10, 20, 30]);
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Unsupported PNG transparency");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unsupported PNG transparency",
+    );
   });
 
   it("rejects tRNS on an RGBA image instead of dropping its transparency data", () => {
     const image = transparencyArtifact(6, Buffer.alloc(6), [10, 20, 30, 255]);
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Unsupported PNG transparency");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unsupported PNG transparency",
+    );
   });
 
   it("rejects malformed PNG dimensions after validating image data", () => {
     const image = artifact(2, 1, [0, 0, 0, 255]);
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: image,
-          after: image,
-        }),
-      ),
+      compareFixture({
+        before: image,
+        after: image,
+      }),
     ).toThrow("Unexpected PNG size");
   });
 
   it("rejects metrics that cannot represent their comparison status", () => {
     const image = artifact(1, 1, [0, 0, 0, 255]);
-    const result = comparePngScreenshots(
-      compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-    );
+    const result = compareFixture({ before: image, after: image });
 
     expect(
       webScreenshotDiffSchema.safeParse({
@@ -222,6 +197,22 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("admits compacted scanlines while still validating the inflated length", () => {
+    const image = createWebScreenshotArtifact(headerOnlyPng(4480, 4000));
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unexpected PNG size",
+    );
+  });
+
+  it("counts the later RGBA frame once when regions are recorded", () => {
+    // RGBA rows decode in place, so this pair fits the 256 MiB ceiling and
+    // fails only on its missing pixel data.
+    const image = createWebScreenshotArtifact(headerOnlyPng(5000, 4450));
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unexpected PNG size",
+    );
+  });
+
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(0x7fffffff, 1));
     const input = compareWebScreenshotsInputSchema.parse({
@@ -238,11 +229,28 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "34359738499",
+          estimated_working_memory_bytes: "25769803911",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
       });
+      if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+      const projected = projectAnalysisError(cause);
+      expect(projected.retryable).toBe(false);
+      expect(projected.details?.refusal).toEqual({
+        kind: "fixed_ceiling",
+        operation: "compare_web_screenshots",
+        allowance: "The screenshot comparison working-memory allowance",
+        allowance_kind: "bytes",
+        limit: 256 * 1024 * 1024,
+        unit: "bytes",
+        narrowing:
+          "Capture smaller screenshots or reduce their viewport dimensions.",
+      });
+      expect(projected.remediation.action).toContain("fixed byte allowance");
+      expect(projected.remediation.action).toContain(
+        "Capture smaller screenshots",
+      );
     }
   });
 });
@@ -266,12 +274,10 @@ describe("PNG chunk integrity", () => {
       );
       const image = createWebScreenshotArtifact(bytes);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: image,
-            after: image,
-          }),
-        ),
+        compareFixture({
+          before: image,
+          after: image,
+        }),
       ).toThrow("Invalid PNG chunk checksum");
     },
   );
@@ -281,16 +287,14 @@ describe("PNG chunk integrity", () => {
     const image = createWebScreenshotArtifact(
       Buffer.concat([
         Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        chunk("IHDR", header),
-        chunk("IDAT", Buffer.from("bad")),
-        chunk("IEND", Buffer.alloc(0)),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", Buffer.from("bad")),
+        pngChunk("IEND", Buffer.alloc(0)),
       ]),
     );
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Invalid PNG image data");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Invalid PNG image data",
+    );
   });
 
   it("rejects high-bit bytes in a CRC-valid PNG chunk name", () => {
@@ -302,12 +306,10 @@ describe("PNG chunk integrity", () => {
       Buffer.concat([bytes.subarray(0, 8), headerChunk, bytes.subarray(33)]),
     );
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: malformed,
-          after: malformed,
-        }),
-      ),
+      compareFixture({
+        before: malformed,
+        after: malformed,
+      }),
     ).toThrow("Invalid PNG chunk type");
   });
 
@@ -320,34 +322,30 @@ describe("PNG chunk integrity", () => {
     ]);
     const unknown = Buffer.concat([
       bytes.subarray(0, 33),
-      chunk("ABCD", Buffer.alloc(0)),
+      pngChunk("ABCD", Buffer.alloc(0)),
       bytes.subarray(33),
     ]);
     for (const malformed of [duplicate, unknown]) {
       const image = createWebScreenshotArtifact(malformed);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: image,
-            after: image,
-          }),
-        ),
+        compareFixture({
+          before: image,
+          after: image,
+        }),
       ).toThrow(/Invalid PNG header order|Unsupported critical PNG chunk/u);
     }
     const ancillary = createWebScreenshotArtifact(
       Buffer.concat([
         bytes.subarray(0, 33),
-        chunk("tEXt", Buffer.from("Comment\0original capture")),
+        pngChunk("tEXt", Buffer.from("Comment\0original capture")),
         bytes.subarray(33),
       ]),
     );
     expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: ancillary,
-          after: createWebScreenshotArtifact(bytes),
-        }),
-      ).status,
+      compareFixture({
+        before: ancillary,
+        after: createWebScreenshotArtifact(bytes),
+      }).status,
     ).toBe("identical");
   });
 
@@ -357,34 +355,28 @@ describe("PNG chunk integrity", () => {
       Buffer.concat([bytes, Buffer.from([0])]),
     );
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: trailing,
-          after: trailing,
-        }),
-      ),
+      compareFixture({
+        before: trailing,
+        after: trailing,
+      }),
     ).toThrow("Invalid PNG end chunk");
 
-    const grayscaleHeader = Buffer.from(bytes.subarray(16, 29));
-    grayscaleHeader[9] = 0;
-    const grayscaleBytes = Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", grayscaleHeader),
-      chunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-      chunk("IEND", Buffer.alloc(0)),
-    ]);
+    const grayscaleBytes = pngFromIdat(
+      1,
+      1,
+      0,
+      deflateSync(Buffer.from([0, 30])),
+    );
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
       height: 1,
     });
     const grayscale = createWebScreenshotArtifact(grayscaleBytes);
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: grayscale,
-          after: grayscale,
-        }),
-      ),
+      compareFixture({
+        before: grayscale,
+        after: grayscale,
+      }),
     ).toThrow(AnalysisTargetFailureError);
   });
 });
@@ -393,13 +385,13 @@ describe("PNG chunk ordering", () => {
   it("rejects malformed palettes, interrupted data and misplaced transparency while retaining valid chunks", () => {
     const header = Buffer.from(png(1, 1, [10, 20, 30, 255]).subarray(16, 29));
     header[9] = 2;
-    const ihdr = chunk("IHDR", header);
+    const ihdr = pngChunk("IHDR", header);
     const compressed = deflateSync(Buffer.from([0, 10, 20, 30]));
-    const idat = chunk("IDAT", compressed);
-    const iend = chunk("IEND", Buffer.alloc(0));
-    const palette = chunk("PLTE", Buffer.from([10, 20, 30]));
-    const transparency = chunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
-    const ancillary = chunk("tEXt", Buffer.from("Comment\0retained"));
+    const idat = pngChunk("IDAT", compressed);
+    const iend = pngChunk("IEND", Buffer.alloc(0));
+    const palette = pngChunk("PLTE", Buffer.from([10, 20, 30]));
+    const transparency = pngChunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
+    const ancillary = pngChunk("tEXt", Buffer.from("Comment\0retained"));
     const image = (...chunks: readonly Buffer[]) =>
       createWebScreenshotArtifact(
         Buffer.concat([
@@ -409,7 +401,7 @@ describe("PNG chunk ordering", () => {
       );
     const original = image(ihdr, idat, iend);
     const cases = [
-      [ihdr, chunk("PLTE", Buffer.alloc(1)), idat, iend],
+      [ihdr, pngChunk("PLTE", Buffer.alloc(1)), idat, iend],
       [ihdr, palette, palette, idat, iend],
       [ihdr, idat, palette, iend],
       [ihdr, transparency, palette, idat, iend],
@@ -417,22 +409,20 @@ describe("PNG chunk ordering", () => {
       [ihdr, idat, transparency, iend],
       [
         ihdr,
-        chunk("IDAT", compressed.subarray(0, 6)),
+        pngChunk("IDAT", compressed.subarray(0, 6)),
         ancillary,
-        chunk("IDAT", compressed.subarray(6)),
+        pngChunk("IDAT", compressed.subarray(6)),
         iend,
       ],
-      [ihdr, idat, chunk("IEND", Buffer.from([1]))],
+      [ihdr, idat, pngChunk("IEND", Buffer.from([1]))],
     ];
     for (const chunks of cases) {
       const malformed = image(...chunks);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: malformed,
-            after: original,
-          }),
-        ),
+        compareFixture({
+          before: malformed,
+          after: original,
+        }),
       ).toThrow(
         /Invalid PNG palette|Invalid PNG transparency order|Nonconsecutive PNG image data|Invalid PNG end chunk/u,
       );
@@ -441,37 +431,33 @@ describe("PNG chunk ordering", () => {
     indexedHeader[8] = 1;
     indexedHeader[9] = 3;
     const emptyTransparency = image(
-      chunk("IHDR", indexedHeader),
-      chunk("PLTE", Buffer.from([10, 20, 30])),
-      chunk("tRNS", Buffer.alloc(0)),
-      chunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+      pngChunk("IHDR", indexedHeader),
+      pngChunk("PLTE", Buffer.from([10, 20, 30])),
+      pngChunk("tRNS", Buffer.alloc(0)),
+      pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
       iend,
     );
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: emptyTransparency,
-          after: original,
-        }),
-      ),
+      compareFixture({
+        before: emptyTransparency,
+        after: original,
+      }),
     ).toThrow("Unsupported PNG transparency");
     for (const valid of [
       image(ihdr, palette, idat, iend),
       image(ihdr, ancillary, idat, iend),
       image(
         ihdr,
-        chunk("IDAT", compressed.subarray(0, 6)),
-        chunk("IDAT", compressed.subarray(6)),
+        pngChunk("IDAT", compressed.subarray(0, 6)),
+        pngChunk("IDAT", compressed.subarray(6)),
         iend,
       ),
     ]) {
       expect(
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: valid,
-            after: original,
-          }),
-        ).status,
+        compareFixture({
+          before: valid,
+          after: original,
+        }).status,
       ).toBe("identical");
     }
   });
@@ -485,64 +471,331 @@ const png = (
   height: number,
   pixels: readonly number[],
 ): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  header[9] = 6;
   const rows: number[] = [];
   for (let row = 0; row < height; row += 1)
     rows.push(0, ...pixels.slice(row * width * 4, (row + 1) * width * 4));
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from(rows))),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
+  return encodePng(width, height, rows);
 };
 
-const headerOnlyPng = (width: number, height: number): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 6, 0, 0, 0], 8);
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from([0]))),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-};
+const headerOnlyPng = (width: number, height: number): Buffer =>
+  encodePng(width, height, [0]);
 
-const chunk = (type: string, data: Buffer): Buffer => {
-  const result = Buffer.alloc(12 + data.byteLength);
-  result.writeUInt32BE(data.byteLength, 0);
-  result.write(type, 4, 4, "ascii");
-  data.copy(result, 8);
-  result.writeUInt32BE(
-    crc32(result.subarray(4, 8 + data.byteLength)),
-    8 + data.byteLength,
+const encodePng = (
+  width: number,
+  height: number,
+  scanlines: readonly number[],
+  format?: { colorType: number; transparency: Buffer },
+): Buffer =>
+  pngFromIdat(
+    width,
+    height,
+    format?.colorType ?? 6,
+    deflateSync(Buffer.from(scanlines)),
+    format?.transparency,
   );
-  return result;
-};
 
 const transparencyArtifact = (
   colorType: number,
   transparency: Buffer,
   pixels: readonly number[],
-) => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header[8] = 8;
-  header[9] = colorType;
-  return createWebScreenshotArtifact(
-    Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", header),
-      chunk("tRNS", transparency),
-      chunk("IDAT", deflateSync(Buffer.from([0, ...pixels]))),
-      chunk("IEND", Buffer.alloc(0)),
-    ]),
+) =>
+  createWebScreenshotArtifact(
+    encodePng(1, 1, [0, ...pixels], { colorType, transparency }),
   );
-};
+
+describe("PNG scanline reconstruction", () => {
+  // Independent PNG encodings, decoded byte-for-byte with Pillow 13.0.0.
+  // Each 4x3 vector uses one filter for all rows, including its first row.
+  const vectors = [
+    {
+      channels: 3,
+      filter: 0,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAMklEQVR4nAEnANj/AABJktskbbYcZa73QACJ0jiByhNcpe5UneYAL3jBCnC5AkuU3SaMSxYRJj8oxo4AAAAASUVORK5CYII=",
+    },
+    {
+      channels: 3,
+      filter: 1,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAI0lEQVR4nGNk8Jx0Gwh+/Phx+zZj5yULEA3mMupXHIQIA7kACxEcT9/316EAAAAASUVORK5CYII=",
+    },
+    {
+      channels: 3,
+      filter: 2,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAIUlEQVR4nGNi8Jx0WyV3m0zquu8OTJ2dy0AATDFBaTAFAGo1FBJVyRtxAAAAAElFTkSuQmCC",
+    },
+    {
+      channels: 3,
+      filter: 3,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAMklEQVR4nAEnANj/AwBJktsAJEkKL1PpDgOJru/PT8HBMrLPz08D6w+lss9Pz8HBsrLPPXgTOqYbBsgAAAAASUVORK5CYII=",
+    },
+    {
+      channels: 3,
+      filter: 4,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAJ0lEQVR4nGNh8Jx0Gwh+/Phx+zZLZ+eyZT/A3GU/WJYt6wQLLwNyAQe1HBGnsGWBAAAAAElFTkSuQmCC",
+    },
+    {
+      channels: 4,
+      filter: 0,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAPklEQVR4nAEzAMz/AABJktskbbYcZa73QInSOIEAyhNcpe5UneYveMEKcLkCSwCU3SaM1R5nsPlCqPE6g8wVSb4Xov31drQAAAAASUVORK5CYII=",
+    },
+    {
+      channels: 4,
+      filter: 1,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAJUlEQVR4nGNk8Jx0W0VFxREIwBTjKeGYpQguUGDKXbUeBFdFBQBY7Q0sBYh93wAAAABJRU5ErkJggg==",
+    },
+    {
+      channels: 4,
+      filter: 2,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAJklEQVR4nGNi8Jx0WyV3m0zquu8OnZcsGplOgcDz53CKCZV76hQA9XchpursqFwAAAAASUVORK5CYII=",
+    },
+    {
+      channels: 4,
+      filter: 3,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAOUlEQVR4nGNm8Jx0W8Uzd31wxRyj8Oq9icyn3gtblIuItLV9/w6i2Jj1r/ywAtLfy7+LTGljKy8HABEfFPZNU3ijAAAAAElFTkSuQmCC",
+    },
+    {
+      channels: 4,
+      filter: 4,
+      png: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAALklEQVR4nGNh8Jx0W0VFxREIwBTLKSBQ4eY+5QihuEECz7kduU+desf9HEipAAC/kBN7EtzDJQAAAABJRU5ErkJggg==",
+    },
+  ];
+  const expected = {
+    3: [
+      0, 73, 146, 255, 219, 36, 109, 255, 182, 28, 101, 255, 174, 247, 64, 255,
+      137, 210, 56, 255, 129, 202, 19, 255, 92, 165, 238, 255, 84, 157, 230,
+      255, 47, 120, 193, 255, 10, 112, 185, 255, 2, 75, 148, 255, 221, 38, 140,
+      255,
+    ],
+    4: [
+      0, 73, 146, 219, 36, 109, 182, 28, 101, 174, 247, 64, 137, 210, 56, 129,
+      202, 19, 92, 165, 238, 84, 157, 230, 47, 120, 193, 10, 112, 185, 2, 75,
+      148, 221, 38, 140, 213, 30, 103, 176, 249, 66, 168, 241, 58, 131, 204, 21,
+    ],
+  };
+  it.each(vectors)(
+    "preserves RGB/RGBA pixels for $channels channels and filter $filter",
+    ({ channels, png: encoded }) => {
+      const decoded = createWebScreenshotArtifact(
+        Buffer.from(encoded, "base64"),
+      );
+      const reference = artifact(4, 3, expected[channels as 3 | 4]);
+      for (const [before, after] of [
+        [decoded, reference],
+        [reference, decoded],
+      ] as const) {
+        expect(compareFixture({ before, after })).toMatchObject({
+          status: "identical",
+          compared_pixels: 12,
+          changed_pixels: 0,
+          changed_ratio: 0,
+          maximum_channel_delta: 0,
+          mean_absolute_channel_delta: 0,
+        });
+      }
+    },
+  );
+});
+
+describe("PNG changed regions", () => {
+  const canvas = (
+    width: number,
+    height: number,
+    boxes: readonly (readonly [number, number, number, number])[],
+  ) => {
+    const pixels: number[] = [];
+    for (let y = 0; y < height; y += 1)
+      for (let x = 0; x < width; x += 1) {
+        const inside = boxes.some(
+          ([left, top, boxWidth, boxHeight]) =>
+            x >= left && x < left + boxWidth && y >= top && y < top + boxHeight,
+        );
+        pixels.push(inside ? 0 : 255, inside ? 0 : 255, 255, 255);
+      }
+    return artifact(width, height, pixels);
+  };
+
+  it("reports one exact box for one changed element", () => {
+    const result = compareFixture({
+      before: canvas(64, 48, []),
+      after: canvas(64, 48, [[20, 10, 5, 3]]),
+    });
+    expect(result).toMatchObject({
+      status: "different",
+      changed_pixels: 15,
+      changed_regions: {
+        cell_pixels: 16,
+        total: 1,
+        omitted: 0,
+        items: [{ x: 20, y: 10, width: 5, height: 3, changed_pixels: 15 }],
+      },
+    });
+    expect(result).not.toHaveProperty("diff_image");
+  });
+
+  it("joins nearby glyphs, keeps distant elements apart and sorts by box area", () => {
+    const after = canvas(128, 64, [
+      // Three "glyphs" a few pixels apart on one line.
+      [4, 4, 3, 6],
+      [10, 4, 3, 6],
+      [16, 4, 3, 6],
+      // A larger element far away.
+      [80, 40, 20, 10],
+    ]);
+    const result = compareFixture({ before: canvas(128, 64, []), after });
+    expect(result.status === "different" && result.changed_regions).toEqual({
+      cell_pixels: 16,
+      total: 2,
+      omitted: 0,
+      items: [
+        { x: 80, y: 40, width: 20, height: 10, changed_pixels: 200 },
+        { x: 4, y: 4, width: 15, height: 6, changed_pixels: 54 },
+      ],
+    });
+    // With four-pixel cells the glyphs' cells still touch; the distant
+    // element stays separate.
+    const fine = compareFixture({
+      before: canvas(128, 64, []),
+      after,
+      region_cell_pixels: 4,
+    });
+    expect(
+      fine.status === "different" &&
+        fine.changed_regions?.items.map(({ x, width }) => [x, width]),
+    ).toEqual([
+      [80, 20],
+      [4, 15],
+    ]);
+  });
+
+  it("counts regions past max_regions and says so in limitations", () => {
+    const result = compareFixture({
+      before: canvas(128, 32, []),
+      after: canvas(128, 32, [
+        [0, 0, 4, 4],
+        [40, 0, 8, 8],
+        [100, 20, 2, 2],
+      ]),
+      max_regions: 1,
+    });
+    expect(result).toMatchObject({
+      changed_regions: {
+        total: 3,
+        omitted: 2,
+        items: [{ x: 40, y: 0, width: 8, height: 8, changed_pixels: 64 }],
+      },
+    });
+    expect(result.limitations).toContain(
+      "Returned the 1 largest of 3 changed regions; raise max_regions or region_cell_pixels to see the rest.",
+    );
+    expect(
+      compareFixture({
+        before: canvas(8, 8, []),
+        after: canvas(8, 8, []),
+      }),
+    ).not.toHaveProperty("changed_regions");
+  });
+
+  it("returns a content-addressed diff image with changed pixels in red", () => {
+    const result = compareFixture({
+      before: canvas(6, 4, []),
+      after: canvas(6, 4, [[2, 1, 2, 2]]),
+      include_diff_image: true,
+    });
+    if (result.status !== "different" || result.diff_image === undefined)
+      throw new Error("Expected a diff image");
+    expect(webScreenshotDiffSchema.parse(result)).toEqual(result);
+    const red = [255, 0, 0, 255];
+    // White (luminance 255) becomes the lightest grey.
+    const grey = [254, 254, 254, 255];
+    const expected: number[] = [];
+    for (let y = 0; y < 4; y += 1)
+      for (let x = 0; x < 6; x += 1)
+        expected.push(...(x >= 2 && x < 4 && y >= 1 && y < 3 ? red : grey));
+    expect(
+      compareFixture({
+        before: result.diff_image,
+        after: artifact(6, 4, expected),
+      }).status,
+    ).toBe("identical");
+  });
+});
+
+it("combines automatic regions and the diff PNG with duplicate selected regions", () => {
+  const pixels = Array.from({ length: 256 }, () => [0, 0, 0, 255]).flat();
+  const changed = [...pixels];
+  changed[(1 * 16 + 1) * 4] = 255;
+  changed[(14 * 16 + 14) * 4] = 255;
+  const result = compareFixture({
+    before: artifact(16, 16, pixels),
+    after: artifact(16, 16, changed),
+    regions: [
+      { x: 0, y: 0, width: 4, height: 4 },
+      { x: 0, y: 0, width: 4, height: 4 },
+    ],
+    region_cell_pixels: 4,
+    max_regions: 1,
+    include_diff_image: true,
+  });
+  expect(webScreenshotDiffSchema.safeParse(result).success).toBe(true);
+  if (result.status !== "different") throw new Error("Expected changed pixels");
+  expect(result.changed_pixels).toBe(2);
+  expect(result.changed_bounds).toEqual({ x: 1, y: 1, width: 14, height: 14 });
+  expect(result.region_diffs?.map((region) => region.changed_pixels)).toEqual([
+    1, 1,
+  ]);
+  expect(result.changed_regions).toMatchObject({
+    cell_pixels: 4,
+    total: 2,
+    omitted: 1,
+  });
+  expect(result.changed_regions?.items).toHaveLength(1);
+  expect(result.diff_image?.bytes).toBeGreaterThan(0);
+});
+
+it.each([2, 6])(
+  "admits diff-image memory before decoding a color-type %i PNG",
+  (colorType) => {
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(3000);
+    header.writeUInt32BE(3000, 4);
+    header[8] = 8;
+    header[9] = colorType;
+    const image = createWebScreenshotArtifact(
+      Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", Buffer.from([0])),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]),
+    );
+    expect(() =>
+      compareFixture({ before: image, after: image, include_diff_image: true }),
+    ).toThrow(AnalysisResourceConstraintError);
+    expect(() =>
+      compareFixture({
+        before: image,
+        after: image,
+        include_diff_image: false,
+      }),
+    ).toThrow(TypeError);
+  },
+);
+
+it("normalizes omitted output options like explicit defaults", () => {
+  const before = artifact(1, 1, [0, 0, 0, 255]);
+  const after = artifact(1, 1, [12, 0, 0, 255]);
+  const {
+    region_cell_pixels: _cell,
+    max_regions: _count,
+    include_diff_image: _image,
+    ...input
+  } = compareWebScreenshotsInputSchema.parse({ before, after });
+  const omitted = comparePngScreenshots(input);
+  expect(omitted).toEqual(compareFixture({ before, after }));
+  expect(omitted).not.toHaveProperty("diff_image");
+  expect(
+    comparePngScreenshots({ ...input, include_diff_image: false }),
+  ).toEqual(omitted);
+  expect(
+    comparePngScreenshots({ ...input, include_diff_image: true }),
+  ).toHaveProperty("diff_image");
+});

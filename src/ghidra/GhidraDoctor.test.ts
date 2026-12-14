@@ -711,3 +711,49 @@ it.each([
     }
   },
 );
+
+describe("projectGhidraDoctorInspection Java remediation candidates", () => {
+  it("appends compatible installed JDKs to the failed Java remediation", async () => {
+    const failedJava = await inspection(
+      { installDir: INSTALL, platform: "darwin", architecture: "arm64" },
+      {
+        probeJava: () =>
+          javaProbeOk<GhidraJavaObservation>({
+            osArch: "aarch64",
+            osName: "Mac OS X",
+            version: "21.0.5",
+            major: 21,
+            home: "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+            bits: 64,
+            runtime: "jdk",
+          }),
+      },
+    );
+    const projected = projectGhidraDoctorInspection(
+      failedJava,
+      undefined,
+      { existingProject: false },
+      [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    );
+    const javaCheck = projected.checks.find((check) => check.name === "java");
+    expect(javaCheck?.ok).toBe(false);
+    expect(javaCheck?.remediation).toBe(
+      "Set JAVA_HOME to a compatible installed JDK before starting REA: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
+    );
+    expect(javaCheck?.details).toMatchObject({
+      compatible_jdks: [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    });
+  });
+});

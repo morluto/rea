@@ -4,6 +4,7 @@ import { DPKG_DEB_OUTPUT } from "./debianPackageFile.fixture.js";
 import {
   dependencyPackages,
   packageFileMismatch,
+  parseDependencyProviders,
   parseDpkgDebFields,
 } from "./debianPackageFile.js";
 
@@ -98,5 +99,58 @@ describe("dependencyPackages", () => {
         pre_depends: [],
       }),
     ).toEqual({ names: [], unread: ["${shlibs:Depends}", "x"] });
+  });
+});
+
+describe("dependencyPackages with recorded providers", () => {
+  it("installs the packages that provided a dependency the host had no package of, once", () => {
+    expect(
+      dependencyPackages({
+        depends: ["libasound2 (>= 1.0.17)", "libc6", "libasound2t64"],
+        pre_depends: [],
+        dependency_providers: { libasound2: ["libasound2t64"] },
+      }),
+    ).toEqual({ names: ["libasound2t64", "libc6"], unread: [] });
+  });
+});
+
+describe("parseDependencyProviders", () => {
+  // `dpkg-query -W -f='${Package}\t${db:Status-Status}\t${Provides}\n'` on
+  // Ubuntu 24.04 with libasound2t64 installed in place of libasound2.
+  const NOBLE = [
+    "libasound2-data\tinstalled\t",
+    "libasound2t64\tinstalled\tlibasound2 (= 1.2.11-1build2)",
+    "libc6\tinstalled\t",
+    "liboss4-salsa-asound2\tconfig-files\tlibasound2 (= 4.2)",
+    "mawk\tinstalled\tawk",
+    "gawk\tinstalled\tawk:any (= 1:5.2.1-2build3)",
+    "",
+  ].join("\n");
+  const file = {
+    depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.17)", "awk | mawk"],
+    pre_depends: ["libgone1"],
+  };
+
+  it("names the installed providers of each dependency the host has no package of", () => {
+    expect(parseDependencyProviders(NOBLE, file)).toEqual({
+      libasound2: ["libasound2t64"],
+      awk: ["mawk", "gawk"],
+    });
+  });
+
+  it("keeps a dependency installed by its own name even when another package provides it", () => {
+    expect(
+      parseDependencyProviders(`${NOBLE}libasound2\tinstalled\t\n`, file),
+    ).toEqual({ awk: ["mawk", "gawk"] });
+  });
+
+  it("gives nothing for a row the format does not print", () => {
+    expect(parseDependencyProviders("libc6 installed\n", file)).toBeUndefined();
+    expect(
+      parseDependencyProviders("libc6\tinstalled\t\textra\n", file),
+    ).toBeUndefined();
+    expect(
+      parseDependencyProviders("libc6\tinstalled\t${shlibs}\n", file),
+    ).toBeUndefined();
   });
 });

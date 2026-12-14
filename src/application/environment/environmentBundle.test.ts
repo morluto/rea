@@ -250,8 +250,10 @@ describe("planEnvironmentBundle portable names", () => {
       "prn",
       "aux",
       "nul",
+      "com0",
       "com1",
       "com9",
+      "lpt0",
       "lpt1",
       "lpt9",
     ])
@@ -260,6 +262,15 @@ describe("planEnvironmentBundle portable names", () => {
         details: {
           operation: "environment-export",
           issues: [{ path: ["name"], reason: "invalid_value" }],
+        },
+      });
+    for (const [name, range] of [
+      ["com0", "com0-com9"],
+      ["lpt0", "lpt0-lpt9"],
+    ] as const)
+      expect(nameRefusal(name)).toMatchObject({
+        details: {
+          issues: [{ message: expect.stringContaining(range) }],
         },
       });
     for (const name of ["console", "com10", "nul-check"])

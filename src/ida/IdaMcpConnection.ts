@@ -59,7 +59,9 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
+  McpHttpMessageLimitError,
   McpHttpUtf8Error,
+  type McpHttpResponseFailure,
   validateMcpHttpResponse,
 } from "../providers/Utf8McpResponse.js";
 
@@ -101,8 +103,8 @@ export type IdaMcpConnectionDependencies = Readonly<{
   platform: NodeJS.Platform;
   /** Owned process acquisition for a stdio registration. */
   launcher?: OwnedMcpLauncher;
-  /** Largest stdio JSON-RPC message accepted from the upstream server. */
-  maxStdioMessageBytes?: number;
+  /** Largest JSON-RPC message accepted from the upstream server, over stdio or HTTP. */
+  maxMessageBytes?: number;
 }>;
 
 const toolResultSchema = mcpToolResultSchema.extend({
@@ -120,7 +122,7 @@ const toolResultSchema = mcpToolResultSchema.extend({
     .optional(),
 });
 
-const IDA_STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const IDA_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 const IDA_STDERR_TAIL_BYTES = 16_384;
 
 /**
@@ -418,7 +420,8 @@ const diagnosticFetch =
     responses: ResponseBodyCleanup,
     acquisitions: ArtifactResourceScope,
     stopped: () => boolean,
-    rejectTransport: (failure: McpHttpUtf8Error) => void,
+    rejectTransport: (failure: McpHttpResponseFailure) => void,
+    maxMessageBytes: number,
   ): typeof fetch =>
   async (input, init) => {
     const beganBeforeStop = !stopped();
@@ -446,7 +449,10 @@ const diagnosticFetch =
           new Error("IDA MCP connection closed before response acquisition")
         );
       }
-      const response = validateMcpHttpResponse(acquired, rejectTransport);
+      const response = validateMcpHttpResponse(acquired, rejectTransport, {
+        label: "IDA MCP",
+        maxMessageBytes,
+      });
       const readText = response.text.bind(response);
       let safeBody: string | undefined;
       if (!response.ok) {
@@ -522,7 +528,8 @@ export const createIdaMcpConnection = (
   let closing: Promise<void> | undefined;
   let stderr = Buffer.alloc(0);
   let stderrBytes = 0;
-  let httpUtf8Failure: McpHttpUtf8Error | undefined;
+  let httpResponseFailure: McpHttpResponseFailure | undefined;
+  const maxMessageBytes = dependencies.maxMessageBytes ?? IDA_MAX_MESSAGE_BYTES;
   const capturedTransportOutput = () => {
     let start = 0;
     if (stderrBytes > stderr.length)
@@ -571,18 +578,24 @@ export const createIdaMcpConnection = (
     // The owned transport records the exceeded output ceiling before it closes
     // the connection, so the SDK's closed-request error is not the reason.
     const observed = stdio?.observedFailure();
+    const httpFailure =
+      cause instanceof McpHttpUtf8Error ||
+      cause instanceof McpHttpMessageLimitError
+        ? cause
+        : cause instanceof SdkError &&
+            cause.code === SdkErrorCode.ConnectionClosed
+          ? httpResponseFailure
+          : undefined;
     const outputLimit =
-      observed?.kind === "output_limit" ? observed : undefined;
+      observed?.kind === "output_limit"
+        ? observed
+        : httpFailure instanceof McpHttpMessageLimitError
+          ? { ceiling: httpFailure.ceiling, cause: httpFailure }
+          : undefined;
     if (cause instanceof IdaDiagnosticResourceError) throw cause;
-    if (cause instanceof McpHttpUtf8Error) throw cause;
+    if (httpFailure instanceof McpHttpUtf8Error) throw httpFailure;
     // The Windows command lookup already classified its own deadline.
     if (cause instanceof AnalysisTimeoutError) throw cause;
-    if (
-      httpUtf8Failure !== undefined &&
-      cause instanceof SdkError &&
-      cause.code === SdkErrorCode.ConnectionClosed
-    )
-      throw httpUtf8Failure;
     let failure: Error;
     if (cause instanceof IdaHttpJsonError)
       failure = new Error(cause.message, { cause });
@@ -630,7 +643,7 @@ export const createIdaMcpConnection = (
         {
           cause: outputLimit.cause,
           capturedOutput,
-          // REA bounds each stdio message at a fixed size with no runtime override.
+          // REA bounds each stdio or HTTP message at a fixed size with no runtime override.
           retryable: false,
           fixedAllowance: {
             ...outputLimit.ceiling,
@@ -693,8 +706,7 @@ export const createIdaMcpConnection = (
             provider: "ida",
             operation: "ida_mcp_close",
             label: "IDA MCP",
-            maxFrameBytes:
-              dependencies.maxStdioMessageBytes ?? IDA_STDIO_MAX_MESSAGE_BYTES,
+            maxFrameBytes: maxMessageBytes,
             // Upstream servers release IDA databases on end of input; keep the
             // SDK's two-second grace before the owned group is stopped.
             gracefulInputCloseMs: 2_000,
@@ -718,9 +730,10 @@ export const createIdaMcpConnection = (
             acquisitions,
             () => stopping,
             (failure) => {
-              httpUtf8Failure ??= failure;
+              httpResponseFailure ??= failure;
               void transport.close().catch(() => undefined);
             },
+            maxMessageBytes,
           ),
         });
   const stdio =

@@ -9,20 +9,18 @@
       content="Trace a Notes CSV export through a renderer API, preload and IPC handler with REA. Includes downloadable example files and a verified analysis result."
     />
     <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0b0e11" />
     <script>
       (() => {
         let theme;
         try {
           theme = localStorage.getItem("rea-theme");
         } catch {}
-        if (theme !== "light" && theme !== "dark")
-          theme = matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light";
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#1e1e2e" : "#ffffff";
+          theme === "dark" ? "#0b0e11" : "#ffffff";
       })();
     </script>
     <script defer src="../../assets/theme.js"></script>
@@ -82,6 +80,12 @@
     <!-- prettier-ignore -->
     <link rel="alternate" hreflang="bg" href="https://rea.tools/bg/guides/javascript/" />
     <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="hi" href="https://rea.tools/hi/guides/javascript/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="nl" href="https://rea.tools/nl/guides/javascript/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="bn" href="https://rea.tools/bn/guides/javascript/" />
+    <!-- prettier-ignore -->
     <link rel="alternate" hreflang="x-default" href="https://rea.tools/guides/javascript/" />
     <!-- website:languages:end -->
     <meta property="og:type" content="website" />
@@ -120,7 +124,7 @@
       content="JavaScript and Electron Analysis — REA"
     />
     <!-- website:sharing:end -->
-    <link rel="icon" href="../../assets/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="../../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -138,10 +142,11 @@
           <a href="../../showcase/">Showcases</a>
           <a href="../../blog/">Blog</a>
           <a href="../../guides/" aria-current="page">Guides</a>
+          <a href="../../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
-          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../guides/javascript/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/guides/javascript/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/guides/javascript/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/guides/javascript/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/guides/javascript/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/guides/javascript/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/guides/javascript/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/guides/javascript/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/guides/javascript/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/guides/javascript/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/guides/javascript/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/guides/javascript/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/guides/javascript/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/guides/javascript/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/guides/javascript/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/guides/javascript/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/guides/javascript/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/guides/javascript/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/guides/javascript/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/guides/javascript/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/guides/javascript/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/guides/javascript/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/guides/javascript/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/guides/javascript/" lang="bg" dir="ltr" data-language="bg">Български</a></nav></details>
-          <button class="theme-toggle" type="button" data-theme-toggle hidden>
+          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../guides/javascript/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/guides/javascript/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/guides/javascript/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/guides/javascript/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/guides/javascript/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/guides/javascript/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/guides/javascript/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/guides/javascript/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/guides/javascript/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/guides/javascript/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/guides/javascript/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/guides/javascript/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/guides/javascript/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/guides/javascript/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/guides/javascript/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/guides/javascript/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/guides/javascript/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/guides/javascript/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/guides/javascript/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/guides/javascript/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/guides/javascript/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/guides/javascript/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/guides/javascript/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/guides/javascript/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/guides/javascript/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/guides/javascript/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/guides/javascript/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
+          <button class="theme-toggle" type="button" data-theme-toggle>
             <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z" />
             </svg>
@@ -170,6 +175,18 @@
             </svg>
             <span class="nav-github-count" hidden aria-hidden="true"></span>
           </a>
+          <script>
+            // Show the saved star count before the first paint so the navigation
+            // does not shift once the page script runs.
+            try {
+              const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
+              if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
+                const count = document.currentScript.previousElementSibling.lastElementChild;
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.hidden = false;
+              }
+            } catch {}
+          </script>
           <a
             class="nav-discord"
             href="https://discord.gg/GkcryMnJDM"
@@ -191,7 +208,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -520,16 +537,36 @@ document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, 
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../../faq/">FAQ</a
-          ><a href="../../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../../get-started/">Get started</a></li>
+              <li><a href="../../guides/">Guides</a></li>
+              <li><a href="../../showcase/">Showcases</a></li>
+              <li><a href="../../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>

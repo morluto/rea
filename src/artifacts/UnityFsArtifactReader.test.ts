@@ -1,4 +1,7 @@
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
@@ -6,10 +9,10 @@ import { describe, expect, it } from "vitest";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   buildUnityFs,
+  encodeUnityLzmaWithEndMarker,
   type UnityFsMember,
 } from "../../tests/fixtures/unityfs.js";
 
-import type { ArtifactEntry } from "../resources/ArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 
 const withReader = async <T>(
@@ -31,6 +34,20 @@ const members: readonly UnityFsMember[] = [
   { path: "main.resS", data: "resource bytes" },
   { path: "empty.sharedAssets", data: "" },
 ];
+
+const expectLzmaMemberContents = (bytes: Buffer) =>
+  withReader(bytes, async (reader) => {
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(members.length);
+    for (const [index, entry] of entries.entries()) {
+      const stream = await reader.open(entry);
+      expect(await text(stream)).toBe(
+        typeof members[index]!.data === "string"
+          ? members[index]!.data
+          : members[index]!.data.toString("utf8"),
+      );
+    }
+  });
 
 describe("UnityFsArtifactReader", () => {
   it("preserves a directory node as a directory rather than declaring encryption", async () => {
@@ -201,12 +218,7 @@ describe("UnityFS unavailable and malformed directories", () => {
     await withReader(
       buildUnityFs(members, { flags: 0x1400 | 0x43 }),
       async (reader) => {
-        const coverage: unknown[] = [];
-        const entries: ArtifactEntry[] = [];
-        for await (const entry of reader.entries(undefined, {
-          onCoverage: (value) => coverage.push(value),
-        }))
-          entries.push(entry);
+        const { entries, coverage } = await collectEntriesWithCoverage(reader);
         expect(entries).toEqual([]);
         expect(reader.formatMetadata()).toMatchObject({
           directory_status: "encrypted",
@@ -218,16 +230,57 @@ describe("UnityFS unavailable and malformed directories", () => {
     );
   });
 
-  it("reports an LZMA blocks-info table as unknown coverage", async () => {
+  it("inventories an LZMA blocks-info table", async () => {
     await withReader(
       buildUnityFs(members, { blocksInfoCompression: 1 }),
       async (reader) => {
-        const entries: ArtifactEntry[] = [];
-        const coverage: unknown[] = [];
-        for await (const entry of reader.entries(undefined, {
-          onCoverage: (value) => coverage.push(value),
-        }))
-          entries.push(entry);
+        const entries = await collectEntries(reader);
+        expect(entries.map((entry) => entry.path)).toEqual(
+          members.map((member) => member.path),
+        );
+        expect(reader.formatMetadata()).toMatchObject({
+          directory_status: "available",
+        });
+      },
+    );
+  });
+
+  it("decodes an LZMA-compressed member block", async () => {
+    await expectLzmaMemberContents(
+      buildUnityFs(members, { blockCompression: 1 }),
+    );
+  });
+
+  it("decodes an LZMA member block that includes an end marker", async () => {
+    await expectLzmaMemberContents(
+      buildUnityFs(members, {
+        blockCompression: 1,
+        encodeBlock: encodeUnityLzmaWithEndMarker,
+      }),
+    );
+  });
+
+  it("refuses a malformed LZMA member block", async () => {
+    await withReader(
+      buildUnityFs([{ path: "broken", data: "payload" }], {
+        blockCompression: 1,
+        encodeBlock: () => Buffer.from([0x5d, 0, 0, 0, 1, 0, 0xff]),
+      }),
+      async (reader) => {
+        const [entry] = await collectEntries(reader);
+        if (entry === undefined) throw new Error("expected one entry");
+        await expect(buffer(await reader.open(entry))).rejects.toMatchObject({
+          reason: "malformed",
+        });
+      },
+    );
+  });
+
+  it("reports an LZHAM blocks-info table as unknown coverage", async () => {
+    await withReader(
+      buildUnityFs(members, { blocksInfoCompression: 4 }),
+      async (reader) => {
+        const { entries, coverage } = await collectEntriesWithCoverage(reader);
         expect(entries).toEqual([]);
         expect(reader.formatMetadata()).toMatchObject({
           directory_status: "unsupported-compression",
@@ -235,19 +288,6 @@ describe("UnityFS unavailable and malformed directories", () => {
         expect(coverage).toEqual([
           expect.objectContaining({ status: "unknown" }),
         ]);
-      },
-    );
-  });
-
-  it("refuses an LZMA-compressed member block while retaining the directory", async () => {
-    await withReader(
-      buildUnityFs(members, { blockCompression: 1 }),
-      async (reader) => {
-        const [entry] = await collectEntries(reader);
-        if (entry === undefined) throw new Error("expected one entry");
-        await expect(reader.open(entry)).rejects.toMatchObject({
-          reason: "unavailable",
-        });
       },
     );
   });
