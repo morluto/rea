@@ -1116,11 +1116,6 @@ export class GhidraClient {
     primary: GhidraSessionError,
     deadline?: ProviderStartupDeadline,
   ): Promise<Result<never, GhidraSessionError>> {
-    const elapsedMs =
-      primary.kind === "timeout" &&
-      primary.message === GHIDRA_STARTUP_DEADLINE_ELAPSED
-        ? deadline?.timeoutElapsedMs
-        : undefined;
     const finalization = deadline?.finalize();
     await this.#drainOutputBounded(
       finalization?.signal,
@@ -1142,6 +1137,7 @@ export class GhidraClient {
           : { remoteCode: primary.remoteCode }),
       },
     );
+    const { elapsed_ms: elapsedMs } = primary.diagnostics;
     primary = await this.#withMemoryCgroupEvidence(
       primary.withDiagnostics(
         elapsedMs === undefined
@@ -2053,12 +2049,24 @@ export class GhidraClient {
         "Ghidra session closed during startup",
         cause,
       );
-    return deadline.interruption === "cancelled"
-      ? this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
-          cancellation: { reason: deadline.signal.reason },
-        })
-      : this.#failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, cause, {
-          timeoutMs: deadline.timeoutMs,
+    if (deadline.interruption === "cancelled")
+      return this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
+        cancellation: { reason: deadline.signal.reason },
+      });
+    const failure = this.#failure(
+      "timeout",
+      GHIDRA_STARTUP_DEADLINE_ELAPSED,
+      cause,
+      {
+        timeoutMs: deadline.timeoutMs,
+      },
+    );
+    const elapsedMs = deadline.timeoutElapsedMs;
+    return elapsedMs === undefined
+      ? failure
+      : failure.withDiagnostics({
+          ...failure.diagnostics,
+          elapsed_ms: elapsedMs,
         });
   }
 
