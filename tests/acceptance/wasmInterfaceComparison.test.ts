@@ -12,7 +12,7 @@ import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { wasmInterfaceComparisonSchema } from "../../src/contracts/wasm/wasmComparisonContracts.js";
 import { composeBinarySession } from "../../src/application/binary/BinarySessionComposition.js";
 import { AnalysisProviderRegistry } from "../../src/application/binary/AnalysisProviderRegistry.js";
-import { parseWabtWat } from "../../src/wasm/WabtWat.js";
+import { parseWatModule } from "../../src/wasm/WatModule.js";
 import { createServer } from "../../src/server/createServer.js";
 import {
   wasmArtifactFixture,
@@ -170,7 +170,7 @@ cliTest(
   async ({ cli }) => {
     const input = (parameter: string) => {
       return wasmEvidenceFixture(
-        parseWabtWat(
+        parseWatModule(
           `(module (func $same (param i32)) (func $same (param ${parameter})) (export "first" (func $same)) (export "second" (func $same)))`,
         ).interface,
       );
@@ -205,7 +205,7 @@ cliTest(
   async ({ cli }) => {
     const side = (name: string) => {
       return wasmEvidenceFixture(
-        parseWabtWat(
+        parseWatModule(
           `(module (func $f (param i32) (result i32)) (export "${name}" (func $f)))`,
         ).interface,
       );

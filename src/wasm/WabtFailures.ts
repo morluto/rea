@@ -28,7 +28,7 @@ import {
   RuntimeControlUnavailableError,
   runtimeControlCapabilityError,
 } from "../domain/runtimeControlUnavailableError.js";
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import {
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
@@ -314,7 +314,7 @@ export const wabtFailureDialect = (
       const reason = errorMessage(unrecognised);
       if (phase === "configuration") {
         const admission =
-          unrecognised instanceof WabtAdmissionError ? unrecognised : undefined;
+          unrecognised instanceof WasmAdmissionError ? unrecognised : undefined;
         return new AnalysisCapabilityUnavailableError(
           WABT_PROVIDER_IDENTITY.id,
           OPERATION,

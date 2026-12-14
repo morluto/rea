@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
 const refused = (code: string) =>
-  expect.objectContaining({ _tag: "WabtAdmissionError", code });
+  expect.objectContaining({ _tag: "WasmAdmissionError", code });
 import { parseWabtOutput } from "./WabtOutput.js";
-import { parseWabtWat } from "./WabtWat.js";
+import { parseWatModule } from "./WatModule.js";
 import { associateWasmGlue } from "./WasmGlueAdapter.js";
 const golden = () =>
   readFile(
@@ -239,7 +239,7 @@ it.each([
   '(module (@custom "name" "\\00\\06\\05name"))',
   '(module (@custom "name" "\\00\\05\\05name"))',
 ])("retains an uninterpretable optional name section: %s", (text) => {
-  expect(parseWabtWat(text)).toMatchObject({
+  expect(parseWatModule(text)).toMatchObject({
     customSectionNames: ["name"],
     debugModuleNames: [],
     debugNameMetadata: "uninterpretable",
@@ -252,7 +252,7 @@ it.each([
   "preserves a module name already observed before malformed metadata: %s",
   (payload) => {
     expect(
-      parseWabtWat(`(module (@custom "name" "${payload}"))`),
+      parseWatModule(`(module (@custom "name" "${payload}"))`),
     ).toMatchObject({
       debugModuleNames: ["hello"],
       debugNameMetadata: "uninterpretable",
@@ -261,7 +261,9 @@ it.each([
 );
 it("stops before a module name that WABT rejects as out of order", () => {
   expect(
-    parseWabtWat(String.raw`(module (@custom "name" "\01\00\00\06\05hello"))`),
+    parseWatModule(
+      String.raw`(module (@custom "name" "\01\00\00\06\05hello"))`,
+    ),
   ).toMatchObject({
     debugModuleNames: [],
     debugNameMetadata: "uninterpretable",
@@ -269,7 +271,7 @@ it("stops before a module name that WABT rejects as out of order", () => {
 });
 it("keeps observed names across custom sections while coverage stays uninterpretable", () => {
   expect(
-    parseWabtWat(String.raw`(module
+    parseWatModule(String.raw`(module
     (@custom "name" "\00\06\05hello")
     (@custom "name" "\00\06\05short\01\02\01")
     (@custom "name" "\00\06\05later"))`),
@@ -293,7 +295,7 @@ it("frames custom section names at their NUL-terminated objdump display", async 
   );
 });
 it("preserves leading U+FEFF as custom-name data, not a debug-name marker", () => {
-  const parsed = parseWabtWat(
+  const parsed = parseWatModule(
     '(module (@custom "\\ef\\bb\\bfsection" "payload") (@custom "\\ef\\bb\\bfname" "payload") (@custom "\\ef\\bb\\bf" "payload") (@custom "" "payload"))',
   );
   expect(parsed.customSectionNames).toEqual([
@@ -303,7 +305,7 @@ it("preserves leading U+FEFF as custom-name data, not a debug-name marker", () =
     "",
   ]);
   expect(parsed.debugModuleNames).toEqual([]);
-  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow(
+  expect(() => parseWatModule('(module (@custom "\\ff" "payload"))')).toThrow(
     expect.objectContaining({ code: "ERR_ENCODING_INVALID_ENCODED_DATA" }),
   );
 });
@@ -312,16 +314,16 @@ it("extracts recorded WAT forms and refuses malformed outer framing", async () =
     new URL("../../tests/fixtures/wasm/decoded.wat", import.meta.url),
     "utf8",
   );
-  expect(parseWabtWat(text)).toMatchObject({
+  expect(parseWatModule(text)).toMatchObject({
     imports: ['(import "env" "foo" (func (;0;) (type 0)))'],
     exports: ['(export "memory" (memory 0))', '(export "run" (func 1))'],
     customSectionNames: ["test"],
     debugModuleNames: [],
   });
-  expect(() => parseWabtWat('(module (export "unfinished"')).toThrow(
+  expect(() => parseWatModule('(module (export "unfinished"')).toThrow(
     refused("incomplete_output"),
   );
-  expect(() => parseWabtWat("(module) unexpected")).toThrow(
+  expect(() => parseWatModule("(module) unexpected")).toThrow(
     refused("unexpected_text"),
   );
 });
@@ -486,7 +488,7 @@ it("tests long multi-line glue literals for a .wasm suffix in linear time", () =
 });
 
 it("retains earlier module names for objdump framing when a later optional subsection is malformed", async () => {
-  const parsed = parseWabtWat(
+  const parsed = parseWatModule(
     '(module $hello (@custom "name" "\\00\\06\\05hello\\01\\02\\01"))',
   );
   expect(parsed).toMatchObject({

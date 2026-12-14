@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseWabtWat } from "./WabtWat.js";
+import { parseWatModule } from "./WatModule.js";
 
 it("frames escaped quotes and trailing backslashes without consuming the next form", () => {
   const longRun = "\\".repeat(5);
@@ -16,7 +16,7 @@ it("frames escaped quotes and trailing backslashes without consuming the next fo
     (name) => `(import "env" ${JSON.stringify(name)} (func))`,
   );
   const exported = String.raw`(export "fake\22Export[1]:" (func 0))`;
-  const report = parseWabtWat(`(module ${imports.join(" ")} ${exported})`);
+  const report = parseWatModule(`(module ${imports.join(" ")} ${exported})`);
   expect(report.imports).toEqual(imports);
   expect(report.exports).toEqual([exported]);
   expect(report.interface.entries.map(({ name }) => name)).toEqual([
@@ -27,9 +27,9 @@ it("frames escaped quotes and trailing backslashes without consuming the next fo
 
 it("rejects missing terminators, including a dangling escape or escaped last quote", () => {
   for (const source of ['"', '"payload', '"payload\\', '"payload\\"']) {
-    expect(() => parseWabtWat(`(module (import ${source}`)).toThrow(
+    expect(() => parseWatModule(`(module (import ${source}`)).toThrow(
       expect.objectContaining({
-        _tag: "WabtAdmissionError",
+        _tag: "WasmAdmissionError",
         code: "incomplete_string",
       }),
     );
@@ -37,7 +37,7 @@ it("rejects missing terminators, including a dangling escape or escaped last quo
 });
 
 it("treats comment and form punctuation inside quoted WAT as string data", () => {
-  const result = parseWabtWat(String.raw`(module
+  const result = parseWatModule(String.raw`(module
     (; outer " (; inner ;) ;)
     (import "env" "a\"b\\(;);;\00" (func (param i32)))
     (memory 1)
@@ -55,9 +55,9 @@ it("treats comment and form punctuation inside quoted WAT as string data", () =>
       signature: { kind: "memory", minimum: "1" },
     },
   ]);
-  expect(() => parseWabtWat('(module (import "env" "\\q" (func)))')).toThrow(
+  expect(() => parseWatModule('(module (import "env" "\\q" (func)))')).toThrow(
     expect.objectContaining({
-      _tag: "WabtAdmissionError",
+      _tag: "WasmAdmissionError",
       code: "unsupported_escape",
     }),
   );

@@ -1,4 +1,4 @@
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 import { readLeb128, ULEB32 } from "../domain/leb128.js";
 import { isStrictUtf8 } from "../domain/strictUtf8.js";
 
@@ -29,7 +29,7 @@ const parseCustomSectionField = (
       bounds.end,
     );
     if (invalidEnd === undefined)
-      throw new WabtAdmissionError("blank_custom_name");
+      throw new WasmAdmissionError("blank_custom_name");
     const nextOffset =
       text.charCodeAt(offset) === 0x0a &&
       !text.startsWith("\nSection Details:\n", offset)
@@ -45,7 +45,7 @@ const parseCustomSectionField = (
     text.charCodeAt(offset + 1 + name.length) !== 0x22 ||
     text.charCodeAt(offset + 2 + name.length) !== 0x0a
   )
-    throw new WabtAdmissionError("custom_header_mismatch");
+    throw new WasmAdmissionError("custom_header_mismatch");
   const description = `"${name}"`;
   return { description, nextOffset: offset + description.length + 1 };
 };
@@ -63,7 +63,7 @@ export const parseWabtOutput = (
   const preamble = `\nmodule.wasm:\tfile format wasm 0x1\n${moduleLines}`;
   const prefix = `${preamble}\nSections:\n\n`;
   if (!text.startsWith(prefix))
-    throw new WabtAdmissionError("unsupported_section_header");
+    throw new WasmAdmissionError("unsupported_section_header");
   let offset = prefix.length;
   const customIndex = { value: 0 };
   let previousEnd = 8;
@@ -73,7 +73,7 @@ export const parseWabtOutput = (
     SECTION_ROW_RE.lastIndex = offset;
     const match = SECTION_ROW_RE.exec(text);
     if (match === null)
-      throw new WabtAdmissionError("unrecognized_section_row");
+      throw new WasmAdmissionError("unrecognized_section_row");
     offset += match[0].length;
     const kind = match[1] ?? "";
     const start = Number.parseInt(match[2] ?? "", 16);
@@ -94,7 +94,7 @@ export const parseWabtOutput = (
         invalidNameEnds.add(parsed.invalidNameEnd);
     } else {
       const rowEnd = text.indexOf("\n", offset);
-      if (rowEnd < 0) throw new WabtAdmissionError("incomplete_section_row");
+      if (rowEnd < 0) throw new WasmAdmissionError("incomplete_section_row");
       description = text.slice(offset, rowEnd).trim();
       offset = rowEnd + 1;
     }
@@ -105,14 +105,14 @@ export const parseWabtOutput = (
       sectionHeaderBytes < 2 ||
       sectionHeaderBytes > 6
     )
-      throw new WabtAdmissionError("section_ranges");
+      throw new WasmAdmissionError("section_ranges");
     previousEnd = end;
     sections.push({ kind, start, end, bytes, description });
   }
   if (customIndex.value !== customSectionNames.length)
-    throw new WabtAdmissionError("custom_inventory_mismatch");
+    throw new WasmAdmissionError("custom_inventory_mismatch");
   if (previousEnd !== artifactBytes)
-    throw new WabtAdmissionError("section_coverage");
+    throw new WasmAdmissionError("section_coverage");
   const separator = offset + 1;
   return {
     sections,
