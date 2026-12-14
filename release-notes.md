@@ -417,6 +417,7 @@
 * **iso9660:** read a directory record's data length from its little-endian half ([#14801](https://github.com/morluto/rea/issues/14801)) ([244147a](https://github.com/morluto/rea/commit/244147a2a015961273b62853cc840e5cfa5b74b7))
 * **jadx:** guide engine mismatch recovery ([eb0815f](https://github.com/morluto/rea/commit/eb0815fc81aeda055f1efdcb5b84aa6bc77a34c7))
 * **jadx:** keep engine mismatch facts in the partial observation only ([6a05de4](https://github.com/morluto/rea/commit/6a05de46ffc1c49f3bc6899424d7c374845c1f81))
+* **javascript:** aggregate semantic omission summaries ([#19504](https://github.com/morluto/rea/issues/19504)) ([386ebff](https://github.com/morluto/rea/commit/386ebffbdeb2e813b52432f7878261f3095e620f))
 * **javascript:** bound package pattern expansion ([#18611](https://github.com/morluto/rea/issues/18611)) ([78e916a](https://github.com/morluto/rea/commit/78e916ade17ac661284fadd55ed87366f9ca7f9b))
 * **javascript:** bound source-to-bundle view pages by bytes ([#19046](https://github.com/morluto/rea/issues/19046)) ([0ec93e1](https://github.com/morluto/rea/commit/0ec93e1a65f32e27864e8089698ced2e4bce80bd))
 * **javascript:** close recursive call cycles in member mutation analysis ([af2de07](https://github.com/morluto/rea/commit/af2de073f433c303d09723d376bd3427bb942d15))
