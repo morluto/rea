@@ -324,7 +324,8 @@ function matchExplicitPullAssociation(run, pull) {
   );
   if (matchingNumber.length === 0) return "other";
   const exactHead = matchingNumber.find(
-    (item) => item?.head?.sha === pull.head.sha,
+    (item) =>
+      isSha(item?.head?.sha) && item.head.sha.toLowerCase() === pull.head.sha,
   );
   if (exactHead === undefined) {
     return matchingNumber.some(

@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
+  expectedValueCheck as expectedFileValueCheck,
   jsonStateArchive,
+  passing as passingChecks,
   pointerOf,
   statePath,
 } from "./appTaskDraft.fixture.js";
@@ -14,12 +17,7 @@ import type { DesktopTaskCheckInput } from "./appTask.js";
 
 const FILE = "Documents/reading-list.trln";
 
-const expectedValueCheck = (pointer: string, value: string) => ({
-  kind: "value_equals",
-  file: FILE,
-  pointer,
-  value,
-});
+const expectedValueCheck = expectedFileValueCheck.bind(undefined, FILE);
 
 /** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (
@@ -48,18 +46,10 @@ const outline = (
 };
 const GUNS = ["812403bed9f511f19fc4edd4f1920549", "Guns"] as const;
 const SPQR = ["84f27625d9f511f188ededd4f1920549", "SPQR"] as const;
-const drafted = (before: JsonValue, after: JsonValue) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "json", before, after),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: JsonValue, after: JsonValue) =>
+  draftFile(FILE, "json", before, after);
 const passing = (view: JsonValue, checks: readonly DesktopTaskCheckInput[]) =>
-  evaluateTaskChecks(
-    checks.map((check, index) => ({ ...check, id: `c${String(index)}` })),
-    new Map([[FILE, { format: "json" as const, view }]]),
-  ).map(({ passed }) => passed);
+  passingChecks(FILE, view, checks, "json");
 
 it("guards the count of a top-level JSON array when a member is edited", () => {
   const before = [
@@ -822,6 +812,38 @@ describe("jsonCounts over many edited records", () => {
     const paired = pairRecordsById(records("New"), records("Old"));
     expect(paired?.newer.keys).toEqual(["[uid=one]", "[uid=two]"]);
     expect(paired?.newer.partners).toEqual([0, 1]);
+  });
+
+  it("keeps an _id record when its unique parent changes and the array is reordered", () => {
+    const before = {
+      items: [
+        { parent_id: "p1", _id: "one", name: "First", done: false },
+        { parent_id: "p2", _id: "two", name: "Second", done: false },
+      ],
+    };
+    const after = {
+      items: [
+        before.items[1]!,
+        { parent_id: "p3", _id: "one", name: "First", done: true },
+      ],
+    };
+    const file = drafted(before, after);
+
+    expect(file.change).toMatchObject({
+      added: [],
+      removed: [],
+      changed: ["/items/[_id=one]/parent_id", "/items/[_id=one]/done"],
+      changed_count: 2,
+    });
+    expect(file.suggested).toEqual([
+      expectedValueCheck("/items/[_id=one]/parent_id", "p3"),
+      expectedValueCheck("/items/[_id=one]/done", true),
+    ]);
+    expect(passing(before, file.suggested)).toEqual([false, false]);
+    expect(passing(after, file.suggested)).toEqual([true, true]);
+    expect(
+      passing({ items: after.items.toReversed() }, file.suggested),
+    ).toEqual([true, true]);
   });
 
   it("does not pair records through a field whose name is a selector mark", () => {

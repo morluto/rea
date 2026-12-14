@@ -1,3 +1,4 @@
+import { compareUtf16Strings as compare } from "../canonicalOrdering.js";
 import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 import type { MachoReadFailure } from "./machoContainer.js";
@@ -903,6 +904,3 @@ const withoutDependencies = (
   dyld_environment: slice.dyld_environment,
   code_signature_present: slice.code_signature_present,
 });
-
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

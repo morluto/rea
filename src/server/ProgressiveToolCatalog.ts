@@ -5,7 +5,11 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { ownedJsonObjectSchema } from "../domain/jsonValue.js";
-import { encodeToolResult } from "./toolResultEncoding.js";
+import {
+  encodeToolResult,
+  mcpResultStringAllowance,
+} from "./toolResultEncoding.js";
+import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import {
   DISCOVER_TOOLS,
@@ -195,10 +199,15 @@ export class ProgressiveToolCatalog {
             response_bytes_at_least: encoded.bytesAtLeast,
             constraint: encoded.constraint,
           },
-          {
-            remediationAction:
-              "Reduce limit or request fewer exact names, then retry.",
-          },
+          encoded.constraint === "string-length"
+            ? mcpResultStringAllowance(
+                "Request fewer exact names or a smaller limit, then retry.",
+              )
+            : {
+                remediationAction:
+                  "Reduce limit or request fewer exact names, then retry.",
+                limit: mcpResponseBudgetLimit(delivery.maximumResponseBytes),
+              },
         ),
         false,
       );

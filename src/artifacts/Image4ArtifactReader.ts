@@ -18,7 +18,6 @@ import {
   artifactFixedLimitFailure,
   artifactParseFailure,
   malformedArtifact,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -33,18 +32,10 @@ import {
  */
 export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadata> {
   override readonly format = "apple-img4" as const;
+  protected override readonly malformedEntryLabel = "Image4 entry";
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "Image4", admitted);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "apple-img4",
-      `Image4 entry ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(

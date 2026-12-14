@@ -80,10 +80,7 @@ export const lookupPackageImport = (
       target: Reflect.get(imports, key),
       declared,
     };
-  const pattern = selectPackageSubpathPattern(
-    declared.filter(isPackageImportPatternKey),
-    key,
-  );
+  const pattern = selectPackageSubpathPattern(declared, key);
   if (pattern !== null)
     return {
       kind: "pattern-found",

@@ -2,11 +2,50 @@ import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.j
 import type { CallerSelectedRootFormat } from "../../domain/targetFormats.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
-import type { ArtifactResourceScope } from "../../resources/index.js";
+import type {
+  ArtifactCleanupAttempt,
+  ArtifactEntry,
+  ArtifactReader,
+  ArtifactResourceScope,
+} from "../../resources/index.js";
 import type {
   ArtifactReaderLimits,
   ArtifactReaderLimitsInput,
 } from "../../domain/artifactReaderLimits.js";
+
+/** Inventory entry bound to the live reader that enumerated it during a scoped scan. */
+export interface ArtifactInventoryBoundEntry {
+  readonly reader: ArtifactReader;
+  readonly entry: ArtifactEntry;
+}
+
+/** Root-level native header identity and malformed-PE facts resolved by inventory classification. */
+export interface ArtifactInventoryRootNativeFacts {
+  readonly nativeFormat: "elf" | "mach-o" | "mach-o-universal" | "pe" | null;
+  readonly malformedPe: boolean;
+}
+
+/** Borrowed live-reader access valid only for the duration of a scoped inventory consumer. */
+export interface ArtifactInventoryMemberAccess {
+  readonly entryForOccurrence: (
+    occurrenceId: string,
+  ) => ArtifactInventoryBoundEntry | undefined;
+  readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
+  readonly rootSize?: number | undefined;
+  readonly readRootBytes?:
+    | ((maximumBytes: number, signal?: AbortSignal) => Promise<Buffer>)
+    | undefined;
+  readonly readRootRange?:
+    | ((
+        offset: number,
+        length: number,
+        signal?: AbortSignal,
+      ) => Promise<Buffer>)
+    | undefined;
+  readonly releaseResources: () => Promise<
+    Extract<ArtifactCleanupAttempt, { kind: "failed" }>[]
+  >;
+}
 
 /** Options shared by artifact inventory scans. */
 export interface ArtifactInventoryOptions {
@@ -40,4 +79,10 @@ export interface ArtifactInventoryOptions {
    * byte classification applies otherwise.
    */
   readonly selectedRootFormat?: CallerSelectedRootFormat | undefined;
+  /** Optional regular-file byte cap enforced before hashing a file root. */
+  readonly maxRootFileBytes?: number | undefined;
+  /** Retain an open regular-file root descriptor through a scoped member consumer. */
+  readonly retainRootSource?: boolean | undefined;
+  /** Invoked once root admission/hashing completes before any container reader opens. */
+  readonly onRootAdmitted?: (() => void) | undefined;
 }
