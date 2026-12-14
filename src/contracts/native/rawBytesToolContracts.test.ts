@@ -21,7 +21,7 @@ it("explains the difference between a raw file offset and a program memory addre
   expect(search.description).toContain("search_bytes");
 });
 
-it("keeps both public inputs closed and bounded", () => {
+it("keeps public inputs closed with caller-selected work budgets", () => {
   expect(
     inspect.inputSchema.parse({ path: "/file", length: 16 }),
   ).toMatchObject({ offset: 0, length: 16 });
@@ -31,7 +31,16 @@ it("keeps both public inputs closed and bounded", () => {
   ).toBe(false);
   expect(
     inspect.inputSchema.safeParse({ path: "/file", length: 4097 }).success,
+  ).toBe(true);
+  expect(
+    inspect.inputSchema.safeParse({
+      path: "/file",
+      length: 16,
+      max_work_bytes: 0,
+    }).success,
   ).toBe(false);
+  expect(inspect.description).toContain("max_work_bytes");
+  expect(search.description).toContain("max_work_bytes");
   expect(
     search.inputSchema.parse({ path: "/file", pattern: "50 45" }),
   ).toMatchObject({ start_offset: 0, max_matches: 100, context_lines: 0 });
