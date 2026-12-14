@@ -31,12 +31,11 @@ rea analyze-javascript-application /absolute/path/to/apps/app.asar \
 ```
 
 Generic `rea analyze` selects this static provider for directories and `.asar`
-paths when neither `--provider` nor `--snapshot` is supplied. The dedicated
-command and the generic route return complete results inline by default.
-Summary and route-view delivery export the full Evidence to `--evidence_output`
-and return a projection; see [route delivery](../../javascript-route-inventory.md). Native
-targets, single JavaScript files, `.app` bundles, and explicit deep-provider or
-snapshot requests retain the native deep-analysis route.
+paths when neither `--provider` nor `--snapshot` is supplied. With `--detail`
+omitted, both CLI routes use the agent result budget to choose whether to print
+complete Evidence or a summary. See [Read the analysis](#read-the-analysis).
+Native targets, single JavaScript files, `.app` bundles, and explicit
+deep-provider or snapshot requests retain the native deep-analysis route.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
 parsing, graph construction, validation, and Evidence hashing begin. Per-source
@@ -192,17 +191,28 @@ request without changing admission fails the same way.
 
 ## Read the analysis
 
-`analyze_javascript_application` returns the complete analysis Evidence by
-default. Select `"detail": "summary"` to retain that complete Evidence in the
+In MCP, select `"detail": "summary"` to retain the complete Evidence in the
 current session and receive only its `inspect_analysis_view` summary: artifact
 identity, statistics, Electron surface counts, application and semantic
 coverage, limitations, and `normalized_result.parent_evidence_id`. Pass that ID
 to `inspect_analysis_view` for module pages or items, or to the application
 workflows as a retained reference. The summary does not repeat or truncate the
 analysis; a server without session retention refuses summary detail with
-`capability_unavailable`. On the CLI, `--detail summary --evidence_output PATH`
-exports the full Evidence and returns its summary; the default remains complete
-inline delivery.
+`capability_unavailable`.
+
+On either CLI route, an over-budget result can return a summary with `delivery`
+metadata. Follow `delivery.next` to inspect the full Evidence when it was
+retained. Pass `--detail complete` when a downstream script expects
+`normalized_result.semantic_graph` in the inline Evidence. To print a summary
+and write the full Evidence to a bundle at a path you select, run:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app \
+  --detail summary --evidence_output analysis-evidence.json --json
+```
+
+See [route delivery](../../javascript-route-inventory.md) for selecting a view
+with `--view`.
 
 With a connected MCP `client` and the caller-selected absolute `inputPath`, this
 recipe analyzes once and pages module identities using the returned ID:
@@ -1024,10 +1034,12 @@ file's declaration-level imports and records that its CommonJS require calls
 were not examined. Raising `max_heap_mb`, `analysis_timeout_ms` or
 `semantic_precision` alone does not admit the same source.
 
-Byte, entry, path, and graph-shape bounds are hard limits. The parse deadline is
-checked before and between bounded parsing and traversal phases; the synchronous
-Babel and JSON parser calls cannot be preempted mid-call, so their input byte
-bounds remain the hard protection for an individual call.
+Byte, entry, path, and graph-shape bounds are hard limits. JavaScript sources
+are parsed in the owned analysis process, so the per-source deadline and
+cancellation can stop a Babel call that is still running. `package.json`, JSON,
+HTML, and source-map files are parsed in the CLI/MCP process instead. Those
+calls are only checked before and after they run, so their input byte bounds
+remain the hard protection for an individual call.
 
 Byte-identical assets share a content-digest node. Every distinct observation
 and inventoried containment edge is retained. If parsing or artifact safety

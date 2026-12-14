@@ -418,18 +418,44 @@ describe("parseEvtxArchive chunk headers", () => {
     expect(archive.source_coverage.status).toBe("partial");
   });
 
-  it("ignores stale records after the declared last record", () => {
-    const padded = chunk(1, [record(7)]);
+  it("diagnoses a record between the declared last record and free space", () => {
+    const padded = chunk(1, [withTimestamp(record(7), 1_700_000_000_000)]);
     const end = padded.readUInt32LE(0x30);
-    const stale = record(8);
-    stale.copy(padded, end);
-    padded.writeUInt32LE(end + stale.length, 0x30);
-    // Stale records are not a header change, so re-sign the header this edit
-    // invalidated; otherwise the chunk also reports a checksum mismatch.
+    const hidden = record(8);
+    hidden.copy(padded, end);
+    padded.writeUInt32LE(end + hidden.length, 0x30);
     padded.writeUInt32LE(chunkCrc(padded), 0x7c);
     const archive = parsed(evtx([padded]));
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
+    expect(archive.diagnostics.map((entry) => entry.code)).toEqual([
+      "invalid-chunk",
+    ]);
+    expect(archive.chunks[0]?.last_event_record_id).toBeNull();
+    expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
+  it("accepts zero padding between the last record and free space", () => {
+    const padded = chunk(1, [record(7)]);
+    padded.writeUInt32LE(CHUNK_BYTES, 0x30);
+    padded.writeUInt32LE(chunkCrc(padded), 0x7c);
+    const archive = parsed(evtx([padded]));
+    expect(archive.diagnostics).toEqual([]);
     expect(archive.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it("diagnoses stated record identifiers on an empty chunk", () => {
+    const empty = chunk(0, []);
+    empty.writeBigUInt64LE(5n, 0x18);
+    empty.writeBigUInt64LE(5n, 0x20);
+    empty.writeUInt32LE(chunkCrc(empty), 0x7c);
+    const archive = parsed(evtx([empty]));
+    expect(archive.events).toEqual([]);
+    expect(archive.diagnostics.map((entry) => entry.code)).toEqual([
+      "first-record-id-mismatch",
+      "last-record-id-mismatch",
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
   });
   it("reports invalid and unreachable last-record offsets", () => {
     const invalid = chunk(1, [record(7)]);
@@ -477,6 +503,8 @@ describe("parseEvtxArchive chunk headers", () => {
     const archive = parsed(evtx([wrapped]));
     expect(archive.chunks[0]?.events).toBe(1);
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
+    expect(archive.diagnostics).toEqual([]);
+    expect(archive.source_coverage.status).toBe("complete-within-scope");
   });
 
   it("does not treat the tail of a wrapped chunk as an error", () => {
@@ -594,6 +622,7 @@ describe("EVTX source fidelity", () => {
       "truncated-record",
     );
     expect(archive.chunks[0]?.last_event_record_id).toBeNull();
+    expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
     expect(archive.source_coverage.status).toBe("partial");
   });
 

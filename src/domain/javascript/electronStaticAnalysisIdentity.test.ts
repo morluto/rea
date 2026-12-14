@@ -429,3 +429,67 @@ it("preserves one initializer across variable redeclarations without accepting w
     analysis.electron.browser_windows.map(({ preload_path }) => preload_path),
   ).toEqual(["./redeclared.js"]);
 });
+
+it("recovers bound IPC through a guard wrapper and a prebound channel", () => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    const electron = require("electron");
+    const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+    const raw = (channel, listener) =>
+      handle(channel, async (event, ...args) => listener(event, ...args));
+    const protect = (channel, listener) =>
+      raw(channel, async (event, ...args) => listener(event, ...args));
+    protect("sites:list", async () => []);
+    const invoke = electron.ipcRenderer.invoke.bind(electron.ipcRenderer, "sites:list");
+    invoke();
+  `);
+  expect(
+    analysis.electron.ipc.map(({ side, operation, channel }) => ({
+      side,
+      operation,
+      channel,
+    })),
+  ).toEqual(
+    expect.arrayContaining([
+      { side: "main", operation: "handle", channel: "sites:list" },
+      { side: "renderer", operation: "invoke", channel: "sites:list" },
+    ]),
+  );
+});
+
+it.each(["Function.prototype.bind", "electron.ipcMain.handle.bind"])(
+  "does not infer a registration after replacing %s",
+  (bind) => {
+    const analysis = analyzeCommonJsStaticFixture(`
+      const electron = require("electron");
+      ${bind} = replacement;
+      const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+      handle("unproven", () => 1);
+    `);
+    expect(analysis.electron.ipc).toEqual([]);
+  },
+);
+
+it.each([
+  "first.bind = replacement",
+  "alias.bind = replacement",
+  'Object.defineProperty(alias, "bind", { value: replacement })',
+])("keeps separate bound IPC identities when %s", (mutation) => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    const { ipcMain } = require("electron");
+    const first = ipcMain.handle.bind(ipcMain);
+    const earlier = first.bind(ipcMain);
+    const alias = first;
+    ${mutation};
+    const rebound = first.bind(ipcMain);
+    const separate = ipcMain.handle.bind(ipcMain);
+    earlier("earlier", () => 1);
+    first("original", () => 1);
+    rebound("unproven", () => 1);
+    separate("separate", () => 1);
+  `);
+  expect(analysis.electron.ipc.map(({ channel }) => channel)).toEqual([
+    "earlier",
+    "original",
+    "separate",
+  ]);
+});
