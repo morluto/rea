@@ -48,7 +48,7 @@ cliTest.for([
       expect(
         parseEvidenceBundle(JSON.parse(await readFile(output, "utf8"))).records,
       ).toEqual([]);
-      expect(await readdir(root)).toEqual(["out.json", "source.json"]);
+      expect((await readdir(root)).sort()).toEqual(["out.json", "source.json"]);
       return;
     }
     expect(reply.json).toMatchObject({
@@ -69,6 +69,6 @@ cliTest.for([
     expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({
       hardlink_failure: code,
     });
-    expect(await readdir(root)).toEqual(["marker.json", "source.json"]);
+    expect((await readdir(root)).sort()).toEqual(["marker.json", "source.json"]);
   },
 );
