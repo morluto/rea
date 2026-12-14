@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { buildProductArchive } from "../../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   CLI_REGISTRATION_ORDER,
@@ -57,8 +58,8 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage and UBI
- * fixtures.
+ * artifact readers over ZIP, macOS PKG, vbmeta, DTBO, Android sparse,
+ * uImage and UBI fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -533,6 +534,7 @@ it("covers every recorded difference with an operation the CLI runs", () => {
 
 const fixtureImages = {
   macho: () => minimalMachoImage(64),
+  pkg: buildProductArchive,
   vbmeta: sampleAndroidVbmeta,
   "android-sparse": mixedAndroidSparseImage,
   "ubi-image": twoVolumeUbiImage,
@@ -561,6 +563,7 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
   if (name === "inspect_artifact" || name === "extract_artifact") {
     const cases: ParityCase[] = [
       [name, operation, "zip"],
+      [`${name} (pkg)`, operation, "pkg"],
       [`${name} (vbmeta)`, operation, "vbmeta"],
       [`${name} (android-sparse)`, operation, "android-sparse"],
       [`${name} (ubi-image)`, operation, "ubi-image"],
@@ -582,12 +585,14 @@ mcpTest.for(parityCases)(
   ) => {
     const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    const path = join(directory, "fixture");
+    // A macOS package requires both XAR magic and the .pkg suffix.
+    const filename = carrier === "pkg" ? "fixture.pkg" : "fixture";
+    const path = join(directory, filename);
     const realArtifact = carrier !== "macho";
     if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
     else await writeFile(path, fixtureImages[carrier]());
     // Both adapters select the same file through the same noncanonical spelling.
-    const target = `${directory}/./fixture`;
+    const target = `${directory}/./${filename}`;
     const input = {
       ...callInput(contract, description, directory, target),
       ...(name === "extract_artifact"
