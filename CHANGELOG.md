@@ -126,6 +126,8 @@
 
 - Keep JADX Java launches from leaving JVM performance data in REA's runtime temporary directory. [#3772](https://github.com/morluto/rea/pull/3772). Thanks @FabioLima77.
 
+- Report observed Ghidra startup time in timeout diagnostics, before finalization and cleanup. [#6142](https://github.com/morluto/rea/pull/6142). Thanks @KaronLabs.
+
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
 
 - Preserve complete tar members when data follows a gzip stream, and report the trailing bytes separately. [#19024](https://github.com/morluto/rea/pull/19024). Thanks @RickyYii.
