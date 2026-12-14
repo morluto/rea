@@ -101,8 +101,6 @@ export const createDfuSeDecoder = (
   regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
   ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
 
-/** The DFU suffix CRC: CRC-32 without the final inversion, over every byte before dwCRC. */
-
 const malformedAt = (
   offset: number,
   detail: string,
