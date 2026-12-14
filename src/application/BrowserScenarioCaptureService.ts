@@ -3,7 +3,6 @@ import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapture
 import { createBrowserScenarioEvidence } from "./BrowserScenarioEvidence.js";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -14,6 +13,7 @@ import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.j
 import {
   completeProviderEvidence,
   keepIncompleteObservation,
+  parseProviderJsonReport,
 } from "./ProviderOperationExecution.js";
 
 import { jsonValueSchema } from "../domain/jsonValue.js";
@@ -79,30 +79,16 @@ export const captureBrowserScenario = async (
     }
     return captured;
   }
-  const json = jsonValueSchema.safeParse(captured.value);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        OPERATION,
-        "Browser scenario provider returned non-JSON capture data.",
-        { cause: json.error },
-      ),
-    );
-  const report = browserScenarioCaptureSchema.safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        OPERATION,
-        "Browser scenario provider returned a malformed completed capture.",
-        { cause: report.error },
-      ),
-    );
+  const report = parseProviderJsonReport(
+    OPERATION,
+    captured.value,
+    browserScenarioCaptureSchema,
+    "Browser scenario provider returned non-JSON capture data.",
+    "Browser scenario provider returned a malformed completed capture.",
+  );
+  if (!report.ok) return report;
   return completeProviderEvidence(
-    createBrowserScenarioEvidence(
-      scenario,
-      { source: json.data, facts: report.data },
-      provider.identity(),
-    ),
+    createBrowserScenarioEvidence(scenario, report.value, provider.identity()),
     options.signal,
   );
 };

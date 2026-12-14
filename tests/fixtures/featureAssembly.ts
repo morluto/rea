@@ -1,5 +1,6 @@
 import {
   buildManagedPeFixture,
+  fatMethodBody,
   managedUserStringHeap,
 } from "../../scripts/fixtures/managed/pe.mjs";
 
@@ -35,6 +36,11 @@ export interface FeatureAssemblyOptions {
   readonly brokenUseSignature?: boolean;
   /** Extra distinct non-enum callees with many parameters called from Main. */
   readonly wideCallees?: { readonly count: number; readonly params: number };
+  /**
+   * As in a core library, System.Enum and its base System.ValueType are
+   * TypeDefs, and Mode extends System.Enum.
+   */
+  readonly coreLibrary?: boolean;
 }
 
 export const featureAssembly = (
@@ -71,22 +77,20 @@ export const featureAssembly = (
     ...wideCalls,
     [0x2a], // 37: ret
   ].flat();
-  const bodyOf = (il: readonly number[]): Buffer => {
-    if (il.length < 64) return tiny(il);
-    const header = Buffer.alloc(12);
-    // Fat header: CorILMethod_FatFormat (3) | size=3 dwords (3 << 12).
-    header.writeUInt16LE(0x3003, 0);
-    header.writeUInt16LE(8, 2);
-    header.writeUInt32LE(il.length, 4);
-    header.writeUInt32LE(0, 8);
-    return Buffer.concat([header, Buffer.from(il)]);
-  };
+  const bodyOf = (il: readonly number[]): Buffer =>
+    il.length < 64 ? tiny(il) : fatMethodBody(Buffer.from(il));
   // TypeDefOrRef coded indexes: TypeDef row n is n << 2, TypeRef row n is (n << 2) | 1.
   const mode = 1 << 2;
   const shade = (4 << 2) | 1;
+  // The MethodDef row after Use, Main and the extra callees.
+  const pastLastMethod = 3 + (extraCallees?.count ?? 0);
   return buildManagedPeFixture({
     typeRefs: [
-      { name: "Enum", namespace: "System" },
+      // A core library defines System.Enum and System.ValueType, so in that case
+      // this row is an unused reference that keeps the later rows' numbers.
+      options.coreLibrary === true
+        ? { name: "Unused", namespace: "External" }
+        : { name: "Enum", namespace: "System" },
       { name: "Object", namespace: "System" },
       { name: "Shade", namespace: "External" },
       { name: "Painter", namespace: "External" },
@@ -96,7 +100,8 @@ export const featureAssembly = (
         name: "Mode",
         // A nested type has no namespace of its own.
         namespace: options.nested === true ? "" : "Demo",
-        extendsRaw: (2 << 2) | 1,
+        // System.Enum: TypeRef row 2, or TypeDef row 3 in a core library.
+        extendsRaw: options.coreLibrary === true ? 3 << 2 : (2 << 2) | 1,
         // Sealed; public, or nested public.
         flags: options.nested === true ? 0x0000_0102 : 0x0000_0101,
         fieldList: 1,
@@ -109,6 +114,27 @@ export const featureAssembly = (
         fieldList: 4,
         methodList: 1,
       },
+      ...(options.coreLibrary === true
+        ? [
+            // System.Enum (row 3) extends System.ValueType (row 4), which
+            // extends System.Object. Both lists start past their last row, so
+            // neither type owns members.
+            {
+              name: "Enum",
+              namespace: "System",
+              extendsRaw: 4 << 2,
+              fieldList: 4,
+              methodList: pastLastMethod,
+            },
+            {
+              name: "ValueType",
+              namespace: "System",
+              extendsRaw: (3 << 2) | 1,
+              fieldList: 4,
+              methodList: pastLastMethod,
+            },
+          ]
+        : []),
     ],
     fields: [
       {
