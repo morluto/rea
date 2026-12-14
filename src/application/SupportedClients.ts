@@ -54,7 +54,6 @@ import {
   geminiSettings,
   devinDirectory,
   clineSettingsDirectory,
-  clineVscodeSettingsDirectory,
   zedLocation,
   mcporterLocation,
   MCPORTER_URL_FIELDS,
@@ -300,6 +299,12 @@ export interface ClientDefinitionBase {
   readonly readOnlyLowerLayers?: true;
   readonly format: NonNullable<SetupClient["format"]>;
   readonly quitBeforeSetup?: boolean;
+  /**
+   * On macOS the client starts MCP servers through a helper that disclaims TCC
+   * responsibility, so macOS attributes their Apple Events to REA's runtime
+   * rather than to the client.
+   */
+  readonly disclaimsMcpServerTccResponsibility?: true;
   readonly zcodeFallbackPath?: (context: ClientPathContext) => string;
   readonly skillPath?: ClientPath;
   readonly configPaths?: (context: ClientPathContext) => readonly string[];
@@ -712,6 +717,8 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Claude Desktop",
     location: claudeDesktopLocation,
     quitBeforeSetup: true,
+    // Observed on macOS: Contents/Helpers/disclaimer --pgroup -- <server>.
+    disclaimsMcpServerTccResponsibility: true,
     format: "json",
   }),
   defineClient({
@@ -1269,21 +1276,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     sharedRegistration: true,
     format: "json",
   }),
-  defineClient({
-    name: "cline_vscode",
-    deadlines: CLINE_DEADLINES,
+  {
+    ...clineEditorClient("cline_vscode", "Cline VS Code extension", "Code"),
     mcpAdd: { aliases: ["cline-vscode"] },
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline VS Code extension",
-    configPath: (context: ClientPathContext) =>
-      joinClientPath(
-        clineVscodeSettingsDirectory(context),
-        context.platform,
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineVscodeSettingsDirectory,
-    format: "json",
-  }),
+  },
   clineEditorClient(
     "cline_vscode_insiders",
     "Cline in VS Code Insiders",
@@ -1495,6 +1491,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
 export type SupportedClientName =
   (typeof SUPPORTED_CLIENT_DEFINITIONS)[number]["name"];
 
+const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
+const definitionsByName: ReadonlyMap<string, ClientDefinition> = new Map(
+  definitions.map((definition) => [definition.name, definition]),
+);
+
+export const clientDisplayName = (id: string): string =>
+  definitionsByName.get(id)?.displayName ?? id;
+
 /** One client's row, for selection surfaces such as `rea mcp add` that project it. */
 export const supportedClientDefinition = (
   name: SupportedClientName,
@@ -1502,8 +1506,7 @@ export const supportedClientDefinition = (
   ClientDefinition,
   "name" | "displayName" | "format" | "registrationProfile" | "mcpAdd"
 > => {
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
-  const definition = definitions.find((candidate) => candidate.name === name);
+  const definition = definitionsByName.get(name);
   if (definition === undefined)
     throw new Error(`No supported client definition for ${name}`);
   return definition;
@@ -1512,12 +1515,22 @@ export const supportedClientDefinition = (
 /** The deadlines a client's definition declares; none for an unknown client. */
 export const clientDeadlines = (
   client: Pick<SetupClient, "name">,
-): readonly ClientDeadline[] => {
+): readonly ClientDeadline[] =>
+  definitionsByName.get(client.name)?.deadlines ?? [];
+
+/**
+ * The display name of a client whose MCP servers macOS holds responsible for
+ * their own Apple Events, or undefined when the client keeps that responsibility.
+ */
+export const tccDisclaimingClientDisplayName = (
+  name: string,
+): string | undefined => {
   const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
-  return (
-    definitions.find((definition) => definition.name === client.name)
-      ?.deadlines ?? []
-  );
+  return definitions.find(
+    (definition) =>
+      definition.name === name &&
+      definition.disclaimsMcpServerTccResponsibility === true,
+  )?.displayName;
 };
 
 /**
@@ -1626,12 +1639,7 @@ export const supportedClients = (
   only?: SupportedClientName,
 ): readonly SetupClient[] => {
   const context = { home, platform, env, systemPaths };
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
-  const selected =
-    only === undefined
-      ? definitions
-      : definitions.filter(({ name }) => name === only);
-  return selected.map((definition) => {
+  const describe = (definition: ClientDefinition): SetupClient => {
     const pathErrorRow = (
       configPath: string,
       configPathError: string,
@@ -1741,7 +1749,10 @@ export const supportedClients = (
         `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
       );
     }
-  });
+  };
+  if (only === undefined) return definitions.map(describe);
+  const definition = definitionsByName.get(only);
+  return definition === undefined ? [] : [describe(definition)];
 };
 
 /**
@@ -1762,13 +1773,10 @@ export const resolveSupportedClients = async (
     systemPaths,
     ...(resources === undefined ? {} : { resources }),
   };
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
   const rows = supportedClients(home, platform, env, systemPaths);
   return Promise.all(
     rows.map(async (row) => {
-      const resolve = definitions.find(
-        ({ name }) => name === row.name,
-      )?.layeredLocation;
+      const resolve = definitionsByName.get(row.name)?.layeredLocation;
       if (resolve === undefined || row.configPathError !== undefined)
         return row;
       const location = await resolve(context);
@@ -1804,7 +1812,6 @@ export const clientSkillDirectories = (
   }[];
 } => {
   const unresolved: { client: string; path: string; detail: string }[] = [];
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
   const selected =
     clientIds === undefined
       ? [
@@ -1819,7 +1826,7 @@ export const clientSkillDirectories = (
   const sharedDirectory = appendCallerPath(home, ".agents/skills", platform);
   const destinations = new Map<string, { client: string; directory: string }>();
   for (const client of selected) {
-    const definition = definitions.find(({ name }) => name === client);
+    const definition = definitionsByName.get(client);
     if (definition === undefined && client !== "shared") {
       unresolved.push({
         client,

@@ -520,6 +520,68 @@ it("directs unsupported parent views to the evidence-json view", async () => {
   }
 });
 
+it("reads a summary's parent views through the summary's own evidence_id", async () => {
+  const { client, session } = await connect();
+  const parent = analysisViewJavaScriptEvidence(
+    analysisViewJavaScriptAnalysisWithSource(),
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = (source: unknown, view: unknown) =>
+    client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view },
+    });
+  const evidence = (response: Awaited<ReturnType<typeof read>>) => {
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return parseEvidence(response.structuredContent);
+  };
+  const retained = (id: string) => ({
+    kind: "retained-evidence",
+    evidence_id: id,
+  });
+  const summary = evidence(
+    await read(retained(parent.evidence_id), { kind: "summary" }),
+  );
+  expect(summary.normalized_result).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: parent.evidence_id,
+  });
+  const modules = {
+    kind: "javascript",
+    collection: "modules",
+    projection: "references",
+    where: { path: "renderer.js" },
+    limit: 1,
+  };
+  const direct = evidence(await read(retained(parent.evidence_id), modules));
+  for (const source of [
+    retained(summary.evidence_id),
+    { kind: "inline", evidence: summary },
+  ]) {
+    const view = evidence(await read(source, modules));
+    expect(view.evidence_links).toEqual([parent.evidence_id]);
+    expect(view.normalized_result).toEqual(direct.normalized_result);
+  }
+  // The exact record page still reads the summary itself.
+  const page = evidence(
+    await read(retained(summary.evidence_id), { kind: "evidence-json" }),
+  );
+  expect(
+    JSON.parse((page.normalized_result as { readonly text: string }).text),
+  ).toEqual(summary);
+
+  const { client: other } = await connect();
+  const orphan = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: { kind: "inline", evidence: summary }, view: modules },
+  });
+  expect(parseMcpToolError(orphan)).toMatchObject({
+    error: {
+      details: { reason: "missing", evidence_id: parent.evidence_id },
+    },
+  });
+});
+
 it("reads all JSON pages from retained Evidence without spending investigation storage", async () => {
   const parent = createEvidence(
     {
