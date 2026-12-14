@@ -3,8 +3,9 @@ import {
   collectEntriesWithCoverage,
 } from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
+import { Worker } from "node:worker_threads";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -353,5 +354,79 @@ describe("UnityFsArtifactReader member streams", () => {
         reader.open({ ...entry, adapterKey: "unityfs-entry:99" }),
       ).rejects.toMatchObject({ reason: "integrity" });
     });
+  });
+
+  it("rejects a member cancelled during LZMA worker termination without caching it, then caches a fresh read", async () => {
+    const expected = Buffer.from(
+      "unityfs lzma finalization payload ".repeat(16),
+    );
+    const bundle = buildUnityFs([{ path: "lzma-member.bin", data: expected }], {
+      blockCompression: 1,
+    });
+    let workersStarted = 0;
+    let workerTerminations = 0;
+    let terminationReached!: () => void;
+    const terminationReachedPromise = new Promise<void>((resolve) => {
+      terminationReached = resolve;
+    });
+    let releaseTermination!: () => void;
+    const releaseTerminationPromise = new Promise<void>((resolve) => {
+      releaseTermination = resolve;
+    });
+    const on = Worker.prototype.on;
+    const onSpy = vi.spyOn(Worker.prototype, "on").mockImplementation(function (
+      this: Worker,
+      event: string | symbol,
+      listener: (...args: unknown[]) => void,
+    ) {
+      if (event === "message") workersStarted += 1;
+      return on.call(this, event, listener);
+    });
+    const terminate = Worker.prototype.terminate;
+    const terminateSpy = vi
+      .spyOn(Worker.prototype, "terminate")
+      .mockImplementation(async function (this: Worker) {
+        workerTerminations += 1;
+        if (workerTerminations === 1) {
+          terminationReached();
+          await releaseTerminationPromise;
+        }
+        return await terminate.call(this);
+      });
+
+    try {
+      await withReader(bundle, async (reader) => {
+        const [entry] = await collectEntries(reader);
+        if (entry === undefined) throw new Error("expected one entry");
+
+        const controller = new AbortController();
+        const reason = new Error("abort during worker termination");
+        const firstRead = buffer(await reader.open(entry, controller.signal));
+        void firstRead.catch(() => undefined);
+
+        await terminationReachedPromise;
+        controller.abort(reason);
+        releaseTermination();
+
+        await expect(firstRead).rejects.toMatchObject({
+          reason: "cancelled",
+          cause: reason,
+        });
+        expect(workersStarted).toBe(1);
+        expect(workerTerminations).toBe(1);
+
+        const secondBytes = await buffer(await reader.open(entry));
+        expect(secondBytes.equals(expected)).toBe(true);
+        expect(workersStarted).toBe(2);
+
+        const thirdBytes = await buffer(await reader.open(entry));
+        expect(thirdBytes.equals(expected)).toBe(true);
+        expect(workersStarted).toBe(2);
+      });
+    } finally {
+      releaseTermination();
+      terminateSpy.mockRestore();
+      onSpy.mockRestore();
+    }
   });
 });
