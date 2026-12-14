@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import { z } from "zod";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
@@ -16,8 +17,9 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/** Hard ceiling on the caller-selected input read budget. */
-export const MAX_INSPECT_NATIVE_BUILD_PROVENANCE_FILE_BYTES = 536870912;
+/** Whole-file Latin-1 conversion must fit the active runtime's string representation. */
+export const MAX_INSPECT_NATIVE_BUILD_PROVENANCE_FILE_BYTES =
+  bufferConstants.MAX_STRING_LENGTH;
 /** `max_file_bytes` of `inspect_native_build_provenance`. */
 export const NATIVE_BUILD_PROVENANCE_FILE_BYTES = {
   minimum: 64,
@@ -32,7 +34,11 @@ export const nativeBuildProvenanceFileLimit = (effectiveValue: number) =>
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
     effectiveValue,
   );
-/** Caller-selected collection allowance; delivery pages remain independent. */
+/**
+ * The caller chooses retention; the safe-integer maximum protects count precision.
+ * The default remains bounded. Raising it explicitly trades memory for recovery;
+ * an arbitrary operational ceiling would make later findings unrecoverable again.
+ */
 export const NATIVE_BUILD_PROVENANCE_FINDINGS = {
   minimum: 1,
   maximum: Number.MAX_SAFE_INTEGER,

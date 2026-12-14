@@ -65,14 +65,20 @@ releases, and the Rich header checksum is not validated. Only structurally valid
 
 ## Limits
 
-The default read budget is 64 MiB (`max_file_bytes`, ceiling 512 MiB), and
-`max_structure_bytes` bounds the ELF section directory and Mach-O load
-commands (default 16 MiB). The per-call max_findings allowance defaults to 16,384 distinct findings.
-Findings past that allowance, repeats included, are counted in
-`omitted_findings` and `coverage.status` is `partial`. Values and versions longer than 256 characters are cut,
-ending in "…"; findings are still told apart by their full text.
-To recover omitted findings, rerun with a larger max_findings value (CLI: --max-findings), then use offset and limit to page through the retained result. The report records the effective allowance; paging alone does not recover unretained findings. A changed
-file is refused. A malformed container header returns no partial report; a
-malformed attribute section or load command marks only that source `malformed`
-and keeps the other findings. Universal Mach-O files are unsupported; select a
-thin slice first. The image is never executed.
+The default read budget is 64 MiB. The maximum for `max_file_bytes` is the runtime's
+string capacity (536,870,888 bytes with the pinned Node.js version), because the
+catalog scanner converts the admitted file to Latin-1 text. `max_structure_bytes` bounds
+the ELF section directory and Mach-O load commands (default 16 MiB).
+
+The per-call `max_findings` allowance defaults to 16,384 distinct findings.
+Findings past that allowance, repeats included, are counted in `omitted_findings`, and
+coverage is partial. Raise `max_findings` (CLI: `--max-findings`), rerun the inspection,
+then use `offset` and `limit` to page through the retained result. The report
+records the effective allowance. Raising it retains more rows in memory; increase it gradually for large images. Paging alone does not recover unretained findings.
+
+Values and versions longer than 256 characters are cut, ending in "…";
+findings are still told apart by their full text. A changed file is refused.
+A malformed container header returns no partial report. A malformed attribute
+section or load command marks only that source malformed and keeps the other
+findings. Universal Mach-O files are unsupported; select a thin slice first.
+The image is never executed.

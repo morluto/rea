@@ -56,8 +56,8 @@ const findRichHeader = (reader: BinaryReader, end: number) => {
   let header: { dans: number; rich: number; key: number } | undefined;
   if (!sawRich || counts[0]! + counts[1]! === 0) return { sawRich, header };
 
-  // Valid 16-byte starts cannot overlap. Eight bytes per start bounds the
-  // index to half the stub size, avoiding one heap object per candidate.
+  // Valid starts are at least 12 bytes apart. Eight bytes per start keeps
+  // the index below the stub size, avoiding one heap object per candidate.
   // Separate alignment lanes keep the intervening records eight-byte aligned.
   const starts = [
     new BigUint64Array(counts[0]!),
