@@ -1,5 +1,6 @@
 import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
 import { fileStringsSummaryViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
+import { rokuPackageSummaryViewResultSchema } from "./summarySchemas/rokuPackageSummarySchema.js";
 import { z } from "zod";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -194,6 +195,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_native_instruction: null,
   read_bytes: nativeByteReadSummaryViewResultSchema,
   inspect_file_strings: fileStringsSummaryViewResultSchema,
+  inspect_roku_package: rokuPackageSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };
