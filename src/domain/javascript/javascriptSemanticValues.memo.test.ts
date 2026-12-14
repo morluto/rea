@@ -17,6 +17,8 @@ import {
   clearSemanticValueCaches,
   evaluateSemanticBinding,
   evaluateSemanticExpression,
+  evaluateSemanticExpressionBeforeInvocation,
+  semanticValueDefinitelyNullish,
   evaluateSemanticProvenance,
 } from "./javascriptSemanticValues.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
@@ -565,3 +567,80 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([false, true])(
+  "keeps pre-invocation value queries separate from ordinary caches (prewarm: %s)",
+  (prewarm) => {
+    const parsed = parseJavaScriptSource(
+      "export {}; const opts={get:undefined}; consume(opts);",
+      "options.mjs",
+    );
+    if (parsed === null) throw new Error("Expected source");
+    const index = completeSemanticSteps(
+      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+    );
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    let checked = false;
+    traverseJavaScriptAst(parsed.program, {
+      enter(node) {
+        if (
+          node.type !== "CallExpression" ||
+          node.callee.type !== "Identifier" ||
+          node.callee.name !== "consume"
+        )
+          return;
+        const argument = node.arguments[0];
+        if (argument?.type !== "Identifier")
+          throw new Error("Expected argument");
+        const ordinary = () =>
+          evaluateSemanticExpression(argument, index.bindings, node, "query");
+        if (prewarm) expect(ordinary().status).toBe("unknown");
+        const value = evaluateSemanticExpressionBeforeInvocation(
+          argument,
+          index.bindings,
+          node,
+        );
+        expect(value.status).toBe("object");
+        expect(semanticValueDefinitelyNullish(property(value, "get"))).toBe(
+          true,
+        );
+        expect(ordinary().status).toBe("unknown");
+        checked = true;
+      },
+    });
+    expect(checked).toBe(true);
+  },
+);
+
+it("preserves an earlier call escape before a later invocation", () => {
+  const parsed = parseJavaScriptSource(
+    "export {}; const opts={get:false}; consume(opts); consume(opts);",
+    "repeated-options.mjs",
+  );
+  if (parsed === null) throw new Error("Expected source");
+  const index = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+  );
+  completeSemanticSteps(index.indexMemberMutationFactsSteps());
+  const statuses: string[] = [];
+  traverseJavaScriptAst(parsed.program, {
+    enter(node) {
+      if (
+        node.type !== "CallExpression" ||
+        node.callee.type !== "Identifier" ||
+        node.callee.name !== "consume"
+      )
+        return;
+      const argument = node.arguments[0];
+      if (argument?.type !== "Identifier") throw new Error("Expected argument");
+      statuses.push(
+        evaluateSemanticExpressionBeforeInvocation(
+          argument,
+          index.bindings,
+          node,
+        ).status,
+      );
+    },
+  });
+  expect(statuses).toEqual(["object", "unknown"]);
+});
