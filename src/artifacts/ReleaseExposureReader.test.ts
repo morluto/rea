@@ -2658,8 +2658,9 @@ describe("ReleaseExposureReader source spellings", () => {
     expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
   });
 
+  // POSIX resolves the parent after following the link. Win32 resolves it lexically.
   it.skipIf(process.platform === "win32")(
-    "keeps symlink traversal in a selected directory path",
+    "preserves POSIX symlink parent traversal in a selected directory path",
     async () => {
       const root = await createTestTempDirectory("rea-release-exposure-link-");
       await mkdir(join(root, "real", "child"), { recursive: true });
