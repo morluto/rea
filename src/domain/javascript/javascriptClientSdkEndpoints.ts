@@ -254,6 +254,7 @@ export const resolveBundleClientSdkFindings = <
         readonly ambiguous?: false;
       }
     | { readonly ambiguous: true }
+    | { readonly nonClient: true }
     | undefined => {
     if (specifier === undefined || importedName === undefined) return undefined;
     const initialTarget = resolveRelativeUnitId(
@@ -284,19 +285,12 @@ export const resolveBundleClientSdkFindings = <
       const visitKey = compositeKey([current.unitId, current.name]);
       if (visited.has(visitKey)) continue;
       visited.add(visitKey);
+      // A namespace object is not one of the client values it exports.
+      if (current.name === "*") return { nonClient: true };
       const exportsMap = exportedByUnit.get(current.unitId)?.get(profile);
       if (exportsMap !== undefined) {
         if (exportsMap.has(current.name)) {
           const exported = exportsMap.get(current.name)!;
-          bindings.set(compositeKey([current.unitId, exported.bindingId]), {
-            sourceId: current.unitId,
-            origin: exported.origin,
-            matchedClient: true,
-          });
-          continue;
-        }
-        if (current.name === "*" && exportsMap.size === 1) {
-          const exported = exportsMap.values().next().value!;
           bindings.set(compositeKey([current.unitId, exported.bindingId]), {
             sourceId: current.unitId,
             origin: exported.origin,
@@ -381,24 +375,26 @@ export const resolveBundleClientSdkFindings = <
       : value;
 
   return units.map((unit) => {
-    const endpoints = unit.endpoints.map((endpoint) => {
+    const endpoints = unit.endpoints.flatMap((endpoint) => {
       if (
         endpoint.sdk_profile === undefined ||
         endpoint.binding_evidence === undefined
       )
         return endpoint;
       const profile = endpoint.sdk_profile;
+      const literalFactory =
+        endpoint.binding_evidence.origin_source === "literal-factory";
+      if (literalFactory) return endpoint;
       const resolvedImport = resolveImportedExport(
         unit.id,
         profile,
         endpoint.binding_evidence.import_specifier,
         endpoint.binding_evidence.imported_name,
       );
+      if (resolvedImport !== undefined && "nonClient" in resolvedImport)
+        return [];
       if (resolvedImport?.ambiguous === true) return endpoint;
       const bundleOrigin = uniqueOriginFor(profile);
-      const literalFactory =
-        endpoint.binding_evidence.origin_source === "literal-factory";
-      if (literalFactory) return endpoint;
 
       const resolvedClientImport =
         resolvedImport !== undefined && resolvedImport.matchedClient
@@ -456,7 +452,11 @@ export const resolveBundleClientSdkFindings = <
         deferred.import_specifier,
         deferred.imported_name,
       );
-      if (resolvedImport === undefined || resolvedImport.ambiguous === true)
+      if (
+        resolvedImport === undefined ||
+        "nonClient" in resolvedImport ||
+        resolvedImport.ambiguous === true
+      )
         continue;
       // Table `.from(...)` chains require a proven exported client binding across chunks;
       // `.rpc(...)` also accepts an imported binding from a chunk carrying Supabase runtime markers.

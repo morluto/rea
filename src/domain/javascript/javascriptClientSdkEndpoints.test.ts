@@ -1015,3 +1015,60 @@ it.each([
       .promotedCalls,
   ).toEqual([]);
 });
+
+it.each([
+  'import * as db from "./client.js";',
+  'import { namespace as db } from "./barrel.js";',
+])(
+  "does not promote a module namespace into its single client export: %s",
+  (declaration) => {
+    const sources = [
+      [
+        "client.js",
+        'import { createClient } from "@supabase/supabase-js"; export const db = createClient("https://project.supabase.co", "public-fixture-key");',
+      ],
+      ["barrel.js", 'export * as namespace from "./client.js";'],
+      [
+        "consumer.js",
+        declaration +
+          ' db.rpc("namespace_only"); db.from("namespace_rows").select("*");',
+      ],
+      [
+        "named.js",
+        'import { db } from "./client.js"; db.rpc("named_client"); db.from("named_rows").select("*");',
+      ],
+      [
+        "factory.js",
+        'import * as sdk from "@supabase/supabase-js"; const db = sdk.createClient("https://other.supabase.co", "public-fixture-key"); db.rpc("factory_client");',
+      ],
+    ];
+    const units = sources.map(([id, source]) => {
+      const result = analyzeJavaScriptStaticSource(source!);
+      return {
+        id: id!,
+        endpoints: result.endpoints,
+        sdkClients: result.sdk_clients ?? [],
+        deferredCalls: result.deferred_sdk_calls ?? [],
+      };
+    });
+    const resolved = resolveBundleClientSdkFindings(units);
+    const namespace = resolved.find((unit) => unit.id === "consumer.js")!;
+    expect([...namespace.endpoints, ...namespace.promotedCalls]).toEqual([]);
+    const named = resolved.find((unit) => unit.id === "named.js")!;
+    expect(
+      named.promotedCalls.map((call) => call.resolvedValue).sort(),
+    ).toEqual([
+      "https://project.supabase.co/rest/v1/named_rows",
+      "https://project.supabase.co/rest/v1/rpc/named_client",
+    ]);
+    const factory = resolved.find((unit) => unit.id === "factory.js")!;
+    expect(factory.endpoints).toContainEqual(
+      expect.objectContaining({
+        value: "https://other.supabase.co/rest/v1/rpc/factory_client",
+        binding_evidence: expect.objectContaining({
+          origin_source: "literal-factory",
+        }),
+      }),
+    );
+  },
+);
