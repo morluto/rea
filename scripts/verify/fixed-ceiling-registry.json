@@ -413,19 +413,13 @@
     "name": {
       "class": "pending",
       "issue": 14235,
-      "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
+      "reason": "The IL2CPP Ghidra seed limits are a resource policy."
     }
   },
   "src/il2cpp/Il2cppMetadataProvider.ts": {
-    "\"The IL2CPP native-link allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
-    },
-    "\"the fixed IL2CPP input allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "IL2CPP metadata input, native-link candidate and Ghidra seed allowances are resource policies; the ELF pointer index became max_native_index_bytes."
+    "\"The IL2CPP type-nesting allowance\"": {
+      "class": "representation",
+      "reason": "Bounds recursive generator depth (TYPE_DEPTH = 64 frames) in Il2cppBinaryTypes.ts to prevent unbounded JavaScript call-stack recursion on deeply nested Il2CppType graphs."
     }
   },
   "src/javascript/analysis/JavaScriptAnalysisTransfer.ts": {
@@ -543,13 +537,6 @@
       "class": "pending",
       "issue": 14235,
       "reason": "The 16 MiB symbol-name text decoded for one returned page is a resource policy; a smaller page (limit) stays within it."
-    }
-  },
-  "src/native/hardening/BinaryHardeningProvider.ts": {
-    "\"The binary hardening table-entry allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The ELF dynamic table entry count is a resource policy; symbol-table excess already degrades to unresolved rows."
     }
   },
   "src/native/parsers/lipo.ts": {

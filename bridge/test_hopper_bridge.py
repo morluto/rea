@@ -490,10 +490,15 @@ class HopperBridgeAuthTest(unittest.TestCase):
         ) + "\n"
 
     def test_oversized_first_frame_is_refused_before_dispatch(self):
-        big = self.frame(1, self.TOKEN, params={"blob": "x" * 8192})
-        replies, dispatched = self.serve([big])
+        # An unterminated frame crosses the 4096-byte limit at the next byte.
+        # Sending beyond that point races the server closing the connection.
+        replies, dispatched = self.serve([b"x" * 4097], expect_closed=True)
         self.assertEqual(dispatched, [])
-        self.assertIn("error", replies[0])
+        self.assertEqual(replies[0]["error"], {
+            "code": -32000,
+            "type": "invalid_request",
+            "message": "Bridge authentication frame exceeds the 4096-byte limit",
+        })
 
     def test_rejected_first_frame_releases_the_connection(self):
         for frame, error_type in [

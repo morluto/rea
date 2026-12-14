@@ -213,6 +213,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     electronCandidateBindings: electronIdentity.candidateBindings,
     electronExportIntact: electronIdentity.intactExport,
     electronInvocationPath: electronIdentity.invocationPath,
+    electronBoundCallable: electronIdentity.boundCallable,
     electronAppPathChangePossible: electronIdentity.mayChangeAppPath,
     electronCandidateAppPathChangePossible:
       electronIdentity.candidateMayChangeAppPath,
