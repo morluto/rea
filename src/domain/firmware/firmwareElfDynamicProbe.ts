@@ -227,15 +227,24 @@ const REQUIRED_DYNAMIC_TAG_INDEX = new Map<number, 0 | 1 | 2 | 3>([
   [DT_SYMENT, 3],
 ]);
 
+interface RecognizedDynamicTable {
+  readonly end: number;
+  readonly entries: DynamicEntry[] | undefined;
+}
+
 /** Reuse bounded decoded windows across overlapping candidate starts. */
 const createDynamicTableRecognizer = (
   bytes: Buffer,
   fileBytes: number,
-): ((offset: number, layout: Layout) => DynamicEntry[] | undefined) => {
+): ((
+  offset: number,
+  layout: Layout,
+  retainEntries: boolean,
+) => RecognizedDynamicTable | undefined) => {
   const windows = new Map<Layout, Map<number, DynamicTableWindow>>();
   const requiredIndices = [0, 1, 2, 3] as const;
   const maximumStringBytes = BigInt(fileBytes);
-  return (offset, layout) => {
+  return (offset, layout, retainEntries) => {
     let alignments = windows.get(layout);
     if (alignments === undefined) {
       alignments = new Map();
@@ -256,8 +265,8 @@ const createDynamicTableRecognizer = (
       window.entries.shift();
     while ((window.stops.peek()?.offset ?? Infinity) < offset)
       window.stops.shift();
-    const end = offset + MAX_DYNAMIC_ENTRIES * layout.dyn;
-    while (window.nextOffset < end) {
+    const windowEnd = offset + MAX_DYNAMIC_ENTRIES * layout.dyn;
+    while (window.nextOffset < windowEnd) {
       const at = window.nextOffset;
       const requiredBefore: RequiredDynamicCounts = [...window.required];
       let entry: DynamicEntry | undefined;
@@ -300,14 +309,16 @@ const createDynamicTableRecognizer = (
     for (const index of requiredIndices)
       if (terminal.requiredBefore[index] - first.requiredBefore[index] !== 1)
         return undefined;
-    // Rejected candidates need no materialized entry list.
+    const end = terminal.offset + layout.dyn;
+    if (!retainEntries) return { end, entries: undefined };
+    // The scanner advances past this terminator, so consume only the retained table.
     const entries: DynamicEntry[] = [];
-    for (const cached of window.entries.toArray()) {
-      if (cached.offset === terminal.offset) break;
-      if (cached.entry === undefined) return undefined;
+    while (window.entries.peek()?.offset !== terminal.offset) {
+      const cached = window.entries.shift();
+      if (cached?.entry === undefined) return undefined;
       entries.push(cached.entry);
     }
-    return entries;
+    return { end, entries };
   };
 };
 
@@ -993,11 +1004,15 @@ export const scanElfDynamicTables = async (
       offset += 4;
       continue;
     }
-    let matched: { layout: Layout; entries: DynamicEntry[] } | undefined;
+    let matched: { layout: Layout; table: RecognizedDynamicTable } | undefined;
     for (const layout of layouts) {
-      const entries = readDynamicTable(offset, layout);
-      if (entries !== undefined) {
-        matched = { layout, entries };
+      const table = readDynamicTable(
+        offset,
+        layout,
+        tables.length < MAX_RETAINED_DYNAMIC_TABLES,
+      );
+      if (table !== undefined) {
+        matched = { layout, table };
         break;
       }
     }
@@ -1005,12 +1020,14 @@ export const scanElfDynamicTables = async (
       offset += 4;
       continue;
     }
-    const { layout, entries } = matched;
-    const end = offset + (entries.length + 1) * layout.dyn;
+    const {
+      layout,
+      table: { entries, end },
+    } = matched;
     total += 1;
     // Tables past the retained ones are only counted, so their load bases
     // are not searched.
-    if (tables.length === MAX_RETAINED_DYNAMIC_TABLES) {
+    if (entries === undefined) {
       offset = end;
       continue;
     }

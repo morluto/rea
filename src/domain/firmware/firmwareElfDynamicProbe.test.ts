@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BinaryReader } from "../binaryContainer.js";
+import { FifoQueue } from "../../kernel/FifoQueue.js";
 import { scanElfDynamicTables } from "./firmwareElfDynamicProbe.js";
 import { scanFirmwareArchitectureCandidates } from "./firmwareArchitectureScanner.js";
 
@@ -799,8 +800,21 @@ it("observes queued cancellation when consecutive tables jump across checkpoints
     cancelled = true;
   });
   await expect(pending).rejects.toBe(reason);
-  const complete = await scanElfDynamicTables(bytes, bytes.length);
-  expect(complete.total).toBe(2000);
-  expect(complete.items).toHaveLength(8);
-  expect(complete.omitted).toBe(1992);
+  const copies = vi.spyOn(FifoQueue.prototype, "toArray");
+  try {
+    const complete = await scanElfDynamicTables(bytes, bytes.length);
+    expect(complete.total).toBe(2000);
+    expect(complete.items).toHaveLength(8);
+    expect(complete.omitted).toBe(1992);
+    expect(copies).not.toHaveBeenCalled();
+    for (const item of complete.items)
+      expect(item.entries.map((entry) => entry.tag)).toEqual([
+        "SYMTAB",
+        "STRTAB",
+        "STRSZ",
+        "SYMENT",
+      ]);
+  } finally {
+    copies.mockRestore();
+  }
 });
