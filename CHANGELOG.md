@@ -198,7 +198,7 @@
 
 - Update ws to patched 8.23.2 and refresh Knip and development minimatch dependencies. [#16907](https://github.com/morluto/rea/pull/16907).
 
-- Update the checkout's optional Frida dependency chain to `minimatch` 11.0.10 and its release tooling to `css-what` 8.1.0.
+- Update the checkout's optional Frida dependency chain to `minimatch` 11.0.10 and its release tooling to `css-what` 8.1.0. Preserve the Frida pin when preparing the runtime archive.
 
 - Preserve explicitly filtered CLI results and complete error details on terminal destinations. [#18586](https://github.com/morluto/rea/pull/18586). Thanks @ShuaixinHuang.
 
