@@ -286,11 +286,17 @@ const inspectSource = async (
           properties: input.max_form_properties - budget.properties,
         },
       },
-      packer_sections: image.sections
-        .map((section) => section.name)
-        .filter(
-          (name): name is string => name !== null && PACKER_SECTIONS.has(name),
+      // Headers may repeat a name; each is reported once, in header order.
+      packer_sections: [
+        ...new Set(
+          image.sections
+            .map((section) => section.name)
+            .filter(
+              (name): name is string =>
+                name !== null && PACKER_SECTIONS.has(name),
+            ),
         ),
+      ],
     };
     return {
       artifact,

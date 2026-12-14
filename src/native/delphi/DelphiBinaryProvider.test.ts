@@ -491,6 +491,29 @@ describe("Delphi binary provider", () => {
     });
   });
 
+  it("names each packer section once when headers repeat it", async () => {
+    const bytes = delphiPeFixture({}).bytes;
+    const pe = bytes.readUInt32LE(60);
+    const count = bytes.readUInt16LE(pe + 6);
+    const table = pe + 24 + bytes.readUInt16LE(pe + 20);
+    const names = ["UPX1", "UPX0", "UPX1", "UPX1"];
+    for (const [index, name] of names.entries()) {
+      const header = table + 40 * (count + index);
+      expect(bytes.subarray(header, header + 40).equals(Buffer.alloc(40))).toBe(
+        true,
+      );
+      bytes.write(name, header, "ascii");
+      bytes.writeUInt32LE(0x1000, header + 8);
+      bytes.writeUInt32LE(0x100000 + 0x1000 * index, header + 12);
+      bytes.writeUInt32LE(0xe0000080, header + 36);
+    }
+    bytes.writeUInt16LE(count + names.length, pe + 6);
+    const result = await inspect(bytes);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.packer_sections).toEqual(["UPX1", "UPX0"]);
+    expect(result.value.verdict.basis).toContain("(UPX1, UPX0)");
+  });
+
   it("reports no class from a code section that a zero-filled section overlaps", async () => {
     const { bytes, codeRva } = application();
     // A third section with no raw data claims the code section's addresses.
