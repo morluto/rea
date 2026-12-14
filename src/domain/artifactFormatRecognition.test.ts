@@ -13,6 +13,7 @@ import {
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
+import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
 import {
   dotnetResourcesFile,
@@ -85,6 +86,17 @@ it.each([false, true])("recognizes WARC version lines with gzip=%s", (gzip) => {
   expect(recognize(gzip ? gzipSync(bytes) : bytes)).toMatchObject(
     recognizedFormat("warc"),
   );
+});
+
+it("checks a split gzip prefix as tar before accepting a WARC version line", () => {
+  const first = gzipSync("WARC/1.1 ");
+  const tar = tarHeader({ name: "WARC/1.1 report", zeroMetadata: true }, 0);
+  expect(
+    recognize(Buffer.concat([first, gzipSync(tar.subarray(9))])),
+  ).toMatchObject(recognizedFormat("tar"));
+  expect(
+    recognize(Buffer.concat([gzipSync("WAR"), gzipSync("C/1.1\r\n")])),
+  ).toMatchObject(recognizedFormat("warc"));
 });
 
 it.each(["WARC/1.", "WARC/not-a-version\r\n", "ordinary text\r\n"])(
@@ -446,6 +458,12 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   expect(recognize(mixedAndroidSparseImage())).toMatchObject(
     recognizedFormat("android-sparse-image"),
   );
+});
+
+it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+  const hermes = hermesBytecodeFixture();
+  expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));
+  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
 });
 
 it("recognizes Android super geometry in raw images and templates", () => {
