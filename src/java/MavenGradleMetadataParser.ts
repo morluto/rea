@@ -580,12 +580,20 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   }
   admit("dependency_rows", limits.dependency_rows, rowCount);
   let exclusions = 0;
+  let rejectedVersions = 0;
   for (const { rows } of variants)
     for (const collection of rows)
-      for (const row of collection)
-        if (isRecord(row))
-          exclusions += gradleArray(row.excludes, "excludes").length;
+      for (const row of collection) {
+        if (!isRecord(row)) continue;
+        exclusions += gradleArray(row.excludes, "excludes").length;
+        if (isRecord(row.version))
+          rejectedVersions += gradleArray(
+            row.version.rejects,
+            "version.rejects",
+          ).length;
+      }
   admit("exclusions", limits.exclusions, exclusions);
+  admit("rejected_versions", limits.rejected_versions, rejectedVersions);
   const dependencies: MavenGradleDependency<"variant-dependencies">[] = [];
   const dependency_management: MavenGradleDependency<"variant-constraints">[] =
     [];
