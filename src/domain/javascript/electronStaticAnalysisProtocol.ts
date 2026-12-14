@@ -269,10 +269,18 @@ const addProtocol = (
   const located = input.located ?? input.node;
   const scheme = schemeValue(context, input.scheme, located);
   if (scheme.status === "dynamic") context.accumulator.unknownFindings += 1;
+  // Electron has always intercepted HTTP and HTTPS in handle(). The file
+  // scheme joined in Electron 25.3, and static call sites have no version.
+  const role =
+    input.api === "handle" &&
+    scheme.status === "literal" &&
+    (scheme.value === "http" || scheme.value === "https")
+      ? "interceptor"
+      : input.role;
   const finding: ElectronProtocolFinding = {
     ...electronCandidateAuthority(input.node.callee, context),
     api: input.api,
-    role: input.role,
+    role,
     scheme,
     session: input.session,
     enabled_privileges: input.privileges ?? null,

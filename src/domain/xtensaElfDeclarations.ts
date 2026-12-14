@@ -1,3 +1,4 @@
+import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "./binaryContainer.js";
 import type { XtensaInfoDeclarations } from "./binaryTargetTypes.js";
 import {
   readElfTableDeclarations,
@@ -20,7 +21,7 @@ import {
 const SHT_NOTE = 7;
 const SHT_STRTAB = 3;
 /** The structural budget the shared ELF section directory applies to names. */
-const NAME_BYTES = 16 * 1024 * 1024;
+const NAME_BYTES = DEFAULT_NATIVE_STRUCTURE_BYTES;
 /** One name scan, as the section directory bounds it. */
 const NAME_SCAN_BYTES = 65536;
 /** The declaration reader's largest request; its window is reused after each. */
