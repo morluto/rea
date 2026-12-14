@@ -83,6 +83,8 @@ it.each([
   ["rows[1,].name", ["second", "third"]],
   ["rows[-1,].name", ["third"]],
   ["rows[,2].name", ["first", "second"]],
+  ["rows[-9,2].name", ["first", "second"]],
+  ["rows[2,1].name", []],
   ["rows[].name", ["first", "second", "third"]],
   ["rows[-4].name", []],
   ["rows[3].name", []],
@@ -633,6 +635,11 @@ it.each([
 it("retains sparse slice positions while ignoring an absent explicit index", async () => {
   const rows = new Array(3);
   rows[2] = { value: 3 };
+  expect(
+    JSON.parse(await runFilteredCli({ rows }, "json", "rows[1,]")),
+  ).toEqual({
+    rows: [null, { value: 3 }],
+  });
   expect(
     JSON.parse(
       await runFilteredCli(

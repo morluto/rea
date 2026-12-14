@@ -1071,6 +1071,9 @@ const projectArraySlices = (
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
   const selected = new Map<number, OutputFilterPath[]>();
+  let slice:
+    | { start: number; end: number; siblings: readonly OutputFilterPath[] }
+    | undefined;
   for (const path of paths) {
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
@@ -1100,14 +1103,20 @@ const projectArraySlices = (
     }
     const start = normalizeSliceIndex(segment.start, source.length);
     const end = normalizeSliceIndex(segment.end, source.length);
+    // A single slice is already in source order with one shared projection.
+    if (paths.length === 1) {
+      slice = { start, end, siblings: [tail] };
+      break;
+    }
     for (let index = start; index < end; index += 1)
       appendToMapList(selected, index, tail);
   }
   const result: unknown[] = [];
-  for (const index of [...selected.keys()].sort(
-    (left, right) => left - right,
-  )) {
-    const siblings = selected.get(index)!;
+  const indices = [...selected.keys()].sort((left, right) => left - right);
+  const end = slice?.end ?? indices.length;
+  for (let at = slice?.start ?? 0; at < end; at += 1) {
+    const index = slice === undefined ? indices[at]! : at;
+    const siblings = slice?.siblings ?? selected.get(index)!;
     const item = source[index];
     if (siblings.some((path) => path.length === 0)) {
       result.push(item === undefined ? null : item);
