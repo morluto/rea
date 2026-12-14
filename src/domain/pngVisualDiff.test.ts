@@ -99,12 +99,16 @@ describe("PNG visual diff", () => {
     transparent.writeUInt16BE(20, 2);
     transparent.writeUInt16BE(30, 4);
     const rgb = createWebScreenshotArtifact(
-      encodePng(2, 1, [0, 10, 20, 30, 10, 20, 31], {
+      encodePng(4, 1, [0, 10, 20, 30, 11, 20, 30, 10, 21, 30, 10, 20, 31], {
         colorType: 2,
         transparency: transparent,
       }),
     );
-    const rgba = artifact(2, 1, [10, 20, 30, 0, 10, 20, 31, 255]);
+    const rgba = artifact(
+      4,
+      1,
+      [10, 20, 30, 0, 11, 20, 30, 255, 10, 21, 30, 255, 10, 20, 31, 255],
+    );
     expect(compareFixture({ before: rgb, after: rgba })).toMatchObject({
       status: "identical",
       changed_pixels: 0,
