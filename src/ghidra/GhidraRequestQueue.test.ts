@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { ghidraCancelGraceFacts } from "../config/ghidraCancelGrace.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -698,5 +699,103 @@ describe("Ghidra request queue interruptible cancellation", () => {
       error: { kind: "cancelled", cancellation: { reason: null } },
     });
     expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("settles a cancelled queued request even when an earlier listener stops propagation", async () => {
+    const { queue, execution, executed, stop } = interruptibleQueue(60_000);
+    const active = queue.run("decompile", {}, {});
+    const queuedController = new AbortController();
+    const reason = new Error("queued propagation stopped");
+    queuedController.signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    let queuedSettled = false;
+    const queued = queue
+      .run("queued", {}, { signal: queuedController.signal })
+      .then((result) => {
+        queuedSettled = true;
+        return result;
+      });
+    const next = queue.run("next", {}, {});
+
+    queuedController.abort(reason);
+    await nextTurn();
+    expect(queuedSettled).toBe(true);
+    expect(getEventListeners(queuedController.signal, "abort")).toEqual([]);
+    await expect(queued).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "cancelled", cancellation: { reason } },
+    });
+
+    execution.release(ok("done"));
+    await expect(active).resolves.toEqual(ok("done"));
+    await expect(next).resolves.toEqual(ok({ method: "next" }));
+    expect(executed.map(({ method }) => method)).toEqual(["decompile", "next"]);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("closes the session when a non-interruptible active request is cancelled past stopImmediatePropagation", async () => {
+    const { queue, execution, cleanup, executed, stop } =
+      interruptibleQueue(60_000);
+    const controller = new AbortController();
+    const reason = new Error("active propagation stopped");
+    controller.signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    const active = queue.run("rename", {}, { signal: controller.signal });
+    let queuedSettled = false;
+    const queued = queue.run("queued", {}, {}).then((result) => {
+      queuedSettled = true;
+      return result;
+    });
+
+    controller.abort(reason);
+    await nextTurn();
+    expect(queuedSettled).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+    await expect(queued).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "process" },
+    });
+
+    execution.release(ok(null));
+    cleanup.release(ok(null));
+    await expect(active).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "cancelled", cancellation: { reason } },
+    });
+    expect(executed.map(({ method }) => method)).toEqual(["rename"]);
+  });
+
+  it("interrupts an active request cleanly past stopImmediatePropagation within the cancel grace", async () => {
+    const { queue, execution, executed, stop } = interruptibleQueue(60_000);
+    const controller = new AbortController();
+    const reason = new Error("interrupt propagation stopped");
+    controller.signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    const active = queue.run("decompile", {}, { signal: controller.signal });
+    const queued = queue.run("next", {}, {});
+
+    controller.abort(reason);
+    expect(executed[0]?.options.interrupt?.aborted).toBe(true);
+    expect(executed[0]?.options.interrupt?.reason).toBe(reason);
+    expect(stop).not.toHaveBeenCalled();
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+
+    execution.release(ok(null));
+    await expect(active).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "cancelled", cancellation: { reason } },
+    });
+    await expect(queued).resolves.toEqual(ok({ method: "next" }));
+    expect(executed.map(({ method }) => method)).toEqual(["decompile", "next"]);
   });
 });
