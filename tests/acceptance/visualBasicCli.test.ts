@@ -41,7 +41,7 @@ cliTest(
     ).toEqual([
       ["frmMain", "form"],
       ["modMain", "module"],
-      ["clsThing", "class"],
+      ["clsThing", "interface-object"],
     ]);
     expect(evidence.parameters).toEqual({ path });
     expect(evidence.subject?.identity).toMatchObject({ format: "pe" });

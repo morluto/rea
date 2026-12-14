@@ -49,16 +49,16 @@ export const VB_NAME_MAX_BYTES = 1024;
 export const VB_RUNTIME_DLLS = ["MSVBVM60.DLL", "MSVBVM50.DLL"] as const;
 export const VB_RUNTIME_ENTRY = "ThunRTMain";
 /**
- * Export ordinals of ThunRTMain, for images that import it by ordinal. Only
- * MSVBVM60's ordinal (100) has been checked against the DLL's export table.
+ * Export ordinals of ThunRTMain in the VB5 and VB6 runtime export tables.
  */
 export const VB_RUNTIME_ENTRY_ORDINALS: Readonly<Record<string, number>> = {
   "MSVBVM60.DLL": 100,
+  "MSVBVM50.DLL": 100,
 };
 
 /** Object type flag: the object exposes a COM interface (classes, forms). */
 export const VB_OBJECT_HAS_INTERFACE = 0x02;
-/** Object type flag: the object is visual (forms and other designers). */
+/** Object type flag: the object is a Form. Other designers use different bits. */
 export const VB_OBJECT_IS_VISUAL = 0x80;
 
 /** `max_objects`: public object descriptors examined. */
@@ -161,6 +161,8 @@ export const VB_ISSUE_REASONS = [
   "imports_unreadable",
   /** Imports claiming the called slot name different targets, so the runtime call stays unresolved. */
   "conflicting_imports",
+  /** The runtime uses a method layout this static reader does not decode. */
+  "unsupported_layout",
 ] as const;
 
 /** A pointer or structure that did not validate; what it would have held is unknown. */
@@ -218,7 +220,7 @@ const objectTableSchema = z.strictObject({
   project_name: ansiStringSchema.nullable(),
 });
 
-export const VB_OBJECT_KINDS = ["module", "class", "form"] as const;
+export const VB_OBJECT_KINDS = ["module", "interface-object", "form"] as const;
 export const VB_METHOD_CODE = [
   "p-code",
   "null",
@@ -268,9 +270,9 @@ const objectSchema = z.strictObject({
   /** `fObjectType` as stored. */
   type_flags: uint,
   /**
-   * `module` without the interface flag (0x02), `class` with it, `form` with
-   * it and the visual flag (0x80). The flags do not separate a form from an
-   * MDI form, user control or other designer.
+   * `module` without the interface flag (0x02), `form` with it and the
+   * form flag (0x80), otherwise `interface-object`. Interface-bearing flags
+   * alone do not establish a class rather than another designer.
    */
   kind: z.enum(VB_OBJECT_KINDS),
   /** `dwMethodCount`: public method names declared in the descriptor. */
@@ -302,7 +304,8 @@ const guiEntrySchema = z.strictObject({
   /** `dwEntrySize` as stored; 0x50 in every validated entry. */
   entry_bytes: uint,
   form_guid: z.string(),
-  object_type: uint,
+  /** Packed GUI type and flag bits from offset 0x28, without interpretation. */
+  object_type_raw: uint,
   /** The serialized form properties; null when the pointer is zero. */
   form_data: rangeSchema.nullable(),
 });
@@ -636,7 +639,7 @@ export const decodeGuiTableEntry = (bytes: Buffer) => {
   return {
     entryBytes: reader.u32(0x00),
     formGuid: bytes.subarray(0x04, 0x14),
-    objectType: reader.u32(0x28),
+    objectTypeRaw: reader.u32(0x28),
     formDataBytes: reader.u32(0x40),
     formData: reader.u32(0x48),
   };
@@ -654,8 +657,8 @@ export const decodeProcDscInfo = (bytes: Buffer) => {
 
 /**
  * The object kind its type flags declare: no interface flag is a standard
- * module, the interface flag alone a class, and both it and the visual flag
- * a form or other designer.
+ * module; a form also sets the form bit. Other interface-bearing objects
+ * include classes and designers whose source type cannot be established.
  */
 export const visualBasicObjectKind = (
   flags: number,
@@ -663,7 +666,7 @@ export const visualBasicObjectKind = (
   (flags & VB_OBJECT_HAS_INTERFACE) === 0
     ? "module"
     : (flags & VB_OBJECT_IS_VISUAL) === 0
-      ? "class"
+      ? "interface-object"
       : "form";
 
 /**

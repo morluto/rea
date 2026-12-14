@@ -132,13 +132,17 @@ describe("native VB6 executables", () => {
       event_count: null,
     });
     expect(cls).toMatchObject({
-      kind: "class",
+      kind: "interface-object",
       method_names: [{ text: "Run" }],
     });
   });
 
   it("locates the GUI table's form data", async () => {
     const fixture = visualBasicFixture();
+    const guiOffset = vbFixtureOffset(fixture.guiTable);
+    fixture.bytes.writeUInt32LE(7, guiOffset + 0x24);
+    fixture.bytes.writeUInt32LE(0x90, guiOffset + 0x28);
+    fixture.bytes.writeUInt32LE(0x400, guiOffset + 0x2c);
     expect((await report(fixture.bytes)).gui_table).toEqual([
       {
         index: 0,
@@ -148,7 +152,7 @@ describe("native VB6 executables", () => {
         },
         entry_bytes: 0x50,
         form_guid: "{12345678-0000-0000-0000-000000000000}",
-        object_type: 0x400,
+        object_type_raw: 0x90,
         form_data: {
           rva: fixture.formData[0],
           offset: vbFixtureOffset(fixture.formData[0]!),
@@ -166,10 +170,41 @@ describe("native VB6 executables", () => {
     expect(value.verdict.status).toBe("identified");
   });
 
+  it("resolves ThunRTMain imported by MSVBVM50 ordinal 100", async () => {
+    const value = await report(
+      visualBasicFixture({ runtimeDll: "MSVBVM50.DLL", runtimeFunction: 100 })
+        .bytes,
+    );
+    expect(value.runtime).toMatchObject({ dll: "MSVBVM50.DLL", ordinal: 100 });
+    expect(value.verdict.status).toBe("identified");
+  });
+
+  it("preserves VB5 metadata without reading its runtime method pointers", async () => {
+    const value = await report(
+      visualBasicFixture({ runtimeDll: "MSVBVM50.DLL", pcode: true }).bytes,
+    );
+    expect(value.verdict.status).toBe("identified");
+    expect(value.compilation).toBe("p-code");
+    expect(value.objects).toHaveLength(3);
+    expect(value.objects.every((object) => object.methods.length === 0)).toBe(
+      true,
+    );
+    expect(
+      value.objects.some((object) => object.method_table_count !== 0),
+    ).toBe(true);
+    expect(value.coverage.status).toBe("partial");
+    expect(value.issues).toContainEqual(
+      expect.objectContaining({
+        structure: "project.p_code",
+        reason: "unsupported_layout",
+      }),
+    );
+  });
+
   it.each([
     [{ runtimeDll: "KERNEL32.dll" }],
     [{ runtimeFunction: "ProcCallEngine" }],
-    [{ runtimeDll: "MSVBVM50.DLL", runtimeFunction: 100 }],
+    [{ runtimeDll: "MSVBVM50.DLL", runtimeFunction: 101 }],
   ])("leaves a call to another import unresolved %#", async (options) => {
     const value = await report(visualBasicFixture(options).bytes);
     expect(value.runtime).toBe(null);

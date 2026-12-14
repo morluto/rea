@@ -97,7 +97,7 @@ const RUNTIME_DLLS: ReadonlySet<string> = new Set(VB_RUNTIME_DLLS);
 const LIMITATIONS = [
   "A VB5/VB6 EXE is recognized from its entry stub (push VBHeader; call ThunRTMain). ActiveX DLLs and OCX controls, which reach the header through their exports, are not read.",
   "Structure layouts follow what MSVBVM60 reads; the format is undocumented. A pointer that does not map to file-backed bytes, or a structure whose back-pointer does not match, is reported in issues and its contents stay unknown.",
-  "P-code methods are located (descriptor and P-code range) but not disassembled or decompiled. Native method bodies are not located; compilation follows ProjectInfo lpNativeCode.",
+  "Confirmed VB6 P-code methods are located (descriptor and P-code range) but not disassembled or decompiled. VB5 method discovery is not decoded; metadata remains available with partial coverage. Native method bodies are not located; compilation follows ProjectInfo lpNativeCode.",
   "Control types are reported as the type GUID the control names; form property data is located but not decoded. ANSI names that leave ASCII are kept as hex because the code page is unknown. The executable is not run.",
 ] as const;
 
@@ -432,6 +432,14 @@ const inspectImage = async (
       projectFields.nativeCode === 0 ? null : hex(projectFields.nativeCode),
   };
   const pcode = projectFields.nativeCode === 0;
+  const readPcode = pcode && runtime?.dll.toUpperCase() === "MSVBVM60.DLL";
+  if (pcode && !readPcode) {
+    state.issue("project.p_code", null, projectFields.objectTable, {
+      reason: "unsupported_layout",
+      message:
+        "P-code method discovery is supported for a confirmed VB6 runtime only; VB5 runtime-filled method pointers are not static method tables.",
+    });
+  }
   const tableRead = await readStructure(
     vb,
     state,
@@ -466,7 +474,7 @@ const inspectImage = async (
       state,
       index,
       wrap32(table.objectArray + index * VB_PUBLIC_OBJECT_DESCRIPTOR_BYTES),
-      pcode,
+      readPcode,
     );
     if (object !== undefined) objects.push(object);
   }
@@ -977,7 +985,7 @@ const readGuiTable = async (
       place: { rva: read.rva, offset: read.offset },
       entry_bytes: fields.entryBytes,
       form_guid: formatGuid(fields.formGuid),
-      object_type: fields.objectType,
+      object_type_raw: fields.objectTypeRaw,
       form_data: formData,
     });
   }

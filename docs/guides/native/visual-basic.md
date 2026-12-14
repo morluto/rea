@@ -3,9 +3,9 @@
 `inspect_visual_basic` / `inspect-visual-basic` reports whether one local PE
 executable was built by Classic Visual Basic 5 or 6, and reads the project
 structures the VB runtime uses to start it: the VB header, project
-information, object table, each form, module and class with its methods and
-controls, and the form table. It reports whether the project was compiled to
-native code or P-code and where each P-code method is. It does not execute
+information, object table, object names and flags, methods and controls,
+and the form table. It reports whether the project was compiled to native
+code or P-code and locates methods in confirmed VB6 P-code builds. It does not execute
 the file, does not need Visual Basic or its runtime, and does not decompile
 P-code.
 
@@ -74,14 +74,15 @@ same runtime entry, the call is left unresolved (`conflicting_imports`). The str
 - `object_table`: declared, compiled and in-use object counts and the project
   name stored there.
 - `objects`: one entry per object, in object-table order:
-  - `name`, `type_flags` as stored, and `kind`: `module`, `class` or `form`.
-    The flags do not separate a form from an MDI form, user control or other
-    designer, so all of those are `form`.
+  - `name`, `type_flags` as stored, and `kind`: `module`, `interface-object` or `form`.
+    The Form flag identifies `form`; other interface-bearing objects retain
+    `interface-object` because the flags alone do not distinguish classes
+    from every designer.
   - `method_names`: the public method names by slot. Compilers leave other
     data in some slots; such a slot is null and counted in
     `unresolved_method_name_slots` rather than reported as a name. VB6
     stores no names table for standard modules, so theirs is usually empty.
-  - `methods`: read in P-code builds only. Each entry is `p-code` when it
+  - `methods`: read in confirmed VB6 P-code builds only. Each entry is `p-code` when it
     reaches a procedure descriptor that points back to this object, with the
     descriptor, the P-code byte range, and the frame and argument sizes;
     `null` for an empty slot; `not-p-code` when the entry is readable but
@@ -91,7 +92,7 @@ same runtime entry, the call is left unresolved (`conflicting_imports`). The str
     control has its name, its ID (`65535` for the form itself), its
     event-handler slot count, and the interface GUID it names in
     `type_guid`.
-- `gui_table`: one entry per form with the form GUID, object type and the
+- `gui_table`: one entry per form with the form GUID, packed GUI type/flags as `object_type_raw` and the
   byte range of its serialized properties.
 
 Names are ANSI in an unknown code page. Text that is plain ASCII is returned
@@ -114,10 +115,12 @@ and coverage is `partial`; raise it to read the rest.
 
 ## Not covered
 
-- P-code is located but not disassembled or decompiled. Native method bodies
+- VB6 P-code is located but not disassembled or decompiled. VB5 method
+  discovery uses a different layout and is not decoded; its metadata remains
+  available with `unsupported_layout` and partial coverage. Native method bodies
   are not located.
 - Control types are reported as GUIDs. Form property data is located but not
   decoded.
 - The external component (OCX) table is not read.
-- VB5 executables are accepted by their `MSVBVM50.DLL` import name; the
+- VB5 executables are accepted by their `MSVBVM50.DLL` import name or ordinal 100; the
   reader has been checked against real VB6 executables only.

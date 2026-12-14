@@ -172,7 +172,11 @@ describe("entry and method stubs", () => {
 describe("object kinds", () => {
   it.each([
     [0x18001, "module"],
-    [0x118003, "class"],
+    [0x118003, "interface-object"],
+    [0x1da003, "interface-object"],
+    [0x158003, "interface-object"],
+    [0x158803, "interface-object"],
+    [0x800002, "interface-object"],
     [0x18083, "form"],
   ] as const)("reads 0x%s as %s", (flags, kind) => {
     expect(visualBasicObjectKind(flags)).toBe(kind);
