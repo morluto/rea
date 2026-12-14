@@ -225,7 +225,7 @@ it("offers only another destination when automatic Evidence delivery cannot publ
   const projected = projectAnalysisError(result.error);
   expect(projected.details?.reason).toBe("hardlink-publication-refused");
   expect(projected.remediation.action).not.toContain("overwrite");
-  expect(projected.details?.related_parameters).not.toContain("overwrite");
+  expect(projected.details).not.toHaveProperty("related_parameters");
   expect(await readdir(root)).toEqual([]);
 });
 

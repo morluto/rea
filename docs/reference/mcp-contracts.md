@@ -1872,7 +1872,7 @@ A refused no-overwrite hard-link publication reports
 `reason: hardlink-publication-refused` and the observed `system_code`
 (`EPERM`, `ENOTSUP`, `EOPNOTSUPP`, `ENOSYS` or `EXDEV`). Choose another
 destination that permits hard links. `EXDEV` requires staging and publication
-on the same filesystem. When the operation exposes `overwrite`, its recovery
+on the same filesystem. For the other codes, when the operation exposes `overwrite`, its recovery
 also offers that option if replacement is intended; it never enables replacement
 automatically. The refusal alone does not establish that the filesystem lacks
 hard-link support. A pending staging cleanup remains `cleanup_incomplete`; after
