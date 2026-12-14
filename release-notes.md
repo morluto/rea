@@ -2918,6 +2918,7 @@
 * **ci:** share static task context fixtures ([#16433](https://github.com/morluto/rea/issues/16433)) ([9873058](https://github.com/morluto/rea/commit/9873058a8dd259a88be4aa4bdc8f98cd867c90e7))
 * **ci:** share tied file timing fixtures ([#16900](https://github.com/morluto/rea/issues/16900)) ([ba2f462](https://github.com/morluto/rea/commit/ba2f462b5dc79db6f12ea88dbe5369a8c0c71454))
 * **ci:** share timing report fixture writes ([#15903](https://github.com/morluto/rea/issues/15903)) ([8df3a46](https://github.com/morluto/rea/commit/8df3a468d5d78a48a7cc0ea8d43f240c5cd3009e))
+* **ci:** verify when changed-file typed lint runs ([#19475](https://github.com/morluto/rea/issues/19475)) ([5c861f7](https://github.com/morluto/rea/commit/5c861f729fdc457fe71284968cb5cce9e716e4ad))
 * **cli:** cover nested cache cleanup and partial observations ([7173132](https://github.com/morluto/rea/commit/71731324d9d4ab7e1b93ca15167b80e4f19531b8))
 * **cli:** cover update notice version precedence and opt-outs ([#19029](https://github.com/morluto/rea/issues/19029)) ([b553e8b](https://github.com/morluto/rea/commit/b553e8bb83e8224afc194f76b049a40d0a3ebaba))
 * **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
