@@ -110,6 +110,8 @@
 
 - Default keyed-archive inspection to 256 objects per page and return the next offset when more objects are available. [#19393](https://github.com/morluto/rea/pull/19393). Thanks @FrosterDL.
 
+- Read trailing GCC debug symbol groups in Amiga Hunk load files without attributing them to a load hunk. Thanks @Plastic-time.
+
 - Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
 
 - Preserve task-draft record identity when an `_id` record changes its relationship fields, keeping field changes and generated checks stable across array reordering. [#19364](https://github.com/morluto/rea/pull/19364). Thanks @Afloat16.
