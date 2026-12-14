@@ -805,6 +805,16 @@ const STATED_RULES: readonly {
   readonly value: string;
   readonly unstate: (description: string) => string;
 }[] = [
+  [
+    "search_bytes mask",
+    "92",
+    "`mask` must contain the same number of bytes as `pattern`.",
+  ],
+  [
+    "search_raw_bytes mask",
+    "92",
+    "`mask` must contain the same number of bytes as `pattern`.",
+  ],
   ["inspect_native_data_type address", "jpc^!", "Supply exactly one"],
   ["instrument_with_frida program", "a", "mode attach requires"],
   ["start_frida_session program", "a", "mode attach requires"],

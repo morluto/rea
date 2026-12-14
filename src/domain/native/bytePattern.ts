@@ -4,6 +4,19 @@ import { addressCoordinate } from "./addressCoordinate.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 
+/** Canonical byte-pattern rules shared with tool guidance. */
+export const BYTE_PATTERN_RULES = {
+  pattern:
+    "`pattern` must use complete hexadecimal byte pairs or ?? wildcards, with whitespace only between pairs.",
+  mask: "`mask` must use complete hexadecimal byte pairs, with whitespace only between pairs.",
+  maskLength: "`mask` must contain the same number of bytes as `pattern`.",
+  constrained:
+    "`pattern` must constrain at least one bit after applying `mask`.",
+} as const;
+
+export const BYTE_PATTERN_INPUT_GUIDANCE =
+  Object.values(BYTE_PATTERN_RULES).join(" ");
+
 /** Maximum matches delivered by one byte-search page. */
 export const MAX_BYTE_SEARCH_MATCHES = 1000;
 
@@ -82,13 +95,13 @@ const validateBytePatternValue = (
     );
   const patternCount = countBytePairs(pattern, "pattern");
   if (patternCount === undefined)
-    return invalid("pattern", "Use hexadecimal byte pairs or ?? wildcards");
+    return invalid("pattern", BYTE_PATTERN_RULES.pattern);
   const maskCount =
     mask === undefined ? undefined : countBytePairs(mask, "mask");
   if (mask !== undefined && maskCount === undefined)
-    return invalid("mask", "Use hexadecimal mask byte pairs");
+    return invalid("mask", BYTE_PATTERN_RULES.mask);
   if (maskCount !== undefined && maskCount !== patternCount)
-    return invalid("mask", "Mask length must equal pattern length");
+    return invalid("mask", BYTE_PATTERN_RULES.maskLength);
   let patternOffset = 0;
   let maskOffset = 0;
   for (let index = 0; index < patternCount; index += 1) {
@@ -103,7 +116,7 @@ const validateBytePatternValue = (
     patternOffset = nextPairOffset(pattern, patternOffset);
     if (mask !== undefined) maskOffset = nextPairOffset(mask, maskOffset);
   }
-  return invalid("pattern", "Pattern must constrain at least one bit");
+  return invalid("pattern", BYTE_PATTERN_RULES.constrained);
 };
 
 /**

@@ -66,7 +66,7 @@ it("validates large search_bytes inputs without breaking stdio MCP", async () =>
       {
         path: ["mask"],
         reason: "invalid_value",
-        message: "Mask length must equal pattern length",
+        message: "`mask` must contain the same number of bytes as `pattern`.",
       },
     ],
   });

@@ -345,7 +345,7 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
     });
     expect(invalid.isError).toBe(true);
     expect(JSON.stringify(invalid.content)).toContain(
-      "Pattern must constrain at least one bit",
+      "`pattern` must constrain at least one bit after applying `mask`.",
     );
   } finally {
     await client.close();
