@@ -643,7 +643,7 @@ it.each([
   [200, undefined, false],
   [200, [{ id: "item-0001", amount: 1 }], true],
   [200, [], true],
-] as const)(
+] satisfies [number, JsonValue | undefined, boolean][])(
   "learns later PostgREST filters only from usable successful lists (%s, %j)",
   (status, body, learns) => {
     const state = extractState([

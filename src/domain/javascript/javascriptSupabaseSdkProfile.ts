@@ -961,11 +961,7 @@ export const createSupabaseSdkScan = (
     node: t.Node,
     readAt: t.Node = node,
   ): t.Node | undefined => {
-    if (
-      !t.isCallExpression(node) ||
-      node.arguments.length !== 0 ||
-      node.optional
-    )
+    if (!t.isCallExpression(node) || node.arguments.length !== 0)
       return undefined;
     const callable = resolveObservedExpression(node.callee, readAt);
     if (
