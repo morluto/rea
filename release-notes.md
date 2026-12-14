@@ -583,6 +583,7 @@
 * **tar:** read archives with binary extended attributes ([#15431](https://github.com/morluto/rea/issues/15431)) ([4d183de](https://github.com/morluto/rea/commit/4d183de844e88353f846d71f97ad4560498de267))
 * **tar:** recognize gzip archives with long comments ([#16188](https://github.com/morluto/rea/issues/16188)) ([0a71a25](https://github.com/morluto/rea/commit/0a71a25e4d22d1d5e3f2e0e5202dddd20bb77617))
 * **tar:** report per-file headers without a following member ([#18373](https://github.com/morluto/rea/issues/18373)) ([a9af923](https://github.com/morluto/rea/commit/a9af92338a22419a275b66fd8a16bddb69d527c0))
+* **test:** mark Ghidra cleanup failures in verifier reports ([#19507](https://github.com/morluto/rea/issues/19507)) ([101a66d](https://github.com/morluto/rea/commit/101a66d442af719fa30e92287f427380e21f98dd))
 * **test:** run the Ghidra compact verifier in the built project ([#18477](https://github.com/morluto/rea/issues/18477)) ([f3977a2](https://github.com/morluto/rea/commit/f3977a213ea55a634df50bb59ab871cdf889c334))
 * **test:** verify retained worker checkpoints on cancellation ([#16815](https://github.com/morluto/rea/issues/16815)) ([819ecf1](https://github.com/morluto/rea/commit/819ecf1ad425c3cec29a59d64559258cc04ead92))
 * **ubi:** bound smaller-grid probe memoization ([#15168](https://github.com/morluto/rea/issues/15168)) ([9ab90fd](https://github.com/morluto/rea/commit/9ab90fd7f0bea8090f0e35ce0518abdfca00d9be))
