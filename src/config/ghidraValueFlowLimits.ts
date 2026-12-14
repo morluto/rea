@@ -2,7 +2,7 @@ import {
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
 } from "../domain/analysisResourceLimits.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 /** Launch and runtime values use the same Java counter representability bound. */
 export const ghidraValueFlowCountSchema = positiveDecimalIntegerSchema(

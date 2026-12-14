@@ -23,6 +23,10 @@ export interface McpRegistrationLocationContext {
 
 export interface McpRegistrationLocation {
   readonly configPath: string;
+  /** The resolver's boundary for project configuration writes. */
+  readonly projectRoot: string;
+  /** Read-only layers reported by a native project resolver. */
+  readonly readOnlyConfigPaths?: readonly string[];
   /** Complete known file layers in native precedence; configPath alone grants write authority. */
   readonly configPaths?: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
@@ -77,7 +81,10 @@ export const fixedProjectLocation =
       const configPath = selectedPath(candidate, context);
       const exists = await present(configPath);
       if (!exists.ok) return exists;
-      if (exists.value) return ok({ configPath });
+      if (exists.value) return ok({ configPath, projectRoot: context.cwd });
     }
-    return ok({ configPath: selectedPath(candidates[0], context) });
+    return ok({
+      configPath: selectedPath(candidates[0], context),
+      projectRoot: context.cwd,
+    });
   };

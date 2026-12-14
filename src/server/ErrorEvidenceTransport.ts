@@ -15,7 +15,6 @@ import {
   type Transport,
   type TransportSendOptions,
 } from "@modelcontextprotocol/server";
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 import { transportClosedByOwner } from "./transportOwnerClose.js";
 import { ForwardingTransport } from "./ForwardingTransport.js";
@@ -35,10 +34,16 @@ import {
   CallerAbort,
   OwnerCancellation,
   type AnalysisInputIssue,
+  type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import {
+  MCP_INPUT_SCHEMA_SPELLING,
+  renderInputSchemaRemediation,
+} from "../domain/analysisErrorPresentation.js";
 import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
 import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProjection.js";
-import { createEvidence } from "../domain/evidence.js";
+import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   mcpResponseOverflowProjection,
@@ -49,9 +54,15 @@ import {
   carriesTargetContentMarker,
   encodeToolResult,
   measureMcpResultWithinBudget,
+  mcpResultStringAllowance,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
-import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
+import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
+import { mcpInputElementLimit } from "../config/mcpInputBudget.js";
+import type {
+  ToolAdmission,
+  WithAdmittedAnalysis,
+} from "./analysisAdmission.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { paginateToolsList } from "./toolListPagination.js";
 import {
@@ -250,6 +261,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       | undefined,
     private readonly currentDelivery: () => ToolResultDelivery,
     private readonly currentAdmission: () => WithAdmittedAnalysis | undefined,
+    private readonly currentToolAdmission: () => ToolAdmission | undefined,
     private readonly outputPresentation: AdvertisedToolPresentation["output"],
     private readonly maximumInputElements: number,
     private readonly evidenceReferenceAlternatives: ReadonlySet<string>,
@@ -676,39 +688,40 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     // Retain the complete original response, including SDK validation text.
     // The SDK error contains its rendered issue, not a separate argument bag;
     // transport authentication and caller arguments are never added here.
-    const evidence = createEvidence(
-      unknownTarget("unsupported-subject"),
-      { id: "rea-mcp", name: "REA MCP delivery", version: "1" },
-      {
-        operation: "mcp_tool_error",
-        parameters: { tool_name: operation },
-        result:
-          sdkDiagnostic === undefined
-            ? retainedResult
-            : {
-                boundary: "sdk-input-validation",
-                diagnostic_preview: sdkDiagnostic.slice(0, 256),
-                diagnostic_truncated: sdkDiagnostic.length > 256,
-              },
-        rawResult: originalResult,
-      },
+    const evidence = failureEvidence(
+      "mcp",
+      operation,
+      sdkDiagnostic === undefined
+        ? retainedResult
+        : {
+            boundary: "sdk-input-validation",
+            diagnostic_preview: sdkDiagnostic.slice(0, 256),
+            diagnostic_truncated: sdkDiagnostic.length > 256,
+          },
+      originalResult,
     );
     const recorded = this.recordEvidence?.(evidence);
     const retained = recorded !== undefined && recorded.ok;
+    const nextStep = retained
+      ? "Export the retained original error through export_evidence_bundle to a caller-selected path. The connection remains usable."
+      : encoded.constraint === "string-length"
+        ? "The original error could not be retained by this server, and repeating the unchanged call fails the same way. Narrow the request so its failure reports less."
+        : "The original error could not be retained by this server. Restart REA with a larger REA_MCP_MAX_RESPONSE_BYTES and a matching client receive buffer, then retry.";
     const projected = mcpResponseOverflowProjection({
       completed: false,
       constraint: encoded.constraint,
       effectiveResponseBytes: this.delivery.maximumResponseBytes,
-      nextStep: retained
-        ? "Export the retained original error through export_evidence_bundle to a caller-selected path. The connection remains usable."
-        : encoded.constraint === "string-length"
-          ? "The original error could not be retained by this server. Use complete CLI JSON output when the analysis completed. Repeating the unchanged MCP call fails the same way."
-          : "The original error could not be retained by this server. Restart REA with a larger REA_MCP_MAX_RESPONSE_BYTES and a matching client receive buffer, then retry.",
+      nextStep,
     });
     const replacement = this.transportConstraintResult(
       operation,
       projected.reason,
-      projected.remediationAction,
+      encoded.constraint === "string-length"
+        ? mcpResultStringAllowance(nextStep)
+        : {
+            remediationAction: projected.remediationAction,
+            limit: mcpResponseBudgetLimit(this.delivery.maximumResponseBytes),
+          },
       {
         boundary: "mcp-response",
         ...(originalError?.success
@@ -756,7 +769,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
   private transportConstraintResult(
     operation: string,
     reason: string,
-    remediationAction: string,
+    options: AnalysisErrorOptions & ResourceConstraintRecovery,
     limits: Readonly<Record<string, JsonValue>>,
     targetContent: boolean,
   ): CallToolResult {
@@ -769,7 +782,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           "transport",
           reason,
           reportedLimits,
-          { remediationAction },
+          options,
         ),
         targetContent,
       );
@@ -838,6 +851,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               : this.evidenceReferenceAlternatives.has(tool)
                 ? 'If the source Evidence is retained, use {"kind":"retained-evidence","evidence_id":"ev_..."} for declared Evidence fields; use a summary\'s parent_evidence_id for its complete source. Otherwise import the originating Evidence bundle when available. Reduce the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.'
                 : "Reduce the combined array elements and object members in the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance for this workload.",
+          limit: mcpInputElementLimit(this.maximumInputElements),
         },
       );
       const result = this.delivery.toErrorToolResult(error, targetContent);
@@ -858,7 +872,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
             tool,
           );
     const projectionLimited = validation !== undefined && groups === undefined;
-    const summary = `The arguments for MCP tool ${tool} do not match its advertised input schema.`;
+    // Correcting the arguments alone cannot succeed while the session would
+    // still refuse the tool, so its recovery comes first.
+    const refusal = this.currentToolAdmission()?.(tool);
+    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its advertised input schema.`;
     const partitioned = partitionSdkDiagnostic(validation, groups, diagnostic);
     const issues = partitioned?.issues ?? groups?.flat();
     const error = new AnalysisInputError(
@@ -874,6 +891,11 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
                 ? summary
                 : `${summary} ${partitioned.remaining}`
               : `${summary} ${diagnostic}`,
+        ...(refusal === undefined
+          ? {}
+          : {
+              remediationAction: `${refusal.remediation} ${renderInputSchemaRemediation(tool, MCP_INPUT_SCHEMA_SPELLING)}`,
+            }),
       },
       issues ?? [
         {

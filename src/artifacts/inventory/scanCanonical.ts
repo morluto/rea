@@ -1,25 +1,32 @@
+import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
+import {
+  artifactInventorySubject,
+  createArtifactInventoryEvidence,
+} from "../../domain/artifactInventoryEvidence.js";
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
-import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
   InesArtifactReader,
   inesInventoryLimitation,
-  type InesRegionScan,
 } from "../InesArtifactReader.js";
 
 import { lstat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { settleChangeTimeBaseline } from "../../filesystem/ChangeTimeBaseline.js";
+import { sameRegularFileState } from "../../filesystem/RegularFile.js";
 import type { RootInventorySource } from "./classify.js";
 import { isZipPackageFormat } from "../../domain/zipPackageFormat.js";
 
 import {
+  abortIfNeeded,
+  artifactSelectedPathErrno,
   ArtifactReaderFailure,
+  type ArtifactCleanupAttempt,
   type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactResourceOwner,
   hashStableRootArtifact,
   hashStableRootArtifactHandle,
@@ -38,8 +45,6 @@ import {
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
-  type ArtifactParentResolution,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import {
   artifactContradictionId,
@@ -53,8 +58,11 @@ import {
   scanReader,
   type PendingIntegrityContradiction,
 } from "./scanReader.js";
-import type { ArtifactInventoryOptions } from "./types.js";
-import type { ArtifactContainerIntegrityPair } from "../../domain/artifactIntegrity.js";
+import type {
+  ArtifactInventoryBoundEntry,
+  ArtifactInventoryMemberAccess,
+  ArtifactInventoryOptions,
+} from "./types.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 
@@ -86,10 +94,7 @@ export const scanCanonicalArtifactInventoryForExtractionInScope = async (
   options: ArtifactInventoryOptions,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
   selectedPath: string = path,
-): Promise<{
-  readonly snapshot: ArtifactInventorySnapshot;
-  readonly transferredSource: TransferredArtifactInventorySource | undefined;
-}> =>
+) =>
   scanCanonical(
     path,
     options,
@@ -99,16 +104,44 @@ export const scanCanonicalArtifactInventoryForExtractionInScope = async (
     selectedPath,
   );
 
-const scanCanonical = async (
+/** Inventory one artifact and keep its live readers and regular-file descriptor open for a scoped consumer. */
+export const scanCanonicalWithMemberAccessInScope = async <T>(
+  path: string,
+  options: ArtifactInventoryOptions,
+  consume: (
+    snapshot: ArtifactInventorySnapshot,
+    members: ArtifactInventoryMemberAccess,
+  ) => Promise<T>,
+  readerFactory: typeof createReader = createReader,
+  selectedPath: string = path,
+): Promise<T> =>
+  (
+    await scanCanonical(
+      path,
+      options,
+      readerFactory,
+      "release",
+      undefined,
+      selectedPath,
+      consume,
+    )
+  ).consumed;
+
+const scanCanonical = async <T = undefined>(
   path: string,
   options: ArtifactInventoryOptions,
   readerFactory: typeof createReader,
   rootDisposition: "release" | "transfer-source",
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
   selectedPath: string = path,
+  consume?: (
+    snapshot: ArtifactInventorySnapshot,
+    members: ArtifactInventoryMemberAccess,
+  ) => Promise<T>,
 ): Promise<{
   readonly snapshot: ArtifactInventorySnapshot;
   readonly transferredSource: TransferredArtifactInventorySource | undefined;
+  readonly consumed: T;
 }> => {
   const metadata = await settleChangeTimeBaseline(() => lstat(path), {
     // The owner selected this runtime's environment; the settle limits must
@@ -127,6 +160,7 @@ const scanCanonical = async (
     digest: rootDigest,
     rootSource,
     readerAdmission,
+    rootNativeFacts,
     recognitionLimitations,
   } = await classifyAndHashRootForInventory(
     path,
@@ -135,6 +169,7 @@ const scanCanonical = async (
     { ...options, selectedPath },
     probeFacts,
   );
+  options.onRootAdmitted?.();
   let reader: ArtifactReader | undefined;
   let readerCreationFailure: { readonly cause: unknown } | undefined;
   try {
@@ -152,21 +187,19 @@ const scanCanonical = async (
     readerCreationFailure = { cause };
   }
   const ownedReaders: ArtifactReader[] = reader === undefined ? [] : [reader];
-  let outcome: InventoryScanOutcome;
+  let remainingRootSource = rootSource;
+  let outcome: InventoryScanOutcome<T>;
+  let snapshotBuilt = false;
   try {
     if (readerCreationFailure !== undefined) throw readerCreationFailure.cause;
     if (reader instanceof AsarArtifactReader)
       await reader.prepareContainer(rootDigest?.sha256, options.signal);
     const {
-      nodes,
-      occurrences,
-      pendingContradictions,
-      caseCollisionLimitation,
-      inesRegionScan,
-      parentResolution,
-      traversal,
-      rootContradiction,
       rootDigest: treeDigest,
+      terminalLimit,
+      boundEntries,
+      readerResources,
+      ...scan
     } = await scanReader(
       reader,
       ownedReaders,
@@ -175,9 +208,9 @@ const scanCanonical = async (
       options.asarHeaderAdmission,
       options.acquisitionLimits,
     );
-    outcome = {
-      kind: "completed",
-      snapshot: await buildInventorySnapshot({
+    const snapshot = await buildInventorySnapshot(
+      {
+        ...scan,
         path,
         metadata,
         rootFormat,
@@ -186,23 +219,118 @@ const scanCanonical = async (
         resourceScope: options.resourceScope,
         reader,
         signal: options.signal,
-        nodes,
-        occurrences,
-        pendingContradictions,
-        caseCollisionLimitation,
-        inesRegionScan,
-        parentResolution,
-        traversal,
-        rootContradiction,
         recognitionLimitations,
         treeDigest,
-      }),
-    };
+      },
+      terminalLimit,
+    );
+    snapshotBuilt = true;
+    if (terminalLimit === undefined) {
+      let consumed = undefined as T;
+      if (consume !== undefined) {
+        const entriesById = new Map<string, ArtifactInventoryBoundEntry>();
+        for (const [occurrence, bound] of boundEntries)
+          entriesById.set(occurrence.occurrence_id, bound);
+        const members: ArtifactInventoryMemberAccess = {
+          entryForOccurrence: (occurrenceId) => entriesById.get(occurrenceId),
+          ...(rootNativeFacts === undefined ? {} : { rootNativeFacts }),
+          releaseResources: async () => {
+            const failures: Extract<
+              ArtifactCleanupAttempt,
+              { kind: "failed" }
+            >[] = [];
+            const readers = [...ownedReaders].reverse();
+            ownedReaders.length = 0;
+            for (const owned of readers) {
+              const attempt = await options.resourceScope.release({
+                kind: "reader",
+                reader: owned,
+                resource: readerResources.get(owned) ?? path,
+              });
+              if (attempt.kind === "failed") failures.push(attempt);
+            }
+            const root = remainingRootSource;
+            remainingRootSource = undefined;
+            if (root !== undefined) {
+              const attempt = await options.resourceScope.release({
+                kind: "file-handle",
+                handle: root.owner,
+                resource: `root artifact descriptor for ${path}`,
+              });
+              if (attempt.kind === "failed") failures.push(attempt);
+            }
+            return failures;
+          },
+          ...(remainingRootSource === undefined
+            ? {}
+            : {
+                rootSize: remainingRootSource.initial.size,
+                readRootBytes: (maximumBytes, readSignal) => {
+                  const activeRoot = remainingRootSource;
+                  if (activeRoot === undefined)
+                    return Promise.reject(
+                      new ArtifactReaderFailure(
+                        "unavailable",
+                        `Root artifact descriptor was already released: ${path}`,
+                      ),
+                    );
+                  return readStableRootSourceBytes(
+                    path,
+                    activeRoot,
+                    maximumBytes,
+                    readSignal ?? options.signal,
+                  );
+                },
+                readRootRange: (offset, length, readSignal) => {
+                  const activeRoot = remainingRootSource;
+                  if (activeRoot === undefined)
+                    return Promise.reject(
+                      new ArtifactReaderFailure(
+                        "unavailable",
+                        `Root artifact descriptor was already released: ${path}`,
+                      ),
+                    );
+                  return readStableRootSourceRange(
+                    path,
+                    activeRoot,
+                    offset,
+                    length,
+                    readSignal ?? options.signal,
+                  );
+                },
+              }),
+        };
+        consumed = await consume(snapshot, members);
+      }
+      outcome = { kind: "completed", snapshot, consumed };
+    } else {
+      const inventory = artifactInventoryResultSchema.parse({
+        ...snapshot,
+        ...(options.readerLimits === undefined
+          ? {}
+          : { effective_limits: options.readerLimits }),
+      });
+      const evidence = createArtifactInventoryEvidence(
+        artifactInventorySubject(selectedPath, inventory),
+        {
+          integrity_policy: options.integrity ?? "fail",
+          ...(options.requestedReaderLimits === undefined
+            ? {}
+            : { artifact_limits: options.requestedReaderLimits }),
+        },
+        inventory,
+      );
+      outcome = {
+        kind: "failed",
+        cause: terminalLimit.retainPartialObservation(evidence),
+      };
+    }
   } catch (cause: unknown) {
     outcome = { kind: "failed", cause };
     // A mount refusal does not erase the independently classified, hashed
     // carrier. Retain only that root, with explicitly unexamined children.
     if (
+      !snapshotBuilt &&
       rootFormat === "dmg" &&
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable" &&
@@ -267,7 +395,7 @@ const scanCanonical = async (
                   partialObservation: {
                     kind: "artifact-inventory",
                     inventory: retained,
-                  },
+                  } satisfies ArtifactInventoryPartialObservation,
                 }),
           },
           cause.details,
@@ -278,7 +406,7 @@ const scanCanonical = async (
   const cleanup = await cleanupInventoryOwners({
     path,
     options,
-    rootSource,
+    rootSource: remainingRootSource,
     ownedReaders,
     readerAdmission,
     outcome,
@@ -298,17 +426,19 @@ const scanCanonical = async (
   return {
     snapshot: cleanup.outcome.snapshot,
     transferredSource: cleanup.transferred,
+    consumed: cleanup.outcome.consumed,
   };
 };
 
-type InventoryScanOutcome =
+type InventoryScanOutcome<T = unknown> =
   | {
       readonly kind: "completed";
       readonly snapshot: ArtifactInventorySnapshot;
+      readonly consumed: T;
     }
   | { readonly kind: "failed"; readonly cause: unknown };
 
-const cleanupInventoryOwners = async ({
+const cleanupInventoryOwners = async <T>({
   path,
   options,
   rootSource,
@@ -322,12 +452,12 @@ const cleanupInventoryOwners = async ({
   readonly rootSource: RootInventorySource | undefined;
   readonly ownedReaders: readonly ArtifactReader[];
   readonly readerAdmission: Parameters<typeof createReader>[3];
-  readonly outcome: InventoryScanOutcome;
+  readonly outcome: InventoryScanOutcome<T>;
   readonly rootDisposition: "release" | "transfer";
 }): Promise<{
   readonly failure: ArtifactReaderFailure | undefined;
   readonly transferred: TransferredArtifactInventorySource | undefined;
-  readonly outcome: InventoryScanOutcome;
+  readonly outcome: InventoryScanOutcome<T>;
 }> => {
   let finalOutcome = outcome;
   let cleanupFailure: ArtifactReaderFailure | undefined;
@@ -350,10 +480,23 @@ const cleanupInventoryOwners = async ({
             partialObservation: {
               kind: "artifact-inventory",
               inventory: finalOutcome.snapshot,
-            },
+            } satisfies ArtifactInventoryPartialObservation,
           },
         ),
       };
+  };
+  const observeRelease = (attempt: ArtifactCleanupAttempt): void => {
+    observeCancellation();
+    if (attempt.kind === "failed")
+      cleanupFailure = options.resourceScope.cleanupFailure(
+        cleanupFailure === undefined
+          ? finalOutcome
+          : { kind: "failed", cause: cleanupFailure },
+        [attempt],
+        outcome.kind === "completed"
+          ? { kind: "artifact-inventory", inventory: outcome.snapshot }
+          : undefined,
+      );
   };
   observeCancellation();
   const readerOwners: ArtifactResourceOwner[] = [...ownedReaders]
@@ -371,20 +514,8 @@ const cleanupInventoryOwners = async ({
           handle: rootSource.owner,
           resource: `root artifact descriptor for ${path}`,
         };
-  for (const owner of readerOwners) {
-    const attempt = await options.resourceScope.release(owner);
-    observeCancellation();
-    if (attempt.kind === "released") continue;
-    cleanupFailure = options.resourceScope.cleanupFailure(
-      cleanupFailure === undefined
-        ? finalOutcome
-        : { kind: "failed", cause: cleanupFailure },
-      [attempt],
-      outcome.kind === "completed"
-        ? { kind: "artifact-inventory", inventory: outcome.snapshot }
-        : undefined,
-    );
-  }
+  for (const owner of readerOwners)
+    observeRelease(await options.resourceScope.release(owner));
   if (
     rootDisposition === "transfer" &&
     finalOutcome.kind === "completed" &&
@@ -398,20 +529,8 @@ const cleanupInventoryOwners = async ({
       transferred: { owner: rootOwner, admission: readerAdmission },
       outcome: finalOutcome,
     };
-  if (rootOwner !== undefined) {
-    const attempt = await options.resourceScope.release(rootOwner);
-    observeCancellation();
-    if (attempt.kind === "failed")
-      cleanupFailure = options.resourceScope.cleanupFailure(
-        cleanupFailure === undefined
-          ? finalOutcome
-          : { kind: "failed", cause: cleanupFailure },
-        [attempt],
-        outcome.kind === "completed"
-          ? { kind: "artifact-inventory", inventory: outcome.snapshot }
-          : undefined,
-      );
-  }
+  if (rootOwner !== undefined)
+    observeRelease(await options.resourceScope.release(rootOwner));
   return {
     failure: cleanupFailure,
     transferred: undefined,
@@ -419,7 +538,10 @@ const cleanupInventoryOwners = async ({
   };
 };
 
-interface SnapshotBuildInput {
+interface SnapshotBuildInput extends Omit<
+  Awaited<ReturnType<typeof scanReader>>,
+  "rootDigest" | "terminalLimit" | "boundEntries" | "readerResources"
+> {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
@@ -429,20 +551,13 @@ interface SnapshotBuildInput {
   readonly rootSource: RootInventorySource | undefined;
   readonly reader: ArtifactReader | undefined;
   readonly signal: AbortSignal | undefined;
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly caseCollisionLimitation: string | undefined;
-  readonly inesRegionScan: InesRegionScan | undefined;
-  readonly parentResolution: ArtifactParentResolution;
-  readonly traversal: ArtifactReaderTraversal;
-  readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
   /** A directory root's tree digest; absent for every other root. */
   readonly treeDigest: DirectoryRootDigest | undefined;
 }
 
 const buildInventorySnapshot = async (
   input: SnapshotBuildInput,
+  terminalLimit?: ArtifactReaderFailure,
 ): Promise<ArtifactInventorySnapshot> => {
   const { path, metadata, rootFormat, rootDigest, rootSource, reader, signal } =
     input;
@@ -500,20 +615,34 @@ const buildInventorySnapshot = async (
     reader?.provenance()[0],
   );
   const { edges } = edgeResult;
-  const orderedNodes = sortNodes([...input.nodes.values()]);
-  const orderedOccurrences = sortOccurrences(input.occurrences);
-  const orderedEdges = sortEdges(edges).map((edge, ordinal) => ({
-    ...edge,
-    ordinal,
-  }));
-
-  await verifyRootDigest(
-    path,
-    rootDigest,
-    rootSource,
-    input.resourceScope,
-    signal,
+  const orderedNodes = sortByStringKey(
+    [...input.nodes.values()],
+    "artifact_id",
   );
+  const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
+  const orderedEdges = sortByStringKey(edges, "edge_id").map(
+    (edge, ordinal) => ({
+      ...edge,
+      ordinal,
+    }),
+  );
+
+  try {
+    await verifyRootDigest(
+      path,
+      rootDigest,
+      rootSource,
+      input.resourceScope,
+      signal,
+    );
+  } catch (cause: unknown) {
+    if (terminalLimit === undefined) throw cause;
+    const failure =
+      cause instanceof ArtifactReaderFailure
+        ? cause
+        : new ArtifactReaderFailure("io", errorMessage(cause), { cause });
+    throw failure.retainSecondaryFailure(terminalLimit);
+  }
 
   const graphSha256 = artifactGraphDigest({
     nodes: orderedNodes,
@@ -580,7 +709,7 @@ const buildInventorySnapshot = async (
 
 const buildIntegrityContradictions = (
   pending: readonly PendingIntegrityContradiction[],
-  occurrenceById: ReadonlyMap<string, MutableOccurrence>,
+  occurrenceById: ReadonlyMap<string, ArtifactOccurrence>,
   rootNode: ArtifactNode,
 ): IntegrityContradiction[] =>
   pending.map((contradiction): IntegrityContradiction => {
@@ -643,22 +772,147 @@ const verifyRootDigest = async (
     );
 };
 
-const sortNodes = (nodes: ArtifactNode[]): ArtifactNode[] =>
-  nodes.sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
+const ROOT_READ_CHUNK_BYTES = 1048576;
+const ROOT_EOF_PROBE_BYTES = 4096;
 
-const sortOccurrences = (
-  occurrences: MutableOccurrence[],
-): MutableOccurrence[] =>
-  occurrences.sort((left, right) =>
-    compareUnicodeCodePoints(left.logical_path, right.logical_path),
-  );
+/** Read an already-admitted regular file descriptor without reopening or re-hashing it. */
+const readStableRootSourceBytes = async (
+  path: string,
+  rootSource: RootInventorySource,
+  maximumBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<Buffer> => {
+  abortIfNeeded(signal);
+  const { handle, initial } = rootSource;
+  if (initial.size > maximumBytes)
+    throw new ArtifactReaderFailure(
+      "limit",
+      `Selected artifact exceeds byte limit (${String(initial.size)} > ${String(maximumBytes)} bytes): ${path}`,
+      { boundary: "file-size", observedBytes: BigInt(initial.size) },
+    );
+  const expectedSize = Number(initial.size);
+  const bytes = Buffer.allocUnsafe(expectedSize);
+  let eofProbe: Buffer | undefined;
+  let count = 0;
+  for (;;) {
+    abortIfNeeded(signal);
+    const inside = count < bytes.length;
+    const target = inside
+      ? bytes
+      : (eofProbe ??= Buffer.allocUnsafe(ROOT_EOF_PROBE_BYTES));
+    const offset = inside ? count : 0;
+    const wanted = Math.min(ROOT_READ_CHUNK_BYTES, target.length - offset);
+    const { bytesRead } = await handle.read(target, offset, wanted, count);
+    if (bytesRead === 0) break;
+    abortIfNeeded(signal);
+    if (!Number.isSafeInteger(bytesRead) || bytesRead < 0 || bytesRead > wanted)
+      throw new ArtifactReaderFailure(
+        "io",
+        `Artifact descriptor returned an invalid byte count: ${path}`,
+      );
+    count += bytesRead;
+    if (count > maximumBytes)
+      throw new ArtifactReaderFailure(
+        "limit",
+        `Selected artifact grew beyond its byte limit: ${path}`,
+        { boundary: "file-size" },
+      );
+  }
+  const after = await handle.stat();
+  let current: Awaited<ReturnType<typeof lstat>>;
+  try {
+    current = await lstat(path);
+  } catch (cause) {
+    if (artifactSelectedPathErrno(cause) !== undefined)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        `Artifact changed during read: ${path}`,
+        { cause, integrityCheck: "container-identity" },
+      );
+    throw cause;
+  }
+  if (
+    !sameRegularFileState(initial, after) ||
+    !sameRegularFileState(initial, current) ||
+    count !== initial.size
+  )
+    throw new ArtifactReaderFailure(
+      "integrity",
+      `Artifact changed during read: ${path}`,
+      { integrityCheck: "container-identity" },
+    );
+  abortIfNeeded(signal);
+  return bytes;
+};
 
-const sortEdges = <T extends { edge_id: string }>(edges: T[]): T[] =>
-  edges.sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
+/** Read one bounded byte range from an admitted regular-file root descriptor. */
+const readStableRootSourceRange = async (
+  path: string,
+  rootSource: RootInventorySource,
+  offset: number,
+  length: number,
+  signal: AbortSignal | undefined,
+): Promise<Buffer> => {
+  abortIfNeeded(signal);
+  const { handle, initial } = rootSource;
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(length) ||
+    offset < 0 ||
+    length < 0 ||
+    offset + length > initial.size
+  )
+    throw new ArtifactReaderFailure(
+      "integrity",
+      `Requested range exceeds admitted root artifact size: ${path}`,
+      { integrityCheck: "container-identity" },
+    );
+  const bytes = Buffer.allocUnsafe(length);
+  let count = 0;
+  while (count < length) {
+    abortIfNeeded(signal);
+    const wanted = Math.min(ROOT_READ_CHUNK_BYTES, length - count);
+    const { bytesRead } = await handle.read(
+      bytes,
+      count,
+      wanted,
+      offset + count,
+    );
+    if (bytesRead === 0) break;
+    abortIfNeeded(signal);
+    if (!Number.isSafeInteger(bytesRead) || bytesRead < 0 || bytesRead > wanted)
+      throw new ArtifactReaderFailure(
+        "io",
+        `Artifact descriptor returned an invalid byte count: ${path}`,
+      );
+    count += bytesRead;
+  }
+  const after = await handle.stat();
+  let current: Awaited<ReturnType<typeof lstat>>;
+  try {
+    current = await lstat(path);
+  } catch (cause) {
+    if (artifactSelectedPathErrno(cause) !== undefined)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        `Artifact changed during read: ${path}`,
+        { cause, integrityCheck: "container-identity" },
+      );
+    throw cause;
+  }
+  if (
+    !sameRegularFileState(initial, after) ||
+    !sameRegularFileState(initial, current) ||
+    count !== length
+  )
+    throw new ArtifactReaderFailure(
+      "integrity",
+      `Artifact changed during read: ${path}`,
+      { integrityCheck: "container-identity" },
+    );
+  abortIfNeeded(signal);
+  return bytes;
+};
 
 const buildManifest = ({
   rootNode,

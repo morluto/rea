@@ -125,5 +125,9 @@ const observationFailureMessage = (
     return `${operation} refused the selected page because it is controlled by or has a registered service worker while the service-worker policy is block. Set environment.service_workers to allow to permit observation, or remove the service worker registration through the browser.`;
   if (reason === "disconnected")
     return `${operation} lost its debugging connection. Verify that the target process is still running, refresh target discovery, and retry the observation.`;
+  if (reason === "protocol_error")
+    // Covers an unreadable endpoint reply and a failure inside REA's own
+    // protocol handling, so it does not blame the endpoint.
+    return `${operation} could not complete a debugging-protocol exchange. Review the reported details; repeating the unchanged request is not expected to succeed.`;
   return undefined;
 };

@@ -72,21 +72,25 @@ import {
   type ClientRegistrationStatus,
 } from "./ClientRegistrationStatus.js";
 import type { ProviderRequestBudgetResolver } from "./ClientRegistrationEnvironment.js";
+import { invokingPackageRunner } from "./ClientRegistrationIdentity.js";
 import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import {
-  collectDoctorDiagnostics,
-  doctorHealthy,
-} from "./DoctorDiagnostics.js";
+import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
+  configuredDoctorScope,
+  doctorHealthy,
   normalizeDoctorScope,
   scopeDoctorChecks,
+  selectConfiguredDoctorScope,
+  type DoctorConfiguredScopeReport,
+  type DoctorProviderState,
   type DoctorScopeReport,
 } from "./DoctorScope.js";
 import { selectedDesktopBuildChecks } from "./DesktopBuildDoctor.js";
+import { tccDisclaimingClientDisplayName } from "./SupportedClients.js";
 import type {
   DesktopBuildFacts,
   DesktopBuildFactsInput,
@@ -94,6 +98,12 @@ import type {
 } from "../ports/DesktopBuildHost.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { settleConcurrent } from "./settleConcurrent.js";
+import {
+  hexDigits,
+  npxCache,
+  packageRunnerSegments,
+  segmentAt,
+} from "./PackageRunnerCachePath.js";
 
 /** One selected provider configuration observed by every readiness probe. */
 export interface DoctorProviderConfiguration {
@@ -122,15 +132,23 @@ export interface DoctorHost {
    */
   readonly nativeConfiguration?: NativeAnalysisConfigurationInspection;
   readonly configuredIlspyCmdPath?: string;
+  /** Package runner (npx/bunx) that launched this process, when one did. */
+  readonly packageRunner?: NonNullable<
+    ReturnType<typeof invokingPackageRunner>
+  >;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
   /** Route-specific target admission details from the host. */
   inspectTarget(path: string): Promise<DoctorCheck>;
+  /** Filesystem presence only; linker readiness must not select another launcher. */
   executable(path: string): Promise<boolean>;
+  linuxHopperLinkerCheck?(path: string): Promise<DoctorCheck>;
   inspectLinuxHopper(
     path: string,
   ): Promise<Result<VerifiedLinuxHopperLauncher, HopperReleaseError>>;
   linuxDemoRuntimeCheck(): Promise<DoctorCheck>;
+  /** macOS Hopper Python observations; an uncomposed host reports no check. */
+  macHopperPythonCheck?(launcherPath: string): Promise<DoctorCheck>;
   /** Homebrew cask launcher; consulted only where macOS bundles are probed. */
   brewHopperPath(): Promise<string | undefined>;
   /** Renamed `Hopper*.app` launchers; consulted only where macOS bundles are probed. */
@@ -166,13 +184,18 @@ export interface DoctorHost {
 export type DoctorProviderProbeHost = Pick<
   DoctorHost,
   | "platform"
+  | "architecture"
   | "homeDirectory"
   | "configuredHopperPath"
   | "nativeConfiguration"
   | "configuredIlspyCmdPath"
   | "executable"
+  | "linuxHopperLinkerCheck"
+  | "macosVersion"
+  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
+  | "macHopperPythonCheck"
   | "brewHopperPath"
   | "manualHopperPaths"
   | "providerInspections"
@@ -182,7 +205,10 @@ export type DoctorProviderProbeHost = Pick<
 /** Effective settings of the path-based checks. */
 export type StaticDoctorProviderSettings = Readonly<
   Partial<
-    Record<"HOPPER_LAUNCHER_PATH" | "REA_ILSPY_CMD_PATH", DoctorProviderSetting>
+    Record<
+      "HOPPER_LAUNCHER_PATH" | "REA_ILSPY_CMD_PATH" | "REA_WABT_BIN_DIRECTORY",
+      DoctorProviderSetting
+    >
   >
 >;
 
@@ -197,6 +223,8 @@ export interface DoctorReport {
    */
   readonly scope_checks?: readonly DoctorCheck[];
   readonly informational_checks: readonly DoctorCheck[];
+  /** Audit-wide reports only: the set-up workflow and the command scoped to it. */
+  readonly configured_scope?: DoctorConfiguredScopeReport;
   readonly hopperPath?: string;
   readonly staticProviderSettings?: StaticDoctorProviderSettings;
   readonly providerInspections?: readonly DoctorProviderInspection[];
@@ -306,47 +334,20 @@ const inspectDoctor = async (
 ): Promise<DoctorReport> => {
   if (host.signal?.aborted) throw cancelledBy("doctor", host.signal);
   const scope = normalizeDoctorScope(requestedScope, target);
-  const {
-    checks: diagnosticChecks,
-    hopperPath,
-    configuredHopperPath,
-    staticProviderSettings,
-    providerInspections,
-  } = await collectDoctorDiagnostics(target, host, scope.clients);
-  const hopperAvailable =
-    hopperPath !== undefined &&
-    diagnosticChecks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok);
-  const selections = providerSettingSelections(
-    providerInspections,
-    hopperAvailable &&
-      hopperPath === configuredHopperPath &&
-      staticProviderSettings?.HOPPER_LAUNCHER_PATH?.source !== "config"
-      ? hopperPath
-      : undefined,
-  );
-  const identity = await collectDoctorIdentity(host, scope, selections);
-  const checks = [
-    ...diagnosticChecks,
-    ...identity.checks,
-    ...registrationAdvisoryChecks(identity.value.registrations),
-    ...registrationEnvironmentChecks(identity.value.registrations, selections),
-    ...(await selectedDesktopBuildChecks(host, scope, identity.value.skill)),
-  ];
-  const providers = {
-    hopperAvailable,
-    hopperConfigured: configuredHopperPath !== undefined,
-    providerInspections,
-  };
+  const facts = await collectDoctorFacts(target, host, scope);
+  const { checks, providers, identity } = facts;
   const environmentHealthy = doctorHealthy(checks, providers);
   const scoped = scopeDoctorChecks({
     checks,
-    registrations: identity.value.registrations,
-    skillState: identity.value.skill.state,
+    registrations: identity.registrations,
+    skillState: identity.skill.state,
     providers,
     scope,
   });
+  const configured =
+    scope.mode === "audit-wide"
+      ? await inspectConfiguredScope(target, host, facts)
+      : undefined;
   return {
     healthy: scope.mode === "audit-wide" ? environmentHealthy : scoped.healthy,
     environment_healthy: environmentHealthy,
@@ -356,29 +357,245 @@ const inspectDoctor = async (
       : { scope_checks: scoped.scopeChecks }),
     informational_checks:
       scope.mode === "audit-wide" ? [] : scoped.informationalChecks,
-    ...(hopperPath === undefined ? {} : { hopperPath }),
-    ...(staticProviderSettings === undefined ? {} : { staticProviderSettings }),
-    ...(providerInspections === undefined ? {} : { providerInspections }),
+    ...(configured === undefined ? {} : { configured_scope: configured }),
+    ...(facts.hopperPath === undefined ? {} : { hopperPath: facts.hopperPath }),
+    ...(facts.staticProviderSettings === undefined
+      ? {}
+      : { staticProviderSettings: facts.staticProviderSettings }),
+    ...(providers.providerInspections === undefined
+      ? {}
+      : { providerInspections: providers.providerInspections }),
     checks,
-    identity: identity.value,
+    identity,
   };
 };
+
+/** Everything one doctor run observes; it depends on the target and the clients only. */
+interface DoctorFacts {
+  readonly checks: readonly DoctorCheck[];
+  readonly identity: DoctorIdentity;
+  /** The skill copies read for this run's clients, before projection. */
+  readonly skillIdentity: InstalledSkillIdentity | undefined;
+  readonly providers: DoctorProviderState;
+  readonly hopperPath?: string;
+  readonly staticProviderSettings?: StaticDoctorProviderSettings;
+}
+
+const collectDoctorFacts = async (
+  target: string | undefined,
+  host: DoctorHost,
+  scope: DoctorScopeReport,
+): Promise<DoctorFacts> => {
+  const {
+    checks: diagnosticChecks,
+    hopperPath,
+    configuredHopperPath,
+    staticProviderSettings,
+    providerInspections,
+  } = await collectDoctorDiagnostics(target, host, scope.clients);
+  const providers = doctorProviderState(diagnosticChecks, {
+    hopperPath,
+    configuredHopperPath,
+    providerInspections,
+  });
+  const { hopperAvailable } = providers;
+  const selections = providerSettingSelections(
+    providerInspections,
+    hopperAvailable &&
+      hopperPath === configuredHopperPath &&
+      staticProviderSettings?.HOPPER_LAUNCHER_PATH?.source !== "config"
+      ? hopperPath
+      : undefined,
+  );
+  const identity = await collectDoctorIdentity(host, scope, selections);
+  return {
+    checks: [
+      ...diagnosticChecks,
+      ...identity.checks,
+      ...registrationAdvisoryChecks(identity.value.registrations),
+      ...registrationAppleEventsChecks(
+        identity.value.registrations,
+        host.platform,
+        providers.hopperConfigured || providers.hopperDiscovered === true,
+      ),
+      ...registrationEnvironmentChecks(
+        identity.value.registrations,
+        selections,
+      ),
+      ...(await selectedDesktopBuildChecks(host, scope, identity.value.skill)),
+    ],
+    identity: identity.value,
+    skillIdentity: identity.skillIdentity,
+    providers,
+    ...(hopperPath === undefined ? {} : { hopperPath }),
+    ...(staticProviderSettings === undefined ? {} : { staticProviderSettings }),
+  };
+};
+
+/** Hopper and provider readiness from one diagnostic collection. */
+const doctorProviderState = (
+  checks: readonly DoctorCheck[],
+  diagnostics: {
+    readonly hopperPath?: string | undefined;
+    readonly configuredHopperPath?: string | undefined;
+    readonly providerInspections?:
+      | readonly DoctorProviderInspection[]
+      | undefined;
+  },
+): DoctorProviderState => ({
+  hopperAvailable:
+    diagnostics.hopperPath !== undefined &&
+    checks
+      .filter(({ name }) => name.startsWith("hopper"))
+      .every(({ ok }) => ok),
+  hopperConfigured: diagnostics.configuredHopperPath !== undefined,
+  hopperDiscovered: diagnostics.hopperPath !== undefined,
+  providerInspections: diagnostics.providerInspections,
+});
+
+/**
+ * Judge the configured workflow from the facts its suggested command collects.
+ * Selected clients change two of them: one client's registration can supply
+ * the provider settings, and their skill copies replace every installed copy.
+ * Those are read again for the clients; registrations, the target and the
+ * catalog do not depend on the selection, so the audit's are reused.
+ */
+const inspectConfiguredScope = async (
+  target: string | undefined,
+  host: DoctorHost,
+  audit: DoctorFacts,
+): Promise<DoctorConfiguredScopeReport | undefined> => {
+  const clients = configuredDoctorClients(audit.identity.registrations);
+  const toolCount = audit.identity.catalog.counts.mcp_tools;
+  const selected =
+    clients.length === 0
+      ? audit
+      : await collectClientFacts(host, clients, audit.checks, toolCount);
+  const selection = selectConfiguredDoctorScope(clients, selected.providers);
+  if (selection === undefined) return undefined;
+  return configuredDoctorScope({
+    checks: selected.checks,
+    registrations: audit.identity.registrations,
+    skillState: skillIdentityState(selected.skillIdentity, toolCount),
+    providers: selected.providers,
+    selection,
+    target: target ?? null,
+    skillInstalled: skillCopiesPresent(selected.skillIdentity),
+    platform: host.platform,
+    // Pin the release that produced this report, as setup registers it.
+    launcher:
+      host.packageRunner === undefined
+        ? ["rea"]
+        : host.packageRunner === "npx"
+          ? ["npx", "-y", PRODUCT_IDENTITY.registrationPackageSpecifier]
+          : ["bunx", PRODUCT_IDENTITY.registrationPackageSpecifier],
+  });
+};
+
+/** The provider and skill facts an explicit scope with these clients collects. */
+const collectClientFacts = async (
+  host: DoctorHost,
+  clients: readonly string[],
+  auditChecks: readonly DoctorCheck[],
+  toolCount: number,
+): Promise<Pick<DoctorFacts, "checks" | "providers" | "skillIdentity">> => {
+  const [diagnostics, skillIdentity] = await settleConcurrent([
+    collectDoctorDiagnostics(undefined, host, clients),
+    Promise.resolve(host.installedSkillIdentity?.(clients)),
+  ]);
+  return {
+    checks: [
+      ...diagnostics.checks,
+      ...auditChecks.filter(({ name }) => name === "target"),
+      ...(skillIdentityAligned(skillIdentity, toolCount)
+        ? []
+        : [skillIdentityCheck(skillIdentity, toolCount)]),
+    ],
+    providers: doctorProviderState(diagnostics.checks, diagnostics),
+    skillIdentity,
+  };
+};
+
+/** Registered clients: any registration state except missing or manual. */
+const configuredDoctorClients = (
+  registrations: readonly ClientRegistrationStatus[],
+): readonly string[] => [
+  ...new Set(
+    registrations
+      .filter(({ state }) => state !== "missing" && state !== "manual")
+      .map(({ client }) => client),
+  ),
+];
+
+/**
+ * Whether any read skill copy exists. A partial install reports aggregate
+ * state "missing" through its missing-copy issues, yet still has a present
+ * copy (a manifest version or a non-missing issue), which must stay selected.
+ */
+const skillCopiesPresent = (
+  identity: InstalledSkillIdentity | undefined,
+): boolean =>
+  identity !== undefined &&
+  (identity.version !== null ||
+    identity.issues === undefined ||
+    identity.issues.some(({ kind }) => kind !== "missing"));
 
 const registrationAdvisoryChecks = (
   registrations: readonly ClientRegistrationStatus[],
 ): readonly DoctorCheck[] =>
-  registrations.flatMap(({ client, advisory }) =>
-    advisory === undefined
-      ? []
-      : [
-          {
-            name: `registration_timeout:${client}`,
-            ok: true,
-            classification: "healthy" as const,
-            detail: advisory,
-          },
-        ],
+  registrations.flatMap(({ client, advisory, migration_advisory }) =>
+    (
+      [
+        ["timeout", advisory],
+        ["migration", migration_advisory],
+      ] as const
+    ).flatMap(([kind, detail]) =>
+      detail === undefined
+        ? []
+        : [
+            {
+              name: `registration_${kind}:${client}`,
+              ok: true,
+              classification: "healthy" as const,
+              detail,
+            },
+          ],
+    ),
   );
+
+/**
+ * Hopper is driven through Apple Events. A client that disclaims TCC
+ * responsibility for its MCP servers leaves macOS to attribute those events to
+ * REA's runtime, which it denies without prompting. Advisory only: the
+ * registration itself is valid and non-Hopper operations still work.
+ */
+const registrationAppleEventsChecks = (
+  registrations: readonly ClientRegistrationStatus[],
+  platform: NodeJS.Platform,
+  hopperPresent: boolean,
+): readonly DoctorCheck[] =>
+  platform !== "darwin"
+    ? []
+    : registrations.flatMap((registration) => {
+        const { client, command } = registration;
+        const displayName = tccDisclaimingClientDisplayName(client);
+        // The registration can select a launcher this process does not see.
+        const usesHopper =
+          hopperPresent || registration.records_hopper_launcher === true;
+        return command.length === 0 ||
+          registration.manual_conflict !== undefined ||
+          displayName === undefined ||
+          !usesHopper
+          ? []
+          : [
+              {
+                name: `registration_apple_events:${client}`,
+                ok: true,
+                classification: "healthy" as const,
+                detail: `${displayName} starts MCP servers through a helper that can prevent macOS from allowing Hopper automation. For Hopper work in Claude Code, run npx rea-agents@latest setup --client claude_code. You can ask an agent with terminal access to run it and show you the setup plan before you approve it.`,
+              },
+            ];
+      });
 
 /** Settings an available provider's checks in this report relied on. */
 interface ProviderSettingSelection {
@@ -495,6 +712,16 @@ const doctorReportWithCleanup = (
     ...report,
     healthy: false,
     environment_healthy: false,
+    // The suggested scope would also report this finalization failure.
+    ...(report.configured_scope === undefined
+      ? {}
+      : {
+          configured_scope: {
+            ...report.configured_scope,
+            healthy: false,
+            failing_checks: [...report.configured_scope.failing_checks, check],
+          },
+        }),
     checks: [...report.checks, check],
     ...(report.scope_checks === undefined
       ? {}
@@ -507,6 +734,7 @@ const collectDoctorIdentity = async (
   scope: DoctorScopeReport,
   selections: readonly ProviderSettingSelection[],
 ): Promise<{
+  readonly skillIdentity: InstalledSkillIdentity | undefined;
   readonly checks: readonly DoctorCheck[];
   readonly value: DoctorIdentity;
 }> => {
@@ -538,6 +766,7 @@ const collectDoctorIdentity = async (
     defaultCatalogIdentity.counts.mcp_tools,
   );
   return {
+    skillIdentity: installedSkillIdentity,
     checks: [
       ...(skillAligned
         ? []
@@ -702,6 +931,103 @@ const launcherInstallation = async (
     : posix.dirname(resolved);
 };
 
+/** pnpm dlx used a 64-digit sha256 key, then a 32-digit key. */
+const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
+/** pnpm's prepare directory is `<time>-<pid>` in hex, later base36. */
+const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
+/**
+ * Yarn's temp name is `xfs-` plus 8 hex digits. `Math.ceil` of the generator's
+ * range can yield the 9-digit value `100000000`.
+ */
+const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
+/** POSIX bunx cache root. A scoped package adds one directory under it. */
+const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
+/**
+ * Windows bunx, and older POSIX bunx, use one temp directory
+ * `bunx-<uid>-<package>`. A scoped name puts a slash after the scope.
+ */
+const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
+
+/** Index of `node_modules` when the path ends at `node_modules/.bin/<file>`. */
+const packageRunnerBinRoot = (
+  segments: readonly string[],
+): number | undefined => {
+  if (segments.length < 3) return undefined;
+  const modules = segments.length - 3;
+  const file = segments[modules + 2];
+  return segments[modules] === "node_modules" &&
+    segments[modules + 1] === ".bin" &&
+    file !== undefined &&
+    file.length > 0
+    ? modules
+    : undefined;
+};
+
+const pnpmDlxCache = (
+  segments: readonly string[],
+  modules: number,
+): boolean => {
+  const leaf = segmentAt(segments, modules - 1);
+  const key = segmentAt(segments, modules - 2);
+  return (
+    segmentAt(segments, modules - 3) === "dlx" &&
+    PNPM_DLX_KEY_HEX_DIGITS.some((width) => hexDigits(key, width)) &&
+    (leaf === "pkg" || (leaf !== undefined && PNPM_DLX_PREPARE.test(leaf)))
+  );
+};
+
+/**
+ * Yarn dlx reaches the launcher one of two ways. The temp tree lands at
+ * `xfs-<hex>/dlx-<pid>/node_modules/.bin/<bin>`, but Yarn Berry's default PnP
+ * linker writes a `<bin>` wrapper directly in a second `xfs-<hex>` directory
+ * and puts only that directory on `PATH`. Both wrappers are regenerated per
+ * run. This matcher handles the project tree; the bare wrapper must have
+ * the temporary directory as its immediate parent.
+ */
+const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
+  YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
+  /^dlx-[0-9]+$/u.test(segmentAt(segments, modules - 1) ?? "");
+
+const bunxCache = (segments: readonly string[], modules: number): boolean =>
+  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
+  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
+  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
+  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 3) ?? "");
+
+/**
+ * A package runner's cache shim names no installation of its own. npm, pnpm,
+ * Yarn, and Bun extract the package under a cache directory that a later run
+ * or a cache prune replaces, so listing that PATH entry beside a global
+ * launcher made doctor report two installations of one package.
+ *
+ * The listed path ends at `node_modules/.bin/<bin>` under one of:
+ * - npm exec: `_npx/<16 hex>`
+ * - pnpm dlx: `dlx/<64 or 32 hex>/pkg` or `dlx/<64 or 32 hex>/<time>-<pid>`
+ * - yarn dlx: `xfs-<8 or 9 hex>/dlx-<pid>`
+ * - bunx: `.bunx-<uid>/<package>` or `bunx-<uid>-<package>`
+ *
+ * Yarn also writes a `<bin>` wrapper directly in a bare `xfs-<8 or 9 hex>`
+ * directory, so its segment is matched on the listed path itself.
+ *
+ * A directory that is only named `_npx`, `dlx`, or `.bun` is not a cache.
+ */
+const packageRunnerCacheShim = (
+  path: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = packageRunnerBinRoot(segments);
+  if (modules === undefined) {
+    return YARN_DLX_TEMP.test(segmentAt(segments, segments.length - 2) ?? "");
+  }
+  return (
+    npxCache(segments, modules) ||
+    pnpmDlxCache(segments, modules) ||
+    yarnDlxCache(segments, modules) ||
+    bunxCache(segments, modules)
+  );
+};
+
 /**
  * A provider request budget resolver with its retained resource scope and
  * cancellation signal, as an outer adapter supplies it. The declared read
@@ -744,6 +1070,14 @@ export interface SystemDoctorHostOptions {
     signal: AbortSignal,
     environment: Readonly<NodeJS.ProcessEnv>,
   ) => Promise<DoctorCheck>;
+  readonly macHopperPythonCheck?: (input: {
+    readonly launcherPath: string;
+    /** Bounded, owner-tracked command execution. */
+    readonly run: typeof execFileOutput;
+    readonly resourceScope: RetainedResourceScope;
+    readonly signal: AbortSignal;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  }) => Promise<DoctorCheck>;
   readonly desktopBuildFacts?: (
     input: DesktopBuildFactsInput,
   ) => Promise<DesktopBuildFacts>;
@@ -828,6 +1162,7 @@ export const systemDoctorHost = (
     });
   const homeDirectory = homeDirectoryFromEnvironment(environment, platform);
   const commandEnvironment = { env: environment };
+  const packageRunner = invokingPackageRunner(environment, platform);
   const resourceScope: RetainedResourceScope = {
     retain: (owner, resource) =>
       resources.retain({
@@ -892,7 +1227,13 @@ export const systemDoctorHost = (
     const probeCommandEnvironment = { env: probeEnvironment };
     return {
       platform,
+      architecture,
       homeDirectory: probeHome,
+      // The platform facts are host-scoped, not environment-scoped: a selected
+      // client's environment changes paths and settings, not the machine.
+      macosVersion: () =>
+        readMacosVersion(hostExecFileOutput, commandEnvironment),
+      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),
@@ -902,10 +1243,10 @@ export const systemDoctorHost = (
       ...(probeEnvironment.REA_ILSPY_CMD_PATH === undefined
         ? {}
         : { configuredIlspyCmdPath: probeEnvironment.REA_ILSPY_CMD_PATH }),
-      executable: (path) =>
-        executableAvailable(
+      executable: executableFileExists,
+      linuxHopperLinkerCheck: (path) =>
+        inspectLinuxHopperLinker(
           path,
-          platform,
           hostExecFileOutput,
           probeCommandEnvironment,
         ),
@@ -917,6 +1258,18 @@ export const systemDoctorHost = (
               inspectionSignal,
               probeEnvironment,
             ),
+      ...(options.macHopperPythonCheck === undefined
+        ? {}
+        : {
+            macHopperPythonCheck: (launcherPath: string) =>
+              options.macHopperPythonCheck!({
+                launcherPath,
+                run: hostExecFileOutput,
+                resourceScope,
+                signal: inspectionSignal,
+                environment: probeEnvironment,
+              }),
+          }),
       inspectLinuxHopper: (path) =>
         inspectLinuxHopperLauncher(path, probeEnvironment),
       async brewHopperPath() {
@@ -978,11 +1331,8 @@ export const systemDoctorHost = (
   const host: DoctorHost = {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...terminalProbeHost,
-    architecture,
+    ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
-    macosVersion: () =>
-      readMacosVersion(hostExecFileOutput, commandEnvironment),
-    linuxDistribution: () => readLinuxDistribution(architecture),
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {
@@ -1003,9 +1353,11 @@ export const systemDoctorHost = (
         name: "target",
         ok: false,
         classification:
-          targetError?.constraint !== undefined
-            ? "unsupported_target"
-            : "config_drift",
+          targetError?.constraint === "target_in_use"
+            ? "runtime_failure"
+            : targetError?.constraint !== undefined
+              ? "unsupported_target"
+              : "config_drift",
         detail: path,
         details: {
           reason: targetError?.reason ?? error.message,
@@ -1058,7 +1410,7 @@ export const systemDoctorHost = (
         const paths = uniqueLines(
           (await hostExecFileOutput(command, arguments_, commandEnvironment))
             .stdout,
-        );
+        ).filter((path) => !packageRunnerCacheShim(path, platform));
         return await Promise.all(
           paths.map(async (path) => ({
             path,
@@ -1112,6 +1464,7 @@ export const systemDoctorHost = (
         readClientRegistrationStatuses(homeDirectory, undefined, {
           platform,
           environment,
+          signal: inspectionSignal,
           resources: child,
           ...(options.registrationScope === undefined
             ? {}
@@ -1176,23 +1529,60 @@ const readMacosVersion = async (
   }
 };
 
-const executableAvailable = async (
-  path: string,
-  platform: NodeJS.Platform,
-  run: typeof execFileOutput,
-  options: { readonly env: NodeJS.ProcessEnv },
-): Promise<boolean> => {
+const executableFileExists = async (path: string): Promise<boolean> => {
   try {
     await access(path, constants.X_OK);
-    if (!(await stat(path)).isFile()) return false;
-    if (platform !== "linux") return true;
-    const linked = await run("ldd", [path], options);
-    return linuxSharedLibrariesAvailable(`${linked.stdout}\n${linked.stderr}`);
+    return (await stat(path)).isFile();
   } catch (cause: unknown) {
     if (cause instanceof AnalysisCancelledError) throw cause;
     // best-effort cleanup: optional executable probing; failure means unavailable.
     void cause;
     return false;
+  }
+};
+
+/** Inspect the selected launcher without letting a failure change its identity. */
+const inspectLinuxHopperLinker = async (
+  path: string,
+  run: typeof execFileOutput,
+  options: { readonly env: NodeJS.ProcessEnv },
+): Promise<DoctorCheck> => {
+  const name = "hopper-shared-libraries";
+  try {
+    const linked = await run("ldd", [path], options);
+    const ready = linuxSharedLibrariesAvailable(
+      `${linked.stdout}\n${linked.stderr}`,
+    );
+    return {
+      name,
+      ok: ready,
+      classification: ready ? "healthy" : "missing_dependency",
+      detail: path,
+      ...(ready
+        ? {}
+        : {
+            remediation:
+              "Install the missing shared libraries reported by ldd for this Hopper launcher, then rerun rea doctor.",
+            details: { path, stdout: linked.stdout, stderr: linked.stderr },
+          }),
+    };
+  } catch (cause: unknown) {
+    if (cause instanceof AnalysisCancelledError) throw cause;
+    const output = execFileOutputFailure(cause);
+    return {
+      name,
+      ok: false,
+      classification: "unknown",
+      detail: `${path}: ${errorMessage(cause)}`,
+      remediation:
+        "Ensure ldd can inspect the selected Hopper launcher, then rerun rea doctor.",
+      details: {
+        path,
+        ...(output === undefined
+          ? {}
+          : { captured_output: { ...execFileFailureCapturedOutput(output) } }),
+      },
+    };
   }
 };
 

@@ -1,3 +1,5 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PythonPycPort } from "../../ports/python/PythonPycPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -14,13 +16,7 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_python_pyc";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class PythonPycService {
-  constructor(readonly provider: PythonPycPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class PythonPycService extends ArtifactProviderService<PythonPycPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -33,7 +29,6 @@ export class PythonPycService {
         provider: this.provider,
         invalidOutputMessage:
           "Python pyc provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.artifact.bytes <= parameters.max_file_bytes &&
@@ -41,16 +36,11 @@ export class PythonPycService {
           report.coverage.marshal_depth <= parameters.max_depth,
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
-            {
-              kind: "file-offset-range",
-              start: 0,
-              end: PYTHON_PYC_HEADER_BYTES,
-            },
-            {
-              kind: "file-offset-range",
-              start: PYTHON_PYC_HEADER_BYTES,
-              end: value.artifact.bytes,
-            },
+            fileOffsetRangeLocation(0, PYTHON_PYC_HEADER_BYTES),
+            fileOffsetRangeLocation(
+              PYTHON_PYC_HEADER_BYTES,
+              value.artifact.bytes,
+            ),
           ]),
       },
       rawInput,

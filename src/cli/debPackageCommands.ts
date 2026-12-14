@@ -2,9 +2,9 @@ import type { Logger } from "pino";
 
 import { createDebPackageService } from "../composition/debPackage.js";
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "../contracts/deb/debPackageToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, evidencePath } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { inspectWithService } from "./contractCommandRunners.js";
+import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 /** Resolve an operator-selected Debian package through the shared inspection workflow. */
@@ -21,15 +21,10 @@ export const registerDebPackageCommands = (
     cli,
     logger,
     contract,
-    {
-      description:
-        "Inspect a local Debian .deb without installing it or running maintainer scripts",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      fields: {
-        path: { description: "Local Debian .deb package" },
-      },
-    },
-    inspectWithService(() => service, "rea-deb-package"),
+    evidencePath(
+      "Inspect a local Debian .deb without installing it or running maintainer scripts",
+      "Local Debian .deb package",
+    ),
+    deliverWithService(() => service, "rea-deb-package"),
   );
 };

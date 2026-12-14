@@ -1,4 +1,6 @@
+import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
+import { declaredCheckedPattern } from "./schemaConstraints.js";
 
 import {
   browserDiscoveryTimeoutSchema,
@@ -72,21 +74,30 @@ export const isLiteralLoopbackHostname = (hostname: string): boolean =>
   hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 
 const HTTP_ENDPOINT_MESSAGE =
-  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
+  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution, inspect_web_event_listeners, capture_browser_scenario connect mode, or Electron tools";
+const INSPECTOR_ENDPOINT_MESSAGE =
+  "Inspector endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
 /** The refusal names both accepted endpoint forms; the value is not echoed. */
 const BROWSER_OBSERVATION_ENDPOINT_MESSAGE =
   "CDP endpoint must be a literal loopback URL: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID";
 const REDACTED_BROWSER_SOCKET_PATH = `${BROWSER_SOCKET_PATH}[REDACTED]`;
 
+/**
+ * The raw text of every accepted endpoint: a scheme, `//` and an authority
+ * ending in an explicit port. Read before URL parsing, which erases a default
+ * port. The endpoint schemas declare it as their pattern, so a client sees
+ * the shape; loopback and path rules stay in the transform.
+ */
+const EXPLICIT_PORT_ENDPOINT_PATTERN =
+  /^[A-Za-z][A-Za-z0-9+.\x2d]*:\x2f\x2f[^\x2f?#\x5c]*:([0-9]+)(?:[\x2f?#\x5c]|$)/u;
+
 /** Retain an explicit default port, which URL.port and URL.origin erase. */
 const explicitEndpointAuthority = (
   value: string,
   url: URL,
 ): string | undefined => {
-  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\\]*)/iu.exec(value)?.[1];
-  const port =
-    authority === undefined ? undefined : /:([0-9]+)$/u.exec(authority)?.[1];
+  const port = EXPLICIT_PORT_ENDPOINT_PATTERN.exec(value)?.[1];
   return port === undefined
     ? undefined
     : `${url.protocol}//${url.hostname}:${String(Number(port))}`;
@@ -121,21 +132,31 @@ const browserSocketAuthority = (
     : undefined;
 };
 
-/** Loopback-only HTTP endpoint accepted for a user-owned CDP browser. */
-export const browserEndpointSchema = z
-  .string()
-  .min(1)
-  .transform((value, context) => {
+const httpLoopbackEndpointSchema = (message: string) =>
+  declaredCheckedPattern(
+    z.string().min(1),
+    EXPLICIT_PORT_ENDPOINT_PATTERN,
+  ).transform((value, context) => {
     const url = URL.parse(value);
     const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
     if (origin !== undefined) return origin;
     context.addIssue({
       code: "custom",
       // The rule names the one accepted form, whether or not the value parsed.
-      message: HTTP_ENDPOINT_MESSAGE,
+      message,
     });
     return z.NEVER;
   });
+
+/** Loopback-only HTTP endpoint accepted for a user-owned CDP browser. */
+export const browserEndpointSchema = httpLoopbackEndpointSchema(
+  HTTP_ENDPOINT_MESSAGE,
+);
+
+/** Loopback-only HTTP discovery endpoint of a Node.js inspector. */
+export const inspectorEndpointSchema = httpLoopbackEndpointSchema(
+  INSPECTOR_ENDPOINT_MESSAGE,
+);
 
 /**
  * Caller-selected endpoint for passive browser observation. A browser socket
@@ -148,9 +169,10 @@ export interface BrowserObservationEndpoint {
 }
 
 /** Loopback CDP HTTP discovery origin or browser WebSocket URL. */
-export const browserObservationEndpointSchema = z
-  .string()
-  .min(1)
+export const browserObservationEndpointSchema = declaredCheckedPattern(
+  z.string().min(1),
+  EXPLICIT_PORT_ENDPOINT_PATTERN,
+)
   .describe(
     "Literal loopback CDP endpoint: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID.",
   )
@@ -178,7 +200,7 @@ export const browserObservationEndpointSchema = z
       message:
         url.protocol === "ws:"
           ? "CDP browser WebSocket must be ws://127.0.0.1:PORT/devtools/browser/ID or ws://[::1]:PORT/devtools/browser/ID"
-          : HTTP_ENDPOINT_MESSAGE,
+          : BROWSER_OBSERVATION_ENDPOINT_MESSAGE,
     });
     return z.NEVER;
   });
@@ -208,6 +230,28 @@ export const browserAllowedOriginsSchema = z
   .transform((origins) => Array.from(new Set(origins)).sort())
   .default([]);
 
+/** The origin reported for a `file:` page the caller allowed by path. */
+export const FILE_PAGE_ORIGIN = "file://";
+
+/**
+ * Exact local files whose `file:` pages a caller allows, by absolute path as
+ * the page URL names it. Empty allows none.
+ */
+export const browserAllowedFilePathsSchema = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .refine((path) => isAbsolute(path) && normalize(path) === path, {
+        message: "Expected an absolute, normalized local file path",
+      }),
+  )
+  .transform((paths) => Array.from(new Set(paths)).sort())
+  .default([])
+  .describe(
+    "Exact local file paths whose file: pages may be listed and captured. Off when empty.",
+  );
+
 const browserInput = {
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
@@ -221,6 +265,7 @@ const browserInput = {
  */
 export const listBrowserTargetsInputSchema = z.strictObject({
   ...browserInput,
+  allowed_file_paths: browserAllowedFilePathsSchema,
 });
 
 const inspectWebPageInputFacts = {
@@ -359,7 +404,20 @@ export const browserUrlTargetIdentity = (
     : unknownTarget("not-observed");
 };
 
-/** Normalize endpoint candidates without discarding local query or fragment data. */
-export const sanitizeEndpointCandidate = (value: string): string => {
-  return sanitizeBrowserUrl(value).url;
+/** A safe display value when the recorded endpoint cannot be recovered exactly. */
+export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
+
+/** Redact only transport userinfo. Null means a safe exact spelling is unknown. */
+export const sanitizeEndpointCandidate = (value: string): string | null => {
+  if (!value.includes("@")) return value;
+  const { credentials } = parseRecordedTransportUrl(value);
+  if (credentials === null) return value;
+  if (credentials !== "ambiguous")
+    return value.slice(0, credentials.start) + value.slice(credentials.end);
+  const absolute = URL.parse(value);
+  return absolute === null ? null : credentialFreeHref(absolute);
 };
+
+/** Keep a partial expression's literal safe even if its URL is unresolved. */
+export const removeTransportCredentials = (text: string): string =>
+  sanitizeEndpointCandidate(text) ?? REDACTED_ENDPOINT_VALUE;

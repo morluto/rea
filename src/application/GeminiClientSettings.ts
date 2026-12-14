@@ -1,3 +1,13 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
+import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
+  qwenMcpRegistrationBlock,
+  readQwenMcpSettings,
+} from "./QwenMcpSettings.js";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { stripComments } from "jsonc-parser";
@@ -10,6 +20,7 @@ import { isEnoentError } from "./ClientConfigPath.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import {
   clientRegistrationEntry,
+  effectiveClientServer,
   geminiServerPolicyBlock,
   parseGeminiMcpPolicy,
   type ClientConfigurationDocument,
@@ -23,6 +34,8 @@ import {
 } from "./ClientConfigurationFiles.js";
 import type { SetupClient } from "./SupportedClients.js";
 import { readJunieLocationBlock } from "./JunieClientSettings.js";
+import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
+import { readVibeMcpPolicyBlock } from "./VibeClientSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
@@ -131,9 +144,51 @@ export const readClientPolicyBlock = async (
   userDocument: ClientConfigurationDocument | undefined,
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (client.claudeCodeManaged !== undefined) {
+    const policy = await readClaudeCodeMcpPolicy(
+      client.claudeCodeManaged,
+      resources,
+    );
+    if (!policy.ok) return policy;
+    return ok(
+      claudeCodeMcpBlock(
+        policy.value,
+        desiredRegistration ??
+          (userDocument === undefined
+            ? undefined
+            : effectiveClientServer(
+                userDocument,
+                PRODUCT_IDENTITY.mcpServerKey,
+              )),
+      )?.reason,
+    );
+  }
+  if (client.qwenMcpSettings !== undefined) {
+    const settings = await readQwenMcpSettings(
+      client.qwenMcpSettings,
+      userDocument,
+      process.cwd(),
+      resources,
+    );
+    return settings.ok
+      ? ok(qwenMcpRegistrationBlock(settings.value))
+      : settings;
+  }
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.name === "opencode")
+    return readOpenCodePolicyBlock(client, platform, resources);
+  if (client.name === "mastracode")
+    return ok(mastracodeMcpDisabledPolicy(launcherEnvironment));
+  if (client.name === "vibe")
+    return readVibeMcpPolicyBlock(
+      client.configPath,
+      userDocument,
+      launcherEnvironment,
+    );
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;

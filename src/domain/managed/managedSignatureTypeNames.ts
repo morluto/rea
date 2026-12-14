@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 
 import { managedDecodeBudget } from "./managedDecodeBudget.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
-import type {
-  parseTypes,
-  ManagedType,
-  SignatureTypeName,
-  DeclarationTypeName,
+import {
+  fullName,
+  type parseTypes,
+  type ManagedType,
+  type SignatureTypeName,
+  type DeclarationTypeName,
 } from "./managedMemberInspectorCore.js";
 import type { ManagedTypeReferenceLookup } from "./managedTypeReferences.js";
 import type { ManagedMetadataLayout } from "./managedMetadataLayout.js";
@@ -131,10 +132,7 @@ export const nestedTypeNames = (
         step.link.name.length +
         Number(step.link.namespace.length > 0);
       retain(((inner?.name.length ?? -1) + 1 + ownLength) * 6 + 2);
-      const ownName =
-        step.link.namespace.length === 0
-          ? step.link.name
-          : `${step.link.namespace}.${step.link.name}`;
+      const ownName = fullName(step.link.namespace, step.link.name);
       const name = inner === null ? ownName : `${inner.name}/${ownName}`;
       inner = { digest: hash.digest(), name, depth };
       remember(step.row, inner);

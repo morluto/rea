@@ -4,7 +4,7 @@ import { createSqliteDatabaseService } from "../composition/sqlite.js";
 import { SQLITE_TOOL_CONTRACTS } from "../contracts/sqlite/sqliteToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { inspectWithService } from "./contractCommandRunners.js";
+import { deliverWithService } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 
@@ -29,6 +29,7 @@ export const registerSqliteCommands = (
       positionals: ["path"],
       callerPaths: ["path"],
       crossFieldRules: "argv",
+      evidenceDelivery: true,
       jsonText: ["producer_limits"],
       fields: {
         path: { description: "Local SQLite database snapshot" },
@@ -53,6 +54,6 @@ export const registerSqliteCommands = (
         },
       },
     },
-    inspectWithService(() => service, "sqlite"),
+    deliverWithService(() => service, "sqlite"),
   );
 };

@@ -4,6 +4,7 @@
  * whether a read may observe an effect; the timing, capture and path proofs
  * stay here. Recorded opaque sites live in javascriptSemanticEffectRecord.ts.
  */
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { javaScriptProgramStrictness } from "./javascriptSourceParser.js";
 import {
@@ -35,6 +36,7 @@ import {
   semanticDefiniteEffectPrecedesReference,
   semanticEffectTiming,
   semanticBindingEffectFollowsRead,
+  semanticBindingPrecedesInvocation,
   semanticReadPrecedesEffectWithinActivation,
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
@@ -60,9 +62,7 @@ export const indexSemanticOpaqueEffects = (
     if (!isUnshadowedGlobal(callee, state, "eval")) continue;
     state.opaqueEffects.sites.add(node);
     if (!strictEval(node, state)) state.opaqueEffects.sloppySites.add(node);
-    const sites = state.opaqueEffects.byScope.get(scopeId) ?? [];
-    sites.push(node);
-    state.opaqueEffects.byScope.set(scopeId, sites);
+    appendToMapList(state.opaqueEffects.byScope, scopeId, node);
     let scope = state.scopesById.get(scopeId);
     while (scope?.parentScopeId != null) {
       const children =
@@ -480,6 +480,20 @@ export const ambientPathMayObserveAt = (
   );
 };
 
+/** Writes and escapes projected through a getter occur at the read that invoked it. */
+export const ambientMemberReadMayChangeAt = (
+  state: JavaScriptSemanticAnalysisState,
+  read: t.Node,
+  path: readonly string[],
+): boolean => {
+  const { writes, escapes } = ambientPathEffects(state, path);
+  const projectedBeforeRead = ({ node }: AmbientEffect): boolean =>
+    node !== undefined &&
+    state.projectedPropertyReadSites.has(node) &&
+    semanticEffectMayPrecede(state, read, node);
+  return writes.some(projectedBeforeRead) || escapes.some(projectedBeforeRead);
+};
+
 /**
  * `mayObserve` for an unbound name: whether a recorded assignment to the
  * ambient binding `name` may run before `read`. The loader and the origin of
@@ -779,6 +793,46 @@ export const bindingMethodMayHaveChanged = (
     })
   );
 };
+
+/**
+ * Whether a member of the required module `specifier` was written anywhere in
+ * the source, or its exported object or selected mutable entry was handed to a
+ * call that may write one.
+ * The module is shared by every value built from it, so these effects are not
+ * ordered against a read.
+ */
+export const requiredModuleSurfaceTouched = (
+  state: JavaScriptSemanticAnalysisState,
+  specifier: string,
+  mutableEntries: readonly string[],
+): boolean =>
+  (state.requiredModuleEffects.get(specifier) ?? []).some(
+    ({ path, kind }) =>
+      kind === "write" ||
+      // A null or unresolved key may select the exported object; only a
+      // definite other member keeps the surface untouched.
+      path.every(
+        (key, index) =>
+          typeof key !== "string" ||
+          key === "prototype" ||
+          // The prototype's constructor is another reference to the class.
+          (key === "constructor" && path[index - 1] === "prototype") ||
+          mutableEntries.includes(key),
+      ),
+  );
+
+/**
+ * Whether `binding`'s object itself, rather than one of its members, was handed
+ * to code at a site other than `except`. A member handed out cannot gain or lose
+ * siblings, but the object handed out can replace its own members.
+ */
+export const bindingObjectEscapedOutside = (
+  binding: JavaScriptSemanticBindingState,
+  except: t.Node | undefined,
+): boolean =>
+  binding.escapedPaths.some(
+    (effect) => effect.path.length === 0 && effect.node !== except,
+  );
 
 /** Whether a member write to `binding`'s object is recorded. */
 export const bindingHasMemberWrites = (
@@ -1246,18 +1300,45 @@ export const applySemanticBindingReferenceEffects = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
   capturePoint: t.Node | undefined,
+  beforeInvocation?: t.CallExpression | t.OptionalCallExpression,
 ): JavaScriptSemanticValue => {
+  const beforeCall =
+    beforeInvocation !== undefined &&
+    semanticBindingPrecedesInvocation(
+      binding,
+      beforeInvocation,
+      state.parentsByNode,
+    );
   let projected = invalidateSemanticMutationPaths(
     value,
     binding.memberWrites
       .filter(({ node }) =>
-        observesCapturedWrite(binding, capturePoint, node, state),
+        beforeCall && node !== undefined
+          ? !semanticBindingEffectFollowsRead(
+              binding,
+              beforeInvocation!,
+              node,
+              state.parentsByNode,
+            )
+          : observesCapturedWrite(binding, capturePoint, node, state),
       )
       .map(({ path }) => path),
   );
   for (const escape of binding.escapedPaths) {
     // Escapes only invalidate object references; other lattice values survive.
     if (projected.status !== "object" && projected.status !== "array") break;
+    if (
+      beforeCall &&
+      (escape.node === beforeInvocation ||
+        (escape.node !== undefined &&
+          semanticBindingEffectFollowsRead(
+            binding,
+            beforeInvocation!,
+            escape.node,
+            state.parentsByNode,
+          )))
+    )
+      continue;
     if (
       !observesCapturedEscape(
         binding,
@@ -1353,6 +1434,7 @@ const visitSemanticReferenceEffectsAtSite = (
   referenceNode: t.Node,
   visit: (
     effect: JavaScriptSemanticReferenceEffectsAtSite["effects"][number],
+    node: t.Node | undefined,
   ) => boolean,
   requestedPath?: JavaScriptSemanticPropertyPath,
   effectTiming: typeof semanticEffectTiming = semanticEffectTiming,
@@ -1383,11 +1465,14 @@ const visitSemanticReferenceEffectsAtSite = (
   ): boolean => {
     if (effectPath !== undefined && !semanticPathsOverlap(path, effectPath))
       return true;
-    return visit({
-      kind,
-      ...(effectPath === undefined ? {} : { path: effectPath }),
-      timing: effectTiming(site, node, state),
-    });
+    return visit(
+      {
+        kind,
+        ...(effectPath === undefined ? {} : { path: effectPath }),
+        timing: effectTiming(site, node, state),
+      },
+      node,
+    );
   };
   if (binding !== undefined) {
     for (const { kind, node } of semanticOpaqueReferenceEffects(binding, state))
@@ -1441,6 +1526,43 @@ export const semanticReferenceEffectsMayHaveChanged = (
       return !changed;
     },
     propertyPath,
+  );
+  return metadata.resolution !== "resolved" || changed;
+};
+
+/**
+ * Whether the effects on a resolved reference may have changed the object by
+ * `site`, other than those inside `declaration`, the expression that created
+ * it. Unindexed member facts cannot rule out a change.
+ */
+export const semanticReferenceChangedSinceDeclaration = (
+  state: JavaScriptSemanticAnalysisState,
+  ambientPaths: SemanticAmbientRootPaths,
+  site: t.Node,
+  referenceNode: t.Node,
+  declaration: t.Node,
+): boolean => {
+  if (!state.memberMutationFactsComplete) return true;
+  const inDeclaration = (node: t.Node | undefined): boolean => {
+    for (
+      let current = node;
+      current !== undefined;
+      current = state.parentsByNode.get(current)
+    )
+      if (current === declaration) return true;
+    return false;
+  };
+  let changed = false;
+  const metadata = visitSemanticReferenceEffectsAtSite(
+    state,
+    ambientPaths,
+    site,
+    referenceNode,
+    (effect, node) => {
+      if (inDeclaration(node)) return true;
+      changed = effect.timing !== "after";
+      return !changed;
+    },
   );
   return metadata.resolution !== "resolved" || changed;
 };

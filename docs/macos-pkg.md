@@ -21,7 +21,9 @@ identifiers, versions and `installKBytes`, the choices outline,
 scripts are present. Script bodies are reported by byte length only and are
 never executed. Each `PackageInfo` contributes identifier, version,
 install-location, auth, `postinstall-action`, bundle entries, and declared
-preinstall/postinstall names.
+preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
+reports it as `cf_bundle_short_version` alongside the build version in
+`cf_bundle_version`.
 
 `Scripts` and `Payload` members that are gzip-compressed odc cpio (`070707`)
 are expanded into nested occurrences (path, mode, uid/gid, size, symlink
@@ -35,6 +37,18 @@ When the TOC names a signature or x-signature, inventory reports the
 algorithm and the embedded certificate subject's and issuer's common names
 through `node:crypto` `X509Certificate`. Verification is always
 `not_verified`.
+
+Coverage is complete only when the heap ranges that the TOC declares account
+for every heap byte: each file's data, each extended attribute's data, the TOC
+checksum, and the signature and x-signature blobs. Bytes after the last range
+or in a gap between ranges leave coverage `unknown`, and a limitation gives
+their size and first file offset. The one exception is a notarization ticket
+that `xcrun stapler staple` appended after the heap: a 16-byte `t8lr`
+terminator trailer, the ticket, and a 16-byte `t8lr` ticket trailer that names
+the ticket length, both trailers at version 1. That layout is accounted for
+and reported as `stapled_ticket` (ticket file offset and length, or `null`
+when there is none); the ticket is not verified. Evidence written before
+tickets were recognized omits `stapled_ticket`.
 
 Malformed or truncated input keeps what was safely read: a short header, a TOC
 that extends past EOF, a zlib inflate failure, an out-of-bounds heap range, a
