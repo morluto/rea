@@ -184,17 +184,21 @@ it.each([
     create: writeBytes("hello.deb", () => debPackageFixture()),
     format: "deb",
     operation: "inspect_deb_package",
+    additionalOperations: ["inspect_webos_package"],
   },
 ])(
   "inventories $name and routes it to $operation",
-  async ({ create, format, operation }) => {
+  async ({ create, format, operation, additionalOperations = [] }) => {
     const directory = await createTestTempDirectory("rea-standalone-format-");
     const path = await create(directory);
 
     expect(await inspect(path)).toEqual({
       format,
       subject: format,
-      probes: [{ operation, authority: "artifact-bytes" }],
+      probes: [operation, ...additionalOperations].map((operation) => ({
+        operation,
+        authority: "artifact-bytes",
+      })),
     });
   },
 );
