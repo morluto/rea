@@ -9,7 +9,10 @@ import {
 } from "./javascriptArtifactFiles.js";
 import { ParseFailureError } from "../parseFailure.js";
 import { javaScriptDefinitionExpression } from "./javascriptAstValues.js";
-import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
+import {
+  traverseJavaScriptAst,
+  javaScriptBindingIdentifiers,
+} from "./javascriptSemanticTraversal.js";
 import {
   explicitJavaScriptLoaderMode,
   hasCaseVariantJavaScriptLoaderSuffix,
@@ -206,7 +209,7 @@ const lexicalWrapperBindings = (program: t.Program): t.Identifier[] => {
       !t.isClassDeclaration(statement)
     )
       continue;
-    for (const identifier of Object.values(t.getBindingIdentifiers(statement)))
+    for (const identifier of javaScriptBindingIdentifiers(statement).values())
       if (
         COMMONJS_WRAPPER_PARAMETERS.has(identifier.name) &&
         !bindings.has(identifier.name)
@@ -676,6 +679,7 @@ const parseStaticJavaScriptSource = (
     );
     // Unambiguous mode retains module-only diagnostics after choosing a script.
     // The .cjs extension establishes wrapper mode, so obtain its own diagnostics.
+    let result: ParsedJavaScriptSource = file;
     if (
       !commonjs &&
       file.program.sourceType === "script" &&
@@ -683,30 +687,36 @@ const parseStaticJavaScriptSource = (
       javaScriptSourceLoaderCondition(file.program) !== undefined &&
       javaScriptRuntimeContext(file.program) === "unknown"
     )
-      return parseWithRuntimeContext(
+      result = parseWithRuntimeContext(
         source,
         sourcePath,
         { ...options, sourceType: "script" },
         observedPackageType,
       );
-    return (hasCommonJsRuntime(sourcePath, packageContext) ||
-      detectsJavaScriptLoader(sourcePath, packageContext)) &&
+    else if (
+      (hasCommonJsRuntime(sourcePath, packageContext) ||
+        detectsJavaScriptLoader(sourcePath, packageContext)) &&
       file.program.sourceType === "script" &&
       file.errors.length > 0
-      ? parseWithRuntimeContext(
-          source,
-          sourcePath,
-          {
-            ...options,
-            sourceType:
-              hasCommonJsWrapper(sourcePath, packageContext) ||
-              detectsJavaScriptLoader(sourcePath, packageContext)
-                ? "commonjs"
-                : "script",
-          },
-          observedPackageType,
-        )
-      : file;
+    )
+      result = parseWithRuntimeContext(
+        source,
+        sourcePath,
+        {
+          ...options,
+          sourceType:
+            hasCommonJsWrapper(sourcePath, packageContext) ||
+            detectsJavaScriptLoader(sourcePath, packageContext)
+              ? "commonjs"
+              : "script",
+        },
+        observedPackageType,
+      );
+    if (/\.d\.(?:ts|mts|cts)$/iu.test(sourcePath ?? ""))
+      (
+        result.program as { ambientDeclarationFile?: boolean }
+      ).ambientDeclarationFile = true;
+    return result;
   } catch (cause: unknown) {
     // Unparseable source is represented by the null return.
     void cause;
