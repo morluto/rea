@@ -63,6 +63,8 @@ The report does not infer the optimization level, preprocessor configuration,
 or library build options. Rich header product ids are not mapped to tool
 releases, and the Rich header checksum is not validated. Only structurally valid Rich headers are decoded; an invalid later marker does not hide an earlier valid header.
 
+SQLite source IDs require an explicit `SQLITE_SOURCE_ID` label. A bare timestamp and hexadecimal revision can belong to another project, so it is not attributed to SQLite. See the [SQLite source-ID definition](https://www.sqlite.org/c3ref/c_source_id.html).
+
 ## Limits
 
 The default read budget is 64 MiB. The maximum for `max_file_bytes` is the runtime's

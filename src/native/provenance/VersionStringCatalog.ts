@@ -148,10 +148,12 @@ export const VERSION_STRING_CATALOG: readonly VersionStringPattern[] = [
   {
     id: "sqlite-source-id",
     kind: "library",
-    pattern: /\b\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [0-9a-f]{40,64}\b/g,
+    pattern:
+      /\bSQLITE_SOURCE_ID(?:[ \t]+|[ \t]*=[ \t]*)"?\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (?:[0-9a-f]{64}|[0-9a-f]{40})\b"?/g,
     name: fixed("SQLite"),
     version: none,
-    basis: "SQLite SQLITE_SOURCE_ID (check-in date and hash)",
+    basis:
+      "Explicit SQLite SQLITE_SOURCE_ID label, check-in date and source hash",
   },
   {
     id: "lua",

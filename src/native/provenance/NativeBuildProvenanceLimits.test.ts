@@ -516,3 +516,22 @@ it("handles many distinct valid prefixes without requiring a Rich marker", () =>
       .map((row) => row.value),
   ).toEqual(["product_id=0x0104 build=33145 count=3"]);
 });
+
+it("accepts a Rich header whose XOR key is the Rich marker value", () => {
+  const bytes = peProvenanceFixture({
+    rich: [{ product: 0x0104, build: 33145, count: 3 }],
+  });
+  for (let at = 0x80; at < 0x98; at += 4)
+    bytes.writeUInt32LE(
+      (bytes.readUInt32LE(at) ^ 0x5a5a1234 ^ 0x68636952) >>> 0,
+      at,
+    );
+  bytes.writeUInt32LE(0x68636952, 0x9c);
+  const report = read(bytes);
+  expect(source(report, "pe_rich_header")?.status).toBe("read");
+  expect(
+    report.findings
+      .filter((row) => row.kind === "toolchain_record")
+      .map((row) => row.value),
+  ).toEqual(["product_id=0x0104 build=33145 count=3"]);
+});

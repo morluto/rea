@@ -165,10 +165,10 @@ const MATCHES: readonly {
   },
   {
     id: "sqlite-source-id",
-    text: `2025-02-18 13:38:58 ${SQLITE_HASH}`,
+    text: `SQLITE_SOURCE_ID 2025-02-18 13:38:58 ${SQLITE_HASH}`,
     name: "SQLite",
     version: null,
-    value: `2025-02-18 13:38:58 ${SQLITE_HASH}`,
+    value: `SQLITE_SOURCE_ID 2025-02-18 13:38:58 ${SQLITE_HASH}`,
   },
   {
     id: "lua",
@@ -216,6 +216,8 @@ const NEAR_MISSES: readonly string[] = [
   "Copyright (C) 2018, Thomas G. Lane",
   "libcurl/ 8.12.1",
   "2025-02-18 13:38:58 873d4e27",
+  "2025-02-18 13:38:58 " + SQLITE_HASH,
+  "SQLITE_SOURCE_ID 2025-02-18 13:38:58 " + "a".repeat(41),
   "Lua 5.4.6",
   "expat 2.7.1",
   "Lavx61.19.100",
@@ -266,3 +268,17 @@ describe("version-string catalog", () => {
     });
   });
 });
+
+it.each([40, 64])(
+  "requires an explicit SQLite source-id label for a %i-digit source hash",
+  (length) => {
+    const raw = "2025-02-18 13:38:58 " + "a".repeat(length);
+    expect(catalogRows(scan(raw).report)).toEqual([]);
+    expect(catalogRows(scan('SQLITE_SOURCE_ID="' + raw + '"').report)).toEqual([
+      expect.objectContaining({
+        name: "SQLite",
+        value: 'SQLITE_SOURCE_ID="' + raw + '"',
+      }),
+    ]);
+  },
+);
