@@ -233,6 +233,7 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/PspPbpArtifactReader*.ts",
     "src/domain/pspPbp*.ts",
+    "docs/guides/firmware/psp-pbp-containers.md",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
     "src/hopper/BridgeLauncher.ts",
