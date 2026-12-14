@@ -387,6 +387,7 @@ export const documentationSections = [
       ),
       guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
       guideAtRoute("SquashFS images", "/squashfs-images", "guides/firmware/"),
+      guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       guideAtRoute("ESP-IDF NVS partitions", "/esp-nvs", "guides/firmware/"),

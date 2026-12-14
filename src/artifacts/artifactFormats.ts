@@ -80,6 +80,7 @@ import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js"
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
 import { SquashfsImageArtifactReader } from "./SquashfsImageArtifactReader.js";
+import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
@@ -675,6 +676,20 @@ const NON_ZIP_FORMATS = {
     readerLimitation: SQUASHFS_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new SquashfsImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  romfs: container("romfs", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "romfs inventory verifies superblock and per-header word-sum checksums, walks directories within fixed depth, entry, filename and path bounds, retains symlink targets without following them, lists hardlinks without dereferencing, omits block/character devices, sockets and FIFOs, and serves regular files as stored byte ranges. Nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new RomfsArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,

@@ -411,7 +411,8 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "android-dtbo" ||
     inventory.manifest.root_format === "android-sparse-image" ||
     inventory.manifest.root_format === "ubi-image" ||
-    inventory.manifest.root_format === "squashfs";
+    inventory.manifest.root_format === "squashfs" ||
+    inventory.manifest.root_format === "romfs";
   const counts = inventoryCounts(source);
   const limitations = uniqueSorted([
     ...parent.limitations,
