@@ -146,17 +146,25 @@ const hashMember = async (
 ): Promise<{ digest: string; bytes: number }> => {
   const hash = createHash(algorithm);
   let bytes = 0;
+  // zip.js reports a sink failure as its own stream-state error, so the
+  // refusal raised while hashing is kept and rethrown as itself.
+  let refusal: { readonly cause: unknown } | undefined;
   const writable = new WritableStream<Uint8Array>({
     write: (chunk) => {
-      assertArtifactReadActive(signal);
-      bytes += chunk.length;
-      // The verification budget was charged with the declared size.
-      if (bytes > declared)
-        throw malformedInput(
-          PYTHON_WHEEL_FORMAT,
-          `ZIP member ${JSON.stringify(member.path)} expands beyond its declared ${String(declared)}-byte size.`,
-        );
-      hash.update(chunk);
+      try {
+        assertArtifactReadActive(signal);
+        bytes += chunk.length;
+        // The verification budget was charged with the declared size.
+        if (bytes > declared)
+          throw malformedInput(
+            PYTHON_WHEEL_FORMAT,
+            `ZIP member ${JSON.stringify(member.path)} expands beyond its declared ${String(declared)}-byte size.`,
+          );
+        hash.update(chunk);
+      } catch (cause: unknown) {
+        refusal ??= { cause };
+        throw cause;
+      }
     },
   });
   try {
@@ -165,6 +173,7 @@ const hashMember = async (
       ...(zipSignal === undefined ? {} : { signal: zipSignal }),
     });
   } catch (cause: unknown) {
+    if (refusal !== undefined) throw refusal.cause;
     return wrapZipFailure(cause, member.entry.compressionMethod);
   }
   return { digest: hash.digest("base64url"), bytes };

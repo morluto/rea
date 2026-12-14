@@ -403,6 +403,41 @@ it("fails without partial success when a member's data does not match its checks
   expect(failure).toMatchObject({ failure: { kind: "malformed" } });
 });
 
+it("refuses a member that expands beyond the size the directory declares", async () => {
+  const bytes = await pythonWheelFixture();
+  const original = ZipReader.prototype.getEntriesGenerator;
+  // zip.js refuses an archive whose records disagree about a size, so the
+  // decoder is made to deliver one byte more than the directory declares.
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (!entry.directory && entry.filename === EXTENSION)
+          entry.getData = (async (sink: WritableStream<Uint8Array>) => {
+            const writer = sink.getWriter();
+            await writer.write(new Uint8Array(entry.uncompressedSize + 1));
+            await writer.close();
+          }) as typeof entry.getData;
+        yield entry;
+      }
+      return true;
+    });
+  try {
+    const failure: unknown = await parse(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(ParseFailureError);
+    expect(failure).toMatchObject({
+      failure: {
+        kind: "malformed",
+        detail: expect.stringContaining("expands beyond its declared 4-byte"),
+      },
+    });
+  } finally {
+    enumeration.mockRestore();
+  }
+});
+
 it("refuses bytes that are not a ZIP as another format", async () => {
   const failure: unknown = await parse(Buffer.from("not a zip archive")).catch(
     (cause: unknown) => cause,
