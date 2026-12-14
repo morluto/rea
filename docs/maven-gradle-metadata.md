@@ -101,6 +101,9 @@ in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
 `<classifier>` and `<type>` in a POM. The selector must be an object. The
 `classifier` and `type` must be strings when present.
 
+The same string requirement applies to `createdBy.gradle.version`,
+`available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
+variant attributes are not interpreted.
 A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
