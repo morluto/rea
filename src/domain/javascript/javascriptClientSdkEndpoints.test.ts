@@ -1232,3 +1232,131 @@ it("retains an unresolved helper result as deferred rather than foreign", () => 
     }),
   );
 });
+
+it("resolves a local helper result without requiring an export or alias", () => {
+  const found = sdkEndpoints(
+    'import {createClient} from "@supabase/supabase-js";const original=createClient("https://project.supabase.co","public-fixture-key");function read(){return original;}const database=read();database.rpc("local");',
+  );
+  expect(found).toContainEqual(
+    expect.objectContaining({
+      value: "https://project.supabase.co/rest/v1/rpc/local",
+      binding_evidence: expect.objectContaining({
+        basis: "client-factory-binding",
+      }),
+    }),
+  );
+});
+
+it.each([
+  "1 + 2",
+  "void 0",
+  "typeof unknownValue",
+  "unknownValue in {}",
+  "counter++",
+])("does not defer a known primitive receiver: %s", (expression) => {
+  const result = analyzeJavaScriptStaticSource(
+    'import {createClient} from "@supabase/supabase-js";let counter=0;const database=' +
+      expression +
+      ';database.rpc("not_client");',
+  );
+  expect(
+    result.endpoints.filter(
+      (endpoint) => endpoint.sdk_profile === "supabase-js",
+    ),
+  ).toEqual([]);
+  expect(result.deferred_sdk_calls ?? []).toEqual([]);
+});
+
+it.each([
+  'function read(){return original;} eval("read=()=>other");',
+  'function read(){return original;} eval("original=other");',
+  'async function read(){return original;} eval("read=()=>other");',
+])(
+  "keeps helper identity unknown after opaque rebinding: %s",
+  (declaration) => {
+    const found = sdkEndpoints(
+      'import {createClient} from "@supabase/supabase-js";let original=createClient("https://project.supabase.co","public-fixture-key");const other=createClient("https://other.supabase.co","public-fixture-key");' +
+        declaration +
+        'const database=read();database.rpc("changed");',
+    );
+    expect(
+      found.some(
+        (endpoint) =>
+          endpoint.binding_evidence?.basis === "client-factory-binding",
+      ),
+    ).toBe(false);
+  },
+);
+
+it.each(['eval("read=()=>other");', 'eval("original=other");'])(
+  "retains a client created before later opaque rebinding: %s",
+  (later) => {
+    const found = sdkEndpoints(
+      'import {createClient} from "@supabase/supabase-js";let original=createClient("https://project.supabase.co","public-fixture-key");function read(){return original;}const database=read();' +
+        later +
+        'database.rpc("created");',
+    );
+    expect(found).toContainEqual(
+      expect.objectContaining({
+        value: "https://project.supabase.co/rest/v1/rpc/created",
+        binding_evidence: expect.objectContaining({
+          basis: "client-factory-binding",
+        }),
+      }),
+    );
+  },
+);
+
+it("preserves an alias captured before opaque rebinding of its source", () => {
+  const found = sdkEndpoints(
+    'import {createClient} from "@supabase/supabase-js";let original=createClient("https://project.supabase.co","public-fixture-key");const saved=original;eval("original=other");const read=()=>saved;const database=read();database.rpc("saved");',
+  );
+  expect(found).toContainEqual(
+    expect.objectContaining({
+      value: "https://project.supabase.co/rest/v1/rpc/saved",
+      binding_evidence: expect.objectContaining({
+        basis: "client-factory-binding",
+      }),
+    }),
+  );
+});
+
+it.each([
+  "function first(){return original;}",
+  "async function first(){return original;}",
+])(
+  "does not trust a callable alias captured after opaque rebinding: %s",
+  (declaration) => {
+    const result = analyzeJavaScriptStaticSource(
+      'import {createClient} from "@supabase/supabase-js"; const original=createClient("https://project.supabase.co","public-fixture-key");' +
+        declaration +
+        'eval("first=()=>other");const read=first;const database=read();database.rpc("alias");',
+    );
+    expect(
+      result.endpoints.filter(
+        (endpoint) => endpoint.sdk_profile === "supabase-js",
+      ),
+    ).not.toContainEqual(
+      expect.objectContaining({
+        binding_evidence: expect.objectContaining({
+          basis: "client-factory-binding",
+        }),
+      }),
+    );
+    expect(result.deferred_sdk_calls?.length).toBeGreaterThan(0);
+  },
+);
+
+it("preserves a callable alias captured before opaque rebinding", () => {
+  const found = sdkEndpoints(
+    'import {createClient} from "@supabase/supabase-js";const original=createClient("https://project.supabase.co","public-fixture-key");function first(){return original;}const read=first;eval("first=()=>other");const database=read();database.rpc("alias");',
+  );
+  expect(found).toContainEqual(
+    expect.objectContaining({
+      value: "https://project.supabase.co/rest/v1/rpc/alias",
+      binding_evidence: expect.objectContaining({
+        basis: "client-factory-binding",
+      }),
+    }),
+  );
+});

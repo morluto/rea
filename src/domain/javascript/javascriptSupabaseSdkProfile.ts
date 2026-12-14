@@ -2,6 +2,7 @@ import * as t from "@babel/types";
 
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
+import { opaqueCodeMayRebindBinding } from "./javascriptSemanticEffectLog.js";
 import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedReferences.js";
 import {
   semanticCallableResultExpressions,
@@ -921,14 +922,52 @@ export const createSupabaseSdkScan = (
     | ReturnType<typeof createSemanticReturnedReferences>
     | undefined;
 
-  const directReturnedExpression = (node: t.Node): t.Node | undefined => {
+  const resolveObservedExpression = (
+    node: t.Node,
+    readAt: t.Node = node,
+  ): t.Node | undefined => {
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    let current = unwrapJavaScriptExpression(node).node;
+    const seen = new Set<string>();
+    for (
+      let depth = 0;
+      depth < index.bindings.precision.expression_depth;
+      depth += 1
+    ) {
+      if (!t.isIdentifier(current)) return current;
+      const binding = resolveSemanticBindingState(
+        index.bindings,
+        current,
+        current.name,
+      );
+      if (binding === undefined) return current;
+      if (
+        seen.has(binding.bindingId) ||
+        opaqueCodeMayRebindBinding(binding, index.bindings, readAt)
+      )
+        return undefined;
+      seen.add(binding.bindingId);
+      const initializer = semanticStableInitializer(binding, index.bindings);
+      if (initializer === undefined || initializer.projection.length !== 0)
+        return current;
+      current = unwrapJavaScriptExpression(initializer.node).node;
+      readAt = initializer.node;
+    }
+    index.bindings.observations.valueResourceLimits.add("expression-depth");
+    return undefined;
+  };
+
+  const directReturnedExpression = (
+    node: t.Node,
+    readAt: t.Node = node,
+  ): t.Node | undefined => {
     if (
       !t.isCallExpression(node) ||
       node.arguments.length !== 0 ||
       node.optional
     )
       return undefined;
-    const callable = resolveStableExpression(node.callee, index);
+    const callable = resolveObservedExpression(node.callee, readAt);
     if (
       callable === undefined ||
       !t.isFunction(callable) ||
@@ -967,6 +1006,7 @@ export const createSupabaseSdkScan = (
     node: t.Node,
     seen = new Set<t.Node>(),
     depth = 0,
+    readAt: t.Node = node,
   ): ClientBindingFact | undefined => {
     if (depth >= index.bindings.precision.expression_depth) {
       index.bindings.observations.valueResourceLimits.add("expression-depth");
@@ -981,14 +1021,23 @@ export const createSupabaseSdkScan = (
         unwrapped,
         unwrapped.name,
       );
-      if (binding === undefined || foreignBindings.has(binding.bindingId))
+      if (
+        binding === undefined ||
+        foreignBindings.has(binding.bindingId) ||
+        opaqueCodeMayRebindBinding(binding, index.bindings, readAt)
+      )
         return undefined;
       const known = clientBindings.get(binding.bindingId);
       if (known !== undefined) return known;
       const initializer = semanticStableInitializer(binding, index.bindings);
       if (initializer === undefined || initializer.projection.length !== 0)
         return undefined;
-      const fact = resolveBindingClient(initializer.node, next, depth + 1);
+      const fact = resolveBindingClient(
+        initializer.node,
+        next,
+        depth + 1,
+        initializer.node,
+      );
       if (fact === undefined) return undefined;
       registerClientBinding(binding.bindingId, fact);
       return clientBindings.get(binding.bindingId);
@@ -1000,10 +1049,10 @@ export const createSupabaseSdkScan = (
       hasBundledRuntimeMarker,
     );
     if (direct !== undefined) return direct;
-    const returned = directReturnedExpression(unwrapped);
+    const returned = directReturnedExpression(unwrapped, readAt);
     return returned === undefined
       ? undefined
-      : resolveBindingClient(returned, next, depth + 1);
+      : resolveBindingClient(returned, next, depth + 1, readAt);
   };
 
   for (const binding of index.bindings.bindingsById.values()) {
@@ -1027,12 +1076,13 @@ export const createSupabaseSdkScan = (
     node: t.Node,
     seen = new Set<t.Node>(),
     depth = 0,
+    readAt: t.Node = node,
   ): boolean => {
     if (depth >= index.bindings.precision.expression_depth) {
       index.bindings.observations.valueResourceLimits.add("expression-depth");
       return false;
     }
-    const resolved = resolveStableExpression(node, index);
+    const resolved = resolveObservedExpression(node, readAt);
     if (resolved === undefined || seen.has(resolved)) return false;
     const next = new Set(seen).add(resolved);
     if (
@@ -1041,11 +1091,15 @@ export const createSupabaseSdkScan = (
       t.isFunction(resolved) ||
       t.isClass(resolved) ||
       t.isLiteral(resolved) ||
-      t.isTemplateLiteral(resolved)
+      t.isTemplateLiteral(resolved) ||
+      t.isUnaryExpression(resolved) ||
+      t.isBinaryExpression(resolved) ||
+      t.isUpdateExpression(resolved)
     )
       return true;
     if (t.isCallExpression(resolved)) {
-      const callable = resolveStableExpression(resolved.callee, index);
+      completeSemanticSteps(index.indexMemberMutationFactsSteps());
+      const callable = resolveObservedExpression(resolved.callee, resolved);
       if (
         callable !== undefined &&
         t.isFunction(callable) &&
@@ -1054,7 +1108,8 @@ export const createSupabaseSdkScan = (
         return true;
       const returned = directReturnedExpression(resolved);
       return (
-        returned !== undefined && knownNonClientValue(returned, next, depth + 1)
+        returned !== undefined &&
+        knownNonClientValue(returned, next, depth + 1, resolved)
       );
     }
     return false;
@@ -1281,8 +1336,7 @@ export const createSupabaseSdkScan = (
       unwrapped,
       unwrapped.name,
     );
-    const client =
-      binding === undefined ? undefined : clientBindings.get(binding.bindingId);
+    const client = directFactory;
     const origin = binding?.directOrigins[0];
     const importSpecifier =
       origin !== undefined && binding?.runtimeImport === true
@@ -1297,8 +1351,9 @@ export const createSupabaseSdkScan = (
       binding !== undefined &&
       client === undefined &&
       importSpecifier === undefined &&
+      !opaqueCodeMayRebindBinding(binding, index.bindings, unwrapped) &&
       resolved !== undefined &&
-      knownNonClientValue(resolved);
+      knownNonClientValue(unwrapped);
     return {
       ...(knownNonClient ? { foreign: true } : {}),
       ...(binding === undefined ? {} : { binding }),
