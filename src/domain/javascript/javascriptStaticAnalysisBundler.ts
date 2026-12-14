@@ -5,7 +5,10 @@ import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import {
   javascriptBootstrapAt,
   runsAtBootstrapStartup,
+  type WebpackLoaderMemberWrites,
+  type WebpackStartupLoader,
 } from "./javascriptBootstrap.js";
+import { webpackLoaderMemberWrites } from "./javascriptBundledRequireOrigin.js";
 import {
   identifierBindingId,
   type JavaScriptSemanticAnalysisState,
@@ -153,12 +156,17 @@ export const inspectBundlerBootstrap = (
   );
   const entries: string[] = [];
   let unknownEntries = 0;
-  const loaderBindingIds = new Set([bootstrap.loaderBindingId]);
+  let writes: WebpackLoaderMemberWrites | undefined;
+  const loader: WebpackStartupLoader = {
+    bindingIds: new Set([bootstrap.loaderBindingId]),
+    selectingWrites: () =>
+      (writes ??= webpackLoaderMemberWrites(loader.bindingIds, bindings)),
+  };
   traverseJavaScriptAst(bootstrap.body, {
     enter: (node, _parent, ancestors) => {
       if (
         !t.isCallExpression(node) ||
-        !runsAtBootstrapStartup(ancestors(), loaderBindingIds, bindings) ||
+        !runsAtBootstrapStartup(ancestors(), loader, bindings) ||
         !t.isIdentifier(node.callee) ||
         identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )

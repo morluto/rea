@@ -5,6 +5,7 @@ import {
   runtimeFunctionParameters,
 } from "./javascriptAstValues.js";
 import { moduleFactory } from "./javascriptStaticAnalysisHelpers.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 import {
   identifierBindingId,
@@ -128,33 +129,28 @@ const startupMemberBinding = (
     ? identifierBindingId(state, member.object)
     : undefined;
 
-/** Match a member of the loader that may be `key`, including dynamic keys. */
-const mayBeStartupMember = (
-  member: t.Node,
-  key: string,
-  binding: string,
-  state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  if (
-    !t.isMemberExpression(member) ||
-    !t.isIdentifier(member.object) ||
-    identifierBindingId(state, member.object) !== binding
-  )
-    return false;
-  const property = semanticStaticPropertyKey(member.property, member.computed);
-  return property === null || property === key;
-};
+/**
+ * Writes that may select each runtime member of a bootstrap loader, from the
+ * shared identity-write scanner: assignment, delete, destructuring, and
+ * Object/Reflect mutators.
+ */
+export type WebpackLoaderMemberWrites = ReadonlyMap<
+  string,
+  ReadonlySet<t.Node>
+>;
 
 /**
  * Webpack's startup chunk dependencies module replaces `x` with a wrapper that
- * calls, or chains through `.then`, the startup function it read before.
+ * calls the startup function it read before, or passes it to `.then` after
+ * loading the startup chunks. Any other use of the saved function does not run it.
  */
 const delegatesToStartup = (
-  value: t.Node,
-  key: string,
+  write: t.Node,
   binding: string,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
+  if (!t.isAssignmentExpression(write, { operator: "=" })) return false;
+  const value = write.right;
   if (!t.isFunctionExpression(value) && !t.isArrowFunctionExpression(value))
     return false;
   const previous = (node: t.Node | undefined): boolean => {
@@ -165,16 +161,31 @@ const delegatesToStartup = (
     )?.node;
     return (
       initializer !== undefined &&
-      startupMemberBinding(initializer, key, state) === binding
+      startupMemberBinding(initializer, "x", state) === binding
     );
   };
+  // `loader.e(id)` or `Promise.all([...])` loads the chunks the startup needs.
+  const loadsChunks = (node: t.Node): boolean =>
+    t.isCallExpression(node) &&
+    (startupMemberBinding(node.callee, "e", state) === binding ||
+      isUnmodifiedGlobalReference(node.callee, state, ["Promise", "all"]));
   let delegates = false;
   traverseJavaScriptAst(value.body, {
     enter: (node, _parent, ancestors) => {
       if (
-        t.isCallExpression(node) &&
-        !ancestors().some((ancestor) => t.isFunction(ancestor)) &&
-        (previous(node.callee) || node.arguments.some(previous))
+        !t.isCallExpression(node) ||
+        ancestors().some((ancestor) => t.isFunction(ancestor))
+      )
+        return;
+      const callee = node.callee;
+      if (
+        previous(callee) ||
+        (node.arguments.length === 1 &&
+          previous(node.arguments[0]) &&
+          t.isMemberExpression(callee) &&
+          semanticStaticPropertyKey(callee.property, callee.computed) ===
+            "then" &&
+          loadsChunks(callee.object))
       )
         delegates = true;
     },
@@ -182,42 +193,46 @@ const delegatesToStartup = (
   return delegates;
 };
 
-/** Report whether a statement may replace or delete `key` or rebind the loader. */
-const mayReplaceStartup = (
-  statement: t.Node,
-  key: string,
-  binding: string,
-  state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  let replaces = false;
-  traverseJavaScriptAst(statement, {
-    enter: (node) => {
-      if (t.isAssignmentExpression(node))
-        replaces ||=
-          (t.isIdentifier(node.left) &&
-            identifierBindingId(state, node.left) === binding) ||
-          (mayBeStartupMember(node.left, key, binding, state) &&
-            !(
-              node.operator === "=" &&
-              delegatesToStartup(node.right, key, binding, state)
-            ));
-      else if (t.isUnaryExpression(node, { operator: "delete" }))
-        replaces ||= mayBeStartupMember(node.argument, key, binding, state);
-    },
-  });
-  return replaces;
-};
+/** A bootstrap loader's bindings and the writes that may select its members. */
+export interface WebpackStartupLoader {
+  readonly bindingIds: ReadonlySet<string>;
+  readonly selectingWrites: () => WebpackLoaderMemberWrites;
+}
 
-/** Match the later startup dispatch in the same statement list. */
+/**
+ * Accept `x` when every write that may select it installs this startup
+ * function or delegates to the one it saved, and `O` when its only write may
+ * install the runtime helper before the entry is queued.
+ */
+const keepsStartupMember = (
+  wrapper: t.CallExpression | t.AssignmentExpression,
+  binding: string,
+  writes: ReadonlySet<t.Node>,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  t.isAssignmentExpression(wrapper)
+    ? [...writes].every(
+        (write) =>
+          write === wrapper || delegatesToStartup(write, binding, state),
+      )
+    : writes.size <= 1 &&
+      [...writes].every((write) => (write.end ?? 0) <= (wrapper.start ?? 0));
+
+/**
+ * Match the later startup dispatch in the same statement list: `loader.x()`
+ * after `loader.x = startup`, or the `loader.O(result)` drain after
+ * `loader.O(undefined, chunks, entry)`.
+ */
 const hasStartupDispatch = (
   wrapper: t.CallExpression | t.AssignmentExpression,
-  key: "x" | "O",
-  member: t.Node,
-  loaderBindingIds: ReadonlySet<string>,
+  loader: WebpackStartupLoader,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
+  const [key, member] = t.isAssignmentExpression(wrapper)
+    ? (["x", wrapper.left] as const)
+    : (["O", wrapper.callee] as const);
   const binding = startupMemberBinding(member, key, state);
-  if (binding === undefined || !loaderBindingIds.has(binding)) return false;
+  if (binding === undefined || !loader.bindingIds.has(binding)) return false;
   let statement: t.Node | undefined = wrapper;
   while (statement !== undefined && !t.isStatement(statement))
     statement = state.parentsByNode.get(statement);
@@ -229,48 +244,40 @@ const hasStartupDispatch = (
   if (index < 0) return false;
   // Webpack installs runtime helpers before the startup call and queues every
   // entry before one onChunksLoaded drain.
-  for (const later of block.body.slice(index + 1)) {
+  const dispatched = block.body.slice(index + 1).some((later) => {
     const dispatch = startupStatementValue(later);
-    if (
+    return (
       t.isCallExpression(dispatch) &&
       startupMemberBinding(dispatch.callee, key, state) === binding &&
       (key === "x" || dispatch.arguments.length <= 1)
+    );
+  });
+  return (
+    dispatched &&
+    keepsStartupMember(
+      wrapper,
+      binding,
+      loader.selectingWrites().get(key) ?? new Set(),
+      state,
     )
-      return true;
-    if (mayReplaceStartup(later, key, binding, state)) return false;
-  }
-  return false;
+  );
 };
 
 /** Match loader calls reached through directly evidenced Webpack startup dispatch. */
 export const runsAtBootstrapStartup = (
   ancestors: readonly t.Node[],
-  loaderBindingIds: ReadonlySet<string>,
+  loader: WebpackStartupLoader,
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
   ancestors.every((node, index) => {
     if (!t.isFunction(node)) return true;
     const parent = ancestors[index - 1];
-    if (t.isCallExpression(parent) && parent.arguments[2] === node)
-      return hasStartupDispatch(
-        parent,
-        "O",
-        parent.callee,
-        loaderBindingIds,
-        state,
-      );
-    if (
-      t.isAssignmentExpression(parent, { operator: "=" }) &&
-      parent.right === node
-    )
-      return hasStartupDispatch(
-        parent,
-        "x",
-        parent.left,
-        loaderBindingIds,
-        state,
-      );
-    return false;
+    return (
+      ((t.isCallExpression(parent) && parent.arguments[2] === node) ||
+        (t.isAssignmentExpression(parent, { operator: "=" }) &&
+          parent.right === node)) &&
+      hasStartupDispatch(parent, loader, state)
+    );
   });
 
 const dispatchedTableBinding = (

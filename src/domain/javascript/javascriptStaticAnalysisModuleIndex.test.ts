@@ -337,7 +337,11 @@ it.each([
     true,
   ],
   // Webpack's startup chunk dependencies module wraps the startup function.
-  ...["return next();", "return __webpack_require__.e(96).then(next);"].map(
+  ...[
+    "return next();",
+    "return __webpack_require__.e(96).then(next);",
+    "return Promise.all([__webpack_require__.e(96), __webpack_require__.e(97)]).then(next);",
+  ].map(
     (delegation) =>
       [
         `a startup function wrapped with ${delegation}`,
@@ -388,6 +392,25 @@ it.each([
       __webpack_require__.x = () => {};
     })();
     __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function passed to an observer by its wrapper",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      var observed;
+      var observe = (startup) => { observed = startup; };
+      __webpack_require__.x = () => { observe(next); };
+    })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function replaced through Reflect.set before dispatch",
+    `${webpackStartupFunction}
+    Reflect.set(__webpack_require__, "x", () => {});
+    var __webpack_exports__ = __webpack_require__.x();`,
     false,
   ],
   [
