@@ -88,6 +88,7 @@
 * **native:** identify Fortran toolchains ([#16822](https://github.com/morluto/rea/issues/16822)) ([16b46e4](https://github.com/morluto/rea/commit/16b46e44dbfdcc73bc0fcc065ca1bbb7222a4f1e))
 * **native:** identify Nim, Zig, GHC, OCaml and D toolchains ([#16252](https://github.com/morluto/rea/issues/16252)) ([73582aa](https://github.com/morluto/rea/commit/73582aa342a731361de9d0b7f4658f6629ccb6a8))
 * **native:** recover UniFFI library interfaces from exports ([#17215](https://github.com/morluto/rea/issues/17215)) ([e1b66df](https://github.com/morluto/rea/commit/e1b66df5bc61072b5a4a7a641b6a12ce6a61cabd))
+* **native:** report whether a function's parameter list is fixed or variadic ([#14931](https://github.com/morluto/rea/issues/14931)) ([06223da](https://github.com/morluto/rea/commit/06223da7c94d3ab76f0e9a2dfab7bcaffe110850))
 * **native:** search instructions by mnemonic, operand and immediate ([#17094](https://github.com/morluto/rea/issues/17094)) ([47bc1d7](https://github.com/morluto/rea/commit/47bc1d7a85b1ffb47f27a26490d6d32feebda32b))
 * **packaging:** prepare a Windows portable runtime ([#2136](https://github.com/morluto/rea/issues/2136)) ([8bc6dfb](https://github.com/morluto/rea/commit/8bc6dfbe2a88b905e41d0519a937d609a0ff1e81))
 * **pcap:** admit Wireshark 5.x tshark and capinfos ([#16699](https://github.com/morluto/rea/issues/16699)) ([8b94f73](https://github.com/morluto/rea/commit/8b94f7371ff4f4dac180cd08c0c3e3776ab31cbe))
