@@ -14,8 +14,8 @@ import { createReportProjector } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedTextItemView,
 } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
@@ -121,9 +121,10 @@ export const projectEvmInterfaceView = createReportProjector(
       view.facet === "bytecode_hex"
         ? report.bytecode.hex
         : report.diagnostics[view.facet];
-    const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-    return page.ok
-      ? ok({ kind: "evm" as const, view, ...page.value, ...shared })
-      : page;
+    return byteBoundedTextItemView(
+      text,
+      { kind: "evm" as const, view, ...shared },
+      view.facet,
+    );
   },
 );
