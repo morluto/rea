@@ -119,7 +119,9 @@ Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
-`max_file_bytes`, a decoded section-name table above it, or more notes than
+`max_file_bytes`, a decoded section-name table above it, a streamed
+`candidate_path` above `max_candidate_bytes` (default 4 GiB minus 1 byte, up to
+`Number.MAX_SAFE_INTEGER`, retaining image linkage on refusal), or more notes than
 `max_entries` with `details.limit` naming that field
 (`control_kind: "parameter"`), its effective value, default and range. `inspect_il2cpp_metadata`
 accepts `max_native_index_bytes` (default 1 GiB) for the estimated ELF pointer
@@ -169,7 +171,11 @@ and default; `details.reported_limits.boundary` is `max_structure_bytes`.
 decoded section names against `max_file_bytes` as well. For `inspect_binary_hardening` it
 covers the ELF header tables, section names and dynamic table; Mach-O load
 commands keep the Mach-O command reader's own limit, and the PE headers it reads
-are bounded by the PE format.
+are bounded by the PE format. `inspect_binary_hardening` also accepts
+`max_table_entries` (CLI `--max-table-entries`, 1 to 1,048,576, default
+65,536) for ELF `PT_DYNAMIC` entries, ELF dynamic symbol counts, and Mach-O
+`LC_SYMTAB` symbol scans; an ELF dynamic table above `max_table_entries`
+reports `details.limit` with `required_value`.
 
 For `inspect_native_exports` it also bounds the ELF dynamic, symbol and version
 tables located through PT_DYNAMIC. For `inspect_native_initializers` it also
@@ -458,6 +464,20 @@ unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
+Each of these refusals binds the limit it enforced. A tool result above the
+stdio response budget reports `details.limit` with
+`control_kind: "environment"` and `environment: "REA_MCP_MAX_RESPONSE_BYTES"`
+(its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
+An MCP argument bag above the input element allowance reports
+`control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
+(count, default 1,024). A tool result that would exceed REA's reserved
+single-string limit reports the fixed allowance "The MCP response
+single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
+`unit: "code_units"`); neither the response budget nor the input element
+allowance raises it, and its `narrowing` names the paging or export step that
+fits the reply. A `resources/read` refusal is a protocol error that names the
+crossed bound in its message and data instead.
+
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the complete result remains intact. Delivery can be withheld when its
 summary exceeds the budget or cannot be retained:
@@ -478,7 +498,8 @@ summary exceeds the budget or cannot be retained:
   delivery note says the summary could not be retained. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
-  The CLI prints the delivery facts without the summary, and `--evidence_output`
+  `details.limit` names `delivery.agent_result_budget_bytes` with the
+  effective value and its source. The CLI prints the delivery facts without the summary, and `--evidence_output`
   or the retained-Evidence cache still holds the complete Evidence that
   `delivery.next` pages.
 - `inspect_analysis_view` with view
