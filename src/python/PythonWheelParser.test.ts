@@ -494,7 +494,8 @@ it("refuses a member that expands beyond the size the directory declares", async
   const bytes = await pythonWheelFixture();
   const original = ZipReader.prototype.getEntriesGenerator;
   // zip.js refuses an archive whose records disagree about a size, so the
-  // decoder is made to deliver one byte more than the directory declares.
+  // decoder is made to deliver one byte more than the directory declares,
+  // and to fail the way zip.js does when its sink refuses a chunk.
   const enumeration = vi
     .spyOn(ZipReader.prototype, "getEntriesGenerator")
     .mockImplementation(async function* (this: ZipReader<unknown>, options) {
@@ -502,8 +503,12 @@ it("refuses a member that expands beyond the size the directory declares", async
         if (!entry.directory && entry.filename === EXTENSION)
           entry.getData = (async (sink: WritableStream<Uint8Array>) => {
             const writer = sink.getWriter();
-            await writer.write(new Uint8Array(entry.uncompressedSize + 1));
-            await writer.close();
+            // zip.js does not rethrow its sink's failure: the caller sees
+            // the stream-state error of its next write instead.
+            await writer
+              .write(new Uint8Array(entry.uncompressedSize + 1))
+              .catch(() => undefined);
+            throw new TypeError("Invalid state: WritableStream is closed");
           }) as typeof entry.getData;
         yield entry;
       }
