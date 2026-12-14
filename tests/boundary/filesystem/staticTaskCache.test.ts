@@ -99,6 +99,23 @@ const writeTaskFixture = async (
   );
 };
 
+// Exercise the production emit command without the catalog and bundle steps,
+// which need the full source tree rather than this two-file compiler fixture.
+const runtimeEmit = async () => {
+  const { scripts } = z
+    .object({ scripts: z.object({ compile: z.string() }) })
+    .parse(
+      JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
+    );
+  return z
+    .string()
+    .parse(
+      scripts.compile
+        .split(" && ")
+        .find((part) => part.includes("tsconfig.build.json")),
+    );
+};
+
 const runTurbo = (
   root: string,
   task: string,
@@ -405,7 +422,7 @@ it.each([
     path: "scripts/run-typescript.mjs",
     content: 'throw new Error("compiler launcher changed");\n',
     diagnostic: "compiler launcher changed",
-    invalidatesCompile: true,
+    invalidatesCompile: false,
   },
   {
     label: "source declaration",
@@ -482,7 +499,7 @@ it.each([
       ["compile", "typecheck"],
       {
         // Exercise the real compiler phase with the production task inputs.
-        compile: "node scripts/run-typescript.mjs -p tsconfig.build.json",
+        compile: await runtimeEmit(),
         typecheck: "node scripts/run-typescript.mjs --noEmit",
       },
       { "#compiler-scope": "./scripts/root-types.d.mts" },
@@ -568,12 +585,17 @@ it.each([
     }
     await writeFile(join(root, path), content);
     for (const task of tasks) {
-      const invalidates = task === "typecheck" || invalidatesCompile;
       const result = runTurbo(root, task, cache);
       expect(result.error).toBeUndefined();
-      if (invalidates) {
+      if (task === "typecheck") {
         expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
         expect(result.stdout + result.stderr).toContain(diagnostic);
+        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+      } else if (invalidatesCompile) {
+        // Source changes still invalidate the emitted output. Semantic errors
+        // belong to typecheck, even on a compile cache miss.
+        expect(result.status, result.stdout + result.stderr).toBe(0);
+        expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
         expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
       } else {
         expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -693,7 +715,7 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
 });
 
 it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
-  "does not replay an official compiler success for a Rust compiler error",
+  "reuses emitted JS across checkers without replaying their typecheck results",
   async () => {
     const root = await createTestTempDirectory("rea-cross-compiler-cache-");
     const cache = await createTestTempDirectory("rea-cross-compiler-store-");
@@ -713,7 +735,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
         await readFile(join(repository, "scripts", name)),
       );
     await writeTaskFixture(root, ["compile", "typecheck"], {
-      compile: "node scripts/run-typescript.mjs -p tsconfig.build.json",
+      compile: await runtimeEmit(),
       typecheck: "node scripts/run-typescript.mjs --noEmit",
     });
     const rustPath = require.resolve("tsrs/package.json");
@@ -803,14 +825,26 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       expect(warm.status, warm.stdout + warm.stderr).toBe(0);
       expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
     }
+    const output = join(root, "dist/repro.js");
+    const emitted = await readFile(output, "utf8");
+    expect(emitted).toContain("providers");
+    await rm(output);
     await writeInventory(true);
-    for (const task of ["compile", "typecheck"]) {
-      const result = run(task);
-      expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
-      expect(result.stdout + result.stderr).toContain("TS7031");
-      expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
-      expect(hash(task)).not.toBe(hashes.get(task));
-    }
+    const restored = run("compile");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+    expect(restored.stdout).toMatch(/Cached:\s+1 cached/u);
+    expect(hash("compile")).toBe(hashes.get("compile"));
+    expect(await readFile(output, "utf8")).toBe(emitted);
+
+    const checked = run("typecheck");
+    expect(checked.status, checked.stdout + checked.stderr).toBeGreaterThan(0);
+    expect(checked.stdout + checked.stderr).toContain("TS7031");
+    expect(hash("typecheck")).not.toBe(hashes.get("typecheck"));
+
+    await writeFile(join(root, "src/repro.ts"), "export const broken = ;");
+    const invalid = run("compile");
+    expect(invalid.status, invalid.stdout + invalid.stderr).toBeGreaterThan(0);
+    expect(invalid.stdout + invalid.stderr).toContain("TS1109");
   },
 );
 

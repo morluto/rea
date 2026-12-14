@@ -1,8 +1,10 @@
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  javascriptAnalysisCoverage,
   sourceNodeFor,
   type JavaScriptArtifactGraphContext,
+  type JavaScriptArtifactGraphCoverage,
   type AstEdgeInput,
 } from "./JavaScriptArtifactGraphContext.js";
 import {
@@ -10,6 +12,26 @@ import {
   staticInferenceEvidence,
 } from "./JavaScriptArtifactGraphEvidence.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+/** Source context common to the Electron boundary projectors. */
+export interface ElectronFindingInput<Value> {
+  readonly context: JavaScriptArtifactGraphContext;
+  readonly file: JavaScriptArtifactFile;
+  readonly value: Value;
+  readonly coverage: JavaScriptArtifactGraphCoverage;
+}
+
+/** Visit analyzed files in artifact order with their original source coverage. */
+export function* electronGraphFiles(context: JavaScriptArtifactGraphContext) {
+  for (const { file, javascript } of context.analysis.files) {
+    if (javascript === null) continue;
+    yield {
+      file,
+      javascript,
+      coverage: javascriptAnalysisCoverage(javascript),
+    };
+  }
+}
 
 /** Values for one Electron syntax relationship retained in the graph. */
 export interface ElectronGraphEdgeInput extends AstEdgeInput {
@@ -33,13 +55,11 @@ export interface ElectronGraphEdgeInput extends AstEdgeInput {
 export const ELECTRON_CANDIDATE_LIMITATION =
   "The Electron module loader is unknown, so this relationship is only a candidate.";
 
-type ElectronEvidenceInput = Parameters<typeof astObservationEvidence>[0] &
-  Pick<Parameters<typeof staticInferenceEvidence>[0], "confidence">;
-
-const electronRelationshipEvidence = (
-  input: ElectronEvidenceInput,
+/** Preserve syntax with uncertainty when its Electron receiver is unproven. */
+export const electronFindingEvidence = (
+  input: Parameters<typeof astObservationEvidence>[0],
   loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-  kind: "observation" | "inference",
+  kind: "observation" | "inference" = "observation",
 ) => {
   if (loaderAuthority === "candidate")
     return staticInferenceEvidence({
@@ -54,13 +74,6 @@ const electronRelationshipEvidence = (
     ? astObservationEvidence(input)
     : staticInferenceEvidence(input);
 };
-
-/** Preserve syntax with uncertainty when its Electron receiver is unproven. */
-export const electronFindingEvidence = (
-  input: Parameters<typeof astObservationEvidence>[0],
-  loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-  kind: "observation" | "inference" = "observation",
-) => electronRelationshipEvidence(input, loaderAuthority, kind);
 
 /** Resolve the file or recovered bundle module that owns one finding. */
 export const electronFindingSourceNode = (
@@ -107,7 +120,7 @@ const addElectronEdge = (
         ? { loader_authority: "candidate" }
         : {}),
     },
-    evidence: electronRelationshipEvidence(
+    evidence: electronFindingEvidence(
       {
         sha256: input.file.sha256,
         path: input.file.path,

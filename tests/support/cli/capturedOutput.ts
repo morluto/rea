@@ -29,3 +29,10 @@ export const captureResultOutput = (
   );
   return { ...captured, output };
 };
+
+export const failingDestination = (cause: Error): Writable =>
+  new Writable({
+    write(_chunk, _encoding, callback) {
+      callback(cause);
+    },
+  });

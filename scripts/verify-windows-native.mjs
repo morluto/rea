@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { verifyWindowsProtocolInput } from "./lib/windows-protocol-input.mjs";
 import { verifyWindowsJobMemoryLimit } from "./lib/windows-job-memory-limit.mjs";
@@ -313,10 +314,17 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       workspace,
       "dacl-unrelated-principal",
     );
+    const inheritingDirectory = join(workspace, "dacl-inheriting");
+    await mkdir(inheritingDirectory);
     await mkdir(threeTrusteesDirectory);
     await mkdir(unrelatedPrincipalDirectory);
-    observeWithWindowsPowerShell(
-      String.raw`
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    await commands.exec(
+      "powershell.exe",
+      windowsPowerShellArguments(
+        windowsPowerShellObserverPrelude +
+          String.raw`
         $sid = [Security.Principal.SecurityIdentifier]
         $u = [Security.Principal.WindowsIdentity]::GetCurrent().User
         $sys = $sid::new('S-1-5-18')
@@ -336,10 +344,23 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         }
         Set-ProtectedDirectoryTrustees $env:REA_TEST_DACL_THREE_PATH @($u, $sys, $auth)
         Set-ProtectedDirectoryTrustees $env:REA_TEST_DACL_UNRELATED_PATH @($u, $auth)
+        Set-ProtectedDirectoryTrustees $env:REA_TEST_DACL_INHERITING_PATH @($u, $sys)
+        $inheriting = [IO.Directory]::GetAccessControl($env:REA_TEST_DACL_INHERITING_PATH)
+        $inheriting.SetAccessRuleProtection($false, $true)
+        [IO.Directory]::SetAccessControl($env:REA_TEST_DACL_INHERITING_PATH, $inheriting)
+        if ([IO.Directory]::GetAccessControl($env:REA_TEST_DACL_INHERITING_PATH).AreAccessRulesProtected) {
+          throw 'The inheritance test directory must have an unprotected DACL'
+        }
       `,
+      ),
       {
-        REA_TEST_DACL_THREE_PATH: threeTrusteesDirectory,
-        REA_TEST_DACL_UNRELATED_PATH: unrelatedPrincipalDirectory,
+        timeout: windowsPowerShellObserverTimeoutMs,
+        env: {
+          ...windowsPowerShellEnvironment,
+          REA_TEST_DACL_INHERITING_PATH: inheritingDirectory,
+          REA_TEST_DACL_THREE_PATH: threeTrusteesDirectory,
+          REA_TEST_DACL_UNRELATED_PATH: unrelatedPrincipalDirectory,
+        },
       },
     );
     assert.throws(
@@ -366,6 +387,18 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         assert.equal(
           failure.constraint,
           "Private DACL permits an unrelated principal; ace_count=2 protected=1 token_user_equals_system=0",
+        );
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        native.call("cutter_bridge_verify_directory", [inheritingDirectory]),
+      (failure) => {
+        assert.equal(failure.win32Code, 5);
+        assert.match(
+          failure.constraint,
+          /^Private root DACL allows inheritance; ace_count=\d+ protected=0 /u,
         );
         return true;
       },
@@ -865,16 +898,21 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     report.controls.cleanupDoesNotTraverseJunctions = true;
     report.controls.readonlyRootAndChildrenRemoved = true;
     report.controls.readonlyFileWithoutArchiveAttributeRemoved = true;
-    const fixture = join(workspace, "tree.mjs");
+    const treeFixturePath = join(workspace, "tree.mjs");
     await writeFile(
-      fixture,
+      treeFixturePath,
       `import {spawn} from 'node:child_process'; import {writeFileSync} from 'node:fs';
 const depth=Number(process.argv[2]); writeFileSync(process.argv[3]+depth,String(process.pid));
 if(depth>0)spawn(process.execPath,[import.meta.filename,String(depth-1),process.argv[3]],{detached:true,stdio:'ignore'});
 setInterval(()=>{},1000);\n`,
     );
     const pidPrefix = join(workspace, "pid-");
-    const child = launch(["--max-old-space-size=128", fixture, "2", pidPrefix]);
+    const child = launch([
+      "--max-old-space-size=128",
+      treeFixturePath,
+      "2",
+      pidPrefix,
+    ]);
     const unrelated = spawn(
       process.execPath,
       ["--max-old-space-size=128", "-e", "setInterval(()=>{},1000)"],
@@ -915,7 +953,7 @@ setInterval(()=>{},1000);\n`,
     }
     const ownerClose = launch([
       "--max-old-space-size=128",
-      fixture,
+      treeFixturePath,
       "0",
       join(workspace, "owner-close-"),
     ]);
@@ -1059,7 +1097,7 @@ setInterval(()=>{},1000);\n`,
 import {requireWindowsNativeAuthority} from ${JSON.stringify(moduleUrl)};
 const native=requireWindowsNativeAuthority();
 const env=Object.entries(process.env).map(([k,v])=>k+'='+v);
-const child=native.call('process_spawn',[process.execPath,${JSON.stringify([process.execPath, "--max-old-space-size=128", fixture, "0", join(workspace, "crash-descendant-")].map(quote).join(" "))},${JSON.stringify(workspace)},env]);
+const child=native.call('process_spawn',[process.execPath,${JSON.stringify([process.execPath, "--max-old-space-size=128", treeFixturePath, "0", join(workspace, "crash-descendant-")].map(quote).join(" "))},${JSON.stringify(workspace)},env]);
 writeFileSync(${JSON.stringify(ownerPidFile)},String(child.pid));setInterval(()=>{},1000);\n`,
     );
     const owner = spawn(

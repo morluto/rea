@@ -1,9 +1,10 @@
 import { copyOwnRecord } from "../../kernel/isRecord.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
@@ -147,10 +148,7 @@ export const parseDenoSection = async (
   const readExact = async (offset: number, length: number): Promise<Buffer> => {
     abortIfNeeded(signal);
     if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(length) ||
-      offset < 0 ||
-      length < 0 ||
+      !isSafeByteRange(offset, length) ||
       offset > sectionLength ||
       length > sectionLength - offset
     )
@@ -511,11 +509,10 @@ const caseSensitivity = (
   throw denoUnsupported("vfs_case_sensitivity is not s or i");
 };
 
-export const denoFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact(
-    "deno-standalone",
-    `Deno compile section is malformed: ${detail}`,
-  );
+export const denoFormatFailure = malformedArtifactFor(
+  "deno-standalone",
+  "Deno compile section",
+);
 
 export const denoUnsupported = (detail: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure(

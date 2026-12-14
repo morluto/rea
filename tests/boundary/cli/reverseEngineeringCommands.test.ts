@@ -82,6 +82,7 @@ const runObjdump = async (
     throw new Error("objdump CLI command was not registered");
   return command.run({
     structuredOutput: false,
+    stdoutIsTerminal: false,
     args: { path, operation: selection.operation ?? "file_headers" },
     options: {
       followDebugLinks: false,
@@ -162,6 +163,7 @@ it("lists objdump architectures without inventing an artifact path", async () =>
 
   const result = await command.run({
     structuredOutput: false,
+    stdoutIsTerminal: false,
     args: {},
     options: { detail: "complete" },
   });
@@ -501,6 +503,7 @@ it.each([false, true])(
 
     await command.run({
       structuredOutput: false,
+      stdoutIsTerminal: false,
       args: { path: "./sample.bin", command: "dr" },
       options: { inferiorTty: "/dev/pts/7" },
     });
@@ -654,6 +657,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
       process.exitCode = 0;
       const result = await command.run({
         structuredOutput: false,
+        stdoutIsTerminal: false,
         args: { path: "./sample.bin", command: "dr" },
         options: { inferiorTty: "/dev/pts/7" },
       });

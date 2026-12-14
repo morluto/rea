@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { gunzipSync } from "node:zlib";
 
 import { BinaryReader } from "../../domain/binaryContainer.js";
@@ -469,9 +470,10 @@ export const parseCpioOdcPrefix = (
       if (!inode.ok) return finish(inode.error);
       if (links.value > 1) {
         const key = `${String(device.value)}:${String(inode.value)}`;
-        const records = hardLinks.get(key) ?? [];
-        records.push({ index: members.length, linkCount: links.value });
-        hardLinks.set(key, records);
+        appendToMapList(hardLinks, key, {
+          index: members.length,
+          linkCount: links.value,
+        });
       }
     }
     members.push({
@@ -485,17 +487,6 @@ export const parseCpioOdcPrefix = (
       contents,
     });
   }
-};
-
-/**
- * Parse an uncompressed odc (`070707`) cpio archive. Member bytes are retained
- * only for files and symlink targets so the reader can hash/extract them.
- */
-export const parseCpioOdc = (
-  bytes: Buffer,
-): Result<readonly CpioMember[], MacosPkgParseError> => {
-  const parsed = parseCpioOdcPrefix(bytes);
-  return parsed.failure === null ? ok(parsed.members) : err(parsed.failure);
 };
 
 const cpioArchiveLimit = (maximum: number): MacosPkgParseError =>

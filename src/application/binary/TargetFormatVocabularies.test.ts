@@ -108,6 +108,7 @@ const TARGETS: TargetFixtures = {
   "game-boy-rom": { ...archive, format: "game-boy-rom" },
   "gba-rom": { ...archive, format: "gba-rom" },
   nds: { ...archive, format: "nds" },
+  "lua-bytecode": { ...archive, format: "lua-bytecode" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
   "psx-exe": { ...archive, format: "psx-exe" },
@@ -173,6 +174,7 @@ const TARGETS: TargetFixtures = {
   "esp-nvs": { ...artifact, format: "esp-nvs" },
   deb: { ...artifact, format: "deb" },
   "labview-rsrc": { ...artifact, format: "labview-rsrc" },
+  "hermes-bytecode": { ...artifact, format: "hermes-bytecode" },
 };
 
 const provider = { id: "fixture", name: "Fixture", version: "1" } as const;

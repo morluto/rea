@@ -5,11 +5,8 @@ import {
   type PeResourceIdentity,
   type PeResources,
 } from "../native/peResources.js";
-import { ok } from "../result.js";
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
  * Serialized bytes each count list may use. Named types and languages are
@@ -77,13 +74,10 @@ const countBy = <Key extends "type" | "language">(
   key: Key,
 ) => {
   type Row = Record<Key, Identity> & { resource_count: number };
-  const counts = new Map<string, Row>();
+  const counts = new Map<number | string, Row>();
   for (const resource of resources) {
     const identity = resource[key];
-    const id =
-      identity.kind === "id"
-        ? `id:${String(identity.id)}`
-        : `name:${identity.utf16le_hex}`;
+    const id = identity.kind === "id" ? identity.id : identity.utf16le_hex;
     const entry = counts.get(id);
     if (entry === undefined)
       counts.set(id, {
@@ -113,11 +107,11 @@ export const projectPeResourcesView = createSummaryReportProjector(
       languages: countBy(report.resources, "language"),
       limitation_count: report.limitations.length,
     };
-    return ok({
-      ...viewParentIdentity(parent, "inspect_pe_resources"),
-      limitations: boundedViewLimitations(parent, report.limitations),
-      unknowns: [],
-      ...artifactSummaryViewFields(view, summary, report.resources.length),
+    return artifactSummaryView(parent, view, {
+      operation: "inspect_pe_resources",
+      summary,
+      examined: report.resources.length,
+      reportLimitations: report.limitations,
     });
   },
 );

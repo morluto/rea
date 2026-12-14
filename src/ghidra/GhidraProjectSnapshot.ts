@@ -2,6 +2,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   copyGhidraRegularFile,
+  updateGhidraRegularFileHash,
   ghidraFileDialect,
 } from "./GhidraFileArtifacts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -23,10 +24,6 @@ import {
   assertArtifactReadActive,
   withArtifactRegularFile,
 } from "../resources/index.js";
-import {
-  sameRegularFileState,
-  RegularFileChangedError,
-} from "../filesystem/RegularFile.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { AnalysisArtifactChangedError } from "../domain/analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -154,22 +151,15 @@ export const fingerprintGhidraProject = async (
         file,
         resources,
         signal,
-        async ({ handle, initial }) => {
-          hash.update(String(initial.size) + "\n");
-          for (let offset = 0; offset < initial.size;) {
-            assertArtifactReadActive(signal);
-            const { bytesRead } = await handle.read(
-              buffer,
-              0,
-              Math.min(buffer.length, initial.size - offset),
-              offset,
-            );
-            if (bytesRead === 0) throw new RegularFileChangedError(file);
-            hash.update(buffer.subarray(0, bytesRead));
-            offset += bytesRead;
-          }
-          if (!sameRegularFileState(initial, await handle.stat()))
-            throw new RegularFileChangedError(file);
+        async (descriptor) => {
+          hash.update(String(descriptor.initial.size) + "\n");
+          await updateGhidraRegularFileHash(
+            descriptor,
+            file,
+            hash,
+            buffer,
+            signal,
+          );
         },
       );
     },

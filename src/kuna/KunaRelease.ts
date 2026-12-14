@@ -24,7 +24,7 @@ export const KUNA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
 
 /** Remediation when the host cannot supervise a Kuna process tree. */
 export const KUNA_UNSUPPORTED_HOST_REMEDIATION =
-  "Use Linux or macOS for the Kuna provider. Windows process-tree ownership for Kuna is not verified.";
+  "Use Linux or macOS for the Kuna provider, or run REA and Kuna inside WSL2 on Windows. Native Windows process-tree ownership for Kuna is not verified.";
 
 /** Remediation when `kuna --version` cannot establish the installed release. */
 export const KUNA_VERSION_PROBE_REMEDIATION =

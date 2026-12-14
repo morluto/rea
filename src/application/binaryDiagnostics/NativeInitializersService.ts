@@ -1,4 +1,5 @@
-import { insideArtifact } from "./artifactRange.js";
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -20,13 +21,7 @@ import {
 const OPERATION = "inspect_native_initializers";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NativeInitializersService {
-  constructor(readonly provider: NativeInitializersPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class NativeInitializersService extends BinaryDiagnosticService<NativeInitializersPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -46,16 +41,11 @@ export class NativeInitializersService {
             identity,
             OPERATION,
             parameters,
-            value.entries.flatMap((entry) =>
-              entry.slot_file_offset === null
-                ? []
-                : [
-                    {
-                      kind: "file-offset-range" as const,
-                      start: entry.slot_file_offset,
-                      end: entry.slot_file_offset + entry.slot_bytes,
-                    },
-                  ],
+            value.entries.flatMap(
+              ({ slot_file_offset: offset, slot_bytes: bytes }) =>
+                offset === null
+                  ? []
+                  : [artifactRangeLocation({ offset, bytes })],
             ),
             {
               format: value.slice === null ? value.format : "mach-o-universal",
