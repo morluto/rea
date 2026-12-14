@@ -248,6 +248,13 @@
       "reason": "The ZIP reader's plaintext-work budget is derived from the admitted trace archive's own size, which trace_limits.archive_bytes bounds."
     }
   },
+  "src/cli/cliJsonInput.ts": {
+    "\"The CLI JSON stdin allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds the JSON document the CLI buffers when read from stdin. A local JSON file uses the streaming file reader."
+    }
+  },
   "src/cli/cliResultOutput.ts": {
     "\"The JavaScript runtime single-string length limit\"": {
       "class": "representation",
