@@ -929,6 +929,18 @@ The workflow reports the pinned CPython version for the magic, PEP 552 hash or
 mtime/size fields, nested function names, and bytecode SHA-256. Bytecode is
 not decompiled. See [CPython pyc inspection](../python-pyc.md).
 
+Index an Android bugreport ZIP without a device or ADB:
+
+```bash
+rea inspect-android-bugreport /absolute/path/to/bugreport-device-2026-01-01-00-00-00.zip --json
+```
+
+The workflow reports the build header dumpstate printed, each dumpstate section
+and `dumpsys` service dump with its line and byte range in the main report and
+its printed duration, and a ZIP contents inventory. Section text is not copied
+into the result. See
+[Android bugreport inspection](../guides/android/android-bugreport.md).
+
 Inspect a local Debian `.deb` without installing it or running maintainer
 scripts:
 

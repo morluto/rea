@@ -305,6 +305,10 @@ changes between calls.
 
 ## Related capability and follow-up lanes
 
+A bugreport saved by `collect_adb_bugreport` can be read offline with
+[`inspect_android_bugreport`](android-bugreport.md), which indexes its
+dumpstate sections and service dumps without the device.
+
 UI interaction beyond intent starts (tapping, typing, monkey fuzzing, screen
 recording) remains a separate lane: candidates such as
 [mobile-device-mcp](https://github.com/srmorete/mobile-device-mcp) install

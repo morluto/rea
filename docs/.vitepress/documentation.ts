@@ -285,6 +285,11 @@ export const documentationSections = [
         "guides/android/",
       ),
       guideAtRoute(
+        "Android bugreport inspection",
+        "/android-bugreport",
+        "guides/android/",
+      ),
+      guideAtRoute(
         "Flutter build identification",
         "/flutter-analysis",
         "guides/android/",

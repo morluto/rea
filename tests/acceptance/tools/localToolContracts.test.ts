@@ -255,6 +255,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_python_pyc", { path: nul }],
   ["inspect_deb_package", { path: nul }],
   ["inspect_nuget_nupkg", { path: nul }],
+  ["inspect_android_bugreport", { path: nul }],
   ["inspect_vsix_package", { path: nul }],
   ["inspect_baml", { path: nul }],
   ["inspect_uniffi_library", { path: nul }],

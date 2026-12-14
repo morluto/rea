@@ -1865,6 +1865,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-android-bugreport": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/androidBugreportMcp.test.ts",
+        "advertises inspect_android_bugreport and indexes the main report",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/android/AndroidBugreportService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-vsix-package": inProcess(
     covered(
       test(
