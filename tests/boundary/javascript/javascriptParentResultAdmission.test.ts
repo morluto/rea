@@ -91,6 +91,7 @@ async function verifyParentAdmission(reclaimedBytes: number) {
     if (limits === null)
       throw new Error("Parent admission omitted its measured limits");
     expect(limits.parent_result_budget_bytes).toBe(64 * 1024 * 1024);
+    expect(error.recovery.measuredExhaustion).toBe(true);
     const moduleEstimate = limits.module_retention_estimate_bytes;
     const graphEstimate = limits.graph_retention_estimate_bytes;
     const available = limits.parent_available_result_budget_bytes;
@@ -153,6 +154,9 @@ it("keeps parent-budget recovery when capacity is exhausted after a static check
       _tag: "AnalysisResourceConstraintError",
       reportedLimits: { parent_result_budget_exhausted: true },
     });
+    if (!(result.error.error instanceof AnalysisResourceConstraintError))
+      throw new Error("Expected a typed resource constraint");
+    expect(result.error.error.recovery.measuredExhaustion).toBe(true);
     expect(
       projectAnalysisError(result.error.error).remediation.action,
     ).toContain("This limit belongs to the parent result budget");
