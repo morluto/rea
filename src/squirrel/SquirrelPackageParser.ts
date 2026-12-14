@@ -491,10 +491,20 @@ const flavorOf = (
 ): SquirrelFlavor =>
   packages.find((entry) => entry.flavor !== "unknown")?.flavor ?? fallback;
 
-const coverageOf = (
-  first: CoverageStatus,
-  ...rest: readonly CoverageStatus[]
-): CoverageStatus => joinCoverageStatus([first, ...rest]);
+/** Fold admitted bundle facts without one function argument per package. */
+export const squirrelSetupCoverage = (
+  listing: CoverageStatus,
+  packages: readonly Pick<SquirrelPackageEntry, "coverage">[],
+  releases: SquirrelPackage["releases"],
+  unreadMembers: boolean,
+): CoverageStatus =>
+  joinCoverageStatus([
+    listing,
+    ...packages.map((entry) => entry.coverage),
+    ...(releases === null ? [] : [releasesCoverage(releases)]),
+    ...(packages.length === 0 ? (["unknown"] as const) : []),
+    ...(unreadMembers ? (["partial"] as const) : []),
+  ]);
 
 const finishLimitations = (
   limitations: LimitationList,
@@ -759,7 +769,7 @@ const parseSetup = async (
         releases: null,
         packages: [entry],
         coverage: {
-          status: coverageOf(listing.coverage.status, entry.coverage),
+          status: joinCoverageStatus([listing.coverage.status, entry.coverage]),
           entries: entry.entries,
         },
         limitations: finishLimitations(limitations, [entry]),
@@ -950,12 +960,11 @@ const parseSetup = async (
       releases,
       packages,
       coverage: {
-        status: coverageOf(
+        status: squirrelSetupCoverage(
           listing.coverage.status,
-          ...packages.map((entry) => entry.coverage),
-          ...(releases === null ? [] : [releasesCoverage(releases)]),
-          ...(packages.length === 0 ? (["unknown"] as const) : []),
-          ...(unreadMembers ? (["partial"] as const) : []),
+          packages,
+          releases,
+          unreadMembers,
         ),
         entries: members.length,
       },
