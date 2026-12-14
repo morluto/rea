@@ -195,16 +195,37 @@ const operand = (text) => {
   return integer === null ? value : BigInt(integer[1]);
 };
 
+/** Parse the fixture's restricted arithmetic with C operator precedence. */
+const expression = (text) => {
+  const value = typeof text === "bigint" ? text : operand(text);
+  if (typeof value !== "string") return { value };
+  for (const operator of ["^", "+", "*"]) {
+    const parts = topLevel(value, operator);
+    if (parts.length === 1) continue;
+    if (parts.some((part) => part.trim() === "")) return undefined;
+    const operands = parts.map(expression);
+    if (operands.some((part) => part === undefined)) return undefined;
+    return { value, operator, operands };
+  }
+  return { value };
+};
+
+const expressionOperands = (parsed, operator) =>
+  parsed.operator === operator
+    ? parsed.operands.flatMap((part) => expressionOperands(part, operator))
+    : [parsed.value];
+
 /**
  * Whether `text` computes `expected`: an operand, or `[operator, left, right]`
  * for a commutative `+` or `*`. Expected trees nest `*` under `+` only.
  */
 const computes = (text, expected) => {
-  if (!Array.isArray(expected)) return operand(text) === expected;
-  const value = operand(text);
-  if (typeof value !== "string") return false;
+  if (!Array.isArray(expected))
+    return (typeof text === "bigint" ? text : operand(text)) === expected;
+  const parsed = expression(text);
   const [operator, left, right] = expected;
-  const parts = topLevel(value, operator);
+  if (parsed?.operator !== operator) return false;
+  const parts = expressionOperands(parsed, operator);
   return (
     parts.length === 2 &&
     ((computes(parts[0], left) && computes(parts[1], right)) ||
@@ -312,6 +333,12 @@ const assertReturnedCall = (code, { caller, callee, args }) => {
   );
   assert.equal(calls.length, 1, `${caller} must call ${callee} once: ${code}`);
   const [{ index, start, open }] = calls;
+  assert.ok(
+    bodyStatements(statements.slice(0, index)).every((statement) =>
+      /^memw\s*\(\s*\)$/u.test(statement),
+    ),
+    `${caller} must not change inputs or call other functions before ${callee}: ${code}`,
+  );
   const statement = statements[index];
   const close = closingParenthesis(statement, open);
   assert.notEqual(close, -1, `${caller} has an unbalanced call: ${code}`);
@@ -405,10 +432,8 @@ export function assertXtensaCall0FixtureInstructions(instructions, addresses) {
 
 /** The operands a top-level `operator` chain combines, without casts or parentheses. */
 const chain = (text, operator) => {
-  const value = operand(text);
-  return typeof value === "string"
-    ? topLevel(value, operator).map(operand)
-    : [value];
+  const parsed = expression(text);
+  return parsed === undefined ? [] : expressionOperands(parsed, operator);
 };
 
 /** Whether two operand lists hold the same values, in any order. */

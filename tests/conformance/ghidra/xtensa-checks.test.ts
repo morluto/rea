@@ -606,3 +606,34 @@ describe("Xtensa call0 lane dataflow", () => {
     ).toThrow(/rea_xtensa_call0_c_entry must return right after its call/u);
   });
 });
+
+it("rejects pre-call writes and unrelated calls while retaining the memory barrier", () => {
+  expect(() =>
+    assertXtensaCFixturePseudocode(C_ENTRY, C_SCALE, C_VALUES),
+  ).not.toThrow();
+  for (const statement of ["rea_xtensa_c_global = 0;", "unrelated_call();"]) {
+    expect(() =>
+      assertXtensaCFixturePseudocode(
+        C_ENTRY.replace("memw();", statement + "\n  memw();"),
+        C_SCALE,
+        C_VALUES,
+      ),
+    ).toThrow(/must not change inputs or call other functions/u);
+  }
+});
+
+it("honors XOR precedence and accepts equivalent grouped addition", () => {
+  expect(() =>
+    assertXtensaCall0CFixturePseudocode(
+      CALL0_C_ENTRY.replace("uVar1 + (value ^ 0x5a)", "uVar1 + value ^ 0x5a"),
+      CALL0_C_SCALE,
+      XTENSA_CALL0_C_FIXTURE_VALUES,
+    ),
+  ).toThrow(/must return the result/u);
+  expect(
+    xtensaCall0KeptValue(
+      CALL0_ENTRY.replace("iVar1 + param_1 + 5", "iVar1 + (param_1 + 5)"),
+      XTENSA_CALL0_FIXTURE_VALUES,
+    ),
+  ).toBe("folded");
+});
