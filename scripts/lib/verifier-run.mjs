@@ -129,18 +129,18 @@ export const createVerifierPhaseTimings = (now = () => performance.now()) => {
 };
 
 /**
- * Complete a verifier report with a token-verified point-in-time lineage.
- *
- * An empty descendant list means none were live during this observation. It
- * does not prove that the verifier never launched children earlier in the run.
  * @param {VerifierRunStart} run
+ * @param {{ readonly platform?: NodeJS.Platform }} [options]
  * @returns {Promise<VerifierRun>}
  */
-export const completeVerifierRun = async (run) => {
+export const completeVerifierRun = async (
+  run,
+  { platform = process.platform } = {},
+) => {
   const observedAt = new Date().toISOString();
   return {
     ...run,
-    process_lineage: await observeVerifierLineage(run, observedAt),
+    process_lineage: await observeVerifierLineage(run, observedAt, platform),
   };
 };
 
@@ -165,6 +165,7 @@ export const assertVerifierCleanupComplete = (processLineage) => {
  *   readonly primaryFailure: unknown;
  *   readonly label: string;
  *   readonly lineageWorkspace?: "workspace" | "diagnostic workspace";
+ *   readonly platform?: NodeJS.Platform;
  * }} VerifierCommandCleanupOptions
  */
 
@@ -183,6 +184,7 @@ export const completeVerifierCommandCleanup = async (
     primaryFailure,
     label,
     lineageWorkspace = "diagnostic workspace",
+    platform = process.platform,
   },
   complete,
 ) => {
@@ -206,22 +208,25 @@ export const completeVerifierCommandCleanup = async (
               ),
       },
     );
-  const completed = await completeVerifierRun(run);
-  try {
-    assertVerifierCleanupComplete(completed.process_lineage);
-  } catch (cause) {
-    throw workspaceFixture.retainedError(
-      `Cleanup unverified; retained ${lineageWorkspace}: ${workspace}`,
-      {
-        cause:
-          primaryFailure === undefined
-            ? cause
-            : new AggregateError(
-                [primaryFailure, cause],
-                `${label} verification failed and cleanup was unverified`,
-              ),
-      },
-    );
+  const completed = await completeVerifierRun(run, { platform });
+  const lineageObservable = platform !== "win32";
+  if (lineageObservable) {
+    try {
+      assertVerifierCleanupComplete(completed.process_lineage);
+    } catch (cause) {
+      throw workspaceFixture.retainedError(
+        `Cleanup unverified; retained ${lineageWorkspace}: ${workspace}`,
+        {
+          cause:
+            primaryFailure === undefined
+              ? cause
+              : new AggregateError(
+                  [primaryFailure, cause],
+                  `${label} verification failed and cleanup was unverified`,
+                ),
+        },
+      );
+    }
   }
   return complete(completed);
 };
@@ -283,10 +288,11 @@ export const finalizeVerifierFixtureRun = async ({
 /**
  * @param {VerifierRunStart} run
  * @param {string} observedAt
+ * @param {NodeJS.Platform} platform
  * @returns {Promise<VerifierProcessLineage>}
  */
-const observeVerifierLineage = async (run, observedAt) => {
-  if (process.platform === "win32")
+const observeVerifierLineage = async (run, observedAt, platform) => {
+  if (platform === "win32")
     return unavailableLineage(
       run,
       observedAt,

@@ -587,9 +587,12 @@ failed close stays registered for retry.
 `scripts/lib/verifier-run.mjs` bracket the run. Call
 `assertVerifierCleanupComplete` on the completed lineage. It accepts only status
 `verified` with an empty descendant list, confirming that no owned process
-survived. An `unavailable` lineage fails the assertion. Windows reports this
-observation unavailable because the verifier has no retained Job Object lease
-for it; provider jobs are verified by their native owners. A verified lineage
+survived. On POSIX, an `unavailable` lineage fails the assertion. Windows reports
+this observation unavailable because the verifier has no retained Job Object
+lease for it; provider jobs are verified by their native owners. Direct callers
+of the assertion skip it on `win32`. `completeVerifierCommandCleanup` does the
+same, and on Windows its evidence is the command owner's close, which resolves
+only after every command it launched has confirmed stopped. A verified lineage
 has checked every live descendant's `REA_PROCESS_RUN_ID`. An empty descendant
 list means none were live during that observation. It does not prove that the
 verifier never launched children earlier in the run. A PID is not ownership
