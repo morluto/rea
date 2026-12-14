@@ -565,12 +565,12 @@ export const createJavaScriptSemanticGraphProjection = (
       (projection.omittedUnknownOccurrences?.length ?? 0) > 0;
     const applicationNodes =
       fitted.nodesDropped ||
-      (sourceLimits?.applicationNodes ??
-        (sourceNodes && remainingNodes <= fileNodeCeiling));
+      sourceLimits?.applicationNodes === true ||
+      (sourceNodes && remainingNodes <= fileNodeCeiling);
     const applicationUnknowns =
       fitted.unknownsDropped ||
-      (sourceLimits?.applicationUnknowns ??
-        (sourceUnknowns && remainingUnknowns <= fileUnknownCeiling));
+      sourceLimits?.applicationUnknowns === true ||
+      (sourceUnknowns && remainingUnknowns <= fileUnknownCeiling);
     const empty =
       result.nodes.length === 0 &&
       result.relations.length === 0 &&

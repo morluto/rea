@@ -1792,6 +1792,70 @@ describe("fitAndAdoptFileProjection", () => {
     },
   );
 
+  it.each([
+    {
+      name: "node tie",
+      totalNodes: 50,
+      fileNodes: 50,
+      totalUnknowns: 1,
+      fileUnknowns: 100,
+    },
+    {
+      name: "unknown tie",
+      totalNodes: 3,
+      fileNodes: 100,
+      totalUnknowns: 1,
+      fileUnknowns: 1,
+    },
+    {
+      name: "spare nodes",
+      totalNodes: 60,
+      fileNodes: 50,
+      totalUnknowns: 1,
+      fileUnknowns: 100,
+    },
+    {
+      name: "spare unknowns",
+      totalNodes: 3,
+      fileNodes: 100,
+      totalUnknowns: 5,
+      fileUnknowns: 1,
+    },
+  ])("keeps cold/warm ceiling attribution for $name", (limits) => {
+    const code = Array.from(
+      { length: 8 },
+      (_, i) => "export function f" + i + "(x) { return eval(x) + " + i + "; }",
+    ).join("\n");
+    const full = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        makeSource("ceilings.mjs", SHA256, code),
+        analyzeJavaScriptSemantics(code),
+        { nodes: limits.fileNodes, unknowns: limits.fileUnknowns },
+      ),
+    );
+    const warm = createJavaScriptSemanticGraphProjection(limits);
+    const cold = createJavaScriptSemanticGraphProjection(limits);
+    const fit = fitJavaScriptSemanticFileProjection(
+      full,
+      cold.remainingFileCapacity(),
+    );
+    expect(fit.trimmed).toBe(true);
+    if (limits.name.includes("node")) expect(fit.nodesDropped).toBe(false);
+    else expect(fit.unknownsDropped).toBe(false);
+    warm.prepareFileProjection(full).adopt();
+    cold
+      .prepareFileProjection(fit.projection, {
+        nodes: full.nodesTruncated,
+        unknowns: (full.omittedUnknownOccurrences?.length ?? 0) > 0,
+        applicationNodes: fit.nodesDropped,
+        applicationUnknowns: fit.unknownsDropped,
+      })
+      .adopt();
+    expect(cold.finish(SHA256, APPLICATION)).toEqual(
+      warm.finish(SHA256, APPLICATION),
+    );
+  });
+
   it("prepares repeatable fits without mutation and adopts a plan once", () => {
     const a = "export function a(x) { return x + 1; }";
     const b = "export function b(x) { return eval(x); }";
