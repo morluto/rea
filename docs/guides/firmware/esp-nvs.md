@@ -47,11 +47,11 @@ rea inspect-esp-nvs esp32_flash.bin --partition-offset 36864 --partition-bytes 2
 rea inspect-esp-nvs partitions/nvs.bin --detail summary --evidence_output nvs.evidence.json
 ```
 
-In MCP sessions, `detail: "summary"` (or omitted `detail` when the complete
-report exceeds the agent result budget, or an explicit inline `max_entries` cap)
-retains the complete decoded NVS Evidence so later entries, pages, namespaces,
-and anomalies can be paged with `inspect_analysis_view` (`kind: "esp-nvs"` or
-`kind: "evidence-json"`).
+`max_entries` limits the inline entry array. Explicit summaries and the summaries
+MCP returns when an automatic response exceeds its budget count every decoded
+entry and omit entry rows. In MCP sessions, the complete decoded NVS Evidence
+remains available to `inspect_analysis_view` (`kind: "esp-nvs"` or
+`kind: "evidence-json"`). In the CLI, use `--evidence_output` to save it.
 
 ## Provenance and limitations
 

@@ -233,6 +233,9 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
+    "src/artifacts/RomfsArtifactReader*.ts",
+    "src/domain/firmware/romfs*.ts",
+    "docs/guides/firmware/romfs-images.md",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
@@ -801,10 +804,12 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraJavaProperties.ts",
     "src/ghidra/GhidraReleasePolicy.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
+    "scripts/verify-real-ghidra-xtensa.mjs",
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
     "tests/conformance/ghidra/ReaDecodeProbe.java",
+    "tests/conformance/ghidra/ReaParameterListProbe.java",
     "scripts/verify-ghidra-loader-relocation.mjs",
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
     "tests/conformance/ghidra/loader-relocation*.c",
@@ -999,4 +1004,5 @@ export const MANUAL_VERIFIERS = [
 export const AUTOMATIC_VERIFIERS = [
   "scripts/verify-opencode-client.mjs",
   "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/verify-real-ghidra-xtensa.mjs",
 ];

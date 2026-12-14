@@ -1544,9 +1544,9 @@ resource root reports its `layout` as `contents`, `root`,
 When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
-first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy` and
-`inspect_yara_matches`, which accept any file, and the explicit `raw-binary`
-load for headerless machine code.
+first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
+`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
+the explicit `raw-binary` load for headerless machine code.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
@@ -1969,6 +1969,13 @@ characters in both `structuredContent` and the text block, so a full read fits
 the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
 longer range as consecutive calls that start where the previous `returned_bytes`
 ended.
+`read_bytes` also accepts `detail: "complete"` or `detail: "summary"`. Omitted
+`detail` follows the [agent result budget](limits-and-recovery.md#agent-result-budget):
+the complete read is returned inline when its UTF-8 JSON fits
+`delivery.agent_result_budget_bytes`, and otherwise the session retains the
+complete Evidence and returns its summary (`address`, counts, `bytes_sha256`,
+and a bounded `preview_hex` prefix) along with the `inspect_analysis_view`
+`evidence-json` continuation; `detail: "complete"` forces full inline delivery.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
@@ -2318,10 +2325,10 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
-(`lua-bytecode-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is

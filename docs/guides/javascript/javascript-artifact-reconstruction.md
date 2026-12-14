@@ -31,12 +31,11 @@ rea analyze-javascript-application /absolute/path/to/apps/app.asar \
 ```
 
 Generic `rea analyze` selects this static provider for directories and `.asar`
-paths when neither `--provider` nor `--snapshot` is supplied. The dedicated
-command and the generic route return complete results inline by default.
-Summary and route-view delivery export the full Evidence to `--evidence_output`
-and return a projection; see [route delivery](../../javascript-route-inventory.md). Native
-targets, single JavaScript files, `.app` bundles, and explicit deep-provider or
-snapshot requests retain the native deep-analysis route.
+paths when neither `--provider` nor `--snapshot` is supplied. With `--detail`
+omitted, both CLI routes use the agent result budget to choose whether to print
+complete Evidence or a summary. See [Read the analysis](#read-the-analysis).
+Native targets, single JavaScript files, `.app` bundles, and explicit
+deep-provider or snapshot requests retain the native deep-analysis route.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
 parsing, graph construction, validation, and Evidence hashing begin. Per-source
@@ -192,17 +191,28 @@ request without changing admission fails the same way.
 
 ## Read the analysis
 
-`analyze_javascript_application` returns the complete analysis Evidence by
-default. Select `"detail": "summary"` to retain that complete Evidence in the
+In MCP, select `"detail": "summary"` to retain the complete Evidence in the
 current session and receive only its `inspect_analysis_view` summary: artifact
 identity, statistics, Electron surface counts, application and semantic
 coverage, limitations, and `normalized_result.parent_evidence_id`. Pass that ID
 to `inspect_analysis_view` for module pages or items, or to the application
 workflows as a retained reference. The summary does not repeat or truncate the
 analysis; a server without session retention refuses summary detail with
-`capability_unavailable`. On the CLI, `--detail summary --evidence_output PATH`
-exports the full Evidence and returns its summary; the default remains complete
-inline delivery.
+`capability_unavailable`.
+
+On either CLI route, an over-budget result can return a summary with `delivery`
+metadata. Follow `delivery.next` to inspect the full Evidence when it was
+retained. Pass `--detail complete` when a downstream script expects
+`normalized_result.semantic_graph` in the inline Evidence. To print a summary
+and write the full Evidence to a bundle at a path you select, run:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app \
+  --detail summary --evidence_output analysis-evidence.json --json
+```
+
+See [route delivery](../../javascript-route-inventory.md) for selecting a view
+with `--view`.
 
 With a connected MCP `client` and the caller-selected absolute `inputPath`, this
 recipe analyzes once and pages module identities using the returned ID:
@@ -745,7 +755,16 @@ export written through such an alias do not see that write. Recovered Electron
 paths retain source ranges, module identities, literal channels and branch
 conditions as static candidates. A channel the IPC call site itself
 determines, such as a local constant, resolves that call's observation rather
-than adding a second one. A channel or registration handler supplied through
+than adding a second one. A member of a compiled TypeScript enum counts as such
+a constant when the binding's only definition is the enum initializer that tsc,
+Babel or esbuild emits: one function call that assigns string or number
+literals to fixed keys of a fresh object. Any other write to the enum or
+through an alias of it, a call that receives the enum before the read or at an
+unordered point such as a closure body, a computed key or value, or a read
+before that call keeps the member unknown. So does an `export enum` compiled
+to CommonJS: its initializer stores the object on an export receiver, where a
+setter could change the members.
+A channel or registration handler supplied through
 a wrapper argument is a candidate beside the call's own unresolved
 observation, because callers outside the traced paths may pass other values.
 A member that a function writes, deletes or redefines through a parameter
@@ -881,11 +900,12 @@ symbol verification remains a separate deep-analysis claim.
 
 Exact endpoint values preserve useful local diagnostics, including query values
 and fragments, while removing URL username/password credentials when the value
-parses as a URL. When a recognized request target cannot be resolved exactly,
-the endpoint's partial resolution retains the original source expression with
-its call-site provenance. This does not establish that the request executed.
-Artifact paths, digests, parse locations, and analysis metadata remain
-actionable because REA is local-only.
+parses as a URL, including a scheme-relative `//user:password@host/path` that a
+page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
+be resolved exactly, the endpoint's partial resolution retains the original
+source expression with its call-site provenance. This does not establish that
+the request executed. Artifact paths, digests, parse locations, and analysis
+metadata remain actionable because REA is local-only.
 
 ## Safety boundary
 

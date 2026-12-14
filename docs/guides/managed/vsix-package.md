@@ -50,9 +50,10 @@ exists.
 `activation_events` lists each package.json event with `eager` true for `*`
 and `onStartupFinished`. `contributes` lists contribute key names and counts,
 and a capped command list (`commands_total` and `commands_omitted` keep the
-remainder). The command row preserves the declared title. For a title written
-as `%key%`, `default_title` records the matching default string from
-`extension/package.nls.json` when available within the manifest budget.
+remainder). The command row preserves a nonblank title, including its surrounding
+whitespace. For an exact `%key%` title, `default_title` records the matching
+default string from `extension/package.nls.json` when available within the
+manifest budget. A title such as `" %key% "` stays literal.
 
 `extension_dependencies` and `extension_pack` keep both
 manifests' declared ids and a `disagreement` flag. A side is `null` when its

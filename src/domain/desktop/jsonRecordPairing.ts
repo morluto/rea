@@ -15,7 +15,7 @@ const ID_FIELD = /^(?:_?id|uid|uuid|guid|key)$|[_-]id$|[a-z]Id$/u;
 export const isRecordIdField = (field: string): boolean =>
   ID_FIELD.test(field) && !/^[@>]|[=[\]]/u.test(field);
 /** The record's own id, ahead of a relationship such as `parent_id`, which also matches `ID_FIELD`. */
-const OWN_ID = ["uid", "uuid", "guid", "id", "key"];
+const OWN_ID = ["uid", "uuid", "guid", "id", "_id", "key"];
 
 /** A field naming what kind of record a member is, as TreeLine's `format="BOOK"`. */
 export const KIND_FIELD = /^(?:type|kind|format|category)$/iu;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { readHomeFiles } from "./ComputerHomeFiles.js";
 import {
   AgentEnvComputer,
@@ -136,9 +137,20 @@ describe("guest file answers", () => {
       answer_copies: 3,
       ceiling_source: "v8.heap_size_limit/4",
     });
-    expect(refusal.remediationAction).toContain("v8.heap_size_limit/4");
-    expect(refusal.remediationAction).toContain("--max-old-space-size");
-    expect(refusal.remediationAction).toContain("Restart REA");
+    const projected = projectAnalysisError(refusal);
+    expect(projected.remediation.action).toContain("v8.heap_size_limit/4");
+    expect(projected.remediation.action).toContain("--max-old-space-size");
+    expect(projected.remediation.action).toContain("Restart REA");
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      retry_class: "change_first",
+      details: {
+        operation: "data/get",
+        reported_limits: { answer_working_bytes: 333 },
+      },
+    });
+    expect(projected.details).not.toHaveProperty("refusal");
     expect(guestFileAnswerBytes(reported, 2)).toBeGreaterThan(
       guestFileAnswerWorkingBytes(ceiling),
     );
