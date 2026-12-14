@@ -6,12 +6,13 @@ import {
   nativeBuildProvenanceLimitations,
   NATIVE_BUILD_PROVENANCE_SOURCES,
   nativeBuildProvenanceCoverage,
+  nativeBuildProvenanceSchema,
   type NativeBuildProvenance,
   type NativeBuildProvenanceSource,
 } from "../../domain/native/nativeBuildProvenance.js";
 import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
 import { readArmAttributes, readElfComment } from "./ElfBuildProvenance.js";
-import { readMachoBuildVersion } from "./MachoBuildProvenance.js";
+import { createMachoBuildVersionReader } from "./MachoBuildProvenance.js";
 import { readPeProvenance } from "./PeBuildProvenance.js";
 import {
   latin1Bytes,
@@ -67,10 +68,10 @@ const readVersionStrings = (
 const knownArchitecture = (
   architecture: string,
 ): NativeBuildProvenance["architecture"] => {
-  const family = binaryMetadataArchitecture(architecture);
-  return family === undefined || family === "6502" || family === "m68k"
-    ? null
-    : family;
+  const family = nativeBuildProvenanceSchema.shape.architecture.safeParse(
+    binaryMetadataArchitecture(architecture),
+  );
+  return family.success ? family.data : null;
 };
 
 export interface NativeBuildProvenanceReadOptions {
@@ -100,8 +101,14 @@ export const readNativeBuildProvenance = (
   assertArtifactReadActive(signal);
   // The shared container parser owns format identity: malformed headers fail
   // the report; universal Mach-O and other containers are typed unsupported.
-  const container = readBinaryContainer(bytes, OPERATION, structureBytes);
   const sink = new ProvenanceFindingSink(maxFindings);
+  const macho = createMachoBuildVersionReader(sink);
+  const container = readBinaryContainer(
+    bytes,
+    OPERATION,
+    structureBytes,
+    macho.visit,
+  );
   const covered: FileRange[] = [];
   const statuses = new Map<NativeBuildProvenanceSource, ProvenanceStatus>();
   const set = (entry: ProvenanceStatus) => statuses.set(entry.source, entry);
@@ -110,11 +117,11 @@ export const readNativeBuildProvenance = (
     set(readArmAttributes(bytes, container, sink));
   }
   if (container.format === "pe") {
-    const pe = readPeProvenance(bytes, sink);
+    const pe = readPeProvenance(bytes, container, sink);
     set(pe.linker);
     set(pe.rich);
   }
-  if (container.format === "macho") set(readMachoBuildVersion(bytes, sink));
+  if (container.format === "macho") set(macho.finish());
   assertArtifactReadActive(signal);
   set(readVersionStrings(bytes, covered, sink, signal));
   const page = sink.rows.slice(offset, offset + limit);

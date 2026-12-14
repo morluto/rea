@@ -1,6 +1,8 @@
+import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
 import { describe, expect, it } from "vitest";
 import {
   NATIVE_BUILD_PROVENANCE_FINDINGS,
+  nativeBuildProvenanceFindingLimit,
   nativeBuildProvenanceSchema,
   type NativeBuildProvenance,
 } from "../../domain/native/nativeBuildProvenance.js";
@@ -9,6 +11,7 @@ import {
   armAttributesSection,
   elfProvenanceFixture,
   machoProvenanceFixture,
+  machoCommandsFixture,
   peProvenanceFixture,
 } from "./NativeBuildProvenance.fixture.js";
 import { classifyToolchainIdent } from "./ElfBuildProvenance.js";
@@ -224,6 +227,11 @@ describe("ELF build provenance failures and limits", () => {
     expect(report.coverage).toEqual({
       status: "partial",
       total_findings: NATIVE_BUILD_PROVENANCE_FINDINGS.default_value,
+      omission_limits: [
+        nativeBuildProvenanceFindingLimit(
+          NATIVE_BUILD_PROVENANCE_FINDINGS.default_value,
+        ),
+      ],
       returned_findings: 512,
       offset: 0,
       limit: 512,
@@ -343,4 +351,156 @@ it("classifies toolchain identification strings", () => {
     name: "unclassified toolchain ident",
     version: null,
   });
+});
+
+it("reads every same-named ELF provenance section and retains incomplete siblings", () => {
+  const sections = [
+    { name: ".comment", type: 1, data: comment("GCC: (GNU) 12.2.0") },
+    { name: ".comment", type: 1, data: comment("clang version 18.1.0") },
+    {
+      name: ".ARM.attributes",
+      type: 0x70000003,
+      data: armAttributesSection([{ tag: 7, number: 65 }]),
+    },
+    {
+      name: ".ARM.attributes",
+      type: 0x70000003,
+      data: armAttributesSection([{ tag: 7, number: 77 }]),
+    },
+  ];
+  const report = read(elfProvenanceFixture(sections));
+  expect(
+    report.findings
+      .filter((finding) => finding.source === "elf_comment")
+      .map((finding) => finding.name),
+  ).toEqual(["GCC", "Clang"]);
+  expect(
+    report.findings
+      .filter((finding) => finding.name === "Tag_CPU_arch_profile")
+      .map((finding) => finding.meaning),
+  ).toEqual(["Application", "Microcontroller"]);
+  expect(
+    report.findings.filter((finding) => finding.source === "version_strings"),
+  ).toEqual([]);
+  expect(source(report, "elf_comment")?.status).toBe("read");
+  expect(source(report, "arm_attributes")?.status).toBe("read");
+  const partial = read(
+    elfProvenanceFixture([
+      ...sections,
+      {
+        name: ".comment",
+        type: 1,
+        flags: 0x800,
+        data: Buffer.from("compressed"),
+      },
+      { name: ".ARM.attributes", type: 0x70000003, data: Buffer.from("bad") },
+    ]),
+  );
+  expect(source(partial, "elf_comment")?.status).toBe("not_examined");
+  expect(source(partial, "arm_attributes")?.status).toBe("malformed");
+  expect(partial.findings).toEqual(report.findings);
+  expect(partial.coverage.status).toBe("partial");
+});
+
+it.each([65, 82, 77, 83, 65601])(
+  "preserves the complete numeric Arm CPU profile %s",
+  (number) => {
+    const report = read(
+      elfProvenanceFixture([
+        {
+          name: ".ARM.attributes",
+          type: 0x70000003,
+          data: armAttributesSection([{ tag: 7, number }]),
+        },
+      ]),
+    );
+    const meanings: Record<number, string> = {
+      65: "Application",
+      82: "Real-time",
+      77: "Microcontroller",
+      83: "Application or Real-time (classic programmer's model)",
+    };
+    expect(
+      report.findings.find(
+        (finding) => finding.name === "Tag_CPU_arch_profile",
+      ),
+    ).toMatchObject({
+      value: String(number),
+      meaning: meanings[number] ?? null,
+    });
+  },
+);
+
+it("decodes provenance during one shared Mach-O walk with exact file locations", () => {
+  const built = machoProvenanceFixture({
+    platform: 1,
+    minos: 0x0d0000,
+    sdk: 0x0e0000,
+    tools: [{ tool: 1, version: 0x0f0000 }],
+  });
+  const min = Buffer.alloc(8);
+  min.writeUInt32LE(0x0d0000);
+  min.writeUInt32LE(0x0e0000, 4);
+  const bytes = machoCommandsFixture(
+    [
+      { command: 0x32, body: built.subarray(40, 64) },
+      { command: 0x24, body: min },
+    ],
+    0x01000007,
+  );
+  for (const image of [bytes, Buffer.from(bytes).swap32()]) {
+    const visits: number[] = [];
+    readBinaryContainer(
+      image,
+      "inspect_native_build_provenance",
+      undefined,
+      ({ fileOffset, cpuType }) => {
+        expect(cpuType).toBe(0x01000007);
+        visits.push(fileOffset);
+      },
+    );
+    expect(visits).toEqual([32, 64]);
+    const report = read(image);
+    expect(
+      report.findings.find((finding) => finding.name === "clang")?.location,
+    ).toEqual({ offset: 56, bytes: 8 });
+    expect(
+      report.findings.find(
+        (finding) => finding.name === "macOS minimum version",
+      )?.location,
+    ).toEqual({ offset: 72, bytes: 8 });
+  }
+  const malformed = machoCommandsFixture(
+    [
+      { command: 0x32, body: Buffer.alloc(8) },
+      { command: 0x24, body: min },
+    ],
+    0x01000007,
+  );
+  const partial = read(malformed);
+  expect(source(partial, "macho_build_version")?.status).toBe("malformed");
+  expect(
+    partial.findings.some(
+      (finding) => finding.name === "macOS minimum version",
+    ),
+  ).toBe(true);
+  expect(partial.coverage.status).toBe("partial");
+});
+
+it("uses the parsed PE optional-header offset after a shifted DOS stub", () => {
+  const image = peProvenanceFixture({
+    stub: Buffer.alloc(256),
+    linker: [14, 38],
+    rich: [{ product: 260, build: 33145, count: 3 }],
+  });
+  const report = read(image);
+  expect(
+    report.findings.find((finding) => finding.source === "pe_linker_version")
+      ?.location,
+  ).toEqual({ offset: image.readUInt32LE(0x3c) + 26, bytes: 2 });
+  expect(
+    report.findings.some(
+      (finding) => finding.value === "product_id=0x0104 build=33145 count=3",
+    ),
+  ).toBe(true);
 });

@@ -65,11 +65,14 @@ const requireMachoCommandTable = (bytes: Buffer, fileBytes: number) => {
 export const readMachoImage = (
   bytes: Buffer,
   structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
+  visit?: (command: MachoLoadCommandVisit) => void,
 ): Extract<BinaryContainer, { format: "macho" }> =>
-  readMachoImageCore(bytes, bytes.length, structureBytes);
+  readMachoImageCore(bytes, bytes.length, structureBytes, visit);
 
 /** One framed load command handed to a reader's visitor during the shared walk. */
 export interface MachoLoadCommandVisit {
+  readonly fileOffset: number;
+  readonly cpuType: number;
   readonly command: number;
   readonly size: number;
   /** The whole command, `cmdsize` bytes from its `cmd` field. A view, not a copy. */
@@ -138,6 +141,8 @@ const readMachoImageCore = (
     if (!frame.ok) throw new BinaryFormatFailure("malformed", frame.error);
     const { command, size } = frame.value;
     visit?.({
+      fileOffset: offset,
+      cpuType: table.identity.cpuType,
       command,
       size,
       body: bytes.subarray(offset, offset + size),

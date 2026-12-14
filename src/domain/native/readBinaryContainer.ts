@@ -17,26 +17,33 @@ import {
   readElfImageFromReader,
 } from "./elfImage.js";
 import type { ZstandardFramePause } from "../compression/zstandardExactFrame.js";
-import { readPeImage, readPeImageFromReader } from "./peImage.js";
+import { readPeImage, readPeImageFromReader, type PeImage } from "./peImage.js";
 import {
   readMachoImage,
   readMachoImageFromReader,
+  type MachoLoadCommandVisit,
 } from "../apple/machoImage.js";
 import type { ByteSource } from "../byteSource.js";
+
+/** Preserve format-owned PE offsets for consumers that need header metadata. */
+type ParsedBinaryContainer =
+  | Exclude<BinaryContainer, { format: "pe" }>
+  | PeImage;
 
 /** Identify an ELF, PE, or thin Mach-O image and its file sections. */
 export const readBinaryContainer = (
   bytes: Buffer,
   operation: string,
   structureBytes?: number,
-): BinaryContainer =>
+  visitMacho?: (command: MachoLoadCommandVisit) => void,
+): ParsedBinaryContainer =>
   hasElfMagic(bytes)
     ? readElfImage(
         bytes,
         operation,
         structureBytes === undefined ? undefined : { structureBytes },
       )
-    : readNonElfContainer(bytes, structureBytes);
+    : readNonElfContainer(bytes, structureBytes, visitMacho);
 
 /** Read the same facts, allowing the operation to pause during ELF name decoding. */
 export const readBinaryContainerCooperative = async (
@@ -126,7 +133,8 @@ const unrecognizedNativeImage = (): BinaryFormatFailure =>
 const readNonElfContainer = (
   bytes: Buffer,
   structureBytes?: number,
-): BinaryContainer => {
+  visitMacho?: (command: MachoLoadCommandVisit) => void,
+): ParsedBinaryContainer => {
   if (bytes.subarray(0, 2).equals(Buffer.from("MZ")))
     return readPeImage(bytes, "mapped", structureBytes);
   if (bytes.length >= 4) {
@@ -156,7 +164,7 @@ const readNonElfContainer = (
         );
     }
     if (readMachoHeaderPrefixFacts(bytes).format !== null)
-      return readMachoImage(bytes, structureBytes);
+      return readMachoImage(bytes, structureBytes, visitMacho);
   }
   throw unrecognizedNativeImage();
 };

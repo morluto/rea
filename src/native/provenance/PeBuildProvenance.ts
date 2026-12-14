@@ -1,5 +1,5 @@
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { readPeImage } from "../../domain/native/peImage.js";
+import type { PeImage } from "../../domain/native/peImage.js";
 import {
   provenanceStatus,
   type ProvenanceFindingSink,
@@ -95,13 +95,11 @@ const findRichHeader = (reader: BinaryReader, end: number) => {
 /** XOR-decoded Rich header records between the DOS stub and the PE header. */
 const readRichHeader = (
   bytes: Buffer,
+  peHeaderOffset: number,
   sink: ProvenanceFindingSink,
 ): ProvenanceStatus => {
   const reader = new BinaryReader(bytes, true, "pe");
-  const { sawRich, header } = findRichHeader(
-    reader,
-    Math.min(reader.u32(0x3c), bytes.length),
-  );
+  const { sawRich, header } = findRichHeader(reader, peHeaderOffset);
   if (header === undefined)
     return provenanceStatus(
       "pe_rich_header",
@@ -135,11 +133,19 @@ const readRichHeader = (
 /** PE linker version and Rich header of one PE32/PE32+ image. */
 export const readPeProvenance = (
   bytes: Buffer,
+  layout: Pick<PeImage, "pe_optional_header_file_offset">,
   sink: ProvenanceFindingSink,
 ): { readonly linker: ProvenanceStatus; readonly rich: ProvenanceStatus } => {
-  const pe = readPeImage(bytes);
   return {
-    linker: readLinkerVersion(bytes, pe.pe_optional_header_file_offset, sink),
-    rich: readRichHeader(bytes, sink),
+    linker: readLinkerVersion(
+      bytes,
+      layout.pe_optional_header_file_offset,
+      sink,
+    ),
+    rich: readRichHeader(
+      bytes,
+      layout.pe_optional_header_file_offset - 24,
+      sink,
+    ),
   };
 };

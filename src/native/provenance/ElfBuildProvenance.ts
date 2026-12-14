@@ -25,13 +25,37 @@ const ATTRIBUTES_FORMAT = "Arm build attributes";
 
 type ElfSection = Extract<ImageSection, { format: "elf" }>;
 
-const elfSection = (
+const elfSections = (
   container: BinaryContainer,
   match: (section: ElfSection) => boolean,
-): ElfSection | undefined => {
-  for (const section of container.sections)
-    if (section.format === "elf" && match(section)) return section;
-  return undefined;
+): ElfSection[] =>
+  container.sections.filter(
+    (section): section is ElfSection =>
+      section.format === "elf" && match(section),
+  );
+
+/** Keep unreadable siblings visible even when another section yielded findings. */
+const sectionStatus = (
+  source: "elf_comment" | "arm_attributes",
+  statuses: readonly ProvenanceStatus[],
+): ProvenanceStatus => {
+  const status = statuses.some((entry) => entry.status === "malformed")
+    ? "malformed"
+    : statuses.some((entry) => entry.status === "not_examined")
+      ? "not_examined"
+      : statuses.some((entry) => entry.status === "read")
+        ? "read"
+        : "absent";
+  const notes = [
+    ...new Set(
+      statuses.flatMap((entry) => (entry.note === null ? [] : [entry.note])),
+    ),
+  ];
+  return provenanceStatus(
+    source,
+    status,
+    notes.length === 0 ? null : notes.join(" "),
+  );
 };
 
 /**
@@ -175,15 +199,12 @@ export const classifyToolchainIdent = (text: string): ToolchainIdent => {
 };
 
 /** Compiler and linker strings of the ELF .comment section. */
-export const readElfComment = (
+const readElfCommentSection = (
   bytes: Buffer,
-  container: BinaryContainer,
+  section: ElfSection,
   sink: ProvenanceFindingSink,
   covered: FileRange[],
 ): ProvenanceStatus => {
-  const section = elfSection(container, (s) => s.name === ".comment");
-  if (section === undefined)
-    return missingSection(container, "elf_comment", ".comment");
   const unreadable = unreadableSection(section, ".comment", bytes.length);
   if (unreadable !== null)
     return provenanceStatus("elf_comment", unreadable.status, unreadable.note);
@@ -206,6 +227,26 @@ export const readElfComment = (
     });
   }
   return provenanceStatus("elf_comment", "read");
+};
+
+export const readElfComment = (
+  bytes: Buffer,
+  container: BinaryContainer,
+  sink: ProvenanceFindingSink,
+  covered: FileRange[],
+): ProvenanceStatus => {
+  const sections = elfSections(
+    container,
+    (section) => section.name === ".comment",
+  );
+  return sections.length === 0
+    ? missingSection(container, "elf_comment", ".comment")
+    : sectionStatus(
+        "elf_comment",
+        sections.map((section) =>
+          readElfCommentSection(bytes, section, sink, covered),
+        ),
+      );
 };
 
 interface ArmTag {
@@ -344,11 +385,11 @@ const ARM_TAGS: Readonly<Record<number, ArmTag>> = {
   68: { name: "Tag_Virtualization_use", type: "uleb" },
 };
 
-const CPU_PROFILES: Readonly<Record<string, string>> = {
-  A: "Application",
-  R: "Real-time",
-  M: "Microcontroller",
-  S: "Application or Real-time (classic programmer's model)",
+const CPU_PROFILES: Readonly<Record<number, string>> = {
+  65: "Application",
+  82: "Real-time",
+  77: "Microcontroller",
+  83: "Application or Real-time (classic programmer's model)",
 };
 
 /** Bounded reader over one attribute subsection. */
@@ -424,7 +465,7 @@ const attributeValue = (
   if (tag === 7)
     return {
       value: String(number),
-      meaning: CPU_PROFILES[String.fromCharCode(number)] ?? null,
+      meaning: CPU_PROFILES[number] ?? null,
     };
   return {
     value: String(number),
@@ -499,19 +540,12 @@ const readAeabiSubsection = (
 };
 
 /** Decoded file-scope build attributes of a 32-bit Arm ELF image. */
-export const readArmAttributes = (
+const readArmAttributesSection = (
   bytes: Buffer,
   container: BinaryContainer,
+  section: ElfSection,
   sink: ProvenanceFindingSink,
 ): ProvenanceStatus => {
-  if (container.format !== "elf" || container.elf.machine !== EM_ARM)
-    return provenanceStatus("arm_attributes", "not_applicable");
-  const section = elfSection(
-    container,
-    (s) => s.type === SHT_ARM_ATTRIBUTES || s.name === ".ARM.attributes",
-  );
-  if (section === undefined)
-    return missingSection(container, "arm_attributes", ".ARM.attributes");
   const unreadable = unreadableSection(
     section,
     ".ARM.attributes",
@@ -568,5 +602,27 @@ export const readArmAttributes = (
         "arm_attributes",
         "read",
         "No aeabi file-scope attributes are present.",
+      );
+};
+
+export const readArmAttributes = (
+  bytes: Buffer,
+  container: BinaryContainer,
+  sink: ProvenanceFindingSink,
+): ProvenanceStatus => {
+  if (container.format !== "elf" || container.elf.machine !== EM_ARM)
+    return provenanceStatus("arm_attributes", "not_applicable");
+  const sections = elfSections(
+    container,
+    (section) =>
+      section.type === SHT_ARM_ATTRIBUTES || section.name === ".ARM.attributes",
+  );
+  return sections.length === 0
+    ? missingSection(container, "arm_attributes", ".ARM.attributes")
+    : sectionStatus(
+        "arm_attributes",
+        sections.map((section) =>
+          readArmAttributesSection(bytes, container, section, sink),
+        ),
       );
 };

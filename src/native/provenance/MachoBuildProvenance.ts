@@ -1,8 +1,6 @@
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
-import {
-  machoWordReader,
-  readMachoHeaderDeclarations,
-} from "../../domain/apple/machoLoadCommands.js";
+import { machoWordReader } from "../../domain/apple/machoLoadCommands.js";
+import type { MachoLoadCommandVisit } from "../../domain/apple/machoImage.js";
 import {
   classifyMachoVersionMinCommand,
   legacyMachoPlatform,
@@ -118,69 +116,53 @@ const readVersionMin = (
     location: { offset: at + 8, bytes: 8 },
   });
 
-/** LC_BUILD_VERSION and LC_VERSION_MIN_* of a thin Mach-O image. */
-export const readMachoBuildVersion = (
-  bytes: Buffer,
+/** Decode provenance payloads during the format owner's single command walk. */
+export const createMachoBuildVersionReader = (
   sink: ProvenanceFindingSink,
-): ProvenanceStatus => {
-  const malformed = (note: string) =>
-    provenanceStatus("macho_build_version", "malformed", note);
-  const declared = readMachoHeaderDeclarations(bytes, bytes.length);
-  if (!declared.ok) return malformed(declared.error);
-  if (declared.value === null)
-    return provenanceStatus("macho_build_version", "not_applicable");
-  const { headerSize, littleEndian, commandCount: count } = declared.value;
-  const reader = machoWordReader(bytes, littleEndian);
-  const u32: Read32 = (at) => reader.u32(at);
-  const commandsEnd = headerSize + declared.value.commandBytes;
-  if (commandsEnd > bytes.length)
-    return malformed("Load commands run past the end of the file.");
-  let at = headerSize;
+): {
+  readonly visit: (command: MachoLoadCommandVisit) => void;
+  readonly finish: () => ProvenanceStatus;
+} => {
   let found = false;
-  try {
-    for (let index = 0; index < count; index += 1) {
-      if (at + 8 > commandsEnd)
-        return malformed(`Load command ${String(index)} is truncated.`);
-      const command = u32(at);
-      const size = u32(at + 4);
-      if (size < 8 || at + size > commandsEnd)
-        return malformed(
-          `Load command ${String(index)} declares size ${String(size)}.`,
-        );
-      // The shared Mach-O size rules: LC_BUILD_VERSION needs its 24-byte
-      // fixed part, and a version-min command is exactly 16 bytes.
-      if (command === LC.BUILD_VERSION) {
-        if (size < 24)
-          return malformed(
-            `Load command ${String(index)} is too short for LC_BUILD_VERSION.`,
+  let failure: string | undefined;
+  return {
+    visit: ({ command, size, body, littleEndian, fileOffset, cpuType }) => {
+      const reader = machoWordReader(body, littleEndian);
+      const u32: Read32 = (at) => reader.u32(at - fileOffset);
+      try {
+        if (command === LC.BUILD_VERSION) {
+          if (size < 24)
+            throw malformedInput("macho", "LC_BUILD_VERSION is too short.", {
+              offset: fileOffset,
+            });
+          readBuildVersion(fileOffset, size, u32, sink);
+          found = true;
+        }
+        const versionMin = classifyMachoVersionMinCommand(command, size);
+        if (versionMin !== null) {
+          if (versionMin.kind !== "exact")
+            throw malformedInput("macho", "Invalid version-min command size.", {
+              offset: fileOffset,
+            });
+          const platform = legacyMachoPlatform(versionMin.platform, cpuType);
+          readVersionMin(
+            fileOffset,
+            PLATFORMS[platform] ?? `platform ${String(platform)}`,
+            u32,
+            sink,
           );
-        readBuildVersion(at, size, u32, sink);
-        found = true;
+          found = true;
+        }
+      } catch (cause: unknown) {
+        // A malformed payload must not abort the shared framing walk or hide readable siblings.
+        failure ??= errorMessage(cause);
       }
-      const versionMin = classifyMachoVersionMinCommand(command, size);
-      if (versionMin !== null) {
-        if (versionMin.kind !== "exact")
-          return malformed(
-            `Load command ${String(index)} is ${versionMin.kind === "truncated" ? "too short" : "too long"} for a version-min command.`,
-          );
-        // An x86 or x86_64 image with a phone, TV or watch version-min
-        // command targets that platform's simulator.
-        const platform = legacyMachoPlatform(
-          versionMin.platform,
-          declared.value.identity.cpuType,
-        );
-        readVersionMin(
-          at,
-          PLATFORMS[platform] ?? `platform ${String(platform)}`,
-          u32,
-          sink,
-        );
-        found = true;
-      }
-      at += size;
-    }
-  } catch (cause: unknown) {
-    return malformed(errorMessage(cause));
-  }
-  return provenanceStatus("macho_build_version", found ? "read" : "absent");
+    },
+    finish: () =>
+      provenanceStatus(
+        "macho_build_version",
+        failure !== undefined ? "malformed" : found ? "read" : "absent",
+        failure ?? null,
+      ),
+  };
 };
