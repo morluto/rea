@@ -213,6 +213,11 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
   // A missing, non-file or already-existing path is the caller's selection.
   "not-file": classified("invalid_request", "invalid_input", "change_first"),
   exists: classified("invalid_request", "invalid_input", "change_first"),
+  "destination-changed": classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   "wrong-kind": classified("invalid_request", "invalid_input", "change_first"),
   missing: classified("invalid_request", "invalid_input", "change_first"),
   "symlink-traversal": classified(
