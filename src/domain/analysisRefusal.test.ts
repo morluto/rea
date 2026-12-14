@@ -466,7 +466,7 @@ describe("per-call parameter budgets", () => {
 
   it("derives typed refusal for BrowserObservationError parameter limits", () => {
     const projected = projectAnalysisError(
-      new BrowserObservationError("navigate", "timeout", {
+      new BrowserObservationError("inspect_web_page", "timeout", {
         detail: "Command timed out.",
         limit: {
           control_kind: "parameter",
