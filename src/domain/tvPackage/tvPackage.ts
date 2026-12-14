@@ -327,7 +327,7 @@ export const tizenPackageSchema = z.strictObject({
     entries: uint,
     total_entries: uint,
     truncated: z.boolean(),
-    examined_manifest_bytes: uint,
+    examined_manifest_bytes: safeSize,
     encrypted_entries: uint,
     unreadable_entries: uint,
     limitations: z.array(z.string()),

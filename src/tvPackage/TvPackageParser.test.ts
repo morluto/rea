@@ -176,6 +176,66 @@ describe("TV package archive fixtures", () => {
       }).success,
     ).toBe(true);
   });
+  it("retains safe aggregate manifest byte counts in reports and summaries", async () => {
+    const result = await parseTizenPackage(
+      await zipFixture([["config.xml", "<widget/>"]]),
+      tizenInput,
+    );
+    const artifact = { path: "/app.wgt", bytes: 1, sha256: "a".repeat(64) };
+    const report = { ...result, artifact };
+    for (const bytes of [0, 0xffffffff, 0x100000000, Number.MAX_SAFE_INTEGER]) {
+      const normalized = tizenPackageSchema.parse({
+        ...report,
+        coverage: { ...report.coverage, examined_manifest_bytes: bytes },
+      });
+      const view = projectTizenPackageView(
+        {
+          evidenceId: `ev_${"a".repeat(64)}`,
+          operation: "inspect_tizen_package",
+          predicateType: "test",
+          limitations: [],
+          normalizedResult: normalized,
+        },
+        { kind: "summary" },
+      );
+      if (!view.ok) throw view.error;
+      expect(
+        tizenPackageSummarySchema.parse(view.value.summary).coverage
+          .examined_manifest_bytes,
+      ).toBe(bytes);
+    }
+    for (const bytes of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(
+        tizenPackageSchema.safeParse({
+          ...report,
+          coverage: { ...report.coverage, examined_manifest_bytes: bytes },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      tizenPackageSchema.safeParse({
+        ...report,
+        coverage: { ...report.coverage, entries: 0x100000000 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("counts decoded config and signature bytes together", async () => {
+    const documents: [string, string][] = [
+      ["config.xml", '<widget id="aggregate"/>'],
+      ["author-signature.xml", "<Signature><!-- é --></Signature>"],
+      ["signature1.xml", "<Signature/>"],
+    ];
+    const result = await parseTizenPackage(
+      await zipFixture(documents),
+      tizenInput,
+    );
+    expect(result.coverage.examined_manifest_bytes).toBe(
+      documents.reduce((total, [, text]) => total + Buffer.byteLength(text), 0),
+    );
+    expect(result.signatures.referenced_uris).toEqual([]);
+  });
+
   it.each([
     '<tizen:privilege xmlns:tizen="http://tizen.org/ns/widgets" name="local"/>',
     '<privilege xmlns="http://tizen.org/ns/widgets" name="local"/>',
