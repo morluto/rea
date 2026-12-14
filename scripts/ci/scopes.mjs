@@ -12,6 +12,7 @@ const NATIVE_PROCESS_INPUTS = [
 const DARWIN_PROCESS_INPUTS = [
   ...NATIVE_PROCESS_INPUTS,
   "src/process/Darwin*.ts",
+  "src/process/packagedDarwinHelper.ts",
   "src/process/ProcessRunTokenObservations.ts",
   "src/process/capture/ProcessCaptureLifecycle.ts",
   "src/process/capture/ProcessHarness.ts",
@@ -822,10 +823,12 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraJavaProperties.ts",
     "src/ghidra/GhidraReleasePolicy.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
+    "scripts/verify-real-ghidra-xtensa.mjs",
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
     "tests/conformance/ghidra/ReaDecodeProbe.java",
+    "tests/conformance/ghidra/ReaParameterListProbe.java",
     "scripts/verify-ghidra-loader-relocation.mjs",
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
     "tests/conformance/ghidra/loader-relocation*.c",
@@ -1024,4 +1027,5 @@ export const MANUAL_VERIFIERS = [
 export const AUTOMATIC_VERIFIERS = [
   "scripts/verify-opencode-client.mjs",
   "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/verify-real-ghidra-xtensa.mjs",
 ];

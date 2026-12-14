@@ -33,6 +33,7 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -217,11 +218,15 @@ const readCliJsonStdin = async (
                 input_bytes: totalBytes,
                 max_stdin_bytes: maxBytes,
               },
-              { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+              fixedAllowanceOptions("The CLI JSON stdin allowance", "input", {
+                limit: maxBytes,
+                unit: "bytes",
+                narrowing: "Pass a local JSON file path as the argument.",
+              }),
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        chunks.push(Buffer.from(chunk));
       }
     } catch (cause: unknown) {
       if (

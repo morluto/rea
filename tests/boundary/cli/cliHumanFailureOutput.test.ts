@@ -93,6 +93,40 @@ const inspectTargetMetadata = (duration: string) => ({
 });
 
 describe("CLI human-TTY failure rendering", () => {
+  it("shows the command's full help after a terminal validation error", async () => {
+    const argv = ["fixture", "--client", "unknown"];
+    const { output } = captureFailureOutput(argv, true);
+    const cli = createCommandCli(output);
+    registerCliCommand(cli, "fixture", {
+      options: z.object({ client: z.enum(["cursor", "vscode"]) }),
+      run: () => {
+        throw new Error("Unexpected command execution");
+      },
+    });
+    let help = "";
+    await cli.serve(["fixture", "--help"], {
+      stdout: (text) => {
+        help += text;
+      },
+    });
+    let failure = "";
+    let status;
+    await cli.serve(argv, {
+      stdout: (text) => {
+        failure += text;
+      },
+      exit: (code) => {
+        status = code;
+      },
+    });
+    expect(status).toBe(1);
+    expect(help).toContain("csv|tsv");
+    expect(help).toContain("--columns");
+    expect(help).toContain("--timings");
+    expect(failure).toMatch(/^Error: invalid value for --client:/u);
+    expect(failure.endsWith(help)).toBe(true);
+  });
+
   it("renders concise human text with CLI-only issue hint for unsupported_target on a TTY", async () => {
     const projection = unsupportedTargetProjection();
     expect(projection.code).toBe("unsupported_target");

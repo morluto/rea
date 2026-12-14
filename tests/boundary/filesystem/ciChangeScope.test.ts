@@ -1396,6 +1396,7 @@ it.each([
     { code: true, runtime: true, apple: true, package: false },
     "src/process/DarwinProcessRunTokenReader.ts",
     "src/process/DarwinHelperCache.ts",
+    "src/process/packagedDarwinHelper.ts",
     "src/process/ProcessRunTokenObservations.ts",
     "src/process/capture/ProcessCaptureLifecycle.ts",
     "src/process/capture/ProcessHarness.ts",
@@ -2441,10 +2442,12 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
-    [...files].filter((file) =>
-      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
-    ),
-  ).toEqual(AUTOMATIC_VERIFIERS);
+    [...files]
+      .filter((file) =>
+        AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+      )
+      .sort(),
+  ).toEqual([...AUTOMATIC_VERIFIERS].sort());
   expect(
     [...files].filter(
       (file) =>
