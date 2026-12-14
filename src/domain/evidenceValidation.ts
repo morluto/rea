@@ -11,15 +11,29 @@ import {
   firstValidationIssue,
 } from "./validationFailure.js";
 import { err, ok, type Result } from "./result.js";
+import { withoutDeliveryNote } from "./sourceClosure.js";
 
 /** A record that fails its schema, or one written in another format revision. */
 export type EvidenceReadFailure = z.ZodError | UnsupportedEvidenceFormat;
 
-/** Expected authentication failures, independent of a caller's error contract. */
+/**
+ * Authenticate Evidence a caller supplied: an inline request source, a paired
+ * or clustered input, or the record of a document this repository's one-shot
+ * CLI delivered. A delivered document carries the source-availability note
+ * beside its record, so the note is separated here, at the boundary that
+ * authenticates every accepted delivery, before the record meets the strict
+ * Evidence contract. `AnalysisViewService` and `EvidenceInputResolver` also
+ * separate it earlier, where they report an issue under the caller's path.
+ *
+ * Separation is not acceptance: what remains must satisfy `evidenceSchema`
+ * byte for byte, and any other extra key still fails. Canonical stored
+ * Evidence — bundle records, ledger records, retained records — is
+ * authenticated by `immutableEvidence`, which never separates the note.
+ */
 export const safeParseEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceReadFailure> =>
-  authenticateEvidence(input, parseEvidence);
+  authenticateEvidence(withoutDeliveryNote(input), parseEvidence);
 
 /** Authenticate and seal source records while retaining typed validation failures. */
 export const safeParseImmutableEvidence = (
@@ -75,11 +89,15 @@ export const readEvidence = (
     : err(integrityFailure(parsed.error, { ...location, within: [] }));
 };
 
-/** Authenticate and seal source records retained independently of mutable input. */
+/**
+ * Authenticate and seal a caller's Evidence inline, as `safeParseEvidence`
+ * does for a mutable read. A delivery note is separated by the same input
+ * boundary, so a sealed record of a delivered document is still its record.
+ */
 export const readImmutableEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceIntegrityError> => {
-  const parsed = safeParseImmutableEvidence(input);
+  const parsed = safeParseImmutableEvidence(withoutDeliveryNote(input));
   return parsed.ok
     ? parsed
     : err(integrityFailure(parsed.error, { within: [] }));

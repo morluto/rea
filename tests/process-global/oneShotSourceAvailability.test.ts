@@ -61,6 +61,7 @@ const fixture = async () => {
 const runMatching = async (
   input: Awaited<ReturnType<typeof fixture>>,
   outputPath?: string,
+  requestPath = input.request,
 ) => {
   const cli = createCommandCli();
   registerNativeFunctionMatchingCommands(cli, silentLogger, {});
@@ -71,7 +72,7 @@ const runMatching = async (
     await cli.serve(
       [
         "match-native-functions",
-        input.request,
+        requestPath,
         "--source_bundle",
         input.sources,
         ...(outputPath === undefined ? [] : ["--evidence_output", outputPath]),
@@ -159,6 +160,45 @@ it("reads an annotated delivery through the file and inline Evidence sources", a
     kind: "evidence-json",
     parent_evidence_id: delivered.evidence_id,
   });
+});
+
+it("takes an annotated delivery back inline as a paired source", async () => {
+  const input = await fixture();
+  // The document one invocation delivered is the source another one accepts:
+  // its note is separated at authentication, and the record is unchanged.
+  const request = join(input.root, "paired.json");
+  await writeFile(
+    request,
+    JSON.stringify({
+      left: {
+        ...input.left,
+        source_closure: {
+          publication: "not_published",
+          complete: false,
+          records: [],
+          omitted_count: 1,
+          omitted: [
+            {
+              evidence_id: input.dependency.evidence_id,
+              reason: "not_inlined",
+            },
+          ],
+          recovery:
+            "Rerun the same command with --evidence_output <new-bundle-path> to save the next result and its available linked records.",
+        },
+      },
+      right: input.right,
+      detail: "complete",
+    }),
+  );
+  const { stdout, exitCode } = await runMatching(input, undefined, request);
+  expect(exitCode).toBeUndefined();
+  expect(stdout).not.toContain("evidence_integrity_mismatch");
+  // The annotated source was used as delivered: the result links its record.
+  const { source_closure: _note, ...record } = closureOf(stdout).delivered;
+  expect(parseEvidence(record).evidence_links).toContain(
+    input.left.evidence_id,
+  );
 });
 
 it("publishes every cited source through a requested bundle without the note", async () => {
