@@ -528,9 +528,9 @@ the whole string. SHA-256 always covers the whole file. File identity, size and
 timestamps are checked across the read.
 
 A window may retain at most 32,768 strings. A larger one fails with a capacity
-error whose `details.limit` names `length` and whose maximum is the longest
-window from the same `offset` that fits; continue from there with the next
-`offset`. Dense data reaches the cap quickly: 100,000,000 random bytes fit only
+error whose `details.limit` names `length` and gives a known fitting window
+from the same `offset`, not necessarily the longest. Continue from there with
+the next `offset`. Dense data reaches the cap quickly: 100,000,000 random bytes fit only
 1,990,180 bytes per window at the default settings, and a 206 MB Electron
 framework fit 7,243,718 bytes.
 
