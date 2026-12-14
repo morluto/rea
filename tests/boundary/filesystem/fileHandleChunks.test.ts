@@ -182,3 +182,25 @@ it.each(["range", "eof"])(
     expect(calls).toBe(boundary === "range" ? 1 : 2);
   },
 );
+
+it("releases unused descriptor storage on short reads", async () => {
+  let remaining = 2;
+  const read = (async (target: Buffer) => {
+    target[0] = remaining;
+    return { bytesRead: remaining-- > 0 ? 1 : 0, buffer: target };
+  }) as unknown as FileHandle["read"];
+  const source = readFileHandleChunks({ read });
+  const chunks: Buffer[] = [];
+  source.on("data", (chunk: Buffer) => chunks.push(chunk));
+  await new Promise<void>((resolve, reject) => {
+    source.once("end", resolve);
+    source.once("error", reject);
+  });
+  expect(Buffer.concat(chunks)).toEqual(Buffer.from([2, 1]));
+  expect(chunks.map((chunk) => chunk.buffer.byteLength)).toEqual([1, 1]);
+  expect(source.readCoverage()).toEqual({
+    kind: "complete",
+    bytes: 2n,
+    boundary: "eof",
+  });
+});
