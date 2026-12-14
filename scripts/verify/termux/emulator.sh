@@ -41,9 +41,14 @@ adb shell cp /data/local/tmp/rea-in-app.sh "$app_home/rea-ci/in-app.sh"
 adb shell cp /data/local/tmp/rea-source.tar "$app_home/rea-ci/source.tar"
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
-# Reload the external-command policy in a fresh app process before sending it.
+# Reload the external-command policy and wait for Termux to finish launching.
 adb shell am force-stop com.termux
-adb shell am start -n com.termux/.app.TermuxActivity
+launch=$(adb shell am start -W -n com.termux/.app.TermuxActivity)
+printf '%s\n' "$launch"
+if ! grep -qx 'Status: ok' <<< "${launch//$'\r'/}"; then
+  echo 'Termux did not finish launching after reloading its settings' >&2
+  exit 1
+fi
 # Root may send this permission-protected intent; the service executes as the
 # application, rather than running Node/Chromium through adb shell or su.
 adb shell am startservice \
