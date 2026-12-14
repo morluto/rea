@@ -2816,6 +2816,7 @@
 * **artifacts:** share UnityFS decoder cancellation setup ([#15812](https://github.com/morluto/rea/issues/15812)) ([da6199e](https://github.com/morluto/rea/commit/da6199ed903506961441e44acefd5612ec36ea71))
 * **artifacts:** share unknown availability expectations ([#16856](https://github.com/morluto/rea/issues/16856)) ([2816928](https://github.com/morluto/rea/commit/2816928e9d733240d6bba8037df6fd479bb9fe64))
 * **artifacts:** share ZIP enumeration budget assertions ([7504389](https://github.com/morluto/rea/commit/75043897fca972ff078149d569c2afb6bcd2d546))
+* **artifacts:** skip directory symlink traversal test on Windows without symlink privileges ([#10542](https://github.com/morluto/rea/issues/10542)) ([99e4b73](https://github.com/morluto/rea/commit/99e4b73c72a1b4b22a681fa6eb2d8640f609feba))
 * **asar:** cover unreadable packed members in coverage ([ba5b0ae](https://github.com/morluto/rea/commit/ba5b0ae225c680a3d2127f9ce302296b5593ab1f))
 * **asar:** verify cleanup on the original file handle ([#15155](https://github.com/morluto/rea/issues/15155)) ([4ccc685](https://github.com/morluto/rea/commit/4ccc685dd5ed028bc625fdd8760539ce5a492d8d))
 * assert exact refusal, path and classification facts in six audit sites ([#15406](https://github.com/morluto/rea/issues/15406)) ([aa09b21](https://github.com/morluto/rea/commit/aa09b21a6e6380ec5209be7eef1692026ee9dc01))
