@@ -50,7 +50,7 @@
 
 ### Fixes
 
-- Preserve Muse Code configuration peers while removing owned legacy registrations, validate the supported settings version, and normalize inferred or legacy stdio selectors. [#13223](https://github.com/morluto/rea/pull/13223). Thanks @XiaoBinGan.
+- Preserve Muse Code configuration peers while removing owned registrations, validate the supported settings version, and normalize inferred or legacy stdio selectors. [#13223](https://github.com/morluto/rea/pull/13223). Thanks @XiaoBinGan.
 
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
 

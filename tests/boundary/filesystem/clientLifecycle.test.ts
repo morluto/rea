@@ -2094,3 +2094,67 @@ it("retains a shadowed foreign row in a Muse legacy table", async () => {
   );
   expect(await readFile(path, "utf8")).toBe(original);
 });
+
+it.each(["mcpServers", "mcp_servers"] as const)(
+  "uninstalls Muse owned %s without activating a foreign row or blocking other clients",
+  async (ownedTable) => {
+    const home = await createTestTempDirectory("rea-muse-mixed-ownership-");
+    const path = join(home, ".config", "muse", "settings.json");
+    const cursorPath = join(home, ".cursor", "mcp.json");
+    await mkdir(dirname(path), { recursive: true });
+    await mkdir(dirname(cursorPath), { recursive: true });
+    const owned = {
+      command: PRODUCT_IDENTITY.cliBinary,
+      args: ["mcp"],
+      type: "stdio",
+    };
+    const foreign = { command: "unrelated-service", type: "stdio" };
+    const canonicalPeer = { command: "canonical-peer" };
+    const legacyPeer = { command: "legacy-peer" };
+    const original =
+      JSON.stringify({
+        schema_version: 1,
+        mcpServers: {
+          canonicalPeer,
+          rea: ownedTable === "mcpServers" ? owned : foreign,
+        },
+        mcp_servers: {
+          legacyPeer,
+          rea: ownedTable === "mcp_servers" ? owned : foreign,
+        },
+        callerSetting: true,
+      }) + "\n";
+    await writeFile(path, original);
+    await writeFile(cursorPath, JSON.stringify({ mcpServers: { rea: owned } }));
+
+    const result = await runUninstall(false, systemUninstallHost(home));
+    expect(result.status).toBe("complete");
+    for (const name of ["muse", "cursor"])
+      expect(result.items).toContainEqual(
+        expect.objectContaining({ name, status: "removed" }),
+      );
+    const saved = await readFile(path, "utf8");
+    expect(JSON.parse(saved)).toEqual({
+      schema_version: 1,
+      mcpServers: {
+        canonicalPeer,
+        ...(ownedTable === "mcpServers" ? {} : { rea: foreign }),
+      },
+      mcp_servers: {
+        legacyPeer,
+        ...(ownedTable === "mcp_servers" ? {} : { rea: foreign }),
+      },
+      callerSetting: true,
+    });
+    expect(JSON.parse(await readFile(cursorPath, "utf8"))).toEqual({
+      mcpServers: {},
+    });
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    const repeated = await runUninstall(false, systemUninstallHost(home));
+    expect(repeated.status).toBe("complete");
+    expect(repeated.items).toContainEqual(
+      expect.objectContaining({ name: "muse", status: "retained" }),
+    );
+    expect(await readFile(path, "utf8")).toBe(saved);
+  },
+);
