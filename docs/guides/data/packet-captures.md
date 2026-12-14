@@ -6,7 +6,7 @@ field/filter interface when the installed TShark supports their encapsulation
 and dissectors. This tool does not acquire traffic, open an interface or control
 a device. HAR/SAZ/mitmproxy web-capture workflows remain separate.
 
-Supply an existing TShark 4.x installation **on Linux**, with util-linux
+Supply an existing TShark 4.x or 5.x installation **on Linux**, with util-linux
 `prlimit` available at `/usr/bin/prlimit`. Override its absolute path with
 `REA_TSHARK_PRLIMIT_COMMAND` if required. Unsupported hosts, including macOS
 and Windows, are refused before inspection because this integration requires
@@ -23,7 +23,7 @@ hashed and rechecked after each run, and Evidence records its
 export REA_TSHARK_COMMAND=/absolute/path/to/tshark   # optional when tshark is on PATH
 rea inspect-packet-capture /artifacts/device.pcapng \
   --fields ip.addr --fields udp.port --fields data.data \
-  --display_filter 'udp' --format json
+  --display-filter 'udp' --format json
 ```
 
 The corresponding MCP call is:
@@ -55,7 +55,7 @@ Output is paged after filtering: `match_limit` defaults to 50 and `match_offset`
 to 0. The result retains original frame numbers and reports `output_window`
 with the matching count within the input read scope, returned count and
 `has_more`. Request later pages with the offset, or explicit `match_limit: null`
-(CLI `--all_matches`) for all remaining matches. Paging does not shorten
+(CLI `--all-matches`) for all remaining matches. Paging does not shorten
 input reading or change two-pass reassembly. Producer output must still fit its
 resource limit; use selected fields, a display filter or an input-packet limit
 when dissection output is too large. Each call checks the recording's current
@@ -81,7 +81,7 @@ Additional selections:
 
 - `display_filter`: Wireshark display-filter syntax; omitted means no filter.
 - `decode_as`: explicit dissector overrides, such as `["udp.port==5555,dns"]`.
-  Repeat `--decode_as` in the CLI for multiple overrides.
+  Repeat `--decode-as` in the CLI for multiple overrides.
 - `packet_limit`: optional maximum **input packets read before filtering**.
   A limit of 1 can therefore yield zero matching packets even when later frames
   match. Omitted means read to EOF within resource limits. The report records
@@ -170,7 +170,7 @@ fields, filtering, decode-as, both pass modes, a packet limit before matching
 frames, Evidence persistence, failure diagnostics, source identity and cleanup.
 An optional positional REA entrypoint verifies an installed package.
 
-The real-tool lane requires Linux and TShark 4.x. A separate kernel-limit
+The real-tool lane requires Linux and TShark 4.x or 5.x. A separate kernel-limit
 regression checks the inherited soft/hard limits and verifies an oversized
 allocation is refused before it can consume memory. The Ubuntu workflow uses
 its distribution package; check its outcome before claiming that build verified.

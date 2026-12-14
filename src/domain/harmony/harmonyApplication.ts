@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -11,7 +12,6 @@ import {
   invalidInventoryRootFormat,
   projectedComponentSchema,
   projectedInventoryEntries,
-  projectedFileComponents,
   projectManagedNativeCandidates,
   projectionCoverage,
   projectionCoverageSchema,
@@ -80,12 +80,14 @@ export const projectHarmonyInventory = (
       "project_harmony_application_graph",
       `HarmonyOS application projection requires HAP, HSP, or App Pack inventory Evidence (got ${format})`,
     );
-  const { entries, limitations: unresolved } =
+  const { entries, fileComponents, unresolved } =
     projectedInventoryEntries(inventory);
-  const all = projectedFileComponents(entries);
   const { manifests, packagingModel, unavailable, children, hasPkgContext } =
     classifyMetadata(entries, rootFormat === "app-pack");
-  const { components: classified, runtime_families } = classify(all, manifests);
+  const { components: classified, runtime_families } = classify(
+    fileComponents,
+    manifests,
+  );
   const classifiedFiles = new Set([
     ...Object.values(classified).flat(),
     ...children,
@@ -132,7 +134,7 @@ export const projectHarmonyInventory = (
       .sort(compareUnicodeCodePoints),
     packaging_model: packagingModel,
     components: classified,
-    unclassified_components: all.filter(
+    unclassified_components: fileComponents.filter(
       (component) => !classifiedFiles.has(component),
     ),
     unavailable_components: unavailable,
@@ -218,7 +220,7 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
     if (isResourcePath(path)) resources.push(component);
     if (format === "elf" || HARMONY_NATIVE_LIB_RE.test(path))
       native_libraries.push(component);
-    if (format === "javascript-bundle" || HARMONY_JS_RE.test(path))
+    if (isJavaScriptApplicationFormat(format) || HARMONY_JS_RE.test(path))
       javascript.push(component);
     if (HARMONY_SIGNING_RE.test(path)) signing.push(component);
     if (format === "elf") families.add("native");

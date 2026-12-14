@@ -21,7 +21,6 @@ export class UnknownRegistryError extends AnalysisError {
     | "revision-conflict"
     | "invalid-transition"
     | "integrity"
-    | "limit"
     | "constraint";
 
   constructor(
@@ -31,7 +30,6 @@ export class UnknownRegistryError extends AnalysisError {
       | "revision-conflict"
       | "invalid-transition"
       | "integrity"
-      | "limit"
       | ResidualUnknownGraphConstraint,
     options?: ErrorOptions & UnknownRegistryFacts,
   ) {

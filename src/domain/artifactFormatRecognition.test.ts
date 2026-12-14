@@ -12,6 +12,7 @@ import {
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
+import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
 import {
   dotnetResourcesFile,
@@ -48,12 +49,17 @@ import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
+import { amigaLoadFile, amigaObjectFile } from "./amigaHunk.fixture.js";
 import {
   interleaveMegaDriveSmd,
   megaDriveRom,
 } from "./megaDriveRom.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
+import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
+import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
+
+const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
 
 /** A classic iNES header declaring one 16 KiB PRG bank, with no bank bytes. */
 const headerOnlyInes = (): Buffer => {
@@ -131,6 +137,20 @@ it.each([
     reason: row.reason,
     index: expect.any(Number),
   });
+});
+
+it("recognizes a Lua precompiled chunk from its signature", () => {
+  for (const version of ["5.1", "5.2", "5.3", "5.4"] as const)
+    expect(recognize(luaBytecodeChunk({ version }))).toMatchObject(
+      recognizedFormat("lua-bytecode"),
+    );
+  const chunk = luaBytecodeChunk({ version: "5.4" });
+  expect(
+    recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES)),
+  ).toMatchObject(recognizedFormat("lua-bytecode"));
+  expect(
+    recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES - 1)),
+  ).not.toMatchObject(recognizedFormat("lua-bytecode"));
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {
@@ -214,7 +234,6 @@ it("decides an ESP flash layout before the bootloader image it begins with", () 
 
 it("leaves bytes no recognizer claims to the native and named-format routes", () => {
   expect(recognize(Buffer.from("plain text content\n"))).toBeUndefined();
-  expect(recognize(Buffer.from("ANDROID"))).toBeUndefined();
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
@@ -236,6 +255,13 @@ it("recognizes Android boot and vendor boot image prefixes", () => {
       recognizedFormat("android-boot-image"),
     );
 });
+
+it.each(["", "ANDROID", "VNDRBOO", "android!", " ANDROID!", " VNDRBOOT"])(
+  "does not recognize non-matching Android boot image prefix %j",
+  (prefix) => {
+    expect(recognize(Buffer.from(prefix))).toBeUndefined();
+  },
+);
 
 it("recognizes Android DTBO partition table magic prefixes", () => {
   expect(recognize(Buffer.from([0xd7, 0xb7, 0xab, 0x1e]))).toMatchObject(
@@ -406,6 +432,12 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   expect(recognize(mixedAndroidSparseImage())).toMatchObject(
     recognizedFormat("android-sparse-image"),
   );
+});
+
+it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+  const hermes = hermesBytecodeFixture();
+  expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));
+  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
 });
 
 it("recognizes Android super geometry in raw images and templates", () => {
@@ -608,6 +640,32 @@ it("recognizes a Debian package ar archive whose first member is debian-binary",
     },
   ]);
   expect(recognize(bsdDeb)).toMatchObject(recognizedFormat("deb"));
+});
+
+it("recognizes Amiga Hunk load and object files from header structure", () => {
+  expect(
+    recognize(amigaLoadFile({ hunks: [{ type: "code", bytes: AMIGA_CODE }] })),
+  ).toMatchObject({ state: "recognized", format: "amiga-hunk" });
+  expect(
+    recognize(
+      amigaObjectFile([
+        { name: "obj.o", hunks: [{ type: "code", bytes: AMIGA_CODE }] },
+      ]),
+    ),
+  ).toMatchObject({ state: "recognized", format: "amiga-hunk" });
+});
+
+it("does not claim a bare Amiga Hunk magic without a plausible header", () => {
+  const words = (...values: number[]): Buffer => {
+    const bytes = Buffer.alloc(values.length * 4);
+    values.forEach((value, index) => bytes.writeUInt32BE(value, index * 4));
+    return bytes;
+  };
+  expect(recognize(words(0x3f3))).toBeUndefined();
+  // table size 1 does not cover last hunk 1
+  expect(recognize(words(0x3f3, 0, 1, 0, 1, 2, 2))).toBeUndefined();
+  // a unit name followed by a word that is not a hunk block
+  expect(recognize(words(0x3e7, 1, 0x41424344, 0xdeadbeef))).toBeUndefined();
 });
 
 it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {

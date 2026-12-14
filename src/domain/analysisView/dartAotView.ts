@@ -1,17 +1,15 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { flutterResultSchemas } from "../flutter/flutterBuildAnalysis.js";
 import { ok } from "../result.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { createReportProjector } from "./analysisViewParent.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const aotSchema = flutterResultSchemas.inspect_dart_aot;
@@ -44,60 +42,66 @@ export const dartAotViewContextSchema = z.strictObject({
   string_pool: dartAotSummarySchema.shape.string_pool,
 });
 
-const readAotReport = createAnalysisViewResultReader(aotSchema);
-
 /** Reuse authenticated AOT Evidence without opening the APK or rescanning its ELF. */
-export const projectDartAotView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof dartAotViewRequestSchema>
-  >(admitted, "summary", "dart-aot");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Dart AOT Evidence supports summary and string-pool pages.",
+export const projectDartAotView = createReportProjector(
+  aotSchema,
+  ["summary", "dart-aot"],
+  "Dart AOT Evidence supports summary and string-pool pages.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof dartAotViewRequestSchema>,
+    report,
+  ) => {
+    const { package_uris, dart_uris, class_like_tokens, ...pool } =
+      report.string_pool;
+    const string_pool = {
+      ...pool,
+      returned_counts: {
+        package_uris: package_uris.length,
+        dart_uris: dart_uris.length,
+        class_like_tokens: class_like_tokens.length,
+      },
+    };
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_dart_aot"),
+      artifact: { path: report.target.path, sha256: report.target.sha256 },
+      limitations: [...parent.limitations],
+      unknowns: [
+        "String-pool entries are byte-pattern observations, not recovered typed classes or functions.",
+        "Counts ending in _at_least remain lower bounds; exhausting returned strings does not establish a complete snapshot inventory.",
+        ...(evidenceFileTarget(parent) === undefined
+          ? [
+              "The parent has no recorded subject; its normalized target identity cannot be cross-checked against a subject digest.",
+            ]
+          : []),
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, { ...report, string_pool });
+    const collection = report.string_pool[view.collection];
+    const envelope = {
+      kind: "dart-aot" as const,
+      view,
+      ...shared,
+      abi: report.abi,
+      libapp: report.libapp,
+      source_coverage: report.coverage,
+      string_pool,
+    };
+    const { rows, total } = selectByteBoundedViewRowsWithSingleRowFallback(
+      collection,
+      view,
+      { matches: undefined, project: (value) => value },
+      itemsPageOwner(
+        parent.evidenceId,
+        `Dart AOT ${view.collection}`,
+        envelope,
+      ),
     );
-  const parsed = readAotReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const { package_uris, dart_uris, class_like_tokens, ...pool } =
-    report.string_pool;
-  const string_pool = {
-    ...pool,
-    returned_counts: {
-      package_uris: package_uris.length,
-      dart_uris: dart_uris.length,
-      class_like_tokens: class_like_tokens.length,
-    },
-  };
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_dart_aot"),
-    artifact: { path: report.target.path, sha256: report.target.sha256 },
-    limitations: [...parent.limitations],
-    unknowns: [
-      "String-pool entries are byte-pattern observations, not recovered typed classes or functions.",
-      "Counts ending in _at_least remain lower bounds; exhausting returned strings does not establish a complete snapshot inventory.",
-      ...(evidenceFileTarget(parent) === undefined
-        ? [
-            "The parent has no recorded subject; its normalized target identity cannot be cross-checked against a subject digest.",
-          ]
-        : []),
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(shared, view, { ...report, string_pool });
-  const collection = report.string_pool[view.collection];
-  const items = collection.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "dart-aot" as const,
-    view,
-    ...shared,
-    items,
-    abi: report.abi,
-    libapp: report.libapp,
-    source_coverage: report.coverage,
-    string_pool,
-    coverage: pageViewCoverage(view.offset, items.length, collection.length),
-  });
-};
+    return ok({
+      ...envelope,
+      items: rows,
+      coverage: pageViewCoverage(view.offset, rows.length, total),
+    });
+  },
+);

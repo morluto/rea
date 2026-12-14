@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { positiveDecimalIntegerSchema } from "../positiveDecimalInteger.js";
 import {
   DEFAULT_ZSTD_MAX_FRAMES,
   MAXIMUM_ZSTD_MAX_FRAMES,
@@ -29,24 +29,12 @@ export interface ZstandardFrameAllowance {
 
 const constraint = `${ZSTD_MAX_FRAMES_ENVIRONMENT} must be a decimal integer from ${String(MINIMUM_ZSTD_MAX_FRAMES)} to ${String(MAXIMUM_ZSTD_MAX_FRAMES)} frames; the default is ${String(DEFAULT_ZSTD_MAX_FRAMES)}.`;
 
-const decimalInteger = /^[1-9]\d*$/u;
-
 /** Environment seed for `zstd.max_frames`, shared with launch admission. */
-export const zstandardMaxFramesSchema = z
-  .string()
-  .regex(decimalInteger, { error: constraint })
-  .refine(
-    (value) => {
-      if (!decimalInteger.test(value)) return true;
-      const parsed = BigInt(value);
-      return (
-        parsed >= BigInt(MINIMUM_ZSTD_MAX_FRAMES) &&
-        parsed <= BigInt(MAXIMUM_ZSTD_MAX_FRAMES)
-      );
-    },
-    { error: constraint },
-  )
-  .transform(Number);
+export const zstandardMaxFramesSchema = positiveDecimalIntegerSchema(
+  MINIMUM_ZSTD_MAX_FRAMES,
+  MAXIMUM_ZSTD_MAX_FRAMES,
+  constraint,
+);
 
 const invalidSeed = (): ConfigurationError =>
   new ConfigurationError(constraint, {
