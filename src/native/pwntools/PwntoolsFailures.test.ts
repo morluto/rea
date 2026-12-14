@@ -289,7 +289,7 @@ it("binds diagnostic_bytes as the only control of the command output budget", ()
   });
 });
 
-it("names the file-size cap when SIGXFSZ has no reported limit", () => {
+it("keeps the configured file-size cap separate from an unknown effective EFBIG limit", () => {
   const projected = projectAnalysisError(
     pwntoolsDecoderFailure(
       new OwnedCommandFailure("process", "efbig", {
@@ -309,12 +309,14 @@ it("names the file-size cap when SIGXFSZ has no reported limit", () => {
     details: {
       resource: "file-size",
       reported_limits: null,
-      limit: {
-        parameter: "producer_limits.file_bytes",
-        effective_value: DEFAULT_FILE_BYTES,
-      },
+      diagnostics: { configured_file_bytes: DEFAULT_FILE_BYTES },
     },
   });
+  expect(projected.details?.limit).toBeUndefined();
+  expect(projected.details?.refusal).toBeUndefined();
+  expect(projected.remediation.action).toContain(
+    "effective file_size_bytes limit was not reported",
+  );
 });
 
 it("names memory in the marker recovery for an allocation failure", () => {

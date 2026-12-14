@@ -112,7 +112,7 @@ const fileSizeAllowance = (
 ): string => {
   const cap = String(selectedBytes);
   const inherited =
-    "A tighter inherited limit is retained. Increase producer_limits.file_bytes on the next call; no restart is required. pwntools_timeout_ms does not raise the file-size allowance.";
+    "Increase producer_limits.file_bytes on the next call only when that requested policy was limiting. A larger request cannot raise a tighter inherited limit. pwntools_timeout_ms does not raise the file-size allowance.";
   return reportedBytes === undefined
     ? `The file-size cap is ${cap} bytes (producer_limits.file_bytes). The effective file_size_bytes limit was not reported. ${inherited}`
     : `The effective file-size allowance is ${String(reportedBytes)} bytes (file_size_bytes). The file-size cap is ${cap} bytes (producer_limits.file_bytes). ${inherited}`;
@@ -244,12 +244,6 @@ const pwntoolsCommandContext = (
     limits.file_bytes,
   );
   const fileSizeRecovery = `Review the reported worker file-size limits and write failure. ${allowance} Repeating the unchanged request fails the same way.`;
-  // An omitted file_bytes follows this call's selected output allowance.
-  const fileSizeLimit = producerLimitControl(
-    "file_bytes",
-    limits.file_bytes,
-    limits.output_bytes,
-  );
   const timeoutMs = context.timeoutMs ?? PWNTOOLS_LIMITS.command_timeout_ms;
   const deadline = nativeDeadlineRecovery({
     timeoutMs,
@@ -305,10 +299,7 @@ const pwntoolsCommandContext = (
             limits: reportedLimits,
             detail: `${reportFailure} ${allowance}`.trim(),
             recovery: {
-              remediationAction:
-                "Review the reported worker file-size limit and observed signal. Increase producer_limits.file_bytes above " +
-                String(limits.file_bytes) +
-                " on the next call only when that requested policy was limiting. A higher request cannot raise a tighter inherited limit. The signal alone does not establish exhaustion; pwntools_timeout_ms does not raise file-size admission.",
+              remediationAction: `Review the reported worker file-size limit and observed signal. ${allowance} The signal alone does not establish exhaustion.`,
             },
           }
         : {
@@ -348,9 +339,12 @@ const pwntoolsCommandContext = (
           reportedLimits,
           {
             ...restDetails,
-            ...(fileSizeLimit !== undefined
-              ? { limit: fileSizeLimit }
-              : { remediationAction: fileSizeRecovery }),
+            diagnostics: {
+              ...restDetails.diagnostics,
+              configured_file_bytes: limits.file_bytes,
+            },
+            measuredExhaustion: true,
+            remediationAction: fileSizeRecovery,
           },
         );
       if (

@@ -169,8 +169,12 @@ export const analysisErrorRemediationAction = (
     return unclassifiedProviderRemediation(error.providerId);
   if (error instanceof BrowserObservationError) {
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined)
-      return analysisRefusalRemediation(refusal, callerLifetime);
+    if (refusal !== undefined) {
+      const recovery = analysisRefusalRemediation(refusal, callerLifetime);
+      return error.deadlineRecoveryContext === undefined
+        ? recovery
+        : `${recovery} ${error.deadlineRecoveryContext}`;
+    }
     if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (

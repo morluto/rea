@@ -457,7 +457,7 @@ it("keeps a refused script's syntax facts and states the allowance the host sent
       reason: "resource_constraint",
       detail: expect.stringContaining("more than 8 alias states"),
       limit: refusal.limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       partial: {
         refused_phase: "member-mutations",
         parse_status: "parsed",

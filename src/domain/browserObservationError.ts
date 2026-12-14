@@ -42,6 +42,7 @@ export class BrowserObservationError extends AnalysisError {
   /** Producer-supplied explanation; undefined selects the operation default. */
   readonly detail: string | undefined;
   readonly remediationAction: string | undefined;
+  readonly deadlineRecoveryContext: string | undefined;
   /**
    * Bytes or counts measured before admission stopped. A lower bound, not
    * `limit.required_value`.
@@ -53,6 +54,7 @@ export class BrowserObservationError extends AnalysisError {
     readonly reason: BrowserObservationFailureReason,
     options?: ExclusiveLimitOrRemediation & {
       readonly detail?: string;
+      readonly deadlineRecoveryContext?: string | undefined;
       readonly reportedLimits?: Readonly<Record<string, JsonValue>>;
     },
   ) {
@@ -62,6 +64,7 @@ export class BrowserObservationError extends AnalysisError {
     this.userMessage =
       options?.detail ?? observationFailureMessage(operation, reason);
     this.remediationAction = options?.remediationAction;
+    this.deadlineRecoveryContext = options?.deadlineRecoveryContext;
     this.markCleanupIncomplete(
       this.cleanup !== undefined || reason === "cleanup_failed",
     );
@@ -96,6 +99,7 @@ export class BrowserObservationError extends AnalysisError {
       cause: this.cause,
       ...(this.detail === undefined ? {} : { detail: this.detail }),
       ...recovery,
+      deadlineRecoveryContext: this.deadlineRecoveryContext,
       ...(this.reportedLimits === undefined
         ? {}
         : { reportedLimits: this.reportedLimits }),
