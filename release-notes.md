@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **ghidra:** Ghidra now refuses Xtensa ELF files whose .xtensa.info section declares absolute literals (USE_ABSOLUTE_LITERALS=1), declares a literal or ABI value other than 0 or 1, cannot be read, or is missing. Main opened them and decoded every L32R as PC-relative. No setting restores the old behavior.
 * **native:** Calling `read_bytes` without `detail` now returns a retained summary when the serialized Evidence exceeds `delivery.agent_result_budget_bytes` (32,768 bytes by default). Pass `detail: "complete"` (or `--detail complete` in the CLI) for full inline raw bytes, or page the retained Evidence via `inspect_analysis_view` with `view: { kind: "evidence-json" }`.
 * **il2cpp:** inspect_il2cpp_metadata adds optional per-call budget parameters (with binary-linked budgets requiring binary_path) and reports details.limit with details.refusal.kind "adjustable_budget" instead of "fixed_ceiling" for file, report, container-table, type-text, and candidate-index budget refusals.
 * **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772))
@@ -78,6 +79,7 @@
 * **firmware:** recover load base and symbols from leftover ELF dynamic tables ([#17026](https://github.com/morluto/rea/issues/17026)) ([55b7c38](https://github.com/morluto/rea/commit/55b7c382cee276b9c30081620eea5e37f4247e20))
 * **firmware:** replace the literal-pool and split-immediate MMIO tools with inspect_firmware_mmio ([766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a))
 * **ghidra:** add a pre-analysis script that sets analyzer sub-options ([e493bf1](https://github.com/morluto/rea/commit/e493bf1a87674aa5e3b7fa23980f3a9f76d0a2df))
+* **ghidra:** assign Ghidra's __call0 prototype to call0 Xtensa ELF ([#16940](https://github.com/morluto/rea/issues/16940)) ([1224558](https://github.com/morluto/rea/commit/12245587f2e1ec37f79e1bf9e646fc03bbe27cfd))
 * **ghidra:** set Ghidra analyzer sub-options with REA_GHIDRA_ANALYZER_OPTIONS ([89a2063](https://github.com/morluto/rea/commit/89a2063950d7f15ee7925c8f938c8f9fe36e8265)), refs [#18239](https://github.com/morluto/rea/issues/18239)
 * **ghidra:** use GNU floating-point ABI attributes for recordless MIPS32 o32 ([#18760](https://github.com/morluto/rea/issues/18760)) ([b5d4402](https://github.com/morluto/rea/commit/b5d44023294f135540c5c4028af2d5cb6681567e))
 * **ghidra:** verify and pin the 32-bit ARM (armhf) lane ([#1922](https://github.com/morluto/rea/issues/1922)) ([b3cdd39](https://github.com/morluto/rea/commit/b3cdd39b52bfec81d7b72247a6c0efef57b23a42))
@@ -255,6 +257,7 @@
 * **cli:** render selector recovery with registered commands ([#18530](https://github.com/morluto/rea/issues/18530)) ([66bbec4](https://github.com/morluto/rea/commit/66bbec4a6f422ac49aa0b7b7567eaca9599ff280))
 * **cli:** report the fixed JSON stdin ceiling ([#19409](https://github.com/morluto/rea/issues/19409)) ([29a6704](https://github.com/morluto/rea/commit/29a6704d0ad84cfa46ea0025d0b563b7fe7b15c6))
 * **cli:** say array options repeat per value in help ([77b43be](https://github.com/morluto/rea/commit/77b43be692c55b6c5cc2b93c34f57fc13dbb7776))
+* **cli:** snapshot JSON stdin bytes before reading the next chunk ([#19441](https://github.com/morluto/rea/issues/19441)) ([9c0e695](https://github.com/morluto/rea/commit/9c0e695fbca52bce94f666eaed740c982dcbd7c6))
 * **cli:** suggest npx rea-agents@latest setup in the update notice under npx ([#15251](https://github.com/morluto/rea/issues/15251)) ([02c6d3c](https://github.com/morluto/rea/commit/02c6d3c8bc637be49a4abb8bb130f8c25f491106))
 * **cli:** type output resource refusals ([#19336](https://github.com/morluto/rea/issues/19336)) ([8f7ede4](https://github.com/morluto/rea/commit/8f7ede47422d0a0dcd59aaafbf18a56946c8ba9c))
 * **cli:** use the selected output destination for terminal policy ([#18590](https://github.com/morluto/rea/issues/18590)) ([7db8dd2](https://github.com/morluto/rea/commit/7db8dd2dde0b44b85cd2ed6d6248e0f868ee9f94))
@@ -313,6 +316,7 @@
 * **dwarf:** page compile units past 100000 and report next_offset ([#16813](https://github.com/morluto/rea/issues/16813)) ([273c138](https://github.com/morluto/rea/commit/273c1384511e43c9b3d60cc99ab1bc47b67e433e))
 * **electron:** recover IPC calls through proven bound methods ([#19403](https://github.com/morluto/rea/issues/19403)) ([9fed8ed](https://github.com/morluto/rea/commit/9fed8eddc9885b03bd1e31ed853698d07acf7073))
 * **electron:** replace redundant boolean union in inspect_electron_page input schema ([#16349](https://github.com/morluto/rea/issues/16349)) ([7b6b28f](https://github.com/morluto/rea/commit/7b6b28f2fa05568413fb3bc06013d89c8c043380))
+* **electron:** resolve compiled TypeScript enum members in IPC traces ([#9551](https://github.com/morluto/rea/issues/9551)) ([b7e6712](https://github.com/morluto/rea/commit/b7e6712dd42e5a7531f94ce09d6578fcdbffab61))
 * **elf:** bound retained dependency pages by bytes ([#18553](https://github.com/morluto/rea/issues/18553)) ([981fe90](https://github.com/morluto/rea/commit/981fe90286afba8489014c88c210935c6aa0250b))
 * **enhanced:** verify Objective-C binding producer identity ([#7242](https://github.com/morluto/rea/issues/7242)) ([84ed987](https://github.com/morluto/rea/commit/84ed987062b27e62dbced972db67416cce5d8710))
 * **environment:** report served-environment budget refusals as typed facts ([#19316](https://github.com/morluto/rea/issues/19316)) ([824f752](https://github.com/morluto/rea/commit/824f7524e08bc9e728d6cc9d8e5e2bf6ddac4979)), refs [#14234](https://github.com/morluto/rea/issues/14234)
@@ -570,6 +574,7 @@
 * **verify:** report non-zero client exits separately from agent check failures ([#16004](https://github.com/morluto/rea/issues/16004)) ([397eb0c](https://github.com/morluto/rea/commit/397eb0c8a8c3958a9155aef9d122dad661612022))
 * **views:** refuse an unsupported parent's view kind and name evidence-json ([#15535](https://github.com/morluto/rea/issues/15535)) ([2f92d26](https://github.com/morluto/rea/commit/2f92d2699bf9e61ce9844b6b989cb33e963e5cf7))
 * **views:** size evidence-json pages to the effective agent result budget ([#15638](https://github.com/morluto/rea/issues/15638)) ([62e7c0b](https://github.com/morluto/rea/commit/62e7c0b05018b282ed5b3c20345e2d178401a5c0))
+* **vsix:** preserve whitespace in declared command titles ([#18582](https://github.com/morluto/rea/issues/18582)) ([59ffa11](https://github.com/morluto/rea/commit/59ffa117bbc11de92e0b6b65af891001389f8b27))
 * **vsix:** read JSONC default command titles ([67ea6dd](https://github.com/morluto/rea/commit/67ea6dd3b3a722e19bfdb114b4cddd1dd1804cf1))
 * **vsix:** report default localized command titles ([#18194](https://github.com/morluto/rea/issues/18194)) ([3263ba5](https://github.com/morluto/rea/commit/3263ba53bdd3526d69a84e154e640ee8884a70e2))
 * **vsix:** stop reading invalid JSONC catalogs ([118446f](https://github.com/morluto/rea/commit/118446f92a77125c30c445185b1713edfb1d7a20))
