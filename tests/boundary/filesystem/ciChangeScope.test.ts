@@ -2390,9 +2390,10 @@ it("owns every explicit native-host test path with the lane that runs it", async
   const unowned = (job: string, scope: string) =>
     listed(job).filter(
       (path) =>
-        !(CI_LANES[scope]?.paths ?? []).some((pattern) =>
-          matchesGlob(path, pattern),
-        ),
+        ![
+          ...(CI_LANES[scope]?.paths ?? []),
+          ...(CI_LANES[scope]?.earlyInputs ?? []),
+        ].some((pattern) => matchesGlob(path, pattern)),
     );
   expect(listed("apple-artifacts").length).toBeGreaterThan(0);
   expect(listed("windows-curated").length).toBeGreaterThan(0);
