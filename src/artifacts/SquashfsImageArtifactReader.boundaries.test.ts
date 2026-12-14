@@ -312,17 +312,19 @@ describe("SquashFS image expansion budget", () => {
         required_value: 4000,
       },
     });
-    expect((await read(bytes, 4000)).contents.get("a")).toEqual(
-      Buffer.from("A"),
-    );
+    expect(
+      (await read(bytes, 4000)).contents.get("a")?.equals(Buffer.from("A")),
+    ).toBe(true);
     expect(
       (
         await read(
           plain({ kind: "file", name: "a", data: Buffer.from("A") }),
           1,
         )
-      ).contents.get("a"),
-    ).toEqual(Buffer.from("A"));
+      ).contents
+        .get("a")
+        ?.equals(Buffer.from("A")),
+    ).toBe(true);
   });
 
   it.each([false, true])(
@@ -348,9 +350,11 @@ describe("SquashFS image expansion budget", () => {
           if (entry.kind === "file") entries.push(entry);
         for (const entry of [...entries, ...entries]) {
           const expected = entry.path === "a" || hardLink ? 65 : 66;
-          expect(await buffer(await reader.open(entry))).toEqual(
-            Buffer.alloc(1000, expected),
-          );
+          expect(
+            (await buffer(await reader.open(entry))).equals(
+              Buffer.alloc(1000, expected),
+            ),
+          ).toBe(true);
         }
       } finally {
         await reader.close();

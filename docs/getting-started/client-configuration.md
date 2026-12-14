@@ -440,6 +440,20 @@ entry was still present, doctor reported it aligned, and Claude Desktop's MCP
 log showed REA starting and answering `tools/list`. Uninstall against the real
 app is unverified.
 
+On macOS, Claude Desktop starts MCP servers through
+`Claude.app/Contents/Helpers/disclaimer`, which disclaims TCC responsibility.
+macOS then attributes Hopper's Apple Events to REA's runtime (`node` or `bun`)
+instead of Claude Desktop and denies them without prompting, although Claude
+Desktop itself has the Apple Events entitlement. Hopper-backed analysis from
+this registration therefore fails; static and non-Hopper operations still work.
+When a Hopper launcher is configured or detected, or the registration records
+`HOPPER_LAUNCHER_PATH`, doctor reports a non-blocking
+`registration_apple_events:claude_desktop` advisory. For Hopper work in Claude
+Code, run `npx rea-agents@latest setup --client claude_code`. You can ask an
+agent with terminal access to run it and show you the setup plan before you
+approve it. This was observed on macOS 26.6.2 with Claude Desktop
+5.11492.5; see [#11597](https://github.com/morluto/rea/issues/11597).
+
 ## Claude Code
 
 Claude Code's local `managed-mcp.json` controls which MCP servers it loads.
@@ -1007,9 +1021,12 @@ registration policy.
 
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
-owned with a stale state, so setup can migrate it to the selected installation.
-Foreign or unresolved launchers remain unchanged. Verify the launcher before
-renaming or removing that entry; doctor's remediation names the file and entry.
+owned with a stale state, so setup can migrate it to the selected installation;
+setup backs the settings file up before replacing the entry. Foreign or
+unresolved launchers remain unchanged. For a missing launcher, follow the
+recovery guidance under [Launchers and PATH](#launchers-and-path). For a
+foreign entry, verify the launcher, then rename or remove the entry and rerun
+setup; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
@@ -1381,6 +1398,22 @@ request still omitted that tool. Verify that an active task can call a newly
 listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
+
+### If a new chat hits its token limit after adding REA
+
+If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
+set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
+above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
+catalog. DSH uses short tool summaries and loads the definitions when an
+agent needs them. Fully restart DSH, start a new chat, and ask your agent
+to use one REA tool.
+
+If your DSH version does not support that option, run
+`npx rea-agents@latest setup --client dsh --tool-families session --no-skill`
+or ask your agent to run it for you. Review the setup plan before applying
+it, then fully restart DSH. This smaller catalog is suitable for testing
+session tools. Use the tool families your task needs, such as `artifact`
+for file identification.
 
 REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
 that a compatible client or gateway can use to group definitions. Those labels
