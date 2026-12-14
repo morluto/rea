@@ -124,9 +124,13 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   const controllerIndex = proposal.steps.findIndex((step) =>
     step.run?.includes("scripts/release-proposal.mjs"),
   );
-  expect(controllerIndex).toBeGreaterThan(
-    proposal.steps.indexOf(editorialStep(proposal)),
-  );
+  const editorialIndex = proposal.steps.indexOf(editorialStep(proposal));
+  for (const [index, step] of proposal.steps.entries()) {
+    if (JSON.stringify(step).includes("steps.editorial.outputs.frozen"))
+      expect(editorialIndex, step.name ?? step.uses ?? step.id).toBeLessThan(
+        index,
+      );
+  }
   const controller = proposal.steps[controllerIndex];
   expect(controller?.env?.GH_TOKEN).toBe(
     "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
