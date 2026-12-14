@@ -690,6 +690,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.ar.header_count",
   "artifact_limits.dotnet_resources.resource_count",
   "artifact_limits.dotnet_assembly.resource_count",
+  "artifact_limits.zigbee_ota.sub_element_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -767,6 +768,7 @@ export const resolveArtifactReaderLimits = (
   },
   zigbee_ota: {
     ...DEFAULT_ZIGBEE_OTA_READER_LIMITS,
+    sub_element_count: memberCount,
     ...selected?.zigbee_ota,
   },
   matter_ota: {
@@ -801,6 +803,8 @@ export const artifactMemberCountSelected = (
       return selected?.dotnet_resources?.resource_count !== undefined;
     case "artifact_limits.dotnet_assembly.resource_count":
       return selected?.dotnet_assembly?.resource_count !== undefined;
+    case "artifact_limits.zigbee_ota.sub_element_count":
+      return selected?.zigbee_ota?.sub_element_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
   }

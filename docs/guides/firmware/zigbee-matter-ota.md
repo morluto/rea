@@ -48,9 +48,10 @@ length header. Tags 0x0001 to 0x0006 (signatures, certificates, integrity code
 and picture data) are located but not checked.
 
 The format bounds no sub-element count, so
-`artifact_limits.zigbee_ota.sub_element_count` (default 100,000) bounds the
-sub-elements walked and listed. A file with more fails with
-`reason: "limit"` and names the field; select a larger count and retry.
+`artifact_limits.zigbee_ota.sub_element_count` bounds the sub-elements walked
+and listed. Without it the session setting `artifact.member_count` (default
+100,000) applies. A file with more fails and names both; select a larger count
+for one call, or raise the setting for repeated work.
 
 ## Matter OTA header and payload
 
