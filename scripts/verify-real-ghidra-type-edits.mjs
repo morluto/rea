@@ -1268,7 +1268,7 @@ struct rea_after { char c; int i; };`;
           field: "BUSY",
         });
         const memberRows = JSON.stringify(member.references);
-        assert.equal(member.coverage.listing_searched, false);
+        assert.equal(member.coverage.listing_searched, true);
         assert.ok(
           rows(member, modeName).some(
             (row) =>

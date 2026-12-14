@@ -94,7 +94,7 @@ export const nativeDataTypeReferencesSchema = z
           .nullable()
           .describe("Containing function; null for data outside functions"),
         access: nativeTypeReferenceAccessSchema.describe(
-          "read, write or read-write when the field address reaches a decompiler LOAD or STORE; address-of when it flows elsewhere; declaration for typed data, parameters, locals and return types",
+          "read, write or read-write when a field address reaches a decompiler LOAD or STORE; bit-field extraction is read and insertion is write; address-of for other address flows; declaration for typed data, parameters, locals and return types",
         ),
         matched: z
           .string()
@@ -115,7 +115,9 @@ export const nativeDataTypeReferencesSchema = z
     coverage: z.strictObject({
       listing_searched: z
         .boolean()
-        .describe("false for an enum member query, which has no listing form"),
+        .describe(
+          "Whether defined data was searched for the selected type or member",
+        ),
       signature_functions: z.int().nonnegative(),
       discovery: z
         .enum(["not-requested", "ran", "not-applicable"])

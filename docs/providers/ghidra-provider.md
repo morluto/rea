@@ -224,7 +224,13 @@ the field address reaches a p-code `LOAD` or `STORE`, `address-of` when it
 flows elsewhere, `declaration` for typed data, parameters, locals and return
 types, and `unknown` otherwise; it describes the decompilation, not runtime
 behavior. Enum members match constant tokens the decompiler typed as the enum.
-Switch case labels on an operand typed as the enum also count.
+Switch case labels on an operand typed as the enum also count. Defined enum
+values are searched for the selected member, including values stored outside
+functions. Signed and unsigned bit-field extractions are reads; memory and
+register bit-field insertions are writes.
+
+Run `npm run verify:ghidra:type-references` for real-Ghidra member, typed-data,
+budget and paging controls over a self-built fixture.
 
 Candidate functions are those whose applied signature or variables use the
 type. `discover_types: true` adds their callers and functions that hold typed

@@ -80,6 +80,7 @@ import ghidra.app.decompiler.DecompiledFunction;
 import ghidra.app.decompiler.ClangCaseToken;
 import ghidra.app.decompiler.ClangNode;
 import ghidra.app.decompiler.ClangFieldToken;
+import ghidra.app.decompiler.ClangBitFieldToken;
 import ghidra.app.decompiler.ClangToken;
 import ghidra.app.decompiler.ClangTokenGroup;
 import ghidra.app.decompiler.ClangVariableToken;
@@ -2347,11 +2348,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
         // Defined data whose type, or a component of it, is the selected type.
         ListAccumulator<LocationReference> listing = new ListAccumulator<>();
-        FieldMatcher matcher = fieldName == null || target instanceof ghidra.program.model.data.Enum
+        FieldMatcher matcher = fieldName == null
             ? new FieldMatcher(target) : new FieldMatcher(target, fieldName);
-        if (!(fieldName != null && target instanceof ghidra.program.model.data.Enum))
-            ReferenceUtils.findDataTypeMatchesInDefinedData(
-                listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
+        ReferenceUtils.findDataTypeMatchesInDefinedData(
+            listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
         for (LocationReference reference : listing) {
             monitor.checkCancelled();
             Address address = reference.getLocationOfUse();
@@ -2466,7 +2466,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         type.addProperty("name", selected.getName());
         type.addProperty("kind", dataTypeKind(selected));
         JsonObject coverage = new JsonObject();
-        coverage.addProperty("listing_searched", fieldName == null || !(target instanceof ghidra.program.model.data.Enum));
+        coverage.addProperty("listing_searched", true);
         coverage.addProperty("signature_functions", signatureFunctions.size());
         coverage.addProperty("discovery", !discover ? "not-requested" : scope != null ? "not-applicable" : "ran");
         coverage.addProperty("candidate_functions", candidates.size());
@@ -2498,7 +2498,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         result.add("coverage", coverage);
         List<String> limitations = new ArrayList<>(List.of(
             "Rows come from defined listing data, applied function signatures and variables, and decompiled C of the examined functions. A field access in a function that was not examined, or that the decompiler did not type as the selected type, is not reported; no rows with incomplete coverage is not evidence that nothing uses the type.",
-            "access is read, write or read-write when the field address reaches a LOAD or STORE in the decompiler's p-code, address-of when it flows elsewhere, declaration for typed data, parameters, locals and return types, and unknown otherwise. It describes this decompilation, not runtime behavior."
+            "access is read, write or read-write when the field address reaches a LOAD or STORE in the decompiler's p-code; bit-field extraction is read and insertion is write. Other address flows are address-of, typed data, parameters, locals and return types are declaration, and unclassified uses are unknown. It describes this decompilation, not runtime behavior."
         ));
         if (!discover)
             limitations.add("Type discovery did not run: only functions whose applied signature or variables use the type were decompiled. Pass discover_types true to also examine their callers and functions holding typed data of the type.");
@@ -2588,15 +2588,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean enumeration = target instanceof ghidra.program.model.data.Enum;
         for (ClangNode node : tokens) {
             monitor.checkCancelled();
-            if (node instanceof ClangFieldToken field && !enumeration) {
-                DataType owner = field.getDataType();
+            if (!enumeration && (node instanceof ClangFieldToken || node instanceof ClangBitFieldToken)) {
+                ClangToken field = (ClangToken) node;
+                ClangBitFieldToken bitField = node instanceof ClangBitFieldToken bit ? bit : null;
+                DataType owner = bitField == null ? ((ClangFieldToken) node).getDataType() : bitField.getDataType();
                 if (owner == null || !usesType(owner, target)) continue;
-                String name = field.getText();
-                if (fieldName != null && !fieldName.equals(name)) continue;
+                ghidra.program.model.data.DataTypeComponent component = bitField == null ? null : bitField.getComponent();
+                String name = component == null || component.getFieldName() == null
+                    ? field.getText() : component.getFieldName();
+                if (name == null || name.isEmpty() || (fieldName != null && !fieldName.equals(name))) continue;
                 PcodeOp op = field.getPcodeOp();
                 Address address = op != null ? op.getSeqnum().getTarget() : field.getMinAddress();
                 if (address == null) address = function.getEntryPoint();
-                addTypeReference(rows, new TypeReferenceRow(address, function, fieldAccessKind(op), name, source));
+                String access = bitField == null ? fieldAccessKind(op) : bitFieldAccessKind(op);
+                addTypeReference(rows, new TypeReferenceRow(address, function, access, name, source));
             } else if (node instanceof ClangVariableToken variable && enumeration) {
                 Varnode varnode = variable.getVarnode();
                 if (varnode == null || !varnode.isConstant() || variable.getHighVariable() == null) continue;
@@ -2630,6 +2635,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
             Address declaredAt = symbol.getPCAddress() != null ? symbol.getPCAddress() : function.getEntryPoint();
             addTypeReference(rows, new TypeReferenceRow(declaredAt, function, "declaration", selected.getName(), source));
         }
+    }
+
+    /** Bit-field tokens name the extraction or insertion, not a field-address computation. */
+    private static String bitFieldAccessKind(PcodeOp op) {
+        if (op == null) return "unknown";
+        return switch (op.getOpcode()) {
+            case PcodeOp.ZPULL, PcodeOp.SPULL -> "read";
+            case PcodeOp.STORE, PcodeOp.INSERT -> "write";
+            default -> "unknown";
+        };
     }
 
     /** How the decompiler's p-code uses the address a field token computes. */
