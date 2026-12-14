@@ -1321,6 +1321,7 @@ export class KunaSessionClient implements AnalysisClient {
                 retryable: true,
                 fixedAllowance: {
                   ...failure.fixedAllowance,
+                  name: failure.fixedAllowance.name,
                   narrowing:
                     "Run rea function for this target with Kuna to build the project, then retry this function. If the project cannot supply pseudocode, consider another provider.",
                 },
