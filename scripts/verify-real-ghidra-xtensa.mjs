@@ -573,6 +573,56 @@ try {
     "before-call",
     `the call with no function now keeps a12 under __call0: ${romCode}`,
   );
+  const callbackDeclarations = await call("define_native_data_types", {
+    declarations:
+      "typedef int (*rea_xtensa_callback)(int value); typedef int __stdcall (*rea_xtensa_explicit_callback)(int value); struct rea_xtensa_callbacks { int (*invoke)(int value); };",
+  });
+  const callbackId = callbackDeclarations.types.find(
+    (type) => type.name === "rea_xtensa_callback",
+  )?.id;
+  const callbacksId = callbackDeclarations.types.find(
+    (type) => type.name === "rea_xtensa_callbacks",
+  )?.id;
+  const explicitId = callbackDeclarations.types.find(
+    (type) => type.name === "rea_xtensa_explicit_callback",
+  )?.id;
+  assert.ok(explicitId);
+  assert.ok(callbackId);
+  assert.ok(callbacksId);
+  const functionDefinition = async (initial) => {
+    let type = initial;
+    const seen = new Set();
+    while (!seen.has(type)) {
+      seen.add(type);
+      const result = await call("inspect_native_data_type", { type });
+      if (result.kind === "function") {
+        assert.ok(result.function_definition);
+        return result.function_definition;
+      }
+      assert.ok(result.referenced_type, JSON.stringify(result));
+      type = result.referenced_type;
+    }
+    assert.fail("Callback type references formed a cycle");
+  };
+  const callbackBefore = await functionDefinition(callbackId);
+  const explicitBefore = await functionDefinition(explicitId);
+  assert.equal(explicitBefore.calling_convention, "__stdcall");
+  const callbacks = await call("inspect_native_data_type", {
+    type: callbacksId,
+  });
+  const memberId = callbacks.fields.find(
+    (field) => field.name === "invoke",
+  )?.type_id;
+  assert.ok(memberId);
+  const memberBefore = await functionDefinition(memberId);
+  assert.equal(callbackBefore.calling_convention, "__call0");
+  assert.equal(memberBefore.calling_convention, "__call0");
+  // The Xtensa compiler specification also provides the windowed __stdcall convention.
+  const edited = await call("annotate_native_function", {
+    procedure: call0Symbol("rea_xtensa_call0_leaf"),
+    signature: "int __stdcall rea_xtensa_call0_leaf(int value);",
+  });
+  assert.equal(edited.annotations.calling_convention, "__stdcall");
   const call0SnapshotPath = join(workspace, "xtensa-call0.snapshot.json");
   const call0Saved = await call("close_binary", {
     snapshot_path: call0SnapshotPath,
@@ -588,6 +638,14 @@ try {
   await open(call0Fixture.path, call0Fixture.sha256, "call0", {
     snapshot_path: call0SnapshotPath,
   });
+  assert.deepEqual(await functionDefinition(callbackId), callbackBefore);
+  assert.deepEqual(await functionDefinition(explicitId), explicitBefore);
+  assert.deepEqual(await functionDefinition(memberId), memberBefore);
+  const restoredLeaf = await call("analyze_function", {
+    procedure: call0Symbol("rea_xtensa_call0_leaf"),
+    detail: "complete",
+  });
+  assert.equal(restoredLeaf.native_api?.calling_convention, "__stdcall");
   assert.deepEqual(
     await call("list_procedures"),
     call0Inventory.normalized_result,
@@ -625,6 +683,14 @@ try {
     declaredWindowed,
     createHash("sha256").update(controlBytes).digest("hex"),
   );
+  const windowedTypes = await call("define_native_data_types", {
+    declarations: "typedef int (*rea_xtensa_windowed_callback)(int value);",
+  });
+  assert.ok(windowedTypes.types[0]?.id);
+  assert.notEqual(
+    (await functionDefinition(windowedTypes.types[0].id)).calling_convention,
+    "__call0",
+  );
   const controlCode = await call("procedure_pseudo_code", {
     procedure: call0Symbol("rea_xtensa_call0_entry"),
   });
@@ -660,6 +726,9 @@ try {
       "analyze_function reports the __call0 calling convention",
       "a callx0 to the mask-ROM address, where no function exists, still computes the a12 value before the call",
       "snapshot save and reopen with the call0 profile",
+      "new callback typedef and member inherit call0 before and after restoration",
+      "caller-selected windowed convention survives restoration",
+      "windowed callbacks do not inherit call0",
       "CLI/MCP parity",
       "the same bytes declared windowed compute the a12 value before the call",
     ],

@@ -1217,7 +1217,8 @@ export const ghidraHeadlessArguments = (
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.mipsSoftFloat),
         ]
       : []),
-    ...(options.xtensaCall0 === true
+    // A packed checkpoint retains its committed policy and caller conventions.
+    ...(options.xtensaCall0 === true && options.packedProgramPath === undefined
       ? [
           "-postScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.xtensaCall0),

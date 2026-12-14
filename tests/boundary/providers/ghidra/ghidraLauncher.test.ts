@@ -619,6 +619,14 @@ describe("Ghidra RISC-V load preparation arguments", () => {
     const call0 = "/package/bridge/ReaGhidraXtensaCall0.java";
     expect(ghidraHeadlessArguments(base)).not.toContain(call0);
     const arguments_ = ghidraHeadlessArguments({ ...base, xtensaCall0: true });
+    const restored = ghidraHeadlessArguments({
+      ...base,
+      xtensaCall0: true,
+      packedProgramPath: "/tmp/runtime/restored-program.gzf",
+    });
+    expect(restored).not.toContain(call0);
+    expect(restored).toContain("-noanalysis");
+    expect(restored).toContain(base.bridgeScriptPath);
     expect(arguments_[arguments_.indexOf(call0) - 1]).toBe("-postScript");
     expect(
       arguments_.indexOf("/package/bridge/ReaGhidraNoReturnFix.java"),

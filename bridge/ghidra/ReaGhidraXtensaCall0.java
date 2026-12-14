@@ -1,6 +1,11 @@
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinition;
+import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.lang.CompilerSpec;
+import ghidra.util.exception.InvalidInputException;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 import java.util.ArrayList;
@@ -19,6 +24,24 @@ public final class ReaGhidraXtensaCall0 extends GhidraScript {
   static final String REPORT_KEY = "REA Xtensa calling convention";
   static final String POLICY = "call0-prototype-v1";
   static final String PROTOTYPE = "__call0";
+
+  /** Apply the active program policy to a newly parsed callback, before storage. */
+  static void applyDefault(Program program, FunctionDefinitionDataType definition)
+      throws InvalidInputException {
+    if (!program.getLanguage().getProcessor().toString().equals("Xtensa")) return;
+    String report = program.getOptions(Program.PROGRAM_INFO).getString(REPORT_KEY, null);
+    if (report == null) return;
+    JsonObject state = JsonParser.parseString(report).getAsJsonObject();
+    if (!state.has("policy") || !POLICY.equals(state.get("policy").getAsString())) return;
+    String convention = definition.getCallingConventionName();
+    if (!CompilerSpec.isUnknownCallingConvention(convention) &&
+        !CompilerSpec.CALLING_CONVENTION_default.equals(convention)) return;
+    if (program.getCompilerSpec().getCallingConvention(PROTOTYPE) == null)
+      throw new IllegalStateException("The active Xtensa policy requires " + PROTOTYPE);
+    definition.setCallingConvention(PROTOTYPE);
+    if (!PROTOTYPE.equals(definition.getCallingConventionName()))
+      throw new IllegalStateException("REA call0 prototype did not apply to " + definition.getPathName());
+  }
 
   @Override
   public void run() throws Exception {
