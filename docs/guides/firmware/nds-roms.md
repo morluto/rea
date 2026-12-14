@@ -104,7 +104,7 @@ when it is handed one directly.
 ## CLI
 
 ```sh
-rea inspect-artifact game.nds --detail summary --json
+rea inspect-artifact game.nds --detail summary --evidence_output nds-evidence.json --json
 rea extract-artifact game.nds --json
 ```
 

@@ -67,6 +67,8 @@ export interface VerifierCommands {
 }
 
 export interface VerifierCommandsOptions {
+  /** Caller-identified native executable to launch by its exact application path. */
+  readonly windowsNativeExecutable?: string;
   readonly launcher?: (
     input: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>;
@@ -89,8 +91,10 @@ export class VerifierCommandExitError extends Error {
 
 const launchVerifierCommand = async (
   input: OwnedProviderProcessSpawnOptions,
+  windowsNativeExecutable?: string,
 ): Promise<SpawnedOwnedProviderProcess> => {
-  if (process.platform !== "win32") return spawnOwnedProviderProcess(input);
+  if (process.platform !== "win32" || input.command === windowsNativeExecutable)
+    return spawnOwnedProviderProcess(input);
   input.signal?.throwIfAborted();
   const child = createWindowsOwnedCommand({
     WindowsOwnedProcess,
@@ -303,7 +307,8 @@ class VerifierCommandOwner implements VerifierCommands {
 
 /** Allocate command ownership without acquiring or deleting an evidence root. */
 export async function createVerifierCommands({
-  launcher = launchVerifierCommand,
+  windowsNativeExecutable,
+  launcher = (input) => launchVerifierCommand(input, windowsNativeExecutable),
 }: VerifierCommandsOptions = {}): Promise<VerifierCommands> {
   return new VerifierCommandOwner(launcher);
 }

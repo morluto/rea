@@ -3,7 +3,7 @@ import type {
   HardwareChannelDirection,
   HardwareTargetBasis,
 } from "./hardwareInstructionChannels.js";
-import type { ClassifiedInstruction } from "./hardwareInstructionRiscv.js";
+import type { ClassifiedInstruction } from "./hardwareInstructionClassification.js";
 
 /**
  * Architectural 8-bit x86 I/O ports reachable through immediate `IN`/`OUT`
