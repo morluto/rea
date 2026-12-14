@@ -99,6 +99,23 @@ const writeTaskFixture = async (
   );
 };
 
+// Exercise the production emit command without the catalog and bundle steps,
+// which need the full source tree rather than this two-file compiler fixture.
+const runtimeEmit = async () => {
+  const { scripts } = z
+    .object({ scripts: z.object({ compile: z.string() }) })
+    .parse(
+      JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
+    );
+  return z
+    .string()
+    .parse(
+      scripts.compile
+        .split(" && ")
+        .find((part) => part.includes("tsconfig.build.json")),
+    );
+};
+
 const runTurbo = (
   root: string,
   task: string,
@@ -405,7 +422,7 @@ it.each([
     path: "scripts/run-typescript.mjs",
     content: 'throw new Error("compiler launcher changed");\n',
     diagnostic: "compiler launcher changed",
-    invalidatesCompile: true,
+    invalidatesCompile: false,
   },
   {
     label: "source declaration",
@@ -482,7 +499,7 @@ it.each([
       ["compile", "typecheck"],
       {
         // Exercise the real compiler phase with the production task inputs.
-        compile: "node scripts/run-typescript.mjs -p tsconfig.build.json",
+        compile: await runtimeEmit(),
         typecheck: "node scripts/run-typescript.mjs --noEmit",
       },
       { "#compiler-scope": "./scripts/root-types.d.mts" },
@@ -498,74 +515,45 @@ it.each([
       ".npmrc",
     ])
       await writeFile(join(root, name), await readFile(join(repository, name)));
-    await writeFile(
-      join(root, ".gitignore"),
-      "node_modules/\n.cache/\n.turbo/\ndist/\n",
-    );
-    await writeFile(
-      join(root, "src/main.ts"),
-      'import type { SourceValue } from "./types.mjs";\nexport const value: SourceValue = 1;\n',
-    );
-    await writeFile(
-      join(root, "src/types.d.mts"),
-      "export type SourceValue = 1;\n",
-    );
-    await writeFile(
-      join(root, "docs/.vitepress/helper.ts"),
-      "export const value: number = 1;\n",
-    );
-    await writeFile(
-      join(root, "docs/.vitepress/config.ts"),
-      'import { value } from "./helper.js";\nexport const configValue: number = value;\n',
-    );
-    await writeFile(
-      join(root, "scripts/root-types.d.mts"),
-      'export type Scope = "root";\n',
-    );
-    await writeFile(
-      join(root, "scripts/shadow-types.d.mts"),
-      'export type Scope = "shadow";\n',
-    );
-    await writeFile(
-      join(root, "scripts/api.d.mts"),
-      'import type { Scope } from "#compiler-scope";\nexport type ApiScope = Scope;\n',
-    );
-    await writeFile(
-      join(root, "scripts/helper.mts"),
-      "export const scriptHelper = 1;\n",
-    );
-    await writeFile(
-      join(root, "tests/helper.mjs"),
-      "export const testHelper = 1;\n",
-    );
-    await writeFile(
-      join(root, "tests/use-helpers.ts"),
-      'import { scriptHelper } from "../scripts/helper.mjs";\nimport { testHelper } from "./helper.mjs";\nexport const checkedScript: 1 = scriptHelper;\nexport const checkedTest: 1 = testHelper;\n',
-    );
-    await writeFile(
-      join(root, "tests/use-script.ts"),
-      'import type { ApiScope } from "../scripts/api.mjs";\nimport type { TestValue } from "./types.cjs";\nimport type { ScriptValue } from "../scripts/value.cjs";\nexport const scope: ApiScope = "root";\nexport const testValue: TestValue = "root";\nexport const scriptValue: ScriptValue = "root";\n',
-    );
-    await writeFile(
-      join(root, ".github/actions/helper.ts"),
-      "export const githubValue = 1;\n",
-    );
-    await writeFile(
-      join(root, ".github/actions/api.d.mts"),
-      "export type GithubValue = 1;\n",
-    );
-    await writeFile(
-      join(root, "tests/use-github.ts"),
-      'import { githubValue } from "../.github/actions/helper.js";\nimport type { GithubValue } from "../.github/actions/api.mjs";\nexport const actionValue: GithubValue = githubValue;\n',
-    );
-    await writeFile(
-      join(root, "tests/types.d.cts"),
-      'export type TestValue = "root";\n',
-    );
-    await writeFile(
-      join(root, "scripts/value.d.cts"),
-      'export type ScriptValue = "root";\n',
-    );
+    const sourceFiles = [
+      [".gitignore", "node_modules/\n.cache/\n.turbo/\ndist/\n"],
+      [
+        "src/main.ts",
+        'import type { SourceValue } from "./types.mjs";\nexport const value: SourceValue = 1;\n',
+      ],
+      ["src/types.d.mts", "export type SourceValue = 1;\n"],
+      ["docs/.vitepress/helper.ts", "export const value: number = 1;\n"],
+      [
+        "docs/.vitepress/config.ts",
+        'import { value } from "./helper.js";\nexport const configValue: number = value;\n',
+      ],
+      ["scripts/root-types.d.mts", 'export type Scope = "root";\n'],
+      ["scripts/shadow-types.d.mts", 'export type Scope = "shadow";\n'],
+      [
+        "scripts/api.d.mts",
+        'import type { Scope } from "#compiler-scope";\nexport type ApiScope = Scope;\n',
+      ],
+      ["scripts/helper.mts", "export const scriptHelper = 1;\n"],
+      ["tests/helper.mjs", "export const testHelper = 1;\n"],
+      [
+        "tests/use-helpers.ts",
+        'import { scriptHelper } from "../scripts/helper.mjs";\nimport { testHelper } from "./helper.mjs";\nexport const checkedScript: 1 = scriptHelper;\nexport const checkedTest: 1 = testHelper;\n',
+      ],
+      [
+        "tests/use-script.ts",
+        'import type { ApiScope } from "../scripts/api.mjs";\nimport type { TestValue } from "./types.cjs";\nimport type { ScriptValue } from "../scripts/value.cjs";\nexport const scope: ApiScope = "root";\nexport const testValue: TestValue = "root";\nexport const scriptValue: ScriptValue = "root";\n',
+      ],
+      [".github/actions/helper.ts", "export const githubValue = 1;\n"],
+      [".github/actions/api.d.mts", "export type GithubValue = 1;\n"],
+      [
+        "tests/use-github.ts",
+        'import { githubValue } from "../.github/actions/helper.js";\nimport type { GithubValue } from "../.github/actions/api.mjs";\nexport const actionValue: GithubValue = githubValue;\n',
+      ],
+      ["tests/types.d.cts", 'export type TestValue = "root";\n'],
+      ["scripts/value.d.cts", 'export type ScriptValue = "root";\n'],
+    ] as const;
+    for (const [name, content] of sourceFiles)
+      await writeFile(join(root, name), content);
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler cache"]);
@@ -597,12 +585,17 @@ it.each([
     }
     await writeFile(join(root, path), content);
     for (const task of tasks) {
-      const invalidates = task === "typecheck" || invalidatesCompile;
       const result = runTurbo(root, task, cache);
       expect(result.error).toBeUndefined();
-      if (invalidates) {
+      if (task === "typecheck") {
         expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
         expect(result.stdout + result.stderr).toContain(diagnostic);
+        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+      } else if (invalidatesCompile) {
+        // Source changes still invalidate the emitted output. Semantic errors
+        // belong to typecheck, even on a compile cache miss.
+        expect(result.status, result.stdout + result.stderr).toBe(0);
+        expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
         expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
       } else {
         expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -722,7 +715,7 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
 });
 
 it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
-  "does not replay an official compiler success for a Rust compiler error",
+  "reuses emitted JS across checkers without replaying their typecheck results",
   async () => {
     const root = await createTestTempDirectory("rea-cross-compiler-cache-");
     const cache = await createTestTempDirectory("rea-cross-compiler-store-");
@@ -742,7 +735,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
         await readFile(join(repository, "scripts", name)),
       );
     await writeTaskFixture(root, ["compile", "typecheck"], {
-      compile: "node scripts/run-typescript.mjs -p tsconfig.build.json",
+      compile: await runtimeEmit(),
       typecheck: "node scripts/run-typescript.mjs --noEmit",
     });
     const rustPath = require.resolve("tsrs/package.json");
@@ -832,14 +825,26 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       expect(warm.status, warm.stdout + warm.stderr).toBe(0);
       expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
     }
+    const output = join(root, "dist/repro.js");
+    const emitted = await readFile(output, "utf8");
+    expect(emitted).toContain("providers");
+    await rm(output);
     await writeInventory(true);
-    for (const task of ["compile", "typecheck"]) {
-      const result = run(task);
-      expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
-      expect(result.stdout + result.stderr).toContain("TS7031");
-      expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
-      expect(hash(task)).not.toBe(hashes.get(task));
-    }
+    const restored = run("compile");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+    expect(restored.stdout).toMatch(/Cached:\s+1 cached/u);
+    expect(hash("compile")).toBe(hashes.get("compile"));
+    expect(await readFile(output, "utf8")).toBe(emitted);
+
+    const checked = run("typecheck");
+    expect(checked.status, checked.stdout + checked.stderr).toBeGreaterThan(0);
+    expect(checked.stdout + checked.stderr).toContain("TS7031");
+    expect(hash("typecheck")).not.toBe(hashes.get("typecheck"));
+
+    await writeFile(join(root, "src/repro.ts"), "export const broken = ;");
+    const invalid = run("compile");
+    expect(invalid.status, invalid.stdout + invalid.stderr).toBeGreaterThan(0);
+    expect(invalid.stdout + invalid.stderr).toContain("TS1109");
   },
 );
 

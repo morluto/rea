@@ -2,6 +2,7 @@ import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   hasWindowsReservedFilenameCharacter,
   hasWindowsTrailingDotOrSpace,
+  isWindowsNullDeviceName,
   windowsDestinationPathIssue,
 } from "../domain/portablePathSegment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -22,6 +23,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { streamChunkToBuffer } from "./StreamBytes.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import {
   ArtifactPathRegistry,
@@ -30,6 +32,7 @@ import {
   normalizeArtifactPath,
 } from "./ArtifactPaths.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { SafeOutputTreeDestinationRefusal } from "./SafeOutputTreeAdmission.js";
 import { SafeOutputTreeCreationFailure } from "./SafeOutputTreeCreationFailure.js";
@@ -211,8 +214,7 @@ export class SafeOutputTree {
   static async checkDestination(outputRoot: string): Promise<void> {
     const { canonicalOutput } = await this.resolveDestination(outputRoot);
     const existing = await lstat(canonicalOutput).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
+      if (systemCodeFromError(cause) === "ENOENT") return undefined;
       if (
         cause instanceof Error &&
         "code" in cause &&
@@ -373,7 +375,15 @@ export class SafeOutputTree {
           );
         bytes += chunk.length;
         hash.update(chunk);
-        await writeAll(ownedHandle.handle, chunk);
+        await writeFileHandleChunk(
+          ownedHandle.handle,
+          chunk,
+          () =>
+            new ArtifactReaderFailure(
+              "unavailable",
+              "Output stopped accepting bytes",
+            ),
+        );
       }
       if (bytes !== expected.bytes)
         throw new ArtifactReaderFailure(
@@ -682,7 +692,9 @@ export class SafeOutputTree {
         const existingIdentity = this.#nestedDirectories.get(current);
         if (existingIdentity === undefined) throw replacedDirectory(current);
         await assertPathIdentity(current, existingIdentity);
-      } else {
+      } else if (!this.#nestedDirectories.has(current)) {
+        // A directory this tree created under this exact spelling needs no
+        // further mkdir or case scan; the identity checks below still prove it.
         const ensureDir = async (): Promise<DirectoryIdentity> => {
           const creation = await mkdir(current, { mode: 0o700 }).then(
             () => ({ kind: "created" }) as const,
@@ -701,10 +713,7 @@ export class SafeOutputTree {
               logicalPath,
               creation.cause,
             );
-            const known = this.#nestedDirectories.get(current);
-            if (known === undefined) throw replacedDirectory(current);
-            await assertPathIdentity(current, known);
-            return known;
+            throw replacedDirectory(current);
           }
           const createdIdentity = await readDirectoryIdentity(current).catch(
             (cause: unknown) => {
@@ -858,26 +867,6 @@ type DirectoryLineageEntry = {
   readonly identity: DirectoryIdentity;
 };
 
-const writeAll = async (
-  handle: Awaited<ReturnType<typeof open>>,
-  chunk: Buffer,
-): Promise<void> => {
-  let offset = 0;
-  while (offset < chunk.length) {
-    const { bytesWritten } = await handle.write(
-      chunk,
-      offset,
-      chunk.length - offset,
-    );
-    if (bytesWritten === 0)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        "Output stopped accepting bytes",
-      );
-    offset += bytesWritten;
-  }
-};
-
 const normalizeDestinationPath = (
   relativePath: string,
   platform: NodeJS.Platform,
@@ -912,6 +901,13 @@ const normalizeDestinationPath = (
         path,
         {},
         "Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.",
+      );
+    // Node creates this name literally; Win32 opens it as the null device.
+    if (path.split("/").some(isWindowsNullDeviceName))
+      throw new DestinationPathUnrepresentableFailure(
+        path,
+        {},
+        "Windows paths open a name that is exactly NUL as the null device, so other programs would read nothing or fail to delete it. Leave this path out of the selection, or write the output on a non-Windows host.",
       );
   }
   return path;

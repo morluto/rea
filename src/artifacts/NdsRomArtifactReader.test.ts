@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,10 +15,8 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
-import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
-import { createEvidence } from "../domain/evidence.js";
 import {
   NDS_FIXTURE,
   NDS_FIXTURE_FILES,
@@ -179,21 +178,7 @@ describe("Nintendo DS ROM reader", () => {
       const inventory = artifactInventoryResultSchema.parse(
         await scanCanonicalArtifactInventory(path),
       );
-      return createEvidence(
-        {
-          path: name,
-          sha256: inventory.manifest.root_sha256,
-          format: "nds",
-        },
-        ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-        {
-          operation: "inventory_artifact",
-          parameters: {},
-          result: inventory,
-          confidence: "observed",
-          authority: "shipped-artifact",
-        },
-      );
+      return observedFileInventoryEvidence(inventory, name, "nds");
     };
 
     const [leftGraph, rightGraph, repackedGraph] = await Promise.all([

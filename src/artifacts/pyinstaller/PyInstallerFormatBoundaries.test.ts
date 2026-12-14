@@ -28,6 +28,13 @@ import {
   type ArtifactEntry,
 } from "../../resources/ArtifactReader.js";
 
+const storedDataMember = (name: string, payload: Buffer) => ({
+  name,
+  typeCode: "x",
+  payload,
+  compress: false,
+});
+
 describe.each(["2.0", "2.1"] as const)(
   "CArchive names with a %s cookie",
   (layout) => {
@@ -112,12 +119,9 @@ it.each([0, 1, 2])(
     const original = cArchiveExecutable({
       layout: "2.1",
       pythonVersion: 309,
-      members: ["a", "b", "c"].map((name) => ({
-        name,
-        typeCode: "x",
-        payload: Buffer.from(name),
-        compress: false,
-      })),
+      members: ["a", "b", "c"].map((name) =>
+        storedDataMember(name, Buffer.from(name)),
+      ),
     });
     const toc = 64 + original.readUInt32BE(original.length - 88 + 12);
     let record = toc;
@@ -311,14 +315,12 @@ it.each([
         layout: "2.1",
         pythonVersion: 309,
         members: [
-          {
+          storedDataMember(
             // ELF carrier names use POSIX semantics: C:relative is a literal
             // name, while C:/absolute is refused by the logical-path owner.
-            name: "C:/" + "x".repeat(length),
-            typeCode: "x",
-            payload: Buffer.from("x"),
-            compress: false,
-          },
+            "C:/" + "x".repeat(length),
+            Buffer.from("x"),
+          ),
         ],
       }),
       async (reader) => {
@@ -383,12 +385,7 @@ it.each([true, false])(
       payload: Buffer.alloc(0),
       compress: false,
     };
-    const file = {
-      name: logical,
-      typeCode: "x",
-      payload: Buffer.from("first"),
-      compress: false,
-    };
+    const file = storedDataMember(logical, Buffer.from("first"));
     await withPyInstallerReader(
       cArchiveExecutable({
         carrier: "pe",
@@ -611,7 +608,7 @@ for (const typeCode of ["o", "d"] as const) {
             payload: Buffer.alloc(0),
             compress: false,
           },
-          { name: realPath, typeCode: "x", payload, compress: false },
+          storedDataMember(realPath, payload),
         ],
       }),
       async (_reader, _handle, path) => {
@@ -655,12 +652,9 @@ it("keeps genuine destination collisions on files without annotating same-path m
           payload: Buffer.alloc(0),
           compress: false,
         },
-        ...[logical, logical.toUpperCase()].map((name) => ({
-          name,
-          typeCode: "x",
-          payload: Buffer.from(name),
-          compress: false,
-        })),
+        ...[logical, logical.toUpperCase()].map((name) =>
+          storedDataMember(name, Buffer.from(name)),
+        ),
       ],
     }),
     async (_reader, _handle, path) => {
@@ -753,16 +747,10 @@ it("resolves a unique source-map file despite a metadata query-path alias", asyn
           payload: Buffer.alloc(0),
           compress: false,
         },
-        {
-          name: logical,
-          typeCode: "x",
-          payload: Buffer.from("let value = 1;"),
-          compress: false,
-        },
-        {
-          name: logical + ".map",
-          typeCode: "x",
-          payload: Buffer.from(
+        storedDataMember(logical, Buffer.from("let value = 1;")),
+        storedDataMember(
+          logical + ".map",
+          Buffer.from(
             JSON.stringify({
               version: 3,
               sources: ["source.js"],
@@ -770,8 +758,7 @@ it("resolves a unique source-map file despite a metadata query-path alias", asyn
               mappings: "AAAA",
             }),
           ),
-          compress: false,
-        },
+        ),
       ],
     }),
     async (_reader, _handle, path) => {
@@ -1450,14 +1437,7 @@ it("rejects path-component expansion before normalization or consumer trie alloc
     cArchiveExecutable({
       layout: "2.1",
       pythonVersion: 309,
-      members: [
-        {
-          name: "a/".repeat(100_000) + "x",
-          typeCode: "x",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-      ],
+      members: [storedDataMember("a/".repeat(100_000) + "x", Buffer.alloc(0))],
     }),
     async (reader) => {
       const list = async () => {
@@ -1482,12 +1462,7 @@ it.each([true, false])(
       payload: Buffer.alloc(0),
       compress: false,
     };
-    const file = {
-      name: path,
-      typeCode: "x",
-      payload: Buffer.from("real file payload"),
-      compress: false,
-    };
+    const file = storedDataMember(path, Buffer.from("real file payload"));
     await withPyInstallerReader(
       cArchiveExecutable({
         layout: "2.1",
@@ -1522,12 +1497,7 @@ it("reserves possible case-annotation expansion along deep sibling paths", async
     cArchiveExecutable({
       layout: "2.1",
       pythonVersion: 309,
-      members: names.map((name) => ({
-        name,
-        typeCode: "x",
-        payload: Buffer.alloc(0),
-        compress: false,
-      })),
+      members: names.map((name) => storedDataMember(name, Buffer.alloc(0))),
     }),
     async (reader) => {
       const list = async () => {

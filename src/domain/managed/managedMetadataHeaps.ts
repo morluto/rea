@@ -55,6 +55,14 @@ export class MetadataRowCursor {
     return size === 2 ? this.u16() : this.u32();
   }
 
+  readString(layout: ManagedMetadataLayout): string {
+    return readMetadataString(
+      this.#reader.bytes,
+      layout,
+      this.readIndex(layout.stringIndexSize),
+    );
+  }
+
   private require(length: number): void {
     const offset = this.#offset;
     if (
@@ -123,12 +131,7 @@ const compressedLength = (
   offset: number,
   scope: string,
   item: keyof typeof PREFIXED_ITEMS,
-): {
-  readonly length: number;
-  readonly prefix: number;
-  /** Whether ECMA-335 II.23.2 assigns this width to the value. */
-  readonly minimal: boolean;
-} => {
+): ManagedCompressedUnsigned => {
   const { code, label, range } = PREFIXED_ITEMS[item];
   const decoded = readManagedCompressedUnsigned(bytes, offset);
   if (!decoded.ok)
@@ -140,11 +143,7 @@ const compressedLength = (
         : `${label} uses a reserved compressed-length prefix`,
       offset >= 0 ? offset : null,
     );
-  return {
-    length: decoded.value.value,
-    prefix: decoded.value.width,
-    minimal: decoded.value.minimal,
-  };
+  return decoded.value;
 };
 
 /** Read one UTF-8 value from #Strings within its PE/CLI stream extent. */
@@ -256,21 +255,21 @@ export const readMetadataBlob = (
     );
   const start = heap.offset + index;
   const heapEnd = heap.offset + heap.size;
-  const decoded = compressedLength(
+  const { value: length, width: prefix } = compressedLength(
     bytes.subarray(0, heapEnd),
     start,
     "metadata.#Blob",
     "blob",
   );
-  const content = start + decoded.prefix;
-  if (content > heapEnd - decoded.length)
+  const content = start + prefix;
+  if (content > heapEnd - length)
     throw managedFailure(
       "invalid-blob",
       "metadata.#Blob",
       "Blob heap item leaves #Blob",
       start,
     );
-  return bytes.subarray(content, content + decoded.length);
+  return bytes.subarray(content, content + length);
 };
 
 /**
@@ -309,52 +308,47 @@ export const readMetadataUserString = (
       heap.offset + index,
     );
   const start = heap.offset + index;
-  const decoded = compressedLength(bytes, start, scope, "userString");
-  const content = start + decoded.prefix;
-  if (content > heap.offset + heap.size - decoded.length)
-    throw managedFailure(
-      "invalid-string",
-      scope,
-      "User string leaves #US",
-      start,
-    );
+  const {
+    value: length,
+    width: prefix,
+    minimal,
+  } = compressedLength(bytes, start, scope, "userString");
+  const content = start + prefix;
+  const invalidUserString = (detail: string) =>
+    managedFailure("invalid-string", scope, detail, start);
+  if (content > heap.offset + heap.size - length)
+    throw invalidUserString("User string leaves #US");
   const budget = managedDecodeBudget(layout);
   // A wider length prefix than the value needs still reads unambiguously, so
   // it is reported like the flag rather than discarding the literal. It is
   // admitted only on paths that return the literal, so a fatal item leaves
   // no budget behind.
   const conformance = (): ManagedParseIssue[] => {
-    if (decoded.minimal) return [];
+    if (minimal) return [];
     budget.reserve(512, start);
     return [
       {
         code: "invalid-string",
         scope,
         offset: start,
-        detail: `User string length ${String(decoded.length)} uses a ${String(decoded.prefix)}-byte prefix wider than ECMA-335 II.23.2 assigns; readable UTF-16 is preserved and runtime acceptance is not assessed`,
+        detail: `User string length ${String(length)} uses a ${String(prefix)}-byte prefix wider than ECMA-335 II.23.2 assigns; readable UTF-16 is preserved and runtime acceptance is not assessed`,
       },
     ];
   };
   // ECMA-335 II.24.2.4: offset 0 is the heap's empty entry, a zero length
   // with no terminal flag byte; every other item carries the flag.
   if (index === 0) {
-    if (decoded.length === 0)
+    if (length === 0)
       return { offset: start, value: "", issues: conformance() };
-    throw managedFailure(
-      "invalid-string",
-      scope,
-      `#US offset 0 is the reserved empty entry, but it encodes ${String(decoded.length)} byte(s)`,
-      start,
+    throw invalidUserString(
+      `#US offset 0 is the reserved empty entry, but it encodes ${String(length)} byte(s)`,
     );
   }
-  if (decoded.length % 2 !== 1)
-    throw managedFailure(
-      "invalid-string",
-      scope,
+  if (length % 2 !== 1)
+    throw invalidUserString(
       "User string length is not UTF-16 code units plus one terminal flag byte",
-      start,
     );
-  const units = (decoded.length - 1) / 2;
+  const units = (length - 1) / 2;
   // Admit the literal before scanning it: JSON spends at most six bytes per
   // UTF-16 code unit.
   budget.reserveString(units, start);

@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { collectEntries } from "./artifactEntries.js";
 import { getDefaultHighWaterMark } from "node:stream";
 import { buffer, text } from "node:stream/consumers";
@@ -289,6 +290,22 @@ export const boundedArchiveStreamCases = (
     }
   });
 
+  it("rejects new member streams after the carrier changes", async () => {
+    const bytes = buildImage([{ path: "x", data: "before" }]);
+    const path = await fixture(bytes);
+    const reader = createReader(path);
+    try {
+      const [entry] = await collectEntries(reader);
+      expect(await text(await reader.open(entry!))).toBe("before");
+      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        reason: "integrity",
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("bounds active streams and releases capacity after abandonment", async () => {
     const reader = createReader(await fixture(image()));
     try {
@@ -323,6 +340,21 @@ export const artifactReaderLifecycleCases = (setup: LifecycleFixture): void => {
     descriptorCases(setup);
     validationCases(setup);
   });
+};
+
+export const expectPreAdmissionCancellation = async (
+  reader: ArtifactReader,
+): Promise<void> => {
+  const controller = new AbortController();
+  const reason = { stage: "before admission" };
+  controller.abort(reason);
+  try {
+    await expect(
+      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+  } finally {
+    await reader.close();
+  }
 };
 
 /** An interrupted preparation belongs to its caller, not concurrent readers. */

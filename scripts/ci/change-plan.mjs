@@ -5,11 +5,12 @@ import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
 import {
   CI_FLAGS as flags,
   MANUAL_VERIFIERS,
+  AUTOMATIC_VERIFIERS,
   CI_LANES,
   SHARED_BOUNDARY,
-  WINDOWS_EXECUTABLE_SELECTION_INPUTS,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
+import { isGitAncestor } from "./git-ancestry.mjs";
 
 // Actionlint validates workflow syntax only. The semantic suite asserts these
 // workflows' release, publication and self-hosted runner safeguards.
@@ -51,6 +52,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/job-timings-batch.mjs",
   "scripts/ci/pr-ci-health.d.mts",
   "scripts/ci/pr-ci-health.mjs",
+  "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
@@ -135,6 +137,16 @@ const changedTestMayGateDarwin = (repository, head, files) => {
     if (mayGateTestToDarwin(source)) return file;
   return undefined;
 };
+
+const owningLanes = (file, namedOnly = false) =>
+  Object.entries(CI_LANES)
+    .filter(([, { paths }]) =>
+      matchesAny(
+        file,
+        namedOnly ? paths.filter((pattern) => !pattern.includes("**")) : paths,
+      ),
+    )
+    .map(([owner]) => owner);
 
 /**
  * Plan the CI lanes for one event. `repository` answers the Git questions the
@@ -241,19 +253,11 @@ export function planChanges(request, repository) {
       const simple =
         (!beforeScripts?.[script] || beforeEntry) &&
         (!afterScripts?.[script] || afterEntry);
-      const scriptOwners =
-        simple &&
-        entries.every((entry) =>
-          Object.values(CI_LANES).some(({ paths }) => matchesAny(entry, paths)),
-        )
-          ? Object.entries(CI_LANES)
-              .filter(([, { paths }]) =>
-                entries.some((entry) => matchesAny(entry, paths)),
-              )
-              .map(([owner]) => owner)
-          : [];
-      if (scriptOwners.length)
-        for (const owner of scriptOwners) selected[owner] = true;
+      const scriptOwners = simple
+        ? entries.map((entry) => owningLanes(entry))
+        : [];
+      if (scriptOwners.length && scriptOwners.every((owners) => owners.length))
+        for (const owner of scriptOwners.flat()) selected[owner] = true;
       else full(`Shared or unknown package script: ${script}`);
     }
   }
@@ -277,7 +281,6 @@ export function planChanges(request, repository) {
           : "fast";
   /** Select the lanes one changed path owns. */
   const classifyFile = (file, base, head) => {
-    selected.package ||= matchesAny(file, WINDOWS_EXECUTABLE_SELECTION_INPUTS);
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
     ))
@@ -315,6 +318,11 @@ export function planChanges(request, repository) {
         file.startsWith("docs/") &&
         (/\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) ||
           file.endsWith("/package.json"));
+      // Authored docs copied into a shipped artifact also own package checks.
+      const packaged =
+        file.startsWith("docs/") && matchesAny(file, CI_LANES.package.paths);
+      selected.package ||= packaged;
+      selected.code ||= packaged;
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
@@ -324,7 +332,10 @@ export function planChanges(request, repository) {
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
       return;
     }
-    if (matchesAny(file, MANUAL_VERIFIERS)) {
+    if (
+      matchesAny(file, MANUAL_VERIFIERS) &&
+      !matchesAny(file, AUTOMATIC_VERIFIERS)
+    ) {
       selected.code = true;
       return;
     }
@@ -351,21 +362,12 @@ export function planChanges(request, repository) {
     if (tier !== "full" && SHARED_BOUNDARY.test(file)) {
       selected.code = true;
       selected.runtime = true;
-      const owners = Object.entries(CI_LANES)
-        .filter(([, { paths }]) =>
-          matchesAny(
-            file,
-            paths.filter((pattern) => !pattern.includes("**")),
-          ),
-        )
-        .map(([owner]) => owner);
+      const owners = owningLanes(file, true);
       if (owners.length === 1) selected[owners[0]] = true;
       reasons.push(`Shared boundary on fast tier: ${file}`);
       return;
     }
-    const owners = Object.entries(CI_LANES)
-      .filter(([, { paths }]) => matchesAny(file, paths))
-      .map(([owner]) => owner);
+    const owners = owningLanes(file);
     for (const owner of owners) selected[owner] = true;
     // Workflow callers can become invalid when local action inputs or outputs change.
     selected.workflows ||= /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
@@ -565,17 +567,7 @@ export const gitRepository = (cwd = process.cwd()) => {
     execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
   return {
     mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => {
-      try {
-        execFileSync("git", ["merge-base", "--is-ancestor", ancestor, head], {
-          cwd,
-          stdio: "ignore",
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
     // Disable rename detection so both the removed and added paths participate.
     changedFiles: (base, head) =>
       git("diff", "--name-only", "--no-renames", "-z", base, head)

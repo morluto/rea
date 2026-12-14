@@ -17,6 +17,8 @@ import {
   ExecFileOutputCancelledError,
   execFileBytes,
 } from "../process/ExecFileOutput.js";
+import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
+import { findWindowsExecutable } from "../process/WindowsExecutable.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { McpRegistrationLocationContext } from "./McpRegistrationLocations.js";
 
@@ -45,22 +47,86 @@ const gitFailure = (cause: unknown): KiloWorktreeFailure =>
         { cause },
       );
 
+/** Same bound as the metadata query. The lookup has to finish inside it. */
+const GIT_METADATA_TIMEOUT_MS = 10_000;
+
+/**
+ * Windows searches the child directory before PATH. An absolute PATH/PATHEXT
+ * match keeps the selected project directory from supplying `git`. A relative
+ * PATH entry such as `.` is skipped so it cannot resolve against that project.
+ */
+const windowsGit = async (
+  context: GitQueryContext,
+): Promise<Result<string, KiloWorktreeFailure>> => {
+  const deadline = new ProviderStartupDeadline(
+    GIT_METADATA_TIMEOUT_MS,
+    context.signal,
+  );
+  try {
+    const located = await findWindowsExecutable("git", context.environment, {
+      signal: deadline.signal,
+      relativeEntries: "skip",
+    });
+    if (located.ok) return ok(located.value);
+    const failure = located.error;
+    if (failure.kind === "interrupted") {
+      if (deadline.interruption === "cancelled")
+        return err(
+          cancelledBy(
+            "Kilo project root discovery",
+            carriedReason(context.signal?.reason),
+          ),
+        );
+      return err(
+        new ConfigurationError(
+          "Kilo project root could not be established because locating Git on PATH exceeded the metadata deadline. No client settings were written.",
+        ),
+      );
+    }
+    if (failure.kind === "inspection")
+      return err(
+        new ConfigurationError(
+          `Kilo project root could not be established because ${failure.path} could not be inspected. No client settings were written.`,
+          { cause: failure.cause },
+        ),
+      );
+    if (failure.kind === "invalid_extension")
+      return err(
+        new ConfigurationError(
+          `Kilo project root could not be established because PATHEXT contains an invalid filename extension (${failure.extension}). Correct PATHEXT and retry. No client settings were written.`,
+        ),
+      );
+    return err(
+      new ConfigurationError(
+        "Kilo project root could not be established because Git was not found on PATH. No client settings were written.",
+      ),
+    );
+  } finally {
+    deadline.dispose();
+  }
+};
+
 /**
  * Run one short read-only Git query. The query leads its own process group,
  * which the stop signal reaches on cancellation or timeout, so no
- * process-table ownership sweep is needed for these probes.
+ * process-table ownership sweep is needed for these probes. On Windows the
+ * executable is an absolute PATH/PATHEXT match, because a bare name would
+ * let the project directory win.
  */
 const gitOutput = async (
   context: GitQueryContext,
   cwd: string,
   arguments_: readonly string[],
 ): Promise<Result<string, KiloWorktreeFailure>> => {
+  const command =
+    context.platform === "win32" ? await windowsGit(context) : ok("git");
+  if (!command.ok) return command;
   let observation: { readonly stdout: Buffer; readonly stderr: Buffer };
   try {
-    observation = await execFileBytes("git", arguments_, {
+    observation = await execFileBytes(command.value, arguments_, {
       cwd,
       env: context.environment,
-      timeout: 10_000,
+      timeout: GIT_METADATA_TIMEOUT_MS,
       maxBuffer: GIT_METADATA_BYTES,
       stopSignal: "SIGTERM",
       windowsHide: true,

@@ -9,13 +9,19 @@ export class ArtifactPreparation {
       }
     | undefined;
 
-  async run(
-    signal: AbortSignal | undefined,
-    prepare: () => Promise<void>,
-    assertOpen: () => void,
-  ): Promise<void> {
+  constructor(
+    private readonly prepare: (
+      signal: AbortSignal | undefined,
+    ) => Promise<void>,
+    private readonly assertOpen: (signal: AbortSignal | undefined) => void,
+  ) {}
+
+  async run(signal: AbortSignal | undefined): Promise<void> {
     for (;;) {
-      const pending = (this.#pending ??= { signal, promise: prepare() });
+      const pending = (this.#pending ??= {
+        signal,
+        promise: this.prepare(signal),
+      });
       try {
         await pending.promise;
         return;
@@ -26,7 +32,7 @@ export class ArtifactPreparation {
           signal?.aborted !== true &&
           artifactReadCancelledBy(cause, pending.signal)
         ) {
-          assertOpen();
+          this.assertOpen(signal);
           continue;
         }
         throw cause;

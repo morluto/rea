@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import * as byteBoundedRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,6 +27,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 import {
   closeEnhancedToolResources,
   connect as connectFixedAnalysis,
@@ -34,6 +36,7 @@ import { SUPPORTED_GHIDRA_VERSION } from "../../../src/ghidra/GhidraReleasePolic
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
 
 const MAIN_BODY = "int main(void) { return 0; }";
+
 const EMOJI_BODY = `int emoji(void) { return "${"\u{1F600}".repeat(4)}"; }`;
 const NO_BODY_REASON = "Thunk has no decompilable body.";
 
@@ -155,8 +158,7 @@ const connect = async (
   };
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return { evidence: parseEvidence(result.structuredContent), result };
+    return { evidence: structuredEvidence(result), result };
   };
   return { ...harness, calls, reply, call };
 };
@@ -295,6 +297,7 @@ it.each(["compact"] as const)(
     const index = await view(harness, parentId, { collection: "items" });
     expect(JSON.stringify(index.items)).not.toContain("int main");
     expect(index).toMatchObject({
+      unknowns: summary.unknowns,
       batch: { total: 6, succeeded: 4, failed: 2 },
       coverage: { total: 6, exhausted: true },
     });
@@ -839,19 +842,19 @@ it("binds views to their parent and each page to its own collection", async () =
   const summary = viewOf(
     (
       await harness.call("batch_decompile", {
-        addresses: [],
+        addresses: ["main"],
         detail: "summary",
       })
     ).evidence,
   );
   expect(summary.summary).toMatchObject({
-    batch: { total: 0, succeeded: 0, failed: 0 },
-    procedures: { distinct_resolved: 0, unknown_identity: 0 },
-    pseudocode: { code_units: 0, largest: null },
+    batch: { total: 1, succeeded: 1, failed: 0 },
+    procedures: { distinct_resolved: 1, unknown_identity: 0 },
   });
   expect(
     await view(harness, z.string().parse(summary.parent_evidence_id), {
       collection: "items",
+      where: { statuses: ["error"] },
     }),
   ).toMatchObject({
     items: [],
@@ -936,6 +939,39 @@ it("binds views to their parent and each page to its own collection", async () =
     artifact: null,
     decompiling_provider: null,
     source_analysis_profile_digest: null,
+  });
+  const historicalEmpty = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "batch_decompile",
+      parameters: {},
+      result: { items: [], total: 0, succeeded: 0, failed: 0 },
+      predicateType: "rea.analysis",
+      confidence: "derived",
+      authority: "shipped-artifact",
+    },
+  );
+  const emptySummary = await inspect(
+    { kind: "inline", evidence: historicalEmpty },
+    { kind: "summary" },
+  );
+  expect(viewOf(parseEvidence(emptySummary.structuredContent))).toMatchObject({
+    summary: {
+      batch: { total: 0, succeeded: 0, failed: 0 },
+      procedures: { distinct_resolved: 0, unknown_identity: 0 },
+      pseudocode: { code_units: 0, largest: null },
+    },
+  });
+  const emptyItems = await inline("rea.analysis", {
+    items: [],
+    total: 0,
+    succeeded: 0,
+    failed: 0,
+  });
+  expect(viewOf(parseEvidence(emptyItems.structuredContent))).toMatchObject({
+    items: [],
+    coverage: { status: "empty", exhausted: true },
   });
   for (const rejected of [
     await inline("rea.other", valid),
@@ -1023,3 +1059,92 @@ it.each([
     }
   },
 );
+
+it("visits only selected indices while continuing byte-limited batch pages", async () => {
+  const reads: number[][] = [];
+  const select = byteBoundedRows.selectViewPageWithSingleRowFallback;
+  const observeSelection: typeof select = (rows, ...args) => {
+    const visited: number[] = [];
+    reads.push(visited);
+    const observed = new Proxy(rows, {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^(?:0|[1-9]\d*)$/u.test(property))
+          visited.push(Number(property));
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    return select(observed, ...args);
+  };
+  const spy = vi
+    .spyOn(byteBoundedRows, "selectViewPageWithSingleRowFallback")
+    .mockImplementation(observeSelection);
+  onTestFinished(() => spy.mockRestore());
+  const items = Array.from({ length: 100 }, (_, index) => ({
+    address: `item-${index}`,
+    procedure: {
+      status: "resolved",
+      address: `0x${(index + 1).toString(16)}`,
+      name: null,
+    },
+    status: "ok",
+    pseudocode:
+      index === 0 || index === 99
+        ? `/* ${index}: ${"x".repeat(700_000)} */`
+        : "return 0;",
+  }));
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "batch_decompile",
+      parameters: {},
+      result: { items, total: 100, succeeded: 100, failed: 0 },
+      predicateType: "rea.analysis",
+      confidence: "derived",
+      authority: "shipped-artifact",
+    },
+  );
+  const session = createTestBinarySession(() => {
+    throw new Error("Retained views must not call a provider");
+  });
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const { client, close } = await createApplicationMcpHarness({ session });
+  onTestFinished(close);
+  for (const [offset, index] of [0, 99].entries()) {
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: retained(parent.evidence_id),
+        view: {
+          kind: "batch-decompile",
+          collection: "items",
+          include_pseudocode: true,
+          where: { indices: [99, 0, 99] },
+          limit: 2,
+          offset,
+        },
+      },
+    });
+    expect(reply.isError).not.toBe(true);
+    const page = z
+      .object({
+        items: z.array(z.object({ index: z.number(), pseudocode: z.string() })),
+        coverage: z.object({
+          total: z.number(),
+          next_offset: z.number().nullable(),
+        }),
+      })
+      .parse(parseEvidence(reply.structuredContent).normalized_result);
+    expect(page.items).toEqual([
+      { index, pseudocode: items[index]!.pseudocode },
+    ]);
+    expect(page.coverage).toEqual({
+      total: 2,
+      next_offset: offset === 0 ? 1 : null,
+    });
+  }
+  expect(reads).toEqual([
+    [0, 99],
+    [0, 99],
+  ]);
+});

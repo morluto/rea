@@ -14,20 +14,27 @@ import { renderCliDocument } from "../../../src/cli/cliOutput.js";
 import { safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { renderedText } from "../../support/cli/renderedText.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
-const renderedCells = (html: string): string[] => {
-  const cells: string[] = [];
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ("tagName" in node && (node.tagName === "th" || node.tagName === "td"))
-      cells.push(renderedText(node));
-    else if ("childNodes" in node) node.childNodes.forEach(visit);
-  };
-  visit(parseFragment(html));
-  return cells;
+const writeLiteralBundle = async (path: string, result: unknown) => {
+  const record = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    { operation: "ordinary-json", parameters: {}, result },
+  );
+  const saved = JSON.stringify(createEvidenceBundle([record]));
+  await writeFile(path, saved);
+  return saved;
 };
+
+const literalBundleArgs = (path: string) => [
+  "inspect-evidence-bundle",
+  JSON.stringify({ path, detail: "complete" }),
+  "--filter-output",
+  "records.0.normalized_result",
+];
 
 const tableColumnByHeader = (html: string, header: string): string[] => {
   const descendants = (
@@ -120,19 +127,8 @@ cliTest(
       ...edgeSpaceEntries,
     };
     const result = { scalar: { [literal]: literal }, rows: [row] };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    const saved = JSON.stringify(createEvidenceBundle([record]));
-    await writeFile(path, saved);
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    const saved = await writeLiteralBundle(path, result);
+    const base = literalBundleArgs(path);
     const json = await cli.run({ arguments: [...base, "--json"] });
     const markdown = await cli.run({ arguments: [...base, "--format", "md"] });
     expect(json.exitCode, json.stderr).toBe(0);
@@ -183,24 +179,13 @@ cliTest(
     const root = await createTestTempDirectory("rea-markdown-long-whitespace-");
     const path = join(root, "bundle.json");
     const literal = `left${"\u00a0\u202f\u2003".repeat(80_000)}right`;
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "ordinary-json",
-        parameters: {},
-        result: { rows: [{ [literal]: literal }] },
-      },
-    );
-    const saved = JSON.stringify(createEvidenceBundle([record]));
-    await writeFile(path, saved);
+    const saved = await writeLiteralBundle(path, {
+      rows: [{ [literal]: literal }],
+    });
     // The parent enforces this deadline even if the CLI is stuck in a regexp.
     const markdown = await cli.run({
       arguments: [
-        "inspect-evidence-bundle",
-        JSON.stringify({ path, detail: "complete" }),
-        "--filter-output",
-        "records.0.normalized_result",
+        ...literalBundleArgs(path),
         "--format",
         "md",
         "--full-output",
@@ -257,18 +242,8 @@ cliTest(
       rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
       after: "still visible",
     };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    await writeLiteralBundle(path, result);
+    const base = literalBundleArgs(path);
     const markdown = await cli.run({
       arguments: [...base, "--format", "md"],
     });
@@ -375,18 +350,8 @@ cliTest(
       indented: "    literal\n- next\n# heading",
       nested: { value: 1 },
     };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    await writeLiteralBundle(path, result);
+    const base = literalBundleArgs(path);
     const markdown = await cli.run({
       arguments: [...base, "--format", "md"],
     });
@@ -421,16 +386,7 @@ cliTest(
     const writeBundle = async (name: string, spaces: number) => {
       const path = join(root, name);
       const key = `${" ".repeat(spaces)}x`;
-      const record = createEvidence(
-        unknownTarget("not-observed"),
-        { id: "fixture", name: "Fixture", version: "1" },
-        {
-          operation: "ordinary-json",
-          parameters: {},
-          result: { [key]: { value: 1 } },
-        },
-      );
-      await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
+      await writeLiteralBundle(path, { [key]: { value: 1 } });
       return path;
     };
     const warmupPath = await writeBundle("warmup.json", 8);
@@ -439,14 +395,7 @@ cliTest(
     const runMd = async (path: string) => {
       const started = performance.now();
       const result = await cli.run({
-        arguments: [
-          "inspect-evidence-bundle",
-          JSON.stringify({ path, detail: "complete" }),
-          "--filter-output",
-          "records.0.normalized_result",
-          "--format",
-          "md",
-        ],
+        arguments: [...literalBundleArgs(path), "--format", "md"],
       });
       const elapsedMs = performance.now() - started;
       expect(result.exitCode, result.stderr).toBe(0);

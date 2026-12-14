@@ -8,6 +8,7 @@ import { advertisedInputExamples } from "../../../src/contracts/advertisedInputE
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { emptyArraySchema } from "../../../src/domain/emptyArraySchema.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import {
   arrayItemSchemaError,
   unsupportedInputLiteralSchemaError,
@@ -233,9 +234,6 @@ function expectMeaningfulPropertyDescriptions(
       );
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Follow SDK-shared local definitions at each schema path component. */
 function schemaAt(
@@ -679,6 +677,60 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
 it(
   "advertises and enforces the item selector collection constraints",
   advertiseAndEnforceItemSelectorCollectionConstraints,
+);
+
+it.each([
+  "list_frida_devices",
+  "list_frida_processes",
+  "start_frida_session",
+  "instrument_with_frida",
+] as const)(
+  "serves the Frida remote address character filter for %s",
+  async (name) => {
+    const advertised = (await servedToolCatalog()).find(
+      (tool) => tool.name === name,
+    );
+    if (advertised === undefined)
+      throw new Error(`Missing served tool ${name}`);
+    const {
+      properties: {
+        remote: {
+          properties: { address },
+        },
+      },
+    } = z
+      .object({
+        properties: z.object({
+          remote: z.object({
+            properties: z.object({
+              address: z.object({ pattern: z.string() }),
+            }),
+          }),
+        }),
+      })
+      .parse(advertised.inputSchema);
+
+    for (const mode of ["u", "v"]) {
+      const pattern = new RegExp(address.pattern, mode);
+      for (const value of [
+        "127.0.0.1:27042",
+        "frida-target.example",
+        "[::1]:27042",
+      ]) {
+        expect(pattern.test(value), value).toBe(true);
+      }
+      for (const value of [
+        " ",
+        "host\n",
+        "user@host",
+        "host/path",
+        "host?query",
+        "host#fragment",
+      ]) {
+        expect(pattern.test(value), value).toBe(false);
+      }
+    }
+  },
 );
 
 describe("MCP process input JSON Schema", () => {
