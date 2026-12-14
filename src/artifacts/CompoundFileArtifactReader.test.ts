@@ -6,6 +6,8 @@ import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { ReleaseExposureReader } from "./ReleaseExposureReader.js";
+import { diskPath } from "./releaseExposure/occurrencePaths.js";
 import { CompoundFileArtifactReader } from "./CompoundFileArtifactReader.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
@@ -896,6 +898,56 @@ it.each([
     }
   },
 );
+
+it("reads a nested stream from the selected compound file during release exposure inspection", async () => {
+  const bytes = compoundFile({
+    entries: rootWith(1, [
+      { name: "Nested", type: 1, start: 0, size: 0, child: 2 },
+      { name: "notes.txt", type: 2, start: 2, size: 4096 },
+    ]),
+    fat: [END, END, 3, 4, 5, 6, 7, 8, 9, END],
+  });
+  const text = "inside the selected file".padEnd(4096, ".");
+  bytes.write(text, 3 * SECTOR);
+  const path = await write("notes.cfb", bytes);
+  const reader = new ReleaseExposureReader();
+  try {
+    const visited = new Map<string, string>();
+    const scan = await reader.inspect(
+      { path },
+      undefined,
+      (content, location) => visited.set(location, content),
+    );
+    if (!scan.ok) throw scan.error;
+    expect(visited.get("Nested/notes.txt")).toBe(text);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps absolute storage names confined to inventory metadata", async () => {
+  const path = await write(
+    "storage.cfb",
+    compoundFile({
+      entries: rootWith(1, [
+        { name: "/Declared", type: 1, start: 0, size: 0, child: 2 },
+        { name: "notes.txt", type: 2, start: 2, size: 4096 },
+      ]),
+      fat: [END, END, 3, 4, 5, 6, 7, 8, 9, END],
+    }),
+  );
+  const { occurrences } = await scanCanonicalArtifactInventory(path);
+  const storage = occurrences.find((row) => row.source_path === "/Declared");
+  expect(storage).toBeDefined();
+  expect(
+    diskPath(
+      { path, directory: false },
+      storage!,
+      new Map(occurrences.map((row) => [row.occurrence_id, row])),
+      (row) => row.artifact_format,
+    ),
+  ).toBeNull();
+});
 
 it("keeps an NFC-colliding readable stream inside its storage when extracting", async () => {
   const bytes = compoundFile({

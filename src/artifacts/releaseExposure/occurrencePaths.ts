@@ -43,6 +43,13 @@ export const diskPath = (
   byId: Map<string, InventoryOccurrence>,
   formatOf: (occurrence: InventoryOccurrence) => string,
 ): string | null => {
+  // Inside a selected file even an absolute source spelling is a member
+  // declaration. Only the root identifies the file the caller selected.
+  if (!input.directory)
+    return occurrence.parent_occurrence_id === null &&
+      occurrence.logical_path === "."
+      ? input.path
+      : null;
   if (hasExtractableAncestor(occurrence, byId, formatOf)) return null;
   if (
     occurrence.source_path !== undefined &&
@@ -50,10 +57,6 @@ export const diskPath = (
     isAbsolute(occurrence.source_path)
   )
     return occurrence.source_path;
-  if (!input.directory) {
-    if (occurrence.parent_occurrence_id === null) return input.path;
-    return null;
-  }
   if (occurrence.logical_path.split("/").includes("..")) return null;
   if (occurrence.logical_path.length === 0 || occurrence.logical_path === ".")
     return input.path;

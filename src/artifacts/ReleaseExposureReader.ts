@@ -2445,19 +2445,14 @@ const readOccurrence = async (
     );
   }
   if (located !== null && !compressed && parent !== undefined) {
-    if (
-      input.snapshot !== null &&
-      parent.parent_occurrence_id === null &&
-      located.offset >= 0 &&
-      located.offset + located.length <= input.snapshot.length
-    )
-      return fitAllowance(
-        input.snapshot.subarray(
-          located.offset,
-          located.offset + located.length,
-        ),
-        budget,
-      );
+    // A storage directory describes inventory structure. The selected file's
+    // verified snapshot owns the byte ranges even below those directories.
+    if (input.snapshot !== null) {
+      const end = located.offset + located.length;
+      if (located.offset < 0 || end > input.snapshot.length)
+        return { kind: "unread" };
+      return fitAllowance(input.snapshot.subarray(located.offset, end), budget);
+    }
     const parentPath = diskPath(input, parent, byId, formatOf);
     if (parentPath !== null) {
       const bytes = await readSpan(
