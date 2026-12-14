@@ -6180,7 +6180,7 @@ describe("ReleaseExposureReader inventory reuse regressions", () => {
     }
   });
 
-  it("closes owned readers and root handle if a scoped member consumer throws before releasing", async () => {
+  it("closes the container reader if a scoped member consumer throws before releasing", async () => {
     const root = await createTestTempDirectory("rea-release-throw-cleanup-");
     const archive = join(root, "app.asar");
     await writeFile(archive, sourceMapArchive());
