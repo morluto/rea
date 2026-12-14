@@ -177,6 +177,7 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
       jsonInputs: {
         before: "beforeJson must be inline JSON or a JSON file path",
         after: "afterJson must be inline JSON or a JSON file path",
+        regions: "regions must be an inline JSON array or a JSON file path",
       },
       fields: {
         before: {
@@ -189,6 +190,24 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
         },
         channel_threshold: {
           description: "Per-channel difference threshold for changed pixels",
+        },
+        region_cell_pixels: {
+          description:
+            "Cell size that groups nearby changed pixels into one region",
+        },
+        max_regions: {
+          description: "Most changed regions to return, largest first",
+        },
+        include_diff_image: {
+          description: "Also return a PNG with changed pixels in red",
+        },
+        max_region_pixel_visits: {
+          description:
+            "Maximum additional pixel visits across selected regions",
+        },
+        regions: {
+          description:
+            "Rectangles in PNG pixels as a JSON array or JSON file path",
         },
       },
     },

@@ -66,6 +66,22 @@ import { Buffer } from "node:buffer";
  */
 /** A method whose metadata row has an RVA. @typedef {ManagedPeFixtureMethod & { readonly rva: number }} PlacedFixtureMethod */
 
+/** A 12-byte fat method header followed by the supplied IL bytes.
+ * @param {Buffer} il
+ * @param {{ headerFlags?: number, maxStack?: number, localVarSigToken?: number }} [options]
+ */
+export const fatMethodBody = (
+  il,
+  { headerFlags = 0x3003, maxStack = 8, localVarSigToken = 0 } = {},
+) => {
+  const header = Buffer.alloc(12);
+  header.writeUInt16LE(headerFlags, 0);
+  header.writeUInt16LE(maxStack, 2);
+  header.writeUInt32LE(il.length, 4);
+  header.writeUInt32LE(localVarSigToken, 8);
+  return Buffer.concat([header, il]);
+};
+
 const textEncoder = new TextEncoder();
 
 const DEFAULT_MVID = Buffer.from([
@@ -595,8 +611,9 @@ const userStringTerminal = (value) => {
  * A #US heap holding `values` in order, with each literal's heap offset: an
  * `ldstr` operand is `0x70000000 | offset`.
  * @param {readonly string[]} values
+ * @param {0x7f | 0x3fff} maximumLength - Largest encoded length, including the terminal byte.
  */
-export const managedUserStringHeap = (values) => {
+export const managedUserStringHeap = (values, maximumLength = 0x7f) => {
   /** @type {Buffer[]} */
   const chunks = [Buffer.from([0])];
   /** @type {number[]} */
@@ -604,15 +621,16 @@ export const managedUserStringHeap = (values) => {
   let size = 1;
   for (const value of values) {
     const text = Buffer.from(value, "utf16le");
-    if (text.length + 1 > 0x7f)
+    const length = text.length + 1;
+    if (length > maximumLength)
       throw new RangeError("Managed PE fixture user string is too long");
+    const prefix =
+      length < 0x80
+        ? Buffer.from([length])
+        : Buffer.from([0x80 | (length >> 8), length & 0xff]);
     offsets.push(size);
-    chunks.push(
-      Buffer.from([text.length + 1]),
-      text,
-      Buffer.from([userStringTerminal(value)]),
-    );
-    size += text.length + 2;
+    chunks.push(prefix, text, Buffer.from([userStringTerminal(value)]));
+    size += prefix.length + length;
   }
   return { heap: Buffer.concat(chunks), offsets };
 };

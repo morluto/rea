@@ -24,6 +24,7 @@ export const decodeLz4Block = async (
       maximumBytes,
       "LZ4 decoded length exceeds the object budget",
     );
+  assertArtifactReadActive(signal);
   const output = Buffer.alloc(expected);
   let read = 0,
     write = 0,

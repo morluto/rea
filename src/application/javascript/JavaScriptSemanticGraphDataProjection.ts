@@ -5,6 +5,7 @@ import type {
   JavaScriptSemanticRequestOperation,
 } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -25,11 +26,9 @@ import { semanticResourceLimitReason } from "../../domain/javascript/javascriptS
 export const projectSemanticConfiguration = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const configNodes = new Map(
-    context.ir.configurationOperations.flatMap((operation) => {
-      const node = addConfigurationNode(context, operation);
-      return node === null ? [] : [[operation.configId, node] as const];
-    }),
+  const configNodes = indexRetainedSemanticNodes(
+    context.ir.configurationOperations,
+    (operation) => addConfigurationNode(context, operation),
   );
   for (const operation of context.ir.configurationOperations) {
     const config = configNodes.get(operation.configId);
@@ -113,11 +112,9 @@ const configurationRelation = (
 export const projectSemanticRequests = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const requestNodes = new Map(
-    context.ir.requestOperations.flatMap((operation) => {
-      const node = addRequestNode(context, operation);
-      return node === null ? [] : [[operation.requestId, node] as const];
-    }),
+  const requestNodes = indexRetainedSemanticNodes(
+    context.ir.requestOperations,
+    (operation) => addRequestNode(context, operation),
   );
   for (const operation of context.ir.requestOperations) {
     const request = requestNodes.get(operation.requestId);

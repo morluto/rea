@@ -108,13 +108,11 @@ export const renderFailure = (
   }: { readonly command: string; readonly duration: string },
   cta: CallToAction | undefined,
   presentation: EnvelopePresentation,
+  stdoutIsTerminal: boolean,
 ): string => {
   const { format } = presentation;
   const encode = (value: unknown): string =>
-    renderCliDocument(value, format, process.stdout.isTTY === true).replace(
-      /\n$/u,
-      "",
-    );
+    renderCliDocument(value, format, stdoutIsTerminal).replace(/\n$/u, "");
   const meta = { command, ...(cta === undefined ? {} : { cta }), duration };
   const envelope = (error: CliFailure | string, nextOffset?: number) => ({
     ok: false,
