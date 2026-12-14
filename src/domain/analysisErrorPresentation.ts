@@ -189,6 +189,11 @@ export const analysisErrorRemediationAction = (
     error.fallbackRemediationAction !== undefined
   )
     return error.fallbackRemediationAction;
+  if (
+    error instanceof EvidenceFileError &&
+    error.reason === "destination-changed"
+  )
+    return "Choose another output path or confirm that the current destination can be replaced before retrying.";
   if (error instanceof EvidenceFileError && error.published !== undefined)
     return error.published.path === undefined
       ? "Resolve the reported staging cleanup failure. Publication completed; its path identity is excluded."
@@ -840,6 +845,8 @@ const evidenceFileMessage = ({
     return "Evidence path does not point to a regular file. Choose a file and try again.";
   if (reason === "exists")
     return "Evidence file already exists. Choose another path or allow overwrite.";
+  if (reason === "destination-changed")
+    return "The output destination changed while REA prepared the export. REA left the destination as it was.";
   if (reason === "invalid-json")
     return "Evidence file is not valid JSON. Repair or recreate the file and try again.";
   return "Evidence file could not be accessed. Check file permissions and try again.";

@@ -32,6 +32,8 @@ import {
 } from "./AnalysisCleanupLease.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
+import { publicationPathMatchesSelection } from "../filesystem/PublicationFileSelection.js";
+import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { StagedOutputError } from "../filesystem/StagedOutputError.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
@@ -155,6 +157,7 @@ const writeTextPartsOwned = async (
       destination,
       parts,
       overwrite !== false,
+      existing,
       resources,
       cancellation,
     );
@@ -238,6 +241,8 @@ const classifyWriteFailure = (
   readonly reason: EvidenceFileError["reason"];
   readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
 } => {
+  if (cause instanceof RegularFileChangedError)
+    return { reason: "destination-changed" };
   const code = reportedSystemCode(cause);
   return code === "EFBIG" || code === "ENOSPC" || code === "EDQUOT"
     ? { reason: "storage-limit", systemCode: code }
@@ -282,6 +287,7 @@ const publishFile = async (
   destination: string,
   parts: Iterable<string>,
   overwrite: boolean,
+  existing: Stats | undefined,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
 ): Promise<number> => {
@@ -312,6 +318,12 @@ const publishFile = async (
     await owner.assertReadyForPublication(staged);
     assertWriteActive(cancellation);
     if (overwrite) {
+      const matches = await publicationPathMatchesSelection(
+        destination,
+        existing,
+      );
+      assertWriteActive(cancellation);
+      if (!matches) throw new RegularFileChangedError(destination);
       await rename(staged, destination);
       owner.recordPublishedRename();
     }

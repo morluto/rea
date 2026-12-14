@@ -1,4 +1,4 @@
-import { readdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, open, rm } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import * as fs from "node:fs/promises";
@@ -102,6 +102,63 @@ it("closes the descriptor and retains staged content when its final identity is 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(["created", "replaced", "edited", "removed", "directory"])(
+  "preserves a destination %s during overwrite staging",
+  async (change) => {
+    const root = await createTestTempDirectory("rea-json-destination-change-");
+    const resources = new ArtifactResourceScope();
+    const destination = join(root, "output.json");
+    const displaced = join(root, "original.json");
+    if (change !== "created") writeFileSync(destination, "original");
+
+    function* parts() {
+      yield "first ";
+      if (
+        change === "replaced" ||
+        change === "removed" ||
+        change === "directory"
+      )
+        renameSync(destination, displaced);
+      if (change === "directory") mkdirSync(destination);
+      else if (change !== "removed")
+        writeFileSync(destination, "concurrent edit");
+      yield "second";
+    }
+
+    try {
+      const result = await writeTextParts(
+        parts(),
+        destination,
+        true,
+        resources,
+      );
+      if (result.ok)
+        throw new Error("Expected the export to refuse a changed destination");
+      expect(result.error).toMatchObject({
+        reason: "destination-changed",
+        path: destination,
+      });
+      expect(result.error.published).toBeUndefined();
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("destination changed"),
+        details: { reason: "destination-changed", path: destination },
+      });
+      if (change === "removed")
+        await expect(fs.access(destination)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      else if (change === "directory")
+        expect((await fs.lstat(destination)).isDirectory()).toBe(true);
+      else
+        expect(await fs.readFile(destination, "utf8")).toBe("concurrent edit");
+      expect(requireStages(root)).toEqual([]);
+    } finally {
+      await resources.close();
+    }
+  },
+);
 
 it.each([false, true])(
   "publishes when the staged file ID is assigned by its first write (overwrite: %s)",

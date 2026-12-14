@@ -81,6 +81,7 @@ BrowserObservationError,reason=timeout,provider_timeout,timeout,same_call,true
 BrowserObservationError,caused by cancellation,cancelled,cancelled,same_call,true
 EvidenceFileError,reason=not-file,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=exists,invalid_request,invalid_input,change_first,false
+EvidenceFileError,reason=destination-changed,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=wrong-kind,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=missing,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=symlink-traversal,invalid_request,invalid_input,change_first,false
