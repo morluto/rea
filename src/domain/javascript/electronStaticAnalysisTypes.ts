@@ -247,10 +247,9 @@ export interface ElectronProtocolFinding extends ElectronFindingLocation {
    * `os-default-client`: `app.setAsDefaultProtocolClient`, which asks the OS to
    * open the scheme's links in this app; `privileged-scheme`: an entry passed to
    * `protocol.registerSchemesAsPrivileged`; `interceptor`: `intercept*Protocol`,
-   * or `protocol.handle` with a literal `http`, `https` or `file` scheme, which
-   * Electron intercepts instead of registering; `handler`: `register*Protocol`
-   * and any other `protocol.handle`, including a dynamic scheme that may still
-   * name a built-in scheme at runtime.
+   * or `protocol.handle` with a literal `http` or `https` scheme; `handler`:
+   * `register*Protocol` and other `protocol.handle` calls. A dynamic scheme,
+   * or a `file` scheme with an unknown Electron version, may still intercept.
    */
   readonly role:
     | "os-default-client"
