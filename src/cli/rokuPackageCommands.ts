@@ -11,6 +11,7 @@ import type { CliInstance } from "./types.js";
 export const registerRokuPackageCommands = (
   cli: CliInstance,
   logger: Logger,
+  environment: Readonly<NodeJS.ProcessEnv>,
 ): void => {
   registerContractCommand(
     cli,
@@ -24,6 +25,9 @@ export const registerRokuPackageCommands = (
       evidenceDelivery: true,
       fields: { path: { description: "Local Roku developer package ZIP" } },
     },
-    deliverWithService(createRokuPackageService, "rea-roku-package"),
+    deliverWithService(
+      () => createRokuPackageService(environment),
+      "rea-roku-package",
+    ),
   );
 };

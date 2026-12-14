@@ -126,7 +126,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./vsixPackageCommands.js"),
     "registerVsixPackageCommands",
   ),
-  rokuPackage: cliRegistrar(
+  rokuPackage: cliRegistrarWithEnvironment(
     () => import("./rokuPackageCommands.js"),
     "registerRokuPackageCommands",
   ),

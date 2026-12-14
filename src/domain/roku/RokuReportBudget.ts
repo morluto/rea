@@ -48,7 +48,7 @@ export class RokuReportBudget {
     values.push(value);
   }
 
-  replace<T>(previous: T, next: T): T {
+  replace<Next>(previous: unknown, next: Next): Next {
     const before = this.#size(previous, Number.MAX_SAFE_INTEGER);
     const after = this.#size(next, before + this.#bytes.remaining + 1);
     if (after > before) this.#bytes.charge(after - before, this.#exhausted);

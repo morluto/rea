@@ -568,6 +568,36 @@ it("counts derived component facts and admits the exact complete JSON size", asy
   });
 });
 
+it.each([false, true])(
+  "admits the final size of acyclic components with reversed order %s",
+  async (reversed) => {
+    const members: [string, string][] = [
+      ["manifest", "title=Minimal\n"],
+      ["components/Child.xml", '<component name="Child" extends="Base"/>'],
+      ["components/Base.xml", '<component name="Base" extends="Scene"/>'],
+    ];
+    if (reversed) members.reverse();
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    for (const [path, text] of members) await addText(writer, path, text);
+    const bytes = await writer.close();
+    const report = await parse(bytes);
+    expect(
+      report.components.find((item) => item.name === "Child")
+        ?.extends_component,
+    ).toBe(true);
+    expect(
+      report.components.find((item) => item.name === "Base")?.extends_component,
+    ).toBe(false);
+    const size = Buffer.byteLength(JSON.stringify(report));
+    expect(await parse(bytes, { max_report_bytes: size })).toEqual(report);
+    await expect(
+      parse(bytes, { max_report_bytes: size - 1 }),
+    ).rejects.toMatchObject({
+      failure: { kind: "limit", limit: { name: "max_report_bytes" } },
+    });
+  },
+);
+
 it("stops indexing declarations when the report cannot retain the next row", () => {
   class CountingBudget extends RokuReportBudget {
     rows = 0;

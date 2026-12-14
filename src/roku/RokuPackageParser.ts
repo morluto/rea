@@ -53,6 +53,12 @@ import { indexBrightScript } from "../domain/roku/brightScriptIndex.js";
 import { RokuReportBudget } from "../domain/roku/RokuReportBudget.js";
 
 type Component = RokuPackage["components"][number];
+type PendingComponent = Omit<Component, "extends_component"> & {
+  extends_component: boolean | null;
+};
+type PendingPackage = Omit<RokuPackage, "components"> & {
+  components: PendingComponent[];
+};
 type Unparsed = RokuPackage["unparsed_members"][number];
 
 /** Limitation wording owned by the parser; tests assert delivery through these. */
@@ -182,7 +188,7 @@ export const resolveRokuScriptUri = (
 };
 
 type ComponentParse =
-  | { readonly component: Component }
+  | { readonly component: PendingComponent }
   | {
       readonly reason: Unparsed["reason"];
       readonly detail?: string;
@@ -232,10 +238,10 @@ const parseComponent = (
   if (name === null)
     return { limitation: ROKU_LIMITATIONS.unnamedComponent(path) };
   const iface = xmlFirstChildNamed(root, "interface");
-  const component = budget.retain<Component>({
+  const component = budget.retain<PendingComponent>({
     name,
     extends: xmlTrimmedAttribute(root, "extends"),
-    extends_component: false,
+    extends_component: null,
     path,
     line: root.lineNumber ?? null,
     interface_fields: [],
@@ -390,7 +396,7 @@ export const parseRokuPackage = async (
           ),
     );
     const budget = new RokuReportBudget(input.max_report_bytes);
-    const report = budget.retain<RokuPackage>({
+    const report = budget.retain<PendingPackage>({
       artifact,
       manifest: null,
       identity: null,
@@ -638,13 +644,21 @@ export const parseRokuPackage = async (
         ROKU_LIMITATIONS.duplicateComponent(name, paths),
       );
     }
-    for (const component of components)
-      component.extends_component = budget.replace(
-        component.extends_component,
-        component.extends !== null && byName.has(component.extends),
-      );
-    report.extends_cycles = rokuExtendsCycles(components, budget);
-    for (const cycle of report.extends_cycles)
+    const finalizedReport: RokuPackage = {
+      ...report,
+      components: components.map((component) => ({
+        ...component,
+        extends_component: budget.replace(
+          component.extends_component,
+          component.extends !== null && byName.has(component.extends),
+        ),
+      })),
+    };
+    finalizedReport.extends_cycles = rokuExtendsCycles(
+      finalizedReport.components,
+      budget,
+    );
+    for (const cycle of finalizedReport.extends_cycles)
       budget.append(
         limitations,
         ROKU_LIMITATIONS.extendsCycle([...cycle, cycle[0]!]),
@@ -658,15 +672,15 @@ export const parseRokuPackage = async (
             fn.name.toLowerCase(),
           )
         )
-          budget.append(report.entry_points, {
+          budget.append(finalizedReport.entry_points, {
             name: fn.name,
             path: file.path,
             line: fn.line,
           });
       }
     }
-    budget.verify(report);
-    return report;
+    budget.verify(finalizedReport);
+    return finalizedReport;
   } finally {
     await reader.close().catch(() => undefined);
   }
