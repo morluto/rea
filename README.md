@@ -58,8 +58,7 @@ npx rea-agents setup
 Choose your agent, approve the setup plan, then restart your agent. Setup
 backs up your existing configuration first. Native analysis can use Hopper,
 Ghidra, IDA or Kuna if you have one; setup can install Hopper for you after
-asking. Check [which tools work on your computer](docs/reference/supported-targets.md#host-compatibility),
-then try [your first investigation](https://rea.tools/first-investigation/).
+asking. Then try [your first investigation](https://rea.tools/first-investigation/).
 
 To update later, run `npx rea-agents@latest setup` again, or ask your agent to
 update REA. Get REA only from this repository, [rea.tools](https://rea.tools/)
