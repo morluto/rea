@@ -7,15 +7,23 @@ import { err, ok, type Result } from "../result.js";
 /** Maximum matches delivered by one byte-search page. */
 export const MAX_BYTE_SEARCH_MATCHES = 1000;
 
-/** Exact grammar belongs to the object refinement, not a repeating advertised regex. */
+/** Advertise linear lexical guards; the object parser owns byte-pair grammar. */
 export const bytePatternFields = {
   pattern: z
     .string()
+    .regex(/^[0-9A-Fa-f?\s]+$/u, {
+      error: "Use hexadecimal byte pairs or ?? wildcards",
+      abort: true,
+    })
     .describe(
       "Hexadecimal byte pairs or ?? whole-byte wildcards, with optional whitespace between complete pairs; no leading or trailing whitespace. At least one bit must be constrained after applying the mask.",
     ),
   mask: z
     .string()
+    .regex(/^[0-9A-Fa-f\s]+$/u, {
+      error: "Use hexadecimal mask byte pairs",
+      abort: true,
+    })
     .optional()
     .describe(
       "Hexadecimal mask byte pairs, with optional whitespace between complete pairs; no leading or trailing whitespace. Must contain the same number of bytes as pattern.",
