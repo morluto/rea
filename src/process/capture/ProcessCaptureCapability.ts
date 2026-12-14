@@ -21,6 +21,8 @@ const reportsGlibcRuntime = (readReport: () => object): boolean => {
     return (
       isRecord(report) &&
       isRecord(report.header) &&
+      typeof report.header.glibcVersionCompiler === "string" &&
+      report.header.glibcVersionCompiler.length > 0 &&
       typeof report.header.glibcVersionRuntime === "string" &&
       report.header.glibcVersionRuntime.length > 0
     );

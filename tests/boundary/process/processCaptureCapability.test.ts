@@ -31,7 +31,9 @@ describe("process capture capability diagnostics", () => {
     async ({ cause, guidance }) => {
       const capability = await probeProcessCaptureCapability({
         platform: "linux",
-        readRuntimeReport: () => ({ header: { glibcVersionRuntime: "2.36" } }),
+        readRuntimeReport: () => ({
+          header: { glibcVersionCompiler: "2.36", glibcVersionRuntime: "2.36" },
+        }),
         loadPty: async () => {
           throw cause;
         },
@@ -48,6 +50,7 @@ describe("process capture capability diagnostics", () => {
 
   it.each([
     () => ({ header: {} }),
+    () => ({ header: { glibcVersionRuntime: "2.36" } }),
     () => {
       throw new Error("report unavailable");
     },
