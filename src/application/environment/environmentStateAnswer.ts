@@ -581,8 +581,15 @@ const answerCheckedLine = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
+  const named = checkedLine(
+    serving.source,
+    tool,
+    view.checked_record_ordinals,
+    args,
+    observedQuery,
+  );
   const recorded =
-    view.shape === "list"
+    view.shape === "list" && named === undefined
       ? checkedLine(
           serving.source,
           tool,
@@ -607,13 +614,6 @@ const answerCheckedLine = (
       : undefined;
   if (replayed !== undefined)
     return fromRecording(serving.source, tool, args, replayed, observedQuery);
-  const named = checkedLine(
-    serving.source,
-    tool,
-    view.checked_record_ordinals,
-    args,
-    observedQuery,
-  );
   const base =
     named?.exchange ??
     (view.shape === "list"
