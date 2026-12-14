@@ -1,9 +1,7 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
-import {
-  readerIntegrityFailure,
-  readStableArtifact,
-} from "../resources/index.js";
+import { readStableArtifact } from "../resources/index.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   recordingProducerFailureDialect,
@@ -53,7 +51,10 @@ import {
   ArtifactAnalysisResources,
   type ArtifactAnalysisRuntime,
 } from "../process/ArtifactAnalysisResources.js";
-import { createArtifactAnalysisResources } from "../providers/artifactResourceFailure.js";
+import {
+  createArtifactAnalysisResources,
+  finishArtifactRun,
+} from "../providers/artifactResourceFailure.js";
 import {
   assertArtifactCommandPath,
   selectArtifactCommandPath,
@@ -67,14 +68,13 @@ import {
   AnalysisOutputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
   type InspectPacketCaptureInput,
   packetCaptureSchema,
 } from "../domain/captures/packetCapture.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
@@ -182,13 +182,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (output?.ok === false) throw output.error;
       if (!tsharkHostSupported(this.platform))
         throw new Error(
-          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
+          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x or 5.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
         );
       const selection = selectWiresharkTool(this.environment, "tshark");
       const configured = locateWiresharkTool(selection, this.environment);
       if (configured === undefined)
         throw new Error(
-          `TShark 4.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
+          `TShark 4.x or 5.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
         );
       const selectedCommand = await selectArtifactCommandPath(
         configured,
@@ -315,7 +315,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       const version = await execute(["--version"]);
       if (parseWiresharkVersion(version.stdout.text, "tshark") === null)
         throw new Error(
-          "Expected TShark 4.x; inspect the selected installation.",
+          "Expected TShark 4.x or 5.x; inspect the selected installation.",
         );
       const metadata = (args: readonly string[], diagnostics: string) => ({
         diagnostics,
@@ -493,28 +493,19 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         limits: { selected: limits, defaults, output: outputControl },
         effectiveLimits,
         observedOutput: capturedOutput,
-        configurationHelp:
-          "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
-        readerIntegrity: (failure) =>
-          readerIntegrityFailure(operation, resourcePath, failure),
+        configurationHelp: toolSetupRemediation(
+          "tshark",
+          "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+        ),
       });
       result = err(classifyProviderFailure(cause, dialect));
     }
-    const completed = result;
-    return finalizedResult(
-      await runOwned(async () => completed, {
-        providerId: this.#resources.providerId,
-        operation,
-        signal: options?.signal,
-        close: () => this.#resources.release(),
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
-      }),
+    return finishArtifactRun(
+      this.#resources,
+      result,
+      observedExecutionEvidence(operation, input),
+      operation,
+      options?.signal,
     );
   }
 }

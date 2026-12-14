@@ -210,14 +210,9 @@ export const libraryClosure = async (
   const seen = new Set<string>();
   const closure = {
     requiredAliases: [] as LibraryLookupAlias[],
-    libraries: [] as {
-      soname: string;
-      ownershipPath: string;
-      path: string;
-      resolvedPath: string;
-    }[],
+    libraries: [] as LibraryClosure["libraries"][number][],
     missing: [] as string[],
-    unreadable: [] as { path: string; reason: string }[],
+    unreadable: [] as LibraryClosure["unreadable"][number][],
     truncated: false,
   };
   const rootPath = await host.resolvePath(executable.path);
@@ -289,19 +284,14 @@ export const libraryClosure = async (
         continue;
       }
       let selected:
-        | {
-            path: string;
-            resolvedPath: string;
-            fileIdentity: string;
+        | (LibraryPath & {
             lookupPath: string;
-            ownershipPath: string;
-            requiredAliases: readonly LibraryLookupAlias[];
             dependencies: Result<ElfDependencies, ElfDependenciesFailure>;
-          }
+          })
         | undefined;
       let unresolved = false;
       // Denied search directories remain behind reachable candidates.
-      let unprobed: { path: string; reason: string } | undefined;
+      let unprobed: LibraryClosure["unreadable"][number] | undefined;
       for await (const {
         path: candidate,
         unprobed: couldNotProbe,

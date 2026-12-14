@@ -1,14 +1,12 @@
 import * as t from "@babel/types";
 
-import {
-  compareUnicodeCodePoints,
-  compositeKey,
-} from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import { stripQueryAndFragment } from "../artifactPathSyntax.js";
 import type { ElectronNativeAddonBindingFinding } from "./electronStaticAnalysisTypes.js";
 import {
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticStaticModuleSource,
 } from "./javascriptModuleDeclaration.js";
 import { addLocatedFinding } from "./javascriptStaticAnalysisFindings.js";
@@ -107,8 +105,7 @@ const inspectStaticBinding = (
     let hasRuntimeSpecifier = node.specifiers.length === 0;
     for (const specifier of node.specifiers) {
       if (
-        (t.isImportSpecifier(specifier) &&
-          isTypeOnlyImportSpecifier(specifier)) ||
+        (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier)) ||
         (t.isExportSpecifier(specifier) && isTypeOnlyExportSpecifier(specifier))
       )
         continue;
@@ -197,7 +194,7 @@ const inspectReExport = (
 
 const addBinding = (input: NativeBindingInput): void => {
   const { context, node, specifier, kind } = input;
-  const members = [...new Set(input.members)].sort(compareUnicodeCodePoints);
+  const members = uniqueSorted(input.members);
   addLocatedFinding(context, {
     collection: context.accumulator.nativeAddonBindings,
     // Members are a variable-length source-derived list: compositeKey keeps

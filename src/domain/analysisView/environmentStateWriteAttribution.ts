@@ -1,3 +1,4 @@
+import type { EffectResult } from "./environmentStateWriteEffects.js";
 import {
   ownMember,
   renderStateEntity,
@@ -246,18 +247,10 @@ export class WriteEffects {
   supersede(
     touched: TouchedTargets,
     writer: string,
-    effect: {
-      readonly targets: readonly string[];
-      readonly fields?: readonly string[];
-      readonly changed?: {
-        readonly fields: readonly string[];
-        readonly accumulated: readonly string[];
-      };
-      /** Set when the fields are a document's pointers. */
-      readonly pointers?: boolean;
-      /** What the write overwrites of earlier effects, when more than the fields it claims. */
-      readonly overwrites?: readonly string[];
-    },
+    effect: Pick<
+      Extract<EffectResult, { kind: "applied" }>,
+      "targets" | "fields" | "changed" | "pointers" | "overwrites"
+    >,
   ): void {
     const [entity, collection] = effect.targets as [string, string?];
     const changed = effect.changed?.fields ?? effect.fields ?? [];

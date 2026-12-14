@@ -11,11 +11,8 @@ import {
 } from "../../domain/native/elfDependencies.js";
 import { readElfDependencies } from "../../domain/desktop/elfDependencies.js";
 import { readElfHardening } from "../hardening/ElfHardening.js";
-import {
-  elfDependencyByteSource,
-  elfDependencyFixture,
-  elfHash,
-} from "./ElfDependencies.fixture.js";
+import { elfDependencyFixture, elfHash } from "./ElfDependencies.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -31,7 +28,7 @@ const parse = async (
 ) =>
   elfDependenciesSchema.parse(
     await parseElfDependenciesFromHandle(
-      elfDependencyByteSource(bytes),
+      elfFixtureByteSource(bytes),
       {
         path: artifactPath,
         sha256: "ab".repeat(32),
@@ -662,15 +659,16 @@ it("reports RPATH entries and ${} search tokens as written", async () => {
 });
 
 it("refuses non-loadable inputs with their corresponding format guidance", async () => {
-  for (const [bytes, detail] of [
-    [elfDependencyFixture({ type: 1 }), "inspect_kernel_module"],
-    [elfDependencyFixture({ type: 4 }), "inspect_recorded_crash"],
-    [Buffer.from("not an elf"), "not an ELF image"],
+  for (const [bytes, kind, detail] of [
+    [elfDependencyFixture({ type: 1 }), "malformed", "inspect_kernel_module"],
+    [elfDependencyFixture({ type: 4 }), "malformed", "inspect_recorded_crash"],
+    [Buffer.from("\x7fEL"), "malformed", "ELF identification is truncated"],
+    [Buffer.from("not an elf"), "unrecognized", "not an ELF image"],
   ] as const) {
     const result = parse(bytes);
     await expect(result).rejects.toBeInstanceOf(BinaryFormatFailure);
     await expect(result).rejects.toMatchObject({
-      failure: { kind: "malformed", detail: expect.stringContaining(detail) },
+      failure: { kind, detail: expect.stringContaining(detail) },
     });
   }
 });
@@ -1238,7 +1236,7 @@ const readFromSource = (
   onYield: () => Promise<void> = async () => {},
 ) =>
   parseElfDependenciesFromHandle(
-    elfDependencyByteSource(bytes, 64, readRange),
+    elfFixtureByteSource(bytes, 64, readRange),
     { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
     inspectElfDependenciesInputSchema.parse({ path: artifactPath }),
     onYield,

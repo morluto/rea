@@ -1,5 +1,7 @@
 /** Synthetic ELF and Mach-O images with known initializer slots. */
 
+import { name16 } from "../apple/MachoName.fixture.js";
+
 const elfIdent = (
   file: Buffer,
   bits: 32 | 64,
@@ -427,12 +429,6 @@ export const elfMips64RelocatableInitializer = (relocated = true): Buffer => {
   shdr64(file, 5, 0x300, name(4), 3, 0, 0, 0x100, 2);
   shdr64(file, 6, 0x300, name(5), 3, 0, 0, 0x110, names.bytes.length);
   return file;
-};
-
-const name16 = (text: string): Buffer => {
-  const bytes = Buffer.alloc(16);
-  bytes.write(text, 0, "utf8");
-  return bytes;
 };
 
 const segment64 = (

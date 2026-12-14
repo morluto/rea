@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
 
+export const hexOffset = (value: number): string => `0x${value.toString(16)}`;
+
 /**
  * One bounded read-only window into a flash image or decoded stream.
  */

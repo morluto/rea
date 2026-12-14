@@ -1,4 +1,8 @@
-import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
+import { write32 } from "../BinaryInteger.fixture.js";
+import {
+  elfSectionTableFixture,
+  type ElfFixtureSection,
+} from "./ElfSectionTable.fixture.js";
 const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
 
 /** One `__versions` record: unsigned long CRC plus a fixed NUL-padded name. */
@@ -47,6 +51,39 @@ export const moduleSignatureTrailer = (
   );
 };
 
+/** Encode known u32 records, including __version_ext_crcs, in ELF byte order. */
+export const crc32Array = (
+  crcs: readonly number[],
+  little: boolean,
+): Buffer => {
+  const bytes = Buffer.alloc(crcs.length * 4);
+  for (let index = 0; index < crcs.length; index += 1)
+    write32(bytes, index * 4, crcs[index]! >>> 0, little);
+  return bytes;
+};
+
+/** Encode paired `CONFIG_EXTENDED_MODVERSIONS` sections (`__version_ext_names`, `__version_ext_crcs`). */
+export const extendedVersionSections = (
+  entries: readonly { readonly crc: number; readonly name: string }[],
+  little: boolean,
+): { readonly names: Buffer; readonly crcs: Buffer } => ({
+  names: Buffer.from(
+    entries.map((entry) => `${entry.name}\0`).join(""),
+    "latin1",
+  ),
+  crcs: crc32Array(
+    entries.map((entry) => entry.crc),
+    little,
+  ),
+});
+
+export interface KernelModuleFixtureSection {
+  readonly name: string;
+  readonly type?: number;
+  readonly flags?: bigint;
+  readonly body: Buffer;
+}
+
 export interface KernelModuleFixtureOptions {
   readonly bits?: 32 | 64;
   readonly little?: boolean;
@@ -59,6 +96,13 @@ export interface KernelModuleFixtureOptions {
   readonly ksymtab?: Buffer | null;
   readonly initText?: Buffer | null;
   readonly exitText?: Buffer | null;
+  /** Null or undefined omits these optional sections. */
+  readonly ksymtabStrings?: Buffer | null;
+  readonly kcrctab?: Buffer | null;
+  readonly kcrctabGpl?: Buffer | null;
+  readonly versionExtNames?: Buffer | null;
+  readonly versionExtCrcs?: Buffer | null;
+  readonly extraSections?: readonly KernelModuleFixtureSection[];
   /** Null omits the trailer. Undefined appends a consistent PKCS#7 trailer. */
   readonly signature?: Buffer | null;
   /** Extra file-backed sections that share one name-table string; empty by default. */
@@ -83,12 +127,6 @@ const defaultVersions = (bits: 32 | 64, little: boolean): Buffer =>
 
 const defaultPkcs7 = (): Buffer => Buffer.from("fake-pkcs7-bytes", "latin1");
 
-interface SectionBody {
-  readonly name: string;
-  readonly type: number;
-  readonly body: Buffer;
-}
-
 /** Synthetic ET_REL image with kernel-module sections and an optional trailer. */
 export const kernelModuleFixture = (
   options: KernelModuleFixtureOptions = {},
@@ -100,9 +138,15 @@ export const kernelModuleFixture = (
     fallback: () => Buffer,
   ): Buffer | null =>
     value === null ? null : value === undefined ? fallback() : value;
-  const bodies: SectionBody[] = [];
-  const add = (name: string, body: Buffer | null): void => {
-    if (body !== null) bodies.push({ name, type: 1, body });
+  const bodies: ElfFixtureSection[] = [];
+  const add = (
+    name: string,
+    body: Buffer | null | undefined,
+    type = 1,
+    flags = 0n,
+  ): void => {
+    if (body !== null && body !== undefined)
+      bodies.push({ name, type, flags: Number(flags), body });
   };
   add(".modinfo", chosen(options.modinfo, defaultModinfo));
   add(
@@ -125,6 +169,13 @@ export const kernelModuleFixture = (
     ".exit.text",
     chosen(options.exitText, () => Buffer.from([0xc3])),
   );
+  add("__ksymtab_strings", options.ksymtabStrings);
+  add("__kcrctab", options.kcrctab);
+  add("__kcrctab_gpl", options.kcrctabGpl);
+  add("__version_ext_names", options.versionExtNames);
+  add("__version_ext_crcs", options.versionExtCrcs);
+  for (const extra of options.extraSections ?? [])
+    add(extra.name, extra.body, extra.type ?? 1, extra.flags ?? 0n);
   const shared = options.sharedNameSections;
   if (shared !== undefined)
     for (let index = 0; index < shared.count; index++)
@@ -133,77 +184,17 @@ export const kernelModuleFixture = (
         type: 1,
         body: shared.body ?? Buffer.alloc(0),
       });
-  const labels = [
-    ...new Set([...bodies.map((section) => section.name), ".shstrtab"]),
-  ];
-  const nameOffsets = new Map<string, number>();
-  const nameParts: Buffer[] = [Buffer.from([0])];
-  for (const label of labels) {
-    nameOffsets.set(
-      label,
-      nameParts.reduce((sum, part) => sum + part.length, 0),
-    );
-    nameParts.push(Buffer.from(`${label}\0`, "latin1"));
-  }
-  const names = concat(...nameParts);
-  const headerSize = bits === 64 ? 64 : 52;
-  const shentsize = bits === 64 ? 64 : 40;
-  const shnum = bodies.length + 2;
-  const shoff = headerSize;
-  let cursor = shoff + shnum * shentsize;
-  const placed = bodies.map((section) => {
-    const offset = cursor;
-    cursor += section.body.length;
-    return { ...section, offset };
-  });
-  const namesOffset = cursor;
-  cursor += names.length;
   const signature =
     options.signature === null
       ? Buffer.alloc(0)
       : (options.signature ?? moduleSignatureTrailer(defaultPkcs7()));
-  const bytes = Buffer.alloc(cursor + signature.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, options.type ?? 1, little);
-  write16(bytes, 18, options.machine ?? (bits === 64 ? 62 : 20), little);
-  write32(bytes, 20, 1, little);
-  write16(bytes, bits === 64 ? 52 : 40, headerSize, little);
-  write16(bytes, bits === 64 ? 54 : 42, bits === 64 ? 56 : 32, little);
-  writeWord(bytes, bits === 64 ? 40 : 32, shoff, bits, little);
-  write16(bytes, bits === 64 ? 58 : 46, shentsize, little);
-  write16(bytes, bits === 64 ? 60 : 48, shnum, little);
-  write16(bytes, bits === 64 ? 62 : 50, shnum - 1, little);
-  const writeSection = (
-    index: number,
-    name: string,
-    type: number,
-    offset: number,
-    size: number,
-  ): void => {
-    const at = shoff + index * shentsize;
-    write32(bytes, at, nameOffsets.get(name) ?? 0, little);
-    write32(bytes, at + 4, type, little);
-    writeWord(bytes, at + (bits === 64 ? 24 : 16), offset, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 32 : 20), size, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 48 : 32), 1, bits, little);
-  };
-  placed.forEach((section, index) => {
-    writeSection(
-      index + 1,
-      section.name,
-      section.type,
-      section.offset,
-      section.body.length,
-    );
-    section.body.copy(bytes, section.offset);
+  return elfSectionTableFixture(bodies, {
+    bits,
+    little,
+    type: options.type ?? 1,
+    machine: options.machine ?? (bits === 64 ? 62 : 20),
+    trailer: signature,
   });
-  writeSection(shnum - 1, ".shstrtab", 3, namesOffset, names.length);
-  names.copy(bytes, namesOffset);
-  signature.copy(bytes, cursor);
-  return bytes;
 };
 
 /** Whole-file compression magics this operation recognizes and does not decode. */

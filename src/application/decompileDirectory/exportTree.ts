@@ -29,12 +29,13 @@ import {
   decompileJournalLineSchema,
   isDecompileFunctionRelativePath,
   type DecompileDirectoryFunctionRecord,
+  type DecompileDirectoryIndex,
   type DecompileJournalHeader,
 } from "../../contracts/decompileDirectory.js";
 import {
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  occupiedHostCapacityConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
@@ -63,6 +64,20 @@ export interface ExportIdentity {
 export type OutputPlacement =
   | { readonly mode: "create"; readonly root: string }
   | { readonly mode: "resume"; readonly root: string };
+
+const outputDirectoryAccessError = (message: string): AnalysisInputError =>
+  decompileInputError(
+    "output_directory",
+    message,
+    "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
+  );
+
+const functionsDirectoryIdentityError = (): AnalysisInputError =>
+  decompileInputError(
+    "output_directory",
+    "The functions directory is not a real directory.",
+    "Choose a new output_directory to start a fresh export.",
+  );
 
 /** Refuse a bad path before provider work. This does not create a directory. */
 export const classifyOutputPath = async (
@@ -300,11 +315,7 @@ export class DecompileExport {
           "decompile index could not be built",
         ),
       );
-    return writeOwnedIndex(
-      this.root,
-      `${JSON.stringify(index.data, null, 2)}\n`,
-      this.resources,
-    );
+    return writeOwnedIndex(this.root, formatIndex(index.data), this.resources);
   }
 
   /**
@@ -319,6 +330,7 @@ export class DecompileExport {
     relativePath: string,
     bytes: Buffer,
     staged: StagedExportFile,
+    legacyDigest?: () => string,
   ): Promise<FileCommit> {
     return commitFunctionFile(
       this.root,
@@ -326,6 +338,7 @@ export class DecompileExport {
       bytes,
       staged,
       this.resources,
+      legacyDigest,
     );
   }
 
@@ -485,7 +498,11 @@ const truncateJournal = async (
 
 export type FileCommit =
   | { readonly status: "written"; readonly sha256: string }
-  | { readonly status: "matched"; readonly sha256: string }
+  | {
+      readonly status: "matched";
+      readonly sha256: string;
+      readonly format: "current" | "legacy";
+    }
   | { readonly status: "conflict" }
   | { readonly status: "io" }
   | { readonly status: "error"; readonly error: AnalysisError };
@@ -500,6 +517,7 @@ const commitFunctionFile = async (
   bytes: Buffer,
   staged: StagedExportFile,
   resources: ExportResources,
+  legacyDigest: (() => string) | undefined,
 ): Promise<FileCommit> => {
   const finalPath = join(root, relativePath);
   if (
@@ -539,9 +557,11 @@ const commitFunctionFile = async (
       ),
     };
   if (typeof existing !== "string") return { status: "io" };
-  return existing === digest
-    ? { status: "matched", sha256: digest }
-    : { status: "conflict" };
+  if (existing === digest)
+    return { status: "matched", sha256: existing, format: "current" };
+  if (existing === legacyDigest?.())
+    return { status: "matched", sha256: existing, format: "legacy" };
+  return { status: "conflict" };
 };
 
 const missingOrRejected = async (
@@ -566,10 +586,8 @@ const missingOrRejected = async (
     );
   if (reportedSystemCode(listed) !== "ENOENT")
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The output directory could not be inspected.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const parent = await realpath(dirname(stripped)).catch(
@@ -600,10 +618,8 @@ const createPrivateDirectory = async (
             "Output directory already exists. Pass resume to continue an export that matches this target and analysis profile.",
             "Pass resume to continue the export, or choose a new output_directory.",
           )
-        : decompileInputError(
-            "output_directory",
+        : outputDirectoryAccessError(
             "The output directory could not be created.",
-            "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
           ),
     );
   // This call created the directory, so it owns removing it when the
@@ -641,23 +657,15 @@ const prepareFunctionsDirectory = async (
   );
   if (created !== undefined && reportedSystemCode(created) !== "EEXIST")
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The functions directory could not be created.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const stat = await lstat(directory, { bigint: true }).catch(
     (cause: unknown) => cause,
   );
   if (!isDirectoryStat(stat) || !hasFileIdentity(stat))
-    return err(
-      decompileInputError(
-        "output_directory",
-        "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export.",
-      ),
-    );
+    return err(functionsDirectoryIdentityError());
   resources.ownFunctionsDirectory(stat);
   // umask can clear bits, and a parent setgid bit is inherited, so mkdir's
   // 0700 is not always the mode on disk. macOS virtiofs shares assign a new
@@ -671,10 +679,8 @@ const prepareFunctionsDirectory = async (
   );
   if (secured !== undefined)
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The functions directory could not be secured.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const repaired = await lstat(directory, { bigint: true }).catch(
@@ -685,13 +691,7 @@ const prepareFunctionsDirectory = async (
     !hasFileIdentity(repaired) ||
     repaired.dev !== stat.dev
   )
-    return err(
-      decompileInputError(
-        "output_directory",
-        "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export.",
-      ),
-    );
+    return err(functionsDirectoryIdentityError());
   resources.ownFunctionsDirectory(repaired);
   return ok(undefined);
 };
@@ -733,11 +733,7 @@ const seedJournal = async (
     );
   if (seeded) return opened;
   return err(
-    decompileInputError(
-      "output_directory",
-      "The decompile journal could not be created.",
-      "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
-    ),
+    outputDirectoryAccessError("The decompile journal could not be created."),
   );
 };
 
@@ -762,10 +758,8 @@ const openJournal = async (
   return isFileHandle(handle)
     ? ok(handle)
     : err(
-        decompileInputError(
-          "output_directory",
+        outputDirectoryAccessError(
           "The decompile journal could not be opened.",
-          "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
         ),
       );
 };
@@ -789,11 +783,7 @@ const journalReadError = (cause: unknown): AnalysisInputError =>
         "Resume requires decompile-journal.jsonl in the output directory. An export stopped before its journal was written has no functions to keep; choose a new output directory, or remove this one if it is yours.",
         "Choose a new output_directory, or remove this one if it is yours, then retry.",
       )
-    : decompileInputError(
-        "output_directory",
-        "The decompile journal could not be read.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
-      );
+    : outputDirectoryAccessError("The decompile journal could not be read.");
 
 const readJournal = async (
   root: string,
@@ -1088,10 +1078,8 @@ const acquireExportLease = async (
   );
   if (!isDirectoryStat(stat) || !hasFileIdentity(stat))
     return err(
-      decompileInputError(
-        "output_directory",
+      outputDirectoryAccessError(
         "The output directory could not be inspected.",
-        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const leaseResources = new ArtifactResourceScope();
@@ -1110,13 +1098,11 @@ const acquireExportLease = async (
     return acquisition.acquired
       ? ok({ lease: acquisition.lease, identity: stat })
       : err(
-          new AnalysisResourceConstraintError(
+          occupiedHostCapacityConstraint(
             "decompile_all",
-            "capacity",
             `another decompile_all run (process ${acquisition.owner.processId.toString()}) is using this output directory`,
             { holder_process_id: acquisition.owner.processId },
             {
-              retryable: true,
               remediationAction:
                 "Wait for the other decompile_all run on this output directory to finish, then retry with resume.",
             },
@@ -1211,9 +1197,34 @@ const hasFileIdentity = (
   typeof value.dev === "bigint" &&
   typeof value.ino === "bigint";
 
+export const INDEX_CHUNK_CHARACTERS = 1 << 20;
+
+/**
+ * The text of `JSON.stringify(index, null, 2)` plus a newline, in chunks. A
+ * large export's index exceeds the engine's maximum string length, so the
+ * whole index is never built as one string.
+ */
+function* formatIndex(index: DecompileDirectoryIndex): Generator<string> {
+  const { functions, ...rest } = index;
+  const head = JSON.stringify({ ...rest, functions: [] }, null, 2);
+  if (functions.length === 0) {
+    yield `${head}\n`;
+    return;
+  }
+  let chunk = `${head.slice(0, -"[]\n}".length)}[\n`;
+  for (const [position, record] of functions.entries()) {
+    const text = JSON.stringify(record, null, 2).replaceAll("\n", "\n    ");
+    chunk += `${position === 0 ? "" : ",\n"}    ${text}`;
+    if (chunk.length < INDEX_CHUNK_CHARACTERS) continue;
+    yield chunk;
+    chunk = "";
+  }
+  yield `${chunk}\n  ]\n}\n`;
+}
+
 const writeOwnedIndex = async (
   root: string,
-  text: string,
+  text: Iterable<string>,
   resources: ExportResources,
 ): Promise<Result<void, AnalysisError>> => {
   try {

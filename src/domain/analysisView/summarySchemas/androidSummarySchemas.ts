@@ -11,6 +11,7 @@ import {
 import {
   producerSummarySchema,
   viewResultBaseFields,
+  viewPageVariants,
 } from "../analysisViewBase.js";
 import { androidJniSummarySchema } from "../androidJniView.js";
 import {
@@ -163,23 +164,13 @@ const classPage = <View extends z.ZodType, Row extends z.ZodType>(
   });
 
 /** Dispatch by kind and validate each member page against its selected facet. */
-export const androidClassPageViewResultSchema = z
-  .object({ kind: classPageBase.kind })
-  .passthrough()
-  .pipe(
-    z.union([
-      classPage(
-        androidClassMethodsViewRequestSchema,
-        androidClassMethodRowSchema,
-      ),
-      classPage(
-        androidClassFieldsViewRequestSchema,
-        androidClassFieldRowSchema,
-      ),
-      classPage(androidClassInnerClassesViewRequestSchema, z.string()),
-      classPage(
-        androidClassMappingSymbolsViewRequestSchema,
-        androidClassMappingSymbolRowSchema,
-      ),
-    ]),
-  );
+export const androidClassPageViewResultSchema = viewPageVariants(
+  classPageBase.kind,
+  classPage(androidClassMethodsViewRequestSchema, androidClassMethodRowSchema),
+  classPage(androidClassFieldsViewRequestSchema, androidClassFieldRowSchema),
+  classPage(androidClassInnerClassesViewRequestSchema, z.string()),
+  classPage(
+    androidClassMappingSymbolsViewRequestSchema,
+    androidClassMappingSymbolRowSchema,
+  ),
+);
