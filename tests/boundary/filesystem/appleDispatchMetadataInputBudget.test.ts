@@ -133,7 +133,7 @@ it("refuses files above the default without opt-in and points past the maximum t
     });
     expect(projected.remediation.action).toContain(action);
     if (size <= MAXIMUM_DISPATCH_METADATA_INPUT_BYTES) {
-      expect(projected.details.limit).toMatchObject({ required_value: size });
+      expect(projected.details?.limit).toMatchObject({ required_value: size });
     } else {
       expect(projected.details).not.toHaveProperty("limit");
     }
