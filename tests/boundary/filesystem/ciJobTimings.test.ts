@@ -429,12 +429,17 @@ it("excludes rolled dates from queue and step metrics while retaining valid exec
   const fixture = await completedJobFixture("calendar", {
     created_at: invalid,
     started_at: start,
-    completed_at: "2026-03-01T00:00:11Z",
+    completed_at: "2026-03-01T00:00:21Z",
     steps: [
       {
-        name: "Install dependencies",
+        name: "Install dependencies (npm ci)",
         started_at: invalid,
         completed_at: start,
+      },
+      {
+        name: "Install dependencies (npm ci)",
+        started_at: start,
+        completed_at: "2026-03-01T00:00:21Z",
       },
     ],
   });
@@ -445,12 +450,14 @@ it("excludes rolled dates from queue and step metrics while retaining valid exec
   expect(report.jobs[0]).toMatchObject({
     createdAt: invalid,
     queue: { seconds: null, reason: "invalid timestamp" },
-    execution: { seconds: 1 },
-    steps: [
-      expect.objectContaining({
-        duration: { seconds: null, reason: "invalid timestamp" },
-      }),
-    ],
+    execution: { seconds: 11 },
   });
+  expect(report.stepCosts.npmCi).toMatchObject([
+    { duration: { seconds: null, reason: "invalid timestamp" } },
+    { duration: { seconds: 11 } },
+  ]);
+  expect(await readFile(fixture.summary, "utf8")).toContain(
+    "| npmCi | 2 | 11 | 1 |",
+  );
   expect(report.aggregates.queueSeconds.count).toBe(0);
 });
