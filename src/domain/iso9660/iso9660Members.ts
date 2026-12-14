@@ -7,7 +7,6 @@ import { win32 } from "node:path";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { unpairedSurrogateIndex } from "../../kernel/hasUnpairedSurrogate.js";
 import { logicalPathNfc } from "../artifactIdentity.js";
-import { admitsCanonicalPathSyntax } from "../artifactPathSyntax.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import {
   extentOf,
@@ -280,8 +279,8 @@ const unsafeSegment = (name: string): boolean =>
   name === "." ||
   name === ".." ||
   name.includes("/") ||
-  hasControlCharacter(name) ||
-  !admitsCanonicalPathSyntax(name);
+  name.includes("\\") ||
+  hasControlCharacter(name);
 
 /**
  * A path segment for one member. Names with a separator, NUL or control
