@@ -627,6 +627,38 @@ export const createOwnedJavaScriptSemanticGraphUnknown = (
     createJavaScriptSemanticGraphUnknown(input, evidenceContexts),
   );
 
+/** Rebind an unknown frontier's node references when application fitting drops unretained nodes. */
+export const rebindJavaScriptSemanticGraphUnknown = (
+  unknown: JavaScriptSemanticGraphUnknown,
+  retainedNodeIds: { has(id: string): boolean },
+): JavaScriptSemanticGraphUnknown => {
+  const nodeId =
+    unknown.node_id !== null && retainedNodeIds.has(unknown.node_id)
+      ? unknown.node_id
+      : null;
+  const candidateNodeIds = unknown.candidate_node_ids.filter((id) =>
+    retainedNodeIds.has(id),
+  );
+  if (
+    nodeId === unknown.node_id &&
+    candidateNodeIds.length === unknown.candidate_node_ids.length
+  )
+    return unknown;
+  const semantic = {
+    node_id: nodeId,
+    family: unknown.family,
+    relation_kinds: uniqueSorted(unknown.relation_kinds),
+    reason: unknown.reason,
+    detail: unknown.detail,
+    candidate_node_ids: uniqueSorted(candidateNodeIds),
+    evidence: unknown.evidence,
+  };
+  return sealSemanticUnknown({
+    ...semantic,
+    unknown_id: `jsrg_unknown_${digestCanonicalValue(semantic, "JavaScript semantic graph")}`,
+  });
+};
+
 const fingerprintComponentsDigest = (
   components: JavaScriptSemanticFingerprint["components"],
 ): string => digestCanonicalValue(components, "JavaScript semantic graph");
