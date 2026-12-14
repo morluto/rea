@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { BinaryReader } from "../binaryContainer.js";
 import { scanElfDynamicTables } from "./firmwareElfDynamicProbe.js";
 import { scanFirmwareArchitectureCandidates } from "./firmwareArchitectureScanner.js";
 
@@ -660,4 +661,146 @@ it("validates shared long string suffixes without rescanning them per symbol", a
   // Input windows are visited a bounded number of times, independent of how
   // many symbol offsets refer into the same long printable suffix.
   expect(checkpoints).toBeLessThan(10 * (Math.ceil(bytes.length / 65536) + 1));
+});
+
+/** Literal dynamic entries with addresses too far apart for a decoded load base. */
+const rawDynamicTable = (
+  elfClass: 32 | 64,
+  little: boolean,
+  extra: readonly (readonly [bigint, bigint])[] = [],
+  start = 0,
+  size = 256,
+) => {
+  const width = elfClass / 8;
+  const stride = width * 2;
+  const entries: readonly (readonly [bigint, bigint])[] = [
+    [6n, 0x100000n],
+    [5n, 0x200000n],
+    [10n, 16n],
+    [11n, elfClass === 64 ? 24n : 16n],
+    ...extra,
+    [0n, 123n],
+  ];
+  const bytes = Buffer.alloc(
+    Math.max(size, start + entries.length * stride),
+    255,
+  );
+  const write = (at: number, value: bigint) => {
+    if (width === 8) {
+      if (little) bytes.writeBigUInt64LE(value, at);
+      else bytes.writeBigUInt64BE(value, at);
+    } else if (little) bytes.writeUInt32LE(Number(value), at);
+    else bytes.writeUInt32BE(Number(value), at);
+  };
+  entries.forEach(([tag, value], index) => {
+    write(start + index * stride, tag);
+    write(start + index * stride + width, value);
+  });
+  return { bytes, write, stride, width };
+};
+
+it("decodes overlapping rejected dynamic candidates with bounded linear reads", async () => {
+  for (const size of [8192, 16384]) {
+    const bytes = Buffer.alloc(size);
+    for (let at = 0; at < size; at += 8) bytes.writeBigUInt64LE(1n, at);
+    const u32 = vi.spyOn(BinaryReader.prototype, "u32");
+    const word = vi.spyOn(BinaryReader.prototype, "word");
+    try {
+      expect((await scanElfDynamicTables(bytes, size)).total).toBe(0);
+      expect(
+        u32.mock.calls.length + word.mock.calls.length,
+      ).toBeLessThanOrEqual(4 * size + 32);
+    } finally {
+      u32.mockRestore();
+      word.mockRestore();
+    }
+  }
+});
+
+it("recognizes valid suffixes and preserves the 512-entry boundary in every layout", async () => {
+  for (const elfClass of [32, 64] as const)
+    for (const little of [false, true]) {
+      const matches = async (fixture: ReturnType<typeof rawDynamicTable>) =>
+        (
+          await scanElfDynamicTables(fixture.bytes, fixture.bytes.length)
+        ).items.some(
+          (item) =>
+            item.file_offset === 0 &&
+            item.elf_class === elfClass &&
+            item.byte_order === (little ? "little" : "big"),
+        );
+      expect(await matches(rawDynamicTable(elfClass, little))).toBe(true);
+      expect(
+        await matches(rawDynamicTable(elfClass, little, [[6n, 0x100000n]])),
+      ).toBe(false);
+      const invalidSize = rawDynamicTable(elfClass, little);
+      invalidSize.write(3 * invalidSize.stride + invalidSize.width, 99n);
+      expect(await matches(invalidSize)).toBe(false);
+      expect(
+        await matches(
+          rawDynamicTable(
+            elfClass,
+            little,
+            Array.from({ length: 507 }, () => [1n, 1n] as const),
+            0,
+            0,
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        await matches(
+          rawDynamicTable(
+            elfClass,
+            little,
+            Array.from({ length: 508 }, () => [1n, 1n] as const),
+            0,
+            0,
+          ),
+        ),
+      ).toBe(false);
+      const prefix = rawDynamicTable(elfClass, little);
+      const suffix = rawDynamicTable(elfClass, little, [], 0, 0);
+      const bytes = Buffer.alloc(8192 + suffix.bytes.length, 255);
+      for (let at = 0; at < 8192; at += prefix.stride)
+        prefix.bytes.copy(bytes, at, 0, prefix.stride);
+      suffix.bytes.copy(bytes, 8192);
+      expect(
+        (await scanElfDynamicTables(bytes, bytes.length)).items.some(
+          (item) => item.file_offset === 8192 && item.elf_class === elfClass,
+        ),
+      ).toBe(true);
+    }
+});
+
+it("retains tables whose string range lies beyond the scanned prefix", async () => {
+  const { bytes, write } = rawDynamicTable(32, true, [], 4, 64);
+  write(24, 128n);
+  const report = await scanElfDynamicTables(bytes, 256);
+  expect(report.items).toMatchObject([
+    { file_offset: 4, load_base_candidates: [] },
+  ]);
+  for (const invalid of [0n, 257n]) {
+    write(24, invalid);
+    expect((await scanElfDynamicTables(bytes, 256)).total).toBe(0);
+  }
+});
+
+it("observes queued cancellation when consecutive tables jump across checkpoints", async () => {
+  const table = rawDynamicTable(32, true, [], 0, 0).bytes;
+  const bytes = Buffer.alloc(4 + 2000 * table.length, 255);
+  for (let index = 0; index < 2000; index++)
+    table.copy(bytes, 4 + index * table.length);
+  const reason = new Error("queued dynamic-table cancellation");
+  let cancelled = false;
+  const pending = scanElfDynamicTables(bytes, bytes.length, () => {
+    if (cancelled) throw reason;
+  });
+  setImmediate(() => {
+    cancelled = true;
+  });
+  await expect(pending).rejects.toBe(reason);
+  const complete = await scanElfDynamicTables(bytes, bytes.length);
+  expect(complete.total).toBe(2000);
+  expect(complete.items).toHaveLength(8);
+  expect(complete.omitted).toBe(1992);
 });

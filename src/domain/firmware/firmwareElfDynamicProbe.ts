@@ -1,4 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
+import { FifoQueue } from "../../kernel/FifoQueue.js";
 import {
   ELF_ANDROID_PACKED_RELOCATION_TABLES,
   readElfRelocationEntryAt,
@@ -203,50 +204,111 @@ interface DynamicEntry {
   readonly value: bigint;
 }
 
-/**
- * Read a terminated dynamic table at `offset`, or undefined when the words
- * there are not one. A table must name its symbol and string tables, give the
- * string table size and declare the symbol entry size of its class.
- */
-const readDynamicTable = (
+type RequiredDynamicCounts = [number, number, number, number];
+
+interface CachedDynamicEntry {
+  readonly offset: number;
+  readonly entry: DynamicEntry | undefined;
+  readonly stop: "null" | "invalid" | undefined;
+  readonly requiredBefore: Readonly<RequiredDynamicCounts>;
+}
+
+interface DynamicTableWindow {
+  nextOffset: number;
+  readonly required: RequiredDynamicCounts;
+  readonly entries: FifoQueue<CachedDynamicEntry>;
+  readonly stops: FifoQueue<CachedDynamicEntry>;
+}
+
+const REQUIRED_DYNAMIC_TAG_INDEX = new Map<number, 0 | 1 | 2 | 3>([
+  [DT_SYMTAB, 0],
+  [DT_STRTAB, 1],
+  [DT_STRSZ, 2],
+  [DT_SYMENT, 3],
+]);
+
+/** Reuse bounded decoded windows across overlapping candidate starts. */
+const createDynamicTableRecognizer = (
   bytes: Buffer,
-  offset: number,
-  layout: Layout,
-): DynamicEntry[] | undefined => {
-  const half = layout.dyn / 2;
-  const entries: DynamicEntry[] = [];
-  const seen = new Set<number>();
-  for (let index = 0; index < MAX_DYNAMIC_ENTRIES; index += 1) {
-    const at = offset + index * layout.dyn;
-    if (at + layout.dyn > bytes.length) return undefined;
-    const tag = tagAt(bytes, at, layout);
-    if (tag === undefined) return undefined;
-    if (tag === DT_NULL) {
-      if (
-        !seen.has(DT_SYMTAB) ||
-        !seen.has(DT_STRTAB) ||
-        !seen.has(DT_STRSZ) ||
-        !seen.has(DT_SYMENT)
-      )
-        return undefined;
-      return entries;
+  fileBytes: number,
+): ((offset: number, layout: Layout) => DynamicEntry[] | undefined) => {
+  const windows = new Map<Layout, Map<number, DynamicTableWindow>>();
+  const requiredIndices = [0, 1, 2, 3] as const;
+  const maximumStringBytes = BigInt(fileBytes);
+  return (offset, layout) => {
+    let alignments = windows.get(layout);
+    if (alignments === undefined) {
+      alignments = new Map();
+      windows.set(layout, alignments);
     }
-    const value = word(bytes, at + half, layout);
-    if (
-      seen.has(tag) &&
-      (tag === DT_SYMTAB ||
-        tag === DT_STRTAB ||
-        tag === DT_STRSZ ||
-        tag === DT_SYMENT)
-    )
-      return undefined;
-    if (tag === DT_SYMENT && value !== BigInt(layout.sym)) return undefined;
-    if (tag === DT_STRSZ && (value === 0n || value > BigInt(bytes.length)))
-      return undefined;
-    seen.add(tag);
-    entries.push({ tag, value });
-  }
-  return undefined;
+    const alignment = offset % layout.dyn;
+    let window = alignments.get(alignment);
+    if (window === undefined || offset > window.nextOffset) {
+      window = {
+        nextOffset: offset,
+        required: [0, 0, 0, 0],
+        entries: new FifoQueue<CachedDynamicEntry>(),
+        stops: new FifoQueue<CachedDynamicEntry>(),
+      };
+      alignments.set(alignment, window);
+    }
+    while ((window.entries.peek()?.offset ?? Infinity) < offset)
+      window.entries.shift();
+    while ((window.stops.peek()?.offset ?? Infinity) < offset)
+      window.stops.shift();
+    const end = offset + MAX_DYNAMIC_ENTRIES * layout.dyn;
+    while (window.nextOffset < end) {
+      const at = window.nextOffset;
+      const requiredBefore: RequiredDynamicCounts = [...window.required];
+      let entry: DynamicEntry | undefined;
+      let stop: CachedDynamicEntry["stop"];
+      if (at + layout.dyn > bytes.length) {
+        stop = "invalid";
+      } else {
+        const tag = tagAt(bytes, at, layout);
+        if (tag === undefined) stop = "invalid";
+        else if (tag === DT_NULL) {
+          // DT_NULL terminates a table regardless of its value word.
+          stop = "null";
+        } else {
+          const value = word(bytes, at + layout.dyn / 2, layout);
+          if (
+            (tag === DT_SYMENT && value !== BigInt(layout.sym)) ||
+            (tag === DT_STRSZ && (value === 0n || value > maximumStringBytes))
+          )
+            stop = "invalid";
+          else {
+            entry = { tag, value };
+            const index = REQUIRED_DYNAMIC_TAG_INDEX.get(tag);
+            if (index !== undefined) window.required[index] += 1;
+          }
+        }
+      }
+      const cached: CachedDynamicEntry = {
+        offset: at,
+        entry,
+        stop,
+        requiredBefore,
+      };
+      window.entries.push(cached);
+      if (stop !== undefined) window.stops.push(cached);
+      window.nextOffset += layout.dyn;
+    }
+    const first = window.entries.peek();
+    const terminal = window.stops.peek();
+    if (first === undefined || terminal?.stop !== "null") return undefined;
+    for (const index of requiredIndices)
+      if (terminal.requiredBefore[index] - first.requiredBefore[index] !== 1)
+        return undefined;
+    // Rejected candidates need no materialized entry list.
+    const entries: DynamicEntry[] = [];
+    for (const cached of window.entries.toArray()) {
+      if (cached.offset === terminal.offset) break;
+      if (cached.entry === undefined) return undefined;
+      entries.push(cached.entry);
+    }
+    return entries;
+  };
 };
 
 const entryValue = (
@@ -919,16 +981,21 @@ export const scanElfDynamicTables = async (
   const tables: ElfDynamicTable[] = [];
   let total = 0;
   const layouts = layoutsOf(bytes);
+  const readDynamicTable = createDynamicTableRecognizer(bytes, fileBytes);
   let offset = 0;
+  let nextPauseAt = 0x10000;
   while (offset + 8 <= bytes.length) {
-    if (offset !== 0 && (offset & 0xffff) === 0) await pause();
+    if (offset >= nextPauseAt) {
+      await pause();
+      nextPauseAt = offset + 0x10000;
+    }
     if (!mayStartTable(bytes, offset)) {
       offset += 4;
       continue;
     }
     let matched: { layout: Layout; entries: DynamicEntry[] } | undefined;
     for (const layout of layouts) {
-      const entries = readDynamicTable(bytes, offset, layout);
+      const entries = readDynamicTable(offset, layout);
       if (entries !== undefined) {
         matched = { layout, entries };
         break;
