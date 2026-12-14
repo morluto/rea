@@ -382,6 +382,7 @@ describe("PostgREST RPC and edge-function write linking in environment export", 
       role: "filter",
       field: "list_id",
       syntax: "postgrest",
+      observed_types: ["string"],
     });
 
     const rpcPlan = state.writes.find(
@@ -674,3 +675,24 @@ it.each([
     ).toBe(learns);
   },
 );
+
+it("retains numeric field observations independently of PostgREST query text", () => {
+  const state = extractState([
+    {
+      method: "GET",
+      path: "/rest/v1/items?select=*&list_id=eq.7",
+      responseBody: [{ id: "item-0001", list_id: 7, title: "Milk" }],
+      startMs: 1000,
+    },
+  ]);
+  const view = state.views.find(
+    (entry) => entry.shape === "list" && entry.type === "/rest/v1/items",
+  );
+  if (view?.shape !== "list") throw new Error("Expected list view");
+  expect(view.query?.parameters.list_id).toEqual({
+    role: "filter",
+    field: "list_id",
+    syntax: "postgrest",
+    observed_types: ["integer"],
+  });
+});
