@@ -1,3 +1,4 @@
+import { analysisErrorRemediationAction } from "../domain/analysisErrorPresentation.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
@@ -511,8 +512,8 @@ export const parseWabtInterface = (
     if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
     result.state = "partial";
     result.issues.push(cause.message);
-    if (cause.remediationAction !== undefined)
-      result.issues.push(cause.remediationAction);
+    const remediation = analysisErrorRemediationAction(cause);
+    if (remediation !== undefined) result.issues.push(remediation);
     return result;
   }
 };
