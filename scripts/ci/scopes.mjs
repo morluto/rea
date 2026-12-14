@@ -1,7 +1,26 @@
-// These boundaries require native Windows launch verification even where
-// broad process ownership would otherwise suppress host fanout on the fast tier.
-export const WINDOWS_EXECUTABLE_SELECTION_INPUTS = [
-  "src/process/WindowsExecutable*.ts",
+// These owners dispatch to native process controls. Select the hosts before
+// the fast tier narrows shared paths to a single owner.
+const NATIVE_PROCESS_INPUTS = [
+  "src/platform/HostPlatform.ts",
+  "src/process/OwnedCommand.ts",
+  "src/process/ProviderProcess.ts",
+  "src/process/ProcessOwnership.ts",
+  "src/process/ProcessOwnershipObservation.ts",
+  "src/providers/ownedProcessAvailability.ts",
+  "src/process/capture/ProcessCaptureCapability.ts",
+];
+const DARWIN_PROCESS_INPUTS = [
+  ...NATIVE_PROCESS_INPUTS,
+  "src/process/Darwin*.ts",
+  "src/process/ProcessRunTokenObservations.ts",
+  "src/process/capture/ProcessCaptureLifecycle.ts",
+  "src/process/capture/ProcessHarness.ts",
+];
+const WINDOWS_PROCESS_INPUTS = [
+  ...NATIVE_PROCESS_INPUTS,
+  "src/process/Windows*.ts",
+  "src/process/JavaScriptWorkerMemoryLimit.ts",
+  "src/process/PrivateRuntimeRoot.ts",
   "src/adb/AdbConfiguration.ts",
   "src/apktool/ApktoolConfiguration.ts",
   "src/application/UpdateCommandRunner.ts",
@@ -178,6 +197,7 @@ const PATH_SCOPES = {
   ],
   // Apple artifact CLI/MCP lane on macOS, including its focused regressions.
   apple: [
+    ...DARWIN_PROCESS_INPUTS,
     "src/artifacts/InesArtifactReader.ts",
     "src/domain/inesContainer.ts",
     "tests/fixtures/ines.ts",
@@ -285,7 +305,9 @@ const PATH_SCOPES = {
   ],
   // Four-host installed-package matrix and the Windows curated lane.
   package: [
-    ...WINDOWS_EXECUTABLE_SELECTION_INPUTS,
+    ...WINDOWS_PROCESS_INPUTS,
+    "src/application/DoctorDiagnostics.ts",
+    "src/ghidra/GhidraNativePlatform.ts",
     // Selected-file spelling requires the real Windows identity workflow.
     "src/application/binaryDiagnostics/ByteEntropyService.ts",
     "tests/acceptance/byteEntropyWindowsIdentity.test.ts",
@@ -447,7 +469,6 @@ const PATH_SCOPES = {
     "src/process/ProcessOwnership.part2.test.ts",
     "src/process/ProcessOwnership.part3.test.ts",
     "src/process/ProcessOwnership.validation.test.ts",
-    "src/process/WindowsBatchCommand.test.ts",
     "src/application/Update.test.ts",
     "tests/process-global/updateMaintenance.test.ts",
     "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
@@ -898,8 +919,12 @@ export const CI_LANES = {
   runtime: sameJobs([], ["windows-native-build", "package-e2e"]),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
     testInputs: true,
+    earlyInputs: WINDOWS_PROCESS_INPUTS,
   }),
-  apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], { testInputs: true }),
+  apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], {
+    testInputs: true,
+    earlyInputs: DARWIN_PROCESS_INPUTS,
+  }),
   fixtures: sameJobs([], ["conformance-fixtures"]),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),

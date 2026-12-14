@@ -1374,17 +1374,41 @@ it.each([
     ".github/workflows/website-pages.yml",
     { code: false, website: true, package: false },
   ],
-  [
-    "src/process/ProviderProcess.ts",
+  ...scopeCases(
     {
       code: true,
       runtime: true,
-      package: false,
+      package: true,
+      apple: true,
       evm: false,
       browser: false,
       sqlite: false,
     },
-  ],
+    "src/platform/HostPlatform.ts",
+    "src/process/ProviderProcess.ts",
+    "src/process/OwnedCommand.ts",
+    "src/process/ProcessOwnership.ts",
+    "src/process/ProcessOwnershipObservation.ts",
+    "src/providers/ownedProcessAvailability.ts",
+    "src/process/capture/ProcessCaptureCapability.ts",
+  ),
+  ...scopeCases(
+    { code: true, runtime: true, apple: true, package: false },
+    "src/process/DarwinProcessRunTokenReader.ts",
+    "src/process/DarwinHelperCache.ts",
+    "src/process/ProcessRunTokenObservations.ts",
+    "src/process/capture/ProcessCaptureLifecycle.ts",
+    "src/process/capture/ProcessHarness.ts",
+  ),
+  ...scopeCases(
+    { code: true, runtime: true, package: true, apple: false },
+    "src/process/WindowsAuthority.ts",
+    "src/process/JavaScriptWorkerMemoryLimit.ts",
+    "src/process/PrivateRuntimeRoot.ts",
+    "src/process/WindowsBatchCommand.ts",
+    "src/application/DoctorDiagnostics.ts",
+    "src/ghidra/GhidraNativePlatform.ts",
+  ),
   [
     "package-lock.json",
     {
@@ -1684,16 +1708,6 @@ it.each([
     "tests/boundary/mcp/serverLifecycleMcp.test.ts",
     { code: true, sqlite: true },
   ],
-  [
-    "src/process/OwnedCommand.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
   // One lane names it; others reach it only through `src/process/**`.
   [
     "src/process/RegularFileRead.ts",
@@ -1725,6 +1739,7 @@ it.each([
       package: false,
       browser: false,
     },
+    "src/process/ProviderDeadline.ts",
     "src/server/createServer.ts",
     "src/contracts/toolContracts.ts",
   ),
