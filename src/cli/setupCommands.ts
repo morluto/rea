@@ -10,12 +10,17 @@ import {
 } from "../domain/doctorProviderIds.js";
 import {
   isSetupFailure,
+  DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS,
   type SetupOptions,
 } from "../application/SetupTypes.js";
 import { isUninstallFailure } from "../application/UninstallFailure.js";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import {
+  MAX_NODE_TIMER_DELAY_MS,
+  timerDurationMsSchema,
+} from "../domain/analysisResourceLimits.js";
 import {
   mcpToolFamiliesSchema,
   toolFamiliesConstraint,
@@ -141,6 +146,11 @@ const registerSetupCommand = (
         .optional()
         .describe(
           "Python environment to connect for analysis tools (standard, uv, or none)",
+        ),
+      pythonDiscoveryTimeoutMs: timerDurationMsSchema
+        .default(DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS)
+        .describe(
+          "Deadline for uv Python discovery in milliseconds; default 5000",
         ),
       quick: z
         .boolean()
@@ -311,6 +321,7 @@ interface SetupCommandOptions {
   readonly accessible: boolean;
   readonly runtime?: "node" | "bun" | undefined;
   readonly pythonRunner?: "standard" | "uv" | "none" | undefined;
+  readonly pythonDiscoveryTimeoutMs?: number | undefined;
   readonly quick: boolean;
   readonly custom: boolean;
 }
@@ -373,7 +384,33 @@ const runSetupCommand = async (
   if (selectedPythonRunner === "uv") {
     const { resolveUvPythonPath } =
       await import("../application/SetupPythonEnvironment.js");
-    uvPythonPath = resolveUvPythonPath(environment);
+    const discovered = resolveUvPythonPath(
+      environment,
+      HOST_PLATFORM.platform,
+      options.pythonDiscoveryTimeoutMs ??
+        DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS,
+    );
+    if (!discovered.ok) {
+      const failure = discovered.error;
+      const reason =
+        failure.kind === "timeout"
+          ? "uv Python discovery timed out after " +
+            String(failure.timeoutMs) +
+            " ms."
+          : failure.kind === "invalid_timeout"
+            ? "The Python discovery deadline is invalid."
+            : "The selected uv Python interpreter is unavailable.";
+      const remediationAction =
+        failure.kind === "timeout" &&
+        failure.timeoutMs < MAX_NODE_TIMER_DELAY_MS
+          ? "Retry with a larger --python-discovery-timeout-ms value, or set REA_PWNTOOLS_PYTHON to a valid interpreter."
+          : "Set REA_PWNTOOLS_PYTHON to a valid interpreter, or use --python-runner standard.";
+      throw new ConfigurationError(reason, {
+        userMessage: reason,
+        remediationAction,
+      });
+    }
+    uvPythonPath = discovered.value;
   }
 
   const [{ runSetup }, { systemSetupHost }, { createSystemDoctorHost }] =

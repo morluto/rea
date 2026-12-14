@@ -23,6 +23,9 @@ import type {
 } from "./SetupInstallFailure.js";
 import type { JavaScriptRuntime } from "../domain/runtimeVersion.js";
 
+/** Default deadline for the CLI's optional uv Python lookup. */
+export const DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS = 5_000;
+
 /** Exact non-secret provider variables propagated into managed registrations. */
 export type SetupProviderEnvironment = Readonly<Record<string, string>>;
 

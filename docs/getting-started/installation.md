@@ -63,6 +63,18 @@ For the latest published release, use `npx rea-agents@latest setup`.
 [Package-runner and global-installation options](#package-runners-and-global-installation)
 cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 
+When you select the uv Python runner, setup allows 5,000 ms for interpreter
+discovery. Use --python-discovery-timeout-ms with a positive whole number to
+allow a slower lookup, for example:
+
+```bash
+npx rea-agents setup --python-runner uv --python-discovery-timeout-ms 15000
+```
+
+The deadline applies only to this setup invocation. A timeout reports the
+effective deadline before any setup changes are applied. An explicitly selected
+REA_PWNTOOLS_PYTHON interpreter bypasses uv discovery.
+
 ## Review setup changes
 
 `rea setup` first offers the supported agents in a multi-select. Existing REA

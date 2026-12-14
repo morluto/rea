@@ -8,6 +8,8 @@ import {
   isRegularFileSync,
 } from "../filesystem/regularFileProbe.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { timerDurationMsSchema } from "../domain/analysisResourceLimits.js";
+import { DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS } from "./SetupTypes.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { findExecutableOnPath } from "../process/executableSearch.js";
 
@@ -38,20 +40,29 @@ const findUvInDirectories = (
   return undefined;
 };
 
+export type UvPythonDiscoveryFailure =
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "invalid_timeout" }
+  | { readonly kind: "timeout"; readonly timeoutMs: number };
+
 /**
  * Resolve an absolute Python executable managed or discoverable via `uv`.
- * Returns undefined when `uv` or its Python is unavailable.
+ * Preserve an unavailable interpreter separately from a lookup deadline.
  */
 export const resolveUvPythonPath = (
   environment: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
-): string | undefined => {
+  timeoutMs = DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS,
+): Result<string, UvPythonDiscoveryFailure> => {
   // Only an explicit uv choice calls discovery; a prior none choice may be replaced.
   const selected = environment.REA_PWNTOOLS_PYTHON;
   if (selected !== undefined && selected !== "")
     return validateSetupPythonExecutable(selected, platform).ok
-      ? selected
-      : undefined;
+      ? ok(selected)
+      : err({ kind: "unavailable" });
+
+  const timeout = timerDurationMsSchema.safeParse(timeoutMs);
+  if (!timeout.success) return err({ kind: "invalid_timeout" });
 
   const userProfile = environment.USERPROFILE ?? environment.HOME ?? "";
   const fallbacks =
@@ -66,19 +77,25 @@ export const resolveUvPythonPath = (
   const uvBinary =
     findExecutableOnPath("uv", environment, platform) ??
     findUvInDirectories(fallbacks, platform);
-  if (uvBinary === undefined) return undefined;
+  if (uvBinary === undefined) return err({ kind: "unavailable" });
 
   try {
     const output = execFileSync(uvBinary, ["python", "find"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5000,
+      timeout: timeout.data,
       env: environment as NodeJS.ProcessEnv,
     }).trim();
-    if (validateSetupPythonExecutable(output, platform).ok) return output;
-  } catch {
-    // uv not working or no python installed under uv.
+    if (validateSetupPythonExecutable(output, platform).ok) return ok(output);
+  } catch (cause: unknown) {
+    if (
+      typeof cause === "object" &&
+      cause !== null &&
+      "code" in cause &&
+      cause.code === "ETIMEDOUT"
+    )
+      return err({ kind: "timeout", timeoutMs: timeout.data });
   }
 
-  return undefined;
+  return err({ kind: "unavailable" });
 };
