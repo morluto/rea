@@ -11,7 +11,8 @@ import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
  * The walker reports hunks, relocation counts, symbol names and debug
  * presence. It does not apply relocations or join hunks into one image.
  *
- * Block type ids ignore bits 29-31 (advisory, chip, fast). A header size
+ * Bit 29 marks a length-prefixed advisory record with opaque payload.
+ * Other block type ids ignore memory bits 30-31 (chip, fast). A header size
  * word and an object-file code, data or BSS type word use bits 31-30 as
  * memory. Bits `11` consume the next longword as raw memory flags. Header
  * size bits 29-0 are the size in longwords. Load-file block types do not
@@ -310,7 +311,9 @@ const objectUnitDecision = (
   const named = spanPastPrefix(prefix, fileSize, nameEnd + 4);
   if (named?.state !== "recognized") return named;
   const block = readWord(prefix, nameEnd);
-  return block !== undefined && OBJECT_BLOCKS.has(block & HUNK_TYPE_MASK)
+  return block !== undefined &&
+    ((block & HUNKF_ADVISORY) !== 0 ||
+      OBJECT_BLOCKS.has(block & HUNK_TYPE_MASK))
     ? { state: "recognized" }
     : undefined;
 };
@@ -703,14 +706,22 @@ class AmigaHunkParser {
     if (this.hunks.length === 0 || this.next !== this.hunks.length)
       return false;
     if (!this.fits(4)) return true;
-    const type = this.reader.u32(this.offset) & HUNK_TYPE_MASK;
-    return !isRecognizedHunkBlock(type);
+    const raw = this.reader.u32(this.offset);
+    return (
+      (raw & HUNKF_ADVISORY) === 0 &&
+      !isRecognizedHunkBlock(raw & HUNK_TYPE_MASK)
+    );
   }
 
   private dispatchBlock(): void {
     const blockOffset = this.offset;
     const raw = this.u32();
     if (raw === undefined) return;
+    // Advisory payloads have their own framing, even when the low bits name code.
+    if ((raw & HUNKF_ADVISORY) !== 0) {
+      this.skipAdvisory();
+      return;
+    }
     const type = raw & HUNK_TYPE_MASK;
     const flags = raw & ~HUNK_TYPE_MASK;
     if (type === HUNK_UNIT) {
@@ -752,6 +763,21 @@ class AmigaHunkParser {
       return;
     }
     this.unknownBlock(raw, blockOffset);
+  }
+
+  private skipAdvisory(): void {
+    const at = this.offset;
+    const longwords = this.u32();
+    if (longwords === undefined) {
+      this.failTruncated(at, "advisory length");
+      return;
+    }
+    const byteLength = longwords * 4;
+    if (!this.fits(byteLength)) {
+      this.failTruncated(this.offset, "advisory payload");
+      return;
+    }
+    this.offset += byteLength;
   }
 
   private beginUnit(raw: number, blockOffset: number): void {
@@ -1165,14 +1191,12 @@ class AmigaHunkParser {
   private unknownBlock(raw: number, blockOffset: number): void {
     const type = raw & HUNK_TYPE_MASK;
     const flags = raw & ~HUNK_TYPE_MASK;
-    const advisory =
-      flags !== 0
-        ? ` (block word 0x${(raw >>> 0).toString(16)}${(raw & HUNKF_ADVISORY) !== 0 ? ", advisory bit set" : ""})`
-        : "";
+    const flagDetails =
+      flags !== 0 ? ` (block word 0x${(raw >>> 0).toString(16)})` : "";
     this.note(
       "unknown-block",
       blockOffset,
-      `Unknown hunk block 0x${type.toString(16)} at offset ${blockOffset}${advisory}.`,
+      `Unknown hunk block 0x${type.toString(16)} at offset ${blockOffset}${flagDetails}.`,
     );
     // Bytes after an unsupported block were not examined, so a later
     // HUNK_END is unknown rather than absent.

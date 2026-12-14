@@ -581,7 +581,7 @@ it("stops at an unknown block and names its offset", () => {
       {
         type: "code",
         bytes: CODE,
-        unknownBeforeEnd: (HUNK_EXT | HUNKF_ADVISORY) >>> 0,
+        unknownBeforeEnd: HUNK_EXT,
       },
     ],
   });
@@ -590,10 +590,7 @@ it("stops at an unknown block and names its offset", () => {
     (item) => item.kind === "unknown-block",
   );
   expect(limitation?.detail).toContain(`offset ${limitation?.offset}`);
-  expect(limitation?.detail).toContain("advisory bit set");
-  expect(bytes.readUInt32BE(limitation?.offset ?? 0) >>> 0).toBe(
-    (HUNK_EXT | HUNKF_ADVISORY) >>> 0,
-  );
+  expect(bytes.readUInt32BE(limitation?.offset ?? 0) >>> 0).toBe(HUNK_EXT);
   expect(file.entries).toHaveLength(1);
   expect(file.limitations.map((item) => item.kind)).toEqual(["unknown-block"]);
 });
@@ -1184,4 +1181,60 @@ it("reports truncated file-level debug between load hunks", () => {
   expect(file.limitations.some(({ kind }) => kind === "missing-body")).toBe(
     false,
   );
+});
+
+it("skips advisory records without consuming or changing hunks", () => {
+  const words = (...values: number[]): Buffer => {
+    const bytes = Buffer.alloc(values.length * 4);
+    values.forEach((value, index) =>
+      bytes.writeUInt32BE(value >>> 0, index * 4),
+    );
+    return bytes;
+  };
+  for (const type of [0x3e9, 0x3f2, 0x1234]) {
+    const advisory = words(type | HUNKF_ADVISORY, 1, 0xdeadbeef);
+    const ordinary = amigaLoadFile({ hunks: [{ type: "code", bytes: CODE }] });
+    for (const at of [24, 36, 40]) {
+      const bytes = Buffer.concat([
+        ordinary.subarray(0, at),
+        advisory,
+        ordinary.subarray(at),
+      ]);
+      const file = parseAmigaHunk(bytes);
+      expect(file.limitations).toEqual([]);
+      expect(file.entries).toHaveLength(1);
+      const entry = file.entries[0];
+      expect(
+        bytes.subarray(entry?.byteOffset, (entry?.byteOffset ?? 0) + 4),
+      ).toEqual(CODE);
+      expect(file.hunks[0]?.debug).toBe(false);
+    }
+    const object = Buffer.concat([
+      words(0x3e7, 0),
+      advisory,
+      words(0x3e9, 1),
+      CODE,
+      words(0x3f2),
+    ]);
+    expect(hasAmigaHunkMagic(object)).toBe(true);
+    expect(parseAmigaHunk(object).limitations).toEqual([]);
+  }
+});
+
+it("accepts empty advisory records and preserves partial facts on truncation", () => {
+  const ordinary = amigaLoadFile({ hunks: [{ type: "code", bytes: CODE }] });
+  const record = (count?: number, payload = Buffer.alloc(0)): Buffer => {
+    const header = Buffer.alloc(count === undefined ? 4 : 8);
+    header.writeUInt32BE(HUNKF_ADVISORY | 0x1234);
+    if (count !== undefined) header.writeUInt32BE(count, 4);
+    return Buffer.concat([header, payload]);
+  };
+  expect(
+    parseAmigaHunk(Buffer.concat([ordinary, record(0)])).limitations,
+  ).toEqual([]);
+  for (const tail of [record(), record(2, CODE), record(0xffffffff)]) {
+    const file = parseAmigaHunk(Buffer.concat([ordinary, tail]));
+    expect(file.entries).toHaveLength(1);
+    expect(file.limitations.map((item) => item.kind)).toEqual(["truncated"]);
+  }
 });
