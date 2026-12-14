@@ -59,7 +59,7 @@ export const squirrelPackageBudgetLimit =
 
 export const inspectSquirrelPackageInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to a Squirrel.Windows Setup.exe, a -full or -delta .nupkg, or a RELEASES file",
+    "Absolute filesystem path to a Squirrel.Windows Setup.exe, a full or delta .nupkg, or a RELEASES file",
   ),
   max_file_bytes: parameterBudgetSchema(
     SQUIRREL_PACKAGE_BUDGETS.max_file_bytes,

@@ -2,7 +2,7 @@
 
 `inspect_squirrel_package` / `inspect-squirrel-package` reads a Windows app
 installer built with Squirrel.Windows (often an Electron app's `Setup.exe`), a
-release package (`*-full.nupkg` or `*-delta.nupkg`), or a `RELEASES` file. It
+release package (`.nupkg`), or a `RELEASES` file. It
 reports what the installer carries, which app is packaged, and whether the
 release list matches the package files next to it.
 
