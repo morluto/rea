@@ -333,3 +333,36 @@ boundedArchiveStreamCases(
   buildWxapkg,
   (path, admitted) => new WxapkgArtifactReader(path, admitted),
 );
+
+it("reclaims idle member capacity when an earlier listener stops abort propagation", async () => {
+  const reader = new WxapkgArtifactReader(
+    await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
+  );
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  try {
+    const [entry] = await collectEntries(reader);
+    const streams = [];
+    for (let i = 0; i < 4; i++)
+      streams.push(await reader.open(entry!, controller.signal));
+    await expect(reader.open(entry!)).rejects.toMatchObject({
+      boundary: "capacity",
+    });
+    controller.abort(new Error("caller stopped"));
+    await setImmediate();
+    await expect(
+      reader.open(entry!).then((stream) => text(stream)),
+    ).resolves.toBe("bytes");
+    for (const stream of streams)
+      expect(stream.errored).toMatchObject({
+        reason: "cancelled",
+        cause: controller.signal.reason,
+      });
+  } finally {
+    await reader.close();
+  }
+});
