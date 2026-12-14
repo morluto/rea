@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { decodeProtobufBody } from "./ProtobufBody.js";
 import { ProtobufBudget } from "./ProtobufWire.js";
+import { protobufFrame } from "../../../../tests/fixtures/protobufCapture.js";
 
 const source = {
   pointer: "/response/content/text",
@@ -8,22 +9,8 @@ const source = {
   body_sha256: "a".repeat(64),
 };
 const same = (value: string) => value;
-const trailerFrame = (text: string) => {
-  return trailerFrameBytes(Buffer.from(text, "utf8"));
-};
-const trailerFrameBytes = (payload: Uint8Array) => {
-  const frame = Buffer.alloc(5 + payload.length);
-  frame[0] = 128;
-  frame.writeUInt32BE(payload.length, 1);
-  frame.set(payload, 5);
-  return frame;
-};
-const dataFrame = (payload: Uint8Array) => {
-  const frame = Buffer.alloc(5 + payload.length);
-  frame.writeUInt32BE(payload.length, 1);
-  frame.set(payload, 5);
-  return frame;
-};
+const trailerFrame = (text: string) =>
+  protobufFrame(Buffer.from(text, "utf8"), 128);
 
 it("does not interpret fields after a blank trailer line", async () => {
   const result = await decodeProtobufBody(
@@ -100,8 +87,8 @@ it.each(["grpc-web", "grpc-web-text"] as const)(
       Buffer.from("\r\nx-after: kept\r\n", "ascii"),
     ]);
     const binary = Buffer.concat([
-      dataFrame(Buffer.from([0x08, 0x01])),
-      trailerFrameBytes(trailer),
+      protobufFrame(Buffer.from([0x08, 0x01])),
+      protobufFrame(trailer, 128),
     ]);
     const input =
       framing === "grpc-web-text"

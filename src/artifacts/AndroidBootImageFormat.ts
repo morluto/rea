@@ -15,6 +15,7 @@ import {
   type ParseFailureError,
 } from "../domain/parseFailure.js";
 import { createBinaryReaderCache } from "../domain/binaryContainer.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /**
  * Android boot (`ANDROID!`, versions 0-4) and vendor boot (`VNDRBOOT`,
@@ -197,23 +198,19 @@ const u32 = (buffer: Buffer, offset: number): number => {
   return littleEndianBootReader(buffer).u32(offset);
 };
 
-const u64 = (buffer: Buffer, offset: number, what: string): number => {
-  requireBytes(buffer, offset + 8, what);
-  const reader = littleEndianBootReader(buffer);
-  const low = reader.u32(offset);
-  const high = reader.u32(offset + 4);
-  if (high > 0x1f_ffff) formatError(`${what} exceeds a safe integer`);
-  return high * 0x1_0000_0000 + low;
-};
-
-const u64be = (buffer: Buffer, offset: number, what: string): number => {
-  requireBytes(buffer, offset + 8, what);
-  const reader = bigEndianBootReader(buffer);
-  const high = reader.u32(offset);
-  const low = reader.u32(offset + 4);
-  if (high > 0x1f_ffff) formatError(`${what} exceeds a safe integer`);
-  return high * 0x1_0000_0000 + low;
-};
+const readBootU64 =
+  (read: typeof littleEndianBootReader) =>
+  (buffer: Buffer, offset: number, what: string): number => {
+    requireBytes(buffer, offset + 8, what);
+    const reader = read(buffer);
+    const first = reader.u32(offset);
+    const second = reader.u32(offset + 4);
+    const high = reader.little ? second : first;
+    if (high > 0x1f_ffff) formatError(`${what} exceeds a safe integer`);
+    return high * 0x1_0000_0000 + (reader.little ? first : second);
+  };
+const u64 = readBootU64(littleEndianBootReader);
+const u64be = readBootU64(bigEndianBootReader);
 
 const alignUp = (value: number, page: number): number => {
   if (!Number.isSafeInteger(value) || value < 0)
@@ -227,12 +224,7 @@ const alignUp = (value: number, page: number): number => {
 };
 
 const endOf = (offset: number, size: number): number => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0
-  )
+  if (!isSafeByteRange(offset, size))
     formatError("a component range is not a safe nonnegative extent");
   const end = offset + size;
   if (!Number.isSafeInteger(end))
@@ -428,23 +420,7 @@ const place = (
   return cursor;
 };
 
-const bootParse = (
-  fields: Pick<
-    AndroidBootParse,
-    | "imageKind"
-    | "magic"
-    | "headerVersion"
-    | "pageSize"
-    | "headerSize"
-    | "headerOccupied"
-    | "cmdlineBytesHex"
-    | "components"
-    | "dataEnd"
-    | "imageEnd"
-    | "limitations"
-  > &
-    Partial<AndroidBootParse>,
-): AndroidBootParse => ({
+const BOOT_PARSE_DEFAULTS = {
   osVersionRaw: null,
   osVersion: null,
   securityPatchLevel: null,
@@ -474,8 +450,12 @@ const bootParse = (
   unexposedLayoutBytes: false,
   tableRange: null,
   vendorRamdiskSection: null,
-  ...fields,
-});
+} satisfies Partial<AndroidBootParse>;
+
+const bootParse = (
+  fields: Omit<AndroidBootParse, keyof typeof BOOT_PARSE_DEFAULTS> &
+    Partial<AndroidBootParse>,
+): AndroidBootParse => ({ ...BOOT_PARSE_DEFAULTS, ...fields });
 
 const RAMDISK_TYPE_NAMES: Readonly<Record<number, string>> = {
   0: "none",
@@ -515,23 +495,8 @@ const layoutLegacyTail = (
   cursor: number,
   components: AndroidBootComponentPlan[],
   limitations: string[],
-): {
-  readonly cursor: number;
-  readonly unexposedLayoutBytes: boolean;
-  readonly recoveryDtboSize: number | null;
-  readonly recoveryDtboOffset: number | null;
-  readonly dtbSize: number | null;
-  readonly dtbAddr: number | null;
-} => {
-  if (version < 1)
-    return {
-      cursor,
-      unexposedLayoutBytes: false,
-      recoveryDtboSize: null,
-      recoveryDtboOffset: null,
-      dtbSize: null,
-      dtbAddr: null,
-    };
+) => {
+  if (version < 1) return { cursor };
   const recoveryDtboSize = u32(prefix, LEGACY_V0_SIZE);
   const recoveryDtboOffset = u64(
     prefix,
@@ -570,8 +535,6 @@ const layoutLegacyTail = (
       unexposedLayoutBytes: unexposed,
       recoveryDtboSize,
       recoveryDtboOffset,
-      dtbSize: null,
-      dtbAddr: null,
     };
   const dtbSize = u32(prefix, LEGACY_V1_SIZE);
   const dtbAddr = u64(prefix, LEGACY_V1_SIZE + 4, "dtb address");

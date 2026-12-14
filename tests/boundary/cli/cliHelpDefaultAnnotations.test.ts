@@ -23,11 +23,11 @@ const singleDefaultOptions: readonly {
   },
   {
     command: "decode-signal-recording",
-    options: ["--line_offset", "--line_limit"],
+    options: ["--line-offset", "--line-limit"],
   },
   {
     command: "inspect-packet-capture",
-    options: ["--match_offset", "--match_limit"],
+    options: ["--match-offset", "--match-limit"],
   },
   {
     command: "inspect-packet-fields",

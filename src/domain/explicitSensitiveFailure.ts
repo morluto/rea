@@ -1,4 +1,5 @@
 import { unescapeJsonPointerToken } from "./jsonPointer.js";
+import { redactSelectorRecovery } from "./selectorRecovery.js";
 import { BrowserObservationError } from "./browserObservationError.js";
 import { EvidenceFileError } from "./evidenceErrors.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
@@ -116,12 +117,16 @@ const inputRefusalText = (
       ...(remediationAction === undefined ? {} : { remediationAction }),
     };
   // A conforming refusal always carries both; the constructor requires them.
-  if (
-    error.conformsToInputContract &&
-    userMessage !== undefined &&
-    remediationAction !== undefined
-  )
-    return { conformsToInputContract: true, userMessage, remediationAction };
+  if (error.conformsToInputContract && userMessage !== undefined) {
+    if (error.selectorRecovery !== undefined)
+      return {
+        conformsToInputContract: true,
+        userMessage,
+        selectorRecovery: redactSelectorRecovery(error.selectorRecovery, text),
+      };
+    if (remediationAction !== undefined)
+      return { conformsToInputContract: true, userMessage, remediationAction };
+  }
   return {
     ...(userMessage === undefined ? {} : { userMessage }),
     ...(remediationAction === undefined ? {} : { remediationAction }),
@@ -182,6 +187,14 @@ const redactFailure = (
   const guidance = error.continuingCallerGuidance;
   const context = {
     cause: error,
+    ...(error.selectorRecovery === undefined
+      ? {}
+      : {
+          selectorRecovery: redactSelectorRecovery(
+            error.selectorRecovery,
+            text,
+          ),
+        }),
     ...(error.limit === undefined ? {} : { limit: error.limit }),
 
     ...(error.related === undefined ? {} : { related: error.related }),
@@ -189,6 +202,14 @@ const redactFailure = (
       ? {}
       : {
           continuingCallerGuidance: {
+            ...(guidance.selectorRecovery === undefined
+              ? {}
+              : {
+                  selectorRecovery: redactSelectorRecovery(
+                    guidance.selectorRecovery,
+                    text,
+                  ),
+                }),
             ...(guidance.userMessage === undefined
               ? {}
               : { userMessage: text(guidance.userMessage) }),
@@ -392,7 +413,7 @@ const redactFailure = (
         ? {}
         : { remediationAction: text(error.remediationAction) }),
     });
-  return error;
+  return error.redactOwnPresentation(text, context) ?? error;
 };
 
 const mirrorCleanup = <Value extends AnalysisError>(

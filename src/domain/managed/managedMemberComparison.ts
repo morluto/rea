@@ -1,4 +1,4 @@
-import { appendToMapList } from "../appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "../appendToMapList.js";
 import { z } from "zod";
 
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -270,21 +270,8 @@ export interface ManagedMemberComparisonSide {
   readonly result: ManagedMemberInspection;
 }
 
-const callEdgesByCaller = (
-  result: ManagedMemberInspection,
-): ReadonlyMap<
-  string,
-  readonly ManagedMemberInspection["call_edges"][number][]
-> => {
-  const edges = new Map<
-    string,
-    ManagedMemberInspection["call_edges"][number][]
-  >();
-  for (const edge of result.call_edges) {
-    appendToMapList(edges, edge.caller_token, edge);
-  }
-  return edges;
-};
+const callEdgesByCaller = (result: ManagedMemberInspection) =>
+  groupByNonNullKey(result.call_edges, ({ caller_token }) => caller_token);
 
 const fieldAccessesByCaller = (
   result: ManagedMemberInspection,

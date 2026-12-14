@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import { resolveYaraScanSettings } from "../../config/yaraScanLimits.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
@@ -28,15 +29,13 @@ import {
 const OPERATION = INSPECT_YARA_MATCHES_OPERATION;
 
 /** Shared caller validation, limit resolution and Evidence provenance for CLI/MCP. */
-export class YaraMatchesService {
+export class YaraMatchesService extends ArtifactProviderService<YaraMatchesPort> {
   constructor(
-    readonly provider: YaraMatchesPort,
+    provider: YaraMatchesPort,
     readonly environment: Readonly<Record<string, string | undefined>>,
     readonly settings?: AnalysisSettingsReader,
-  ) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
+  ) {
+    super(provider);
   }
 
   async inspect(

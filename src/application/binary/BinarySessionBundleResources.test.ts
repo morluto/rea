@@ -8,6 +8,7 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import {
   createAnalysisExecution,
   type AnalysisClient,
+  type AnalysisOperation,
   type ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
@@ -38,6 +39,19 @@ const identity: ProviderIdentity = {
   version: "1",
 };
 const binaryIdentity: ProviderIdentity = createFixtureProviderIdentity();
+
+const resourceExecution = (operation: AnalysisOperation) =>
+  createAnalysisExecution(
+    operation === "health" ? null : { operation, target_sha256: null },
+    identity,
+    { subject: null },
+  );
+
+const binaryFixtureProfile = () =>
+  createAnalysisProfile(
+    { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
+    { fixture: true },
+  );
 
 const expectResourceSnapshotRefusal = (
   error: AnalysisError,
@@ -492,14 +506,7 @@ it("keeps cancellation primary when binary retirement fails before opening resou
     },
   };
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       return { ok: true, value: null };
@@ -508,12 +515,7 @@ it("keeps cancellation primary when binary retirement fails before opening resou
   const session = new BinarySession(
     createTestProviderRouter(() => binaryClient, {
       resolveAnalysisProfile: async () =>
-        ok({
-          profile: createAnalysisProfile(
-            { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
-            { fixture: true },
-          ),
-        }),
+        ok({ profile: binaryFixtureProfile() }),
     }),
     new InvestigationRecords(),
     {
@@ -564,14 +566,7 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
   let binaryCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       return resourceCloseAttempts === 1
@@ -669,14 +664,7 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
     },
   };
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       if (resourceCloseAttempts === 1) {
@@ -689,12 +677,7 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
   const session = new BinarySession(
     createTestProviderRouter(() => binaryClient, {
       resolveAnalysisProfile: async () =>
-        ok({
-          profile: createAnalysisProfile(
-            { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
-            { fixture: true },
-          ),
-        }),
+        ok({ profile: binaryFixtureProfile() }),
     }),
     new InvestigationRecords(),
     {
@@ -752,14 +735,7 @@ it("cancels a binary switch during resource retirement and retains null-subject 
     close: async () => ({ ok: true, value: null }),
   };
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       resourceCloseStarted();
@@ -773,12 +749,7 @@ it("cancels a binary switch during resource retirement and retains null-subject 
   const session = new BinarySession(
     createTestProviderRouter(() => binaryClient, {
       resolveAnalysisProfile: async () =>
-        ok({
-          profile: createAnalysisProfile(
-            { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
-            { fixture: true },
-          ),
-        }),
+        ok({ profile: binaryFixtureProfile() }),
     }),
     new InvestigationRecords(),
     {

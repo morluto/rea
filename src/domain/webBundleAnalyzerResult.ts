@@ -17,6 +17,7 @@ import {
 } from "./webBundleAnalyzerState.js";
 import {
   webBundleScriptAnalysisSchema,
+  type UnavailableWebScriptAnalysis,
   type WebBundleScriptAnalysis,
 } from "./webBundleScriptAnalysis.js";
 import { appendAll } from "./appendAll.js";
@@ -55,12 +56,7 @@ export const buildCapturedWebBundleAnalysis = (
       },
   );
   const unavailableAnalyses = orderedResults.filter(
-    (
-      result,
-    ): result is Extract<
-      WebBundleScriptAnalysis,
-      { readonly status: "unavailable" }
-    > => result.status === "unavailable",
+    (result) => result.status === "unavailable",
   );
   const accumulator = mergeScriptResults(orderedResults);
   const semanticUnknowns = orderedResults.flatMap((result) =>
@@ -327,10 +323,7 @@ interface UnknownsInput {
   readonly recoveredScripts: readonly string[];
   readonly widenedScripts: readonly string[];
   readonly unresolvedEndpoints: readonly WebBundleCallSite[];
-  readonly unavailableAnalyses: readonly Extract<
-    WebBundleScriptAnalysis,
-    { readonly status: "unavailable" }
-  >[];
+  readonly unavailableAnalyses: readonly UnavailableWebScriptAnalysis[];
   readonly sourceMaps: WebBundleAnalysis["observations"]["source_maps"];
   readonly omittedScripts: CaptureBudgetOmission | undefined;
   readonly omittedSourceScripts: CaptureBudgetOmission | undefined;

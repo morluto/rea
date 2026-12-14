@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareArchitectureCandidatesPort } from "../../ports/binaryDiagnostics/FirmwareArchitectureCandidatesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -10,27 +11,20 @@ import {
 } from "../../domain/firmware/firmwareArchitectureCandidates.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_firmware_architecture_candidates";
 
 const reportLocations = (report: FirmwareArchitectureCandidates) => {
   const seen = new Set<string>();
-  const ranges: {
-    readonly kind: "file-offset-range";
-    readonly start: number;
-    readonly end: number;
-  }[] = [];
+  const ranges: ReturnType<typeof fileOffsetRangeLocation>[] = [];
   for (const candidate of report.candidates) {
     for (const loc of candidate.locations) {
       const key = `${loc.start}:${loc.end}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      ranges.push({
-        kind: "file-offset-range",
-        start: loc.start,
-        end: loc.end,
-      });
+      ranges.push(fileOffsetRangeLocation(loc.start, loc.end));
     }
   }
   return [
@@ -65,19 +59,13 @@ const validReport = (
 };
 
 /** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
-export class FirmwareArchitectureCandidatesService {
-  constructor(readonly provider: FirmwareArchitectureCandidatesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class FirmwareArchitectureCandidatesService extends BinaryDiagnosticService<FirmwareArchitectureCandidatesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
@@ -86,10 +74,7 @@ export class FirmwareArchitectureCandidatesService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware architecture candidate provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           createEvidence(
             {

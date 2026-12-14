@@ -118,7 +118,6 @@ interface FrameSpan {
 }
 
 interface WalkSuccess {
-  readonly ok: true;
   readonly frames: readonly FrameSpan[];
   readonly consumed: number;
   readonly inputExhausted: boolean;
@@ -228,7 +227,6 @@ function* walkFrames(
       ? allowance
       : undefined;
   return {
-    ok: true,
     frames,
     consumed: offset,
     inputExhausted,
@@ -249,9 +247,10 @@ const decoderFailure = (
   return failure("malformed", offset, code, detail);
 };
 
-const isFrameFailure = (
-  value: { readonly bytes: Buffer } | ZstandardFrameFailure,
-): value is ZstandardFrameFailure => "reason" in value;
+type DecodedBytes = { readonly bytes: Buffer } | ZstandardFrameFailure;
+
+const isFrameFailure = (value: DecodedBytes): value is ZstandardFrameFailure =>
+  "reason" in value;
 
 interface DecompressOptions {
   readonly maxOutputLength: number;
@@ -309,7 +308,7 @@ const decompress = (
   input: Uint8Array,
   offset: number,
   options: DecompressOptions,
-): { readonly bytes: Buffer } | ZstandardFrameFailure => {
+): DecodedBytes => {
   try {
     const result = nodeCodecResult(
       zstdDecompressSync(input, nodeDecompressionOptions(options)),
@@ -329,7 +328,7 @@ const decompressSequence = async (
   input: Uint8Array,
   offset: number,
   options: DecompressOptions,
-): Promise<{ readonly bytes: Buffer } | ZstandardFrameFailure> => {
+): Promise<DecodedBytes> => {
   try {
     const result = nodeCodecResult(
       await unzstd(input, nodeDecompressionOptions(options, true)),
@@ -357,35 +356,32 @@ export const ownedZstandardBytes = (bytes: Buffer): Buffer => {
 };
 
 const withinOutput = (
-  bytes: Buffer,
+  decoded: DecodedBytes,
   remaining: number,
   offset: number,
-): { readonly bytes: Buffer } | ZstandardFrameFailure =>
-  bytes.length > remaining ? failure("output_limit", offset) : { bytes };
+): DecodedBytes =>
+  !isFrameFailure(decoded) && decoded.bytes.length > remaining
+    ? failure("output_limit", offset)
+    : decoded;
 
 const decodeDataFrame = (
   bytes: Uint8Array,
   frame: FrameSpan,
   total: number,
   options: DecompressOptions,
-): { readonly bytes: Buffer } | ZstandardFrameFailure => {
+): DecodedBytes => {
   const remaining = options.maxOutputLength - total;
   const decoded = decompress(
     bytes.subarray(frame.offset, frame.offset + frame.length),
     frame.offset,
     { ...options, maxOutputLength: Math.max(1, remaining) },
   );
-  if (isFrameFailure(decoded)) return decoded;
-  const bounded = withinOutput(decoded.bytes, remaining, frame.offset);
+  const bounded = withinOutput(decoded, remaining, frame.offset);
   if (isFrameFailure(bounded)) return bounded;
   return { bytes: ownedZstandardBytes(bounded.bytes) };
 };
 
-interface PreparedDecode {
-  readonly frames: readonly FrameSpan[];
-  readonly consumed: number;
-  readonly inputExhausted: boolean;
-  readonly frameAllowanceReached?: ZstandardFrameAllowance;
+interface PreparedDecode extends WalkSuccess {
   readonly options: DecompressOptions;
 }
 
@@ -416,8 +412,7 @@ const decodeFrames = (
   const { consumed, frames, options } = prepared;
   if (options.rejectTrailing) {
     const decoded = decompress(bytes.subarray(0, consumed), 0, options);
-    if (isFrameFailure(decoded)) return decoded;
-    const bounded = withinOutput(decoded.bytes, options.maxOutputLength, 0);
+    const bounded = withinOutput(decoded, options.maxOutputLength, 0);
     if (isFrameFailure(bounded)) return bounded;
     return finishFrames([ownedZstandardBytes(bounded.bytes)], prepared);
   }
@@ -452,12 +447,7 @@ function* prepareDecode(
   const walked = yield* walkFrames(bytes, resolved.value, mode);
   if ("reason" in walked) return walked;
   return {
-    frames: walked.frames,
-    consumed: walked.consumed,
-    inputExhausted: walked.inputExhausted,
-    ...(walked.frameAllowanceReached === undefined
-      ? {}
-      : { frameAllowanceReached: walked.frameAllowanceReached }),
+    ...walked,
     options: {
       maxOutputLength: options.maxOutputLength ?? bufferConstants.MAX_LENGTH,
       windowLogMax: options.windowLogMax ?? ZSTANDARD_WINDOW_LOG_MAX,
@@ -515,12 +505,7 @@ export const decodeZstandardFramesCooperative = async (
       0,
       prepared.options,
     );
-    if (isFrameFailure(decoded)) return decoded;
-    const bounded = withinOutput(
-      decoded.bytes,
-      prepared.options.maxOutputLength,
-      0,
-    );
+    const bounded = withinOutput(decoded, prepared.options.maxOutputLength, 0);
     if (isFrameFailure(bounded)) return bounded;
     await pause();
     return finishFrames([bounded.bytes], prepared);
