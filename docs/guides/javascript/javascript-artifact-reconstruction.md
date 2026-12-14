@@ -900,11 +900,12 @@ symbol verification remains a separate deep-analysis claim.
 
 Exact endpoint values preserve useful local diagnostics, including query values
 and fragments, while removing URL username/password credentials when the value
-parses as a URL. When a recognized request target cannot be resolved exactly,
-the endpoint's partial resolution retains the original source expression with
-its call-site provenance. This does not establish that the request executed.
-Artifact paths, digests, parse locations, and analysis metadata remain
-actionable because REA is local-only.
+parses as a URL, including a scheme-relative `//user:password@host/path` that a
+page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
+be resolved exactly, the endpoint's partial resolution retains the original
+source expression with its call-site provenance. This does not establish that
+the request executed. Artifact paths, digests, parse locations, and analysis
+metadata remain actionable because REA is local-only.
 
 ## Safety boundary
 

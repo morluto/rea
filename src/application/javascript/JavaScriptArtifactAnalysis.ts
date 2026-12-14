@@ -40,7 +40,10 @@ import {
 import { assertJavaScriptAnalysisActive } from "./JavaScriptAnalysisControl.js";
 import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactReferences.js";
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
-import type { JavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
+import type {
+  JavaScriptSemanticGraphProjection,
+  PreparedJavaScriptSemanticFileProjection,
+} from "./JavaScriptSemanticGraphBuilder.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   ArtifactReaderFailure,
@@ -72,7 +75,10 @@ interface MutableArtifactAnalysis {
 /** Analyze sources behind a hard heap boundary, retaining collected facts on interruption. */
 export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   fileSet: JavaScriptArtifactFileSet,
-  worker: Pick<JavaScriptSourceAnalysisPort, "analyze">,
+  worker: Pick<
+    JavaScriptSourceAnalysisPort,
+    "analyze" | "settleGraphRetention"
+  >,
   projection: JavaScriptSemanticGraphProjection,
   beforeFile: (
     file: JavaScriptArtifactFile,
@@ -123,9 +129,12 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         assertJavaScriptAnalysisActive(signal);
         continue;
       }
+      const admittedProjection: {
+        value?: PreparedJavaScriptSemanticFileProjection;
+      } = {};
       const result = await worker.analyze(
         file,
-        projection.remainingFileCapacity(),
+        projection.perFileCapacity(),
         signal,
         onPhase === undefined ? undefined : (phase) => onPhase(file, phase),
         preloadPaths.has(`${file.container_sha256}:${file.path}`) &&
@@ -133,6 +142,21 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
           ? "commonjs"
           : packageTypeFor(file),
         structureOnly ? "structure-only" : "analysis",
+        {
+          capacity: projection.remainingFileCapacity(),
+          prepare: (fileProjection, sourceLimits) => {
+            const plan = projection.prepareFileProjection(
+              fileProjection,
+              sourceLimits,
+            );
+            return {
+              projection: plan.retainedProjection,
+              admitted: () => {
+                admittedProjection.value = plan;
+              },
+            };
+          },
+        },
       );
       const facts = result.ok ? result.value : result.error;
       for (const revoked of facts.revokedStaticProjections ?? []) {
@@ -152,8 +176,13 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         };
       }
       const applicationProjectionFailure = facts.applicationProjectionFailure;
-      if (facts.projection !== null)
-        projection.adoptFileProjection(facts.projection);
+      if (admittedProjection.value !== undefined)
+        admittedProjection.value.adopt();
+      else if (facts.projection !== null) {
+        const fitted = projection.fitAndAdoptFileProjection(facts.projection);
+        if (fitted.trimmed)
+          worker.settleGraphRetention?.(fitted.retainedProjection);
+      }
       const error = result.ok ? null : result.error.error;
       const limits =
         error instanceof AnalysisResourceConstraintError
