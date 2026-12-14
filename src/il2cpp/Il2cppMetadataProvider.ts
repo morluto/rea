@@ -40,10 +40,8 @@ import type { Il2cppMetadataPort } from "../ports/il2cpp/Il2cppMetadataPort.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createEvidence } from "../domain/evidence.js";
 import { createIl2cppMetadataAdmission } from "./Il2cppMetadataAdmission.js";
-import {
-  hexAddress as hex,
-  requireIl2cppBinaryImage,
-} from "./Il2cppBinaryImage.js";
+import { requireIl2cppBinaryImage } from "./Il2cppBinaryImage.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import {
   AnalysisCapabilityUnavailableError,
