@@ -1071,10 +1071,7 @@ it.each(
       const digestSpy = vi
         .spyOn(prototype, "digest")
         .mockImplementation(function (this: Hash, encoding) {
-          const value =
-            encoding === undefined
-              ? digest.call(this)
-              : digest.call(this, encoding);
+          const value = digest.call(this, encoding);
           hashing.delete(this);
           if (value === expectedDigest) sectionHashed = true;
           return value;
