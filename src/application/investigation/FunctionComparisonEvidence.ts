@@ -49,15 +49,13 @@ export const compareFunctionEvidence = (
     );
     const leftEvidence = left.value.evidence;
     const rightEvidence = right.value.evidence;
-    const leftIds = [leftEvidence.evidence_id];
-    const rightIds = [rightEvidence.evidence_id];
     return ok({
       evidence,
       sources: [leftEvidence, rightEvidence],
       unknown: comparisonUnknownInput(
         comparison,
-        leftIds,
-        rightIds,
+        leftEvidence.evidence_id,
+        rightEvidence.evidence_id,
         evidence.evidence_id,
       ),
     });
@@ -69,8 +67,8 @@ export const compareFunctionEvidence = (
 
 const comparisonUnknownInput = (
   comparison: FunctionComparisonResult,
-  leftIds: readonly string[],
-  rightIds: readonly string[],
+  leftId: string,
+  rightId: string,
   comparisonEvidenceId: string,
 ): RecordUnknownInput | undefined => {
   const discoveryUnresolved = comparison.dimensions.some(
@@ -81,20 +79,14 @@ const comparisonUnknownInput = (
     comparison.status === "unchanged" && discoveryUnresolved
       ? "unknown"
       : comparison.status;
+  if (status === "unchanged") return undefined;
   const dimensions = comparison.dimensions
     .filter(
       ({ dimension, status: dimensionStatus }) =>
-        (status === "unknown"
-          ? dimensionStatus === "unknown"
-          : dimensionStatus === "changed") ||
+        dimensionStatus === status ||
         (dimension === "calls" && discoveryUnresolved),
     )
     .map(({ dimension }) => dimension);
-  if (status === "unchanged") return undefined;
-  const supportingIds = [
-    ...new Set([...leftIds, ...rightIds, comparisonEvidenceId]),
-  ];
-  const contradictingIds = rightIds.filter((id) => !leftIds.includes(id));
   const contradictory = status === "changed";
   return {
     question: `Function comparison is ${status}${discoveryUnresolved ? "; call discovery is not fully established" : ""} (comparison ${comparisonEvidenceId})`,
@@ -110,9 +102,10 @@ const comparisonUnknownInput = (
       ]),
     },
     supporting_evidence_ids: contradictory
-      ? [...leftIds, comparisonEvidenceId]
-      : supportingIds,
-    contradicting_evidence_ids: contradictory ? contradictingIds : [],
+      ? [leftId, comparisonEvidenceId]
+      : [...new Set([leftId, rightId, comparisonEvidenceId])],
+    contradicting_evidence_ids:
+      contradictory && rightId !== leftId ? [rightId] : [],
     required_authority: "shipped-artifact",
     required_confidence: "observed",
     required_environment: null,

@@ -320,15 +320,18 @@ export const parseWindowFocusOutput = (
   };
 };
 
-export interface AdbPackageDetails {
-  readonly versionName: string | null;
+interface ParsedPackageFields {
+  versionName: string | null;
   /** Signed 64-bit long version code exactly as Package Manager prints it. */
-  readonly versionCode: string | null;
-  readonly firstInstallTime: string | null;
-  readonly lastUpdateTime: string | null;
-  readonly installerPackageName: string | null;
-  readonly userId: number | null;
-  readonly pkgFlags: string | null;
+  versionCode: string | null;
+  firstInstallTime: string | null;
+  lastUpdateTime: string | null;
+  installerPackageName: string | null;
+  userId: number | null;
+  pkgFlags: string | null;
+}
+
+export interface AdbPackageDetails extends Readonly<ParsedPackageFields> {
   readonly requestedPermissions: number | null;
   readonly numericIssues: AdbPackageNumericIssues;
 }
@@ -354,15 +357,7 @@ const absentInstallerOrName = (value: string): string | null =>
 export const parseDumpsysPackageOutput = (
   stdout: string,
 ): AdbPackageDetails => {
-  const details: {
-    versionName: string | null;
-    versionCode: string | null;
-    firstInstallTime: string | null;
-    lastUpdateTime: string | null;
-    installerPackageName: string | null;
-    userId: number | null;
-    pkgFlags: string | null;
-  } = {
+  const details: ParsedPackageFields = {
     versionName: null,
     versionCode: null,
     firstInstallTime: null,

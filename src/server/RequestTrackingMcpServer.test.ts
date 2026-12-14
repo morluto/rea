@@ -86,3 +86,57 @@ it("never starts a tool whose asynchronous input validation finishes after trans
     await server.close();
   }
 });
+
+it("waits for tracked requests started while drainRequests is awaiting earlier work", async () => {
+  const server = new RequestTrackingMcpServer({
+    name: "nested-drain",
+    version: "1",
+  });
+  server.enableRequestTracking();
+
+  let releaseOuter!: () => void;
+  let releaseInner!: () => void;
+  const outerGate = new Promise<void>((resolve) => {
+    releaseOuter = resolve;
+  });
+  const innerGate = new Promise<void>((resolve) => {
+    releaseInner = resolve;
+  });
+
+  let innerStarted = false;
+  let innerDone = false;
+  const outer = server.runRequest(undefined, async () => {
+    await outerGate;
+  });
+
+  let drained = false;
+  const draining = server.drainRequests().then((result) => {
+    drained = true;
+    return result;
+  });
+
+  const inner = server.runRequest(undefined, async () => {
+    innerStarted = true;
+    await innerGate;
+    innerDone = true;
+  });
+
+  try {
+    releaseOuter();
+    await outer;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(innerStarted).toBe(true);
+    expect(innerDone).toBe(false);
+    expect(drained).toBe(false);
+    expect(await server.drainRequests(10)).toBe(false);
+  } finally {
+    releaseOuter();
+    releaseInner();
+    await Promise.allSettled([outer, inner, draining]);
+  }
+  await inner;
+  expect(await draining).toBe(true);
+  expect(innerDone).toBe(true);
+  expect(await server.drainRequests(0)).toBe(true);
+});

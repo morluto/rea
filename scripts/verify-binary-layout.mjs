@@ -31,6 +31,7 @@ import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { sectionNameFixtures } from "./lib/elf-section-name-fixtures.mjs";
 import { withLargeResultMcp } from "./lib/large-result-mcp.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { withFixtureMcpClient } from "./lib/verifier-mcp-owner.mjs";
 import {
   completeEvidenceCliArguments,
   completeEvidenceClient,
@@ -1169,20 +1170,14 @@ try {
     ["--fsize=33554432", '"file_size_bytes": 33554432'],
   ]) {
     const selectedEnvironment = limitedEnvironment(option);
-    const limitedClient = completeEvidenceClient(
-      new Client({
-        name: "limited-layout-verifier",
-        version: "1",
-      }),
-    );
-    const limitedTransport = new StdioClientTransport({
+    const limitedClientOptions = {
+      fixture: root,
       command: process.execPath,
       args: [entrypoint, "mcp"],
       env: selectedEnvironment,
-      stderr: "pipe",
-    });
-    try {
-      await limitedClient.connect(limitedTransport);
+      name: "limited-layout-verifier",
+    };
+    await withFixtureMcpClient(limitedClientOptions, async (limitedClient) => {
       for (const mode of ["cli", "mcp"]) {
         const value = await inspect(
           mode,
@@ -1194,13 +1189,7 @@ try {
         assert.ok(value.limitations.some((item) => item.includes(expected)));
         cases++;
       }
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => limitedClient.close(),
-        () => limitedTransport.close(),
-      ]);
-    }
+    });
   }
   const unsupported = Buffer.from(object);
   const originalSectionOffset = Number(object.readBigUInt64LE(40));
@@ -1250,20 +1239,14 @@ try {
   // Resource limits are result-affecting inputs: upstream PLT emulation may be
   // incomplete under this address-space budget. Compare adapters at that budget.
   const memoryEnvironment = limitedEnvironment("--as=100663296");
-  const memoryClient = completeEvidenceClient(
-    new Client({
-      name: "memory-layout-verifier",
-      version: "1",
-    }),
-  );
-  const memoryTransport = new StdioClientTransport({
+  const memoryClientOptions = {
+    fixture: root,
     command: process.execPath,
     args: [entrypoint, "mcp"],
     env: memoryEnvironment,
-    stderr: "pipe",
-  });
-  try {
-    await memoryClient.connect(memoryTransport);
+    name: "memory-layout-verifier",
+  };
+  await withFixtureMcpClient(memoryClientOptions, async (memoryClient) => {
     let boundedMemoryReference;
     for (const mode of ["cli", "mcp"]) {
       const value = await inspect(
@@ -1300,13 +1283,7 @@ try {
       cases++;
     }
     assert.deepEqual(await readFile(memoryHeavyPath), memoryHeavy);
-  } finally {
-    // A close that fails keeps the root until release confirms it.
-    await root.closeEarly([
-      () => memoryClient.close(),
-      () => memoryTransport.close(),
-    ]);
-  }
+  });
   // Extended section numbering keeps this valid while providing enough work
   // to reach the one-second CPU limit even on faster CI runners.
   const cpuSectionCount = 300000;
@@ -1321,17 +1298,14 @@ try {
   const cpuHeavyPath = join(root.path, "cpu-section-heavy.o");
   await writeFile(cpuHeavyPath, cpuHeavy);
   const cpuEnvironment = limitedEnvironment("--cpu=1:");
-  const cpuClient = completeEvidenceClient(
-    new Client({ name: "cpu-layout-verifier", version: "1" }),
-  );
-  const cpuTransport = new StdioClientTransport({
+  const cpuClientOptions = {
+    fixture: root,
     command: process.execPath,
     args: [entrypoint, "mcp"],
     env: cpuEnvironment,
-    stderr: "pipe",
-  });
-  try {
-    await cpuClient.connect(cpuTransport);
+    name: "cpu-layout-verifier",
+  };
+  await withFixtureMcpClient(cpuClientOptions, async (cpuClient) => {
     for (const mode of ["cli", "mcp"]) {
       const error = await inspect(
         mode,
@@ -1347,29 +1321,17 @@ try {
       cases++;
     }
     assert.deepEqual(await readFile(cpuHeavyPath), cpuHeavy);
-  } finally {
-    // A close that fails keeps the root until release confirms it.
-    await root.closeEarly([
-      () => cpuClient.close(),
-      () => cpuTransport.close(),
-    ]);
-  }
+  });
   for (const limit of [1024, 1]) {
     const fileEnvironment = limitedEnvironment(`--fsize=${limit}:`);
-    const fileClient = completeEvidenceClient(
-      new Client({
-        name: "file-size-layout-verifier",
-        version: "1",
-      }),
-    );
-    const fileTransport = new StdioClientTransport({
+    const fileClientOptions = {
+      fixture: root,
       command: process.execPath,
       args: [entrypoint, "mcp"],
       env: fileEnvironment,
-      stderr: "pipe",
-    });
-    try {
-      await fileClient.connect(fileTransport);
+      name: "file-size-layout-verifier",
+    };
+    await withFixtureMcpClient(fileClientOptions, async (fileClient) => {
       for (const mode of ["cli", "mcp"]) {
         const error = await inspect(
           mode,
@@ -1389,13 +1351,7 @@ try {
         cases++;
       }
       assert.deepEqual(await readFile(sectionHeavyPath), sectionHeavy);
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => fileClient.close(),
-        () => fileTransport.close(),
-      ]);
-    }
+    });
   }
   // EM_RISCV: AArch64 (183) is now an admitted profile.
   unsupported.writeUInt16LE(243, 18);
@@ -1475,48 +1431,41 @@ try {
       ...environment,
       REA_PWNTOOLS_PYTHON: configuredPython,
     };
-    const selectedClient = completeEvidenceClient(
-      new Client({
-        name: "unavailable-layout-verifier",
-        version: "1",
-      }),
-    );
-    const selectedTransport = new StdioClientTransport({
+    const selectedClientOptions = {
+      fixture: root,
       command: process.execPath,
       args: [entrypoint, "mcp"],
       env: selectedEnvironment,
-      stderr: "pipe",
-    });
-    try {
-      await selectedClient.connect(selectedTransport);
-      for (const mode of ["cli", "mcp"]) {
-        const error = await inspect(
-          mode,
-          join(root.path, "protected"),
-          category,
-          selectedEnvironment,
-          selectedClient,
-        );
-        if (category === "unavailable") {
-          assert.equal(error.code, "provider_unavailable");
-          assert.equal(
-            error.details.rejections[0].diagnostics.executable_path,
-            configuredPython,
+      name: "unavailable-layout-verifier",
+    };
+    await withFixtureMcpClient(
+      selectedClientOptions,
+      async (selectedClient) => {
+        for (const mode of ["cli", "mcp"]) {
+          const error = await inspect(
+            mode,
+            join(root.path, "protected"),
+            category,
+            selectedEnvironment,
+            selectedClient,
           );
-        } else {
-          assert.equal(error.code, "execution_failure");
-          assert.ok(JSON.stringify(error).includes("launcher exited"));
-          assert.ok(JSON.stringify(error).includes("resource_failure_marker"));
+          if (category === "unavailable") {
+            assert.equal(error.code, "provider_unavailable");
+            assert.equal(
+              error.details.rejections[0].diagnostics.executable_path,
+              configuredPython,
+            );
+          } else {
+            assert.equal(error.code, "execution_failure");
+            assert.ok(JSON.stringify(error).includes("launcher exited"));
+            assert.ok(
+              JSON.stringify(error).includes("resource_failure_marker"),
+            );
+          }
+          cases++;
         }
-        cases++;
-      }
-    } finally {
-      // A close that fails keeps the root until release confirms it.
-      await root.closeEarly([
-        () => selectedClient.close(),
-        () => selectedTransport.close(),
-      ]);
-    }
+      },
+    );
   }
   for (const mode of ["cli", "mcp"]) {
     await inspect(mode, join(root.path, "absent"), "invalid_input");

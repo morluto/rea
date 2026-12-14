@@ -39,15 +39,23 @@ const withCssViewport = (metrics: Readonly<Record<string, unknown>>) => ({
   cssVisualViewport: metrics.visualViewport,
 });
 
+const smallViewportMetrics: NonNullable<FakeOptions["commandResult"]> = ({
+  method,
+}) =>
+  method === "Page.getLayoutMetrics"
+    ? withCssViewport({
+        visualViewport: {
+          pageX: 0,
+          pageY: 0,
+          clientWidth: 2,
+          clientHeight: 2,
+          scale: 1,
+        },
+      })
+    : undefined;
+
 describe("screenshot authorization during metrics reads", () => {
   it("stops at either metrics read when navigation invalidates capture", async () => {
-    const viewport = {
-      pageX: 0,
-      pageY: 0,
-      clientWidth: 2,
-      clientHeight: 2,
-      scale: 1,
-    };
     const beforeAndAfter = [
       { read: 1, captures: 0 },
       { read: 2, captures: 1 },
@@ -85,10 +93,7 @@ describe("screenshot authorization during metrics reads", () => {
     let reads = 0;
     const browser = await startFakeCdpBrowser({
       eventsBeforeReply: ["Page.getLayoutMetrics"],
-      commandResult: ({ method }) =>
-        method === "Page.getLayoutMetrics"
-          ? withCssViewport({ visualViewport: viewport })
-          : undefined,
+      commandResult: smallViewportMetrics,
       commandEvents: (command, origin) =>
         command.method === "Page.getLayoutMetrics" &&
         scenario !== undefined &&
@@ -432,18 +437,7 @@ describe("screenshot surface compatibility", () => {
 
   it("refuses a clipped recovery that still omits visible content", async () => {
     const { browser, result } = await captureWithFake({
-      commandResult: ({ method }) =>
-        method === "Page.getLayoutMetrics"
-          ? withCssViewport({
-              visualViewport: {
-                pageX: 0,
-                pageY: 0,
-                clientWidth: 2,
-                clientHeight: 2,
-                scale: 1,
-              },
-            })
-          : undefined,
+      commandResult: smallViewportMetrics,
     });
     expect(result).toMatchObject({
       ok: false,
@@ -459,18 +453,7 @@ describe("screenshot surface compatibility", () => {
   it("does not retry a cropped surface after the target leaves scope", async () => {
     const { browser, result } = await captureWithFake({
       navigateDuringScreenshotUrl: "https://outside.test/",
-      commandResult: ({ method }) =>
-        method === "Page.getLayoutMetrics"
-          ? withCssViewport({
-              visualViewport: {
-                pageX: 0,
-                pageY: 0,
-                clientWidth: 2,
-                clientHeight: 2,
-                scale: 1,
-              },
-            })
-          : undefined,
+      commandResult: smallViewportMetrics,
     });
     expect(result).toMatchObject({
       ok: false,

@@ -127,13 +127,7 @@ export const inspectEvtxArchiveEvidence = async (
     {
       operation,
       predicateType: "rea.evtx-archive-inventory",
-      parameters: callerParameters({
-        path: input.path,
-        format: input.format,
-        max_file_bytes: input.max_file_bytes,
-        offset: input.offset,
-        max_records: input.max_records,
-      }),
+      parameters: callerParameters(input),
       result: archive,
       confidence: "observed",
       limitations: archive.limitations,

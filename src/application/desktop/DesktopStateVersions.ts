@@ -1,4 +1,5 @@
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { appendToMapList } from "../../domain/appendToMapList.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import type {
   DesktopApplicationCapture,
   DesktopStateChange,
@@ -29,16 +30,11 @@ export const selectStateEnds = (
   operation: string,
 ): StateEnds => {
   const refuse = (field: string, userMessage: string) =>
-    new AnalysisInputError(
-      operation,
-      {
-        userMessage,
-        remediationAction:
-          "Name a checkpoint inspect-desktop-application-state lists, with the end at or after the seed.",
-        conformsToInputContract: true,
-      },
-      [{ path: [field], reason: "invalid_value", message: userMessage }],
-    );
+    invalidAnalysisInputValue(operation, [field], userMessage, {
+      remediationAction:
+        "Name a checkpoint inspect-desktop-application-state lists, with the end at or after the seed.",
+      conformsToInputContract: true,
+    });
   const position = (
     field: string,
     name: string | undefined,
@@ -103,11 +99,8 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
     { readonly index: number; readonly change: DesktopStateChange }[]
   >();
   capture.state.checkpoints.forEach((checkpoint, position) => {
-    for (const change of checkpoint.changes) {
-      const entries = changes.get(change.path) ?? [];
-      entries.push({ index: position, change });
-      changes.set(change.path, entries);
-    }
+    for (const change of checkpoint.changes)
+      appendToMapList(changes, change.path, { index: position, change });
   });
   const first = capture.state.checkpoints[0];
   const complete =

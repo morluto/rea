@@ -413,10 +413,13 @@ Select a verified native child for the existing tools:
 
 Then use `analyze_function`, `inspect_native_api` or the other native primitives.
 Native architecture and executable validation still apply. Generic
-[MIPS ELF](../../providers/ghidra-mips.md) and [RISC-V ELF](../../providers/ghidra-riscv.md) lanes are separate
-documents with their own admission boundaries. This milestone does
-not add PPC decompilation, raw flash load profiles, bootloader/device
-tree semantics, vulnerability scanning, emulation or hardware runtime capture.
+[MIPS ELF](../../providers/ghidra-mips.md) and
+[RISC-V ELF](../../providers/ghidra-riscv.md) analysis have their own admission
+rules. For supported flash images with a known architecture and load base, see
+[raw-binary analysis](../../providers/raw-binary.md). The Binwalk and Unblob
+workflows inspect and extract files. PPC decompilation, loading raw flash,
+bootloader and device-tree interpretation, vulnerability scanning, emulation,
+and hardware runtime capture are outside their scope.
 
 ## Resource and lifecycle policy
 
@@ -522,8 +525,11 @@ Use `inspect-artifact` / `inspect_artifact` on an ESP32-family app or
 bootloader image, such as an OTA download or app partition, for its chip,
 classified segments, checksum and SHA-256 results, descriptor and Secure Boot
 v2 signature blocks. `extract-artifact` / `extract_artifact` writes one file
-per segment and signature block. Reading is portable and needs no external
-tool. See [ESP images](../../esp-image.md).
+per segment and signature block. For an ESP8266 image, name the chip with
+`--target-format esp8266-image` or `open_binary` `format: "esp8266-image"`;
+REA reads its header, segments and checksum, and never detects one, because
+it shares the ESP32 magic. Reading is portable and needs no external tool.
+See [ESP images](../../esp-image.md).
 
 ## Inspect ESP flash dumps
 

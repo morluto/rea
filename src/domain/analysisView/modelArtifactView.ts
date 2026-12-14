@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   modelArtifactViewRequestSchema,
   modelTypeRowSchema,
@@ -10,6 +10,8 @@ import {
   modelMetadataSchema,
   modelTensorSchema,
   modelSourceSchema,
+  pickleSchema,
+  pytorchSchema,
   type ModelArtifact,
 } from "../model/modelArtifact.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -18,8 +20,9 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -28,18 +31,37 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  completeWithinViewCoverage,
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
+import { boundedList } from "../boundedList.js";
 
 const HEADLINE_TEXT_LIMIT = 512;
 
+/** Compact pickle facts: per-callable groups stay inline; every reference stays in complete Evidence. */
+const pickleSummarySchema = pickleSchema
+  .omit({ references: true, opcodes: true })
+  .extend({ reference_count: z.number().int().nonnegative() });
+/** Archive records are one per storage; the summary previews the first ones and counts the rest. */
+const SUMMARY_RECORD_LIMIT = 16;
+const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
+  storage_count: z.number().int().nonnegative(),
+  record_count: z.number().int().nonnegative(),
+  records_omitted: z.number().int().nonnegative(),
+});
+
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
-  .omit({ metadata: true, tensors: true, totals: true })
+  .omit({
+    metadata: true,
+    tensors: true,
+    totals: true,
+    pickle: true,
+    pytorch: true,
+  })
   .extend({
+    pickle: pickleSummarySchema.optional(),
+    pytorch: pytorchSummarySchema.optional(),
     totals: modelArtifactObjectSchema.shape.totals.omit({ by_type: true }),
     counts: z.strictObject({
       metadata: z.number().int().nonnegative(),
@@ -63,6 +85,8 @@ const summarizeModel = (
     tensors,
     metadata,
     totals: { by_type, ...totals },
+    pickle,
+    pytorch,
     ...identity
   } = report;
   const headlineKeys = new Set([
@@ -82,6 +106,29 @@ const summarizeModel = (
     headlineKeys.add(`${architecture}.context_length`);
   return {
     ...identity,
+    ...(pickle === undefined
+      ? {}
+      : {
+          pickle: {
+            streams: pickle.streams,
+            callables: pickle.callables,
+            reference_count: pickle.references.length,
+          },
+        }),
+    ...(pytorch === undefined
+      ? {}
+      : {
+          pytorch: {
+            layout: pytorch.layout,
+            archive_prefix: pytorch.archive_prefix,
+            ...(({ items, omitted }) => ({
+              records: [...items],
+              records_omitted: omitted,
+            }))(boundedList(pytorch.records, SUMMARY_RECORD_LIMIT)),
+            record_count: pytorch.records.length,
+            storage_count: pytorch.storages.length,
+          },
+        }),
     totals,
     counts: {
       tensors: tensors.length,
@@ -135,28 +182,7 @@ export const modelArtifactViewContextSchema = z.strictObject({
   source_coverage: modelArtifactObjectSchema.shape.coverage,
 });
 
-type Checked = {
-  report: ModelArtifact;
-  summary: z.infer<typeof modelArtifactSummarySchema>;
-  model: z.infer<typeof modelContextSchema>;
-  names: Map<string, number>;
-  keys: Map<string, number>;
-  typeIndices: Map<string, number>;
-};
-const checked = new WeakMap<object, Checked>();
-const readReport = createAnalysisViewResultReader(modelArtifactSchema);
-const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checked.get(report) : undefined;
-  const subject = evidenceFileTarget(parent);
-  if (subject != null && subject.sha256 !== report.artifact.sha256)
-    return invalidAnalysisViewSubject(
-      "Model full-file subject does not match its recorded artifact",
-    );
-  if (cached !== undefined) return ok(cached);
+const buildChecked = (report: ModelArtifact) => {
   const summary = summarizeModel(report);
   const {
     artifact: _artifact,
@@ -164,18 +190,28 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     limitations: _limitations,
     ...model
   } = summary;
-  const value = {
-    report,
-    summary,
-    model,
-    typeIndices: new Map(
-      report.totals.by_type.map((row, index) => [row.type, index]),
-    ),
-    names: new Map(report.tensors.map((row) => [row.name, row.index])),
-    keys: new Map(report.metadata.map((row) => [row.key, row.index])),
-  };
-  if (reusable) checked.set(report, value);
-  return ok(value);
+  return { report, summary, model };
+};
+const buildNameIndexes = (report: ModelArtifact) => ({
+  types: new Map(report.totals.by_type.map((row, index) => [row.type, index])),
+  tensors: new Map(report.tensors.map((row) => [row.name, row.index])),
+  metadata: new Map(report.metadata.map((row) => [row.key, row.index])),
+});
+const cachedNameIndexes = cachedImmutableJsonIndex(buildNameIndexes);
+const checked = cachedImmutableJsonIndex(buildChecked);
+const readReport = createAnalysisViewResultReader(modelArtifactSchema);
+const read = (
+  parent: AnalysisViewParent,
+): Result<ReturnType<typeof buildChecked>, AnalysisError> => {
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const subject = evidenceFileTarget(parent);
+  if (subject != null && subject.sha256 !== report.artifact.sha256)
+    return invalidAnalysisViewSubject(
+      "Model full-file subject does not match its recorded artifact",
+    );
+  return ok(checked(report) ?? buildChecked(report));
 };
 
 /** Historical pages never reopen weights or report a scoped header digest as full-file identity. */
@@ -192,11 +228,9 @@ export const projectModelArtifactView = (
     );
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
-  const { report, summary, model, names, keys, typeIndices } = parsed.value;
+  const { report, summary, model } = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_model_artifact"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_model_artifact", report),
     unknowns: [
       "Tensor values, runtime execution and inference quality were not inspected.",
       ...(report.artifact.sha256 === null
@@ -207,73 +241,67 @@ export const projectModelArtifactView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...summary,
-        limitations: boundedViewMessages(
-          summary.limitations,
-          parent.evidenceId,
-          "limitations",
-        ),
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...summary,
+      limitations: boundedViewMessages(
+        summary.limitations,
+        parent.evidenceId,
+        "limitations",
+      ),
     });
-  const [rows, selectedNames, lookup] =
+  const [rows, selectedNames] =
     view.collection === "tensors"
-      ? ([report.tensors, view.names, names] as const)
+      ? ([report.tensors, view.names] as const)
       : view.collection === "metadata"
-        ? ([report.metadata, view.keys, keys] as const)
-        : ([report.totals.by_type, view.types, typeIndices] as const);
+        ? ([report.metadata, view.keys] as const)
+        : ([report.totals.by_type, view.types] as const);
   const indices = filterSet(view.indices);
-  const types = filterSet(
-    view.collection === "tensors" ? view.types : undefined,
-  );
-  const storageStates = filterSet(
-    view.collection === "tensors" ? view.storage_validation : undefined,
-  );
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined
       ? { ...row, index }
       : { ...pickFields(row as Record<string, unknown>, fields), index };
-  const matchesRow =
-    types === undefined && storageStates === undefined
-      ? undefined
-      : (row: (typeof rows)[number]) =>
-          (types === undefined || types.has(row.type)) &&
-          (storageStates === undefined ||
-            ("storage_validation" in row &&
-              storageStates.has(row.storage_validation)));
-  let candidateIndices: ReadonlySet<number> | undefined;
+  const matchesRow: ((row: (typeof rows)[number]) => boolean) | undefined =
+    view.collection === "tensors"
+      ? matchingViewFields<{ type: string; storage_validation?: string }>([
+          ["type", view.types],
+          ["storage_validation", view.storage_validation],
+        ])
+      : undefined;
+  let candidateIndices = indices;
   if (selectedNames !== undefined) {
-    const matched = new Set<number>();
+    const lookup = (cachedNameIndexes(report) ?? buildNameIndexes(report))[
+      view.collection
+    ];
+    candidateIndices = new Set<number>();
     for (const name of selectedNames) {
       const index = lookup.get(name);
       if (index !== undefined && (indices === undefined || indices.has(index)))
-        matched.add(index);
+        candidateIndices.add(index);
     }
-    candidateIndices = matched;
-  } else if (indices !== undefined) {
-    candidateIndices = indices;
   }
-  const paged = selectViewRows(
-    rows,
-    view,
-    matchesRow,
-    projectRow,
-    candidateIndices,
-  );
-  return ok({
+  const base = {
     kind: "model-artifact" as const,
     view,
     ...shared,
     source: report.artifact,
     model,
     source_coverage: report.coverage,
-    items: modelArtifactViewItemsSchema.parse(paged.rows),
-    coverage: pageViewCoverage(view.offset, paged.rows.length, paged.total),
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    {
+      matches: matchesRow,
+      project: projectRow,
+      candidateIndices,
+    },
+    base,
+    `model artifact ${view.collection}`,
+  );
+  return ok({
+    ...base,
+    items: modelArtifactViewItemsSchema.parse(page.items),
+    coverage: page.coverage,
   });
 };

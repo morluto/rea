@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import {
@@ -973,7 +974,7 @@ const asarUnpackedEntryFailure = (
   cause: unknown,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  if (entry.unpacked && isMissingFile(cause))
+  if (entry.unpacked && reportedSystemCode(cause) === "ENOENT")
     return new ArtifactEntryContentUnavailable(
       `ASAR unpacked entry bytes are unavailable: ${entry.path}`,
       "ASAR unpacked companion bytes were unavailable; no content hash or child artifact was produced.",
@@ -1009,9 +1010,3 @@ const waitForOperation = async (
     );
   });
 };
-
-const isMissingFile = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";

@@ -30,6 +30,7 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
@@ -211,6 +212,7 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
+    uniffiLibrary,
     labviewArtifact,
     nativeExports,
     devicetree,
@@ -240,9 +242,13 @@ export const createServer = (
     ociImageLayout,
     yaraMatches,
     pythonPyc,
+    baml,
+    protobufDescriptors,
+    managedFeatureInventory,
     debPackage,
     mavenGradleMetadata,
     dwarfUnits,
+    nativeToolchain,
     elfDependencies,
     webNetworkCapture,
     javascriptRecovery,
@@ -417,7 +423,9 @@ export const createServer = (
       registerServices({
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
+        fileStrings: createFileStringsService(artifactResources),
         peResources,
+        uniffiLibrary,
         labviewArtifact,
         nativeExports,
         devicetree,
@@ -443,6 +451,7 @@ export const createServer = (
         firmwareArchitectureCandidates,
         recordedCrash,
         dwarfUnits,
+        nativeToolchain,
         elfDependencies,
       });
     },
@@ -470,6 +479,9 @@ export const createServer = (
         ociImageLayout,
         yaraMatches,
         pythonPyc,
+        baml,
+        protobufDescriptors,
+        managedFeatureInventory,
         debPackage,
         erlangBeam,
         v8CodeCache,

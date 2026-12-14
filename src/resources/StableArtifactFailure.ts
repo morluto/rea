@@ -1,3 +1,4 @@
+import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import type {
   AnalysisError,
   AnalysisErrorOptions,
@@ -8,6 +9,7 @@ import {
   ArtifactOperationError,
   integrityCheckMeansChanged,
 } from "../domain/artifactOperationError.js";
+import { classifyBusyTargetRead } from "../domain/binaryTargetFilesystemFailure.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import {
   artifactFileCancellationCause,
@@ -147,6 +149,8 @@ export const projectSelectedArtifactFileFailure = (
   field: RequestField = "path",
   options: AnalysisErrorOptions = {},
 ): AnalysisError | undefined => {
+  const busy = classifyBusyTargetRead(path, cause, options);
+  if (busy !== undefined) return busy;
   if (!(cause instanceof Error) || !("code" in cause)) return undefined;
   if (cause.code === "EACCES" || cause.code === "EPERM")
     return new AnalysisAccessDeniedError(operation, path, cause.code, {
@@ -269,23 +273,16 @@ export const artifactFileCleanupError = (
   return error;
 };
 
-/** Preserve the original close failure when the reader has no cleanup evidence. */
-export const projectArtifactCloseFailure = (
-  cause: unknown,
-  providerId: string,
-  operation: string,
-): unknown => artifactFileCleanupError(cause, providerId, operation) ?? cause;
-
-/** Close a provider's descriptor scope and preserve its cleanup leases on failure. */
-export const closeArtifactResources = async (
-  close: () => Promise<void>,
+/** Close the provider's artifact scope and preserve its cleanup leases on failure. */
+export const closeArtifactScope = async (
+  resources: ArtifactResourceScope,
   provider: { readonly id: string },
   operation: string,
 ): Promise<void> => {
   try {
-    await close();
+    await resources.close();
   } catch (cause: unknown) {
-    throw projectArtifactCloseFailure(cause, provider.id, operation);
+    throw artifactFileCleanupError(cause, provider.id, operation) ?? cause;
   }
 };
 
