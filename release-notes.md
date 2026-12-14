@@ -74,6 +74,7 @@
 * **firmware:** disassemble ARM and Xtensa PC-relative literal-pool MMIO loads ([#14447](https://github.com/morluto/rea/issues/14447)) ([04d473c](https://github.com/morluto/rea/commit/04d473ca0b4250b68ff4799836206779a5948cff))
 * **firmware:** disassemble RISC-V, MIPS32, PowerPC, and ARM64 split-immediate MMIO accesses ([#15413](https://github.com/morluto/rea/issues/15413)) ([0af842a](https://github.com/morluto/rea/commit/0af842ad26181ba834d0bb43d6bac9ac70461623))
 * **firmware:** propose CPU, endianness, and load-base candidates for firmware blobs ([#14419](https://github.com/morluto/rea/issues/14419)) ([c50b1ba](https://github.com/morluto/rea/commit/c50b1bae9d47b34954bdaa0ec22dba25ac471f4d))
+* **firmware:** recover load base and symbols from leftover ELF dynamic tables ([#17026](https://github.com/morluto/rea/issues/17026)) ([55b7c38](https://github.com/morluto/rea/commit/55b7c382cee276b9c30081620eea5e37f4247e20))
 * **firmware:** replace the literal-pool and split-immediate MMIO tools with inspect_firmware_mmio ([766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a))
 * **ghidra:** add a pre-analysis script that sets analyzer sub-options ([e493bf1](https://github.com/morluto/rea/commit/e493bf1a87674aa5e3b7fa23980f3a9f76d0a2df))
 * **ghidra:** set Ghidra analyzer sub-options with REA_GHIDRA_ANALYZER_OPTIONS ([89a2063](https://github.com/morluto/rea/commit/89a2063950d7f15ee7925c8f938c8f9fe36e8265)), refs [#18239](https://github.com/morluto/rea/issues/18239)
