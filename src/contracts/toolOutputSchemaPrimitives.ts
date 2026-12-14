@@ -7,7 +7,10 @@ import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
 
 import { analysisProfileSchema } from "../domain/analysisProfile.js";
-import { validateAnalysisProfileProvider } from "../domain/evidence.js";
+import {
+  evidenceSchema,
+  validateAnalysisProfileProvider,
+} from "../domain/evidence.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import {
   PROVIDER_REJECTION_CODES,
@@ -24,15 +27,11 @@ import {
   objcClassImportIdentitySchema,
 } from "../domain/native/objcSwiftMetadata.js";
 import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "./sessionStatusContract.js";
-import { evidenceDeliverySchema } from "../domain/sourceClosure.js";
 
 /** Specialize the single normalized result inside a complete Evidence record. */
 export const evidenceResultOf = <Schema extends z.ZodType>(schema: Schema) =>
   z
-    .strictObject({
-      ...evidenceDeliverySchema.shape,
-      normalized_result: schema,
-    })
+    .strictObject({ ...evidenceSchema.shape, normalized_result: schema })
     .superRefine(validateAnalysisProfileProvider);
 
 /** Wrap a lifecycle result while preserving its exact schema type. */

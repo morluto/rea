@@ -14,6 +14,7 @@ import {
   parseEvidenceBundle,
 } from "../../src/domain/evidenceBundle.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
+import { evidenceDeliverySchema } from "../../src/domain/sourceClosure.js";
 import { silentLogger } from "../../src/logger.js";
 import {
   nativeMatchingInventory,
@@ -123,11 +124,7 @@ it("names the cited sources a default one-shot delivery does not carry", async (
   // observation rather than a replay of this one.
   expect(closure.recovery).toContain("--evidence_output <new-bundle-path>");
   expect(closure.recovery).toContain("new observation and may differ");
-  // The annotated document is still this operation's declared output.
-  expect(
-    toolContract("match_native_functions").outputSchema.safeParse(delivered)
-      .success,
-  ).toBe(true);
+  expect(evidenceDeliverySchema.safeParse(delivered).success).toBe(true);
   // Nothing is written for a caller who chose no bundle.
   await expect(stat(input.output)).rejects.toThrow(/ENOENT/u);
   // The record beside the note is the record the analysis produced, and a
@@ -136,6 +133,10 @@ it("names the cited sources a default one-shot delivery does not carry", async (
     JSON.parse((await runMatching(input, input.output)).stdout),
   );
   const { source_closure: _note, ...record } = delivered;
+  expect(
+    toolContract("match_native_functions").outputSchema.safeParse(record)
+      .success,
+  ).toBe(true);
   expect(parseEvidence(record).evidence_id).toBe(bundled.evidence_id);
 });
 

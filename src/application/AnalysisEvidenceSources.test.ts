@@ -64,7 +64,7 @@ it("names a cited record this invocation never held", () => {
     omitted: [{ evidence_id: cited.evidence_id, reason: "not_captured" }],
   });
   expect(closure.recovery).toBe(
-    "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save this record together with every source it cites; that is a new observation and may differ.",
+    "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save the next result and its available linked records. This is a new observation and may differ.",
   );
 });
 
