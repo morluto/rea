@@ -7,13 +7,20 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
+import {
+  WASM_TOOLS_COMMAND_ARGUMENTS,
+  WASM_TOOLS_SOURCE,
+  WASM_TOOLS_SOURCE_COMMIT,
+  WASM_TOOLS_VERSION,
+} from "../dist/domain/wasm/wasmArtifact.js";
+import { selectWasmToolsCommand } from "../dist/process/wasmToolsCommand.js";
 import {
   requireMcpEvidenceBundle,
   requireMcpOutput,
@@ -23,24 +30,19 @@ import {
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { onceConfirmed, VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
-import { WABT_OPERATION_TIMEOUT_MS } from "./lib/wabt-verifier-timeouts.mjs";
+import { WASM_TOOLS_OPERATION_TIMEOUT_MS } from "./lib/wasm-tools-verifier-timeouts.mjs";
 
-import { verifyWabtCleanup } from "./lib/verify-wabt-cleanup.mjs";
+import { verifyWasmToolsCleanup } from "./lib/verify-wasm-tools-cleanup.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-const directory = process.env.REA_WABT_BIN_DIRECTORY;
-if (!isAbsolute(directory ?? "")) {
-  if (process.argv.includes("--require-tools"))
-    throw new Error(
-      "Supply absolute REA_WABT_BIN_DIRECTORY containing WABT 1.0.42 tools.",
-    );
-  console.log(
-    JSON.stringify({
-      status: "skipped",
-      reason:
-        "WABT real-tool lane requires caller-supplied REA_WABT_BIN_DIRECTORY; no tools installed.",
-    }),
-  );
+const selection = selectWasmToolsCommand(process.env);
+if (selection.status !== "selected") {
+  const reason =
+    selection.status === "invalid-setting"
+      ? `REA_WASM_TOOLS_PATH must be an absolute path to the wasm-tools executable (got ${JSON.stringify(selection.configured)}).`
+      : `wasm-tools was not found (checked ${selection.checked.join(", ")}). Install it with brew install wasm-tools, or set absolute REA_WASM_TOOLS_PATH to its executable.`;
+  if (process.argv.includes("--require-tools")) throw new Error(reason);
+  console.log(JSON.stringify({ status: "skipped", reason }));
   process.exit(0);
 }
 const entrypoint =
@@ -50,15 +52,50 @@ const execute = promisify(execFile);
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(([, value]) => typeof value === "string"),
 );
-const toolPath = (tool) =>
-  join(directory, `${tool}${process.platform === "win32" ? ".exe" : ""}`);
-const tool = (name, args, cwd) =>
-  execute(toolPath(name), args, {
+const tool = (args, cwd) =>
+  execute(selection.path, args, {
     cwd,
-    env: environment,
+    env: { ...environment, RUST_LOG: "off" },
     timeout: 30_000,
     maxBuffer: 32 * 1024 * 1024,
   });
+const observe = async (args, cwd) => {
+  try {
+    return { code: 0, ...(await tool(args, cwd)) };
+  } catch (cause) {
+    if (typeof cause.code !== "number") throw cause;
+    return { code: cause.code, stdout: cause.stdout, stderr: cause.stderr };
+  }
+};
+const [validateArgs, validateCustomArgs, objdumpArgs, printArgs, skeletonArgs] =
+  WASM_TOOLS_COMMAND_ARGUMENTS;
+const oracle = async (cwd) => {
+  const validation = await observe(validateArgs, cwd);
+  if (validation.code !== 0) return { validation };
+  assert.equal(validation.stdout, "");
+  assert.equal(validation.stderr, "");
+  const custom = await observe(validateCustomArgs, cwd);
+  assert.equal(custom.stdout, "");
+  const outputs = {};
+  for (const [name, args] of [
+    ["objdump", objdumpArgs],
+    ["print", printArgs],
+    ["skeleton", skeletonArgs],
+  ]) {
+    const output = await tool(args, cwd);
+    assert.equal(output.stderr, "", `${name} wrote diagnostics`);
+    outputs[name] = output.stdout;
+  }
+  return { validation, custom, ...outputs };
+};
+const expectedWarnings = ({ custom, print }) =>
+  [
+    ...(custom.code === 0 ? [] : [custom.stderr]),
+    ...print
+      .split("\n")
+      .filter((line) => line.startsWith("  ;; failed to parse custom section "))
+      .map((line) => line.slice(5).trimEnd()),
+  ].map((text) => ({ tool: "wasm-tools", text }));
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const assertEvidenceParity = (cli, mcp, input) => {
   const {
@@ -80,11 +117,11 @@ const assertEvidenceParity = (cli, mcp, input) => {
   assert.deepEqual(cliShared, mcp);
 };
 const run = createVerifierRun();
-const root = await VerifierFixture.open({ prefix: "rea-wabt-verifier-" });
+const root = await VerifierFixture.open({ prefix: "rea-wasm-verifier-" });
 let childTemp;
 try {
   childTemp = await VerifierFixture.open({
-    prefix: "rea-wabt-child-temp-",
+    prefix: "rea-wasm-child-temp-",
     private: false,
   });
 } catch (cause) {
@@ -100,10 +137,10 @@ try {
 }
 const childTempRoot = childTemp.path;
 const client = completeEvidenceClient(
-  new Client({ name: "wabt-artifact-verifier", version: "1" }),
+  new Client({ name: "wasm-tools-artifact-verifier", version: "1" }),
 );
 const callTool = (request) =>
-  client.callTool(request, { timeout: WABT_OPERATION_TIMEOUT_MS });
+  client.callTool(request, { timeout: WASM_TOOLS_OPERATION_TIMEOUT_MS });
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [entrypoint, "mcp"],
@@ -116,13 +153,48 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
 });
 let cases = 0;
+let release;
 const failures = [];
+const isolated = async (label, verify) => {
+  try {
+    await verify();
+  } catch (cause) {
+    failures.push(new Error(`${label} failed`, { cause }));
+  }
+};
 try {
-  for (const name of ["wat2wasm", "wasm-validate", "wasm-objdump", "wasm2wat"])
+  const version = await tool(["--version"], root.path);
+  assert.equal(version.stderr, "");
+  release = /^wasm-tools (\d+\.\d+\.\d+)(?: \([^\n]*\))?\n$/u.exec(
+    version.stdout,
+  )?.[1];
+  assert.ok(
+    release,
+    `Unrecognised wasm-tools banner ${JSON.stringify(version.stdout)}`,
+  );
+  const selectedSha256 = sha256(await readFile(selection.path));
+  const assertToolProfile = (profile) => {
+    assert.equal(profile.source, WASM_TOOLS_SOURCE);
+    assert.equal(profile.release, release);
     assert.equal(
-      (await tool(name, ["--version"], root.path)).stdout.trim(),
-      "1.0.42",
+      profile.source_commit,
+      release === WASM_TOOLS_VERSION ? WASM_TOOLS_SOURCE_COMMIT : null,
     );
+    assert.deepEqual(
+      profile.commands.map(({ tool, arguments: args, version_banner }) => ({
+        tool,
+        args,
+        version_banner,
+      })),
+      WASM_TOOLS_COMMAND_ARGUMENTS.map((args) => ({
+        tool: "wasm-tools",
+        args,
+        version_banner: version.stdout,
+      })),
+    );
+    for (const command of profile.commands)
+      assert.equal(command.sha256, selectedSha256);
+  };
   await client.connect(transport);
   const advertised = (await client.listTools()).tools.find(
     ({ name }) => name === "inspect_wasm_artifact",
@@ -168,7 +240,7 @@ try {
                 TMP: childTempRoot,
                 TEMP: childTempRoot,
               },
-              timeout: WABT_OPERATION_TIMEOUT_MS,
+              timeout: WASM_TOOLS_OPERATION_TIMEOUT_MS,
               maxBuffer: 64 * 1024 * 1024,
             },
           )
@@ -179,6 +251,69 @@ try {
         return JSON.parse(cause.stdout);
       throw cause;
     }
+  };
+  let oracleCopies = 0;
+  const assertRejected = async (invalidPath, invalidBytes, timeoutMs) => {
+    const binary =
+      invalidBytes.length >= 4 &&
+      invalidBytes.subarray(0, 4).equals(Buffer.from("0061736d", "hex"));
+    const oracleRoot = join(root.path, `oracle-${oracleCopies++}`);
+    await mkdir(oracleRoot);
+    await writeFile(join(oracleRoot, "module.wasm"), invalidBytes);
+    const observed = binary
+      ? await observe(validateArgs, oracleRoot)
+      : { code: null, stdout: "", stderr: undefined };
+    if (binary)
+      assert.notEqual(observed.code, 0, "the oracle must reject these bytes");
+    const invalidInput = {
+      path: invalidPath,
+      glue_paths: [],
+      candidate_paths: [],
+      ...(timeoutMs === undefined ? {} : { command_timeout_ms: timeoutMs }),
+    };
+    const cliError = await inspectCli(invalidInput);
+    assert.equal(cliError.category, "invalid_input", JSON.stringify(cliError));
+    const error = requireMcpToolError(
+      await callTool({
+        name: "inspect_wasm_artifact",
+        arguments: { ...invalidInput, detail: "complete" },
+      }),
+    );
+    assert.equal(error.category, "invalid_input");
+    const partial = error.details.partial_observation;
+    assert.equal(partial.kind, "retained-evidence");
+    const failedBundle = requireMcpEvidenceBundle(
+      await callTool({ name: "get_evidence_bundle", arguments: {} }),
+    );
+    const failed = failedBundle.records.find(
+      ({ evidence_id }) => evidence_id === partial.evidence_id,
+    );
+    assert.ok(failed, "Retained failed WASM Evidence missing from bundle");
+    assert.equal(failed.subject.identity.sha256, sha256(invalidBytes));
+    assert.equal(
+      failed.normalized_result.tool_profile.timeout_ms,
+      timeoutMs ?? 30_000,
+    );
+    assert.equal(
+      failed.normalized_result.tool_profile.output_budget_bytes,
+      32 * 1024 * 1024,
+    );
+    assert.equal(
+      failed.normalized_result.validation,
+      "rejected-by-selected-profile",
+    );
+    assert.equal(
+      cliError.details.partial_observation.evidence_id,
+      failed.evidence_id,
+    );
+    assert.equal(
+      failed.normalized_result.binary_magic,
+      binary ? undefined : "absent",
+    );
+    assert.equal(error.details?.captured_output?.stderr, observed.stderr);
+    assert.equal(cliError.details?.captured_output?.stderr, observed.stderr);
+    assert.deepEqual(await readFile(invalidPath), invalidBytes);
+    return observed;
   };
   const sources = [
     await readFile(
@@ -200,64 +335,30 @@ try {
     i32.const 1
     memory.init 0
     data.drop 0))\n`,
-  ].map((source) => ({ source, debugNames: false }));
-  sources.push(
-    {
-      source:
-        '(module $named (func (export "answer") (result i32) i32.const 42))\n',
-      debugNames: true,
-    },
-    {
-      source: await readFile(
-        new URL("../tests/fixtures/wasm/module-names.wat", import.meta.url),
-        "utf8",
-      ),
-      debugNames: false,
-    },
-  );
-  for (const [index, { source, debugNames }] of sources.entries()) {
+    '(module $named (func (export "answer") (result i32) i32.const 42))\n',
+    await readFile(
+      new URL("../tests/fixtures/wasm/module-names.wat", import.meta.url),
+      "utf8",
+    ),
+  ];
+  for (const [index, source] of sources.entries()) {
     const fixtureRoot = join(root.path, `fixture-${index}`);
     await mkdir(fixtureRoot);
     const path = join(fixtureRoot, "module.wasm");
     await writeFile(join(fixtureRoot, "source.wat"), source);
-    await tool(
-      "wat2wasm",
-      [
-        "--enable-all",
-        ...(debugNames ? ["--debug-names"] : []),
-        "source.wat",
-        "-o",
-        "module.wasm",
-      ],
-      fixtureRoot,
-    );
-    await tool("wasm-validate", ["--enable-all", "module.wasm"], fixtureRoot);
+    await tool(["parse", "source.wat", "-o", "module.wasm"], fixtureRoot);
     const original = await readFile(path);
-    const headers = (
-      await tool("wasm-objdump", ["-h", "module.wasm"], fixtureRoot)
-    ).stdout;
-    const details = (
-      await tool("wasm-objdump", ["-x", "module.wasm"], fixtureRoot)
-    ).stdout;
-    const wat = (
-      await tool("wasm2wat", ["--enable-all", "module.wasm"], fixtureRoot)
-    ).stdout;
+    const observed = await oracle(fixtureRoot);
+    assert.equal(observed.validation.code, 0, observed.validation.stderr);
+    const { objdump: headers, skeleton: details, print: wat } = observed;
     await writeFile(join(fixtureRoot, "decoded.wat"), wat);
-    await tool(
-      "wat2wasm",
-      ["--enable-all", "decoded.wat", "-o", "roundtrip.wasm"],
-      fixtureRoot,
-    );
-    await tool(
-      "wasm-validate",
-      ["--enable-all", "roundtrip.wasm"],
-      fixtureRoot,
-    );
+    await tool(["parse", "decoded.wat", "-o", "roundtrip.wasm"], fixtureRoot);
+    await tool([...validateArgs.slice(0, -1), "roundtrip.wasm"], fixtureRoot);
     const candidateRoot = join(fixtureRoot, "other");
     await mkdir(candidateRoot);
     const candidate = join(candidateRoot, "module.wasm");
     await writeFile(join(candidateRoot, "source.wat"), "(module (memory 2))");
-    await tool("wat2wasm", ["source.wat", "-o", "module.wasm"], candidateRoot);
+    await tool(["parse", "source.wat", "-o", "module.wasm"], candidateRoot);
     const glueValues = [
       "./module.wasm",
       "https://example.invalid/module.wasm?version=1",
@@ -308,41 +409,48 @@ try {
       input.command_timeout_ms ?? 30_000,
     );
     assert.equal(mcp.parameters.command_timeout_ms, input.command_timeout_ms);
+    assertToolProfile(report.tool_profile);
+    assert.equal(report.validation, "valid");
     assert.equal(report.artifact.sha256, sha256(original));
     assert.equal(report.artifact.bytes, original.length);
     assert.equal(report.wat.text, wat);
     assert.equal(report.wat.sha256, sha256(wat));
-    assert.equal(report.headers, `${headers}\n`);
-    assert.equal(report.details, details.slice(1));
+    assert.equal(report.headers, headers);
+    assert.equal(report.details, details);
+    assert.deepEqual(
+      report.custom_section_warnings,
+      expectedWarnings(observed),
+    );
+    assert.equal(report.sections.at(-1)?.end ?? 8, original.length);
     assert.equal(report.glue.length, glueSources.length);
     for (const [index, source] of glueSources.entries()) {
-      const observed = report.glue[index];
+      const observedGlue = report.glue[index];
       const expectedValues =
         index === 1 || index === 2 ? glueValues.slice(0, 2) : glueValues;
       const expectedLiterals = glueLiterals.slice(0, expectedValues.length);
-      assert.equal(observed.artifact.path, gluePaths[index]);
-      assert.equal(observed.artifact.sha256, sha256(source));
-      assert.equal(observed.artifact.bytes, Buffer.byteLength(source));
+      assert.equal(observedGlue.artifact.path, gluePaths[index]);
+      assert.equal(observedGlue.artifact.sha256, sha256(source));
+      assert.equal(observedGlue.artifact.bytes, Buffer.byteLength(source));
       assert.equal(await readFile(gluePaths[index], "utf8"), source);
-      assert.equal(observed.parse_status, "complete");
+      assert.equal(observedGlue.parse_status, "complete");
       assert.deepEqual(
-        observed.references.map(({ value }) => value),
+        observedGlue.references.map(({ value }) => value),
         expectedValues,
       );
       assert.deepEqual(
-        observed.references.map(({ candidate_paths }) => candidate_paths),
+        observedGlue.references.map(({ candidate_paths }) => candidate_paths),
         expectedValues.map((_, index) =>
           index === 0 ? [path] : [path, candidate],
         ),
       );
       assert.deepEqual(
-        observed.references.map(({ association }) => association),
+        observedGlue.references.map(({ association }) => association),
         expectedValues.map((_, index) =>
           index === 0 ? "local-path-candidate" : "basename-candidates",
         ),
       );
       assert.deepEqual(
-        observed.references.map(({ line, column }) => ({ line, column })),
+        observedGlue.references.map(({ line, column }) => ({ line, column })),
         expectedLiterals.map((literal) => {
           const offset = source.indexOf(literal);
           assert.notEqual(offset, -1);
@@ -363,34 +471,35 @@ try {
             kind === "Custom" && description === '"test"',
         ),
       );
-      assert.ok(report.wat.text.includes('(@custom "test" "payload")'));
+      assert.ok(
+        report.wat.text.includes('(@custom "test" (after code) "payload")'),
+      );
+      assert.equal(report.debug_name_metadata, "complete");
       assert.equal(
         sha256(await readFile(join(fixtureRoot, "roundtrip.wasm"))),
         sha256(original),
       );
     }
-    if (index === 3)
+    if (index === 3) {
       assert.deepEqual(
         report.sections.map(({ description }) => description),
         [
           '"test\nline"',
           '"fake"\nSection Details:\n   Type start=0x0000000a end=0x0000000b (size=0x00000001) count: 0\n"end"',
           '"unicode-é\\\t"',
-          '"visible"',
+          '"visible\0hidden"',
           '"\uFEFFsection"',
           '"\uFEFFname"',
           '"\uFEFF"',
           '""',
         ],
       );
-    if (debugNames) {
-      assert.ok(report.headers.includes("\nmodule name: <named>\n"));
-      assert.deepEqual(report.exports, ['(export "answer" (func 0))']);
+      assert.equal(report.debug_name_metadata, "not-present");
     }
     if (index === 4) {
       assert.match(
         headers,
-        /^DataCount start=0x[\da-f]+ end=0x[\da-f]+ \(size=0x[\da-f]+\) count: 1$/m,
+        /^ {2}data count +\| +0x[\da-f]+ - +0x[\da-f]+ \| +1 bytes \| 1 count$/mu,
       );
       assert.deepEqual(
         report.sections.find(({ kind }) => kind === "DataCount"),
@@ -402,6 +511,18 @@ try {
           description: "count: 1",
         },
       );
+    }
+    if (index === 5) {
+      assert.ok(report.wat.text.startsWith("(module $named\n"));
+      assert.match(report.headers, /^ {2}custom "name" +\|/mu);
+      assert.equal(report.debug_name_metadata, "complete");
+      assert.deepEqual(report.exports, ['(export "answer" (func 0))']);
+    }
+    if (index === 6) {
+      assert.equal(observed.custom.code, 1);
+      assert.match(observed.custom.stderr, /^error: duplicate name section /u);
+      assert.equal(report.debug_name_metadata, "uninterpretable");
+      assert.equal(report.custom_section_warnings.length, 1);
     }
     const bundleReply = await callTool({
       name: "get_evidence_bundle",
@@ -420,162 +541,138 @@ try {
     ]) {
       const invalidPath = join(fixtureRoot, `${label}.wasm`);
       await writeFile(invalidPath, invalidBytes);
-      const invalidInput = {
-        path: invalidPath,
-        glue_paths: [],
-        candidate_paths: [],
-        ...(index === 0 ? { command_timeout_ms: 42_000 } : {}),
-      };
-      const cliError = await inspectCli(invalidInput);
-      assert.equal(
-        cliError.category,
-        "invalid_input",
-        JSON.stringify(cliError),
+      await assertRejected(
+        invalidPath,
+        invalidBytes,
+        index === 0 ? 42_000 : undefined,
       );
-      const error = requireMcpToolError(
-        await callTool({
-          name: "inspect_wasm_artifact",
-          arguments: { ...invalidInput, detail: "complete" },
-        }),
-      );
-      assert.equal(error.category, "invalid_input");
-      const partial = error.details.partial_observation;
-      assert.equal(partial.kind, "retained-evidence");
-      const failedBundleReply = await callTool({
-        name: "get_evidence_bundle",
-        arguments: {},
-      });
-      const failedBundle = requireMcpEvidenceBundle(failedBundleReply);
-      const failed = failedBundle.records.find(
-        ({ evidence_id }) => evidence_id === partial.evidence_id,
-      );
-      assert.ok(failed, "Retained failed WASM Evidence missing from bundle");
-      assert.equal(failed.subject.identity.sha256, sha256(invalidBytes));
-      assert.equal(
-        failed.normalized_result.tool_profile.timeout_ms,
-        invalidInput.command_timeout_ms ?? 30_000,
-      );
-      assert.equal(
-        failed.normalized_result.tool_profile.output_budget_bytes,
-        32 * 1024 * 1024,
-      );
-      assert.equal(
-        failed.normalized_result.validation,
-        "rejected-by-selected-profile",
-      );
-      assert.equal(
-        cliError.details.partial_observation.evidence_id,
-        failed.evidence_id,
-      );
-      assert.ok(
-        error.details?.captured_output?.stderr?.length > 0,
-        JSON.stringify(error),
-      );
-      assert.deepEqual(await readFile(invalidPath), invalidBytes);
       cases += 2;
     }
+  }
+  {
+    const componentRoot = join(root.path, "component");
+    await mkdir(componentRoot);
+    await writeFile(join(componentRoot, "source.wat"), "(component)\n");
+    await tool(["parse", "source.wat", "-o", "module.wasm"], componentRoot);
+    const path = join(componentRoot, "module.wasm");
+    const observed = await assertRejected(path, await readFile(path));
+    assert.match(observed.stderr, /component model feature is not enabled/u);
+    cases += 2;
   }
   const core = Buffer.from(
     "0061736d0100000001040160000003020100070501016600000a040102000b",
     "hex",
   );
-  for (const [label, payload, metadata, observedName] of [
-    ["valid-name", Buffer.from("00060568656c6c6f", "hex"), "complete", true],
+  for (const [label, customName, payload, metadata, observedName] of [
+    [
+      "valid-name",
+      "name",
+      Buffer.from("00060568656c6c6f", "hex"),
+      "complete",
+      true,
+    ],
     [
       "valid-name-map",
+      "name",
       Buffer.from("00060568656c6c6f010100", "hex"),
       "complete",
       true,
     ],
     [
       "inner-name-error",
+      "name",
       Buffer.from("00060568656c6c6f010101", "hex"),
-      "unknown",
+      "uninterpretable",
       true,
     ],
     [
       "partial-name",
+      "name",
       Buffer.from("00060568656c6c6f010201", "hex"),
       "uninterpretable",
       true,
     ],
     [
       "initial-name-error",
+      "name",
       Buffer.from("0006056e616d65", "hex"),
       "uninterpretable",
       false,
     ],
-  ]) {
-    const fixtureRoot = join(root.path, label);
-    await mkdir(fixtureRoot);
-    const path = join(fixtureRoot, "module.wasm"),
-      custom = Buffer.concat([Buffer.from([4]), Buffer.from("name"), payload]),
-      original = Buffer.concat([core, Buffer.from([0, custom.length]), custom]);
-    await writeFile(path, original);
-    const validation = await tool(
-        "wasm-validate",
-        ["--enable-all", "--ignore-custom-section-errors", "module.wasm"],
-        fixtureRoot,
-      ),
-      dump = await tool(
-        "wasm-objdump",
-        ["-h", "-x", "module.wasm"],
-        fixtureRoot,
-      ),
-      decoded = await tool(
-        "wasm2wat",
-        ["--enable-all", "--ignore-custom-section-errors", "module.wasm"],
-        fixtureRoot,
+    [
+      "malformed-producers",
+      "producers",
+      Buffer.from("0501", "hex"),
+      "not-present",
+      false,
+    ],
+  ])
+    await isolated(`name metadata case ${label}`, async () => {
+      const fixtureRoot = join(root.path, label);
+      await mkdir(fixtureRoot);
+      const path = join(fixtureRoot, "module.wasm"),
+        name = Buffer.from(customName),
+        custom = Buffer.concat([Buffer.from([name.length]), name, payload]),
+        original = Buffer.concat([
+          core,
+          Buffer.from([0, custom.length]),
+          custom,
+        ]);
+      await writeFile(path, original);
+      const observed = await oracle(fixtureRoot);
+      assert.equal(observed.validation.code, 0, observed.validation.stderr);
+      const input = { path, glue_paths: [], candidate_paths: [] };
+      const cli = parseEvidence(await inspectCli(input));
+      const mcp = await inspectMcp(input);
+      assertEvidenceParity(cli, mcp, input);
+      const report = mcp.normalized_result;
+      cases += 2;
+      assertToolProfile(report.tool_profile);
+      assert.equal(report.validation, "valid");
+      assert.equal(report.artifact.sha256, sha256(original));
+      assert.equal(report.artifact.bytes, original.length);
+      assert.equal(report.interface.state, "complete");
+      assert.deepEqual(report.exports, ['(export "f" (func 0))']);
+      assert.deepEqual(
+        report.interface.entries.map(({ direction, name, signature }) => ({
+          direction,
+          name,
+          signature,
+        })),
+        [
+          {
+            direction: "export",
+            name: "f",
+            signature: { kind: "func", params: [], results: [] },
+          },
+        ],
       );
-    const input = { path, glue_paths: [], candidate_paths: [] };
-    const cli = parseEvidence(await inspectCli(input));
-    const mcp = await inspectMcp(input);
-    assertEvidenceParity(cli, mcp, input);
-    const report = mcp.normalized_result;
-    assert.equal(report.validation, "valid");
-    assert.equal(report.artifact.sha256, sha256(original));
-    assert.equal(report.artifact.bytes, original.length);
-    assert.equal(report.debug_name_metadata, metadata);
-    assert.equal(report.interface.state, "complete");
-    assert.deepEqual(report.exports, ['(export "f" (func 0))']);
-    assert.deepEqual(
-      report.interface.entries.map(({ direction, name, signature }) => ({
-        direction,
-        name,
-        signature,
-      })),
-      [
-        {
-          direction: "export",
-          name: "f",
-          signature: { kind: "func", params: [], results: [] },
-        },
-      ],
-    );
-    assert.equal(
-      report.headers.includes("module name: <hello>\n"),
-      observedName,
-    );
-    assert.equal(report.sections.at(-1).end, original.length);
-    assert.equal(report.wat.text, decoded.stdout);
-    assert.equal(report.wat.sha256, sha256(decoded.stdout));
-    assert.ok(report.wat.text.includes('(@custom "name"'));
-    const warnings = [
-      { tool: "wasm-validate", text: validation.stderr },
-      { tool: "wasm-objdump", text: dump.stderr },
-      { tool: "wasm2wat", text: decoded.stderr },
-    ].filter(({ text }) => text !== "");
-    assert.equal(warnings.length, metadata === "complete" ? 0 : 3);
-    assert.deepEqual(report.custom_section_warnings, warnings);
-    if (metadata !== "complete")
-      assert.ok(
-        report.limitations.some((text) =>
-          text.includes("complete debug-name coverage remains unknown"),
-        ),
+      assert.equal(
+        report.wat.text.startsWith("(module $hello\n"),
+        observedName,
       );
-    assert.deepEqual(await readFile(path), original);
-    cases += 2;
-  }
+      assert.equal(report.headers, observed.objdump);
+      assert.equal(report.details, observed.skeleton);
+      assert.equal(report.sections.at(-1).end, original.length);
+      assert.equal(report.wat.text, observed.print);
+      assert.equal(report.wat.sha256, sha256(observed.print));
+      assert.equal(
+        report.wat.text.includes('(@custom "name"'),
+        false,
+        "print must not render the name section as an annotation",
+      );
+      const warnings = expectedWarnings(observed);
+      assert.equal(warnings.length, metadata === "complete" ? 0 : 1);
+      assert.deepEqual(report.custom_section_warnings, warnings);
+      assert.equal(report.debug_name_metadata, metadata);
+      if (metadata === "uninterpretable" || metadata === "unknown")
+        assert.ok(
+          report.limitations.some((text) =>
+            text.includes("complete debug-name coverage remains unknown"),
+          ),
+        );
+      assert.deepEqual(await readFile(path), original);
+    });
   for (const following of [false, true]) {
     const path = join(root.path, `invalid-custom-name-${following}.wasm`);
     const original = Buffer.concat([
@@ -584,36 +681,35 @@ try {
       ...(following ? [Buffer.from("00050174616263", "hex")] : []),
     ]);
     await writeFile(path, original);
-    const input = { path, glue_paths: [], candidate_paths: [] };
-    const cli = parseEvidence(await inspectCli(input));
-    const mcp = await inspectMcp(input);
-    assertEvidenceParity(cli, mcp, input);
-    const report = mcp.normalized_result;
-    assert.equal(report.artifact.sha256, sha256(original));
-    assert.equal(report.debug_name_metadata, "unknown");
-    assert.equal(report.interface.state, "complete");
-    assert.deepEqual(report.exports, ['(export "f" (func 0))']);
-    const custom = report.sections.filter(({ kind }) => kind === "Custom");
-    assert.deepEqual(
-      custom.map(({ description }) => description),
-      following ? ["", '"t"'] : [""],
-    );
-    assert.equal(report.sections.at(-1).end, original.length);
-    assert.equal(report.custom_section_warnings.length, 3);
-    assert.ok(
-      report.custom_section_warnings.every(({ text }) =>
-        text.includes("error: invalid utf-8 encoding: section name"),
-      ),
-    );
-    assert.ok(
-      report.limitations.some((text) =>
-        text.includes("custom-section name is invalid UTF-8"),
-      ),
-    );
-    assert.deepEqual(await readFile(path), original);
+    const observed = await assertRejected(path, original);
+    assert.match(observed.stderr, /^error: malformed UTF-8 encoding /u);
     cases += 2;
   }
-  cases += await verifyWabtCleanup(entrypoint, environment, childTempRoot);
+  cases += await verifyWasmToolsCleanup(entrypoint, environment, childTempRoot);
+  for (const [label, text] of [
+    ["empty", "(module)"],
+    ["exporting", '(module (func (export "f")))'],
+  ])
+    await isolated(`WAT text input ${label}`, async () => {
+      const path = join(root.path, `text-${label}.wasm`);
+      await writeFile(path, text);
+      const input = { path, glue_paths: [], candidate_paths: [] };
+      const cliValue = await inspectCli(input);
+      assert.equal(
+        cliValue.category,
+        "invalid_input",
+        JSON.stringify(cliValue),
+      );
+      const error = requireMcpToolError(
+        await callTool({
+          name: "inspect_wasm_artifact",
+          arguments: { ...input, detail: "complete" },
+        }),
+      );
+      assert.equal(error.category, "invalid_input", JSON.stringify(error));
+      assert.deepEqual(await readFile(path), Buffer.from(text));
+      cases += 2;
+    });
 } catch (cause) {
   failures.push(cause);
 }
@@ -626,7 +722,7 @@ for (const fixture of [childTemp, root]) {
 childTemp.releaseAfter(async () =>
   assert.ok(
     !(await readdir(childTempRoot)).some((name) =>
-      name.startsWith("rea-wabt-"),
+      name.startsWith("rea-wasm-tools-"),
     ),
     "Provider workspace leaked",
   ),
@@ -640,13 +736,18 @@ try {
   failures.push(cause);
 }
 if (failures.length > 0)
-  throw new AggregateError(failures, "WABT real-tool verification failed.");
+  throw new AggregateError(
+    failures,
+    `wasm-tools real-tool verification failed (${failures.length} failure(s), ${cases} cases passed before or around them).`,
+  );
 console.log(
   JSON.stringify(
     {
       status: "passed",
       cases,
-      tool_profile: "wabt@1.0.42",
+      tool_profile: `wasm-tools@${release}`,
+      tool_path: selection.path,
+      tool_selected_by: selection.source,
       entrypoint,
       verifier: await completeVerifierRun(run),
     },

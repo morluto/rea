@@ -178,7 +178,7 @@ def main():
         for key in ['validation', 'section_count', 'import_count', 'export_count', 'exports_first4', 'wat_sha256', 'wat_code_units', 'runtime_execution', 'network_fetch']:
             check(key, answer.get(key), reference[key])
         for key in ['release', 'source_commit']:
-            check('wabt_' + key, answer.get('wabt_' + key), reference['tool_profile'][key])
+            check('wasm_tools_' + key, answer.get('wasm_tools_' + key), reference['tool_profile'][key])
     elif domain == 'evm':
         n = producer_results['inspect_evm_interface'][-1]['normalized_result']
         if n.get('kind') == 'summary':
