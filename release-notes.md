@@ -50,6 +50,7 @@
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
 * **artifacts:** inventory Amiga Hunk executables and extract code hunks offline ([#14932](https://github.com/morluto/rea/issues/14932)) ([6ba5caa](https://github.com/morluto/rea/commit/6ba5caa5ca8b936e2594e7af62c8805e82d86dd3))
 * **artifacts:** inventory and extract .NET resource sets ([#17072](https://github.com/morluto/rea/issues/17072)) ([c07901b](https://github.com/morluto/rea/commit/c07901b9c9fce33cce65c6baf2fe5a2a93059986))
+* **artifacts:** inventory and extract Linux romfs filesystem images offline ([#15138](https://github.com/morluto/rea/issues/15138)) ([2b7c92e](https://github.com/morluto/rea/commit/2b7c92e2cdbaa4657c7ffdba06bd0d9e74775e6e))
 * **artifacts:** inventory Android super image metadata ([#14928](https://github.com/morluto/rea/issues/14928)) ([a5aee4f](https://github.com/morluto/rea/commit/a5aee4f9e954e68496b0e50d377dab79baae29cf))
 * **artifacts:** inventory resources embedded in .NET assemblies ([#17105](https://github.com/morluto/rea/issues/17105)) ([c2960db](https://github.com/morluto/rea/commit/c2960db49f42fc7b628c998652d2011ee32d62ad))
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
@@ -3820,6 +3821,7 @@
 * report progress from fast built test shards ([#14685](https://github.com/morluto/rea/issues/14685)) ([68a7e55](https://github.com/morluto/rea/commit/68a7e551277c9d5a6e014c4698880de847e95d9e))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
+* **triage:** route issues and pull requests to REA labels ([#19478](https://github.com/morluto/rea/issues/19478)) ([7d5b489](https://github.com/morluto/rea/commit/7d5b489c0d6e5a4978cbb659f56e4418a0a49731))
 * **website:** refresh the contributor list weekly ([#17116](https://github.com/morluto/rea/issues/17116)) ([bce9e5d](https://github.com/morluto/rea/commit/bce9e5dbe97f20d21c818b7a595d34dfe569ed56))
 
 ---
