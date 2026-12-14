@@ -17,6 +17,8 @@ import {
   EvidenceFileError,
   type PublishedEvidenceFile,
   type EvidencePublicationRecovery,
+  type EvidenceFileErrorOptions,
+  type HardlinkPublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import {
   AnalysisCancelledError,
@@ -207,25 +209,22 @@ const writeTextPartsOwned = async (
           ),
           cause.lease,
         );
-      const failure = classifyWriteFailure(cause.outcome.error, recovery);
       return stagedCleanupFailure(
-        new EvidenceFileError("write", failure.reason, {
-          cause,
-          path: requestedPath,
-          cleanup,
-          ...(failure.systemCode === undefined
-            ? {}
-            : { systemCode: failure.systemCode }),
-          ...(failure.overwriteRecovery === undefined
-            ? {}
-            : { overwriteRecovery: failure.overwriteRecovery }),
-          ...stagedOutputDiagnostics(
-            !cause.outcome.ok &&
-              cause.outcome.error instanceof StagedOutputError
-              ? cause.outcome.error
-              : cause.cleanupCause,
-          ),
-        }),
+        writeFailure(
+          cause.outcome.error,
+          {
+            cause,
+            path: requestedPath,
+            cleanup,
+            ...stagedOutputDiagnostics(
+              !cause.outcome.ok &&
+                cause.outcome.error instanceof StagedOutputError
+                ? cause.outcome.error
+                : cause.cleanupCause,
+            ),
+          },
+          recovery,
+        ),
         cause.lease,
       );
     }
@@ -242,46 +241,94 @@ const writeTextPartsOwned = async (
           path: requestedPath,
         }),
       );
-    const failure = classifyWriteFailure(cause, recovery);
     return err(
-      new EvidenceFileError("write", failure.reason, {
+      writeFailure(
         cause,
-        path: requestedPath,
-        ...(failure.systemCode === undefined
-          ? {}
-          : { systemCode: failure.systemCode }),
-        ...(failure.overwriteRecovery === undefined
-          ? {}
-          : { overwriteRecovery: failure.overwriteRecovery }),
-        ...stagedOutputDiagnostics(cause),
-      }),
+        {
+          cause,
+          path: requestedPath,
+          ...stagedOutputDiagnostics(cause),
+        },
+        recovery,
+      ),
     );
   }
 };
 
+type ClassifiedWriteFailure =
+  | {
+      readonly reason: "hardlink-publication-refused";
+      readonly systemCode: EvidenceFileError["systemCode"];
+      readonly recovery: HardlinkPublicationRecovery;
+    }
+  | {
+      readonly reason: Exclude<
+        EvidenceFileError["reason"],
+        "hardlink-publication-refused"
+      >;
+      readonly systemCode?: EvidenceFileError["systemCode"];
+    };
+
 /** Recognize only host codes that establish a publication resource refusal. */
 const classifyWriteFailure = (
   cause: unknown,
-  recovery?: EvidencePublicationRecovery,
-): {
-  readonly reason: EvidenceFileError["reason"];
-  readonly systemCode?: EvidenceFileError["systemCode"];
-  readonly overwriteRecovery?: EvidencePublicationRecovery;
-} => {
-  if (cause instanceof HardlinkPublicationFailure)
+  overwrite?: EvidencePublicationRecovery,
+): ClassifiedWriteFailure => {
+  if (cause instanceof HardlinkPublicationFailure) {
+    const canOverwrite =
+      cause.systemCode !== "EXDEV" && overwrite !== undefined;
+    const destination =
+      cause.systemCode === "EXDEV"
+        ? "Choose a destination where staging and publication use the same filesystem."
+        : "Choose another destination that permits hard-link publication.";
     return {
       reason: "hardlink-publication-refused",
       systemCode: cause.systemCode,
-      ...(cause.systemCode === "EXDEV" || recovery === undefined
-        ? {}
-        : { overwriteRecovery: recovery }),
+      recovery: {
+        retry: "change_first",
+        remediationAction:
+          destination +
+          (canOverwrite
+            ? " If replacing an existing file is intended, retry with the overwrite option enabled."
+            : ""),
+        ...(canOverwrite
+          ? {
+              related: {
+                parameters: ["overwrite"],
+                operations: [overwrite.operation],
+              },
+            }
+          : {}),
+      },
     };
+  }
   if (cause instanceof RegularFileChangedError)
     return { reason: "destination-changed" };
   const code = reportedSystemCode(cause);
   return code === "EFBIG" || code === "ENOSPC" || code === "EDQUOT"
     ? { reason: "storage-limit", systemCode: code }
     : { reason: fileAccessFailureReason(cause) };
+};
+
+/** Keep the classification owner's required facts in both write-error paths. */
+const writeFailure = (
+  cause: unknown,
+  context: EvidenceFileErrorOptions,
+  overwrite?: EvidencePublicationRecovery,
+): EvidenceFileError => {
+  const failure = classifyWriteFailure(cause, overwrite);
+  const options = {
+    ...context,
+    ...(failure.systemCode === undefined
+      ? {}
+      : { systemCode: failure.systemCode }),
+  };
+  return failure.reason === "hardlink-publication-refused"
+    ? new EvidenceFileError("write", failure.reason, {
+        ...options,
+        recovery: failure.recovery,
+      })
+    : new EvidenceFileError("write", failure.reason, options);
 };
 
 /** The retained staging lease clears this error only when a retry confirms release. */

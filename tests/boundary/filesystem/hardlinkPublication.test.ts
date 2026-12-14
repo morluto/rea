@@ -10,6 +10,7 @@ import {
   serializeEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { EvidenceFileError } from "../../../src/domain/evidenceErrors.js";
 import { redactExplicitFailure } from "../../../src/domain/explicitSensitiveFailure.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { writeTextParts } from "../../../src/resources/TextFileWrite.js";
@@ -76,6 +77,20 @@ it.each(publicationCodes)(
     fault.linkCode = code;
     const result = await exportEvidenceBundleCommand(source, output, false);
     if (result.ok) throw new Error("Expected publication refusal");
+    expect(result.error).toBeInstanceOf(EvidenceFileError);
+    if (!(result.error instanceof EvidenceFileError)) throw result.error;
+    const failure = result.error.fileFailure;
+    expect(failure.reason).toBe("hardlink-publication-refused");
+    if (failure.reason !== "hardlink-publication-refused") throw result.error;
+    expect(failure.recovery.retry).toBe("change_first");
+    expect(failure.recovery.remediationAction).toContain(
+      code === "EXDEV" ? "same filesystem" : "another destination",
+    );
+    expect(failure.recovery.related).toEqual(
+      code === "EXDEV"
+        ? undefined
+        : { parameters: ["overwrite"], operations: ["export_evidence_bundle"] },
+    );
     const projected = projectAnalysisError(result.error);
     expect(projected).toMatchObject({
       code: "resource_constraint",
@@ -122,6 +137,18 @@ it.each(publicationCodes)(
       );
       if (result.ok) throw new Error("Expected publication refusal");
       const redacted = redactExplicitFailure(result.error, ["unrelated-value"]);
+      expect(result.error).toBeInstanceOf(EvidenceFileError);
+      expect(redacted).toBeInstanceOf(EvidenceFileError);
+      if (
+        !(result.error instanceof EvidenceFileError) ||
+        !(redacted instanceof EvidenceFileError)
+      )
+        throw new Error("Expected typed publication errors");
+      expect(redacted.fileFailure).toEqual(result.error.fileFailure);
+      expect(redacted.fileFailure).toMatchObject({
+        reason: "hardlink-publication-refused",
+        recovery: { retry: "change_first" },
+      });
       expect(projectAnalysisError(redacted)).toMatchObject({
         code: "cleanup_incomplete",
         details: {
@@ -258,3 +285,34 @@ it.each(["EPERM", "EXDEV"])(
     expect(await readdir(root)).toEqual([]);
   },
 );
+
+it("preserves producer recovery while redacting its explicit text and operation identity", () => {
+  const error = new EvidenceFileError("write", "hardlink-publication-refused", {
+    recovery: {
+      retry: "change_first",
+      remediationAction: "Use secret-place for an explicit retry.",
+      related: { parameters: ["overwrite"], operations: ["private-export"] },
+    },
+  });
+  const result = redactExplicitFailure(error, [
+    "secret-place",
+    "private-export",
+  ]);
+  expect(result).toBeInstanceOf(EvidenceFileError);
+  if (!(result instanceof EvidenceFileError))
+    throw new Error("Expected an Evidence file error");
+  expect(result.fileFailure).toEqual({
+    reason: "hardlink-publication-refused",
+    recovery: {
+      retry: "change_first",
+      remediationAction: "Use [REDACTED] for an explicit retry.",
+      related: { parameters: ["overwrite"] },
+    },
+  });
+  const projected = projectAnalysisError(result);
+  expect(projected.retry_class).toBe("change_first");
+  expect(projected.remediation.action).toContain(
+    "Use [REDACTED] for an explicit retry.",
+  );
+  expect(JSON.stringify(projected)).not.toContain("private-export");
+});

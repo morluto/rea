@@ -24,7 +24,6 @@ it.each([
   "missing",
   "path-limit",
   "storage-limit",
-  "hardlink-publication-refused",
   "symlink-traversal",
   "io",
 ] as const)(
@@ -252,4 +251,29 @@ it("reports a stale admitted identity as recoverable by reopening", () => {
       "reason=integrity; the session's admitted identity no longer matches",
     ),
   ).toMatchObject({ retry: "change_first" });
+});
+
+it("requires and projects producer-owned hard-link refusal recovery", () => {
+  expect(() => {
+    // @ts-expect-error A hard-link refusal must carry its producer-owned recovery.
+    new EvidenceFileError("write", "hardlink-publication-refused");
+  }).toThrow(TypeError);
+  const error = new EvidenceFileError("write", "hardlink-publication-refused", {
+    recovery: {
+      retry: "change_first",
+      remediationAction: "Select the explicitly verified destination.",
+    },
+  });
+  const projected = projectAnalysisError(error);
+  expect(projected.retry_class).toBe("change_first");
+  expect(projected.remediation.action).toContain(
+    "Select the explicitly verified destination.",
+  );
+  expect(
+    entry("EvidenceFileError", "reason=hardlink-publication-refused"),
+  ).toMatchObject({
+    code: projected.code,
+    category: projected.category,
+    retry: projected.retry_class,
+  });
 });

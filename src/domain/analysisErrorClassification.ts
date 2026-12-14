@@ -533,8 +533,14 @@ export const classifyAnalysisError = (
       error.constraint ?? "unconstrained",
       error.systemCode !== undefined,
     );
-  if (error instanceof EvidenceFileError)
-    return EVIDENCE_FILE_CLASSIFICATIONS[error.reason];
+  if (error instanceof EvidenceFileError) {
+    // The catalogue documents this variant; the writer owns its runtime retry policy.
+    const classification =
+      EVIDENCE_FILE_CLASSIFICATIONS[error.fileFailure.reason];
+    return error.fileFailure.reason === "hardlink-publication-refused"
+      ? { ...classification, retry: error.fileFailure.recovery.retry }
+      : classification;
+  }
   if (error instanceof ResourceSnapshotMismatchError)
     return RESOURCE_SNAPSHOT_NOT_APPLICABLE;
   if (error instanceof EvidenceReferenceError && error.reason === "missing")
