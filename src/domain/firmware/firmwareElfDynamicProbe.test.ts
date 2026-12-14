@@ -153,7 +153,8 @@ describe("scanElfDynamicTables", () => {
         file_offset: dynamic,
         elf_class: elfClass,
         byte_order: little ? "little" : "big",
-        omitted_load_base_candidates: 0,
+        // The ELF64 fixtures exhaust placement attempts, leaving the total unknown.
+        omitted_load_base_candidates: elfClass === 64 ? null : 0,
       });
       // Other placements may decode a shorter run of symbols; they fail
       // checks the true base passes and rank after it.

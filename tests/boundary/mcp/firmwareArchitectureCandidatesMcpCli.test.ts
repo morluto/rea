@@ -176,7 +176,8 @@ it("returns typed resource and cancellation failures", async () => {
       compression: 3, // lzma
       loadAddress: 0x80010000,
       entryPoint: 0x80010400,
-      payload: Buffer.alloc(70_000, 0),
+      // Reach the census's first cooperative checkpoint after 1 MiB.
+      payload: Buffer.alloc(1_048_640, 0),
     }),
   );
   const midController = new AbortController();
@@ -184,8 +185,10 @@ it("returns typed resource and cancellation failures", async () => {
   const censusSpy = vi
     .spyOn(censusModule, "runInstructionSignatureCensus")
     .mockImplementationOnce(async (bytes, limit, checkActive) => {
-      midController.abort("stop-mid-census");
-      return realCensus(bytes, limit, checkActive);
+      return realCensus(bytes, limit, () => {
+        midController.abort("stop-mid-census");
+        checkActive?.();
+      });
     });
   try {
     const midCancelled = await service.inspect(
