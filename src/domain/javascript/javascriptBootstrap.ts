@@ -128,7 +128,87 @@ const startupMemberBinding = (
     ? identifierBindingId(state, member.object)
     : undefined;
 
-/** Match the adjacent startup dispatch in the same statement list. */
+/** Match a member of the loader that may be `key`, including dynamic keys. */
+const mayBeStartupMember = (
+  member: t.Node,
+  key: string,
+  binding: string,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (
+    !t.isMemberExpression(member) ||
+    !t.isIdentifier(member.object) ||
+    identifierBindingId(state, member.object) !== binding
+  )
+    return false;
+  const property = semanticStaticPropertyKey(member.property, member.computed);
+  return property === null || property === key;
+};
+
+/**
+ * Webpack's startup chunk dependencies module replaces `x` with a wrapper that
+ * calls, or chains through `.then`, the startup function it read before.
+ */
+const delegatesToStartup = (
+  value: t.Node,
+  key: string,
+  binding: string,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (!t.isFunctionExpression(value) && !t.isArrowFunctionExpression(value))
+    return false;
+  const previous = (node: t.Node | undefined): boolean => {
+    if (!t.isIdentifier(node)) return false;
+    const initializer = semanticStableInitializer(
+      resolveSemanticBindingState(state, node, node.name),
+      state,
+    )?.node;
+    return (
+      initializer !== undefined &&
+      startupMemberBinding(initializer, key, state) === binding
+    );
+  };
+  let delegates = false;
+  traverseJavaScriptAst(value.body, {
+    enter: (node, _parent, ancestors) => {
+      if (
+        t.isCallExpression(node) &&
+        !ancestors().some((ancestor) => t.isFunction(ancestor)) &&
+        (previous(node.callee) || node.arguments.some(previous))
+      )
+        delegates = true;
+    },
+  });
+  return delegates;
+};
+
+/** Report whether a statement may replace or delete `key` or rebind the loader. */
+const mayReplaceStartup = (
+  statement: t.Node,
+  key: string,
+  binding: string,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  let replaces = false;
+  traverseJavaScriptAst(statement, {
+    enter: (node) => {
+      if (t.isAssignmentExpression(node))
+        replaces ||=
+          (t.isIdentifier(node.left) &&
+            identifierBindingId(state, node.left) === binding) ||
+          (mayBeStartupMember(node.left, key, binding, state) &&
+            !(
+              node.operator === "=" &&
+              delegatesToStartup(node.right, key, binding, state)
+            ));
+      else if (t.isUnaryExpression(node, { operator: "delete" }))
+        replaces ||= mayBeStartupMember(node.argument, key, binding, state);
+    },
+  });
+  return replaces;
+};
+
+/** Match the later startup dispatch in the same statement list. */
 const hasStartupDispatch = (
   wrapper: t.CallExpression | t.AssignmentExpression,
   key: "x" | "O",
@@ -147,12 +227,19 @@ const hasStartupDispatch = (
   if (!t.isBlockStatement(block) || !t.isStatement(statement)) return false;
   const index = block.body.indexOf(statement);
   if (index < 0) return false;
-  const dispatch = startupStatementValue(block.body[index + 1]);
-  return (
-    t.isCallExpression(dispatch) &&
-    startupMemberBinding(dispatch.callee, key, state) === binding &&
-    (key === "x" || dispatch.arguments.length <= 1)
-  );
+  // Webpack installs runtime helpers before the startup call and queues every
+  // entry before one onChunksLoaded drain.
+  for (const later of block.body.slice(index + 1)) {
+    const dispatch = startupStatementValue(later);
+    if (
+      t.isCallExpression(dispatch) &&
+      startupMemberBinding(dispatch.callee, key, state) === binding &&
+      (key === "x" || dispatch.arguments.length <= 1)
+    )
+      return true;
+    if (mayReplaceStartup(later, key, binding, state)) return false;
+  }
+  return false;
 };
 
 /** Match loader calls reached through directly evidenced Webpack startup dispatch. */

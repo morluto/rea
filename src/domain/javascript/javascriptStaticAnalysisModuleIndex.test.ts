@@ -329,6 +329,34 @@ it.each([
     var __webpack_exports__ = __webpack_require__.x();`,
     true,
   ],
+  [
+    "a startup function dispatched after runtime helpers",
+    `${webpackStartupFunction}
+    (() => { __webpack_require__.d = (exports, getters) => {}; })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+    true,
+  ],
+  // Webpack's startup chunk dependencies module wraps the startup function.
+  ...["return next();", "return __webpack_require__.e(96).then(next);"].map(
+    (delegation) =>
+      [
+        `a startup function wrapped with ${delegation}`,
+        `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => { ${delegation} };
+    })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+        true,
+      ] as const,
+  ),
+  [
+    "an onChunksLoaded callback queued before another entry",
+    `${queuedWebpackEntry}
+    __webpack_require__.O(undefined, ["vendors"], () => {});
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
+    true,
+  ],
   ["registration without a drain", queuedWebpackEntry, false],
   ["a startup function without dispatch", webpackStartupFunction, false],
   [
@@ -336,6 +364,37 @@ it.each([
     `${webpackStartupFunction}
     __webpack_require__.x = () => {};
     __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function replaced by a helper before dispatch",
+    `${webpackStartupFunction}
+    (() => { __webpack_require__.x = () => {}; })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function deleted before dispatch",
+    `${webpackStartupFunction}
+    delete __webpack_require__.x;
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function wrapped without delegation",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => {};
+    })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "an onChunksLoaded runtime replaced before the drain",
+    `${queuedWebpackEntry}
+    __webpack_require__.O = () => {};
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
     false,
   ],
 ] as const)(
