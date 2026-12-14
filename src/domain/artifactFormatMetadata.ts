@@ -444,7 +444,9 @@ const declarationsByKind: {
   /**
    * How the image declares a member, independent of where its blocks sit.
    * Basic and extended inode layouts (1-7 and 8-14) are storage choices, so
-   * only the basic type is compared; the raw type stays in the metadata.
+   * only the basic type is compared; the raw type stays in the metadata. A
+   * path stored with non-UTF-8 bytes also compares by those bytes, so its
+   * Latin-1 display spelling never equals the same characters stored as UTF-8.
    */
   "squashfs-entry": {
     declaration: (metadata) => ({
@@ -453,6 +455,7 @@ const declarationsByKind: {
       uid: metadata.uid,
       gid: metadata.gid,
       link_count: metadata.link_count,
+      stored_path_hex: metadata.stored_path_hex ?? null,
     }),
   },
   "esp-image":

@@ -6,6 +6,8 @@ import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 
 import { SquashfsImageArtifactReader } from "./SquashfsImageArtifactReader.js";
+import { compareArtifacts } from "../domain/artifactComparison.js";
+import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type { ArtifactTraversalOmission } from "../resources/ArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -25,6 +27,7 @@ import { zipArchive } from "../domain/desktop/zipArchive.fixture.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-squashfs-image-", name, bytes);
@@ -87,6 +90,7 @@ it("inventories superblock facts, files, directories and symlinks", async () => 
       fragment_tail_bytes: 24,
     },
   });
+  expect(busybox?.format_metadata).not.toHaveProperty("stored_path_hex");
   const init = snapshot.occurrences.find(
     (row) => row.logical_path === "sbin/init",
   );
@@ -282,4 +286,108 @@ it("refuses colliding display paths before writing and can select either stored 
   } finally {
     await resourceScope.close();
   }
+});
+
+it("distinguishes non-UTF-8 ff from UTF-8 c3bf in compare_artifacts with identical bytes and permissions", async () => {
+  const data = Buffer.from("same payload bytes");
+  const mode = 0o644;
+  const inventoryFor = async (
+    filename: string,
+    nodes: Parameters<typeof buildSquashfsImage>[0],
+  ) => {
+    const path = await writeCarrier(filename, buildSquashfsImage(nodes));
+    const inventory = artifactInventoryResultSchema.parse(
+      await scanCanonicalArtifactInventory(path),
+    );
+    return {
+      inventory,
+      evidence: observedFileInventoryEvidence(inventory, filename, "squashfs"),
+    };
+  };
+
+  const latin1 = await inventoryFor("latin1.sqfs", [
+    { kind: "file", name: Buffer.from([0xff]), data, mode },
+  ]);
+  const utf8 = await inventoryFor("utf8.sqfs", [
+    { kind: "file", name: Buffer.from([0xc3, 0xbf]), data, mode },
+  ]);
+
+  const latin1Entry = latin1.inventory.occurrences.find(
+    (entry) => entry.logical_path === "\u00ff",
+  );
+  const utf8Entry = utf8.inventory.occurrences.find(
+    (entry) => entry.logical_path === "\u00ff",
+  );
+  expect(latin1Entry?.format_metadata).toMatchObject({
+    kind: "squashfs-entry",
+    mode,
+    stored_path_hex: "ff",
+  });
+  expect(utf8Entry?.format_metadata).toMatchObject({
+    kind: "squashfs-entry",
+    mode,
+  });
+  expect(utf8Entry?.format_metadata).not.toHaveProperty("stored_path_hex");
+
+  const diff = compareArtifacts(latin1.evidence, utf8.evidence);
+  expect(diff.status).toBe("changed");
+  expect(
+    diff.changes.find((change) => change.logical_path === "\u00ff"),
+  ).toMatchObject({
+    classification: "changed",
+    dimensions: ["metadata"],
+  });
+
+  const sameLatin1 = await inventoryFor("latin1-copy.sqfs", [
+    { kind: "file", name: Buffer.from([0xff]), data, mode },
+  ]);
+  expect(compareArtifacts(latin1.evidence, sameLatin1.evidence)).toMatchObject({
+    status: "unchanged",
+    changes: [],
+  });
+
+  const sameUtf8 = await inventoryFor("utf8-copy.sqfs", [
+    { kind: "file", name: Buffer.from([0xc3, 0xbf]), data, mode },
+  ]);
+  expect(compareArtifacts(utf8.evidence, sameUtf8.evidence)).toMatchObject({
+    status: "unchanged",
+    changes: [],
+  });
+
+  const nestedLatin1 = await inventoryFor("nested-latin1.sqfs", [
+    {
+      kind: "directory",
+      name: "d",
+      children: [{ kind: "file", name: Buffer.from([0xff]), data, mode }],
+    },
+  ]);
+  const nestedUtf8 = await inventoryFor("nested-utf8.sqfs", [
+    {
+      kind: "directory",
+      name: "d",
+      children: [{ kind: "file", name: Buffer.from([0xc3, 0xbf]), data, mode }],
+    },
+  ]);
+  expect(
+    nestedLatin1.inventory.occurrences.find(
+      (entry) => entry.logical_path === "d/\u00ff",
+    )?.format_metadata,
+  ).toMatchObject({
+    kind: "squashfs-entry",
+    mode,
+    stored_path_hex: "642fff",
+  });
+  expect(
+    nestedUtf8.inventory.occurrences.find(
+      (entry) => entry.logical_path === "d/\u00ff",
+    )?.format_metadata,
+  ).not.toHaveProperty("stored_path_hex");
+  expect(
+    compareArtifacts(nestedLatin1.evidence, nestedUtf8.evidence).changes.find(
+      (change) => change.logical_path === "d/\u00ff",
+    ),
+  ).toMatchObject({
+    classification: "changed",
+    dimensions: ["metadata"],
+  });
 });

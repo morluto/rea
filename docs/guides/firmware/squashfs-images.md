@@ -49,18 +49,21 @@ the counts of files, directories, symlinks and special files found.
 Each directory, regular file and symlink is an occurrence at its path in the
 image. Entry `format_metadata` (kind `squashfs-entry`) records the inode
 number and type, the permission `mode`, the uid and gid from the id table,
-`mtime`, `link_count` (above 1 for hard links), and for regular files the
+`mtime`, `link_count` (above 1 for hard links), for regular files the
 number of data blocks, how many of them are sparse, and the fragment tail
-length. Symlinks keep their stored target bytes and are never followed.
+length, and `stored_path_hex` when any path component is not strict UTF-8.
+Symlinks keep their stored target bytes and are never followed.
 Hard-linked names each appear as their own occurrence with the same content.
 Block devices, character devices, fifos and sockets are reported as
 traversal omissions, so an image that contains them has unknown coverage.
 
 `compare_artifacts` compares a `squashfs-entry` declaration by basic inode
-type, mode, uid, gid and link count. The basic and extended layouts of one
-inode type (for example file types 2 and 9) compare as the same type, since
-the choice is a storage detail; `inode_type` keeps the stored value. Block
-placement is not compared.
+type, mode, uid, gid, link count and `stored_path_hex`. The basic and extended
+layouts of one inode type (for example file types 2 and 9) compare as the same
+type, since the choice is a storage detail; `inode_type` keeps the stored
+value. Block placement is not compared. Comparing `stored_path_hex` ensures
+a non-UTF-8 path (such as byte `ff`) never compares equal to a UTF-8 path with
+the same Latin-1 display spelling (such as `c3 bf`, both `ÿ`).
 
 ## Validation
 
@@ -70,11 +73,12 @@ two names, an entry whose inode number or type disagrees with the inode it
 points at, ids outside the id table, and fragment indexes outside the
 fragment table refuse the image as malformed. Names are decoded as UTF-8 and
 fall back to Latin-1 when the bytes are not valid UTF-8. Such an entry keeps
-its stored path bytes as hex in an entry limitation, and names are told apart
-by their stored bytes, so `ff` and `c3 bf` (both `ÿ`) in one directory are two
-entries at the same display path rather than a duplicate. Extracting both
-refuses the colliding destination before creating output. Select either
-occurrence by its inventory identity to extract it separately.
+its stored path bytes as hex in `format_metadata.stored_path_hex` and an entry
+limitation, and names are told apart by their stored bytes, so `ff` and `c3 bf`
+(both `ÿ`) in one directory are two entries at the same display path rather
+than a duplicate. Extracting both refuses the colliding destination before
+creating output. Select either occurrence by its inventory identity to extract
+it separately.
 
 Every metadata block must declare 1 to 8192 stored bytes and decode to 1 to
 8192 bytes. A data block may not declare more stored bytes than the

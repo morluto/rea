@@ -484,6 +484,9 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
       data_block_count: content?.blockWords.length ?? 0,
       sparse_block_count: content?.sparseBlockCount ?? 0,
       fragment_tail_bytes: content?.fragment?.size ?? 0,
+      ...(inode.storedPathHex === null
+        ? {}
+        : { stored_path_hex: inode.storedPathHex }),
     },
     sourcePath: inode.path,
     inode,

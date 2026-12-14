@@ -733,6 +733,14 @@ export const squashfsEntryMetadataSchema = z.strictObject({
   data_block_count: uint32,
   sparse_block_count: uint32,
   fragment_tail_bytes: uint32,
+  /**
+   * Stored path bytes in hex, `/`-joined, present only when any component is
+   * not strict UTF-8 and the path shows it as Latin-1.
+   */
+  stored_path_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})+$/u)
+    .exactOptional(),
 });
 export type SquashfsEntryMetadata = z.infer<typeof squashfsEntryMetadataSchema>;
 

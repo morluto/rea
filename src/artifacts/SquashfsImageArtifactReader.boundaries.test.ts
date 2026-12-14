@@ -229,6 +229,14 @@ describe("SquashFS image boundaries", () => {
         [expect.stringContaining("stored path bytes (hex): ff.")],
       ]),
     );
+    const nonUtf8 = named.find((entry) => entry.limitations.length > 0)!;
+    const utf8 = named.find((entry) => entry.limitations.length === 0)!;
+    expect(nonUtf8.formatMetadata).toMatchObject({
+      kind: "squashfs-entry",
+      stored_path_hex: "ff",
+    });
+    expect(utf8.formatMetadata).toMatchObject({ kind: "squashfs-entry" });
+    expect(utf8.formatMetadata).not.toHaveProperty("stored_path_hex");
     expect(contents.size).toBe(1);
   });
 });
