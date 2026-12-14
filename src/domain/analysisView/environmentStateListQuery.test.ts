@@ -365,3 +365,71 @@ describe("parameters that ask for an order", () => {
     expect(explainLine(line("?reverse=true", [1, 2, 3, 4]))).toBeUndefined();
   });
 });
+
+it("declines unsupported PostgREST filters before selecting rows", () => {
+  const parameters = {
+    id: { role: "filter", field: "id", syntax: "postgrest" },
+    other: { role: "filter", field: "id", syntax: "postgrest" },
+  } as const;
+  const rows = [entity({ id: 1 }), entity({ id: 2 }), entity({ id: null })];
+  for (const bad of [
+    "eq.otherBad",
+    "neq.otherBad",
+    "in.(1,otherBad)",
+    "gt.otherBad",
+    "not.eq.otherBad",
+  ])
+    for (const prefix of [[], [["other", "eq.99"]]] as const)
+      expect(
+        evaluateQuery(parameters, new Map([...prefix, ["id", bad]]), rows),
+      ).toBeUndefined();
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.1.0"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([1]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "is.null"]]), rows)?.page,
+  ).toEqual([rows[2]]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.otherBad"]]), [
+      entity({ id: null }),
+    ]),
+  ).toBeUndefined();
+});
+
+it("keeps PostgREST numeric ordering without guessing text collation", () => {
+  const parameters = { order: { role: "sort", syntax: "postgrest" } } as const;
+  const rows = [
+    entity({ id: 1, title: "a" }),
+    entity({ id: 2, title: "B" }),
+    entity({ id: null, title: "c" }),
+  ];
+  expect(
+    evaluateQuery(parameters, new Map([["order", "title.asc"]]), rows),
+  ).toBeUndefined();
+  expect(
+    evaluateQuery(parameters, new Map([["order", "id.asc"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([1, 2, null]);
+  expect(
+    evaluateQuery(parameters, new Map([["order", "id.desc"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([null, 2, 1]);
+  expect(
+    evaluateQuery(
+      parameters,
+      new Map([["order", "id.desc.nullslast"]]),
+      rows,
+    )?.page.map((row) => row.fields["id"]),
+  ).toEqual([2, 1, null]);
+  expect(
+    evaluateQuery(
+      { order: { role: "sort" } },
+      new Map([["order", "title:asc"]]),
+      rows,
+    )?.page.map((row) => row.fields["title"]),
+  ).toEqual(["a", "B", "c"]);
+});

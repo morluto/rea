@@ -1427,3 +1427,40 @@ it.each([
     }
   },
 );
+
+it("keeps legacy imported client paths unresolved when only their origin is known", () => {
+  const consumer = analyzeJavaScriptStaticSource(
+    'import {db} from "./client.js"; db.rpc("ping"); db.from("items").select("*");',
+  );
+  const resolved = resolveBundleClientSdkFindings([
+    {
+      id: "client.js",
+      endpoints: [],
+      sdkClients: [
+        {
+          profile: "supabase-js",
+          origins: ["https://api.example.test"],
+          exported_clients: [
+            {
+              export_name: "db",
+              binding_id: "fixture-db",
+              origin: "https://api.example.test",
+            },
+          ],
+          has_sdk_marker: true,
+        },
+      ],
+      deferredCalls: [],
+    },
+    {
+      id: "consumer.js",
+      endpoints: consumer.endpoints,
+      sdkClients: consumer.sdk_clients ?? [],
+      deferredCalls: consumer.deferred_sdk_calls ?? [],
+    },
+  ]);
+  const result = resolved.find((unit) => unit.id === "consumer.js");
+  expect(
+    result?.promotedCalls.map((call) => call.resolvedValue).sort(),
+  ).toEqual(["/rest/v1/items", "/rest/v1/rpc/ping"]);
+});

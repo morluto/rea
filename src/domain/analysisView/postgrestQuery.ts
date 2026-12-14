@@ -1,6 +1,5 @@
 import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import { iterateUrlQueryParameters } from "../recordedTransportUrl.js";
-import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 
 /** One parsed PostgREST horizontal filter expression (e.g. `eq.42`, `in.(a,b)`, `not.is.null`). */
 export type PostgrestFilter =
@@ -242,7 +241,8 @@ const compareOrderValues = (
       ? undefined
       : compareCanonicalDecimals(left, right);
   }
-  if (typeof field === "string") return compare(field, rawTarget);
+  // Text ordering requires database collation evidence.
+  if (typeof field === "string") return undefined;
   return undefined;
 };
 
@@ -254,18 +254,24 @@ const isScalar = (
   typeof value === "boolean";
 
 /** PostgREST equality compares numbers by exact decimal form, strings/booleans textually, and containers via JSON equality. */
-const postgrestValueEquals = (field: JsonValue, rawTarget: string): boolean => {
+const postgrestValueEquals = (
+  field: JsonValue,
+  rawTarget: string,
+): boolean | undefined => {
   if (typeof field === "number") {
-    return compareOrderValues(field, rawTarget) === 0;
+    const compared = compareOrderValues(field, rawTarget);
+    return compared === undefined ? undefined : compared === 0;
   }
+  if (typeof field === "boolean" && !["true", "false"].includes(rawTarget))
+    return undefined;
   if (isScalar(field)) return String(field) === rawTarget;
   const trimmed = rawTarget.trim();
-  if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return false;
+  if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return undefined;
   try {
     const parsed = JSON.parse(trimmed) as JsonValue;
     return equalJsonValues(field, parsed);
   } catch {
-    return false;
+    return undefined;
   }
 };
 
@@ -273,7 +279,7 @@ const postgrestValueEquals = (field: JsonValue, rawTarget: string): boolean => {
 export const evaluatePostgrestFilter = (
   filter: PostgrestFilter,
   field: JsonValue | undefined,
-): boolean => {
+): boolean | undefined => {
   if (filter.operator === "is") {
     const matched =
       filter.value === "null" || filter.value === "unknown"
@@ -289,14 +295,21 @@ export const evaluatePostgrestFilter = (
     case "eq":
       outcome = postgrestValueEquals(field, filter.value);
       break;
-    case "neq":
-      outcome = !postgrestValueEquals(field, filter.value);
+    case "neq": {
+      const equal = postgrestValueEquals(field, filter.value);
+      outcome = equal === undefined ? undefined : !equal;
       break;
-    case "in":
-      outcome = filter.values.some((value) =>
+    }
+    case "in": {
+      // Validate every operand before membership; a matching prefix cannot hide an invalid value.
+      const matches = filter.values.map((value) =>
         postgrestValueEquals(field, value),
       );
+      outcome = matches.includes(undefined)
+        ? undefined
+        : matches.includes(true);
       break;
+    }
     case "gt":
     case "gte":
     case "lt":
@@ -321,8 +334,21 @@ export const evaluatePostgrestFilter = (
           : undefined;
       break;
   }
-  if (outcome === undefined) return false;
+  if (outcome === undefined) return undefined;
   return filter.negated ? !outcome : outcome;
+};
+
+/** Validate against all evidenced field types before any row selection can short-circuit. */
+export const supportsPostgrestFilter = (
+  filter: PostgrestFilter,
+  fields: readonly (JsonValue | undefined)[],
+): boolean => {
+  if (filter.operator === "is") return true;
+  const known = fields.filter((value) => value !== undefined && value !== null);
+  return (
+    known.length > 0 &&
+    known.every((value) => evaluatePostgrestFilter(filter, value) !== undefined)
+  );
 };
 
 /** Parse a single-column PostgREST `order` value (`col.asc`, `col.desc`, optional `.nullsfirst`/`.nullslast`). */

@@ -51,9 +51,12 @@ const queryParameterSchema = z.discriminatedUnion("role", [
       ),
   }),
   z
-    .strictObject({ role: z.literal("sort") })
+    .strictObject({
+      role: z.literal("sort"),
+      syntax: z.literal("postgrest").exactOptional(),
+    })
     .describe(
-      "Orders by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending.",
+      "Orders by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending. PostgREST syntax preserves numeric order and SQL null placement; text collation must be observed.",
     ),
   z
     .strictObject({ role: z.literal("direction") })

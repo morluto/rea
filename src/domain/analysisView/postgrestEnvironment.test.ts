@@ -105,10 +105,10 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     const eqScalarInArray = parsePostgrestFilter("eq.sea")!;
     expect(evaluatePostgrestFilter(eqJsonArray, ["sea"])).toBe(true);
     expect(evaluatePostgrestFilter(eqJsonArray, ["other"])).toBe(false);
-    expect(evaluatePostgrestFilter(eqScalarInArray, ["sea"])).toBe(false);
-    expect(evaluatePostgrestFilter(eqScalarInArray, { name: "sea" })).toBe(
-      false,
-    );
+    expect(evaluatePostgrestFilter(eqScalarInArray, ["sea"])).toBeUndefined();
+    expect(
+      evaluatePostgrestFilter(eqScalarInArray, { name: "sea" }),
+    ).toBeUndefined();
 
     const inFilter = parsePostgrestFilter('in.(a,"b,c","d""e")');
     expect(inFilter).toEqual({

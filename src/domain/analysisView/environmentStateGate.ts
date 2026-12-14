@@ -276,7 +276,7 @@ const postgrestLaterParameters = (
       if (name === "select" && value === "*") {
         added[name] = { role: "inert", values: ["*"] };
       } else if (name === "order" && parsePostgrestOrder(value) !== undefined) {
-        added[name] = { role: "sort" };
+        added[name] = { role: "sort", syntax: "postgrest" };
       } else if (
         fieldSet.has(name) &&
         parsePostgrestFilter(value) !== undefined

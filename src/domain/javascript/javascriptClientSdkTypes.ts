@@ -39,6 +39,7 @@ export interface JavaScriptSdkClientSummary {
     readonly export_name: string;
     readonly binding_id?: string;
     readonly origin: string | null;
+    /** Older summaries retain only an origin, which cannot establish the configured path prefix. */
     readonly base_url?: string | null;
   }[];
   readonly reexported_clients?: readonly {
