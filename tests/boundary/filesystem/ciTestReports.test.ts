@@ -61,6 +61,7 @@ const stepsSchema = z.array(
     run: z.string().optional(),
     uses: z.string().optional(),
     if: z.string().optional(),
+    "continue-on-error": z.unknown().optional(),
     env: z.record(z.string(), z.string()).optional(),
     with: z.record(z.string(), z.unknown()).optional(),
   }),
@@ -92,21 +93,21 @@ const workflow = async () =>
       ),
     ).jobs;
 
-it("merges available failed-shard diagnostics and skips unavailable shard reports", async () => {
-  const steps = (await workflow()).test!.steps;
+it("gates portable tests on the selected results after uploading diagnostics", async () => {
+  const { steps, env } = (await workflow()).test;
   const download = steps.find(
     (step) => step.with?.pattern === "vitest-report-*",
   );
   const merge = steps.findIndex((step) => step.run?.includes("test:ci:merge"));
   const upload = steps.findIndex((step) => step.with?.name === "test-results");
-  const gate = steps.findIndex(
-    (step) => step.name === "Require successful test shards",
-  );
+  const gates = steps.filter((step) => step.env?.CODE_REQUIRED !== undefined);
+  expect(gates).toHaveLength(1);
+  const gate = gates[0]!;
   expect(merge).toBeGreaterThan(0);
   expect(download?.if).toContain("!cancelled()");
 
   expect(upload).toBeGreaterThan(merge);
-  expect(gate).toBeGreaterThan(upload);
+  expect(steps.indexOf(gate)).toBeGreaterThan(upload);
   const merges = steps.filter((step) => step.run?.includes("--reporter=json"));
   expect(merges).toHaveLength(2);
   for (const step of merges) {
@@ -129,32 +130,91 @@ it("merges available failed-shard diagnostics and skips unavailable shard report
   expect(summary?.env?.CI_WINDOWS_SELECTED).toBe(
     "${{ needs.changes.outputs.package == 'true' }}",
   );
-  const command = steps[gate]?.run;
-  if (command === undefined) throw new Error("Missing shard result gate");
-  for (const tier of ["fast", "full"]) {
-    for (const shard of ["success", "failure", "cancelled", "skipped", ""]) {
-      for (const source of ["success", "failure", "cancelled", "skipped", ""]) {
+  expect(gate["continue-on-error"] ?? false).toBe(false);
+  for (const [success, cancelled] of [
+    [true, false],
+    [false, false],
+    [false, true],
+  ] as const) {
+    expect(
+      conditionValue(gate.if, {
+        success: () => success,
+        cancelled: () => cancelled,
+        always: () => true,
+      }),
+    ).toBe(!cancelled);
+  }
+  await expectShardResults(
+    z.string().parse(gate.run),
+    { ...env, ...gate.env },
+    { ...env, ...summary?.env },
+  );
+});
+
+// The selected PR matrix runs source tests itself. Only a complete fast
+// suite needs a separate source result, on both PRs and scheduled runs.
+async function expectShardResults(
+  command: string,
+  gate: Record<string, string>,
+  report: Record<string, string>,
+) {
+  const value = (
+    expression: string | undefined,
+    needs: Record<string, unknown>,
+  ) =>
+    expression?.startsWith("${{")
+      ? String(conditionValue(expression, { needs }))
+      : expression;
+  const results = ["success", "failure", "cancelled", "skipped", ""];
+  for (const [tier, test_mode, test_shard_job, requireSource] of [
+    ["fast", "full", "test-shard-broad", true],
+    ["fast", "full", "test-shard", true],
+    ["fast", "selected", "test-shard", false],
+    ["full", "full", "test-shard", false],
+  ] as const) {
+    for (const shard of results) {
+      for (const source of requireSource ? results : ["skipped"]) {
+        const needs = {
+          changes: {
+            outputs: { code: "true", tier, test_mode, test_shard_job },
+          },
+          build: { result: "success" },
+          "test-source": { result: source },
+          "test-shard": { result: "skipped" },
+          "test-shard-broad": { result: "skipped" },
+          [test_shard_job]: { result: shard },
+        };
+        const scenario = `${tier}/${test_mode} ${test_shard_job}=${shard} source=${source}`;
+        expect(value(report.SOURCE_REQUIRED, needs), scenario).toBe(
+          String(requireSource),
+        );
+        expect(value(report.SHARD_RESULT, needs), scenario).toBe(shard);
+        expect(value(report.SOURCE_RESULT, needs), scenario).toBe(source);
         const check = execute("bash", ["-c", command], {
           env: {
-            ...process.env,
-            CODE_REQUIRED: "true",
-            SHARD_RESULT: shard,
-            SOURCE_REQUIRED: String(tier === "fast"),
-            SOURCE_RESULT: source,
+            CODE_REQUIRED: value(gate.CODE_REQUIRED, needs),
+            SHARD_RESULT: value(gate.SHARD_RESULT, needs),
+            SOURCE_REQUIRED: value(gate.SOURCE_REQUIRED, needs),
+            SOURCE_RESULT: value(gate.SOURCE_RESULT, needs),
           },
         });
-        if (shard === "success" && (tier !== "fast" || source === "success"))
-          await expect(check).resolves.toMatchObject({ stderr: "" });
-        else await expect(check).rejects.toMatchObject({ code: 1 });
+        if (shard === "success" && (!requireSource || source === "success"))
+          await expect(check, scenario).resolves.toMatchObject({ stderr: "" });
+        else await expect(check, scenario).rejects.toMatchObject({ code: 1 });
       }
     }
   }
   await expect(
     execute("bash", ["-c", command], {
-      env: { ...process.env, CODE_REQUIRED: "false", SHARD_RESULT: "skipped" },
+      env: {
+        CODE_REQUIRED: value(gate.CODE_REQUIRED, {
+          changes: { outputs: { code: "false" } },
+        }),
+        SHARD_RESULT: "skipped",
+      },
     }),
   ).resolves.toMatchObject({ stderr: "" });
-});
+}
 
 // These workflow conditions use the shared boolean/string expression subset.
 // Evaluate the checked-in expressions so failure-state coverage cannot drift
@@ -235,17 +295,6 @@ it("collects either fast test group while keeping full reports tied to full shar
       }
     }
   }
-  const summary = steps.find((step) =>
-    step.run?.includes("scripts/ci/test-report.mjs"),
-  );
-  expect((await workflow()).test.env.SHARD_RESULT).toBe(
-    "${{ needs[needs.changes.outputs.test_shard_job].result }}",
-  );
-  expect(summary?.env?.SOURCE_RESULT).toBe("${{ needs.test-source.result }}");
-  // A selected PR subset runs its source tests in the selected test jobs.
-  expect(summary?.env?.SOURCE_REQUIRED).toBe(
-    "${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}",
-  );
 });
 
 it("fails before setup when classification fails or no portable test group ran", async () => {
