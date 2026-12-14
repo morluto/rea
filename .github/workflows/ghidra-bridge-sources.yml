@@ -99,6 +99,12 @@ jobs:
           java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
           export JAVA_HOME="${!java_home_variable}"
           npm run verify:ghidra:project-coverage
+      - name: Verify Xtensa callback conventions and checkpoint preservation
+        shell: bash
+        run: |
+          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
+          export JAVA_HOME="${!java_home_variable}"
+          npm run verify:ghidra:xtensa
       - name: Check native prototype conflict decoding and frame paths
         shell: bash
         run: |
