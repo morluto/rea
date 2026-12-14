@@ -4,7 +4,7 @@ import type { DesktopApplicationService } from "../application/artifacts/Desktop
 import type { AppleIpsService } from "../application/binaryDiagnostics/AppleIpsService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
-import type { RawBytesService } from "../application/binaryDiagnostics/RawBytesService.js";
+import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
 import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
@@ -86,16 +86,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<ByteEntropyService>,
-  rawBytes: ((service) => ({
-    inspect_raw_bytes: {
+  fileStrings: ((service) => ({
+    inspect_file_strings: {
       admission: "sdk",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
-    search_raw_bytes: {
-      admission: "sdk",
-      run: (input, options) => service.search(input, options),
-    },
-  })) satisfies Bind<RawBytesService>,
+  })) satisfies Bind<FileStringsService>,
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
@@ -320,10 +316,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<Pick<ApkSignatureService, "inspect">>,
   sqliteDatabase: ((service) => ({
-    inspect_sqlite_database: {
-      admission: "application",
-      run: (input, options) => service.inspect(input, options),
-    },
+    inspect_sqlite_database: applicationSummary(service),
   })) satisfies Bind<SqliteDatabaseService>,
   mavenGradleMetadata: ((service) => ({
     inspect_maven_gradle_metadata: {

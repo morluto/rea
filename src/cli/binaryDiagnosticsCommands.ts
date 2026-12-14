@@ -7,14 +7,16 @@ import {
 } from "../domain/evidence.js";
 import {
   BYTE_ENTROPY_PROVIDER,
-  RAW_BYTES_PROVIDER,
+  FILE_STRINGS_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { ok } from "../domain/result.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import {
+  callerPathHelp,
   contractNamed,
+  evidencePath,
   pathWithEvidence,
   singleCallerPath,
 } from "./contractCliDescription.js";
@@ -45,12 +47,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_notes"),
-    {
-      description:
-        "Inspect ELF PT_NOTE and SHT_NOTE identities without executing the image",
-      ...singleCallerPath,
-      fields: { path: { description: "Local ELF32/ELF64 image" } },
-    },
+    callerPathHelp(
+      "Inspect ELF PT_NOTE and SHT_NOTE identities without executing the image",
+      "Local ELF32/ELF64 image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -88,7 +88,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("identify_native_toolchain"),
     {
       description:
-        "Identify a Nim, Zig, GHC, OCaml or D toolchain from markers in the image",
+        "Identify a Nim, Zig, GHC, OCaml, D or Fortran toolchain from markers in the image",
       ...singleCallerPath,
       fields: {
         path: {
@@ -157,12 +157,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_unwind_ranges"),
-    {
-      description:
-        "Inspect ELF unwind function ranges without executing the image",
-      ...singleCallerPath,
-      fields: { path: { description: "Local ELF32/ELF64 image" } },
-    },
+    callerPathHelp(
+      "Inspect ELF unwind function ranges without executing the image",
+      "Local ELF32/ELF64 image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -175,12 +173,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_unwind_ranges"),
-    {
-      description:
-        "Inspect x64 PE exception-directory function ranges without executing the image",
-      ...singleCallerPath,
-      fields: { path: { description: "Local PE32+ image" } },
-    },
+    callerPathHelp(
+      "Inspect x64 PE exception-directory function ranges without executing the image",
+      "Local PE32+ image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -241,17 +237,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_kernel_module"),
-    {
-      description:
-        "Inspect Linux kernel module metadata without executing the module",
-      ...singleCallerPath,
-      fields: {
-        path: {
-          description:
-            "Local ELF32/ELF64 kernel module or compressed .ko container",
-        },
-      },
-    },
+    callerPathHelp(
+      "Inspect Linux kernel module metadata without executing the module",
+      "Local ELF32/ELF64 kernel module or compressed .ko container",
+    ),
     inspectWithService(
       async () =>
         (
@@ -264,17 +253,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_kernel_build_config"),
-    {
-      description:
-        "Inspect a Linux kernel image's version banner and embedded build config without executing it",
-      ...singleCallerPath,
-      fields: {
-        path: {
-          description:
-            "Local vmlinux ELF, raw Image, x86 bzImage/zImage, or configs.ko",
-        },
-      },
-    },
+    callerPathHelp(
+      "Inspect a Linux kernel image's version banner and embedded build config without executing it",
+      "Local vmlinux ELF, raw Image, x86 bzImage/zImage, or configs.ko",
+    ),
     inspectWithService(
       async () =>
         (
@@ -287,12 +269,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_load_config"),
-    {
-      description:
-        "Inspect PE TLS callbacks and load configuration without executing the image",
-      ...singleCallerPath,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    callerPathHelp(
+      "Inspect PE TLS callbacks and load configuration without executing the image",
+      "Local PE32/PE32+ image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -305,12 +285,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_overlay"),
-    {
-      description:
-        "Report bytes appended after a PE image, including a certificate-table split",
-      ...singleCallerPath,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    callerPathHelp(
+      "Report bytes appended after a PE image, including a certificate-table split",
+      "Local PE32/PE32+ image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -323,12 +301,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_binary_hardening"),
-    {
-      description:
-        "Inspect ELF, PE, and Mach-O hardening without executing the image",
-      ...singleCallerPath,
-      fields: { path: { description: "Local ELF, PE, or Mach-O image" } },
-    },
+    callerPathHelp(
+      "Inspect ELF, PE, and Mach-O hardening without executing the image",
+      "Local ELF, PE, or Mach-O image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -367,82 +343,42 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
-    contract("inspect_raw_bytes"),
+    contract("inspect_file_strings"),
     {
       description:
-        "Read a bounded slice of a file at a raw file offset (not a memory address) as hex and an xxd-style dump",
-      positionals: ["path"],
-      callerPaths: ["path"],
+        "List printable strings in any local file without executing it",
+      ...singleCallerPath,
+      evidenceDelivery: true,
       fields: {
         path: { description: "Local file" },
-        offset: {
-          description: "Start offset as a decimal raw file byte offset",
+        min_length: {
+          description: "Fewest characters in a reported string, from 1 to 4096",
         },
-        length: { description: "Number of bytes to read (1 to 4096)" },
+        encodings: {
+          description: "Encodings to scan: utf-8, utf-16le, utf-16be",
+        },
+        offset: { description: "Window start as a decimal file byte offset" },
+        length: {
+          description: "Window length in bytes; omit to extend through EOF",
+        },
       },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
-          await import("../composition/binaryDiagnostics/rawBytes.js")
-        ).createRawBytesService(),
-      RAW_BYTES_PROVIDER.id,
+          await import("../composition/binaryDiagnostics/fileStrings.js")
+        ).createFileStringsService(),
+      FILE_STRINGS_PROVIDER.id,
     ),
   );
   registerContractCommand(
     cli,
     logger,
-    contract("search_raw_bytes"),
-    {
-      description:
-        "Search a file for a masked byte pattern and report raw file offsets (not memory addresses)",
-      positionals: ["path", "pattern"],
-      callerPaths: ["path"],
-      fields: {
-        path: { description: "Local file" },
-        pattern: {
-          description:
-            "Hexadecimal byte pattern with optional ?? wildcards (up to 256 bytes)",
-        },
-        mask: {
-          description:
-            "Optional hex bitmask of the same byte length as pattern",
-        },
-        start_offset: {
-          name: "startOffset",
-          description: "Start search at this decimal raw file byte offset",
-        },
-        max_matches: {
-          name: "maxMatches",
-          description: "Maximum matches to return (1 to 1000, default 100)",
-        },
-        context_lines: {
-          name: "contextLines",
-          description:
-            "Hex dump context lines before and after each match (0 to 8)",
-        },
-      },
-    },
-    inspectWithService(async () => {
-      const service = (
-        await import("../composition/binaryDiagnostics/rawBytes.js")
-      ).createRawBytesService();
-      return {
-        inspect: (input, options) => service.search(input, options),
-        close: () => service.close(),
-      };
-    }, RAW_BYTES_PROVIDER.id),
-  );
-  registerContractCommand(
-    cli,
-    logger,
     contract("inspect_pe_certificates"),
-    {
-      description:
-        "Inspect PE Authenticode certificate table identities without verifying signatures",
-      ...singleCallerPath,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    callerPathHelp(
+      "Inspect PE Authenticode certificate table identities without verifying signatures",
+      "Local PE32/PE32+ image",
+    ),
     inspectWithService(
       async () =>
         (
@@ -455,12 +391,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_imports"),
-    {
-      description:
-        "Inspect PE import and delay-load table identities without executing the image",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    evidencePath(
+      "Inspect PE import and delay-load table identities without executing the image",
+      "Local PE32/PE32+ image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -473,14 +407,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_windows_shortcut"),
-    {
-      description:
-        "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
-      ...singleCallerPath,
-      fields: {
-        path: { description: "Local Windows Shell Link (.lnk) file" },
-      },
-    },
+    callerPathHelp(
+      "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
+      "Local Windows Shell Link (.lnk) file",
+    ),
     inspectWithService(
       async () =>
         (
@@ -493,12 +423,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_uniffi_library"),
-    {
-      description:
-        "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE or ELF library" } },
-    },
+    evidencePath(
+      "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
+      "Local PE or ELF library",
+    ),
     deliverWithService(
       async () =>
         (
@@ -511,12 +439,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_pe_resources"),
-    {
-      description:
-        "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE32/PE32+ image" } },
-    },
+    evidencePath(
+      "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
+      "Local PE32/PE32+ image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -558,12 +484,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_native_exports"),
-    {
-      description:
-        "Inspect PE or ELF image's export table without executing it",
-      ...pathWithEvidence,
-      fields: { path: { description: "Local PE or ELF image" } },
-    },
+    evidencePath(
+      "Inspect PE or ELF image's export table without executing it",
+      "Local PE or ELF image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -576,14 +500,10 @@ export const registerBinaryDiagnosticsCommands = (
     cli,
     logger,
     contract("inspect_elf_dependencies"),
-    {
-      description:
-        "Inspect ELF needed libraries and required symbol versions without executing the image",
-      ...pathWithEvidence,
-      fields: {
-        path: { description: "Local ELF32/ELF64 ET_EXEC or ET_DYN image" },
-      },
-    },
+    evidencePath(
+      "Inspect ELF needed libraries and required symbol versions without executing the image",
+      "Local ELF32/ELF64 ET_EXEC or ET_DYN image",
+    ),
     deliverWithService(
       async () =>
         (
@@ -671,10 +591,6 @@ export const registerBinaryDiagnosticsCommands = (
         },
         partition_bytes: {
           description: "Optional 4096-byte multiple NVS slice length",
-        },
-        max_entries: {
-          description:
-            "Optional inline cap on decoded NVS entries; complete entries remain in --evidence_output",
         },
         max_file_bytes: { description: "Maximum input file size in bytes" },
         max_decoded_bytes: {
