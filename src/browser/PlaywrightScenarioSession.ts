@@ -381,18 +381,20 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
             : { retainCleanup: options.retainCleanup }),
         },
       );
-      await storage?.initialize(opened.page, opened.context);
       throwIfScenarioCancelled(options.signal);
       events = new PlaywrightScenarioEvents({
         page: opened.page,
         context: opened.context,
         ownsContext: scenario.browser.mode === "launch",
+        trackPopupDiscovery: storage !== undefined,
         enabled: new Set(scenario.capture.events),
         secrets,
         network: scenario.capture.network,
         limits: scenario.capture.limits,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
+      await storage?.initialize(opened.page, opened.context);
+      throwIfScenarioCancelled(options.signal);
       return new PlaywrightScenarioSession(opened, {
         mode: scenario.browser.mode,
         secrets,
@@ -498,7 +500,11 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   }
 
   storageLimitations(): readonly string[] {
-    return this.storage?.limitations() ?? [];
+    return this.storage !== undefined && this.eventCapture.hasDiscoveredPopup()
+      ? [
+          "Declared non-cookie storage seeds were controlled for the selected page's instrumented frames; initialization before the first script is unknown for discovered popup top-level contexts.",
+        ]
+      : [];
   }
 
   async perform(
