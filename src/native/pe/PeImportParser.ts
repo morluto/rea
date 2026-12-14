@@ -1,4 +1,4 @@
-import { hexLiteral } from "../../domain/hexLiteral.js";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -69,8 +69,6 @@ const peImportLimit = (
   message: string,
 ): BinaryResourceFailure =>
   new BinaryResourceFailure("structure", allowance, message, limit);
-
-const hex = hexLiteral;
 
 const dllBudget = (count: number, max: number): void => {
   if (count > max)

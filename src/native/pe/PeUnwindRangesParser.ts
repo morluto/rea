@@ -1,4 +1,4 @@
-import { hexLiteral } from "../../domain/hexLiteral.js";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { setImmediate } from "node:timers/promises";
 
 import {
@@ -61,8 +61,6 @@ const ISSUES = [
 ] as const satisfies readonly PeUnwindEntry["issues"][number][];
 const issueBit = (issue: (typeof ISSUES)[number]): number =>
   1 << ISSUES.indexOf(issue);
-
-const hex = hexLiteral;
 
 /** Bounded windowed reads, so per-entry unwind headers do not issue one read each. */
 const windowedReader = (handle: StableArtifactHandle) => {

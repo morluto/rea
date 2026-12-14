@@ -1,4 +1,4 @@
-import { hexLiteral } from "../../domain/hexLiteral.js";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -68,8 +68,6 @@ const optionalFileOffset = (lookup: () => number): number | null => {
 /** The parser-owned allowances an image can exhaust. */
 export const PE_LOAD_CONFIG_LIMITS = ["callbacks"] as const;
 export type PeLoadConfigLimit = (typeof PE_LOAD_CONFIG_LIMITS)[number];
-
-const hex = hexLiteral;
 
 type DirectorySpan = PeLoadConfigTls["directory"];
 
