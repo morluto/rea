@@ -94,11 +94,29 @@ fail as malformed metadata (see below). Variant dependencies are `origin`
 and `rejects`. When present, Gradle group and module coordinates and the
 version in `component` or `available-at` must be strings. Other JSON types,
 including explicit `null`, are malformed. Omitted coordinates remain `null`.
+
+When a dependency selects a specific artifact, Gradle records the selection
+in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
+`classifier` and `type` to the dependency row as written, corresponding to
+`<classifier>` and `<type>` in a POM. The selector must be an object. The
+`classifier` and `type` must be strings when present.
+
+The same string requirement applies to `createdBy.gradle.version`,
+`available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
+variant attributes are not interpreted.
 A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be
 located, `url` is `null`.
+
+A Gradle publication can declare the same component coordinates in several
+`.module` files. For example, a platform-specific file can point back to the
+root publication through `component.url`. REA records that spelling in
+`gradle.component_metadata.url` and applies the same transport credential
+redaction as for variant links. It reads only the selected file.
+`component_metadata: null` means the component object omitted its URL.
+An absent field means the location was unreported, including in older Evidence.
 
 For unfamiliar Gradle format versions with a recognizable metadata structure,
 REA interprets familiar fields using the 1.1 rules and reports the limitation.
@@ -125,7 +143,8 @@ each counted before its report records are built: `xml_nodes` (1,048,576 XML
 nodes: elements, attributes, text, CDATA, comments and processing
 instructions), `dependency_rows` (65,536 dependency and constraint rows),
 `variants` (4,096 Gradle variants), `exclusions` (65,536 dependency exclusions
-summed over every row), `unresolved_records` (65,536 property-reference and
+summed over every row), `rejected_versions` (65,536 Gradle version rejection
+entries across dependencies and constraints), `unresolved_records` (65,536 property-reference and
 coordinate-gap records) and `repeated_variant_name_chars` (4,194,304 UTF-16
 code units of variant names repeated across dependency and constraint rows).
 A refusal reports the field, its effective value and range in `details.limit`;
