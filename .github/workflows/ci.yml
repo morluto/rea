@@ -453,7 +453,7 @@ jobs:
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
           REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
-      - name: Preserve incomplete shard progress
+      - name: Upload shard progress artifact
         if: failure() && steps.built.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
