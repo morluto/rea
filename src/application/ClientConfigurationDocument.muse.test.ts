@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   clientRegistrationLauncherEntry,
+  legacyClientServerPath,
+  withClientServers,
   parseClientConfiguration,
 } from "./ClientConfigurationDocument.js";
 import { clientConfigurationForWrite } from "./ClientConfigurationFiles.js";
@@ -47,16 +49,15 @@ describe("Muse Code settings", () => {
 
   it("keeps unrelated settings when the table is present", () => {
     const document = parsed(
-      '{"schema_version":2,"theme":"dark","mcpServers":{}}',
+      '{"schema_version":1,"theme":"dark","mcpServers":{}}',
     );
     expect(document.document.theme).toBe("dark");
-    expect(document.document.schema_version).toBe(2);
+    expect(document.document.schema_version).toBe(1);
   });
 });
 
 /**
- * Muse Code requires `type: "stdio"` on a registration row, so the launcher a
- * fresh row starts from must carry it rather than relying on a prior row.
+ * Fresh registrations use the canonical explicit selector.
  */
 describe("Muse Code registration launcher entry", () => {
   it("carries the stdio type a fresh row needs", () => {
@@ -69,7 +70,7 @@ describe("Muse Code registration launcher entry", () => {
 });
 
 /**
- * Muse Code requires a numeric `schema_version`. A document that does not carry
+ * Muse Code requires `schema_version: 1`. A document that does not carry
  * one yet is written with it, so setup cannot produce a settings file the
  * client refuses to load.
  */
@@ -87,11 +88,20 @@ describe("Muse Code write fragment", () => {
     expect(written('{"mcpServers":{}}')).toMatchObject({ schema_version: 1 });
   });
 
-  it("keeps the version a caller already declared", () => {
-    expect(written('{"schema_version":3,"mcpServers":{}}')).toMatchObject({
-      schema_version: 3,
+  it("keeps the supported version a caller already declared", () => {
+    expect(written('{"schema_version":1,"mcpServers":{}}')).toMatchObject({
+      schema_version: 1,
     });
   });
+
+  it.each([2, 3, "1", null])(
+    "refuses unsupported schema version %j",
+    (version) => {
+      const text = JSON.stringify({ schema_version: version, mcpServers: {} });
+      expect(parseClientConfiguration(text, "muse").ok).toBe(false);
+      expect(parseClientConfiguration(text, "muse", "preserve").ok).toBe(true);
+    },
+  );
 });
 
 /**
@@ -135,7 +145,7 @@ it("exposes a legacy-only row to a removal read", () => {
 });
 
 /**
- * Muse Code reads `schema_version` as a required number. A stored string is
+ * Unsupported version values cannot be written. A stored string is
  * refused by a write instead of being preserved and reported as success, while a
  * removal still reads the document for its tables.
  */
@@ -157,4 +167,45 @@ describe("Muse Code schema version type", () => {
     );
     expect(preserved.ok).toBe(true);
   });
+});
+
+it("removes a legacy row from its own table while preserving both tables", () => {
+  const input = {
+    schema_version: "1",
+    mcpServers: { canonicalPeer: { command: "peer-a" } },
+    mcp_servers: { rea: { command: "rea" }, legacyPeer: { command: "peer-b" } },
+  };
+  const result = parseClientConfiguration(
+    JSON.stringify(input),
+    "muse",
+    "preserve",
+  );
+  if (!result.ok) throw result.error;
+  expect(legacyClientServerPath(result.value, "rea")).toEqual([
+    "mcp_servers",
+    "rea",
+  ]);
+  expect(
+    withClientServers(
+      result.value,
+      result.value.servers,
+      process.platform,
+      "rea",
+    ),
+  ).toEqual({
+    ...input,
+    mcp_servers: { legacyPeer: { command: "peer-b" } },
+  });
+});
+
+it("does not present one legacy-spelled table as two physical tables", () => {
+  const result = parseClientConfiguration(
+    '{"schema_version":1,"mcp_servers":{"rea":{"command":"rea"}}}',
+    "muse",
+    "preserve",
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value.serversPath).toEqual(["mcp_servers"]);
+  expect(result.value.legacyServers).toEqual({});
+  expect(legacyClientServerPath(result.value, "rea")).toBeUndefined();
 });

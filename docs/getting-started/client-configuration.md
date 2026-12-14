@@ -561,24 +561,25 @@ For Muse Code, setup writes `mcpServers.rea` into
 `$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
 `~/.config/muse/settings.json`. Muse Code documents only that location, so setup
 does not look for a second one. The entry setup writes is
-`{"type":"stdio","command":"rea","args":["mcp"]}`, and REA requires `type` on a row
-it inspects: its stdio proof for this client is that selector, so a hand-written
-row without `type` is reported for repair instead of being treated as aligned.
-Muse Code's own settings guide infers the transport from the row — `command` is
-stdio, `url` is streamable HTTP — which is the looser reading; no native build was
-available to check either form against the client.
+`{"type":"stdio","command":"rea","args":["mcp"]}`. Existing rows can also
+select stdio through `command` alone or the legacy `transport:"stdio"`
+selector. A row with both selectors, or with both `command` and `url`, is
+ambiguous and is not reported as aligned. Rewriting a legacy stdio row uses
+the canonical `type` selector while preserving its environment and policy.
 
-Muse Code reads `settings.json` with a required numeric `schema_version`, so
-setup writes the version this reader admits when the file does not carry one and
-keeps the number a file already declares. The reader is strict JSON: comments,
-trailing commas, and a byte order mark are refused with a report instead of a
-rewrite.
+Muse Code requires `schema_version: 1` in `settings.json`. Setup supplies it
+when absent and refuses an unsupported existing version before writing.
+The reader requires strict JSON: comments, trailing commas, and a byte
+order mark are reported instead of rewritten.
 
-`mcpServers` is the table Muse Code reads; a legacy `mcp_servers` spelling may
-also be present. Setup refuses to choose between two tables, because Muse Code
-disables MCP for the session when both exist. `rea uninstall` reads either table,
-so a row stored in the legacy spelling is still REA-owned and removable, and the
-registration appears in `rea mcp add --agent muse-code`.
+A document already using the legacy `mcp_servers` table keeps that table.
+Setup refuses documents containing both tables because Muse disables MCP
+for that configuration. `rea uninstall` can still remove an owned REA row
+from either table while preserving unrelated rows and settings, including
+an unsupported version.
+
+These rules follow the [upstream MCP configuration guide](https://meta-models.github.io/muse-code-sdk/1.4/guides/extend/mcp-servers/).
+A native Muse Code session and trusted project overlay behavior remain unverified.
 
 ## Pi
 

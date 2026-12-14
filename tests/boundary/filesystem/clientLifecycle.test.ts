@@ -2329,3 +2329,45 @@ const uninstallFixture = async (): Promise<{
   );
   return { home, config };
 };
+
+it.each(["empty", "peer", "owned"] as const)(
+  "uninstalls Muse legacy rows beside a %s canonical table",
+  async (canonical) => {
+    const home = await createTestTempDirectory("rea-muse-uninstall-");
+    const path = join(home, ".config", "muse", "settings.json");
+    await mkdir(dirname(path), { recursive: true });
+    const owned = { command: "rea", args: ["mcp"], type: "invalid" };
+    const peer = { command: "peer-a" };
+    const legacyPeer = { command: "peer-b" };
+    const original =
+      JSON.stringify({
+        schema_version: "1",
+        mcpServers:
+          canonical === "empty"
+            ? {}
+            : canonical === "owned"
+              ? { canonicalPeer: peer, rea: owned }
+              : { canonicalPeer: peer },
+        mcp_servers: { rea: owned, legacyPeer },
+        callerSetting: true,
+      }) + "\n";
+    await writeFile(path, original);
+    const result = await runUninstall(false, systemUninstallHost(home));
+    expect(result.items).toContainEqual(
+      expect.objectContaining({ name: "muse", status: "removed" }),
+    );
+    const saved = await readFile(path, "utf8");
+    expect(JSON.parse(saved)).toEqual({
+      schema_version: "1",
+      mcpServers: canonical === "empty" ? {} : { canonicalPeer: peer },
+      mcp_servers: { legacyPeer },
+      callerSetting: true,
+    });
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    const repeated = await runUninstall(false, systemUninstallHost(home));
+    expect(repeated.items).toContainEqual(
+      expect.objectContaining({ name: "muse", status: "skipped" }),
+    );
+    expect(await readFile(path, "utf8")).toBe(saved);
+  },
+);

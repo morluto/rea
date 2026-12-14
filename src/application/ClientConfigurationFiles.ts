@@ -6,6 +6,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import {
+  MUSE_SETTINGS_SCHEMA_VERSION,
   clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
@@ -455,9 +456,6 @@ const mergeConfigurationValue = (previous: unknown, next: unknown): unknown => {
   );
 };
 
-/** The `schema_version` Muse Code requires on `settings.json`. */
-const MUSE_SETTINGS_SCHEMA_VERSION = 1;
-
 /** Native OpenCode dialect applies across all selected configuration layers. */
 export const clientWriteDialect = (
   dialect: ClientRegistrationDialect,
@@ -473,7 +471,7 @@ export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
 ): Result<ClientConfigurationDocument, ConfigurationError> => {
-  // Muse Code reads `settings.json` with a required numeric `schema_version`, so
+  // Muse Code reads `settings.json` with a required `schema_version: 1`, so
   // a document that does not carry one yet is written with the version this
   // reader admits instead of producing a file the client cannot load.
   if (

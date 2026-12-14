@@ -70,6 +70,9 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
+/** The supported Muse settings format, shared by its reader and writer. */
+export const MUSE_SETTINGS_SCHEMA_VERSION = 1;
+
 /** The native server entry's environment member for this configuration dialect. */
 export const clientConfigurationEnvironmentKey = (
   dialect: ClientRegistrationDialect,
@@ -106,6 +109,8 @@ export interface ClientConfigurationDocument {
    * still loads them, and a native entry with the same name takes precedence.
    */
   readonly legacyServers: Record<string, unknown>;
+  /** Root table holding physically distinct legacy rows, when present. */
+  readonly legacyServersKey?: string;
   /**
    * Earlier rows with the same server name in array-backed dialects (such as
    * Mistral Vibe's `[[mcp_servers]]`) that are shadowed by the last row in
@@ -439,18 +444,16 @@ const readClientDocument = (
     throw new ClientConfigurationShapeError(
       `Muse Code holds both "mcpServers" and the legacy "mcp_servers"; it disables MCP for the session when both exist, so REA will not choose one. Keep a single table (preferably "mcpServers") and run setup again.`,
     );
-  // Muse Code reads `schema_version` as a required number and rejects a file whose
-  // value is anything else, so a write refuses a stored string instead of
-  // preserving it and reporting success. A removal still reads the document, since
-  // it only needs the tables to establish ownership.
+  // Only version 1 is supported. The writer supplies missing versions;
+  // ownership-only removal still reads unsupported settings without changing them.
   if (
     format === "muse" &&
     ambiguity === "refuse" &&
     Object.hasOwn(document, "schema_version") &&
-    typeof document.schema_version !== "number"
+    document.schema_version !== MUSE_SETTINGS_SCHEMA_VERSION
   )
     throw new ClientConfigurationShapeError(
-      `Muse Code requires a numeric "schema_version", and this settings file stores ${JSON.stringify(document.schema_version)}. Set it to a number and run setup again.`,
+      `Muse Code requires "schema_version": 1, and this settings file stores ${JSON.stringify(document.schema_version)}. Set it to 1 and run setup again.`,
     );
   const value = document[serversKey];
   const servers =
@@ -485,7 +488,9 @@ const readClientDocument = (
     // A removal must see a row that lives only in the other table, so a preserved
     // Muse document exposes the legacy rows too.
     const legacyRows =
-      format === "muse" && ambiguity === "preserve"
+      format === "muse" &&
+      ambiguity === "preserve" &&
+      serversKey !== "mcp_servers"
         ? document.mcp_servers
         : undefined;
     return {
@@ -499,6 +504,7 @@ const readClientDocument = (
         legacyRows === undefined
           ? {}
           : requireObject(legacyRows, '"mcp_servers"'),
+      ...(legacyRows === undefined ? {} : { legacyServersKey: "mcp_servers" }),
     };
   }
   return {
@@ -507,6 +513,7 @@ const readClientDocument = (
     serversPath: [serversKey, "servers"],
     dialect: "opencode_v2",
     environmentKey,
+    legacyServersKey: serversKey,
     legacyServers: Object.fromEntries(
       Object.entries(servers).filter(
         ([name]) => !OPENCODE_V2_MCP_SETTINGS.has(name),
@@ -660,8 +667,8 @@ const parseVibeConfigurationDocument = (
 };
 
 /**
- * Return `parsed.document` with `servers` at its server table. A legacy OpenCode
- * V1 member named in `removeLegacy` is removed beside a native V2 table. The
+ * Return `parsed.document` with `servers` at its server table. A separately parsed
+ * legacy member named in `removeLegacy` is removed from its own table. The
  * platform names the environment identity a Cordis entry is written with.
  */
 export const withClientServers = (
@@ -684,21 +691,26 @@ export const withClientServers = (
     return withVibeServers(parsed.document, servers);
   if (parsed.serversPath.length === 0) return { ...servers };
   const [key = "", nested] = parsed.serversPath;
-  if (nested === undefined) return { ...parsed.document, [key]: servers };
-  // A fresh document may not hold the outer table yet (for example a new
-  // ZCode `config.json` without an `mcp` object), so treat absence as empty.
   const outerValue = parsed.document[key];
   const outer =
     outerValue === undefined
       ? {}
       : clientConfigurationRecordSchema.parse(outerValue);
+  const document = {
+    ...parsed.document,
+    [key]: nested === undefined ? servers : { ...outer, [nested]: servers },
+  };
+  const legacyKey = parsed.legacyServersKey;
   if (
-    parsed.dialect === "opencode_v2" &&
     removeLegacy !== undefined &&
-    !OPENCODE_V2_MCP_SETTINGS.has(removeLegacy)
-  )
-    delete outer[removeLegacy];
-  return { ...parsed.document, [key]: { ...outer, [nested]: servers } };
+    legacyKey !== undefined &&
+    Object.hasOwn(parsed.legacyServers, removeLegacy)
+  ) {
+    const legacy = clientConfigurationRecordSchema.parse(document[legacyKey]);
+    delete legacy[removeLegacy];
+    document[legacyKey] = legacy;
+  }
+  return document;
 };
 
 const withVibeServers = (
@@ -1280,13 +1292,14 @@ export const clientServerPath = (
   name: string,
 ): string[] => [...parsed.serversPath, name];
 
-/** Key path of a present OpenCode V1 entry beside a native V2 table. */
+/** Key path of a present row in the separately parsed legacy table. */
 export const legacyClientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): string[] | undefined =>
+  parsed.legacyServersKey !== undefined &&
   Object.hasOwn(parsed.legacyServers, name)
-    ? [parsed.serversPath[0] ?? "mcp", name]
+    ? [parsed.legacyServersKey, name]
     : undefined;
 
 /**
@@ -1332,8 +1345,7 @@ export const clientRegistrationLauncherEntry = (
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
-    // Muse Code requires `type: "stdio"` on every registration row, so a fresh
-    // row carries it instead of being written and then rejected by the client.
+    // Write the canonical selector even though Muse can infer it from command.
     case "muse":
       return { type: "stdio", command: executable, args };
     case "vscode":
