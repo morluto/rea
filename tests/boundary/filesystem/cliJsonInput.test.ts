@@ -317,7 +317,7 @@ describe("CLI JSON standard input", () => {
     });
   });
 
-  it("rejects oversized stdin with too-large", async () => {
+  it("reports the fixed JSON stdin ceiling and the file input option", async () => {
     const stream = Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 0x78)]);
     const result = await parseCliJsonInput("-", "test-input", undefined, {
       stdin: stream,
@@ -328,8 +328,18 @@ describe("CLI JSON standard input", () => {
         code: "resource_constraint",
         input_path: "-",
         input_reason: "too-large",
+        retry_class: "never",
+        remediation: {
+          action: expect.stringContaining("Pass a local JSON file path"),
+        },
         details: {
           resource: "memory",
+          refusal: {
+            kind: "fixed_ceiling",
+            allowance: "The CLI JSON stdin allowance",
+            limit: 8 * 1024 * 1024,
+            unit: "bytes",
+          },
         },
       },
     });

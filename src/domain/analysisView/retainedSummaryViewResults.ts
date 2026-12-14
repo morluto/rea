@@ -1,3 +1,4 @@
+import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
 import { z } from "zod";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -190,6 +191,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_oci_image_layout: ociImageLayoutSummaryViewResultSchema,
   // Instruction references are paged only; the parent has no summary view.
   inspect_native_instruction: null,
+  read_bytes: nativeByteReadSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };

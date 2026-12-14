@@ -433,6 +433,7 @@ it.each([
   "job-timings-batch.mjs",
   "pr-ci-health.d.mts",
   "pr-ci-health.mjs",
+  "test-progress-reporter.mjs",
   "test-report.mjs",
   "test-timing-reporter.mjs",
   "test-history.mjs",
@@ -2114,6 +2115,18 @@ it.each([
     runtime: true,
     javascript_recovery: true,
     readiness: false,
+  });
+});
+
+it("selects the Windows package lane for ADB snapshot ownership coverage", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, [
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
   });
 });
 
