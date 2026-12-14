@@ -1,3 +1,5 @@
+import { Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { addText } from "../../../src/domain/zip/zipTextMember.fixture.js";
 import { z } from "zod";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { rokuPackageSchema } from "../../../src/domain/roku/rokuPackage.js";
@@ -197,6 +199,54 @@ mcpTest(
         arguments: { path, max_report_bytes: size - 1 },
       });
       expect(short.isError).toBe(true);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
+  "admits an exact finalized helper report size through MCP",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const root = await createTestTempDirectory("rea-roku-exact-report-");
+      const path = join(root, "helper.zip");
+      const writer = new ZipWriter(new Uint8ArrayWriter());
+      await addText(writer, "manifest", "title=Minimal\n");
+      await addText(writer, "source/helper.brs", "sub Helper()\nend sub\n");
+      await writeFile(path, await writer.close());
+      const first = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path },
+      });
+      const report = completeRokuEvidenceSchema.parse(
+        first.structuredContent,
+      ).normalized_result;
+      expect(report.entry_points).toEqual([]);
+      expect(report.source_files[0]?.functions).toMatchObject([
+        { name: "Helper", end_line: 2 },
+      ]);
+      const size = Buffer.byteLength(JSON.stringify(report));
+      const exact = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, max_report_bytes: size },
+      });
+      expect(exact.isError, JSON.stringify(exact.content)).not.toBe(true);
+      expect(
+        completeRokuEvidenceSchema.parse(exact.structuredContent)
+          .normalized_result,
+      ).toEqual(report);
+      const short = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, max_report_bytes: size - 1 },
+      });
+      expect(short.isError).toBe(true);
+      expect(parseMcpToolError(short).error).toMatchObject({
+        details: {
+          limit: { parameter: "max_report_bytes", effective_value: size - 1 },
+        },
+      });
     } finally {
       await session.close();
     }

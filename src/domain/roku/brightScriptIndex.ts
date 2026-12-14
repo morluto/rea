@@ -179,6 +179,11 @@ export const indexBrightScript = (
   let current:
     | { fn: IndexedFunction; depth: number; seen: Set<string> }
     | undefined;
+  const finishCurrent = (endLine: number | null): void => {
+    if (current === undefined) return;
+    current.fn.end_line = budget.replace(current.fn.end_line, endLine);
+    current = undefined;
+  };
   const lines = text.replace(/^﻿/u, "").split(/\r\n|\r|\n/u);
   for (const [index, raw] of lines.entries()) {
     const lineNumber = index + 1;
@@ -187,12 +192,14 @@ export const indexBrightScript = (
     let scanFrom = 0;
     const named = NAMED_START.exec(masked);
     if (named !== null) {
+      finishCurrent(null);
       current = {
         fn: {
           name: named[2]!,
           kind: named[1]!.toLowerCase() === "sub" ? "sub" : "function",
           line: lineNumber,
-          end_line: null,
+          // Reserve the minimum encoded width until the function is finalized.
+          end_line: 0,
           calls: [],
         },
         depth: 1,
@@ -240,11 +247,9 @@ export const indexBrightScript = (
     }
     if (current !== undefined) {
       current.depth -= [...body.matchAll(END)].length;
-      if (current.depth <= 0) {
-        current.fn.end_line = budget.replace(current.fn.end_line, lineNumber);
-        current = undefined;
-      }
+      if (current.depth <= 0) finishCurrent(lineNumber);
     }
   }
+  finishCurrent(null);
   return source;
 };

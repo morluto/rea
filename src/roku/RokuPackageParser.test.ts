@@ -765,3 +765,55 @@ it("names the inherited setting when entry or report admission stops a real pack
     await service.close();
   }
 });
+
+it.each([
+  [
+    "completed",
+    "sub Helper()\nend sub\n",
+    [{ name: "Helper", end_line: 2, calls: [] }],
+  ],
+  [
+    "unterminated",
+    "sub Helper()\n",
+    [{ name: "Helper", end_line: null, calls: [] }],
+  ],
+  [
+    "replaced unfinished",
+    "sub First()\nsub Second()\nend sub\n",
+    [
+      { name: "First", end_line: null, calls: [] },
+      { name: "Second", end_line: 3, calls: [] },
+    ],
+  ],
+  [
+    "multiple calls",
+    "sub First()\n  Work()\nend sub\nsub Second()\n  Other()\nend sub\n",
+    [
+      { name: "First", end_line: 3, calls: ["Work"] },
+      { name: "Second", end_line: 6, calls: ["Other"] },
+    ],
+  ],
+  [
+    "multi-digit end",
+    "sub Helper()\n" + "\n".repeat(9) + "end sub\n",
+    [{ name: "Helper", end_line: 11, calls: [] }],
+  ],
+] as const)(
+  "admits the exact finalized function report size (%s)",
+  async (_name, text, functions) => {
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    await addText(writer, "manifest", "title=Minimal\n");
+    await addText(writer, "source/helper.brs", text);
+    const bytes = await writer.close();
+    const report = await parse(bytes);
+    expect(report.entry_points).toEqual([]);
+    expect(report.source_files[0]?.functions).toMatchObject(functions);
+    const size = Buffer.byteLength(JSON.stringify(report));
+    expect(await parse(bytes, { max_report_bytes: size })).toEqual(report);
+    await expect(
+      parse(bytes, { max_report_bytes: size - 1 }),
+    ).rejects.toMatchObject({
+      failure: { kind: "limit", limit: { name: "max_report_bytes" } },
+    });
+  },
+);
