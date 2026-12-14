@@ -176,6 +176,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private final NavigableMap<Address, LoaderInitializedRelocation> loaderInitializedRelocations =
         new TreeMap<>();
     private String admittedTargetSha256;
+    // Universal-file offset of an imported Mach-O slice. Public offsets add it.
+    private long targetFileOffsetBase;
     private static final Set<String> DESCRIPTOR_KEYS = Set.of(
         "transport",
         "endpoint_path",
@@ -363,12 +365,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
                                      descriptor.targetSha256)) {
             identityAdmissionFailure = "import_identity_mismatch";
         }
+        // For an imported container, the FileBytes that hold the target are its slice.
+        admittedTargetSha256 = descriptor.targetSourceSha256;
+        if (identityAdmissionFailure == null &&
+            !admittedTargetSha256.equals(descriptor.targetSha256) &&
+            !holdsTargetSource()) {
+            identityAdmissionFailure = "import_identity_mismatch";
+        }
         if (identityAdmissionFailure != null) {
             end(false);
             serve(descriptor);
             return;
         }
-        admittedTargetSha256 = descriptor.targetSha256;
+        targetFileOffsetBase = descriptor.targetFileOffsetBase;
         // GhidraScript wraps run() in a transaction. End it before serving so
         // each edit owns a real outer transaction and can roll back immediately.
         end(true);
@@ -1576,7 +1585,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             offset = candidate;
             mappings++;
         }
-        return new TargetFileOffset(mappings == 1 && offset <= 9007199254740991L ? offset : null, mappings);
+        return new TargetFileOffset(
+            mappings == 1 && offset <= 9007199254740991L - targetFileOffsetBase ? offset + targetFileOffsetBase : null,
+            mappings
+        );
     }
 
     private JsonObject addressToFileOffset(JsonObject params) throws Exception {
@@ -1842,6 +1854,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (parsed.compareTo(BigInteger.valueOf(9007199254740991L)) > 0)
             throw new RequestFailure("invalid_request", "File offset exceeds the exact JSON integer range");
         long offset = parsed.longValueExact();
+        // Selectors name universal-file offsets; the imported slice starts at the base.
+        long localOffset = offset - targetFileOffsetBase;
         monitor.checkCancelled();
         // Ghidra's convenience lookup spans every FileBytes and uses coordinates
         // local to each object. Only a complete, digest-matched target source
@@ -1852,7 +1866,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 monitor.checkCancelled();
                 FileBytes backing = source.getFileBytes().orElse(null);
                 if (backing == null || !isTargetSource(backing)) continue;
-                Address mapped = source.locateAddressForFileOffset(offset);
+                Address mapped = localOffset < 0 ? null : source.locateAddressForFileOffset(localOffset);
                 if (mapped != null) mappedAddresses.add(mapped);
             }
         }
@@ -1933,6 +1947,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "The entry and extent are not an analyzed function boundary, and the Program is unchanged.";
     }
 
+    private boolean holdsTargetSource() throws Exception {
+        for (FileBytes source : currentProgram.getMemory().getAllFileBytes()) {
+            if (isTargetSource(source)) return true;
+        }
+        return false;
+    }
+
     private boolean isTargetSource(FileBytes source) throws Exception {
         Boolean observed = targetSourceIdentity.get(source);
         if (observed != null) return observed;
@@ -1990,8 +2011,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
         Function function = resolveProcedure(selector);
         Set<Function> observed = callers
-            ? function.getCallingFunctions(monitor)
-            : function.getCalledFunctions(monitor);
+            ? callingFunctions(function)
+            : calledFunctions(function);
         List<Function> ordered = new ArrayList<>(observed);
         ordered.sort(Comparator.comparing(Function::getEntryPoint));
         JsonArray result = new JsonArray();
@@ -2011,6 +2032,56 @@ public final class ReaGhidraBridge extends HeadlessScript {
             function, currentProgram.getListing().getInstructions(function.getBody(), true), observed, false, null
         );
         return callRelationshipObservation(result, calls);
+    }
+
+    // Ghidra records a thunk's transfer to its target (for example an ELF PLT
+    // entry) as a jump, so getCallingFunctions omits callers that reach a
+    // function through its thunks. Those callers are callers of the function.
+    private Set<Function> callingFunctions(Function function) throws Exception {
+        Set<Function> result = new HashSet<>(function.getCallingFunctions(monitor));
+        Set<Function> thunks = thunkFunctions(function);
+        for (Function thunk : thunks) {
+            monitor.checkCancelled();
+            result.addAll(thunk.getCallingFunctions(monitor));
+        }
+        result.removeAll(thunks);
+        return result;
+    }
+
+    /** The thunks, direct or chained, whose callers callingFunctions reports for this function. */
+    private Set<Function> thunkFunctions(Function function) throws Exception {
+        Set<Function> result = new HashSet<>();
+        Address[] thunks = function.getFunctionThunkAddresses(true);
+        if (thunks == null) return result;
+        for (Address address : thunks) {
+            monitor.checkCancelled();
+            Function thunk = currentProgram.getFunctionManager().getFunctionAt(address);
+            if (thunk != null) result.add(thunk);
+        }
+        return result;
+    }
+
+    // getCallingFunctions counts only calls to a thunk's entry, which
+    // callingFunctions folds in. A call into a thunk's body elsewhere stays
+    // unrepresented and counts against the function's caller coverage.
+    private int unrepresentedThunkCalls(Function function, Set<Function> callers)
+            throws Exception {
+        int[] omitted = { 0 };
+        for (Function thunk : thunkFunctions(function)) {
+            visitReferences(thunk, "incoming", reference -> {
+                if (unrepresentedCaller(function, reference, callers)) omitted[0]++;
+            });
+        }
+        return omitted[0];
+    }
+
+    // A thunk's only outgoing transfer is to its target, which Ghidra models
+    // as a jump rather than a call; report the target so traversal continues.
+    private Set<Function> calledFunctions(Function function) throws Exception {
+        Set<Function> result = new HashSet<>(function.getCalledFunctions(monitor));
+        Function target = function.isThunk() ? function.getThunkedFunction(false) : null;
+        if (target != null) result.add(target);
+        return result;
     }
 
     private JsonObject procedureInfo(JsonObject params) throws Exception {
@@ -3865,9 +3936,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         JsonArray incoming = referenceEdges(incomingReferences, resolvedFunctions, procedureIdentities);
         JsonArray outgoing = referenceEdges(outgoingReferences, resolvedFunctions, procedureIdentities);
         JsonArray comments = comments(function);
-        Set<Function> callerFunctions = function.getCallingFunctions(monitor);
+        Set<Function> callerFunctions = callingFunctions(function);
         JsonArray callers = procedureIdentities(callerFunctions);
-        Set<Function> calleeFunctions = function.getCalledFunctions(monitor);
+        Set<Function> calleeFunctions = calledFunctions(function);
         JsonArray callees = procedureIdentities(calleeFunctions);
         JsonArray referencedStrings = referencedStrings(outgoingReferences);
         JsonArray referencedNames = referencedNames(outgoingReferences);
@@ -3935,6 +4006,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         limitations.add(
             "Synthetic Ghidra entry-point references without actionable memory sources are omitted."
         );
+        limitations.add(
+            "Callers include procedures that reach this function through a Ghidra thunk such as an ELF PLT entry; the thunk's own transfer appears in incoming references."
+        );
         if (swift && aarch64) {
             limitations.add(
                 "Swift String literals are decoded from constant register pairs at calls, returns and paired stores. Literals stored one word at a time, chosen by conditional selects, or built at runtime are not reported; candidate pairs at unresolved jumps are retained as unknown omissions."
@@ -3970,8 +4044,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         int missingCallers = 0;
         for (Reference reference : bodyIncoming) {
             monitor.checkCancelled();
-            if (unrepresentedCaller(reference, callerFunctions)) missingCallers++;
+            if (unrepresentedCaller(function, reference, callerFunctions)) missingCallers++;
         }
+        missingCallers += unrepresentedThunkCalls(function, callerFunctions);
         return new FunctionAnalysisObservation(result, calls.limitations(),
             callRelationshipCoverage(calls, missingCallers), decompilerFailure != null);
     }
@@ -6972,7 +7047,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (missingCallers != null && missingCallers > 0) directions.add("callers");
         String callerLimitation = missingCallers != null && missingCallers > 0
             ? "Ghidra's caller inventory omits sources of " + missingCallers +
-                " call reference(s) into this function's body." : null;
+                " call reference(s) into this function's body or its thunks." : null;
         if ((calls != null && omitted == null) || (calls == null && missingCallers == null)) {
             coverage.addProperty("status", "unknown");
             String reason = calls == null ? "No call inventory was examined."
@@ -7034,6 +7109,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         diagnostics.add(
             "Only resolved Ghidra call references are returned; unresolved computed or indirect calls remain unknown, while function classifications distinguish thunks and externals."
         );
+        diagnostics.add(
+            "Callers include procedures that reach the function through a Ghidra thunk such as an ELF PLT entry, without listing the thunk itself; a thunk's callees include the function it transfers to."
+        );
         coverage.add("diagnostics", diagnostics);
         return coverage;
     }
@@ -7056,9 +7134,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
             " every possible target, so additional callees remain unknown.";
     }
 
-    private boolean unrepresentedCaller(Reference reference, Set<Function> callers) {
+    private boolean unrepresentedCaller(
+            Function function, Reference reference, Set<Function> callers) {
         if (!reference.getReferenceType().isCall()) return false;
         Function caller = functionAtOrContaining(reference.getFromAddress());
+        // A thunk of this function is represented by its own callers, which
+        // callingFunctions reports in its place.
+        if (caller != null && caller.isThunk() &&
+                function.equals(caller.getThunkedFunction(true))) return false;
         return caller == null || !callers.contains(caller);
     }
 
@@ -7066,9 +7149,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throws Exception {
         int[] omitted = { 0 };
         visitReferences(function, "incoming", reference -> {
-            if (unrepresentedCaller(reference, callers)) omitted[0]++;
+            if (unrepresentedCaller(function, reference, callers)) omitted[0]++;
         });
-        return omitted[0];
+        return omitted[0] + unrepresentedThunkCalls(function, callers);
     }
 
     private List<String> functionBoundaryLimitations(
@@ -8713,6 +8796,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             keys.add("decompile_timeout_seconds");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("existing_project"))
             keys.add("existing_project");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_file_offset_base"))
+            keys.add("target_file_offset_base");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_source_sha256"))
+            keys.add("target_source_sha256");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("entry_context_register"))
             keys.add("entry_context_register");
         JsonObject object = requireObject(parsed, keys);
@@ -8729,6 +8816,17 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (decompileTimeout < 1 || decompileTimeout > MAX_DECOMPILE_TIMEOUT_SECONDS)
                 throw new IllegalArgumentException("REA session descriptor is invalid");
         }
+        long fileOffsetBase = 0;
+        if (object.has("target_file_offset_base")) {
+            JsonElement value = object.get("target_file_offset_base");
+            try {
+                fileOffsetBase = value.getAsJsonPrimitive().getAsBigDecimal().longValueExact();
+            } catch (RuntimeException failure) {
+                throw new IllegalArgumentException("REA session descriptor is invalid");
+            }
+            if (fileOffsetBase < 0 || fileOffsetBase > 9007199254740991L)
+                throw new IllegalArgumentException("REA session descriptor is invalid");
+        }
         return new SessionDescriptor(
             requireString(object, "transport"),
             requireString(object, "endpoint_path"),
@@ -8740,6 +8838,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             object.has("analysis_extensions") ? object.getAsJsonArray("analysis_extensions") : new JsonArray(),
             decompileTimeout,
             object.has("existing_project") && requireBoolean(object, "existing_project"),
+            fileOffsetBase,
+            requireString(object, object.has("target_source_sha256") ? "target_source_sha256" : "target_sha256"),
             entryContext
         );
     }
@@ -9294,6 +9394,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         JsonArray analysisExtensions,
         int decompileTimeoutSeconds,
         boolean existingProject,
+        long targetFileOffsetBase,
+        String targetSourceSha256,
         List<String> entryContextRegisters
     ) {
         /** Existing projects and Windows (non-unix-socket) sessions have no mutation or checkpoint authority. */
