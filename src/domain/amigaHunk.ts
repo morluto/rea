@@ -519,6 +519,7 @@ class AmigaHunkParser {
   private next = 0;
   private unitHunk = 0;
   private open: HunkDraft | undefined;
+  private fileDebugOpen = false;
   private currentUnit: UnitDraft | undefined;
   private pendingName: string | undefined;
   private pendingNameOffset = 0;
@@ -888,6 +889,7 @@ class AmigaHunkParser {
   }
 
   private openHunk(hunk: HunkDraft, blockOffset: number): void {
+    this.fileDebugOpen = false;
     hunk.blockOffset = blockOffset;
     hunk.ended = false;
     if (this.pendingName !== undefined) {
@@ -1098,8 +1100,9 @@ class AmigaHunkParser {
   }
 
   private readSymbols(blockOffset: number, raw: number): void {
-    const hunk = this.requireBody(blockOffset, raw);
-    if (hunk === undefined) return;
+    const hunk = this.fileDebugOpen
+      ? undefined
+      : this.requireBody(blockOffset, raw);
     while (!this.aborted) {
       const at = this.offset;
       const nlongs = this.u32();
@@ -1112,7 +1115,7 @@ class AmigaHunkParser {
       if (name === undefined) return;
       const value = this.reader.u32(this.offset);
       this.offset += 4;
-      hunk.symbols.push({ name, offset: value });
+      hunk?.symbols.push({ name, offset: value });
     }
   }
 
@@ -1136,6 +1139,8 @@ class AmigaHunkParser {
       return;
     }
     this.offset += byteLength;
+    if (hunk === undefined && this.fileKind === "load")
+      this.fileDebugOpen = true;
     if (hunk !== undefined) hunk.debugLongwords += nlongs;
   }
 
@@ -1163,6 +1168,10 @@ class AmigaHunkParser {
   }
 
   private endHunk(blockOffset: number): void {
+    if (this.fileDebugOpen) {
+      this.fileDebugOpen = false;
+      return;
+    }
     if (this.open === undefined || this.open.ended) {
       this.note(
         "missing-end",
