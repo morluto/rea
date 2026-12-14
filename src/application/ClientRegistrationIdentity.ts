@@ -820,6 +820,15 @@ const inspectManagedShimCommand = (
   };
 };
 
+const unresolvedRegistrationCommand = (
+  launch: "runtime_script" | "direct",
+): ClientRegistrationCommandFacts => ({
+  identity: "unknown",
+  launch,
+  entrypoint: undefined,
+  package: undefined,
+});
+
 const inspectDirectRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
@@ -834,12 +843,7 @@ const inspectDirectRegistrationCommand = (
     const interpreter = command[0] ?? "";
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
-      return {
-        identity: "unknown",
-        launch: "runtime_script",
-        entrypoint: undefined,
-        package: undefined,
-      };
+      return unresolvedRegistrationCommand("runtime_script");
     // Setup wrote this launcher from npx, and npm has removed that cache entry.
     // Its runtime may be gone too, so neither path can be compared.
     if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
@@ -857,12 +861,7 @@ const inspectDirectRegistrationCommand = (
     );
     if (interpreterIdentity !== "owned") {
       if (!currentPathAvailable)
-        return {
-          identity: "unknown",
-          launch: "runtime_script",
-          entrypoint: undefined,
-          package: undefined,
-        };
+        return unresolvedRegistrationCommand("runtime_script");
       if (interpreterIdentity === "foreign")
         return {
           ...otherRuntimeScriptOwnership(entrypoint, currentCommandPath),
@@ -886,12 +885,7 @@ const inspectDirectRegistrationCommand = (
           entrypoint: undefined,
           package: undefined,
         };
-      return {
-        identity: "unknown",
-        launch: "runtime_script",
-        entrypoint: undefined,
-        package: undefined,
-      };
+      return unresolvedRegistrationCommand("runtime_script");
     }
     // The proven current runtime owns script selection: Node normalizes argv,
     // while Bun follows native traversal through symlink/.. on POSIX.
@@ -912,53 +906,24 @@ const inspectDirectRegistrationCommand = (
     const executable = command[0] ?? "";
     if (executable === PRODUCT_IDENTITY.cliBinary) {
       if (lookup.unresolvedPath === true)
-        return {
-          identity: "unknown",
-          launch: "direct",
-          entrypoint: undefined,
-          package: undefined,
-        };
+        return unresolvedRegistrationCommand("direct");
       const resolved = resolveBareCliOnPath(
         executable,
         lookup.environment ?? process.env,
       );
       if (resolved === undefined || resolved === "unknown")
-        return {
-          identity: "unknown",
-          launch: "direct",
-          entrypoint: undefined,
-          package: undefined,
-        };
+        return unresolvedRegistrationCommand("direct");
       const target = bareCliLaunchTarget(resolved);
-      if (target === undefined)
-        return {
-          identity: "unknown",
-          launch: "direct",
-          entrypoint: undefined,
-          package: undefined,
-        };
-      if (currentPathAvailable) {
-        const pathIdentity = directEntrypointIdentity(
-          target,
-          currentCommandPath,
-        );
-        if (pathIdentity === "owned" || launcherBelongsToProduct(target))
-          return {
-            launch: "direct",
-            identity: "owned",
-            entrypoint: target,
-            package: undefined,
-          };
-        return {
-          launch: "direct",
-          identity: pathIdentity,
-          entrypoint: target,
-          package: undefined,
-        };
-      }
+      if (target === undefined) return unresolvedRegistrationCommand("direct");
+      const pathIdentity = currentPathAvailable
+        ? directEntrypointIdentity(target, currentCommandPath)
+        : "unknown";
       return {
         launch: "direct",
-        identity: launcherBelongsToProduct(target) ? "owned" : "unknown",
+        identity:
+          pathIdentity === "owned" || launcherBelongsToProduct(target)
+            ? "owned"
+            : pathIdentity,
         entrypoint: target,
         package: undefined,
       };
@@ -980,12 +945,7 @@ const inspectDirectRegistrationCommand = (
       if (commandFileName(executable) === `${PRODUCT_IDENTITY.cliBinary}.cmd`) {
         const cmdScript = windowsReaCmdScript(executable);
         if (cmdScript === undefined)
-          return {
-            identity: "unknown",
-            launch: "direct",
-            entrypoint: undefined,
-            package: undefined,
-          };
+          return unresolvedRegistrationCommand("direct");
         return {
           launch: "direct",
           ...(currentPathAvailable
@@ -1011,12 +971,7 @@ const inspectDirectRegistrationCommand = (
       };
     }
     if (/[./\\]/u.test(executable))
-      return {
-        identity: "unknown",
-        launch: "direct",
-        entrypoint: undefined,
-        package: undefined,
-      };
+      return unresolvedRegistrationCommand("direct");
   }
   return {
     identity: "foreign",

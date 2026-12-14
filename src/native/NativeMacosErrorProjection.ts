@@ -8,6 +8,7 @@ import {
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  MachoTargetSourceVerificationFailure,
 } from "../resources/index.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { translateNativeCommandFailure } from "./NativeCommandAnalysisError.js";
@@ -33,7 +34,10 @@ import {
   isMachOFormat,
   type BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
-import type { EvidenceLocation } from "../domain/evidence.js";
+import type {
+  EvidenceLocation,
+  EvidenceSubjectTarget,
+} from "../domain/evidence.js";
 import {
   AnalysisOutputError,
   AnalysisTargetFailureError,
@@ -50,10 +54,7 @@ import {
 } from "../domain/jsonValue.js";
 import {
   projectPlistValue,
-  nonFiniteRealLimitation,
-  negativeZeroRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
+  projectedScalarLimitations,
 } from "../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
@@ -75,7 +76,6 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { NativeMachoSourceVerificationFailure } from "./NativeMachoSource.js";
 import {
   isParseLimit,
   parseFailureAnalysisError,
@@ -173,11 +173,11 @@ const nativeMachoSourcePrimary = (
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;
   const completed =
-    cause instanceof NativeMachoSourceVerificationFailure
+    cause instanceof MachoTargetSourceVerificationFailure
       ? cause.completed
       : undefined;
   const failed =
-    cause instanceof NativeMachoSourceVerificationFailure &&
+    cause instanceof MachoTargetSourceVerificationFailure &&
     cause.outcome.kind === "failed"
       ? nativeMachoSourcePrimary(
           artifactFilePrimaryFacts(cause.outcome.cause),
@@ -306,7 +306,7 @@ const nativeMachoProducerFailure = (
   cause: unknown,
 ): AnalysisError | undefined => {
   if (cause instanceof AnalysisError) return cause;
-  if (!(cause instanceof NativeMachoSourceVerificationFailure))
+  if (!(cause instanceof MachoTargetSourceVerificationFailure))
     return undefined;
   return cause.outcome.kind === "failed"
     ? nativeMachoProducerFailure(cause.outcome.cause)
@@ -410,6 +410,8 @@ export interface NativeObservation {
   readonly result: JsonValue;
   readonly limitations: readonly string[];
   readonly locations: readonly EvidenceLocation[];
+  /** The observed file when it is not the session target. */
+  readonly subject?: EvidenceSubjectTarget;
 }
 
 export const isNativeOperation = (
@@ -585,6 +587,8 @@ export const nativePlistObservation = (input: {
     result: ownedJsonValueSchema.parse(result),
     limitations: parsed.limitations,
     locations: [{ kind: "artifact-path", path }],
+    // The plist is the observed file, whatever target the session opened.
+    subject: { path, sha256: sourceSha256, format: "plist" },
   };
 };
 
@@ -608,18 +612,7 @@ export const parseEntitlements = (
     limitations: [
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
-      ...(projected.nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-      ...(projected.negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(projected.negativeZeroRealCount)]),
-      ...(projected.unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(projected.unknownDateCount)]),
-      ...(projected.unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(projected.unknownScalarCount)]),
+      ...projectedScalarLimitations(projected),
     ],
   };
 };

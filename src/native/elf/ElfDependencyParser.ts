@@ -1,6 +1,7 @@
 import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import {
   DT_FLAGS,
   DT_FLAGS_1,
@@ -16,7 +17,10 @@ import {
   walkElfDynamicTable,
 } from "../../domain/elfDynamicEntry.js";
 import { validateElfSectionTableFields } from "../../domain/elfDeclaredRanges.js";
-import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
+import {
+  readElfFixedHeader,
+  requireElfMagic,
+} from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -604,13 +608,7 @@ const checkElfRange = (
   size: number,
   label: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
-    offset > fileSize
-  )
+  if (!isSafeByteRange(offset, size) || offset > fileSize)
     throw new BinaryFormatFailure(
       "malformed",
       `${label} range is truncated or outside the file`,
@@ -765,7 +763,11 @@ const readHashCount = function* (
     if (next.value === undefined) {
       yield { kind: "yield" };
       next = steps.next(checkpoint);
-    } else next = steps.next(yield* read(next.value));
+    } else {
+      const offset =
+        typeof next.value === "object" ? next.value.offset : next.value;
+      next = steps.next(yield* read(offset));
+    }
   }
   const count = next.value;
   if (count.ok) return count.value;
@@ -913,6 +915,7 @@ const parseElfDependenciesCore = function* (
     Math.min(fileSize, 64),
     "ELF header",
   );
+  requireElfMagic(headerBytes);
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;

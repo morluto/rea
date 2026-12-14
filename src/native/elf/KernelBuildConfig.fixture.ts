@@ -1,7 +1,5 @@
-import { concatBytes } from "../../../tests/fixtures/bufferConcat.js";
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
-
-const concat = concatBytes;
 
 /** Banner with a nested compiler parenthesis, terminated by the caller. */
 export const SAMPLE_KERNEL_BANNER =

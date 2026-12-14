@@ -120,6 +120,18 @@ report path/digest disagreement as a mismatch and preserve ambiguity. Explicit
 path mappings are inference inputs and never broaden filesystem or CDP authority.
 A bundle observed at runtime does not prove every contained module executed.
 
+## Hidden or covered browser windows
+
+An existing browser keeps its own background scheduling. When its window is
+minimized or covered, Chromium can mark the page hidden, pause
+`requestAnimationFrame` and throttle timers. Passive captures, including
+screenshots, can succeed while animation positions, canvas frames and
+time-driven text are stale. Page visibility is unknown from these results.
+Repeated unchanged captures from a background window leave the cause unknown.
+Before interpreting timing, ask the user to bring the window to the foreground
+and capture again. Until then, report the observed content and flag possible
+background throttling.
+
 ## Fiddler Everywhere traffic debugging
 
 For large saved captures, request `detail: "summary"`, then page retained Evidence

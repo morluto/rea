@@ -7,16 +7,21 @@ import type {
 import type { CdpConnection } from "./CdpConnection.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import type { CdpEndpointTarget } from "./CdpEndpoint.js";
-import { optionalCdpCommand } from "./CdpOptionalCommand.js";
 import {
   authorizedElectronFile,
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import {
-  parseCdpWorkerTarget,
-  workerTargetOwnership,
-} from "./CdpWorkerTarget.js";
+import { observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+
+export const electronFrameSections = [
+  "frames",
+  "dom",
+  "scripts",
+  "script_sources",
+  "resources",
+] as const;
 
 /** Inventory local worker targets without attaching to them. */
 export const captureElectronWorkers = async (input: {
@@ -30,15 +35,13 @@ export const captureElectronWorkers = async (input: {
   readonly asarHeaderAdmission: AsarHeaderAdmission;
   readonly files?: ElectronFileScope;
 }): Promise<ElectronPageInspection["workers"]> => {
-  const result = await optionalCdpCommand(
-    {
-      connection: input.connection,
-      sessionId: undefined,
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    },
-    "Target.getTargets",
-    {},
+  const result = await observeCdpFrameTargetCoverage(
+    input,
+    input.target.id,
+    input.frameIds,
+    input.completeness,
     input.limitations,
+    electronFrameSections,
   );
   if (!result.ok) {
     // A malformed target list is unreadable, not empty.
@@ -51,23 +54,10 @@ export const captureElectronWorkers = async (input: {
   const { targetInfos } = result.value;
   for (const entry of targetInfos) {
     throwIfElectronInspectionCancelled(input.signal);
-    const parsed = parseCdpWorkerTarget(entry);
-    if (!parsed.ok) {
-      input.completeness.exclude("workers", "invalid_protocol_value");
-      continue;
-    }
-    const target = parsed.value;
-    if (target.kind === "non_worker") continue;
-    const ownership = workerTargetOwnership(
-      target,
-      input.target.id,
-      input.frameIds,
-    );
-    if (ownership !== "selected") {
-      input.completeness.exclude(
-        "workers",
-        ownership === "unknown" ? "unattributed_target" : "out_of_target_scope",
-      );
+    const target = observedWorkerTarget(entry, input.target.id, input.frameIds);
+    if (target === undefined) continue;
+    if (typeof target === "string") {
+      input.completeness.exclude("workers", target);
       continue;
     }
     const path = await authorizedElectronFile(

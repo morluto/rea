@@ -6,6 +6,7 @@ import {
   truncatedArtifact,
 } from "../resources/index.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /**
  * Validate a physical extent before callers apply independent capacity
@@ -22,12 +23,7 @@ export const assertArtifactFileRange = (
     throw invariantViolation(
       `Artifact source end is not a byte count: ${String(end)}`,
     );
-  if (
-    !Number.isSafeInteger(position) ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    position < 0
-  )
+  if (!isSafeByteRange(position, length))
     throw malformedArtifact(
       format,
       `Artifact read range is not a byte range: ${String(position)}+${String(length)}`,

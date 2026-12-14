@@ -1,8 +1,7 @@
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { countValues } from "../valueCounts.js";
-import { reconciliationInputCoverage } from "./javascriptRuntimeReconciliationGraph.js";
+import type { ReconciledApplicationGraphProjection } from "./javascriptRuntimeReconciliationGraph.js";
 import type { StaticLoadStateProjection } from "./javascriptRuntimeLoadState.js";
 import type { RuntimeMatchingProjection } from "./javascriptRuntimeReconciliationMatching.js";
 import type { ParsedStaticLayer } from "./javascriptRuntimeReconciliationParsing.js";
@@ -13,19 +12,17 @@ import {
 } from "./javascriptRuntimeReconciliationSchemas.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
-interface ReconciliationProjection {
+interface ReconciliationProjection extends ReconciledApplicationGraphProjection {
   readonly layers: readonly ParsedStaticLayer[];
   readonly captures: readonly ParsedRuntimeCapture[];
   readonly runtime: RuntimeProjection;
   readonly matching: RuntimeMatchingProjection;
   readonly loadStates: StaticLoadStateProjection;
-  readonly graph: JavaScriptApplicationGraph;
-  readonly omittedGraphItems: number;
 }
 
 interface CompletionFlags {
   readonly outputTruncated: boolean;
-  readonly inputCoverage: ReturnType<typeof reconciliationInputCoverage>;
+  readonly inputCoverage: ReconciledApplicationGraphProjection["inputCoverage"];
 }
 
 /** Build and verify the deterministic caller-visible reconciliation result. */
@@ -169,7 +166,7 @@ const completionFlags = (input: ReconciliationProjection): CompletionFlags => ({
     input.matching.omittedItems > 0 ||
     input.loadStates.omittedStates > 0 ||
     input.omittedGraphItems > 0,
-  inputCoverage: reconciliationInputCoverage(input),
+  inputCoverage: input.inputCoverage,
 });
 
 const reconciliationLimitations = (completion: CompletionFlags): string[] =>

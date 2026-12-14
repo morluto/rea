@@ -5,7 +5,11 @@ import {
   cleanupRetryRemediation,
   type AnalysisErrorRecovery,
 } from "./analysisErrorRecovery.js";
-import { jsonValueSchema, type JsonValue } from "./jsonValue.js";
+import {
+  jsonValueSchema,
+  serializedJsonValueSchema,
+  type JsonValue,
+} from "./jsonValue.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 
 import {
@@ -131,6 +135,14 @@ export interface UnretainedEvidenceCandidate {
   readonly value: JsonValue;
 }
 
+const unretainedObservation = (value: JsonValue | undefined) =>
+  isRecord(value) &&
+  (value.kind === "unretained-evidence" ||
+    value.kind === "unretained-observation" ||
+    value.kind === "inline-evidence")
+    ? value
+    : undefined;
+
 /** Enumerate recoveries owned by this projection, including secondary failures. */
 export function* unretainedEvidenceCandidates(
   projected: AnalysisErrorProjection,
@@ -140,31 +152,15 @@ export function* unretainedEvidenceCandidates(
     "partial_observation",
     "completed_observation",
   ] as const) {
-    const value = projected.details?.[field];
-    if (
-      isRecord(value) &&
-      (value.kind === "unretained-evidence" ||
-        value.kind === "unretained-observation" ||
-        value.kind === "inline-evidence")
-    )
-      yield { field, secondaryPath, value };
+    const value = unretainedObservation(projected.details?.[field]);
+    if (value !== undefined) yield { field, secondaryPath, value };
   }
   const secondary = projected.details?.secondary_failures;
   if (!Array.isArray(secondary)) return;
   for (const [index, failure] of secondary.entries()) {
-    if (
-      typeof failure !== "object" ||
-      failure === null ||
-      Array.isArray(failure)
-    )
-      continue;
+    if (!isRecord(failure)) continue;
     const remediation = failure.remediation;
-    if (
-      typeof remediation !== "object" ||
-      remediation === null ||
-      Array.isArray(remediation) ||
-      typeof remediation.action !== "string"
-    )
+    if (!isRecord(remediation) || typeof remediation.action !== "string")
       continue;
     yield* unretainedEvidenceCandidates(
       failure as unknown as AnalysisErrorProjection,
@@ -188,12 +184,7 @@ export const omitUnretainedEvidenceFromError = (
     const secondary = projected.details?.secondary_failures;
     if (!Array.isArray(secondary) || index === undefined) return undefined;
     const failure = secondary[index];
-    if (
-      typeof failure !== "object" ||
-      failure === null ||
-      Array.isArray(failure)
-    )
-      return undefined;
+    if (!isRecord(failure)) return undefined;
     const omitted = omitUnretainedEvidenceFromError(
       failure as unknown as AnalysisErrorProjection,
       limit,
@@ -210,17 +201,8 @@ export const omitUnretainedEvidenceFromError = (
       },
     };
   }
-  const partial = projected.details?.[field];
-  if (
-    typeof partial !== "object" ||
-    partial === null ||
-    Array.isArray(partial) ||
-    (partial.kind !== "unretained-evidence" &&
-      partial.kind !== "unretained-observation" &&
-      partial.kind !== "inline-evidence")
-  ) {
-    return undefined;
-  }
+  const partial = unretainedObservation(projected.details?.[field]);
+  if (partial === undefined) return undefined;
   const { [field]: _partial, ...details } = projected.details!;
   const evidence = partial.evidence;
   const evidenceId = isRecord(evidence) ? evidence.evidence_id : undefined;
@@ -497,7 +479,7 @@ const projectError = (
       : {
           partial_observation: isImmutableJsonSnapshot(partialObservation)
             ? partialObservation
-            : jsonValueSchema.parse(partialObservation),
+            : serializedJsonValueSchema.parse(partialObservation),
         }),
     ...(!options.partialObservation || argumentObservations.length === 0
       ? {}
@@ -911,22 +893,13 @@ const lifecycleErrorDetails = (
             resources: [...error.cleanup.resources],
           }),
     };
-  if (error._tag === "ProcessCaptureError" && error.cleanupIncomplete)
-    return {
-      cleanup: "incomplete",
-      resources: [...error.cleanupResources],
-      ...(error.cleanupReport === undefined
-        ? {}
-        : { cleanup_report: jsonValueSchema.parse(error.cleanupReport) }),
-      ...(error.executionFailure === undefined
-        ? {}
-        : { execution_failure: error.executionFailure }),
-    };
   if (error._tag === "ProcessCaptureError") {
     const details = {
-      ...(error.userCategory === "cancelled"
-        ? { operation: "process_capture", cleanup: "complete" }
-        : {}),
+      ...(error.cleanupIncomplete
+        ? { cleanup: "incomplete", resources: [...error.cleanupResources] }
+        : error.userCategory === "cancelled"
+          ? { operation: "process_capture", cleanup: "complete" }
+          : {}),
       ...(error.cleanupReport === undefined
         ? {}
         : { cleanup_report: jsonValueSchema.parse(error.cleanupReport) }),

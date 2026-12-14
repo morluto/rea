@@ -41,6 +41,7 @@ it("forwards an interrupt into the export workflow and reports cancellation", as
   try {
     const output = await command.run({
       structuredOutput: false,
+      stdoutIsTerminal: false,
       options: {},
       args: {
         capturePath: "/unused/capture.json",
@@ -74,6 +75,7 @@ it.each(["cleanup failure", "cancellation during cleanup"] as const)(
     try {
       const output = await command.run({
         structuredOutput: false,
+        stdoutIsTerminal: false,
         options: {},
         args: {
           capturePath: "/unused/capture.json",
@@ -106,6 +108,7 @@ it("closes export resources when the operation throws", async () => {
   try {
     const output = await command.run({
       structuredOutput: false,
+      stdoutIsTerminal: false,
       options: {},
       args: {
         capturePath: "/unused/capture.json",
