@@ -19,8 +19,10 @@ reserved `REA_PROCESS_RUN_ID` name also remains unavailable to scenario override
 
 ## Host support
 
-Capturing a new scenario currently requires Linux or macOS and a working
-native PTY backend. Native Windows capture is unavailable because the PTY
+Capturing a new scenario requires a working native PTY backend on macOS or
+Linux with a glibc-linked Node.js runtime. On musl distributions such as Alpine,
+run REA on a glibc-based Linux distribution or on macOS. Native Windows
+capture is unavailable because the PTY
 adapter does not yet verify descendant cleanup. The native Job Object controls
 used by other REA providers do not establish PTY capture support. Reinstalling
 the Windows PTY binary does not enable this workflow.
