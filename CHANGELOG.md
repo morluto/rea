@@ -36,8 +36,6 @@
 
 - Keep header values off in the AgentEnv skill example and explain how to protect credentials before capturing bodies. [#19391](https://github.com/morluto/rea/issues/19391). Thanks @Selene0623.
 
-- Report a temporary busy-file refusal as retryable when reading an analysis target or inspecting its resources. [#3468](https://github.com/morluto/rea/pull/3468).
-
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
@@ -87,6 +85,8 @@
 - Limit unauthenticated Hopper bridge requests and release rejected connections so the owner can connect. [#19333](https://github.com/morluto/rea/pull/19333). Thanks @RafuCyberSec.
 
 - Bound desktop application pages by serialized size while retaining oversized selected rows, IDs, filters and continuation. [#18565](https://github.com/morluto/rea/pull/18565). Thanks @ShuaixinHuang.
+
+- Report a temporary busy-file refusal as retryable when reading an analysis target or inspecting its resources. [#3468](https://github.com/morluto/rea/pull/3468).
 
 - Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
 
