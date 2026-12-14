@@ -430,7 +430,7 @@ const formatObjectTable = (
   if (keys.size * items.length > MAX_TABLE_EXPANSION * fields)
     return renderTable(
       ["Record"],
-      items.map((item) => [markdownCell(item)]),
+      items.map((item) => [stringifyJson(item)]),
     );
   const headers = [...keys];
   if (headers.length === 0) return markdownCell(items);
