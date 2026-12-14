@@ -296,6 +296,7 @@ export interface ArtifactReader {
     | "android-sparse-image"
     | "android-super-image"
     | "ubi-image"
+    | "romfs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"

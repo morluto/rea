@@ -590,6 +590,17 @@ See [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md) for
 hunk memory flags, relocation counts, and opening an extracted code hunk as
 raw big-endian m68k.
 
+Inventory and extract a Linux romfs filesystem image without mounting it:
+
+```sh
+rea inspect-artifact ./rootfs.romfs --detail summary --evidence_output rootfs.json --json
+rea extract-artifact ./rootfs.romfs --json
+```
+
+See [Linux romfs images](../guides/firmware/romfs-images.md) for superblock and
+header checksum verification, symlink handling, special-node omissions, and
+traversal bounds.
+
 Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
 
 ```sh
