@@ -50,6 +50,8 @@
 
 ### Fixes
 
+- Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion.
+
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
 - Reuse verified output directories without repeated filesystem setup while preserving identity and collision checks. [#19367](https://github.com/morluto/rea/pull/19367). Thanks @Plyxen and @kanchanbishtt.
