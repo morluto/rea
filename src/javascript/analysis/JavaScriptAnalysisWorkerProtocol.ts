@@ -2,6 +2,7 @@ import { javaScriptMemberMutationAllowanceSchema } from "../../domain/javascript
 import { javaScriptSemanticPrecisionSchema } from "../../domain/javascript/javascriptSemanticPrecision.js";
 import { z } from "zod";
 import { ANALYSIS_RESOURCE_KINDS } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ownedJsonValueSchema } from "../../domain/jsonValue.js";
 import { digestSchema } from "../../domain/digests.js";
 import {
@@ -19,10 +20,15 @@ export const JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS = {
 } as const;
 
 /** The static checkpoint byte ceiling has no caller argument. */
-export const javaScriptCheckpointCeilingRemediation = (
+export const javaScriptCheckpointFixedAllowanceOptions = (
   checkpointBytes: number,
-): string =>
-  `The JavaScript static checkpoint ceiling is ${String(checkpointBytes)} bytes. This release has no runtime override. Raising max_heap_mb does not raise it. Paging or exporting session Evidence does not admit the omitted checkpoint.`;
+) =>
+  fixedAllowanceOptions("The JavaScript static checkpoint allowance", "bytes", {
+    limit: checkpointBytes,
+    unit: "bytes",
+    narrowing:
+      "Analyze a smaller source whose static facts fit the checkpoint; raising max_heap_mb, paging, or exporting session Evidence does not admit the omitted checkpoint.",
+  });
 
 /** Caller-selected artifact identity, separate from the decoded source-text digest. */
 export const javaScriptWorkerRequestSchema = z.strictObject({
