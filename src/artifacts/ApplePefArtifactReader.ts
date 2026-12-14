@@ -1,3 +1,4 @@
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import type {
   ApplePefEntryMetadata,
   ApplePefMetadata,
@@ -35,7 +36,11 @@ export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMet
   override readonly format = "apple-pef" as const;
   readonly #outOfRange = new Map<string, string>();
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    private readonly expandedBytes?: number,
+  ) {
     super(path, "Apple PEF", admitted);
   }
 
@@ -118,6 +123,12 @@ export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMet
         offset: 0,
         field: "header",
       });
+
+    admitPositionalRegionBytes(
+      inspection.entries.filter((entry) => entry.in_bounds),
+      initial.size,
+      this.expandedBytes,
+    );
 
     const entries = inspection.entries.map((fact) => {
       const entry = entryOf(fact);

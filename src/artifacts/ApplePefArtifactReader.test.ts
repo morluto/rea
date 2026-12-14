@@ -1,3 +1,4 @@
+import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -155,7 +156,7 @@ it("lists an out-of-range section with a truncation limitation and refuses open(
     ],
   });
   const path = await writePef("truncated-section.pef", bytes);
-  const reader = new ApplePefArtifactReader(path);
+  const reader = new ApplePefArtifactReader(path, undefined, bytes.length);
   try {
     const { entries, coverage } = await readAll(reader);
     const badSection = entries.find(
@@ -220,4 +221,45 @@ it("reports conflicting section sizes as unknown coverage while preserving raw s
   } finally {
     await reader.close();
   }
+});
+
+it("charges repeated stored sections against the selected expansion allowance", async () => {
+  const bytes = applePefContainer({
+    sections: [
+      { sectionKind: 0, data: Buffer.alloc(32, 0x41) },
+      {
+        sectionKind: 1,
+        data: Buffer.alloc(32, 0x41),
+        containerOffsetOverride: 96,
+      },
+    ],
+  });
+  const path = await writePef("repeated-sections.pef", bytes);
+  // The 96-byte header and two occurrences of the same 32-byte range.
+  const required = 160;
+  await expect(
+    scanCanonicalArtifactInventory(path, {
+      readerLimits: resolveArtifactReaderLimits({
+        expanded_bytes: required - 1,
+      }),
+    }),
+  ).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: required - 1,
+      required_value: required,
+    },
+  });
+  const inventory = await scanCanonicalArtifactInventory(path, {
+    readerLimits: resolveArtifactReaderLimits({ expanded_bytes: required }),
+  });
+  const sections = inventory.occurrences.filter((entry) =>
+    entry.logical_path.startsWith("sections/"),
+  );
+  expect(sections).toHaveLength(2);
+  expect(sections.every((entry) => entry.hash_status === "verified")).toBe(
+    true,
+  );
 });

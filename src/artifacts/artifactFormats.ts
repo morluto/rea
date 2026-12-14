@@ -859,7 +859,11 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "PEF inventory reports Joy!peff container headers, section headers and CFM loader import/export tables and serves stored section bytes. Pattern-initialized data (pidata) is not expanded, relocations are not applied, and code is not executed.",
     createReader: (path, options) =>
-      new ApplePefArtifactReader(path, sourceOf(options)),
+      new ApplePefArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "mql-program": container("mql-program", {
     ...EXTRACTABLE_ROLE_CONTAINER,
