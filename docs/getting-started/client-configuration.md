@@ -398,6 +398,14 @@ in the file the installed app reads:
   Doctor then reports `claude_desktop` as invalid, and uninstall stops before
   removing anything for any client.
 
+The Store package's identity, its `Claude-Data` folder and that folder's
+exclusion from write virtualization were observed on Windows 11 with Store
+build 18.19841.1.0. Claude Desktop's MCP log showed REA starting from the
+`mcpServers.rea` entry in that folder's `claude_desktop_config.json`, the only
+Claude Desktop configuration holding one. REA resolved that file both inside
+the app, where it reported the redirected view, and with read-only `doctor`.
+Setup and uninstall against the real Store app are unverified.
+
 Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
 drop the registration. This was observed with the Windows MSIX build. Start
@@ -444,14 +452,6 @@ the app quit wrote the package-private copy; after the app restarted, the
 entry was still present, doctor reported it aligned, and Claude Desktop's MCP
 log showed REA starting and answering `tools/list`. Uninstall against the real
 app is unverified.
-
-The Store package's identity, its `Claude-Data` folder and that folder's
-exclusion from write virtualization were observed on Windows 11 with Store
-build 18.19841.1.0. Claude Desktop's MCP log showed REA starting from the
-`mcpServers.rea` entry in that folder's `claude_desktop_config.json`, the only
-Claude Desktop configuration holding one. REA resolved that file both inside
-the app, where it reported the redirected view, and with read-only `doctor`.
-Setup and uninstall against the real Store app are unverified.
 
 ## Claude Code
 
