@@ -102,9 +102,11 @@
 
 - Keep worker frame and output-close waits cancellable when another listener has stopped propagation on the shared signal. [#19443](https://github.com/morluto/rea/pull/19443). Thanks @ShuaixinHuang.
 
+- Reuse inventory container readers and the retained root descriptor during release-exposure inspection, preserving selected-file identity and retryable cleanup. [#19314](https://github.com/morluto/rea/pull/19314). Thanks @xu91102.
+
 - Skip cancelled APK signature requests at queue handoff so the next live request can use the scan slot. [#19461](https://github.com/morluto/rea/pull/19461). Thanks @ShuaixinHuang.
 
-- Inspect Squirrel.Windows installers and release packages, including embedded app identities, RELEASES checks, and stored payload extraction. [#16258](https://github.com/morluto/rea/pull/16258). Thanks @thehobbit85.
+- Add reading progress, section links and optional contents to new reading-page scaffolds, with shared print styles. [#3258](https://github.com/morluto/rea/pull/3258). Thanks @ShreyanshJain105.
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
 
@@ -145,6 +147,8 @@
 - Resolve Node Worker filenames anchored to the source module in JavaScript artifact analysis, and keep bare or working-directory-relative filenames unresolved. [#9539](https://github.com/morluto/rea/pull/9539). Thanks @pedrocormann.
 
 - Default keyed-archive inspection to 256 objects per page and return the next offset when more objects are available. [#19393](https://github.com/morluto/rea/pull/19393). Thanks @FrosterDL.
+
+- Read trailing GCC debug symbol groups in Amiga Hunk load files without attributing them to a load hunk. [#19470](https://github.com/morluto/rea/pull/19470). Thanks @Plastic-time.
 
 - Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
 
@@ -198,6 +202,8 @@
 
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
 
+- Settle cancelled Hopper requests even when another listener stops abort propagation, while preserving the bridge request order. [#19468](https://github.com/morluto/rea/pull/19468). Thanks @ShuaixinHuang01.
+
 - Warn in doctor when a Claude Desktop registration may block Hopper automation on macOS. [#11685](https://github.com/morluto/rea/pull/11685). Thanks @Diego-9612.
 
 - Direct Windows Ghidra users who select an ELF executable or shared library to the WSL2 and Linux recovery instructions. Thanks @Tapraj-Pathak.
@@ -205,6 +211,8 @@
 - Keep JADX Java launches from leaving JVM performance data in REA's runtime temporary directory. [#3772](https://github.com/morluto/rea/pull/3772). Thanks @FabioLima77.
 
 - Report observed Ghidra startup time in timeout diagnostics, before finalization and cleanup. [#6142](https://github.com/morluto/rea/pull/6142). Thanks @KaronLabs.
+
+- Deliver Ghidra request and read-ahead cancellation even when another listener stops abort propagation. [#19471](https://github.com/morluto/rea/pull/19471). Thanks @ShuaixinHuang.
 
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
 
