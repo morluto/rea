@@ -2355,7 +2355,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         for (LocationReference reference : listing) {
             monitor.checkCancelled();
             Address address = reference.getLocationOfUse();
-            if (Address.NO_ADDRESS.equals(address)) continue;
+            if (Address.NO_ADDRESS.equals(address) || Address.EXT_FROM_ADDRESS.equals(address)) continue;
             Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
             if (scope != null && !scope.getBody().contains(address)) continue;
             String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()

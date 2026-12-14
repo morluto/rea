@@ -109,7 +109,10 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     type: bitType.id,
     field: "low",
   });
-  assert.ok(lows.references.every((row) => /^0x[0-9a-f]+$/u.test(row.address)));
+  assert.ok(
+    lows.references.every((row) => /^0x[0-9a-f]+$/u.test(row.address)),
+    JSON.stringify(lows.references),
+  );
   const listingCodeUses = lows.references.filter(
     (row) => row.source === "listing-typed-data" && row.procedure !== null,
   );
