@@ -138,3 +138,29 @@ it("preserves known cleanup states in terminal progress", async () => {
     "owned_process_group=not_required terminal_renderer=not_required temporary_root=cleaned",
   );
 });
+
+it("keeps terminal cleanup queued when a late sample races a blocked observer", async () => {
+  const receiver = blockedProgress();
+  const tracker = createProcessCaptureProgressTracker(receiver.progress);
+  const counts = { frames: 1, samples: 0, interactions: 0 };
+  const pending = tracker.report({ phase: "running", counts });
+  try {
+    await Promise.resolve();
+    void tracker.report({
+      phase: "cleanup",
+      counts,
+      terminal: true,
+      disposition: "cancelled",
+    });
+    void tracker.report({ phase: "running", counts: { ...counts, frames: 2 } });
+    tracker.closeLive();
+  } finally {
+    receiver.release();
+  }
+  await pending;
+  expect(receiver.delivered.map((update) => update.phase)).toEqual([
+    "running",
+    "cleanup",
+  ]);
+  expect(receiver.delivered[1]).toMatchObject({ terminal: true, completed: 1 });
+});
