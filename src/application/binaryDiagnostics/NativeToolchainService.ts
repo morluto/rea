@@ -1,6 +1,6 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import {
   machoSelectionAnswersArchitecture,
-  machoSliceFamily,
   metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -23,13 +23,7 @@ import { artifactRangeLocation } from "./artifactRange.js";
 const OPERATION = "identify_native_toolchain";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NativeToolchainService {
-  constructor(readonly provider: NativeToolchainPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class NativeToolchainService extends BinaryDiagnosticService<NativeToolchainPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -74,12 +68,8 @@ const validReport = (
   if (report.coverage.examined_bytes > input.max_scan_bytes) return false;
   if (reportedToolchainVersionBytes(report.markers) > input.max_version_bytes)
     return false;
-  const requested = input.architecture;
-  if (!machoSelectionAnswersArchitecture(report.selected_slice, requested))
-    return false;
-  // Reports name the CPU family; arm64e and arm64e.x1 select arm64 slices.
-  return (
-    requested === undefined ||
-    report.architecture === machoSliceFamily(requested)
+  return machoSelectionAnswersArchitecture(
+    report.selected_slice,
+    input.architecture,
   );
 };

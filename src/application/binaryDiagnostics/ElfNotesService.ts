@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfNotesPort } from "../../ports/binaryDiagnostics/ElfNotesPort.js";
@@ -8,26 +9,21 @@ import {
   inspectElfNotesInputSchema,
   elfNotesSchema,
   type ElfNotes,
+  type InspectElfNotesInput,
 } from "../../domain/native/elfNotes.js";
 import { elfArchitecture } from "../../domain/elfFixedHeader.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_elf_notes";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfNotesService {
-  constructor(readonly provider: ElfNotesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfNotesService extends BinaryDiagnosticService<ElfNotesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectElfNotesInputSchema,
@@ -36,9 +32,7 @@ export class ElfNotesService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "ELF note provider returned malformed output or changed artifact identity.",
-        validateReport: (report, input) =>
-          report.artifact.path === input.path &&
-          validReport(report, input.max_entries, input.max_file_bytes),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const architecture = elfArchitecture(value.machine);
           return observedFileEvidence(
@@ -62,13 +56,12 @@ export class ElfNotesService {
 
 const validReport = (
   report: ElfNotes,
-  maxEntries: number,
-  maxBytes: number,
+  { max_entries, max_file_bytes }: InspectElfNotesInput,
 ): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   if (
-    report.artifact.bytes > maxBytes ||
-    report.coverage.examined_entries > maxEntries ||
+    report.artifact.bytes > max_file_bytes ||
+    report.coverage.examined_entries > max_entries ||
     report.entries.length !== report.coverage.examined_entries ||
     report.tables.length !== report.coverage.examined_tables
   )

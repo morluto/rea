@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { availableParallelism } from "node:os";
 
 import { Budget } from "../domain/budget.js";
@@ -16,7 +17,7 @@ export type KunaRunRelease = () => void;
  */
 export class KunaRunSlots {
   readonly #slots: Budget;
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting: (() => boolean)[] = [];
 
   constructor(capacity: number) {
     this.#slots = new Budget(Math.max(1, capacity));
@@ -33,15 +34,20 @@ export class KunaRunSlots {
     if (this.#slots.tryCharge(1)) return Promise.resolve(this.#release());
     return new Promise((resolve) => {
       const grant = () => {
-        signal.removeEventListener("abort", onAbort);
+        listener[Symbol.dispose]();
+        if (signal.aborted) {
+          resolve(undefined);
+          return false;
+        }
         resolve(this.#release());
+        return true;
       };
       const onAbort = () => {
         const index = this.#waiting.indexOf(grant);
         if (index !== -1) this.#waiting.splice(index, 1);
         resolve(undefined);
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const listener = addAbortListener(signal, onAbort);
       this.#waiting.push(grant);
     });
   }
@@ -52,9 +58,10 @@ export class KunaRunSlots {
       if (released) return;
       released = true;
       // A waiter takes the released slot over; otherwise it is returned.
-      const next = this.#waiting.shift();
-      if (next === undefined) this.#slots.refund(1);
-      else next();
+      while (this.#waiting.length > 0) {
+        if (this.#waiting.shift()!()) return;
+      }
+      this.#slots.refund(1);
     };
   }
 }

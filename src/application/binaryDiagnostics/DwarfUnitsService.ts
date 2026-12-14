@@ -1,6 +1,6 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import {
   machoSelectionAnswersArchitecture,
-  machoSliceFamily,
   metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -22,13 +22,7 @@ import { artifactRangeLocation } from "./artifactRange.js";
 const OPERATION = "inspect_dwarf_units";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class DwarfUnitsService {
-  constructor(readonly provider: DwarfUnitsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class DwarfUnitsService extends BinaryDiagnosticService<DwarfUnitsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -88,12 +82,8 @@ const validReport = (
   if (report.artifact.bytes > input.max_file_bytes) return false;
   if (report.page.offset !== input.offset || report.page.limit !== input.limit)
     return false;
-  const requested = input.architecture;
-  if (!machoSelectionAnswersArchitecture(report.selected_slice, requested))
-    return false;
-  // Reports name the CPU family; arm64e and arm64e.x1 select arm64 slices.
-  return (
-    requested === undefined ||
-    report.architecture === machoSliceFamily(requested)
+  return machoSelectionAnswersArchitecture(
+    report.selected_slice,
+    input.architecture,
   );
 };

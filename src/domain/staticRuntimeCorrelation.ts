@@ -22,7 +22,10 @@ import {
   type ParsedComparisonEvidence,
 } from "./comparisonEvidenceResult.js";
 import { evidenceSchema, type Evidence } from "./evidence.js";
-import { hasComparisonEvidenceIdentity } from "./comparisonEvidenceIdentity.js";
+import {
+  hasComparisonEvidenceIdentity,
+  type ComparisonEvidenceOperation,
+} from "./comparisonEvidenceIdentity.js";
 import { functionComparisonDimensionNameSchema } from "./functionComparisonSchemas.js";
 import type { JsonValue } from "./jsonValue.js";
 import {
@@ -194,11 +197,17 @@ export const correlateStaticAndRuntime = (
         "Provide valid static and runtime comparison Evidence and mappings.",
     });
   const { data } = parsed;
-  const staticEvidence = data.static_comparisons.map((item, index) =>
-    parseStatic(item, index),
+  const staticEvidence = parseComparisons(
+    data.static_comparisons,
+    "static_comparisons",
+    ["compare_artifacts", "compare_functions"],
+    "artifact or function comparison",
   );
-  const runtimeEvidence = data.runtime_comparisons.map((item, index) =>
-    parseRuntime(item, index),
+  const runtimeEvidence = parseComparisons(
+    data.runtime_comparisons,
+    "runtime_comparisons",
+    ["compare_process_captures"],
+    "process comparison",
   );
   assertUnique(
     staticEvidence.map(({ evidence }) => evidence.evidence_id),
@@ -464,40 +473,30 @@ const unreportedPathResolver = (
   };
 };
 
-const parseStatic = (raw: unknown, index: number): StaticComparison => {
-  const parsed = readEvidence(raw);
-  if (!parsed.ok) throw parsed.error;
-  const evidence = parsed.value;
-  if (
-    evidence.operation !== "compare_artifacts" &&
-    evidence.operation !== "compare_functions"
-  )
-    throw invalidAnalysisInputValue(
-      OPERATION,
-      ["static_comparisons", index],
-      "Static/runtime correlation requires artifact or function comparison Evidence",
+const parseComparisons = <Operation extends ComparisonEvidenceOperation>(
+  inputs: readonly unknown[],
+  field: "static_comparisons" | "runtime_comparisons",
+  operations: readonly Operation[],
+  expected: string,
+): ParsedComparisonEvidence<Operation>[] =>
+  inputs.map((raw, index) => {
+    const parsed = readEvidence(raw);
+    if (!parsed.ok) throw parsed.error;
+    const evidence = parsed.value;
+    const operation = operations.find(
+      (candidate) => candidate === evidence.operation,
     );
-  assertComparisonIdentity(evidence);
-  const result = readComparisonResult(evidence, evidence.operation);
-  if (!result.ok) throw result.error;
-  return result.value;
-};
-
-const parseRuntime = (raw: unknown, index: number): RuntimeComparison => {
-  const parsed = readEvidence(raw);
-  if (!parsed.ok) throw parsed.error;
-  const evidence = parsed.value;
-  if (evidence.operation !== "compare_process_captures")
-    throw invalidAnalysisInputValue(
-      OPERATION,
-      ["runtime_comparisons", index],
-      "Static/runtime correlation requires process comparison Evidence",
-    );
-  assertComparisonIdentity(evidence);
-  const result = readComparisonResult(evidence, evidence.operation);
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+    if (operation === undefined)
+      throw invalidAnalysisInputValue(
+        OPERATION,
+        [field, index],
+        `Static/runtime correlation requires ${expected} Evidence`,
+      );
+    assertComparisonIdentity(evidence);
+    const result = readComparisonResult(evidence, operation);
+    if (!result.ok) throw result.error;
+    return result.value;
+  });
 
 const assertComparisonIdentity = (evidence: Evidence): void => {
   if (!hasComparisonEvidenceIdentity(evidence))

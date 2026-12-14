@@ -3418,17 +3418,21 @@ describe("ReleaseExposureReader source spellings", () => {
     expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
   });
 
-  it("keeps symlink traversal in a selected directory path", async () => {
-    const root = await createTestTempDirectory("rea-release-exposure-link-");
-    await mkdir(join(root, "real", "child"), { recursive: true });
-    await writeFile(join(root, "real", "notes.txt"), key);
-    await writeFile(join(root, "notes.txt"), "decoy\n");
-    await symlink(join(root, "real", "child"), join(root, "link"));
-    const selected = `${root}/link/..`;
-    const scanned = await inspect(selected);
-    expect(scanned.textLocations).toEqual([`${selected}/notes.txt`]);
-    expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
-  });
+  // POSIX resolves the parent after following the link. Win32 resolves it lexically.
+  it.skipIf(process.platform === "win32")(
+    "preserves POSIX symlink parent traversal in a selected directory path",
+    async () => {
+      const root = await createTestTempDirectory("rea-release-exposure-link-");
+      await mkdir(join(root, "real", "child"), { recursive: true });
+      await writeFile(join(root, "real", "notes.txt"), key);
+      await writeFile(join(root, "notes.txt"), "decoy\n");
+      await symlink(join(root, "real", "child"), join(root, "link"));
+      const selected = `${root}/link/..`;
+      const scanned = await inspect(selected);
+      expect(scanned.textLocations).toEqual([`${selected}/notes.txt`]);
+      expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
+    },
+  );
 });
 
 describe("ReleaseExposureReader package traversal coverage", () => {
@@ -4605,6 +4609,34 @@ describe("ReleaseExposureReader inline map reads", () => {
     const scanned = await inspect(root);
     expect(scanned.source_maps.embedded).toBe(1);
     expect(scanned.debug_companions).toEqual({ paths: [], skipped: 0 });
+  });
+});
+
+describe("ReleaseExposureReader HTML base href script order", () => {
+  it("resolves each extensionless script against the base href in effect for it", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-exposure-html-base-",
+    );
+    const map = emptyModuleSourceMap().toString("base64");
+    const dataUrl = `data:application/json;base64,${map}`;
+    const script = `run();\n//# sourceMappingURL=${dataUrl}\n`;
+    // The reader records a page's script targets when it examines the page,
+    // so the page must precede its scripts in listing order for the targets
+    // to be examined as scripts.
+    await writeFile(
+      join(root, "a.html"),
+      '<script src="before"></script><base href="./assets/"><script src="after"></script>',
+    );
+    await writeFile(join(root, "before"), script);
+    await mkdir(join(root, "assets"));
+    await writeFile(join(root, "assets", "after"), script);
+    const scanned = await inspect(root);
+    expect(scanned.source_maps).toMatchObject({
+      embedded: 2,
+      embedded_paths: [join(root, "assets", "after"), join(root, "before")],
+      skipped: 0,
+    });
+    expect(sourceMapSourcesStatus(scanned)).toBe("exposed");
   });
 });
 
