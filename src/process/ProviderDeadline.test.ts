@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { err, ok } from "../domain/result.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProviderStartupDeadline } from "./ProviderDeadline.js";
@@ -265,6 +266,32 @@ it("finalizes an expired startup under its own budget and the caller's signal", 
     expect(finalization.signal).toBe(caller.signal);
     expect(finalization.signal?.aborted).toBe(false);
     expect(finalization.deadline.remainingMs()).toBe(1_000);
+  } finally {
+    deadline.dispose();
+  }
+});
+
+it("interrupts startup and polling despite earlier propagation stops", async () => {
+  const owner = new AbortController();
+  const stop = (event: Event) => event.stopImmediatePropagation();
+  owner.signal.addEventListener("abort", stop, { once: true });
+  const deadline = new ProviderStartupDeadline(1000, owner.signal);
+  try {
+    deadline.signal.addEventListener("abort", stop, { once: true });
+    const poll = deadline.wait(500);
+    const reason = new Error("cancel startup");
+    owner.abort(reason);
+    expect(deadline.interruption).toBe("cancelled");
+    expect(deadline.signal.reason).toBe(reason);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await poll).toBe("aborted");
+    const result = await deadline.finishStartup(
+      async () => ok("ready"),
+      async () => err("cancelled"),
+    );
+    expect(result).toEqual(err("cancelled"));
+    expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+    expect(getEventListeners(deadline.signal, "abort")).toHaveLength(0);
   } finally {
     deadline.dispose();
   }
