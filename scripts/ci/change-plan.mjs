@@ -99,11 +99,15 @@ const DOCS_AND_CODE_INPUTS = [
 ];
 // Commands the documentation job runs directly or through its npm scripts.
 const DOCS_CHECK_SCRIPTS = [
+  "artifacts:error-schema",
+  "artifacts:managed-evidence",
+  "artifacts:product-catalog",
   "docs:check",
   "docs:check:built",
   "docs:build",
   "docs:generate",
   "docs:prepare",
+  "test:local",
   "verify:docs:routes",
 ];
 const matchesAny = (file, patterns) =>

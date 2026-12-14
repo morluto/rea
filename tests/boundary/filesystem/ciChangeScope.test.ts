@@ -1855,23 +1855,86 @@ it.each(
   ).toMatchObject({ code: true, [scope]: true, runtime: false });
 });
 
-it.each([
-  "docs:check",
-  "docs:check:built",
-  "docs:build",
-  "predocs:build",
-  "docs:generate",
-  "docs:prepare",
-  "verify:docs:routes",
-  "postverify:docs:routes",
-])("selects documentation when only the %s script changes", async (script) => {
-  expect(
-    await classifyPackage(
-      JSON.stringify({ scripts: { [script]: "node before.mjs" } }),
-      JSON.stringify({ scripts: { [script]: "node after.mjs" } }),
-    ),
-  ).toMatchObject({ code: true, docs: true });
-});
+function documentationScriptNames(
+  runs: readonly string[],
+  scripts: Readonly<Record<string, string>>,
+) {
+  const commands = [...runs];
+  const names = new Set<string>();
+  // Follow explicit npm and REA Turbo-wrapper calls, not arbitrary shell code.
+  for (const command of commands) {
+    const npmNames = [
+      ...command.matchAll(
+        /\bnpm\s+run(?:-script)?\s+(?:--?[\w-]+\s+)*["']?([\w][\w:-]*)/gu,
+      ),
+    ].map((match) => match[1]);
+    const turboNames = [
+      ...command.matchAll(
+        /scripts\/run-turbo\.mjs\s+run\s+([\w][\w:-]*(?:[ \t]+[\w][\w:-]*)*)/gu,
+      ),
+    ].flatMap((match) => match[1]?.trim().split(/\s+/u) ?? []);
+    for (const name of [...npmNames, ...turboNames]) {
+      if (name === undefined || names.has(name)) continue;
+      const script = scripts[name];
+      if (script === undefined)
+        throw new Error(`Documentation uses missing package script: ${name}`);
+      names.add(name);
+      commands.push(
+        script,
+        scripts[`pre${name}`] ?? "",
+        scripts[`post${name}`] ?? "",
+      );
+    }
+  }
+  return [...names].sort();
+}
+
+it("selects Documentation for scripts called by the actual workflow", async () => {
+  const workflow = z
+    .object({
+      jobs: z.object({
+        docs: z.object({
+          steps: z.array(z.object({ run: z.string().optional() })),
+        }),
+      }),
+    })
+    .parse(
+      parse(
+        await readFile(
+          new URL("../../../.github/workflows/ci.yml", import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
+  const scripts = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL("../../../package.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    ).scripts;
+  const names = documentationScriptNames(
+    workflow.jobs.docs.steps.flatMap(({ run }) => run ?? []),
+    scripts,
+  );
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    for (const key of [name, `pre${name}`, `post${name}`]) {
+      expect(
+        await classifyPackage(
+          JSON.stringify({ scripts }),
+          JSON.stringify({
+            scripts: { ...scripts, [key]: `${scripts[key] ?? "true"} && true` },
+          }),
+        ),
+        key,
+      ).toMatchObject({ code: true, docs: true });
+    }
+  }
+}, 30_000);
 
 it("keeps documentation selected if a package metadata edit also removes a docs command", async () => {
   expect(
@@ -1892,6 +1955,7 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
     ),
   ).toMatchObject({
     code: true,
+    docs: false,
     sqlite: false,
     evm: false,
   });
