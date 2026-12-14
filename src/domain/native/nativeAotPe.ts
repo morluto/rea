@@ -1,4 +1,4 @@
-import { hexLiteral } from "../hexLiteral.js";
+import { hexLiteral as hex } from "../hexLiteral.js";
 import { Budget } from "../budget.js";
 import { BinaryReader } from "../binaryContainer.js";
 import {
@@ -653,7 +653,6 @@ const parsedSummary = (
   readTypeDetail: () => undefined,
 });
 
-const hex = hexLiteral;
 const notApplicable = (
   sha: string,
   reason: NativeAotReason,

@@ -1,4 +1,4 @@
-import { hexLiteral } from "../domain/hexLiteral.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { DolHeader } from "../domain/gamecubeDol.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -30,8 +30,6 @@ export const ghidraDolLanguageUnsupportedReason = (
 export const ghidraDolLanguage = (
   override: GhidraLanguageOverride | undefined,
 ): GhidraLanguageOverride => override ?? GHIDRA_GAMECUBE_DOL_LANGUAGE;
-
-const hex = hexLiteral;
 
 /**
  * Versioned map consumed by the Java pre-script. Counts establish completeness;

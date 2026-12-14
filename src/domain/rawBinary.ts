@@ -1,4 +1,4 @@
-import { hexLiteral } from "./hexLiteral.js";
+import { hexLiteral as hexAddress } from "./hexLiteral.js";
 import { hexWord } from "../kernel/hexWord.js";
 import { z } from "zod";
 
@@ -229,7 +229,6 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
-const hexAddress = hexLiteral;
 /** Minimum M-profile vector-table alignment: VTOR.TBLOFF is bits 31:7. */
 const VECTOR_TABLE_ALIGNMENT = 128n;
 /** Admission reads vector-table words 0 and 1. */

@@ -1,4 +1,4 @@
-import { hexLiteral } from "../domain/hexLiteral.js";
+import { hexLiteral as hexAddress } from "../domain/hexLiteral.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
@@ -513,8 +513,6 @@ const checkComLoaderMappings = (
     code?.address_space ?? null,
   );
 };
-
-const hexAddress = hexLiteral;
 
 /** Verify a caller-supplied raw-binary mapping against measured Ghidra import facts. */
 export const attestGhidraRawBinaryLoadImage = (
