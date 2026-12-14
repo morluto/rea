@@ -29,6 +29,8 @@ endian-matched 32-bit language and requires complete inspection of ABI declarati
 This lane requires an inspected absence of the ABI flags record. The
 profile still identifies o32 as declared, but Evidence does not attest to
 floating-point argument or return storage. This does not admit declared-o32 MIPS-I.
+Release 1 relocatable objects have the separate GNU soft-float admission
+described below.
 
 A second admission covers recordless legacy firmware images
 ([#1620](https://github.com/morluto/rea/issues/1620)): ELF32 `ET_EXEC` headers
@@ -121,8 +123,18 @@ executables, shared libraries and relocatable objects with the
 soft-float (3), or FPXX (5) declaration.
 [GNU binutils also uses this encoding for Releases 3 and 5](https://sourceware.org/legacy-ml/binutils/2014-05/msg00199.html).
 Without the ABI flags record, the exact ISA revision remains unverified. The
-real Ghidra fixtures cover Release 2. Only `NOREORDER`, `PIC` and `CPIC` may
-accompany the ISA and ABI fields.
+real Ghidra fixtures for this encoding cover Release 2.
+
+ELF32 relocatables (`ET_REL`) with explicit o32 and the
+`EF_MIPS_ARCH_32` encoding for MIPS32 Release 1 also qualify when complete
+inspection establishes that the ABI flags record is absent and the GNU
+[FP ABI attribute declares soft-float](https://sourceware.org/binutils/docs/as/MIPS-FP-ABI-Variants.html)
+(value 3). The ELF header supplies the ISA encoding, and the attribute supplies
+the calling convention. This Release 1 admission covers soft-float relocatables
+in either byte order, with the usual [relocation and address limits](#relocatable-objects).
+
+For both encodings, only `NOREORDER`, `PIC` and `CPIC` may accompany the ISA
+and ABI fields.
 REA verifies the byte-order-matched MIPS32 language and the `default` compiler
 specification at import. A matching `REA_GHIDRA_LANGUAGE_ID` setting with no
 compiler override uses the same verified compiler. The existing o32 soft-float
@@ -280,10 +292,10 @@ the object's REL relocations there. Undefined symbols are placed in Ghidra's
 analysis coordinates, not the addresses a kernel or linker would choose, and
 session Evidence says so. `inspect_native_load_image` reports each relocation
 with Ghidra's status; HI16 entries report `PARTIAL` because Ghidra applies them
-together with their paired LO16. Relocatable targets commit
-`mips_support_lane: elf32-rel-o32-arch32r2-standard`, separate from the
-executable lane, whose identity executable targets keep. Kernel modules are
-usually soft-float and therefore also use the soft-float storage policy.
+together with their paired LO16. The profile commits the relocatable lane in
+`mips_support_lane`: `elf32-rel-o32-arch32r2-standard` for the Release 2
+encoding and `elf32-rel-o32-arch32-standard` for the Release 1 encoding.
+An explicit soft-float declaration selects the soft-float storage policy.
 
 ## Use
 
