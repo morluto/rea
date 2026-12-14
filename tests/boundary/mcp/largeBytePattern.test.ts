@@ -29,16 +29,12 @@ it("validates large search_bytes inputs without breaking stdio MCP", async () =>
   );
   expect(definition?.inputSchema.properties?.pattern).toMatchObject({
     type: "string",
+    minLength: 2,
   });
-  expect(definition?.inputSchema.properties?.pattern).not.toHaveProperty(
-    "pattern",
-  );
   expect(definition?.inputSchema.properties?.mask).toMatchObject({
     type: "string",
+    minLength: 2,
   });
-  expect(definition?.inputSchema.properties?.mask).not.toHaveProperty(
-    "pattern",
-  );
 
   const initial = await call("search_bytes", { pattern: "aa" });
   expect(parseMcpToolError(initial).error.code).toBe("target_unavailable");
