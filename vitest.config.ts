@@ -107,7 +107,11 @@ const PROJECT_POLICIES = {
     // Use the measured 512 MiB budget with the same bounded concurrency.
     execArgv: ["--max-old-space-size=512"],
   },
-  "cli-isolated": { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
+  "cli-isolated": {
+    pool: "forks" as const,
+    maxWorkers: MAX_TEST_WORKERS,
+    execArgv: ["--max-old-space-size=512"],
+  },
   "process-boundary": {
     pool: "forks" as const,
     maxWorkers: 1,
