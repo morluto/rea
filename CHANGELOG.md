@@ -150,6 +150,8 @@
 
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
 
+- Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
+
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
