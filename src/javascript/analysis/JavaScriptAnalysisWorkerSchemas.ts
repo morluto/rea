@@ -837,6 +837,7 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("unknown"),
     value: javaScriptSemanticUnknownSchema,
+    occurrences: z.int().min(2).exactOptional(),
   }),
   z.strictObject({
     kind: z.literal("fingerprint"),
