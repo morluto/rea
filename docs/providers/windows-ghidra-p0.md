@@ -18,6 +18,7 @@ additional permission flag or degraded mode is required.
 - an operator-installed Ghidra distribution and 64-bit full JDK in the
   [supported range](../getting-started/installation.md#ghidra);
 - an explicit native, non-managed x86, x86-64, ARMNT (Thumb-2) or ARM64 PE application/DLL, a
+  Mach-O application/library (admitted slice for universal images), a
   [DOS MZ executable](ghidra-dos.md), or a
   [raw NMOS 6502 image](raw-binary.md#nmos-6502) with a caller-supplied entry; and
 - the 27 read-only Ghidra inventory, memory, and function-analysis operations.
@@ -28,7 +29,7 @@ Independent verification covers admitted DOS MZ, explicit COM, explicit
 [raw-binary imports](raw-binary.md), and explicit
 [GameCube DOL images](../ghidra-dol.md) on their supported hosts, including the
 admitted DOS MZ and raw NMOS 6502 mappings on Windows. Windows P0 admission remains limited
-to native PE, DOS MZ, and raw NMOS 6502 images; explicit COM is not admitted. For x64 PE
+to native PE, Mach-O, DOS MZ, and raw NMOS 6502 images; explicit COM is not admitted. For x64 PE
 NativeAOT RTR 9.1, the read-only snapshot parser can report metadata through
 `inspect_native_load_image` and `inspect_native_data_type` without a JAR or
 database mutation: MethodTable relationships, virtual slots and frozen strings.
