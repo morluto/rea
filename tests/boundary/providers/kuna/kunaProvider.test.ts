@@ -613,6 +613,12 @@ it("can recover a standalone output overflow from a completed project", async ()
       remediation: { action: expect.stringContaining("reopen the target") },
       details: {
         reported_limits: { output_limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "procedure_pseudo_code",
+          limit: KUNA_FUNCTION_TEXT_BYTES,
+          unit: "bytes",
+        },
       },
     });
     const invocation = projectAnalysisError(failure.error, "invocation");
