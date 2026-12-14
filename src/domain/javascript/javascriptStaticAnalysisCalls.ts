@@ -1403,13 +1403,13 @@ export const addEndpoint = (
     collection: context.accumulator.endpoints,
     key:
       input.sdkProfile === undefined
-        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`
+        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${resolution ?? "exact"}\0${value}`
         : `endpoint\0sdk\0${JSON.stringify([
             input.sdkProfile,
             input.method ?? null,
-            input.resolution ?? null,
+            resolution ?? null,
             input.mechanism,
-            input.value,
+            value,
             input.argumentKeys ?? [],
             input.bindingEvidence ?? null,
           ])}`,
@@ -1421,9 +1421,7 @@ export const addEndpoint = (
       ...(input.interpretation === undefined
         ? {}
         : { interpretation: input.interpretation }),
-      ...(input.resolution === undefined
-        ? {}
-        : { resolution: input.resolution }),
+      ...(resolution === undefined ? {} : { resolution }),
       ...(input.method === undefined ? {} : { method: input.method }),
       ...(input.sdkProfile === undefined
         ? {}
