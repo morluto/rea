@@ -9,6 +9,7 @@ import { silentLogger } from "../logger.js";
 import { HopperClient } from "./HopperClient.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { HOPPER_OPERATIONS } from "./HopperProviderMetadata.js";
+import { validatedReply } from "./HopperReplyContracts.fixture.js";
 import {
   hopperBridgeMethod,
   parseHopperReply as parseHopperReplyWith,
@@ -18,26 +19,6 @@ import {
   parseHopperServerInfo,
   parseHopperShutdownReply,
 } from "./HopperReplyContracts.js";
-
-/**
- * Stand in for the client's own reply check: `HopperClient.callTool` validates
- * each reply against its method contract before the provider reads it.
- */
-const validatedReply =
-  (reply: JsonValue) =>
-  (
-    method: HopperReplyMethod,
-    _arguments?: unknown,
-    options?: { readonly operation?: string },
-  ) =>
-    Promise.resolve(
-      parseHopperReplyWith(
-        hopperReplySchemas,
-        method,
-        reply,
-        options?.operation ?? method,
-      ),
-    );
 
 const parseHopperReply = <M extends HopperReplyMethod>(
   method: M,
@@ -185,7 +166,7 @@ it("names each failing field without echoing reported text", () => {
   expect(JSON.stringify(error?.diagnostics)).not.toContain("secret-name");
 });
 
-it("names the nested field of each option a failed union tried", () => {
+it("names the invalid field of the selected permissions variant", () => {
   const parsed = parseHopperReply("list_segments", [
     {
       name: "segment",
@@ -204,7 +185,6 @@ it("names the nested field of each option a failed union tried", () => {
   expect(diagnostics?.["contract_issues"]).toContainEqual({
     path: [0, "permissions", "reason"],
     code: "invalid_type",
-    union_branches: [0],
     expected: "string",
     received: "null",
   });

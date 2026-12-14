@@ -1,11 +1,15 @@
 import { JEB_PROVIDER_IDENTITY } from "./JebProviderIdentity.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import {
   JebMcpCleanupFailure,
   JebMcpPhysicalFailure,
 } from "./JebMcpConnectionOwner.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  withDelegatedCleanupOwner,
+} from "../domain/analysisErrorCleanup.js";
 import { z } from "zod";
 import type {
   JebAnalysisPort,
@@ -53,7 +57,11 @@ import {
 } from "./JebMcpConnection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-const JEB_CONNECTION_REMEDIATION = `Start a JEB client serving MCP (default ${DEFAULT_JEB_MCP_ENDPOINT}) or set REA_JEB_MCP_URL to the running endpoint.`;
+const JEB_CONNECTION_STEPS = `Start a JEB client serving MCP (default ${DEFAULT_JEB_MCP_ENDPOINT}) or set REA_JEB_MCP_URL to the running endpoint.`;
+const JEB_CONNECTION_REMEDIATION = toolSetupRemediation(
+  "jeb",
+  JEB_CONNECTION_STEPS,
+);
 
 export interface JebProviderOptions {
   /** Caller environment carrying REA_JEB_MCP_URL. */
@@ -150,6 +158,8 @@ const refusalExhaustion = (
     `JEB reported that its Java virtual machine ran out of memory${threads ? " (unable to create a native thread)" : ""}. This is the engine's report and does not prove the exact allocation failure.`,
     null,
     {
+      // JEB's JVM reported OutOfMemoryError; REA sets none of that JVM's limits.
+      measuredExhaustion: true,
       diagnostics: { ...diagnostics, jvm_exhaustion_area: area ?? null },
       remediationAction: externalJvmExhaustionRecovery(area, JEB_JVM),
     },
@@ -526,13 +536,20 @@ export class JebProvider implements JebAnalysisPort {
       index,
       count,
       units,
-      coverage: units.length < count ? "complete" : "partial",
+      // Only a short page that starts at the first unit holds every unit the
+      // selection matches; a later page omits the units before its index.
+      coverage: index === 0 && units.length < count ? "complete" : "partial",
     });
     return ok(
       createAnalysisExecution(result, this.#identity(engine.version), {
         rawResult: payload,
         limitations: [
           "The engine caps unit pages at 100; a full page means more units may exist.",
+          ...(index > 0
+            ? [
+                `This page starts at index ${index}; units before it are not included.`,
+              ]
+            : []),
         ],
       }),
     );
@@ -616,7 +633,7 @@ export class JebProvider implements JebAnalysisPort {
           "jeb",
           operation,
           errorMessage(physical),
-          { cause, diagnostics, userMessage: JEB_CONNECTION_REMEDIATION },
+          { cause, diagnostics, userMessage: JEB_CONNECTION_STEPS },
         );
       },
     };
@@ -668,9 +685,7 @@ export class JebProvider implements JebAnalysisPort {
               ...(failure.limit === undefined ? {} : { limit: failure.limit }),
             })
           : cancelledBy(operation, failure, options);
-      return attributed
-        .bindCleanupDependencies([failure])
-        .bindCleanupResourceOwner(failure);
+      return withDelegatedCleanupOwner(attributed, failure);
     }
     return failure.retainDiagnostics({ endpoint: this.#selectedEndpoint });
   }

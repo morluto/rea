@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -15,10 +16,7 @@ import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 const members = [
   { path: "res://scripts/main.gd", data: "extends Node\n" },
@@ -33,6 +31,35 @@ const graphFrom = (reply: unknown) => {
     inspection.substeps[0]?.evidence.normalized_result,
   );
 };
+
+cliTest(
+  "retains the ordinary files in a Godot patch inspection",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-removal-cli-");
+    const source = join(root, "patch.pck");
+    await writeFile(
+      source,
+      buildGodotPck(3, [
+        { path: "res://first.txt", data: "one" },
+        { path: "res://gone.txt", data: "", flags: 2 },
+        { path: "res://last.txt", data: "two" },
+      ]),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations.join(" ")).toContain("1 Godot PCK patch removal");
+    expect(graph.occurrences.map((row) => row.logical_path).sort()).toEqual([
+      ".",
+      "first.txt",
+      "last.txt",
+    ]);
+  },
+);
 
 cliTest.for([1, 2, 3, 4] as const)(
   "inspects and safely extracts format %s PCK through the compiled CLI",
@@ -84,10 +111,7 @@ cliTest.for([1, 2, 3, 4] as const)(
         "--json",
       ],
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.output_root).toBe(outputRoot);
     expect(result.containment_verified).toBe(true);
     for (const member of members)
@@ -263,10 +287,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.integrity_contradictions).toHaveLength(1);
     expect(await readFile(join(result.output_root, "main.gd"), "utf8")).toBe(
       "real",
@@ -424,8 +445,8 @@ cliTest(
         });
         expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
         expect(reply.json).toMatchObject({
-          code: "truncated",
-          retryable: true,
+          code: "resource_constraint",
+          retryable: false,
           details: {
             reason: "limit",
             truncated: true,

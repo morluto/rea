@@ -1,9 +1,23 @@
 import { z } from "zod";
 
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+import { requirePresence } from "../schemaConstraints.js";
 import { ELF_OBJECT_TYPE_NAMES } from "./elfNotes.js";
 import { coverageStatusSchema } from "../coverage.js";
+import {
+  DEFAULT_ELF_READ_FILE_BYTES,
+  MINIMUM_ELF_READ_FILE_BYTES,
+  type ElfReadBudgets,
+} from "./elfReadBudgets.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const crc32Hex = z.string().regex(/^[0-9a-f]{8}$/u);
@@ -15,6 +29,22 @@ export const MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES = 536870912;
 export const MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES = 256;
 /** Default note entry budget; admits distribution glibc and its SystemTap probe notes. */
 export const DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES = 128;
+
+/** The per-call budgets `inspect_elf_debug_link` accepts, shared by its schema and refusals. */
+export const ELF_DEBUG_LINK_READ_BUDGETS: ElfReadBudgets = {
+  max_file_bytes: {
+    unit: "bytes",
+    minimum: MINIMUM_ELF_READ_FILE_BYTES,
+    maximum: MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES,
+    default_value: DEFAULT_ELF_READ_FILE_BYTES,
+  },
+  max_entries: {
+    unit: "count",
+    minimum: 1,
+    maximum: MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES,
+    default_value: DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
+  },
+};
 /** Retained debuglink and debugaltlink file-name length. */
 export const MAX_ELF_DEBUG_LINK_NAME_BYTES = 4096;
 /** Retained build-id length for debugaltlink and GNU notes. */
@@ -63,15 +93,62 @@ export const ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION =
 export const ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION =
   "The candidate read did not complete, so the candidate was not compared. Only the image linkage is retained.";
 
+/** Candidate bytes were acquired without settling the ELF comparison. */
+export const ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION =
+  "The candidate read completed. Its ELF comparison did not complete.";
+
 /**
- * Whole-file ceiling for a streamed candidate. Only `max_file_bytes` of it is
- * retained for ELF decoding; the rest is hashed in bounded chunks.
+ * Default whole-file ceiling for a streamed candidate when `max_candidate_bytes`
+ * is omitted. Only `max_file_bytes` of it is retained for ELF decoding; the
+ * rest is hashed in bounded chunks.
  */
-export const MAX_ELF_DEBUG_CANDIDATE_BYTES = 0xffffffff;
+export const DEFAULT_ELF_DEBUG_CANDIDATE_BYTES = 0xffffffff;
+
+/** Per-call candidate whole-file streaming budget shared by schema and refusals. */
+const ELF_DEBUG_LINK_CANDIDATE_BUDGET: ParameterBudget = {
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+  unit: "bytes",
+};
+
+/** Structured refusal limit for `max_candidate_bytes`. */
+export const elfDebugCandidateBudgetLimit = (
+  effectiveValue: number,
+  requiredValue?: number,
+): AnalysisParameterLimit => ({
+  ...parameterBudgetLimit(
+    "max_candidate_bytes",
+    ELF_DEBUG_LINK_CANDIDATE_BUDGET,
+    effectiveValue,
+  ),
+  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
+});
 
 /** Distinct GNU build-ids were observed and none is selected. */
 export const ELF_DEBUG_LINK_MULTIPLE_BUILD_IDS_LIMITATION =
   "Multiple distinct GNU build-ids were observed. None is selected as the image build-id.";
+
+/** Typed limitation discriminators emitted by ELF debug-link inspection. */
+export const ELF_DEBUG_LINK_LIMITATION_CODES = [
+  "standing_caveats",
+  "name_not_single_segment",
+  "multiple_build_ids",
+  "candidate_prefix_only",
+  "candidate_budget_exceeded",
+  "candidate_unreadable",
+  "candidate_read_incomplete",
+  "candidate_comparison_incomplete",
+  "unavailable_check",
+  "cannot_verify",
+] as const;
+
+export const elfDebugLinkLimitationCodeSchema = z.enum(
+  ELF_DEBUG_LINK_LIMITATION_CODES,
+);
+export type ElfDebugLinkLimitationCode = z.infer<
+  typeof elfDebugLinkLimitationCodeSchema
+>;
 
 /** The debuglink name is not one path segment, so directory strings are omitted. */
 export const ELF_DEBUG_LINK_NAME_SEGMENT_LIMITATION =
@@ -166,32 +243,43 @@ const VERIFICATION_REASONS = [
 ] as const;
 
 /** Complete bounded inspection of separate debug-file linkage for one ELF. */
-export const inspectElfDebugLinkInputSchema = z.strictObject({
-  path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to an ELF32/ELF64 image",
-  ),
-  candidate_path: absoluteLocalPathStringSchema
-    .optional()
-    .describe(
-      "Optional absolute path of one caller-selected file to verify against the debuglink CRC32 and GNU build-id",
+export const inspectElfDebugLinkInputSchema = requirePresence(
+  z.strictObject({
+    path: absoluteLocalPathStringSchema.describe(
+      "Absolute filesystem path to an ELF32/ELF64 image",
     ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(64)
-    .max(MAX_INSPECT_ELF_DEBUG_LINK_FILE_BYTES)
-    .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_ELF_DEBUG_LINK_ENTRIES)
-    .default(DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES)
-    .describe(
+    candidate_path: absoluteLocalPathStringSchema
+      .optional()
+      .describe(
+        "Optional absolute path of one caller-selected file to verify against the debuglink CRC32 and GNU build-id",
+      ),
+    max_candidate_bytes: z
+      .number()
+      .int()
+      .min(ELF_DEBUG_LINK_CANDIDATE_BUDGET.minimum)
+      .max(ELF_DEBUG_LINK_CANDIDATE_BUDGET.maximum)
+      .optional()
+      .describe(
+        "Maximum bytes to stream and hash from candidate_path (default 4 GiB minus 1 byte); requires candidate_path",
+      ),
+    max_structure_bytes: maxStructureBytesSchema,
+    max_file_bytes: parameterBudgetSchema(
+      ELF_DEBUG_LINK_READ_BUDGETS.max_file_bytes,
+    ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+    max_entries: parameterBudgetSchema(
+      ELF_DEBUG_LINK_READ_BUDGETS.max_entries,
+    ).describe(
       "Maximum note entries to examine while reading GNU build-ids; an image exceeding the budget fails without partial success, and a candidate exceeding it leaves its build-id check unavailable",
     ),
-});
+  }),
+  [
+    {
+      when: "max_candidate_bytes",
+      requires: "candidate_path",
+      message: "max_candidate_bytes bounds the streamed candidate_path file.",
+    },
+  ],
+);
 
 const debuglinkSchema = z.strictObject({
   status: sectionStatus,
@@ -242,7 +330,7 @@ const lookupPathSchema = z.strictObject({
 const candidateSchema = z.strictObject({
   path: z.string().min(1),
   sha256: digestSchema,
-  bytes: uint,
+  bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   format: z.enum(["elf32", "elf64"]).nullable(),
   byte_order: z.enum(["little", "big"]).nullable(),
   debug_info: z.enum(CANDIDATE_SECTION_STATUSES),
@@ -275,11 +363,7 @@ const verificationSchema = z.strictObject({
  * named section is absence only when section names are complete.
  */
 export const elfDebugLinkSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,
@@ -296,6 +380,7 @@ export const elfDebugLinkSchema = z.strictObject({
     status: coverageStatusSchema,
     examined_sections: uint,
   }),
+  limitation_codes: z.array(elfDebugLinkLimitationCodeSchema),
   limitations: z.array(z.string()),
 });
 
@@ -338,7 +423,7 @@ const imageDirectory = (
   const segments = rest.split(/[\\/]+/u).filter((part) => part.length > 0);
   return {
     directory,
-    separator: "\\",
+    separator: binaryPath.includes("\\") ? "\\" : "/",
     globalRelative: [
       ...(letter === undefined ? [] : [letter]),
       ...segments,

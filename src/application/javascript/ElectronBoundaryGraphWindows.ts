@@ -5,71 +5,47 @@ import type {
   ElectronContextBridgeFinding,
   ElectronUtilityProcessFinding,
 } from "../../domain/javascript/electronStaticAnalysisTypes.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   artifactLocalIdentity,
   createElectronRoleNode,
-  javascriptAnalysisCoverage,
   linkElectronRoleToAsset,
   type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
 import { staticInferenceEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import {
   addElectronAstEdge,
   addElectronInferenceEdge,
-  ELECTRON_CANDIDATE_LIMITATION,
   electronFindingEvidence,
   electronFindingSourceNode,
+  electronGraphFiles,
+  type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
 import {
   artifactPathResolutionProperties,
   resolveArtifactPathByContext,
 } from "./JavaScriptArtifactPathResolution.js";
 
-interface FindingInput<Value> {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
+interface FindingInput<Value> extends ElectronFindingInput<Value> {
   readonly source: ApplicationNode;
-  readonly value: Value;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
 /** Project BrowserWindow, contextBridge, preload, and utility-process facts. */
 export const addElectronWindowBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const value of javascript.electron.browser_windows) {
-      const source = electronFindingSourceNode(
-        context,
-        file,
-        value.module_key,
-        value.module_runtime,
-      );
+      const source = electronFindingSourceNode(context, file, value);
       if (source !== undefined)
         addBrowserWindow({ context, file, source, value, coverage });
     }
     for (const value of javascript.electron.context_bridge_apis) {
-      const source = electronFindingSourceNode(
-        context,
-        file,
-        value.module_key,
-        value.module_runtime,
-      );
+      const source = electronFindingSourceNode(context, file, value);
       if (source !== undefined)
         addContextBridge({ context, file, source, value, coverage });
     }
     for (const value of javascript.electron.utility_processes) {
-      const source = electronFindingSourceNode(
-        context,
-        file,
-        value.module_key,
-        value.module_runtime,
-      );
+      const source = electronFindingSourceNode(context, file, value);
       if (source !== undefined)
         addUtilityProcess({ context, file, source, value, coverage });
     }
@@ -115,40 +91,23 @@ const addBrowserWindow = (
               }),
           absence_means_default: false,
         },
-        evidence:
-          value.resolution_sources === undefined
-            ? electronFindingEvidence(
-                {
-                  sha256: file.sha256,
-                  path: file.path,
-                  range: value.location,
-                  operation: "observe-browser-window-construction",
-                  coverage,
-                  limitations: [
-                    "Only explicitly present webPreferences are reported; omitted properties are not interpreted as Electron defaults.",
-                  ],
-                },
-                value.loader_authority,
-              )
-            : staticInferenceEvidence({
-                sha256: file.sha256,
-                path: file.path,
-                range: value.location,
-                operation:
-                  value.resolution_sources === undefined
-                    ? "observe-browser-window-construction"
-                    : "resolve-browser-window-constant-options",
-                coverage,
-                limitations: [
-                  "Only explicitly present webPreferences are reported; omitted properties are not interpreted as Electron defaults.",
-                  ...(value.loader_authority === "candidate"
-                    ? [ELECTRON_CANDIDATE_LIMITATION]
-                    : []),
-                ],
-                ...(value.loader_authority === "candidate"
-                  ? { confidence: "low" as const }
-                  : {}),
-              }),
+        evidence: electronFindingEvidence(
+          {
+            sha256: file.sha256,
+            path: file.path,
+            range: value.location,
+            operation:
+              value.resolution_sources === undefined
+                ? "observe-browser-window-construction"
+                : "resolve-browser-window-constant-options",
+            coverage,
+            limitations: [
+              "Only explicitly present webPreferences are reported; omitted properties are not interpreted as Electron defaults.",
+            ],
+          },
+          value.loader_authority,
+          value.resolution_sources === undefined ? "observation" : "inference",
+        ),
       },
     ],
   });
@@ -250,31 +209,19 @@ const addContextBridge = (
             ? { loader_authority: "candidate" }
             : {}),
         },
-        evidence:
-          value.resolution_basis !== "wrapper-substitution"
-            ? electronFindingEvidence(
-                {
-                  sha256: file.sha256,
-                  path: file.path,
-                  range: value.location,
-                  operation: "observe-context-bridge-api",
-                  coverage,
-                },
-                value.loader_authority,
-              )
-            : staticInferenceEvidence({
-                sha256: file.sha256,
-                path: file.path,
-                range: value.location,
-                operation: "observe-context-bridge-api",
-                coverage,
-                ...(value.loader_authority === "candidate"
-                  ? {
-                      confidence: "low" as const,
-                      limitations: [ELECTRON_CANDIDATE_LIMITATION],
-                    }
-                  : {}),
-              }),
+        evidence: electronFindingEvidence(
+          {
+            sha256: file.sha256,
+            path: file.path,
+            range: value.location,
+            operation: "observe-context-bridge-api",
+            coverage,
+          },
+          value.loader_authority,
+          value.resolution_basis === "wrapper-substitution"
+            ? "inference"
+            : "observation",
+        ),
       },
     ],
   });

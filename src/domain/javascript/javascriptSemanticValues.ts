@@ -4,6 +4,7 @@ import {
   opaqueCodeMayRebindBinding,
 } from "./javascriptSemanticEffectLog.js";
 import * as t from "@babel/types";
+import { clearSemanticModuleSourceQueries } from "./javascriptSemanticModuleSourceCache.js";
 import { semanticKnownSymbolKey } from "./javascriptSemanticPropertyKeys.js";
 import { logicalRightOperand } from "./javascriptSymbolicControlFlow.js";
 
@@ -15,6 +16,7 @@ import {
 import {
   semanticCapturePosition,
   semanticBindingPrecedesCapture,
+  semanticBindingPrecedesInvocation,
   semanticBindingAtRead,
 } from "./javascriptSemanticMutationInitializers.js";
 
@@ -36,13 +38,14 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticArrayLiteralLayout } from "./javascriptSemanticArrayLayout.js";
 import {
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
+import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticGlobalReference.js";
 import {
   semanticAmbiguousProvenance,
   semanticLocalProvenance,
@@ -60,11 +63,46 @@ import {
   semanticResourceLimitUnknown,
   semanticResourceLimitReason,
 } from "./javascriptSemanticResourceLimits.js";
+import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
+import {
+  createSemanticExpressionShapeResolver,
+  type JavaScriptExpressionShapeResolver,
+} from "./javascriptSemanticExpressionShapes.js";
 
 // Function identity is outside the public constant lattice. Retain its
 // non-undefined proof with the immutable value rather than interpreting an
 // "unknown" reason or recovering callable syntax in default consumers.
 const definitelyDefinedValues = new WeakSet<JavaScriptSemanticValue>();
+const definitelyNullishValues = new WeakSet<JavaScriptSemanticValue>();
+const expressionShapesByState =
+  semanticConsumerMemo<JavaScriptExpressionShapeResolver>();
+
+/** Positive nullish proof, independent of the JSON-compatible value lattice. */
+export const semanticValueDefinitelyNullish = (
+  value: JavaScriptSemanticValue,
+): boolean =>
+  (value.status === "literal" && value.value === null) ||
+  definitelyNullishValues.has(value);
+
+const nullishValue = (
+  value: JavaScriptSemanticValue,
+): JavaScriptSemanticValue => {
+  definitelyNullishValues.add(value);
+  return value;
+};
+
+const isGlobalUndefined = (
+  node: t.Identifier,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (node.name !== "undefined") return false;
+  let shapes = expressionShapesByState.get(state);
+  if (shapes === undefined) {
+    shapes = createSemanticExpressionShapeResolver(state);
+    expressionShapesByState.set(state, shapes);
+  }
+  return shapes.isNullish(node);
+};
 
 const definedNonPrimitiveValue = (reason: string): JavaScriptSemanticValue => {
   const value: JavaScriptSemanticValue = { status: "unknown", reason };
@@ -117,10 +155,8 @@ interface EvaluationMemo {
 
 // Indexing owns stable binding identities; effects invalidate values, not this
 // identity-only layout. No query result or dependency closure is retained here.
-const dependencyProofsByState = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  SemanticDependencyProofs
->();
+const dependencyProofsByState =
+  semanticConsumerMemo<SemanticDependencyProofs>();
 
 const createEvaluationMemo = (
   state: JavaScriptSemanticAnalysisState,
@@ -147,6 +183,7 @@ interface EvaluationContext {
   readonly bindings: Map<string, number>;
   readonly expressionDepth: number;
   readonly capturePoint?: t.Node;
+  readonly beforeInvocation?: t.CallExpression | t.OptionalCallExpression;
   readonly primitiveBindingValues: Map<string, JavaScriptSemanticValue>;
   readonly dependence: EvaluationDependence;
   readonly memo: EvaluationMemo;
@@ -171,34 +208,28 @@ interface CallerIndependentBindingValue extends MemoizedEvaluation<JavaScriptSem
   readonly expressionDepth: number;
 }
 
-const callerIndependentBindingValuesByState = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  Map<string, CallerIndependentBindingValue>
->();
+const callerIndependentBindingValuesByState =
+  semanticConsumerMemo<Map<string, CallerIndependentBindingValue>>();
 
-const primitiveBindingValuesByState = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  Map<string, JavaScriptSemanticValue>
->();
+const primitiveBindingValuesByState =
+  semanticConsumerMemo<Map<string, JavaScriptSemanticValue>>();
 
-const primitiveExpressionValuesByState = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  WeakMap<t.Node, JavaScriptSemanticValue>
->();
+const primitiveExpressionValuesByState =
+  semanticConsumerMemo<WeakMap<t.Node, JavaScriptSemanticValue>>();
 
-const capturedBindingValuesByState = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  CapturedBindingValues
->();
+const capturedBindingValuesByState =
+  semanticConsumerMemo<CapturedBindingValues>();
 
 /** Discard every state-owned value derived before the effects boundary changed. */
 export const clearSemanticValueCaches = (
   state: JavaScriptSemanticAnalysisState,
 ): void => {
+  expressionShapesByState.delete(state);
   primitiveBindingValuesByState.delete(state);
   capturedBindingValuesByState.delete(state);
   primitiveExpressionValuesByState.delete(state);
   callerIndependentBindingValuesByState.delete(state);
+  clearSemanticModuleSourceQueries(state);
 };
 
 const callerIndependentBindingValuesFor = (
@@ -240,14 +271,7 @@ export const evaluateSemanticBinding = (
         status: "unknown",
         reason: "Direct eval may have changed this lexical binding.",
       }
-    : evaluateBinding(binding, {
-        state,
-        bindings: new Map(),
-        expressionDepth: 0,
-        primitiveBindingValues: primitiveBindingValuesFor(state),
-        dependence: { lowest: CALLER_INDEPENDENT },
-        memo: createEvaluationMemo(state),
-      });
+    : evaluateBinding(binding, expressionEvaluationContext(state));
 
 const expressionEvaluationContext = (
   state: JavaScriptSemanticAnalysisState,
@@ -293,33 +317,35 @@ export const evaluateSemanticExpression = (
       );
 };
 
+/** Read argument values after their evaluation and before the consuming call executes. */
+export const evaluateSemanticExpressionBeforeInvocation = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+  call: t.CallExpression | t.OptionalCallExpression,
+): JavaScriptSemanticValue =>
+  evaluateExpression(node, {
+    ...expressionEvaluationContext(state, "query"),
+    primitiveBindingValues: new Map(),
+    capturePoint: call,
+    beforeInvocation: call,
+  });
+
 /** Resolve an expression using the same alias and module provenance owner. */
 export const evaluateSemanticExpressionProvenance = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance =>
-  provenanceForExpression(node, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  provenanceForExpression(node, expressionEvaluationContext(state));
 
 /** Follow module provenance through destructuring, members, and aliases. */
 export const evaluateSemanticProvenance = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance => {
-  const provenance = provenanceForBinding(binding, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  const provenance = provenanceForBinding(
+    binding,
+    expressionEvaluationContext(state),
+  );
   return opaqueCodeMayRebindBinding(binding, state)
     ? semanticAmbiguousProvenance(
         provenance.origins,
@@ -334,14 +360,7 @@ export const evaluateSemanticProvenanceAtRead = (
   read: t.Identifier,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance =>
-  provenanceForBindingAtRead(binding, read, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  provenanceForBindingAtRead(binding, read, expressionEvaluationContext(state));
 
 const readMemoizedEvaluation = <T>(
   entry: MemoizedEvaluation<T> | undefined,
@@ -443,13 +462,23 @@ const evaluateBinding = (
   if (
     wholeBinding &&
     context.capturePoint !== undefined &&
-    !semanticBindingPrecedesCapture(
-      binding,
-      context.capturePoint,
-      context.state.parentsByNode,
-    )
+    !(context.beforeInvocation === undefined
+      ? semanticBindingPrecedesCapture(
+          binding,
+          context.capturePoint,
+          context.state.parentsByNode,
+        )
+      : semanticBindingPrecedesInvocation(
+          binding,
+          context.beforeInvocation,
+          context.state.parentsByNode,
+        ))
   ) {
-    const { capturePoint: _capturePoint, ...liveContext } = context;
+    const {
+      capturePoint: _capturePoint,
+      beforeInvocation: _beforeInvocation,
+      ...liveContext
+    } = context;
     return evaluateBinding(binding, {
       ...liveContext,
       primitiveBindingValues: primitiveBindingValuesFor(context.state),
@@ -488,6 +517,7 @@ const evaluateBinding = (
     if (reusable !== undefined) return reusable;
   }
   if (
+    context.beforeInvocation === undefined &&
     binding.referenceInitializers.some(({ assignment }) => assignment) &&
     (binding.initializers.length > 0 ||
       (context.state.bindingsById.get(binding.bindingId)?.initializers.length ??
@@ -578,6 +608,7 @@ const evaluateBinding = (
     binding,
     context.state,
     context.capturePoint,
+    context.beforeInvocation,
   );
   if (
     callerIndependent &&
@@ -629,32 +660,44 @@ const evaluateExpression = (
   return value;
 };
 
+const expressionDepthValueLimit = (
+  context: EvaluationContext,
+): JavaScriptSemanticValue => {
+  context.dependence.lowest = EVERY_CALLER;
+  return semanticResourceLimitUnknown(
+    "expression-depth",
+    context.state.precision,
+  );
+};
+
 const evaluateExpressionValue = (
   node: t.Node,
   context: EvaluationContext,
 ): JavaScriptSemanticValue => {
-  if (context.expressionDepth > context.state.precision.expression_depth) {
-    context.dependence.lowest = EVERY_CALLER;
-    return semanticResourceLimitUnknown(
-      "expression-depth",
-      context.state.precision,
-    );
-  }
+  if (context.expressionDepth > context.state.precision.expression_depth)
+    return expressionDepthValueLimit(context);
   const unwrapped = unwrapJavaScriptExpression(node);
   if (unwrapped.depth > 0) {
     if (
       context.expressionDepth + unwrapped.depth >
       context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      return semanticResourceLimitUnknown(
-        "expression-depth",
-        context.state.precision,
-      );
-    }
+    )
+      return expressionDepthValueLimit(context);
     return evaluateExpression(unwrapped.node, {
       ...context,
       expressionDepth: context.expressionDepth + unwrapped.depth,
+    });
+  }
+  const unwrappedSequence = unwrapPureSemanticSequenceExpression(
+    node,
+    context.state,
+  );
+  if (unwrappedSequence !== node) {
+    if (context.expressionDepth + 1 > context.state.precision.expression_depth)
+      return expressionDepthValueLimit(context);
+    return evaluateExpression(unwrappedSequence, {
+      ...context,
+      expressionDepth: context.expressionDepth + 1,
     });
   }
   const literal = readExactJavaScriptLiteral(node);
@@ -670,8 +713,15 @@ const evaluateExpressionValue = (
     return definedNonPrimitiveValue(`Unsupported ${node.type} value.`);
   if (t.isIdentifier(node)) {
     const binding = resolveSemanticBindingState(context.state, node, node.name);
-    if (binding === undefined)
-      return { status: "unknown", reason: `Unbound identifier ${node.name}.` };
+    if (binding === undefined) {
+      const value: JavaScriptSemanticValue = {
+        status: "unknown",
+        reason: `Unbound identifier ${node.name}.`,
+      };
+      return isGlobalUndefined(node, context.state)
+        ? nullishValue(value)
+        : value;
+    }
     const read = semanticBindingAtRead(binding, node, context.state);
     if (
       read.status === "unresolved" &&
@@ -939,9 +989,7 @@ const evaluateObject = (
             },
     });
   }
-  const properties = [...propertiesByName.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.name, right.name),
-  );
+  const properties = sortByStringKey([...propertiesByName.values()], "name");
   return unknownProperties
     ? {
         status: "object",
@@ -962,14 +1010,10 @@ const evaluateArray = (
   context: EvaluationContext,
 ): JavaScriptSemanticValue => {
   const items: JavaScriptSemanticProperty[] = [];
-  let unknownItems = false;
-  let omittedItems: number | null = 0;
   for (const part of semanticArrayLiteralLayout(node, context.state)) {
     if (part.kind === "opaque-spread") {
-      unknownItems = true;
-      omittedItems = null;
       // Subsequent elements have no fixed index after an unknown-length spread.
-      break;
+      return { status: "array", items, unknownItems: true, omittedItems: null };
     }
     const { element, depth } = part;
     if (element === null) {
@@ -986,14 +1030,7 @@ const evaluateArray = (
       value: evaluateCapturedExpression(element, nestedContext(context, depth)),
     });
   }
-  return unknownItems
-    ? { status: "array", items, unknownItems: true, omittedItems }
-    : {
-        status: "array",
-        items,
-        unknownItems: false,
-        omittedItems: 0,
-      };
+  return { status: "array", items, unknownItems: false, omittedItems: 0 };
 };
 
 const evaluateMember = (
@@ -1086,6 +1123,17 @@ const evaluateUnary = (
 ): JavaScriptSemanticValue => {
   const evaluated = evaluateExpression(node.argument, nestedContext(context));
   const argument = primitiveCandidates(evaluated);
+
+  if (node.operator === "void") {
+    if (isSemanticResourceLimit(evaluated)) return evaluated;
+    return nullishValue({
+      status: "unknown",
+      reason:
+        argument === null
+          ? "Non-primitive unary operand."
+          : "Unsupported unary void.",
+    });
+  }
   if (argument === null) {
     if (isSemanticResourceLimit(evaluated)) return evaluated;
     return { status: "unknown", reason: "Non-primitive unary operand." };
@@ -1270,34 +1318,30 @@ const provenanceForBindingInitializers = (
     : semanticOriginsProvenance(projected);
 };
 
+const expressionDepthProvenanceLimit = (
+  context: EvaluationContext,
+): JavaScriptBindingProvenance => {
+  context.dependence.lowest = EVERY_CALLER;
+  context.state.observations.valueResourceLimits.add("expression-depth");
+  return semanticUnresolvedProvenance(
+    "unknown",
+    semanticResourceLimitReason("expression-depth", context.state.precision),
+  );
+};
+
 const provenanceForExpression = (
   node: t.Node,
   context: EvaluationContext,
 ): JavaScriptBindingProvenance => {
-  if (context.expressionDepth > context.state.precision.expression_depth) {
-    context.dependence.lowest = EVERY_CALLER;
-    context.state.valueResourceLimits.add("expression-depth");
-    return semanticUnresolvedProvenance(
-      "unknown",
-      semanticResourceLimitReason("expression-depth", context.state.precision),
-    );
-  }
+  if (context.expressionDepth > context.state.precision.expression_depth)
+    return expressionDepthProvenanceLimit(context);
   const unwrapped = unwrapJavaScriptExpression(node);
   if (unwrapped.depth > 0) {
     if (
       context.expressionDepth + unwrapped.depth >
       context.state.precision.expression_depth
-    ) {
-      context.dependence.lowest = EVERY_CALLER;
-      context.state.valueResourceLimits.add("expression-depth");
-      return semanticUnresolvedProvenance(
-        "unknown",
-        semanticResourceLimitReason(
-          "expression-depth",
-          context.state.precision,
-        ),
-      );
-    }
+    )
+      return expressionDepthProvenanceLimit(context);
     return provenanceForExpression(unwrapped.node, {
       ...context,
       expressionDepth: context.expressionDepth + unwrapped.depth,
@@ -1323,13 +1367,23 @@ const provenanceForExpression = (
         )
       : provenanceForBindingAtRead(binding, node, nestedContext(context));
   }
-  if (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
+  if (
+    t.isMemberExpression(node) ||
+    t.isOptionalMemberExpression(node) ||
+    t.isTSQualifiedName(node)
+  ) {
     const members: string[] = [];
     let current: t.Node = node;
     while (
       t.isMemberExpression(current) ||
-      t.isOptionalMemberExpression(current)
+      t.isOptionalMemberExpression(current) ||
+      t.isTSQualifiedName(current)
     ) {
+      if (t.isTSQualifiedName(current)) {
+        members.push(current.right.name);
+        current = current.left;
+        continue;
+      }
       if (!t.isNode(current.object))
         return semanticUnresolvedProvenance(
           "unknown",
@@ -1449,6 +1503,8 @@ const mergeValues = (
     : { status: "ambiguous", reason: "Branches have incompatible values." };
   if (values.length > 0 && values.every(semanticValueDefinitelyDefined))
     definitelyDefinedValues.add(merged);
+  if (values.length > 0 && values.every(semanticValueDefinitelyNullish))
+    definitelyNullishValues.add(merged);
   return merged;
 };
 
@@ -1470,6 +1526,9 @@ const nestedContext = (
         state: context.state,
         primitiveBindingValues: context.primitiveBindingValues,
         capturePoint: context.capturePoint,
+        ...(context.beforeInvocation === undefined
+          ? {}
+          : { beforeInvocation: context.beforeInvocation }),
         expressionDepth: context.expressionDepth + depth,
         bindings: context.bindings,
         dependence: context.dependence,
@@ -1477,7 +1536,9 @@ const nestedContext = (
       };
 
 const isPrimitive = (value: JavaScriptSemanticValue): boolean =>
-  value.status === "literal" || value.status === "union";
+  value.status === "literal" ||
+  value.status === "union" ||
+  semanticValueDefinitelyNullish(value);
 
 /** Capturing cannot restore an exhausted expression-depth budget. */
 const canCapturePrimitive = (value: JavaScriptSemanticValue): boolean =>

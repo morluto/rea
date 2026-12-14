@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { trimTrailing } from "../kernel/trimEdges.js";
+
+const isZeroDigit = (character: string): boolean => character === "0";
+const trimFraction = (digits: string): string =>
+  trimTrailing(digits, isZeroDigit);
 
 export interface OffsetDateTimeInstant {
   readonly epochSecond: number;
@@ -51,7 +56,7 @@ export const parseOffsetDateTimeInstant = (
     );
   return {
     epochSecond: wholeSecondMilliseconds / 1000,
-    fraction: fractionalDigits?.replace(/0+$/u, "") ?? "",
+    fraction: trimFraction(fractionalDigits ?? ""),
   };
 };
 
@@ -164,17 +169,14 @@ const secondsFromMilliseconds = (
   const digits = coefficient.replace(".", "");
   const fraction =
     decimalPosition <= 0
-      ? `0.${"0".repeat(-decimalPosition)}${digits}`
-      : decimalPosition < digits.length
-        ? `${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`
-        : `${digits}${"0".repeat(decimalPosition - digits.length)}`;
-  const separator = fraction.indexOf(".");
+      ? "0".repeat(-decimalPosition) + digits
+      : digits.slice(decimalPosition);
   return {
-    seconds: Number(separator < 0 ? fraction : fraction.slice(0, separator)),
-    fraction: (separator < 0 ? "" : fraction.slice(separator + 1)).replace(
-      /0+$/u,
-      "",
-    ),
+    seconds:
+      decimalPosition <= 0
+        ? 0
+        : Number(digits.slice(0, decimalPosition).padEnd(decimalPosition, "0")),
+    fraction: trimFraction(fraction),
   };
 };
 
@@ -203,7 +205,10 @@ export const addOffsetDateTimeMilliseconds = (
   }
   const epochSecond = wholeSeconds + carry;
   return Number.isSafeInteger(epochSecond)
-    ? { epochSecond, fraction: digits.reverse().join("").replace(/0+$/u, "") }
+    ? {
+        epochSecond,
+        fraction: trimFraction(digits.reverse().join("")),
+      }
     : undefined;
 };
 

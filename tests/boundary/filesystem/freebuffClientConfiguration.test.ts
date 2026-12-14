@@ -1,21 +1,11 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { constants as fsConstants } from "node:fs";
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { detectClients } from "../../../src/application/SetupHost.js";
@@ -28,8 +18,9 @@ import {
 import {
   runUninstall,
   systemUninstallHost,
-  type UninstallFileSystem,
 } from "../../../src/application/Uninstall.js";
+import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
@@ -176,21 +167,12 @@ jsonClientRegistrationContract({
 });
 
 describe("FreeBuff shared-row activation", () => {
-  const freebuffClient = async () => {
+  const clientWithDisabledRegistration = async () => {
     const home = await createTestTempDirectory("rea-freebuff-");
     const client = freebuffPath(home, process.platform);
     if (client === undefined) throw new Error("missing FreeBuff client");
     await mkdir(dirname(client.configPath), { recursive: true });
     await mkdir(client.markerPath!, { recursive: true });
-    return { home, client };
-  };
-
-  it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
-    // The shared file doubles as ZCode's fallback: its `enable: false` binds
-    // every reader, so a FreeBuff repair must not silently re-enable the row
-    // it does not own. Doctor reports the disabled row as stale for FreeBuff;
-    // the repair rewrites the registration but keeps the activation fact.
-    const { client } = await freebuffClient();
     await writeFile(
       client.configPath,
       JSON.stringify(
@@ -203,6 +185,15 @@ describe("FreeBuff shared-row activation", () => {
         2,
       ),
     );
+    return { home, client };
+  };
+
+  it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
+    // The shared file doubles as ZCode's fallback: its `enable: false` binds
+    // every reader, so a FreeBuff repair must not silently re-enable the row
+    // it does not own. Doctor reports the disabled row as stale for FreeBuff;
+    // the repair rewrites the registration but keeps the activation fact.
+    const { client } = await clientWithDisabledRegistration();
     expect(["configured", "unchanged"]).toContain(
       (await configureClientConfiguration(client, {}, command)).status,
     );
@@ -218,19 +209,7 @@ describe("FreeBuff shared-row activation", () => {
     // The shared row's `enable: false` survives repair, so a stale doctor
     // result must not point at an endlessly ineffective setup run: the
     // status names the manual conflict instead.
-    const { home, client } = await freebuffClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify(
-        {
-          mcpServers: {
-            rea: { command: command[0], args: command.slice(1), enable: false },
-          },
-        },
-        null,
-        2,
-      ),
-    );
+    const { home } = await clientWithDisabledRegistration();
     const status = (
       await readClientRegistrationStatuses(home, undefined, {
         platform: process.platform,
@@ -243,6 +222,24 @@ describe("FreeBuff shared-row activation", () => {
     });
   });
 });
+
+const unreadableClientFileSystem = (
+  configPath: string,
+  profilePath: string,
+): UninstallFileSystem => {
+  const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
+  return {
+    ...uninstallFileSystem,
+    readText: (path) =>
+      path === configPath
+        ? Promise.reject(denied())
+        : uninstallFileSystem.readText(path),
+    stat: (path) =>
+      path === profilePath
+        ? Promise.reject(denied())
+        : uninstallFileSystem.stat(path),
+  };
+};
 
 describe("uninstall applicability for shared FreeBuff storage", () => {
   it("retains malformed shared settings without blocking unrelated REA removal", async () => {
@@ -290,21 +287,10 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     const shared = join(home, ".agents", "mcp.json");
     await mkdir(dirname(shared), { recursive: true });
     await writeFile(shared, "{malformed shared data");
-    const discovery = zcode.discoveryPaths![0];
-    const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
-    const fileSystem: UninstallFileSystem = {
-      readText: (path) =>
-        path === zcode.configPath
-          ? Promise.reject(denied())
-          : readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
-      stat: (path) =>
-        path === discovery ? Promise.reject(denied()) : lstat(path),
-      remove: (path) => rm(path, { recursive: true }),
-    };
+    const discovery = zcode.discoveryPaths?.[0];
+    if (discovery === undefined)
+      throw new Error("Expected ZCode discovery path");
+    const fileSystem = unreadableClientFileSystem(zcode.configPath, discovery);
 
     const result = await runUninstall(
       false,
@@ -362,20 +348,7 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     const state = join(home, ".rea", "state.json");
     await mkdir(dirname(state), { recursive: true });
     await writeFile(state, "{}\n");
-    const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
-    const fileSystem: UninstallFileSystem = {
-      readText: (path) =>
-        path === client.configPath
-          ? Promise.reject(denied())
-          : readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
-      stat: (path) =>
-        path === profile ? Promise.reject(denied()) : lstat(path),
-      remove: (path) => rm(path, { recursive: true }),
-    };
+    const fileSystem = unreadableClientFileSystem(client.configPath, profile);
 
     const result = await runUninstall(
       true,

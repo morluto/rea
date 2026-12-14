@@ -140,9 +140,6 @@ export const browserScenarioEventFamilySchema = z.enum([
   "popups",
   "downloads",
 ]);
-export type BrowserScenarioEventFamily = z.infer<
-  typeof browserScenarioEventFamilySchema
->;
 
 const eventBase = {
   sequence: z.int().min(1),
@@ -418,19 +415,12 @@ export const classifyBrowserScenarioCompleteness = (
 ): BrowserScenarioCompleteness => {
   const missingSections = [...new Set(missing)].sort();
   const truncatedSections = [...new Set(truncated)].sort();
-  if (truncatedSections.length > 0)
+  if (truncatedSections.length > 0 || missingSections.length > 0)
     return browserScenarioCompletenessSchema.parse({
-      status: "truncated",
+      status: truncatedSections.length > 0 ? "truncated" : "incomplete",
       equality_eligible: false,
       missing_sections: missingSections,
       truncated_sections: truncatedSections,
-    });
-  if (missingSections.length > 0)
-    return browserScenarioCompletenessSchema.parse({
-      status: "incomplete",
-      equality_eligible: false,
-      missing_sections: missingSections,
-      truncated_sections: [],
     });
   return {
     status: "complete",
@@ -452,7 +442,7 @@ const browserScenarioStepShape = {
   artifacts: browserStepArtifactsSchema,
   completeness: browserScenarioCompletenessSchema,
 };
-export const browserScenarioStepSchema = z.union([
+export const browserScenarioStepSchema = z.discriminatedUnion("status", [
   z.strictObject({
     ...browserScenarioStepShape,
     status: z.literal("completed"),

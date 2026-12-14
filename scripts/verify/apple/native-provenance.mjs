@@ -12,6 +12,7 @@ import {
   withArtifactMcp,
   withBundleResourcesMcp,
 } from "../../lib/artifact-e2e.mjs";
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
 
 // dyld_info abbreviates a terminal .dylib suffix; padding is part of the name.
@@ -62,10 +63,17 @@ export async function verifyNativeProvenance(app, executable) {
     });
   });
 
+  const plistPath = join(app, "Contents", "Info.plist");
+  const plistSha256 = await sha256File(plistPath);
   const binaryPlistCli = toolContract("inspect_plist").outputSchema.parse(
     await artifactCliEvidence("inspect-plist", executable),
   );
-  assert.equal(binaryPlistCli.subject?.identity.sha256, sha256);
+  assert.equal(binaryPlistCli.subject.identity.kind, "file");
+  assert.equal(binaryPlistCli.subject.identity.sha256, plistSha256);
+  assert.equal(binaryPlistCli.subject.identity.format, "plist");
+  assert.equal(binaryPlistCli.subject.local_path, plistPath);
+  assert.equal(binaryPlistCli.normalized_result.source_sha256, plistSha256);
+  assert.equal(binaryPlistCli.normalized_result.source_path, plistPath);
   assert.equal(binaryPlistCli.raw_result, null);
   assert.equal(binaryPlistCli.normalized_result.resource_root, undefined);
   await withArtifactMcp(app, async (client) => {
@@ -77,7 +85,7 @@ export async function verifyNativeProvenance(app, executable) {
     const binaryPlistMcp = toolContract("inspect_plist").outputSchema.parse(
       plistResponse.structuredContent,
     );
-    assert.equal(binaryPlistMcp.subject?.identity.sha256, sha256);
+    assert.deepEqual(binaryPlistMcp.subject, binaryPlistCli.subject);
     assert.equal(binaryPlistMcp.raw_result, null);
     assert.equal(binaryPlistMcp.normalized_result.resource_root, undefined);
     assert.deepEqual(
@@ -272,7 +280,7 @@ async function verifyInstallNames() {
       await withArtifactMcp(consumer, async (client) => {
         const response = await artifactMcpCall(client, {
           name: "inspect_macho",
-          arguments: {},
+          arguments: { detail: "complete" },
         });
         assert.notEqual(response.isError, true, JSON.stringify(response));
         const mcp = toolContract("inspect_macho").outputSchema.parse(

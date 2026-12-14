@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { Budget } from "../budget.js";
 import {
@@ -17,13 +18,20 @@ import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
+import { semanticWebpackExportGetterLoaders } from "./javascriptBundledRequireOrigin.js";
 import { ELECTRON_MODULE } from "./javascriptElectronMemberWrites.js";
 import {
   indexJavaScriptElectronIdentitySteps,
+  indexSemanticMemberMutationFactsSteps,
+  semanticReferenceChangedSinceDeclaration,
   type JavaScriptElectronIdentity,
 } from "./javascriptSemanticAnalysis.js";
 import { semanticArrayIndex } from "./javascriptSemanticPropertyPaths.js";
-import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import {
+  semanticBindingAtRead,
+  semanticDefiniteEffectPrecedesReference,
+  semanticReadPrecedesEffectWithinActivation,
+} from "./javascriptSemanticMutationInitializers.js";
 import {
   ambientBindingHasWrites,
   ambientPathMayHaveChanged,
@@ -32,6 +40,7 @@ import {
   bindingHasMemberWrites,
 } from "./javascriptSemanticEffectLog.js";
 import { symbolicLogicalRight } from "./javascriptSymbolicControlFlow.js";
+import { typeScriptEnumInitializer } from "./javascriptTypeScriptEnums.js";
 import {
   moduleFactory,
   modulePropertyName,
@@ -52,8 +61,10 @@ import {
 } from "./javascriptSemanticState.js";
 import {
   symbolicCondition,
+  symbolicHasUnknownCount,
   symbolicUnion,
   symbolicUnknown,
+  symbolicUnknownCount,
   symbolicVariants,
   symbolicTruth,
   type SymbolicCondition,
@@ -68,9 +79,18 @@ interface PropertyWrite {
   readonly path: readonly string[];
   readonly value: t.Node;
   readonly site: t.Node;
+  /** A Webpack export getter, which keeps the key's first definition. */
+  readonly getter?: true;
   readonly exportReceiver?: "module" | "exports";
   readonly exportValueReceiver?: "module" | "exports";
   readonly receiverUncertain?: true;
+  readonly enumeration:
+    | { readonly kind: "set" | "conditional-set" | "delete" | "unknown" }
+    | {
+        readonly kind: "define";
+        readonly enumerable: boolean | "preserve" | "unknown";
+        readonly preservesValue?: true;
+      };
 }
 interface SymbolicReturnFlow extends SymbolicMetadata {
   readonly values: readonly SymbolicValue[];
@@ -98,6 +118,27 @@ const containsOwnedReturn = (root: t.Node): boolean => {
     },
   });
   return found;
+};
+
+/** The expression a Webpack export getter returns: `() => value` or `function () { return value; }`. */
+const exportGetterValue = (
+  property: t.ObjectMethod | t.ObjectProperty,
+): t.Node | undefined => {
+  const getter = t.isObjectProperty(property)
+    ? unwrapJavaScriptExpression(property.value).node
+    : undefined;
+  if (
+    !(t.isArrowFunctionExpression(getter) || t.isFunctionExpression(getter)) ||
+    getter.async ||
+    getter.generator ||
+    getter.params.length !== 0
+  )
+    return undefined;
+  if (!t.isBlockStatement(getter.body)) return getter.body;
+  const [statement] = getter.body.body;
+  return getter.body.body.length === 1 && t.isReturnStatement(statement)
+    ? (statement.argument ?? undefined)
+    : undefined;
 };
 
 const LOADER_FREE_AMBIENT_VALUES: ReadonlySet<string> = new Set([
@@ -157,10 +198,69 @@ const isFreshObject = (node: t.Node): boolean =>
   t.isRegExpLiteral(node) ||
   isFreshConstruction(node);
 
+/**
+ * Elements a read of a rest parameter's array observes after its writes.
+ * Writes are not ordered against reads, so a written index is unknown. A
+ * written length or an index past the known elements leaves the count
+ * unknown from that point, which one unknown-count element stands for.
+ * Only `extending` members can add an element: `delete` past the end
+ * neither creates one nor changes the length.
+ */
+const writtenArrayElements = (
+  elements: readonly SymbolicValue[],
+  members: ReadonlySet<string>,
+  extending: ReadonlySet<string>,
+): readonly SymbolicValue[] => {
+  if (members.has("length"))
+    return [symbolicUnknownCount("overwritten array length")];
+  const open = symbolicHasUnknownCount(elements.at(-1));
+  const known = open ? elements.length - 1 : elements.length;
+  const written = [...elements];
+  let grows = false;
+  for (const member of members) {
+    const index = semanticArrayIndex(member);
+    if (index === null) continue;
+    if (index < known)
+      written[index] = symbolicUnknown("overwritten object members");
+    else if (extending.has(member)) grows = true;
+  }
+  if (grows && !open)
+    written.push(symbolicUnknownCount("overwritten array length"));
+  return written;
+};
+
+/**
+ * The value at one position of an argument list or array. A position holds
+ * exactly one value, so an unknown-count element selected there is a plain
+ * unknown and cannot extend a later argument list.
+ */
+const selectedElement = (
+  values: readonly SymbolicValue[],
+  index: number,
+): SymbolicValue | undefined => {
+  const value = values[index];
+  return value?.kind === "unknown" && value.unknownCount === true
+    ? symbolicUnknown(value.reason)
+    : value;
+};
+
 /** Demand-driven substitutions for local bindings, closures and literal module tables. */
 export class JavaScriptSymbolicBindings {
   readonly #writes = new Map<string, PropertyWrite[]>();
   readonly #aliasMemberWrites = new Map<ReadonlySet<string>, PropertyWrite[]>();
+  /** Each binding's written top-level members; null when a write replaces it. */
+  readonly #writtenMembers = new Map<string, ReadonlySet<string> | null>();
+  /** Each binding's written members that a write other than `delete` reaches. */
+  readonly #extendingMembers = new Map<string, ReadonlySet<string>>();
+  /** Each bound value as read through a binding that writes its members. */
+  readonly #writtenViews = new WeakMap<
+    SymbolicValue,
+    Map<string, SymbolicValue>
+  >();
+  readonly #enumerationViews = new WeakMap<
+    SymbolicValue,
+    WeakMap<SymbolicEnvironment, WeakMap<t.Node, SymbolicValue>>
+  >();
   readonly #environments = new WeakMap<t.Node, SymbolicEnvironment>();
   #cache = new WeakMap<SymbolicEnvironment, WeakMap<t.Node, SymbolicValue>>();
   readonly #active = new Set<t.Node>();
@@ -184,12 +284,18 @@ export class JavaScriptSymbolicBindings {
     ReadonlyMap<string, t.ObjectMethod | t.ObjectProperty> | null
   >();
   readonly #mutated = new Set<string>();
+  readonly #typeScriptEnums = new Map<
+    string,
+    NonNullable<ReturnType<typeof typeScriptEnumInitializer>>
+  >();
   readonly #mutatedAliasGroups = new Set<ReadonlySet<string>>();
   readonly #electronIdentity: JavaScriptElectronIdentity;
   readonly #indexMemberMutationFacts: (() => boolean | void) | undefined;
   readonly #namespaceOwners = new Map<string, t.Function>();
   readonly #moduleFactories = new WeakSet<t.Function>();
   readonly #unsafeExports = new Set<string>();
+  /** Loader bindings whose `d` is a proven Webpack export-getter helper. */
+  readonly #exportGetterLoaders = new Set<string>();
   readonly #aliasesByBinding = new Map<string, string[]>();
   readonly #aliasSourcesByBinding = new Map<string, string[]>();
   readonly #bindingAliasGroups = new Map<string, ReadonlySet<string>>();
@@ -243,6 +349,7 @@ export class JavaScriptSymbolicBindings {
       "defineProperty",
     ]);
     this.#indexBindingAliases();
+    this.#indexTypeScriptEnums();
     traverseJavaScriptAst(program, {
       enter: (node) => {
         if (t.isCallExpression(node)) this.#indexBootstrap(node);
@@ -253,14 +360,16 @@ export class JavaScriptSymbolicBindings {
         const target = semanticWriteSiteTarget(node);
         if (target !== null) this.#indexWriteSite(target, node);
         if (t.isCallExpression(node) && t.isMemberExpression(node.callee)) {
+          if (this.#indexExportGetters(node, node.callee)) return;
           const intrinsic = defineProperty(node.callee);
           if (intrinsic.status === "unrelated") return;
           const [target, key, descriptor] = node.arguments;
           if (
-            t.isIdentifier(target) &&
-            t.isStringLiteral(key) &&
+            target !== undefined &&
+            key !== undefined &&
             descriptor !== undefined
           ) {
+            const property = semanticStaticPropertyKey(key, true);
             if (intrinsic.status !== "unmodified") {
               const replacement =
                 intrinsic.status === "replacement"
@@ -278,7 +387,13 @@ export class JavaScriptSymbolicBindings {
                     (t.isRestElement(parameter) &&
                       t.isIdentifier(parameter.argument)),
                 );
-              if (!unchanged) this.#addWrite(target, [key.value], node, node);
+              if (!unchanged) {
+                this.#indexWrite(target, node, node, { member: property });
+              }
+              return;
+            }
+            if (property === null) {
+              this.#indexWrite(target, node, node, { member: null });
               return;
             }
             const properties = staticObjectPropertyReader(
@@ -289,12 +404,32 @@ export class JavaScriptSymbolicBindings {
             const hasAccessor =
               properties("get").status !== "missing" ||
               properties("set").status !== "missing";
-            if (value.status === "explicit" && !hasAccessor)
-              this.#addWrite(target, [key.value], value.value, node);
-            else if (value.status !== "missing" || hasAccessor)
-              // Unknown values, accessor replacements and invalid mixed
-              // descriptors cannot preserve an earlier data export.
-              this.#addWrite(target, [key.value], node, node);
+            const enumerable = properties("enumerable");
+            const literal =
+              enumerable.status === "explicit"
+                ? readExactJavaScriptLiteral(enumerable.value)
+                : undefined;
+            this.#indexWrite(
+              target,
+              value.status === "explicit" && !hasAccessor ? value.value : node,
+              node,
+              {
+                member: property,
+                enumeration: {
+                  kind: "define",
+                  ...(value.status === "missing" && !hasAccessor
+                    ? { preservesValue: true as const }
+                    : {}),
+                  enumerable: hasAccessor
+                    ? "unknown"
+                    : enumerable.status === "missing"
+                      ? "preserve"
+                      : literal?.found === true
+                        ? Boolean(literal.value)
+                        : "unknown",
+                },
+              },
+            );
           }
         }
       },
@@ -312,6 +447,16 @@ export class JavaScriptSymbolicBindings {
   /** Whether a function is a recognized bundle module factory, which runs once per module load. */
   isModuleFactory(node: t.Node): boolean {
     return t.isFunction(node) && this.#moduleFactories.has(node);
+  }
+
+  /**
+   * Complete the shared member-effect facts that compiled enum reads consult.
+   * Without them such a read stays unknown, so callers run this before reading.
+   */
+  *prepareSteps(): Generator<void, void> {
+    if (this.#typeScriptEnums.size === 0) return;
+    yield* indexSemanticMemberMutationFactsSteps(this.state);
+    this.#memberMutationFactsReady = this.state.memberMutationFactsComplete;
   }
 
   environmentAt(node: t.Node): SymbolicEnvironment {
@@ -459,6 +604,8 @@ export class JavaScriptSymbolicBindings {
     key: string,
     read?: SymbolicPropertyRead,
   ): SymbolicValue {
+    if (value.overwrittenMembers?.has(key))
+      return symbolicUnknown("overwritten object members");
     if (value.kind === "external") {
       const path = [...value.path, key];
       if (
@@ -511,49 +658,79 @@ export class JavaScriptSymbolicBindings {
           key,
           read,
         );
+      // The helper also skips a key that a replacement object already owns,
+      // so a getter after `module.exports = {...}` needs that object's keys.
+      // A reconnect such as `module.exports = exports` restores the original
+      // object, whose own keys are the keyed writes checked below.
+      if (write?.getter) {
+        const replacement = available
+          .slice(0, available.indexOf(write))
+          .findLast((other) => other.path.length === 0);
+        const object =
+          replacement === undefined
+            ? undefined
+            : this.evaluate(replacement.value, value.environment);
+        const reconnect =
+          object?.kind === "namespace" && object.bindingId === value.bindingId;
+        if (
+          object !== undefined &&
+          !reconnect &&
+          (this.unknownMembers(object) > 0 ||
+            this.members(object).includes(key))
+        )
+          return symbolicUnknown("export getter skipped by an owned key");
+        // A local alias such as `const out = exports` keeps its writes under
+        // its own binding, but `out.handle = ...` also owns the getter's key.
+        // A write before the replacement object existed reached an earlier
+        // object, so the object literal's own site bounds the writes. A
+        // reused object, such as `const saved = {...}` assigned twice, may
+        // already hold a key an alias wrote, and any other value keeps them all.
+        if (
+          this.#exportAliasOwnsKey(
+            value.bindingId,
+            key,
+            object?.kind === "object" ? object.node : undefined,
+          )
+        )
+          return symbolicUnknown("export getter skipped by an owned key");
+      }
+      // A getter keeps the key's first definition: an earlier write makes
+      // the helper skip the key, and a later one fails against the accessor.
+      if (
+        write !== undefined &&
+        available.some(
+          (other) =>
+            other !== write &&
+            other.path.length === 1 &&
+            other.path[0] === key &&
+            (write.getter || other.getter),
+        )
+      )
+        return symbolicUnknown("ambiguous export writes");
       return write
         ? this.evaluate(write.value, value.environment)
         : symbolicUnknown("unresolved module export");
     }
     if (value.kind === "object") {
-      let index = this.#literalPropertyIndex.get(value.node);
-      if (index === undefined) {
-        const properties = new Map<string, t.ObjectMethod | t.ObjectProperty>();
-        index = properties;
-        for (const property of value.node.properties) {
-          const name = t.isSpreadElement(property)
-            ? null
-            : semanticStaticPropertyKey(property.key, property.computed);
-          if (name === null || t.isSpreadElement(property)) {
-            index = null;
-            break;
-          }
-          if (isObjectPrototypeSetter(property, name)) continue;
-          properties.set(name, property);
-        }
-        this.#literalPropertyIndex.set(value.node, index);
-      }
+      const index = this.#literalProperties(value.node);
       if (index !== null) {
         const property = index.get(key);
         if (property !== undefined)
           return this.#objectPropertyValue(property, value.environment);
         if (key === "__proto__") {
-          const prototypeSetter = [...value.node.properties]
-            .reverse()
-            .filter(
-              (candidate): candidate is t.ObjectMethod | t.ObjectProperty =>
-                !t.isSpreadElement(candidate),
+          for (let i = value.node.properties.length - 1; i >= 0; i -= 1) {
+            const candidate = value.node.properties[i]!;
+            if (
+              !t.isSpreadElement(candidate) &&
+              isObjectPrototypeSetter(candidate)
             )
-            .find((candidate) => isObjectPrototypeSetter(candidate));
-          if (prototypeSetter !== undefined)
-            return this.#objectPropertyValue(
-              prototypeSetter,
-              value.environment,
-            );
+              return this.#objectPropertyValue(candidate, value.environment);
+          }
         }
         return symbolicUnknown("missing property");
       }
-      for (const p of [...value.node.properties].reverse()) {
+      for (let i = value.node.properties.length - 1; i >= 0; i -= 1) {
+        const p = value.node.properties[i]!;
         if (t.isSpreadElement(p)) {
           const spread = this.evaluate(p.argument, value.environment);
           const found = this.property(spread, key, {
@@ -575,13 +752,43 @@ export class JavaScriptSymbolicBindings {
     if (value.kind === "array") {
       const index = semanticArrayIndex(key);
       if (index !== null)
-        return value.values[index] ?? symbolicUnknown("missing argument");
+        return (
+          selectedElement(value.values, index) ??
+          symbolicUnknown("missing argument")
+        );
     }
     if (value.kind === "iterator" || value.kind === "promise") {
       this.unresolved = true;
       return symbolicUnknown(`${value.kind} members are not modeled`);
     }
     return symbolicUnknown("unresolved property");
+  }
+
+  /**
+   * An object literal's own static properties, keeping the last property of a
+   * repeated key; null when a spread or dynamic key can add any key.
+   */
+  #literalProperties(
+    node: t.ObjectExpression,
+  ): ReadonlyMap<string, t.ObjectMethod | t.ObjectProperty> | null {
+    let index = this.#literalPropertyIndex.get(node);
+    if (index === undefined) {
+      const properties = new Map<string, t.ObjectMethod | t.ObjectProperty>();
+      index = properties;
+      for (const property of node.properties) {
+        const name = t.isSpreadElement(property)
+          ? null
+          : semanticStaticPropertyKey(property.key, property.computed);
+        if (name === null || t.isSpreadElement(property)) {
+          index = null;
+          break;
+        }
+        if (isObjectPrototypeSetter(property, name)) continue;
+        properties.set(name, property);
+      }
+      this.#literalPropertyIndex.set(node, index);
+    }
+    return index;
   }
 
   #objectPropertyValue(
@@ -598,6 +805,26 @@ export class JavaScriptSymbolicBindings {
     value: SymbolicValue,
     active = new Set<SymbolicValue>(),
   ): readonly string[] {
+    const members = this.#representedMembers(value, active);
+    return value.memberEnumeration === undefined
+      ? members
+      : [
+          ...new Set([
+            ...members.filter((key) => {
+              const presence = value.memberEnumeration?.get(key);
+              return presence === undefined || presence === "present";
+            }),
+            ...[...value.memberEnumeration].flatMap(([key, presence]) =>
+              presence === "present" ? [key] : [],
+            ),
+          ]),
+        ];
+  }
+
+  #representedMembers(
+    value: SymbolicValue,
+    active: Set<SymbolicValue>,
+  ): readonly string[] {
     if (active.has(value)) return [];
     if (!this.#admitEvaluation()) return [];
     active.add(value);
@@ -608,6 +835,10 @@ export class JavaScriptSymbolicBindings {
           ...new Set(value.values.flatMap((v) => this.members(v, active))),
         ];
       if (value.kind === "record") return [...value.values.keys()];
+      if (value.kind === "array")
+        return value.values.flatMap((element, index) =>
+          symbolicHasUnknownCount(element) ? [] : [String(index)],
+        );
       if (value.kind === "namespace") {
         const available = this.#namespaceWrites(value);
         if (available === undefined) return [];
@@ -654,6 +885,19 @@ export class JavaScriptSymbolicBindings {
     value: SymbolicValue,
     active = new Set<SymbolicValue>(),
   ): number {
+    return (
+      (value.memberEnumerationUnknownCount ??
+        this.#representedUnknownMembers(value, active)) +
+      [...(value.memberEnumeration?.values() ?? [])].filter(
+        (presence) => presence === "unknown",
+      ).length
+    );
+  }
+
+  #representedUnknownMembers(
+    value: SymbolicValue,
+    active: Set<SymbolicValue>,
+  ): number {
     if (active.has(value)) return 1;
     if (!this.#admitEvaluation()) return 1;
     active.add(value);
@@ -665,6 +909,8 @@ export class JavaScriptSymbolicBindings {
           0,
         );
       if (value.kind === "record") return 0;
+      if (value.kind === "array")
+        return Number(symbolicHasUnknownCount(value.values.at(-1)));
       if (value.kind === "namespace") {
         if (this.#bindingMutated(value.bindingId)) return 1;
         const available = this.#namespaceWrites(value);
@@ -687,12 +933,13 @@ export class JavaScriptSymbolicBindings {
           (t.isSpreadElement(p)
             ? this.unknownMembers(
                 this.evaluate(p.argument, value.environment),
-                new Set(active),
+                active,
               )
             : Number(semanticStaticPropertyKey(p.key, p.computed) === null)),
         0,
       );
     } finally {
+      active.delete(value);
       this.#depth -= 1;
     }
   }
@@ -709,6 +956,14 @@ export class JavaScriptSymbolicBindings {
     caller?: SymbolicEnvironment,
   ): SymbolicEnvironment {
     const values = new Map<string, SymbolicValue>();
+    // Arguments ending in an unknown count leave every later rest unknown.
+    const last = args.at(-1);
+    const restOf = (index: number): readonly SymbolicValue[] =>
+      index >= args.length &&
+      last !== undefined &&
+      symbolicHasUnknownCount(last)
+        ? [last]
+        : args.slice(index);
     runtimeFunctionParameters(fn.node).forEach((param, index) => {
       const target = t.isRestElement(param) ? param.argument : param;
       if (!t.isIdentifier(target)) return;
@@ -721,8 +976,9 @@ export class JavaScriptSymbolicBindings {
         values.set(
           binding.bindingId,
           t.isRestElement(param)
-            ? { kind: "array", values: args.slice(index) }
-            : (args[index] ?? symbolicUnknown("runtime parameter")),
+            ? { kind: "array", values: restOf(index) }
+            : (selectedElement(args, index) ??
+                symbolicUnknown("runtime parameter")),
         );
     });
     const scopeId =
@@ -743,13 +999,22 @@ export class JavaScriptSymbolicBindings {
     node: t.CallExpression | t.OptionalCallExpression,
     env: SymbolicEnvironment,
   ): readonly SymbolicValue[] {
-    return node.arguments.flatMap((a) => {
-      if (!t.isSpreadElement(a)) return [this.evaluate(a, env)];
+    const values: SymbolicValue[] = [];
+    for (const a of node.arguments) {
+      if (!t.isSpreadElement(a)) {
+        values.push(this.evaluate(a, env));
+        continue;
+      }
       const value = this.evaluate(a.argument, env);
-      return value.kind === "array"
-        ? value.values
-        : [symbolicUnknown("dynamic spread arguments")];
-    });
+      const spread =
+        value.kind === "array"
+          ? value.values
+          : [symbolicUnknownCount("dynamic spread arguments")];
+      for (const element of spread) values.push(element);
+      // Arguments after a spread of unknown length have unknown positions.
+      if (symbolicHasUnknownCount(spread.at(-1))) break;
+    }
+    return values;
   }
 
   /** Retry provisional reads after the yielding mutation index completes. */
@@ -769,6 +1034,12 @@ export class JavaScriptSymbolicBindings {
     )
       return { kind: "literal", value: node.value };
     if (t.isNullLiteral(node)) return { kind: "literal", value: null };
+    // A template without substitutions spells the same exact string as a
+    // quoted literal; templates with substitutions remain unsupported.
+    if (t.isTemplateLiteral(node)) {
+      const exact = readExactJavaScriptLiteral(node);
+      if (exact.found) return { kind: "literal", value: exact.value };
+    }
     if (t.isFunction(node))
       return { kind: "function", node, environment: env, origins: [] };
     if (t.isObjectExpression(node))
@@ -883,6 +1154,39 @@ export class JavaScriptSymbolicBindings {
     ]);
   }
 
+  /**
+   * A compiled TypeScript enum's members after its initializer call completes,
+   * while no other effect can have changed them. The generic path would
+   * evaluate the initializer without the member writes in its function body,
+   * so the recognized binding never reaches it.
+   */
+  #typeScriptEnum(
+    binding: JavaScriptSemanticBindingState,
+    env: SymbolicEnvironment,
+    node: t.Identifier,
+  ): SymbolicValue | undefined {
+    const enumeration = this.#typeScriptEnums.get(binding.bindingId);
+    if (enumeration === undefined) return undefined;
+    // Writes, aliases and calls that receive the object are the semantic
+    // owner's member-effect facts, ordered against this read.
+    if (
+      semanticReferenceChangedSinceDeclaration(
+        this.state,
+        node,
+        node,
+        enumeration.call,
+      )
+    )
+      return symbolicUnknown("enum members may have changed");
+    const boundary = this.#readBoundary(binding.scopeId, env, node);
+    const point =
+      boundary === undefined ? undefined : boundary.node[boundary.edge];
+    const end = enumeration.call.end;
+    if (end != null && point != null && end <= point) return enumeration.value;
+    this.unresolved = true;
+    return symbolicUnknown("initializer not available at this read");
+  }
+
   #identifier(node: t.Identifier, env: SymbolicEnvironment): SymbolicValue {
     const binding = resolveSemanticBindingState(this.state, node, node.name);
     if (
@@ -906,6 +1210,8 @@ export class JavaScriptSymbolicBindings {
                 : {}),
             }
         : symbolicUnknown("unbound identifier");
+    const enumeration = this.#typeScriptEnum(binding, env, node);
+    if (enumeration !== undefined) return enumeration;
     if (binding.definitions.some((d) => d.kind === "assignment"))
       return symbolicUnknown("reassigned binding");
     // Electron member identity is checked at the selected property. A write
@@ -917,7 +1223,10 @@ export class JavaScriptSymbolicBindings {
       return symbolicUnknown("dynamic member writes");
     for (let e: SymbolicEnvironment | undefined = env; e; e = e.parent) {
       const value = e.values.get(binding.bindingId);
-      if (value) return value;
+      if (value)
+        return electronOrigin === undefined
+          ? this.#withMemberWrites(value, binding.bindingId, node, env)
+          : value;
     }
     if (
       electronOrigin === undefined &&
@@ -958,6 +1267,296 @@ export class JavaScriptSymbolicBindings {
       });
     }
     return value;
+  }
+
+  /**
+   * A bound value, such as a parameter's argument, read through a binding
+   * that visibly writes some of its members. Only those members lose the
+   * bound value, and the result carries them through aliases and calls.
+   * The value-invalidation view is independent of read position.
+   */
+  #valueWithMemberWrites(
+    value: SymbolicValue,
+    bindingId: string,
+  ): SymbolicValue {
+    const members = this.#writtenMembersOf(bindingId);
+    if (members === undefined) return value;
+    if (members === null) return symbolicUnknown("overwritten object members");
+    const views =
+      this.#writtenViews.get(value) ?? new Map<string, SymbolicValue>();
+    const cached = views.get(bindingId);
+    if (cached !== undefined) return cached;
+    const variants = symbolicVariants(value);
+    // Charge each copy, merged member set and rewritten element list before
+    // allocating it.
+    const cost = variants.reduce(
+      (sum, variant) =>
+        sum +
+        1 +
+        (variant.overwrittenMembers === undefined
+          ? 0
+          : variant.overwrittenMembers.size + members.size) +
+        (variant.kind === "array"
+          ? 2 * variant.values.length + members.size
+          : 0),
+      0,
+    );
+    if (!this.#spendWrapperVisits(cost))
+      return symbolicUnknown("symbolic resource limit");
+    const view = symbolicUnion(
+      variants.map((variant) => {
+        if (variant.kind === "unknown") return variant;
+        const overwrittenMembers =
+          variant.overwrittenMembers === undefined
+            ? members
+            : new Set([...variant.overwrittenMembers, ...members]);
+        // A spread or index read of a rest parameter observes its writes too.
+        return variant.kind === "array"
+          ? {
+              ...variant,
+              overwrittenMembers,
+              // Keep membership before invalidating values and spread length.
+              memberEnumeration: new Map(
+                variant.memberEnumeration ??
+                  this.members(variant).map((key) => [key, "present" as const]),
+              ),
+              memberEnumerationUnknownCount:
+                variant.memberEnumerationUnknownCount ??
+                this.#representedUnknownMembers(variant, new Set()),
+              values: writtenArrayElements(
+                variant.values,
+                members,
+                this.#extendingMembersOf(bindingId),
+              ),
+            }
+          : { ...variant, overwrittenMembers };
+      }),
+    );
+    views.set(bindingId, view);
+    this.#writtenViews.set(value, views);
+    return view;
+  }
+
+  /** Enumeration gets its own read- and activation-specific view. */
+  #withMemberWrites(
+    value: SymbolicValue,
+    bindingId: string,
+    read: t.Node,
+    environment: SymbolicEnvironment,
+  ): SymbolicValue {
+    const base = this.#valueWithMemberWrites(value, bindingId);
+    const writes = this.#bindingWrites(bindingId, true);
+    if (writes.length === 0 || base.kind === "unknown") return base;
+    const environments = this.#enumerationViews.get(base) ?? new WeakMap();
+    const views =
+      environments.get(environment) ?? new WeakMap<t.Node, SymbolicValue>();
+    const cached = views.get(read);
+    if (cached !== undefined) return cached;
+    const variants = symbolicVariants(base);
+    const cost = variants.reduce(
+      (sum, variant) =>
+        sum +
+        1 +
+        writes.length +
+        (variant.memberEnumeration?.size ?? 0) +
+        (variant.memberDescriptorChanges?.size ?? 0),
+      0,
+    );
+    if (!this.#spendWrapperVisits(cost))
+      return symbolicUnknown("symbolic resource limit");
+    const view = symbolicUnion(
+      variants.map((variant) =>
+        variant.kind === "unknown"
+          ? variant
+          : {
+              ...variant,
+              ...this.#memberEnumeration(
+                variant,
+                bindingId,
+                read,
+                environment,
+                writes,
+                symbolicVariants(value).some((original) =>
+                  original.overwrittenMembers?.has("__proto__"),
+                ),
+              ),
+            },
+      ),
+    );
+    views.set(read, view);
+    environments.set(environment, views);
+    this.#enumerationViews.set(base, environments);
+    return view;
+  }
+
+  /** Project enumeration separately from the conservative member-value invalidation. */
+  #memberEnumeration(
+    value: SymbolicValue,
+    bindingId: string,
+    read: t.Node,
+    environment: SymbolicEnvironment,
+    writes: readonly PropertyWrite[],
+    inheritedPrototypeWrite: boolean,
+  ): Pick<
+    SymbolicValue,
+    | "memberEnumeration"
+    | "memberDescriptorChanges"
+    | "memberEnumerationUnknownCount"
+  > {
+    const members = new Set(this.members(value));
+    let unknownCount =
+      value.memberEnumerationUnknownCount ??
+      this.#representedUnknownMembers(value, new Set());
+    const known = unknownCount === 0;
+    const enumeration = new Map(value.memberEnumeration);
+    const descriptors = new Set(value.memberDescriptorChanges);
+    const uncertain = new Set(
+      [...enumeration].flatMap(([key, presence]) =>
+        presence === "unknown" ? [key] : [],
+      ),
+    );
+    const ordinary =
+      value.kind === "record" ||
+      value.kind === "array" ||
+      (value.kind === "object" &&
+        value.node.properties.every((property) => {
+          if (t.isSpreadElement(property)) return true;
+          const key = semanticStaticPropertyKey(
+            property.key,
+            property.computed,
+          );
+          return (
+            !(t.isObjectMethod(property) && property.kind !== "method") &&
+            (key === null || !isObjectPrototypeSetter(property, key))
+          );
+        }));
+    const binding = this.state.bindingsById.get(bindingId);
+    const boundary =
+      binding === undefined
+        ? undefined
+        : this.#readBoundary(binding.scopeId, environment, read);
+    const followsRead = (write: PropertyWrite): boolean =>
+      boundary !== undefined &&
+      semanticReadPrecedesEffectWithinActivation(
+        boundary.node,
+        write.site,
+        this.state.parentsByNode,
+      );
+    const prototypeWritten =
+      inheritedPrototypeWrite ||
+      writes.some(
+        (write) => write.path[0] === "__proto__" && !followsRead(write),
+      );
+    for (const write of writes) {
+      // A nested property write cannot add or remove its containing member.
+      if (write.path.length !== 1) continue;
+      if (followsRead(write)) continue;
+      const key = write.path[0]!;
+      if (value.kind === "array" && key === "length") {
+        unknownCount = Math.max(1, unknownCount);
+        for (const member of members)
+          if (semanticArrayIndex(member) !== null)
+            enumeration.set(member, "unknown");
+        for (const member of enumeration.keys())
+          if (semanticArrayIndex(member) !== null)
+            enumeration.set(member, "unknown");
+        continue;
+      }
+      const current =
+        enumeration.get(key) ??
+        (members.has(key) ? "present" : known ? "absent" : "unknown");
+      const definite =
+        boundary !== undefined &&
+        semanticDefiniteEffectPrecedesReference(
+          write.site,
+          boundary.node,
+          this.state.parentsByNode,
+        );
+      const plain =
+        ordinary && known && !descriptors.has(key) && !prototypeWritten;
+      let next: "present" | "absent" | "unknown";
+      if (
+        write.enumeration.kind === "set" ||
+        write.enumeration.kind === "conditional-set"
+      ) {
+        const inherited =
+          ambientPathMayHaveChanged(
+            this.state,
+            ["global", "Object", "prototype", key],
+            "contents",
+          ) ||
+          this.#prototypeMutationOwners.has("Object") ||
+          (value.kind === "array" &&
+            this.#prototypeMutationOwners.has("Array"));
+        next =
+          plain &&
+          (current === "present" ||
+            (definite &&
+              write.enumeration.kind === "set" &&
+              !inherited &&
+              key !== "__proto__"))
+            ? "present"
+            : "unknown";
+      } else if (write.enumeration.kind === "delete") {
+        next =
+          current === "absent" || (plain && definite) ? "absent" : "unknown";
+      } else if (write.enumeration.kind === "define") {
+        const requested =
+          write.enumeration.enumerable === "preserve"
+            ? current
+            : write.enumeration.enumerable === true
+              ? "present"
+              : write.enumeration.enumerable === false
+                ? "absent"
+                : "unknown";
+        next =
+          requested === current || (plain && definite) ? requested : "unknown";
+        descriptors.add(key);
+      } else {
+        next = "unknown";
+        descriptors.add(key);
+      }
+      // Unordered effects cannot be erased by a later source-positioned write.
+      if (next === "unknown") uncertain.add(key);
+      enumeration.set(key, uncertain.has(key) ? "unknown" : next);
+    }
+    return {
+      memberEnumeration: enumeration,
+      memberDescriptorChanges: descriptors,
+      ...(value.kind === "array"
+        ? { memberEnumerationUnknownCount: unknownCount }
+        : {}),
+    };
+  }
+
+  /** A binding's written top-level members, collected once from its writes. */
+  #writtenMembersOf(bindingId: string): ReadonlySet<string> | null | undefined {
+    const cached = this.#writtenMembers.get(bindingId);
+    if (cached !== undefined) return cached;
+    // Writes through an alias of the binding reach the same object.
+    const writes = this.#bindingWrites(bindingId);
+    if (writes.length === 0) return undefined;
+    const members = writes.some((write) => write.path.length === 0)
+      ? null
+      : new Set(writes.map((write) => write.path[0]!));
+    this.#writtenMembers.set(bindingId, members);
+    return members;
+  }
+
+  /** Written top-level members with at least one write that is not `delete`. */
+  #extendingMembersOf(bindingId: string): ReadonlySet<string> {
+    const cached = this.#extendingMembers.get(bindingId);
+    if (cached !== undefined) return cached;
+    const members = new Set(
+      this.#bindingWrites(bindingId)
+        .filter(
+          (write) =>
+            write.path.length === 1 && write.enumeration.kind !== "delete",
+        )
+        .map((write) => write.path[0]!),
+    );
+    this.#extendingMembers.set(bindingId, members);
+    return members;
   }
 
   #isLoaderFreeBinding(
@@ -2111,6 +2710,8 @@ export class JavaScriptSymbolicBindings {
   #indexBootstrap(call: t.CallExpression): void {
     const bootstrap = javascriptBootstrapAt(call, this.state);
     if (!bootstrap) return;
+    for (const loaderId of semanticWebpackExportGetterLoaders(call, this.state))
+      this.#exportGetterLoaders.add(loaderId);
     const modules = new Map<string, SymbolicValue>();
     const tableAliases = new Set([bootstrap.tableBindingId]);
     const pendingAliases = [bootstrap.tableBindingId];
@@ -2171,6 +2772,50 @@ export class JavaScriptSymbolicBindings {
     this.#bootstrapTables.push({ tableAliases, modules });
   }
 
+  /**
+   * Index a proven Webpack `d(exports, {key: () => value})` as live export
+   * getters: a read evaluates the returned expression in the module's
+   * environment. Other getter shapes are writes of unknown values.
+   */
+  #indexExportGetters(
+    call: t.CallExpression,
+    callee: t.MemberExpression,
+  ): boolean {
+    const [target, definitions, ...rest] = call.arguments;
+    const binding = (node: t.Node | undefined) =>
+      t.isIdentifier(node)
+        ? resolveSemanticBindingState(this.state, node, node.name)?.bindingId
+        : undefined;
+    const exportsId = binding(target);
+    const namespaceId =
+      exportsId === undefined || this.#moduleBindings.has(exportsId)
+        ? undefined
+        : this.#exportAliases.get(exportsId);
+    if (
+      semanticStaticPropertyKey(callee.property, callee.computed) !== "d" ||
+      !this.#exportGetterLoaders.has(binding(callee.object) ?? "") ||
+      !t.isIdentifier(target) ||
+      namespaceId === undefined
+    )
+      return false;
+    // `d` sees the literal's own keys, so a repeated key is one definition.
+    const properties = t.isObjectExpression(definitions)
+      ? this.#literalProperties(definitions)
+      : null;
+    if (rest.length > 0 || properties === null) this.#mutated.add(namespaceId);
+    else
+      for (const [key, property] of properties)
+        this.#addWrite(
+          target,
+          [key],
+          exportGetterValue(property) ?? call,
+          call,
+          undefined,
+          true,
+        );
+    return true;
+  }
+
   #indexBindingAliases(): void {
     for (const binding of this.state.bindingsById.values()) {
       const initializer = binding.initializers[0];
@@ -2188,12 +2833,24 @@ export class JavaScriptSymbolicBindings {
       );
       if (!source) continue;
       if (!this.#sharesInitialAliases(source, initializer.node)) continue;
-      const aliases = this.#aliasesByBinding.get(source.bindingId) ?? [];
-      aliases.push(binding.bindingId);
-      this.#aliasesByBinding.set(source.bindingId, aliases);
-      const sources = this.#aliasSourcesByBinding.get(binding.bindingId) ?? [];
-      sources.push(source.bindingId);
-      this.#aliasSourcesByBinding.set(binding.bindingId, sources);
+      appendToMapList(
+        this.#aliasesByBinding,
+        source.bindingId,
+        binding.bindingId,
+      );
+      appendToMapList(
+        this.#aliasSourcesByBinding,
+        binding.bindingId,
+        source.bindingId,
+      );
+    }
+  }
+
+  #indexTypeScriptEnums(): void {
+    for (const binding of this.state.bindingsById.values()) {
+      const enumeration = typeScriptEnumInitializer(binding, this.state);
+      if (enumeration !== undefined)
+        this.#typeScriptEnums.set(binding.bindingId, enumeration);
     }
   }
 
@@ -2258,24 +2915,69 @@ export class JavaScriptSymbolicBindings {
   }
 
   #bindingHasWrites(bindingId: string): boolean {
-    if ((this.#writes.get(bindingId)?.length ?? 0) > 0) return true;
-    const group = this.#bindingAliasGroups.get(bindingId);
-    return (
-      group !== undefined &&
-      (this.#aliasMemberWrites.get(group)?.length ?? 0) > 0
-    );
+    return this.#bindingWrites(bindingId).length > 0;
   }
 
-  #bindingWrites(bindingId: string): readonly PropertyWrite[] {
+  /**
+   * Whether a local alias of a factory's exports parameter writes `key`, or
+   * an unknown key, on the namespace object. A keyed write placed before
+   * `after`, a whole-object replacement, reached the replaced object.
+   */
+  #exportAliasOwnsKey(
+    namespaceId: string,
+    key: string,
+    after?: t.Node,
+  ): boolean {
+    for (const [bindingId, alias] of this.#exportAliases) {
+      if (alias !== namespaceId || this.#moduleBindings.has(bindingId))
+        continue;
+      const group = this.#bindingAliasGroup(bindingId);
+      if (this.#mutatedAliasGroups.has(group)) return true;
+      for (const member of group) {
+        if (this.#exportAliases.has(member)) continue;
+        if (this.#mutated.has(member)) return true;
+        if (
+          this.#bindingWrites(member, true).some(
+            (write) =>
+              write.path.length > 0 &&
+              write.path[0] === key &&
+              (after === undefined ||
+                (write.site.start ?? -1) >= (after.start ?? -1)),
+          )
+        )
+          return true;
+      }
+    }
+    return false;
+  }
+
+  #bindingWrites(
+    bindingId: string,
+    includeEnumeration = false,
+  ): readonly PropertyWrite[] {
     const own = this.#writes.get(bindingId) ?? [];
     const group = this.#bindingAliasGroups.get(bindingId);
     const shared =
       group === undefined ? [] : (this.#aliasMemberWrites.get(group) ?? []);
-    if (own.length === 0) return shared;
-    if (shared.length === 0) return own;
-    return [...own, ...shared].sort(
-      (left, right) => (left.site.start ?? -1) - (right.site.start ?? -1),
-    );
+    const writes =
+      own.length === 0
+        ? shared
+        : shared.length === 0
+          ? own
+          : [...own, ...shared].sort(
+              (left, right) =>
+                (left.site.start ?? -1) - (right.site.start ?? -1),
+            );
+    return includeEnumeration
+      ? writes
+      : writes.filter(
+          (write) =>
+            write.enumeration.kind !== "define" ||
+            !write.enumeration.preservesValue ||
+            // Nested descriptor changes invalidate the containing object;
+            // its member inventory cannot retain the original descriptor.
+            write.path.length !== 1,
+        );
   }
 
   #bindingMutated(bindingId: string): boolean {
@@ -2317,32 +3019,44 @@ export class JavaScriptSymbolicBindings {
       return;
     }
     for (const leaf of semanticWriteTargets(target))
-      this.#indexWrite(leaf, site, site, false);
+      this.#indexWrite(leaf, site, site, { exact: false });
   }
 
-  #indexWrite(target: t.Node, value: t.Node, site: t.Node, exact = true): void {
-    const path: string[] = [];
+  #indexWrite(
+    target: t.Node,
+    value: t.Node,
+    site: t.Node,
+    options: {
+      readonly exact?: boolean;
+      readonly member?: string | null;
+      readonly enumeration?: PropertyWrite["enumeration"];
+    } = {},
+  ): void {
+    const path: string[] =
+      typeof options.member === "string" ? [options.member] : [];
     let root = unwrapJavaScriptExpression(target).node;
-    let dynamic = !exact;
-    while (t.isMemberExpression(root)) {
+    let dynamic = options.exact === false || options.member === null;
+    while (t.isMemberExpression(root) || t.isOptionalMemberExpression(root)) {
       const key = semanticStaticPropertyKey(root.property, root.computed);
       if (key === null) dynamic = true;
       else path.unshift(key);
       root = unwrapJavaScriptExpression(root.object).node;
     }
     if (dynamic && t.isIdentifier(root)) {
-      const binding = resolveSemanticBindingState(this.state, root, root.name);
-      if (binding) {
-        const alias = this.#exportAliases.get(binding.bindingId);
-        if (alias === undefined && this.#sharesInitialAliases(binding, root))
-          this.#mutatedAliasGroups.add(
-            this.#bindingAliasGroup(binding.bindingId),
-          );
-        else this.#mutated.add(alias ?? binding.bindingId);
-      }
+      this.#invalidateDynamicMembers(root);
       return;
     }
-    if (t.isIdentifier(root)) this.#addWrite(root, path, value, site);
+    if (t.isIdentifier(root))
+      this.#addWrite(root, path, value, site, options.enumeration);
+  }
+
+  #invalidateDynamicMembers(root: t.Identifier): void {
+    const binding = resolveSemanticBindingState(this.state, root, root.name);
+    if (binding === undefined) return;
+    const alias = this.#exportAliases.get(binding.bindingId);
+    if (alias === undefined && this.#sharesInitialAliases(binding, root))
+      this.#mutatedAliasGroups.add(this.#bindingAliasGroup(binding.bindingId));
+    else this.#mutated.add(alias ?? binding.bindingId);
   }
 
   #addWrite(
@@ -2350,6 +3064,8 @@ export class JavaScriptSymbolicBindings {
     path: readonly string[],
     value: t.Node,
     site: t.Node,
+    enumeration?: PropertyWrite["enumeration"],
+    getter = false,
   ): void {
     const binding = resolveSemanticBindingState(this.state, root, root.name);
     if (!binding) return;
@@ -2399,6 +3115,17 @@ export class JavaScriptSymbolicBindings {
       path: selected,
       value,
       site,
+      enumeration: enumeration ?? {
+        kind: t.isUnaryExpression(site, { operator: "delete" })
+          ? ("delete" as const)
+          : t.isAssignmentExpression(site) &&
+              ["&&=", "||=", "??="].includes(site.operator)
+            ? ("conditional-set" as const)
+            : t.isAssignmentExpression(site) || t.isUpdateExpression(site)
+              ? ("set" as const)
+              : ("unknown" as const),
+      },
+      ...(getter ? { getter } : {}),
       ...(alias === undefined
         ? {}
         : {
@@ -2414,14 +3141,10 @@ export class JavaScriptSymbolicBindings {
       this.#sharesInitialAliases(binding, root)
     ) {
       const group = this.#bindingAliasGroup(binding.bindingId);
-      const writes = this.#aliasMemberWrites.get(group) ?? [];
-      writes.push(write);
-      this.#aliasMemberWrites.set(group, writes);
+      appendToMapList(this.#aliasMemberWrites, group, write);
       return;
     }
     const key = alias ?? binding.bindingId;
-    const writes = this.#writes.get(key) ?? [];
-    writes.push(write);
-    this.#writes.set(key, writes);
+    appendToMapList(this.#writes, key, write);
   }
 }

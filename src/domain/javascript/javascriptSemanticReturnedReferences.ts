@@ -182,7 +182,7 @@ export const createSemanticReturnedReferences = (
     // correlations. Growing/shrinking cycles still converge at any depth;
     // selector-budget widening retains the complete may-target closure.
     const selections = new SemanticAliasSelections(() => {
-      state.valueResourceLimits.add("alias-selections");
+      state.observations.valueResourceLimits.add("alias-selections");
       result.precision = "widened";
     }, state.precision.alias_selections);
     const enqueue = (
@@ -264,7 +264,7 @@ export const createSemanticReturnedReferences = (
         ++additionalContexts > state.precision.alias_selections
       ) {
         contextsWidened = true;
-        state.valueResourceLimits.add("alias-selections");
+        state.observations.valueResourceLimits.add("alias-selections");
         result.precision = "widened";
         // Generic transitions select only the source receiver and authored
         // argument values. Keep that complete finite source closure when their
@@ -305,6 +305,23 @@ export const createSemanticReturnedReferences = (
           ? {}
           : { invocation: invocationContext }),
       });
+    };
+    const enqueueChildren = (
+      pending: readonly Candidate[],
+      current: Candidate,
+    ): void => {
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const child = pending[index];
+        if (child !== undefined)
+          enqueue(
+            child.node,
+            child.path,
+            child.readAt,
+            child.capturedSelections,
+            child.invocation ?? current.invocation,
+            child.classKind ?? current.classKind,
+          );
+      }
     };
     enqueue(callee, [], undefined, undefined, sourceInvocation);
     while (work.length > 0) {
@@ -409,18 +426,7 @@ export const createSemanticReturnedReferences = (
                   : { capturedSelections }),
               });
             }
-            for (let index = pending.length - 1; index >= 0; index--) {
-              const child = pending[index];
-              if (child !== undefined)
-                enqueue(
-                  child.node,
-                  child.path,
-                  child.readAt,
-                  child.capturedSelections,
-                  child.invocation ?? current.invocation,
-                  child.classKind ?? current.classKind,
-                );
-            }
+            enqueueChildren(pending, current);
             continue;
           }
           result.precision = "widened";
@@ -614,18 +620,7 @@ export const createSemanticReturnedReferences = (
                 ],
               });
             }
-          for (let index = pending.length - 1; index >= 0; index--) {
-            const child = pending[index];
-            if (child !== undefined)
-              enqueue(
-                child.node,
-                child.path,
-                child.readAt,
-                child.capturedSelections,
-                child.invocation ?? current.invocation,
-                child.classKind ?? current.classKind,
-              );
-          }
+          enqueueChildren(pending, current);
           continue;
         }
         let uncertainOffset = false;
@@ -744,18 +739,7 @@ export const createSemanticReturnedReferences = (
         if (node.superClass !== null && node.superClass !== undefined)
           pending.push({ ...current, node: node.superClass });
       }
-      for (let index = pending.length - 1; index >= 0; index--) {
-        const child = pending[index];
-        if (child !== undefined)
-          enqueue(
-            child.node,
-            child.path,
-            child.readAt,
-            child.capturedSelections,
-            child.invocation ?? current.invocation,
-            child.classKind ?? current.classKind,
-          );
-      }
+      enqueueChildren(pending, current);
     }
     const output = [...functions].flatMap((callable) => {
       // A direct generator/async call produces a fresh iterator/Promise, not
@@ -792,7 +776,7 @@ export const createSemanticReturnedReferences = (
       })),
     });
     if (result.precision === "widened")
-      state.returnedReferenceWidenings.add(callee);
+      state.observations.returnedReferenceWidenings.add(callee);
     return result;
   };
   return Object.assign(resolve, {

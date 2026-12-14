@@ -3,7 +3,7 @@ import {
   cliCommand,
 } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { parseFragment } from "parse5";
 import { estimateTokenCount } from "tokenx";
 import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
 import { afterAll, expect, it } from "vitest";
@@ -13,9 +13,10 @@ import {
   renderCliCommandFailure,
 } from "../../../src/cli/argumentErrors.js";
 
-import { readCliOutputArguments } from "../../../src/cliOutput.js";
+import { readCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
@@ -62,29 +63,15 @@ cliTest(
     const renderer = await createMarkdownRenderer(process.cwd(), {
       linkify: false,
     });
-    const visibleText = (node: DefaultTreeAdapterTypes.Node): string =>
-      node.nodeName === "#text" && "value" in node
-        ? node.value
-        : "childNodes" in node
-          ? node.childNodes.map(visibleText).join("")
-          : "";
-    const renderedCells = (output: string): string[] => {
-      const cells: string[] = [];
-      const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-        if ("tagName" in node && node.tagName === "td") {
-          cells.push(visibleText(node));
-        } else if ("childNodes" in node) node.childNodes.forEach(visit);
-      };
-      visit(parseFragment(renderer.render(output)));
-      return cells;
-    };
-    expect(renderedCells(markdown.stdout)).toContain(message);
-    expect(renderedCells(full.stdout)).toContain(message);
+    const dataCells = (output: string) =>
+      renderedCells(renderer.render(output), "data");
+    expect(dataCells(markdown.stdout)).toContain(message);
+    expect(dataCells(full.stdout)).toContain(message);
     expect(Number(count.stdout.trim())).toBe(
-      estimateTokenCount(markdown.stdout.trimEnd()),
+      estimateTokenCount(markdown.stdout),
     );
     expect(
-      visibleText(parseFragment(renderer.render(window.stdout))),
+      renderedText(parseFragment(renderer.render(window.stdout))),
     ).toContain("[truncated: showing tokens 0–20 of ");
     expect(window.stdout).toContain("nextOffset");
 
@@ -104,7 +91,7 @@ cliTest(
       .message as string;
     expect(doctorMessage).toContain("Unknown client 'x|y'.");
     expect(doctorMessage.split(", ").length).toBeGreaterThan(2);
-    expect(renderedCells(doctorMd.stdout)).toContain(doctorMessage);
+    expect(dataCells(doctorMd.stdout)).toContain(doctorMessage);
   },
 );
 
@@ -232,14 +219,10 @@ it("retains upstream Markdown literal-cell protections after redaction", async (
   const renderer = await createMarkdownRenderer(process.cwd(), {
     linkify: false,
   });
-  const text = (node: DefaultTreeAdapterTypes.Node): string =>
-    node.nodeName === "#text" && "value" in node
-      ? node.value
-      : "childNodes" in node
-        ? node.childNodes.map(text).join("")
-        : "";
-  const rendered = text(parseFragment(renderer.render(md)));
-  const redactedRendered = text(parseFragment(renderer.render(redactedMd)));
+  const rendered = renderedText(parseFragment(renderer.render(md)));
+  const redactedRendered = renderedText(
+    parseFragment(renderer.render(redactedMd)),
+  );
   expect(rendered).toContain(value);
   expect(redactedRendered).not.toContain(secret);
   expect(redactedRendered).toContain("[REDACTED]");

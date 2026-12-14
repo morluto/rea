@@ -23,12 +23,11 @@ import { inspectKunaInstallationOwned as inspectKunaInstallation } from "./kunaR
 import { cleanupOwnedProcessGroup } from "../../../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import type { KunaInstallation } from "../../../../src/kuna/KunaInstallation.js";
-import {
-  KunaProjectCache,
-  kunaProjectKey,
-} from "../../../../src/kuna/KunaProjectCache.js";
+import { kunaProjectKey } from "../../../../src/kuna/KunaCacheManifest.js";
+import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
 import type { KunaExportStatus } from "../../../../src/kuna/KunaProjectExport.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { phaseGate } from "../../../support/lifecycleHarness.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../../src/filesystem/OwnedRegularFile.js";
@@ -96,6 +95,7 @@ const keyOf = (installation: KunaInstallation, target: Target) =>
     kunaExecutable: installation.executable,
     kunaVersion: installation.version,
     jobs: installation.configuration.jobs,
+    externalSpecs: installation.externalSpecIdentities,
   });
 
 const callsOf = async (kuna: string, subcommand: string) =>
@@ -103,15 +103,6 @@ const callsOf = async (kuna: string, subcommand: string) =>
 
 const entries = (cacheRoot: string, area: string) =>
   readdir(join(cacheRoot, area)).catch(() => []);
-
-const processGone = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch {
-    return true;
-  }
-};
 
 it.each([1, 2, 3, "release"] as const)(
   "regenerates layout %s once and retires it without touching unrelated cache resources",
@@ -627,68 +618,72 @@ it("blocks repeated cache reads while a retained hash descriptor cannot close", 
   await cache.close();
 });
 
-it("keeps hash cleanup aggregates pending through retained staging removal", async () => {
-  const { installation, cacheRoot, cache, target } = await fixture(
-    "rea-kuna-cache-hash-staging-owner-",
-  );
-  const persistentCloseCause = new Error(
-    "persistent staging hash close failure",
-  );
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockRejectedValue(persistentCloseCause);
-  let stagingPath: string | undefined;
-  let retainedPath: string | undefined;
-  let buildFailure: AnalysisError | undefined;
-  const aggregates: ProviderCleanupError[] = [];
-  try {
-    const built = await cache.build(
-      withKunaProjectDeadline({
-        installation,
-        ...(await target("program")),
-      }),
+// Root ignores the read-only staging directory, so the cleanup failure this case needs never happens.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps hash cleanup aggregates pending through retained staging removal",
+  async () => {
+    const { installation, cacheRoot, cache, target } = await fixture(
+      "rea-kuna-cache-hash-staging-owner-",
     );
-    if (built.ok) throw new Error("Expected the retained hash close to fail");
-    expect(built.error.cleanupIncomplete).toBe(true);
-    buildFailure = built.error;
+    const persistentCloseCause = new Error(
+      "persistent staging hash close failure",
+    );
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockRejectedValue(persistentCloseCause);
+    let stagingPath: string | undefined;
+    let retainedPath: string | undefined;
+    let buildFailure: AnalysisError | undefined;
+    const aggregates: ProviderCleanupError[] = [];
+    try {
+      const built = await cache.build(
+        withKunaProjectDeadline({
+          installation,
+          ...(await target("program")),
+        }),
+      );
+      if (built.ok) throw new Error("Expected the retained hash close to fail");
+      expect(built.error.cleanupIncomplete).toBe(true);
+      buildFailure = built.error;
 
-    const [staging] = await entries(cacheRoot, "staging");
-    expect(staging).toBeDefined();
-    if (staging === undefined) throw new Error("Missing retained staging");
-    stagingPath = join(cacheRoot, "staging", staging);
-    await chmod(stagingPath, 0o500);
+      const [staging] = await entries(cacheRoot, "staging");
+      expect(staging).toBeDefined();
+      if (staging === undefined) throw new Error("Missing retained staging");
+      stagingPath = join(cacheRoot, "staging", staging);
+      await chmod(stagingPath, 0o500);
 
-    const firstClose = await cache.close();
-    if (firstClose.ok) throw new Error("Close lost the retained descriptor");
-    aggregates.push(firstClose.error);
+      const firstClose = await cache.close();
+      if (firstClose.ok) throw new Error("Close lost the retained descriptor");
+      aggregates.push(firstClose.error);
 
-    close.mockRestore();
-    const stagingClose = await cache.close();
-    if (stagingClose.ok) throw new Error("Close lost the retained staging");
-    aggregates.push(stagingClose.error);
-    retainedPath = stagingClose.error.cleanupResources[0];
-    expect(retainedPath).toBeDefined();
-    if (retainedPath === undefined)
-      throw new Error("Missing failed staging cleanup resource");
-    expect(buildFailure.cleanupIncomplete).toBe(false);
-    for (const failure of aggregates)
-      expect(failure.cleanupIncomplete).toBe(true);
+      close.mockRestore();
+      const stagingClose = await cache.close();
+      if (stagingClose.ok) throw new Error("Close lost the retained staging");
+      aggregates.push(stagingClose.error);
+      retainedPath = stagingClose.error.cleanupResources[0];
+      expect(retainedPath).toBeDefined();
+      if (retainedPath === undefined)
+        throw new Error("Missing failed staging cleanup resource");
+      expect(buildFailure.cleanupIncomplete).toBe(false);
+      for (const failure of aggregates)
+        expect(failure.cleanupIncomplete).toBe(true);
 
-    await chmod(retainedPath, 0o700);
-    expect(await cache.close()).toEqual({ ok: true, value: null });
-    expect(buildFailure.cleanupIncomplete).toBe(false);
-    expect(
-      aggregates.every(({ cleanupIncomplete }) => !cleanupIncomplete),
-    ).toBe(true);
-  } finally {
-    close.mockRestore();
-    if (stagingPath !== undefined)
-      await chmod(stagingPath, 0o700).catch(() => undefined);
-    if (retainedPath !== undefined)
-      await chmod(retainedPath, 0o700).catch(() => undefined);
-    await cache.close();
-  }
-});
+      await chmod(retainedPath, 0o700);
+      expect(await cache.close()).toEqual({ ok: true, value: null });
+      expect(buildFailure.cleanupIncomplete).toBe(false);
+      expect(
+        aggregates.every(({ cleanupIncomplete }) => !cleanupIncomplete),
+      ).toBe(true);
+    } finally {
+      close.mockRestore();
+      if (stagingPath !== undefined)
+        await chmod(stagingPath, 0o700).catch(() => undefined);
+      if (retainedPath !== undefined)
+        await chmod(retainedPath, 0o700).catch(() => undefined);
+      await cache.close();
+    }
+  },
+);
 
 it("shares one Kuna run between concurrent requests for one export", async () => {
   const { kuna, installation, cache, target } = await fixture(
@@ -767,7 +762,7 @@ it("stops the run only when every waiting request is cancelled", async () => {
   });
   if (firstResult.ok) throw new Error("Expected first waiter cancellation");
   // The other request still owns the run.
-  expect(processGone(pid)).toBe(false);
+  expect(await processHasStopped(pid)).toBe(false);
 
   const secondReason = { caller: "last waiter" };
   secondCaller.abort(secondReason);
@@ -778,7 +773,7 @@ it("stops the run only when every waiting request is cancelled", async () => {
   });
   if (secondResult.ok) throw new Error("Expected last waiter cancellation");
   expect(await cache.close()).toEqual({ ok: true, value: null });
-  expect(processGone(pid)).toBe(true);
+  expect(await processHasStopped(pid)).toBe(true);
   expect(await entries(cacheRoot, "staging")).toEqual([]);
   expect(await entries(cacheRoot, "projects")).toEqual([]);
   expect(firstResult.error.cause).toBe(firstReason);
@@ -804,7 +799,8 @@ it("applies one deadline to the inventory and the export together", async () => 
     error: { _tag: "AnalysisTimeoutError", timeoutMs: 800 },
   });
   const [exported] = await callsOf(kuna, "decompile-project");
-  expect(processGone(exported?.pid ?? 0)).toBe(true);
+  expect(exported?.pid).toBeTypeOf("number");
+  expect(await processHasStopped(exported!.pid)).toBe(true);
   expect(await entries(cacheRoot, "staging")).toEqual([]);
 
   await setFakeKunaBehavior(kuna, { inventory: "hang" });
@@ -980,6 +976,12 @@ it("refuses an export larger than the whole cache may hold", async () => {
       _tag: "AnalysisResourceConstraintError",
       resource: "capacity",
       reportedLimits: { cache_max_bytes: 4096 },
+      limit: {
+        control_kind: "environment",
+        environment: "REA_KUNA_CACHE_MAX_BYTES",
+        effective_value: 4096,
+        applies_at: "next_startup",
+      },
     },
   });
   expect(await entries(cacheRoot, "projects")).toEqual([]);
@@ -1065,7 +1067,10 @@ it("sweeps retired entries but preserves staging with unresolved process ownersh
   expect(await entries(cacheRoot, "trash")).toEqual([]);
 });
 
-it.each(["sweep", "close"] as const)(
+// Root ignores the read-only retired directory, so the cleanup failure this case needs never happens.
+test
+  .skipIf(process.platform === "win32" || process.getuid?.() === 0)
+  .each(["sweep", "close"] as const)(
   "keeps failed file cleanup owned until recovery through %s",
   async (recovery) => {
     const { installation, cacheRoot, cache, target } = await fixture(

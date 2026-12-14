@@ -1,9 +1,12 @@
 import { mcpRegistrationOptionsSchema } from "../contracts/mcpRegistration.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
 
 import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
-import { readCliOutputArguments, renderCliDocument } from "../cliOutput.js";
-import { jsonLinesErrorRecord } from "./jsonLines.js";
-import { renderFailure } from "./outputEnvelope.js";
+import {
+  readCliOutputArguments,
+  structuredOutputRequested,
+} from "./cliOutput.js";
+import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import type { CliInstance } from "./types.js";
@@ -32,6 +35,18 @@ const PRECEDING_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--mcp",
 ]);
 
+/** Whether this invocation targets `rea mcp add` rather than global discovery. */
+export const isMcpRegistrationCommand = (
+  global: CliGlobalArguments,
+): boolean => {
+  const offset = global.command[0] === PRODUCT_IDENTITY.cliBinary ? 1 : 0;
+  if (global.command[offset] !== "mcp" || global.command[offset + 1] !== "add")
+    return false;
+  for (const flag of global.flags)
+    if (PRECEDING_BUILTIN_FLAGS.has(flag)) return false;
+  return true;
+};
+
 /**
  * Report an unknown MCP subcommand through REA's diagnostic renderer, retaining
  * caller arguments for suggestions and explicit sensitive-value declarations.
@@ -40,6 +55,7 @@ export const reportUnknownMcpSubcommand = (
   name: string,
   global: CliGlobalArguments,
   options: ServeOptions,
+  stdoutIsTerminal: boolean,
 ): boolean => {
   const started = performance.now();
   const { arguments: arguments_, command } = global;
@@ -79,34 +95,23 @@ export const reportUnknownMcpSubcommand = (
     commandIndex: 1,
     suggestion,
   });
-  const diagnostic = { ...failure, cta };
-  const format =
-    output.format === "csv" || output.format === "tsv" ? "json" : output.format;
   (options.stdout ?? ((value: string) => process.stdout.write(value)))(
-    // REA's document renderer owns JSON layout and Markdown escaping.
-    output.formatExplicit
-      ? renderCliDocument(
-          format === "jsonl" ? jsonLinesErrorRecord(diagnostic) : diagnostic,
-          format,
-          process.stdout.isTTY === true,
-        )
-      : renderFailure(
-          failure,
-          {
-            command: displayCommand,
-            duration: `${Math.round(performance.now() - started)}ms`,
-          },
-          cta,
-          {
-            format: "toon",
-            human: process.stdout.isTTY === true,
-            fullOutput: false,
-            tokenCount: false,
-            tokenLimit: undefined,
-            tokenOffset: undefined,
-          },
-        ),
+    renderFailure(
+      failure,
+      {
+        command: displayCommand,
+        duration: `${Math.round(performance.now() - started)}ms`,
+      },
+      cta,
+      cliFailurePresentation(
+        output,
+        stdoutIsTerminal && !structuredOutputRequested(output),
+      ),
+      stdoutIsTerminal,
+    ),
   );
-  (options.exit ?? ((code: number) => process.exit(code)))(1);
+  // Set the exit code rather than exiting, so piped stdout drains first.
+  if (options.exit !== undefined) options.exit(1);
+  else process.exitCode = 1;
   return true;
 };

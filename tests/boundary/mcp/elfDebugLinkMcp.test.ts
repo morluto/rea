@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
-import { createServer } from "../../../src/server/createServer.js";
+import {
+  DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+  DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
+} from "../../../src/domain/native/elfDebugLink.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   debuglinkSection,
   elfDebugCandidateFixture,
@@ -12,89 +16,77 @@ import {
   FIXTURE_BUILD_ID_HEX,
   FIXTURE_DEBUG_NAME,
 } from "../../../src/native/elf/ElfDebugLink.fixture.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const debugLinkContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
   "inspect_elf_debug_link",
 );
 
-const connect = async (mcp: TestMcp) => {
-  const session = createTestBinarySession(() => {
-    throw new Error("ELF debug-link inspection must not start a deep provider");
-  });
-  const client = await mcp.connect(createServer({ kind: "session", session }));
-  return { client, session };
-};
-
-mcpTest(
+fileInspectionTest(
   "advertises inspect_elf_debug_link and reads an ELF32 big-endian image",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_elf_debug_link",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
-      const root = await createTestTempDirectory("rea-elf-debug-link-mcp-");
-      const path = join(root, "prog");
-      await writeFile(
-        path,
-        elfDebugLinkFixture({ bits: 32, little: false, machine: 20 }),
-      );
-      const response = await client.callTool({
-        name: "inspect_elf_debug_link",
-        arguments: { path },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const evidence = debugLinkContract.outputSchema.parse(
-        response.structuredContent,
-      );
-      expect(evidence.normalized_result).toMatchObject({
-        format: "elf32",
-        byte_order: "big",
-        machine: 20,
-        debuglink: {
-          status: "present",
-          crc32_hex: "12345678",
-          filename: {
-            text: FIXTURE_DEBUG_NAME,
-            trust: "observed-untrusted",
-          },
+  async ({ client }) => {
+    await expectInspectionHints(client, "inspect_elf_debug_link");
+    const root = await createTestTempDirectory("rea-elf-debug-link-mcp-");
+    const path = join(root, "prog");
+    await writeFile(
+      path,
+      elfDebugLinkFixture({ bits: 32, little: false, machine: 20 }),
+    );
+    const response = await client.callTool({
+      name: "inspect_elf_debug_link",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = debugLinkContract.outputSchema.parse(
+      response.structuredContent,
+    );
+    expect(evidence.normalized_result).toMatchObject({
+      format: "elf32",
+      byte_order: "big",
+      machine: 20,
+      debuglink: {
+        status: "present",
+        crc32_hex: "12345678",
+        filename: {
+          text: FIXTURE_DEBUG_NAME,
+          trust: "observed-untrusted",
         },
-        build_id: { hex: FIXTURE_BUILD_ID_HEX },
-      });
-      const identity = evidence.subject.identity;
-      expect(identity.kind).toBe("file");
-      if (identity.kind === "file")
-        expect(identity.architecture).toBe("powerpc");
-      expect(evidence.normalized_result.verification).toBeNull();
-      expect(evidence.parameters).toEqual({ path });
-      const explicit = await client.callTool({
-        name: "inspect_elf_debug_link",
-        arguments: { path, max_entries: 32 },
-      });
-      expect(explicit.isError).not.toBe(true);
-      const selected = debugLinkContract.outputSchema.parse(
-        explicit.structuredContent,
-      );
-      expect(selected.parameters).toEqual({ path, max_entries: 32 });
-      expect(selected.normalized_result).toEqual(evidence.normalized_result);
-      expect(selected.evidence_id).not.toBe(evidence.evidence_id);
-    } finally {
-      await session.close();
-    }
+      },
+      build_id: { hex: FIXTURE_BUILD_ID_HEX },
+    });
+    const identity = evidence.subject.identity;
+    expect(identity.kind).toBe("file");
+    if (identity.kind === "file") expect(identity.architecture).toBe("powerpc");
+    expect(evidence.normalized_result.verification).toBeNull();
+    expect(evidence.parameters).toEqual({ path });
+    const explicit = await client.callTool({
+      name: "inspect_elf_debug_link",
+      arguments: {
+        path,
+        max_entries: DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
+      },
+    });
+    expect(explicit.isError).not.toBe(true);
+    const selected = debugLinkContract.outputSchema.parse(
+      explicit.structuredContent,
+    );
+    expect(selected.parameters).toEqual({
+      path,
+      max_entries: DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
+    });
+    expect(selected.normalized_result).toEqual(evidence.normalized_result);
+    expect(selected.evidence_id).not.toBe(evidence.evidence_id);
   },
 );
 
-mcpTest("verifies one caller-selected debug file", async ({ mcp }) => {
-  const { client, session } = await connect(mcp);
-  try {
+fileInspectionTest(
+  "verifies one caller-selected debug file",
+  async ({ client }) => {
     const root = await createTestTempDirectory("rea-elf-debug-link-mcp-match-");
     const candidate = elfDebugCandidateFixture();
     const imagePath = join(root, "prog");
@@ -116,12 +108,88 @@ mcpTest("verifies one caller-selected debug file", async ({ mcp }) => {
     );
     expect(evidence.normalized_result.verification?.status).toBe("matches");
     expect(evidence.normalized_result.candidate?.debug_info).toBe("present");
-    const meta = "_meta" in response ? response._meta : undefined;
-    if (meta !== undefined)
-      expect(meta).toMatchObject({
-        provenance: { untrusted_content: true, source: "analysis_target" },
-      });
-  } finally {
-    await session.close();
-  }
-});
+    expect(evidence.locations).toContainEqual({
+      kind: "artifact-path",
+      path: candidatePath,
+    });
+    expect("_meta" in response ? response._meta : undefined).toMatchObject({
+      provenance: { untrusted_content: true, source: "analysis_target" },
+    });
+    expect(evidence.parameters).toEqual({
+      path: imagePath,
+      candidate_path: candidatePath,
+    });
+
+    const withoutCandidate = await client.callTool({
+      name: "inspect_elf_debug_link",
+      arguments: { path: imagePath, max_candidate_bytes: 64 },
+    });
+    expect(parseMcpToolError(withoutCandidate).error).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [{ path: ["max_candidate_bytes"] }] },
+    });
+
+    const refused = await client.callTool({
+      name: "inspect_elf_debug_link",
+      arguments: {
+        path: imagePath,
+        candidate_path: candidatePath,
+        max_candidate_bytes: 16,
+      },
+    });
+    const refusedError = parseMcpToolError(refused).error;
+    expect(refusedError).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_candidate_bytes",
+          effective_value: 16,
+          unit: "bytes",
+          minimum: 1,
+          maximum: Number.MAX_SAFE_INTEGER,
+          default_value: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+          applies_at: "next_call",
+          required_value: candidate.length,
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_elf_debug_link",
+          control: "max_candidate_bytes",
+        },
+      },
+    });
+    expect(
+      (refusedError.details as { limit?: Record<string, unknown> } | undefined)
+        ?.limit,
+    ).not.toHaveProperty("cli_flag");
+    expect(refusedError.details).toMatchObject({
+      partial_observation: {
+        kind: "retained-evidence",
+        evidence_id: expect.any(String),
+      },
+    });
+
+    const retried = await client.callTool({
+      name: "inspect_elf_debug_link",
+      arguments: {
+        path: imagePath,
+        candidate_path: candidatePath,
+        max_candidate_bytes: candidate.length,
+      },
+    });
+    expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
+    const retriedEvidence = debugLinkContract.outputSchema.parse(
+      retried.structuredContent,
+    );
+    expect(retriedEvidence.parameters).toEqual({
+      path: imagePath,
+      candidate_path: candidatePath,
+      max_candidate_bytes: candidate.length,
+    });
+    expect(retriedEvidence.normalized_result.verification?.status).toBe(
+      "matches",
+    );
+  },
+);

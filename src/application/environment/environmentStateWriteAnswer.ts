@@ -1,4 +1,5 @@
 import { jsonPointerTokens } from "../../domain/jsonPointer.js";
+import { segmentsOf } from "../../domain/analysisView/environmentStateRules.js";
 import {
   createdFields,
   documentBodyProblem,
@@ -107,7 +108,7 @@ export const pathValues = (
   args: ReplayArguments,
 ): Map<string, string> => {
   const names = environmentToolArguments(tool).path;
-  const keys = pathParameterKeys(tool.path_template);
+  const keys = pathParameterKeys(segmentsOf(tool.path_template));
   const values = new Map<string, string>();
   for (const param of tool.params) {
     const value = ownMember(args, names.get(param.name) ?? param.name);
@@ -396,6 +397,7 @@ export const writeAnswer = (
         readonly id: string;
         readonly sent?: readonly string[];
       }
+    | { readonly body: JsonValue }
     | ((
         recorded: JsonValue | undefined,
       ) => Result<JsonValue | undefined, string>),
@@ -409,14 +411,14 @@ export const writeAnswer = (
   if (plan.response === null || exchange === undefined)
     return err(refused(tool, `Tool ${tool.name} has no recorded response.`));
   const exact =
-    selectReplayExchange(
-      tool,
-      new Map([[exchange.ordinal, exchange]]),
-      args,
-      request.observedQuery,
-    )?.exact === true;
+    selectReplayExchange(tool, serving.source.exchanges, args, {
+      observedQuery: request.observedQuery,
+      eligibleOrdinals: new Set([exchange.ordinal]),
+    })?.exact === true;
   if (plan.response.shape === "recorded")
     return ok({ ...replayAnswer(serving.source, exchange, exact), state });
+  if (typeof rendered !== "function" && "body" in rendered)
+    return stateAnswer(serving, { exchange, exact }, rendered.body, state);
   const recorded = recordedJson(exchange);
   const body =
     typeof rendered === "function"
@@ -647,15 +649,10 @@ const targetEntity = (
     return err(
       err(refused(tool, `Tool ${tool.name} needs every path argument.`)),
     );
-  const entity = namedEntity(serving.store, plan.target ?? "", call);
+  const type = plan.target ?? "";
+  const entity = namedEntity(serving.store, type, call);
   return entity === undefined
-    ? err(
-        missingAnswer(serving, tool, {
-          type: plan.target ?? "",
-          collection: `/${call.segments.map(({ text }) => text).join("/")}`,
-          id: call.id,
-        }),
-      )
+    ? err(missingAnswer(serving, tool, type, call))
     : ok(entity);
 };
 
@@ -840,20 +837,11 @@ const answerDocument = (
     view: "document-write",
     path: held.path,
   } as const;
-  const answer =
+  const rendered =
     plan.response?.shape === "entity"
-      ? (() => {
-          const exchange = serving.source.exchanges.get(plan.response.ordinal);
-          return exchange === undefined
-            ? err(refused(tool, `Tool ${tool.name} has no recorded response.`))
-            : stateAnswer(
-                serving,
-                { exchange, exact: true },
-                written.value,
-                state,
-              );
-        })()
-      : writeAnswer(serving, request, { fields: undefined, id: "" }, state);
+      ? { body: written.value }
+      : { fields: undefined, id: "" };
+  const answer = writeAnswer(serving, request, rendered, state);
   if (!answer.ok) return answer;
   const set = serving.store.setDocument(held.tool, written.value);
   if (!set.ok) return set;

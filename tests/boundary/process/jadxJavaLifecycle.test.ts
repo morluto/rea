@@ -12,6 +12,7 @@ import {
   prepareProcessOwnershipInspection,
 } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { writeFile, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
@@ -380,9 +381,7 @@ setTimeout(() => process.exit(99), 10000);
     });
     for (const pid of await pids()) {
       // Observation only; cleanup remains with each command's run identity.
-      expect(() => process.kill(pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
+      expect(await processHasStopped(pid)).toBe(true);
     }
   } finally {
     doctor.abort();

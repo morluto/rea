@@ -4,55 +4,6 @@ import {
   nugetNupkgEntryRole,
   nugetNupkgSchema,
 } from "./nupkg.js";
-import { absoluteLocalPathStringSchema } from "../localPath.js";
-
-const jsonSchema = (schema: {
-  readonly "~standard": {
-    readonly jsonSchema: {
-      readonly input: (options: {
-        readonly target: "draft-2020-12";
-      }) => unknown;
-    };
-  };
-}): Record<string, unknown> =>
-  schema["~standard"].jsonSchema.input({
-    target: "draft-2020-12",
-  }) as Record<string, unknown>;
-
-it("applies the shared absolute local-path policy to the public input", () => {
-  expect(
-    inspectNugetNupkgInputSchema.safeParse({ path: "pkg.nupkg" }).success,
-  ).toBe(false);
-  expect(inspectNugetNupkgInputSchema.safeParse({ path: "" }).success).toBe(
-    false,
-  );
-  expect(
-    inspectNugetNupkgInputSchema.safeParse({
-      path: "/artifacts/pkg\0.nupkg",
-    }).success,
-  ).toBe(false);
-  expect(
-    inspectNugetNupkgInputSchema.safeParse({
-      path: "/artifacts/pkg.nupkg",
-    }).success,
-  ).toBe(true);
-
-  const shared = jsonSchema(absoluteLocalPathStringSchema);
-  const advertised = jsonSchema(inspectNugetNupkgInputSchema);
-  const path = (
-    advertised.properties as Record<string, Record<string, unknown>>
-  ).path;
-  const {
-    $schema: _schema,
-    description: _sharedDescription,
-    ...sharedPolicy
-  } = shared;
-  const { description: _pathDescription, ...pathPolicy } = path ?? {};
-  expect(pathPolicy).toEqual(sharedPolicy);
-  expect(path?.description).toBe(
-    "Absolute filesystem path to a NuGet .nupkg package",
-  );
-});
 
 it("rejects extra caller arguments and admits a package with unknown identity", () => {
   expect(
@@ -114,4 +65,13 @@ it("derives NuGet folder roles from ZIP names", () => {
   expect(nugetNupkgEntryRole("package.txt")).toBe("unknown");
   expect(nugetNupkgEntryRole("lib/package/Demo.dll")).toBe("lib");
   expect(nugetNupkgEntryRole("README.md")).toBe("unknown");
+});
+
+it("gives a nested .nuspec its folder role, as NuGet reads only a root .nuspec as the manifest", () => {
+  // PackageHelper.IsManifest is IsRoot && IsNuspec; a .nuspec below a folder is
+  // an ordinary package file in that folder.
+  expect(nugetNupkgEntryRole("content/templates/Demo.nuspec")).toBe("content");
+  expect(nugetNupkgEntryRole("tools/Demo.NUSPEC")).toBe("tools");
+  expect(nugetNupkgEntryRole("samples/Demo.nuspec")).toBe("unknown");
+  expect(nugetNupkgEntryRole("./Demo.Package.nuspec")).toBe("nuspec");
 });

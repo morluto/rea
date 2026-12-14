@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -12,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
@@ -26,7 +25,6 @@ import {
   XcrunCommandRunner,
   type NativeCommandRunner,
 } from "../providers/NativeCommandRunner.js";
-import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { NativeCallTracer } from "./LldbCallTracer.js";
 import { NativeMacOSProvider } from "./NativeMacOSProvider.js";
 import {
@@ -42,7 +40,10 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
-import { signatureInspectionFixture } from "../../tests/fixtures/nativeCommands.js";
+import {
+  exitedNativeCommandCleanupFixture,
+  signatureInspectionFixture,
+} from "../../tests/fixtures/nativeCommands.js";
 
 const unusedInspection = async (): Promise<never> => {
   throw new Error("Inspection must not run after failed target binding");
@@ -941,28 +942,9 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
     const target = await createTarget("registered source bytes");
     const controller = new AbortController();
     const reason = { request: "cancel after native command failure" };
-    const process = Object.assign(new EventEmitter(), {
-      exitCode: 1,
-      signalCode: null,
-      stdout: null,
-      stderr: null,
-      kill: () => {
-        throw new Error("Exited fixture must not be signalled");
-      },
-    });
-    let mayClean = false;
-    let cleanupAttempts = 0;
-    const owner = new ProviderProcessSupervisor({
-      process,
-      ownsProcessLifetime: true,
-      cleanup: async () => {
-        cleanupAttempts++;
-        return mayClean
-          ? { cleaned: true, signaled: false }
-          : { cleaned: false, reason: "codesign worker remains owned" };
-      },
-    });
-    process.emit("close", 1, null);
+    const { owner, cleanup } = exitedNativeCommandCleanupFixture(
+      "codesign worker remains owned",
+    );
     const failure = new NativeCommandFailure(
       "codesign",
       "io",
@@ -994,7 +976,7 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
       createRoot,
     ).createClient(target);
     onTestFinished(async () => {
-      mayClean = true;
+      cleanup.allowed = true;
       expect((await client.close()).ok).toBe(true);
     });
     const result = await client.execute(
@@ -1032,11 +1014,108 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
     );
     expect((await client.close()).ok).toBe(false);
     expect(result.error.cleanupIncomplete).toBe(true);
-    expect(cleanupAttempts).toBe(1);
-    mayClean = true;
+    expect(cleanup.attempts).toBe(1);
+    cleanup.allowed = true;
     expect((await client.close()).ok).toBe(true);
-    expect(cleanupAttempts).toBe(2);
+    expect(cleanup.attempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
   },
 );
+
+describe("chunked signature copy", () => {
+  it("copies and verifies a multi-chunk target larger than 1 MiB and retries short writes", async () => {
+    const directory = await createTestTempDirectory("rea-signature-chunk-");
+    const path = join(directory, "large.bin");
+    const payload = Buffer.alloc(1024 * 1024 + 137, 0x3c);
+    for (let i = 0; i < payload.length; i += 4093) payload[i] = i & 0xff;
+    await writeFile(path, payload);
+    const target: BinaryTarget = {
+      path,
+      sha256: createHash("sha256").update(payload).digest("hex"),
+      kind: "executable",
+      format: "mach-o",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+    };
+    const probe = await open(path, "r");
+    const prototype = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    type WriteBuffer = (
+      buffer: Uint8Array,
+      offset?: number | null,
+      length?: number | null,
+      position?: number | null,
+    ) => Promise<{ bytesWritten: number; buffer: Uint8Array }>;
+    const originalWrite = prototype.write as unknown as WriteBuffer;
+    let shortWrites = 0;
+    const writeSpy = vi
+      .spyOn(prototype, "write")
+      .mockImplementation(async function (
+        this: FileHandle,
+        buffer: Uint8Array,
+        offset?: number | null,
+        length?: number | null,
+        position?: number | null,
+      ) {
+        if (
+          Buffer.isBuffer(buffer) &&
+          typeof length === "number" &&
+          length > 64 * 1024
+        ) {
+          shortWrites += 1;
+          return originalWrite.call(
+            this,
+            buffer,
+            offset ?? 0,
+            64 * 1024,
+            position ?? null,
+          );
+        }
+        return originalWrite.call(this, buffer, offset, length, position);
+      } as unknown as FileHandle["write"]);
+    const resources = new ArtifactResourceScope();
+    onTestFinished(async () => {
+      writeSpy.mockRestore();
+      await resources.close();
+    });
+    const result = await withSignatureTarget(
+      target,
+      resources,
+      async (binding) => {
+        const copied = await readFile(binding.snapshotPath);
+        expect(Buffer.compare(copied, payload)).toBe(0);
+        return ok(signatureInspectionFixture());
+      },
+      undefined,
+      createRoot,
+    );
+    expect(result.ok).toBe(true);
+    expect(shortWrites).toBeGreaterThan(1);
+  });
+
+  it("refuses a zero-byte snapshot write instead of looping forever", async () => {
+    const target = await createTarget("non-empty bytes");
+    const probe = await open(target.path, "r");
+    const prototype = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const writeSpy = vi.spyOn(prototype, "write").mockResolvedValue({
+      bytesWritten: 0,
+      buffer: Buffer.alloc(0),
+    } as never);
+    const resources = new ArtifactResourceScope();
+    onTestFinished(async () => {
+      writeSpy.mockRestore();
+      await resources.close();
+    });
+    const result = await withSignatureTarget(
+      target,
+      resources,
+      unusedInspection,
+      undefined,
+      createRoot,
+    );
+    if (result.ok) throw new Error("Expected snapshot write failure");
+    expect(result.error._tag).toBe("ProviderAdapterError");
+  });
+});
