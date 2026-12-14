@@ -22,9 +22,11 @@ import { nativeInventorySummaryViewResultSchema } from "../domain/analysisView/s
 import { nativeLoadImageSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeLoadImageSummarySchema.js";
 import { nativeObservationSummaryViewResultSchemas } from "../domain/analysisView/summarySchemas/nativeObservationSummarySchemas.js";
 import { nativeProcedureReferencesSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeProcedureReferencesSummarySchema.js";
+import { nativeByteReadSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeByteReadSummarySchema.js";
 import { procedurePseudocodeSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/procedurePseudocodeSummarySchema.js";
 import { literalFeatureTraceSchema } from "../domain/native/literalFeatureTrace.js";
 import { byteEntropyOutputSchema } from "./native/byteEntropyOutputSchema.js";
+import { fileStringsOutputSchema } from "./native/fileStringsOutputSchema.js";
 import { openBinaryOutputSchema } from "./openBinaryToolContract.js";
 import { nativeFunctionMatchingSchema } from "../domain/native/functionMatching.js";
 import { nativeByteReadSchema } from "../domain/native/nativeByteRead.js";
@@ -206,7 +208,10 @@ export const officialOutputSchemas = {
   ),
   procedure_info: procedureInfoOutput,
   read_function_instructions: evidenceResultOf(functionInstructionWindowSchema),
-  read_bytes: evidenceResultOf(nativeByteReadSchema),
+  read_bytes: analysisDetailOutputSchemaOf(
+    nativeByteReadSchema,
+    nativeByteReadSummaryViewResultSchema,
+  ),
   address_to_file_offset: evidenceResultOf(
     z.object({
       address: z.string(),
@@ -423,6 +428,7 @@ export const enhancedOutputSchemas = {
 /** Exact Evidence schemas for provider-neutral native inspection. */
 export const nativeOutputSchemas = {
   inspect_byte_entropy: byteEntropyOutputSchema,
+  inspect_file_strings: fileStringsOutputSchema,
   observe_native_ui: evidenceResultOf(nativeUiResultSchema),
   capture_native_ui_scenario: evidenceResultOf(nativeUiResultSchema),
   sample_windows_process: evidenceResultOf(windowsProcessSamplingResultSchema),

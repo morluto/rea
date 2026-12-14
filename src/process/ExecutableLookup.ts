@@ -158,6 +158,8 @@ export const lookupExecutable = async (
     )) {
       if (candidate === undefined)
         return { status: "no-working-directory", cause: unnamed.cause };
+      const by = deadline.ended;
+      if (by !== undefined) return { status: "interrupted", by, candidate };
       const entryBytes = Buffer.byteLength(entry);
       if (!explicit && pathMax !== undefined && entryBytes >= pathMax) {
         checked.push(`a PATH entry of ${entryBytes} bytes (skipped)`);
