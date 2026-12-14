@@ -7,6 +7,7 @@ import {
   type SpellingSummary,
 } from "./environmentManifestSpelling.js";
 import type { RouteRule } from "./webNetworkRouteTemplates.js";
+import { isPostgrestNamedSegment } from "./postgrestQuery.js";
 import { appendAll } from "../appendAll.js";
 
 /** Opt-in template rules applied after the four exact format rules. */
@@ -179,14 +180,20 @@ const templateAfterUidLiteral = (parts: readonly RoutePart[]): RoutePart[] =>
       : part;
   });
 
-const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] =>
-  parts.map((part) =>
+const literalNames = (parts: readonly RoutePart[]): (string | undefined)[] =>
+  parts.map((part) => (part.kind === "literal" ? part.value : undefined));
+
+const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] => {
+  const literals = literalNames(parts);
+  return parts.map((part, index) =>
     part.kind === "literal" &&
     OPAQUE_TOKEN.test(part.value) &&
-    !VERSION_TOKEN.test(part.value)
+    !VERSION_TOKEN.test(part.value) &&
+    !isPostgrestNamedSegment(literals, index)
       ? param("opaque-token", [part.value])
       : part,
   );
+};
 
 const literalAt = (group: ToolGroup, position: number): string => {
   const part = group.parts[position];
@@ -199,7 +206,13 @@ const identifierLikeSiblings = (
   position: number,
 ): ReadonlySet<ToolGroup> => {
   const eligible = new Set<ToolGroup>();
-  const previous = literal[0]?.parts[position - 1];
+  const sampleParts = literal[0]?.parts;
+  if (
+    sampleParts !== undefined &&
+    isPostgrestNamedSegment(literalNames(sampleParts), position)
+  )
+    return eligible;
+  const previous = sampleParts?.[position - 1];
   const plural = previous?.kind === "literal" && previous.value.endsWith("s");
   const hyphenated: ToolGroup[] = [];
   for (const group of literal) {

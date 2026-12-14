@@ -2003,6 +2003,26 @@ export const semanticBindingPrecedesCapture = (
   );
 };
 
+/** A local declaration precedes a non-repeating call in the same activation. */
+export const semanticBindingPrecedesInvocation = (
+  binding: JavaScriptSemanticBindingState,
+  call: t.CallExpression | t.OptionalCallExpression,
+  parents: WeakMap<t.Node, t.Node>,
+): boolean => {
+  const read = bindingReadPosition(call, parents);
+  if (read.position === null || read.repeatingLoop !== undefined) return false;
+  return binding.initializers.some((initializer) => {
+    const declaration = parents.get(initializer.node);
+    const initialized = initializerPosition(initializer, parents);
+    return (
+      t.isVariableDeclarator(declaration) &&
+      declaration.init === initializer.node &&
+      initialized !== null &&
+      positionPrecedes(initialized, read.position!)
+    );
+  });
+};
+
 /** A preceding initializer and capture in one body precede its later effect. */
 export const semanticBindingEffectFollowsCapture = (
   binding: JavaScriptSemanticBindingState,
