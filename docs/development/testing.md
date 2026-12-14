@@ -606,6 +606,11 @@ lineage condition. The script retains the workspace when close fails, the
 lineage is unverified, or the run fails, and releases the workspace only after
 those checks pass.
 
+A verifier with a second root that the same commands or clients use passes it
+as `companionFixtures` to `finalizeVerifierFixtureRun`. The companion is
+released only after a confirmed success. Any failure retains it and names it in
+the thrown error, so no root is removed unreported.
+
 Create the command owner before resolving or starting a tool, then start the
 tool with that owner's `exec`. `execFile`, `spawn`, `execFileSync`, and
 `promisify(execFile)` leave the process outside this owner. The example's

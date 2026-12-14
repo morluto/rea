@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 
+import { closeVerifierResources } from "./verifier-cleanup.mjs";
+
 /**
  * @typedef {{
  *   readonly run_id: string;
@@ -232,8 +234,6 @@ export const completeVerifierCommandCleanup = async (
 };
 
 /**
- * Finish a fixture run only after the command owner and its
- * process lineage have cleared. A failed stage retains the diagnostic fixture.
  * @param {VerifierCommandCleanupOptions & {
  *   readonly commandInterruption?: {
  *     readonly reason: () => unknown;
@@ -241,6 +241,7 @@ export const completeVerifierCommandCleanup = async (
  *     readonly finish: () => unknown;
  *   };
  *   readonly commandLabel?: string;
+ *   readonly companionFixtures?: readonly import("./verifier-fixture.mjs").VerifierFixture[];
  * }} options
  * @returns {Promise<VerifierRun>}
  */
@@ -253,36 +254,58 @@ export const finalizeVerifierFixtureRun = async ({
   label,
   commandLabel = label,
   lineageWorkspace,
+  companionFixtures = [],
+  platform,
 }) => {
   const workspace = workspaceFixture.path;
-  return completeVerifierCommandCleanup(
-    {
-      run,
-      workspaceFixture,
-      closeCommands,
-      primaryFailure,
-      label: commandLabel,
-      ...(lineageWorkspace === undefined ? {} : { lineageWorkspace }),
-    },
-    async (completed) => {
-      if (primaryFailure !== undefined)
-        throw workspaceFixture.retainedError(
-          `${label} verification failed; retained workspace: ${workspace}`,
-          { cause: primaryFailure },
-        );
-      const interrupted = commandInterruption?.reason();
-      if (interrupted !== undefined)
-        throw workspaceFixture.retainedError(
-          `${label} verification interrupted; retained diagnostic workspace: ${workspace}`,
-          { cause: interrupted },
-        );
-      commandInterruption?.retainWorkspaceIfInterrupted(workspaceFixture);
-      await workspaceFixture.release();
-      const releaseInterrupted = commandInterruption?.finish();
-      if (releaseInterrupted !== undefined) throw releaseInterrupted;
-      return completed;
-    },
+  let completed;
+  try {
+    completed = await completeVerifierCommandCleanup(
+      {
+        run,
+        workspaceFixture,
+        closeCommands,
+        primaryFailure,
+        label: commandLabel,
+        ...(lineageWorkspace === undefined ? {} : { lineageWorkspace }),
+        ...(platform === undefined ? {} : { platform }),
+      },
+      async (verified) => {
+        if (primaryFailure !== undefined)
+          throw workspaceFixture.retainedError(
+            `${label} verification failed; retained workspace: ${workspace}`,
+            { cause: primaryFailure },
+          );
+        const interrupted = commandInterruption?.reason();
+        if (interrupted !== undefined)
+          throw workspaceFixture.retainedError(
+            `${label} verification interrupted; retained diagnostic workspace: ${workspace}`,
+            { cause: interrupted },
+          );
+        commandInterruption?.retainWorkspaceIfInterrupted(workspaceFixture);
+        await workspaceFixture.release();
+        const releaseInterrupted = commandInterruption?.finish();
+        if (releaseInterrupted !== undefined) throw releaseInterrupted;
+        return verified;
+      },
+    );
+  } catch (cause) {
+    if (companionFixtures.length === 0) throw cause;
+    const retained = companionFixtures.map((fixture) => {
+      fixture.retain(
+        `${label} verification did not finish; retained companion workspace: ${fixture.path}`,
+      );
+      return fixture.path;
+    });
+    throw new Error(
+      `${label} verification did not finish; retained companion workspace${retained.length === 1 ? "" : "s"}: ${retained.join(", ")}`,
+      { cause },
+    );
+  }
+  await closeVerifierResources(
+    companionFixtures.map((fixture) => () => fixture.release()),
   );
+  return completed;
 };
 
 /**

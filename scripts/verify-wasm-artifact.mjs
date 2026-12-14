@@ -742,12 +742,12 @@ const primaryFailure =
 const completed = await finalizeVerifierFixtureRun({
   run,
   workspaceFixture: childTemp,
+  companionFixtures: [root],
   closeCommands: () =>
     closeVerifierResources([closeClient, closeTransport, closeCommands]),
   primaryFailure,
   label: "wasm-tools artifact",
 });
-await root.release();
 console.log(
   JSON.stringify(
     {
