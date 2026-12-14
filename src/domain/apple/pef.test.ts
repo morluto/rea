@@ -444,6 +444,227 @@ describe("apple PEF domain parser", () => {
     ]);
   });
 
+  it.each(["shared", "inside", "separate", "empty"] as const)(
+    "keeps the %s loader string range distinct from the zero-export hash slot",
+    async (mode) => {
+      const empty = mode === "empty";
+      const strings = empty ? 56 : mode === "inside" ? 82 : 80;
+      const hash = mode === "separate" ? 84 : empty ? 56 : 80;
+      const loader = Buffer.alloc(hash + 4);
+      for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
+      loader.writeUInt32BE(empty ? 0 : 1, 24);
+      loader.writeUInt32BE(strings, 36); // No relocation records.
+      loader.writeUInt32BE(strings, 40);
+      loader.writeUInt32BE(hash, 44); // Power zero still owns one hash slot.
+      if (mode === "separate") loader[80] = 0x41;
+      const result = await inspectApplePef(
+        fromBuffer(
+          applePefContainer({
+            sections: [{ sectionKind: 4, shareKind: 4, data: loader }],
+          }),
+        ),
+      );
+      expect(result.kind).toBe("apple-pef");
+      if (result.kind !== "apple-pef") return;
+      expect(
+        result.entries.some(
+          (entry) => entry.role === "section" && entry.length === loader.length,
+        ),
+      ).toBe(true);
+      if (mode === "shared" || mode === "inside") {
+        expect(result.facts.loader?.imported_libraries[0]?.name).toBeNull();
+        expect(result.limitations).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("overlaps the export hash table"),
+          ]),
+        );
+      } else {
+        expect(
+          result.facts.loader?.imported_libraries.map(({ name }) => name),
+        ).toEqual(empty ? [] : ["A"]);
+        expect(result.limitations).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    {
+      name: "equal start",
+      firstOffset: 0,
+      blocks: 1,
+      selectedBlock: 0,
+      overlap: true,
+    },
+    {
+      name: "byte offset",
+      firstOffset: 4,
+      blocks: 1,
+      selectedBlock: 0,
+      overlap: true,
+    },
+    {
+      name: "second block",
+      firstOffset: 0,
+      blocks: 2,
+      selectedBlock: 1,
+      overlap: true,
+    },
+    {
+      name: "after stream",
+      firstOffset: 0,
+      blocks: 1,
+      selectedBlock: 1,
+      overlap: false,
+    },
+    {
+      name: "zero count",
+      firstOffset: 0,
+      blocks: 0,
+      selectedBlock: 0,
+      overlap: false,
+    },
+  ])(
+    "excludes occupied relocation bytes: $name",
+    async ({ firstOffset, blocks, selectedBlock, overlap }) => {
+      const start = 92 + firstOffset;
+      const strings = start + selectedBlock * 2;
+      const hash = Math.ceil(Math.max(start + blocks * 2, strings + 2) / 4) * 4;
+      const loader = Buffer.alloc(hash + 4);
+      for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
+      loader.writeUInt32BE(1, 24); // One library, no imported symbols.
+      loader.writeUInt32BE(1, 32); // One relocation header at offset 80.
+      loader.writeUInt32BE(92, 36);
+      loader.writeUInt32BE(strings, 40);
+      loader.writeUInt32BE(hash, 44);
+      loader.writeUInt32BE(blocks, 84);
+      loader.writeUInt32BE(firstOffset, 88);
+      for (let block = 0; block < blocks; block++)
+        loader.writeUInt16BE(0x4000, start + block * 2);
+      if (!overlap) loader[strings] = 0x41;
+      const result = await inspectApplePef(
+        fromBuffer(
+          applePefContainer({
+            sections: [
+              { sectionKind: 0, shareKind: 4, data: SAMPLE_PPC_CODE },
+              { sectionKind: 4, shareKind: 4, data: loader },
+            ],
+          }),
+        ),
+      );
+      expect(result.kind).toBe("apple-pef");
+      if (result.kind !== "apple-pef") return;
+      expect(result.facts.loader?.imported_libraries[0]?.name).toBe(
+        overlap ? null : "A",
+      );
+      expect(
+        result.limitations.some((note) =>
+          note.includes("overlaps the relocation instruction"),
+        ),
+      ).toBe(overlap);
+      expect(
+        result.entries.some(
+          (entry) => entry.role === "section" && entry.length === loader.length,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each(["header", "instructions"] as const)(
+    "retains loader facts for truncated relocation %s",
+    async (part) => {
+      const loader = Buffer.alloc(100);
+      for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
+      loader.writeUInt32BE(1, 24);
+      loader.writeUInt32BE(part === "header" ? 2 : 1, 32);
+      loader.writeUInt32BE(92, 36);
+      loader.writeUInt32BE(92, 40);
+      loader.writeUInt32BE(96, 44);
+      loader.writeUInt32BE(1, 84);
+      loader.writeUInt32BE(part === "instructions" ? 1000 : 0, 88);
+      loader[92] = 0x41;
+      const result = await inspectApplePef(
+        fromBuffer(
+          applePefContainer({
+            sections: [
+              { sectionKind: 0, shareKind: 4, data: SAMPLE_PPC_CODE },
+              { sectionKind: 4, shareKind: 4, data: loader },
+            ],
+          }),
+        ),
+      );
+      expect(result.kind).toBe("apple-pef");
+      if (result.kind !== "apple-pef") return;
+      expect(result.facts.loader).not.toBeNull();
+      expect(result.facts.loader?.imported_libraries[0]?.name).toBe(
+        part === "header" ? null : "A",
+      );
+      expect(result.limitations).toEqual(
+        expect.arrayContaining([
+          part === "header"
+            ? "PEF relocation header table is truncated."
+            : "PEF relocation instruction range extends beyond the loader section.",
+        ]),
+      );
+      expect(
+        result.entries.some(
+          (entry) => entry.role === "section" && entry.length === loader.length,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each([4, 5, 7, 8])(
+    "ignores memory sizes for non-instantiated section kind %s",
+    async (sectionKind) => {
+      const data =
+        sectionKind === 4
+          ? pefLoaderSection({
+              mainSection: -1,
+              initSection: -1,
+              termSection: -1,
+              importedLibraries: [
+                { name: "InterfaceLib", importedSymbolCount: 0 },
+              ],
+              importedSymbols: [],
+              exportedSymbols: [],
+            })
+          : Buffer.from([1, 2, 3, 4]);
+      const result = await inspectApplePef(
+        fromBuffer(
+          applePefContainer({
+            instSectionCount: 0,
+            sections: [
+              {
+                sectionKind,
+                shareKind: 4,
+                totalSize: 0,
+                unpackedSize: 0,
+                data,
+              },
+            ],
+          }),
+        ),
+      );
+      expect(result.kind).toBe("apple-pef");
+      if (result.kind !== "apple-pef") return;
+      expect(result.limitations).toEqual([]);
+      expect(result.facts.sections[0]).toMatchObject({
+        total_size: 0,
+        unpacked_size: 0,
+        packed_size: data.length,
+      });
+      expect(
+        result.entries.some(
+          (entry) => entry.role === "section" && entry.length === data.length,
+        ),
+      ).toBe(true);
+      if (sectionKind === 4)
+        expect(result.facts.loader?.imported_libraries[0]?.name).toBe(
+          "InterfaceLib",
+        );
+    },
+  );
+
   it("keeps a non-UTF-8 section name inside the fallback header extent", async () => {
     // No section stores a payload, so header.bin ends at the resolved
     // name-table extent instead of the first section datum.
@@ -691,8 +912,7 @@ describe("apple PEF domain parser", () => {
       "PEF section 0 code declares packedSize 8 that differs from unpackedSize 1.",
     ]);
 
-    // Non-instantiated sections ignore totalSize (often 0), still require
-    // packedSize === unpackedSize; unknown section kinds get no size check.
+    // Non-instantiated sections ignore both memory-size fields.
     const nonInstantiatedAndUnknown = await inspectApplePef(
       fromBuffer(
         applePefContainer({
@@ -705,7 +925,7 @@ describe("apple PEF domain parser", () => {
               data: Buffer.alloc(4),
             },
             {
-              sectionKind: 7, // exception (mismatch: packed !== unpacked, totalSize 0 ignored)
+              sectionKind: 7, // exception (memory-size fields ignored)
               shareKind: 4,
               totalSize: 0,
               unpackedSize: 2,
@@ -725,7 +945,6 @@ describe("apple PEF domain parser", () => {
     expect(nonInstantiatedAndUnknown.kind).toBe("apple-pef");
     if (nonInstantiatedAndUnknown.kind !== "apple-pef") return;
     expect(nonInstantiatedAndUnknown.limitations).toEqual([
-      "PEF section 1 exception declares packedSize 4 that differs from unpackedSize 2.",
       "PEF section 2 has unknown section kind 99.",
     ]);
   });

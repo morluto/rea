@@ -406,15 +406,11 @@ const checkSectionSizes = (
           `PEF section ${index} declares totalSize ${totalSize} below unpackedSize ${unpackedSize}.`,
         );
       return;
+    // Non-instantiated sections ignore totalSize and unpackedSize.
     case "loader":
     case "debug":
     case "exception":
     case "traceback":
-      if (packedSize !== unpackedSize)
-        notes.add(
-          `PEF section ${index} ${sectionKind} declares packedSize ${packedSize} that differs from unpackedSize ${unpackedSize}.`,
-        );
-      return;
     case "unknown":
       return;
   }
@@ -532,15 +528,59 @@ const parseLoaderSection = (
     : exportHashOffset;
   const exportSymbolOffset =
     exportKeyOffset + exportedSymbolCount * PEF_EXPORTED_KEY_BYTES;
-  const stringTableEnd = [
-    exportHashOffset,
-    exportKeyOffset,
-    exportSymbolOffset,
-    relocInstrOffset,
-  ].reduce(
-    (end, start) => (start > loaderStringsOffset && start < end ? start : end),
-    loaderBytes.length,
+  const stringRange: {
+    end: number;
+    overlap?: { name: string; start: number; end: number };
+  } = { end: loaderBytes.length };
+  const excludeTable = (start: number, end: number, name: string): void => {
+    if (end <= start) return;
+    if (start <= loaderStringsOffset && loaderStringsOffset < end) {
+      stringRange.overlap ??= { name, start, end };
+      stringRange.end = loaderStringsOffset;
+    } else if (start >= loaderStringsOffset && start < stringRange.end) {
+      stringRange.end = start;
+    }
+  };
+  excludeTable(
+    0,
+    importedTablesEnd,
+    "imported library, imported symbol and relocation header tables",
   );
+  excludeTable(exportHashOffset, exportKeyOffset, "export hash table");
+  excludeTable(exportKeyOffset, exportSymbolOffset, "export key table");
+  excludeTable(
+    exportSymbolOffset,
+    exportSymbolOffset + exportedSymbolCount * PEF_EXPORTED_SYMBOL_BYTES,
+    "export symbol table",
+  );
+  const relocationHeadersOffset =
+    PEF_LOADER_HEADER_BYTES +
+    importedLibraryCount * PEF_IMPORTED_LIBRARY_BYTES +
+    totalImportedSymbolCount * PEF_IMPORTED_SYMBOL_BYTES;
+  const availableRelocationHeaders = Math.min(
+    relocSectionCount,
+    Math.floor(
+      Math.max(0, loaderBytes.length - relocationHeadersOffset) /
+        PEF_RELOC_HEADER_BYTES,
+    ),
+  );
+  if (availableRelocationHeaders < relocSectionCount)
+    notes.add("PEF relocation header table is truncated.");
+  for (let index = 0; index < availableRelocationHeaders; index++) {
+    const header = relocationHeadersOffset + index * PEF_RELOC_HEADER_BYTES;
+    // Counts are 16-bit blocks; offsets are bytes relative to the instruction area.
+    const blocks = loaderReader.u32(header + 4);
+    if (blocks === 0) continue;
+    const start = relocInstrOffset + loaderReader.u32(header + 8);
+    const end = start + blocks * 2;
+    if (start > loaderBytes.length || end > loaderBytes.length)
+      notes.add(
+        "PEF relocation instruction range extends beyond the loader section.",
+      );
+    excludeTable(start, end, "relocation instruction");
+  }
+  const stringTableEnd = stringRange.end;
+  const overlappingTable = stringRange.overlap;
   const stringTable = stringTableValid
     ? loaderBytes.subarray(loaderStringsOffset, stringTableEnd)
     : Buffer.alloc(0);
@@ -549,9 +589,9 @@ const parseLoaderSection = (
       `PEF loader string table offset ${loaderStringsOffset} is outside the ${loaderBytes.length}-byte loader section body.`,
     );
   if (stringTableValid && hasNames) {
-    if (loaderStringsOffset < importedTablesEnd)
+    if (overlappingTable !== undefined)
       notes.add(
-        `PEF loader string table offset ${loaderStringsOffset} overlaps the imported library, imported symbol and relocation header tables ending at ${importedTablesEnd}.`,
+        `PEF loader string table offset ${loaderStringsOffset} overlaps the ${overlappingTable.name} range ${overlappingTable.start}..${overlappingTable.end}.`,
       );
     if (exportedSymbolCount > 0 && exportHashOffset < loaderStringsOffset)
       notes.add(
