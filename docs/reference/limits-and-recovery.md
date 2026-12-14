@@ -603,9 +603,8 @@ publication uses:
   when it never held it, such as a provider source the session released.
   `omitted_count` counts every identity and `omitted` lists up to 64 of them.
 - `recovery` names the option that keeps them: rerun the same command with
-  `--evidence_output <new-bundle-path>` to save the record together with every
-  source it cites. That rerun is a new observation and may differ, so the note
-  never claims a historical source can be reproduced.
+  `--evidence_output <new-bundle-path>` to save the next result and the linked
+  records available to that run. The new observation may differ.
 
 The record's bytes, its Evidence ID and its `--filter-output` paths are
 unchanged: the note is a sibling of the record, never a field inside it, and
@@ -615,8 +614,8 @@ the note already either carry the sources or say where they are. The note's own
 bytes count against the agent result budget, so a record that fits only without
 them takes the over-budget delivery instead, whose bundle or cache file holds
 the sources. Stored Evidence stays strict: a reader separates this one field
-before authenticating, so a saved `--json` result still works as an
-`evidence-file` source. A record that already embeds every source it cites, as
+before authenticating. Use the same `--json` document as an inline Evidence
+input or save it as an `evidence-file` source. A record that already embeds every source it cites, as
 `inspect-artifact` does, carries no note.
 
 A failure's `details.partial_observation`, when it is the complete

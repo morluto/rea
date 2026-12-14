@@ -24,6 +24,7 @@ import {
   unsupportedEvidenceFormatError,
 } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
+import { withoutDeliveryNote } from "../../domain/sourceClosure.js";
 import {
   createEvidence,
   evidenceLocalTarget,
@@ -577,7 +578,7 @@ const authenticateEvidence = (
   path: readonly (string | number)[],
   input: unknown,
 ): Result<Evidence, AnalysisError> => {
-  const parsed = safeParseEvidence(value);
+  const parsed = safeParseEvidence(withoutDeliveryNote(value));
   if (parsed.ok) return parsed;
   const cause = parsed.error;
   if (isUnsupportedEvidenceFormat(cause))

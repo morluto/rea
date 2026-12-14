@@ -48,6 +48,11 @@ export const sourceClosureSchema = z.union([
 /** The field a CLI one-shot delivery carries its source note in. */
 export const SOURCE_CLOSURE_FIELD = "source_closure";
 
+/** One-shot delivery may annotate the canonical record with source availability. */
+export const evidenceDeliverySchema = evidenceSchema.safeExtend({
+  [SOURCE_CLOSURE_FIELD]: sourceClosureSchema.exactOptional(),
+});
+
 /**
  * Separate the delivery note from a caller-supplied document, so a saved
  * `--json` result is still Evidence. Only this repository's own delivery shape

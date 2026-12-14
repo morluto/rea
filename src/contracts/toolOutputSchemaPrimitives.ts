@@ -7,10 +7,7 @@ import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
 
 import { analysisProfileSchema } from "../domain/analysisProfile.js";
-import {
-  evidenceSchema,
-  validateAnalysisProfileProvider,
-} from "../domain/evidence.js";
+import { validateAnalysisProfileProvider } from "../domain/evidence.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import {
   PROVIDER_REJECTION_CODES,
@@ -27,18 +24,14 @@ import {
   objcClassImportIdentitySchema,
 } from "../domain/native/objcSwiftMetadata.js";
 import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "./sessionStatusContract.js";
-import { sourceClosureSchema } from "../domain/sourceClosure.js";
+import { evidenceDeliverySchema } from "../domain/sourceClosure.js";
 
 /** Specialize the single normalized result inside a complete Evidence record. */
 export const evidenceResultOf = <Schema extends z.ZodType>(schema: Schema) =>
   z
     .strictObject({
-      ...evidenceSchema.shape,
+      ...evidenceDeliverySchema.shape,
       normalized_result: schema,
-      // A CLI one-shot delivery that wrote no bundle says here what it holds
-      // of the sources its record cites; MCP retains them in its session and
-      // never delivers the field.
-      source_closure: sourceClosureSchema.optional(),
     })
     .superRefine(validateAnalysisProfileProvider);
 

@@ -30,7 +30,7 @@ const SOURCE_CLOSURE_RECOVERY =
  * them beside the record, and keep the rerun caveat.
  */
 const DELIVERED_SOURCE_CLOSURE_RECOVERY =
-  "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save this record together with every source it cites; that is a new observation and may differ.";
+  "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save the next result and its available linked records. This is a new observation and may differ.";
 
 /** What a failed one-shot delivery holds for one record its observation cites. */
 export type SourceClosureOmission = {

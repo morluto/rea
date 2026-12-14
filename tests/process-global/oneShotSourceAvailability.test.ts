@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 
 import type { UndeliveredSourceClosure } from "../../src/application/AnalysisEvidenceSources.js";
 import { readEvidenceFileSource } from "../../src/application/analysisView/evidenceFileSource.js";
+import { inspectAnalysisView } from "../../src/application/analysisView/AnalysisViewService.js";
 import { registerNativeFunctionMatchingCommands } from "../../src/cli/nativeFunctionMatchingCommands.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
@@ -138,7 +139,7 @@ it("names the cited sources a default one-shot delivery does not carry", async (
   expect(parseEvidence(record).evidence_id).toBe(bundled.evidence_id);
 });
 
-it("reads a saved annotated result back as the Evidence it carries", async () => {
+it("reads an annotated delivery through the file and inline Evidence sources", async () => {
   const input = await fixture();
   const { stdout } = await runMatching(input);
   const saved = join(input.root, "saved.json");
@@ -147,6 +148,16 @@ it("reads a saved annotated result back as the Evidence it carries", async () =>
   const read = await readEvidenceFileSource(saved);
   if (!read.ok) throw new Error(JSON.stringify(read.error));
   expect(read.value.evidence_id).toBe(delivered.evidence_id);
+
+  const viewed = await inspectAnalysisView({
+    source: { kind: "inline", evidence: delivered },
+    view: { kind: "evidence-json" },
+  });
+  if (!viewed.ok) throw new Error(JSON.stringify(viewed.error));
+  expect(viewed.value.normalized_result).toMatchObject({
+    kind: "evidence-json",
+    parent_evidence_id: delivered.evidence_id,
+  });
 });
 
 it("publishes every cited source through a requested bundle without the note", async () => {

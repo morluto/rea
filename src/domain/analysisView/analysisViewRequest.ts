@@ -59,7 +59,7 @@ import {
   javascriptFactGroupsViewRequestSchema,
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
-import { evidenceSchema } from "../evidence.js";
+import { evidenceDeliverySchema } from "../sourceClosure.js";
 import { declareEvidenceReferenceAlternative } from "../evidenceInputContract.js";
 import { apiSurfaceViewSchema } from "./apiSurfaceSchema.js";
 import { evmViewRequestSchema } from "./evmInterfaceView.js";
@@ -181,7 +181,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
 // before admission. Advertise the owning Evidence contract in both dialects.
 const inlineEvidenceInputSchema = z.unknown().nonoptional();
 inlineEvidenceInputSchema._zod.processJSONSchema =
-  evidenceSchema._zod.processJSONSchema;
+  evidenceDeliverySchema._zod.processJSONSchema;
 
 /** Unauthenticated inline input, an exact same-session retained reference, or one local Evidence file. */
 export const analysisViewSourceSchema = declareEvidenceReferenceAlternative(
