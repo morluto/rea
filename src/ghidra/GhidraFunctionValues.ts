@@ -19,7 +19,10 @@ import {
   nativeDataTypeSchema,
   NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
-import { nativeDataTypeReferencesSchema } from "../domain/native/nativeDataTypeReferences.js";
+import {
+  nativeDataTypeReferencesSchema,
+  nativeTypeReferenceCursorSchema,
+} from "../domain/native/nativeDataTypeReferences.js";
 import {
   DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
   DEFAULT_NATIVE_TYPE_REFERENCE_PAGE,
@@ -118,11 +121,7 @@ const inputSchemas = {
         .min(1)
         .max(MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE)
         .default(DEFAULT_NATIVE_TYPE_REFERENCE_PAGE),
-      cursor: z
-        .string()
-        .regex(/^[0-9]{1,9}$/u)
-        .nullable()
-        .default(null),
+      cursor: nativeTypeReferenceCursorSchema.nullable().default(null),
     })
     .strict(),
   inspect_native_instruction: z

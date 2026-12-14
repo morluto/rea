@@ -1187,10 +1187,61 @@ struct rea_after { char c; int i; };`;
         });
         assert.equal(paged.references.length, 1);
         assert.equal(paged.total_references, whole.total_references);
-        assert.equal(
-          paged.next_cursor,
-          whole.total_references > 1 ? "1" : null,
+        assert.ok(whole.total_references > 1);
+        assert.match(paged.next_cursor, /^tr1:[0-9a-f]{64}:[0-9a-f]{64}:1$/u);
+        const combined = [...paged.references];
+        let cursor = paged.next_cursor;
+        while (cursor !== null) {
+          const next = await first.call("find_native_type_references", {
+            type: sessionType,
+            limit: 2,
+            cursor,
+          });
+          combined.push(...next.references);
+          cursor = next.next_cursor;
+        }
+        assert.deepEqual(combined, whole.references);
+        await first.refused(
+          "find_native_type_references",
+          {
+            type: sessionType,
+            field: "flags",
+            cursor: paged.next_cursor,
+          },
+          "cursor",
         );
+        await first.refused(
+          "find_native_type_references",
+          {
+            type: sessionType,
+            max_functions: 1,
+            cursor: paged.next_cursor,
+          },
+          "cursor",
+        );
+        await first.call("annotate_native_function", {
+          procedure: clearProcedure,
+          signature: "void clear(void)",
+        });
+        try {
+          await first.refused(
+            "find_native_type_references",
+            {
+              type: sessionType,
+              cursor: paged.next_cursor,
+            },
+            "cursor",
+          );
+          const restarted = await first.call("find_native_type_references", {
+            type: sessionType,
+          });
+          assert.ok(restarted.references.length > 0);
+        } finally {
+          await first.call("annotate_native_function", {
+            procedure: clearProcedure,
+            signature: cleared.annotations.signature,
+          });
+        }
         assert.match(
           (
             await first.refused(

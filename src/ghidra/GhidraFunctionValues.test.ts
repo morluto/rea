@@ -1,3 +1,4 @@
+import { TYPE_REFERENCE_CURSOR } from "../domain/native/nativeDataTypeReferences.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -1610,4 +1611,30 @@ describe("Ghidra instruction reference MMIO attribution", () => {
       expect("incoming_references" in result).toBe(incoming !== undefined);
     }
   });
+});
+
+it("carries opaque type-reference cursors without interpreting their binding", () => {
+  const input = {
+    type: "/rea_caller_defined/session",
+    cursor: TYPE_REFERENCE_CURSOR,
+  };
+  expect(
+    parseGhidraFunctionInput("find_native_type_references", input),
+  ).toMatchObject({
+    ok: true,
+    value: { cursor: TYPE_REFERENCE_CURSOR },
+  });
+  expect(
+    parseGhidraFunctionInput("find_native_type_references", {
+      ...input,
+      cursor: "1",
+    }).ok,
+  ).toBe(false);
+  const reply = sessionMaskReferences();
+  expect(
+    parseGhidraFunctionResult(
+      "find_native_type_references",
+      jsonValueSchema.parse({ ...reply, next_cursor: TYPE_REFERENCE_CURSOR }),
+    ).ok,
+  ).toBe(true);
 });

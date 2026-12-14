@@ -9,6 +9,11 @@ import {
 } from "../analysisResourceLimits.js";
 import { nativeDataTypeSchema } from "./nativeDataType.js";
 
+/** Opaque continuation bound to one session, revision, query, controls and observed result. */
+export const nativeTypeReferenceCursorSchema = z
+  .string()
+  .regex(/^tr1:[0-9a-f]{64}:[0-9a-f]{64}:(?:0|[1-9][0-9]{0,8})$/u);
+
 /** Select one database type, optionally one member, and how far to look for its uses. */
 export const nativeDataTypeReferencesInputSchema = z.strictObject({
   type: z
@@ -53,11 +58,11 @@ export const nativeDataTypeReferencesInputSchema = z.strictObject({
     .describe(
       `Most references on this page (default ${String(DEFAULT_NATIVE_TYPE_REFERENCE_PAGE)})`,
     ),
-  cursor: z
-    .string()
-    .regex(/^[0-9]{1,9}$/u)
+  cursor: nativeTypeReferenceCursorSchema
     .optional()
-    .describe("next_cursor from the same query"),
+    .describe(
+      "next_cursor from the same session, analysis revision, query and decompilation controls; page size may change",
+    ),
   document: z.string().optional(),
 });
 
@@ -108,10 +113,7 @@ export const nativeDataTypeReferencesSchema = z
       }),
     ),
     total_references: z.int().nonnegative(),
-    next_cursor: z
-      .string()
-      .regex(/^[0-9]{1,9}$/u)
-      .nullable(),
+    next_cursor: nativeTypeReferenceCursorSchema.nullable(),
     coverage: z.strictObject({
       listing_searched: z
         .boolean()
@@ -215,3 +217,88 @@ export const nativeDataTypeReferencesSchema = z
         message: "A page cannot hold more references than the total",
       });
   });
+
+/** Collected facts from an interrupted search, not a resumable page or a complete result. */
+export const nativeTypeReferencesPartialSchema = z
+  .strictObject({
+    kind: z.literal("native-type-reference-partial"),
+    operation: z.literal("find_native_type_references"),
+    type: nativeDataTypeReferencesSchema.shape.type,
+    field: nativeDataTypeReferencesSchema.shape.field,
+    references: nativeDataTypeReferencesSchema.shape.references.max(
+      MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE,
+    ),
+    total_references: z.null(),
+    next_cursor: z.null(),
+    observed_references: z.int().nonnegative(),
+    omitted_observed_references: z.int().nonnegative(),
+    coverage: z.strictObject({
+      stage: z.enum([
+        "listing",
+        "signatures",
+        "discovery",
+        "decompilation",
+        "completed",
+      ]),
+      listing_searched: z.boolean(),
+      signature_functions: z.int().nonnegative().nullable(),
+      candidate_functions: z.int().nonnegative().nullable(),
+      functions_examined: z.int().nonnegative(),
+      functions_skipped_budget: z.int().nonnegative(),
+      functions_failed: z.int().nonnegative(),
+      functions_unexamined: z.int().nonnegative().nullable(),
+      failed_functions:
+        nativeDataTypeReferencesSchema.shape.coverage.shape.failed_functions,
+      max_functions: z.int().positive(),
+      complete: z.literal(false),
+    }),
+    limitations: z.array(z.string()),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.references.length + value.omitted_observed_references !==
+      value.observed_references
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["observed_references"],
+        message:
+          "Returned and omitted rows must account for every collected reference",
+      });
+    const c = value.coverage;
+    if (
+      c.candidate_functions !== null &&
+      (c.functions_unexamined === null ||
+        c.functions_examined +
+          c.functions_skipped_budget +
+          c.functions_failed +
+          c.functions_unexamined !==
+          c.candidate_functions)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["coverage", "candidate_functions"],
+        message:
+          "Completed, failed, budget-skipped and unexamined functions must account for the known candidates",
+      });
+    if (c.candidate_functions === null && c.functions_unexamined !== null)
+      context.addIssue({
+        code: "custom",
+        path: ["coverage", "functions_unexamined"],
+        message:
+          "Unexamined candidate count is unknown until candidate discovery completes",
+      });
+    if (
+      c.failed_functions.length !==
+      Math.min(c.functions_failed, MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["coverage", "failed_functions"],
+        message:
+          "Failed candidates must retain their available failure descriptions",
+      });
+  });
+export type NativeTypeReferencesPartial = z.infer<
+  typeof nativeTypeReferencesPartialSchema
+>;

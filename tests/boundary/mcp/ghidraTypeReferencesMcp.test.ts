@@ -6,7 +6,11 @@ import {
 } from "../../../src/domain/jsonValue.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
-import { sessionMaskReferences } from "../../../src/domain/native/nativeDataTypeReferences.fixture.js";
+import {
+  sessionMaskReferences,
+  interruptedSessionMaskReferences,
+  TYPE_REFERENCE_CURSOR,
+} from "../../../src/domain/native/nativeDataTypeReferences.fixture.js";
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
 
 const TYPE = "/rea_caller_defined/session";
@@ -250,6 +254,98 @@ it("refuses out-of-range budgets and malformed cursors before the bridge", async
       expect(parseMcpToolError(reply).error.category).toBe("invalid_input");
     }
     expect(harness.calls).not.toContain("find_native_type_references");
+  } finally {
+    await harness.close();
+  }
+});
+
+it("delivers interrupted type-reference observations without claiming complete coverage", async () => {
+  const partial = interruptedSessionMaskReferences();
+  const harness = await connectGhidraMcp(
+    "ghidra-type-reference-partial",
+    (requested, input) =>
+      Promise.resolve(
+        requested === "find_native_type_references"
+          ? err(
+              new GhidraSessionError(
+                "remote",
+                "Stopped after one candidate",
+                {},
+                {
+                  remoteCode: "request_cancelled",
+                  partialObservation: partial,
+                },
+              ),
+            )
+          : ok(ghidraFixtureResult(requested, input)),
+      ),
+  );
+  try {
+    const reply = await harness.mcp.callTool({
+      name: "find_native_type_references",
+      arguments: { type: TYPE },
+    });
+    expect(parseMcpToolError(reply).error).toMatchObject({
+      code: "cancelled",
+      details: { partial_observation: partial },
+    });
+    expect(
+      (
+        await harness.mcp.callTool({
+          name: "procedure_info",
+          arguments: { procedure: "0x401000" },
+        })
+      ).isError,
+    ).not.toBe(true);
+  } finally {
+    await harness.close();
+  }
+});
+
+it.each([
+  {
+    code: "type_reference_cursor_mismatch",
+    arguments: { type: TYPE, cursor: TYPE_REFERENCE_CURSOR },
+    result: "invalid_request",
+    retry: false,
+  },
+  {
+    code: "type_reference_analysis_changed",
+    arguments: { type: TYPE },
+    result: "capability_unavailable",
+    retry: true,
+  },
+])("reports $code with actionable query recovery", async (scenario) => {
+  const harness = await connectGhidraMcp(
+    "ghidra-type-reference-recovery",
+    (requested, input) =>
+      Promise.resolve(
+        requested === "find_native_type_references"
+          ? err(
+              new GhidraSessionError(
+                "remote",
+                "Controlled query change",
+                {},
+                { remoteCode: scenario.code },
+              ),
+            )
+          : ok(ghidraFixtureResult(requested, input)),
+      ),
+  );
+  try {
+    const reply = await harness.mcp.callTool({
+      name: "find_native_type_references",
+      arguments: scenario.arguments,
+    });
+    const { error } = parseMcpToolError(reply);
+    expect(error.code).toBe(scenario.result);
+    expect(error.retryable).toBe(scenario.retry);
+    expect(error.remediation.action).not.toContain("schema");
+    if (scenario.retry) expect(error.details).not.toHaveProperty("issues");
+    else
+      expect(error.details?.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path: ["cursor"] })]),
+      );
   } finally {
     await harness.close();
   }

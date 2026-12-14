@@ -124,7 +124,11 @@ and the first 16 are named in `coverage.failed_functions` with Ghidra's reason;
 a `decompile_timed_out` entry recovers by raising
 `ghidra.decompile_timeout_seconds`.
 `limit` (default 100, at most 1000) sizes a page of rows; `next_cursor`
-continues. See [type and field references](../providers/ghidra-provider.md#type-and-field-references).
+continues with an opaque cursor bound to the session, analysis revision,
+query, decompilation controls and result. After a cursor refusal, repeat
+without the cursor. Cancellation returns observed rows in
+`details.partial_observation` with unknown totals and explicit omitted-row and
+unexamined-function counts. See [type and field references](../providers/ghidra-provider.md#type-and-field-references).
 
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).

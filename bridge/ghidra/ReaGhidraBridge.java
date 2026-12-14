@@ -774,7 +774,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             case "procedure_references" -> procedureReferences(request.params);
             case "resolve_containing_procedure" -> containingProcedure(request.params);
             case "inspect_native_data_type" -> inspectNativeDataType(request.params);
-            case "find_native_type_references" -> findNativeTypeReferences(request.params);
+            case "find_native_type_references" -> findNativeTypeReferences(request.params, descriptor);
             case "inspect_native_instruction" -> inspectNativeInstruction(request.params, true);
             case "resolve_native_call_targets" -> resolveNativeCallTargets(request.params);
             case "xrefs" -> xrefs(request.params);
@@ -2311,7 +2311,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
      * adds their callers and functions holding typed data of the type. The
      * decompilation budget is shared and coverage reports what it skipped.
      */
-    private JsonObject findNativeTypeReferences(JsonObject params) throws Exception {
+    private JsonObject findNativeTypeReferences(JsonObject params, SessionDescriptor descriptor) throws Exception {
         requireKeys(params, Set.of("document", "type", "field", "procedure", "discover_types", "max_functions", "limit", "cursor"));
         requireDocument(params);
         String typePath = requireString(params, "type");
@@ -2320,13 +2320,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean discover = requireBoolean(params, "discover_types");
         int maxFunctions = requireBoundedInteger(params, "max_functions", 1, MAX_TYPE_REFERENCE_FUNCTIONS);
         int limit = requireBoundedInteger(params, "limit", 1, MAX_TYPE_REFERENCE_PAGE);
-        String cursor = optionalString(params, "cursor");
-        int offset = 0;
-        if (cursor != null) {
-            if (!cursor.matches("[0-9]{1,9}"))
-                throw new RequestFailure("invalid_request", "cursor must be a next_cursor value from the same query");
-            offset = Integer.parseInt(cursor);
-        }
+        TypeReferenceCursor cursor = parseTypeReferenceCursor(optionalString(params, "cursor"));
+        int offset = cursor == null ? 0 : cursor.offset();
         DataType selected = currentProgram.getDataTypeManager().getDataType(typePath);
         if (selected == null)
             throw new RequestFailure("data_type_not_found", "type " + typePath + " is not a category path the analysis database holds");
@@ -2344,137 +2339,267 @@ public final class ReaGhidraBridge extends HeadlessScript {
                         ? "" : ", which is a " + dataTypeKind(target) + " type without named members")
             );
         Function scope = procedureSelector == null ? null : resolveProcedure(procedureSelector);
-        Map<String, TypeReferenceRow> rows = new LinkedHashMap<>();
+        long revision = currentProgram.getModificationNumber();
+        String queryBinding = typeReferenceQueryBinding(params, descriptor, selected, scope, revision);
+        if (cursor != null && !cursor.query().equals(queryBinding))
+            throw new RequestFailure("type_reference_cursor_mismatch", "Type-reference cursor belongs to another session, analysis revision, query or decompilation control");
+        TypeReferenceProgress progress = new TypeReferenceProgress();
+        try {
 
-        // Defined data whose type, or a component of it, is the selected type.
-        ListAccumulator<LocationReference> listing = new ListAccumulator<>();
-        FieldMatcher matcher = fieldName == null
-            ? new FieldMatcher(target) : new FieldMatcher(target, fieldName);
-        ReferenceUtils.findDataTypeMatchesInDefinedData(
-            listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
-        for (LocationReference reference : listing) {
+            // Defined data whose type, or a component of it, is the selected type.
+            ListAccumulator<LocationReference> listing = new ListAccumulator<>() {
+                @Override public void add(LocationReference reference) {
+                    super.add(reference);
+                    recordListingTypeReference(progress.rows, reference, scope, fieldName, selected);
+                }
+            };
+            FieldMatcher matcher = fieldName == null
+                ? new FieldMatcher(target) : new FieldMatcher(target, fieldName);
+            ReferenceUtils.findDataTypeMatchesInDefinedData(
+                listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
             monitor.checkCancelled();
-            Address address = reference.getLocationOfUse();
-            if (Address.NO_ADDRESS.equals(address) || Address.EXT_FROM_ADDRESS.equals(address)) continue;
-            Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
-            if (scope != null && !scope.getBody().contains(address)) continue;
-            String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
-                ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
-            addTypeReference(rows, new TypeReferenceRow(address, containing, listingTypeReferenceAccess(reference), matched, "listing-typed-data"));
-        }
+            progress.listingComplete = true;
+            progress.stage = "signatures";
 
-        // Functions whose applied signature or variables use the type.
-        List<Function> signatureFunctions = new ArrayList<>();
-        Set<Function> signatureSet = new HashSet<>();
-        Iterable<Function> functions = scope == null ? currentProgram.getFunctionManager().getFunctions(true) : List.of(scope);
-        for (Function function : functions) {
-            monitor.checkCancelled();
-            if (function.isThunk()) continue;
-            boolean returns = usesType(function.getReturnType(), declared);
-            boolean uses = returns;
-            for (Variable variable : function.getAllVariables()) {
-                if (!usesType(variable.getDataType(), declared)) continue;
-                uses = true;
-                if (fieldName == null)
-                    addTypeReference(rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
-            }
-            if (fieldName == null && returns)
-                addTypeReference(rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
-            if (uses) {
-                signatureFunctions.add(function);
-                signatureSet.add(function);
-            }
-        }
-
-        // Decompilation candidates: signature users first, then discovered ones.
-        Set<Function> candidates = new LinkedHashSet<>(signatureFunctions);
-        if (scope != null) candidates.add(scope);
-        if (discover && scope == null) {
-            TreeSet<Function> discovered = new TreeSet<>(Comparator.comparing(Function::getEntryPoint));
-            for (Function function : signatureFunctions) {
+            // Functions whose applied signature or variables use the type.
+            Iterable<Function> functions = scope == null ? currentProgram.getFunctionManager().getFunctions(true) : List.of(scope);
+            for (Function function : functions) {
                 monitor.checkCancelled();
-                for (Function caller : function.getCallingFunctions(monitor))
-                    if (!caller.isThunk() && !caller.isExternal()) discovered.add(caller);
+                if (function.isThunk()) continue;
+                boolean returns = usesType(function.getReturnType(), declared);
+                boolean uses = returns;
+                for (Variable variable : function.getAllVariables()) {
+                    if (!usesType(variable.getDataType(), declared)) continue;
+                    uses = true;
+                    if (fieldName == null)
+                        addTypeReference(progress.rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
+                }
+                if (fieldName == null && returns)
+                    addTypeReference(progress.rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
+                if (uses) {
+                    progress.signatureFunctions.add(function);
+                    progress.signatureSet.add(function);
+                }
             }
-            for (LocationReference reference : listing) {
-                Function containing = currentProgram.getFunctionManager().getFunctionContaining(reference.getLocationOfUse());
-                if (containing != null && !containing.isThunk()) discovered.add(containing);
-            }
-            candidates.addAll(discovered);
-        }
-        int examined = 0;
-        int skipped = 0;
-        int failed = 0;
-        List<TypeReferenceFailure> failures = new ArrayList<>();
-        for (Function function : candidates) {
-            monitor.checkCancelled();
-            if (examined + failed >= maxFunctions) {
-                skipped++;
-                continue;
-            }
-            DecompileResults results;
-            TypeReferenceFailure failure = null;
-            try {
-                results = decompile(function);
-                if (results == null || results.getCCodeMarkup() == null)
-                    failure = new TypeReferenceFailure(function, "no_decompilation",
-                        function.getBody().isEmpty() ? "Ghidra has no function body to decompile."
-                            : "Ghidra completed decompilation without returning C markup.");
-            } catch (RequestFailure decompileFailure) {
-                // Cancellation and other request failures still end the query.
-                if (!decompileFailure.code.equals("decompile_failed") && !decompileFailure.code.equals("decompile_timed_out"))
-                    throw decompileFailure;
-                results = null;
-                failure = new TypeReferenceFailure(function, decompileFailure.code, decompileFailure.getMessage().strip());
-            }
-            if (failure != null) {
-                failed++;
-                if (failures.size() < MAX_TYPE_REFERENCE_FAILURES) failures.add(failure);
-                continue;
-            }
-            examined++;
-            String source = signatureSet.contains(function) ? "function-signature"
-                : function.equals(scope) ? "requested-procedure" : "decompiler-discovered";
-            collectDecompiledTypeReferences(rows, results, function, selected, declared, target, fieldName, source);
-        }
 
-        List<TypeReferenceRow> ordered = new ArrayList<>(rows.values());
-        ordered.sort(Comparator.comparing(TypeReferenceRow::address)
-            .thenComparing(TypeReferenceRow::source)
-            .thenComparing(TypeReferenceRow::matched)
-            .thenComparing(TypeReferenceRow::access));
-        if (offset > ordered.size())
-            throw new RequestFailure("invalid_request", "cursor is past the end of this query's references; repeat without cursor");
-        JsonArray references = new JsonArray();
-        int end = Math.min(ordered.size(), offset + limit);
-        for (TypeReferenceRow row : ordered.subList(offset, end)) {
-            JsonObject item = new JsonObject();
-            item.addProperty("address", canonicalAddress(row.address()));
-            if (row.function() == null) item.add("procedure", JsonNull.INSTANCE);
-            else {
-                JsonObject procedure = new JsonObject();
-                procedure.addProperty("name", row.function().getName(true));
-                procedure.addProperty("address", canonicalAddress(row.function().getEntryPoint()));
-                item.add("procedure", procedure);
+            // Decompilation candidates: signature users first, then discovered ones.
+            progress.signaturesComplete = true;
+            progress.stage = "discovery";
+            progress.candidates.addAll(progress.signatureFunctions);
+            if (scope != null) progress.candidates.add(scope);
+            if (discover && scope == null) {
+                TreeSet<Function> discovered = new TreeSet<>(Comparator.comparing(Function::getEntryPoint));
+                for (Function function : progress.signatureFunctions) {
+                    monitor.checkCancelled();
+                    for (Function caller : function.getCallingFunctions(monitor))
+                        if (!caller.isThunk() && !caller.isExternal()) discovered.add(caller);
+                }
+                for (LocationReference reference : listing) {
+                    Function containing = currentProgram.getFunctionManager().getFunctionContaining(reference.getLocationOfUse());
+                    if (containing != null && !containing.isThunk()) discovered.add(containing);
+                }
+                progress.candidates.addAll(discovered);
             }
-            item.addProperty("access", row.access());
-            item.addProperty("matched", row.matched());
-            item.addProperty("source", row.source());
-            references.add(item);
+            progress.candidatesComplete = true;
+            progress.stage = "decompilation";
+            monitor.initialize(progress.candidates.size());
+            for (Function function : progress.candidates) {
+                monitor.checkCancelled();
+                if (progress.examined + progress.failed >= maxFunctions) {
+                    progress.skipped++;
+                    continue;
+                }
+                DecompileResults results;
+                TypeReferenceFailure failure = null;
+                try {
+                    results = decompile(function);
+                    if (results == null || results.getCCodeMarkup() == null)
+                        failure = new TypeReferenceFailure(function, "no_decompilation",
+                            function.getBody().isEmpty() ? "Ghidra has no function body to decompile."
+                                : "Ghidra completed decompilation without returning C markup.");
+                } catch (RequestFailure decompileFailure) {
+                    // Cancellation and other request failures still end the query.
+                    if (!decompileFailure.code.equals("decompile_failed") && !decompileFailure.code.equals("decompile_timed_out"))
+                        throw decompileFailure;
+                    results = null;
+                    failure = new TypeReferenceFailure(function, decompileFailure.code, decompileFailure.getMessage().strip());
+                }
+                if (failure != null) {
+                    progress.failed++;
+                    if (progress.failures.size() < MAX_TYPE_REFERENCE_FAILURES) progress.failures.add(failure);
+                    continue;
+                }
+                String source = progress.signatureSet.contains(function) ? "function-signature"
+                    : function.equals(scope) ? "requested-procedure" : "decompiler-discovered";
+                collectDecompiledTypeReferences(progress.rows, results, function, selected, declared, target, fieldName, source);
+                progress.examined++;
+                monitor.setProgress(progress.examined + progress.failed + progress.skipped);
+            }
+
+            progress.stage = "completed";
+            monitor.checkCancelled();
+        } catch (CancelledException cancelled) {
+            throw new RequestFailure("request_cancelled", "Type-reference search was cancelled")
+                .withPartialResult(typeReferencePartial(selected, fieldName, progress, limit, maxFunctions));
+        } catch (RequestFailure failure) {
+            if (failure.code.equals("request_cancelled") || failure.code.equals("decompile_cancelled"))
+                throw failure.withPartialResult(typeReferencePartial(selected, fieldName, progress, limit, maxFunctions));
+            throw failure;
         }
+        List<TypeReferenceRow> ordered = orderedTypeReferences(progress.rows);
         JsonObject type = new JsonObject();
         type.addProperty("id", selected.getPathName());
         type.addProperty("name", selected.getName());
         type.addProperty("kind", dataTypeKind(selected));
         JsonObject coverage = new JsonObject();
         coverage.addProperty("listing_searched", true);
-        coverage.addProperty("signature_functions", signatureFunctions.size());
+        coverage.addProperty("signature_functions", progress.signatureFunctions.size());
         coverage.addProperty("discovery", !discover ? "not-requested" : scope != null ? "not-applicable" : "ran");
-        coverage.addProperty("candidate_functions", candidates.size());
-        coverage.addProperty("functions_examined", examined);
-        coverage.addProperty("functions_skipped_budget", skipped);
-        coverage.addProperty("functions_failed", failed);
-        JsonArray failedFunctions = new JsonArray();
+        coverage.addProperty("candidate_functions", progress.candidates.size());
+        coverage.addProperty("functions_examined", progress.examined);
+        coverage.addProperty("functions_skipped_budget", progress.skipped);
+        coverage.addProperty("functions_failed", progress.failed);
+        JsonArray failedFunctions = typeReferenceFailures(progress.failures);
+        coverage.add("failed_functions", failedFunctions);
+        coverage.addProperty("max_functions", maxFunctions);
+        coverage.addProperty("complete", progress.skipped == 0 && progress.failed == 0);
+        if (currentProgram.getModificationNumber() != revision)
+            throw new RequestFailure("type_reference_analysis_changed", "Ghidra analysis changed during the type-reference query");
+        String resultBinding = typeReferenceResultBinding(ordered, coverage);
+        if (cursor != null && !cursor.result().equals(resultBinding))
+            throw new RequestFailure("type_reference_cursor_mismatch", "Type-reference observations changed since the previous page");
+        if (offset > ordered.size())
+            throw new RequestFailure("invalid_request", "cursor is past the end of this query's references; repeat without cursor");
+        JsonArray references = new JsonArray();
+        int end = Math.min(ordered.size(), offset + limit);
+        for (TypeReferenceRow row : ordered.subList(offset, end)) references.add(typeReferenceJson(row));
+        JsonObject result = new JsonObject();
+        result.add("type", type);
+        result.add("field", fieldName == null ? JsonNull.INSTANCE : GSON.toJsonTree(fieldName));
+        result.add("references", references);
+        result.addProperty("total_references", ordered.size());
+        result.add("next_cursor", end < ordered.size() ? GSON.toJsonTree("tr1:" + queryBinding + ":" + resultBinding + ":" + end) : JsonNull.INSTANCE);
+        result.add("coverage", coverage);
+        List<String> limitations = new ArrayList<>(List.of(
+            "Rows come from defined listing data, applied function signatures and variables, and decompiled C of the examined functions. A field access in a function that was not examined, or that the decompiler did not type as the selected type, is not reported; no rows with incomplete coverage is not evidence that nothing uses the type. Even complete coverage cannot recover field uses lowered to untyped arithmetic instead of named field tokens.",
+            "access is read, write or read-write when the field address reaches a LOAD or STORE in the decompiler's p-code; bit-field extraction is read and insertion is write. Other address flows are address-of, typed data, parameters, locals and return types are declaration, and unclassified uses are unknown. It describes this decompilation, not runtime behavior."
+        ));
+        if (!discover)
+            limitations.add("Type discovery did not run: only functions whose applied signature or variables use the type were decompiled. Pass discover_types true to also examine their callers and functions holding typed data of the type.");
+        if (progress.skipped > 0)
+            limitations.add(progress.skipped + " candidate functions were not decompiled because max_functions (" + maxFunctions + ") was reached; raise max_functions or narrow with procedure.");
+        if (progress.failed > 0)
+            limitations.add(progress.failed + " candidate functions could not be decompiled and were counted against max_functions without rows" +
+                (progress.failed > progress.failures.size() ? "; coverage.failed_functions names the first " + progress.failures.size() : "; coverage.failed_functions names each one") +
+                " with Ghidra's reason. For decompile_timed_out raise ghidra.decompile_timeout_seconds; for decompile_failed follow the reported payload recovery.");
+        result.add("limitations", GSON.toJsonTree(limitations));
+        if (currentProgram.getModificationNumber() != revision)
+            throw new RequestFailure("type_reference_analysis_changed", "Ghidra analysis changed during the type-reference query");
+        return result;
+    }
+
+    private record TypeReferenceCursor(String query, String result, int offset) {}
+
+    private static TypeReferenceCursor parseTypeReferenceCursor(String value) {
+        if (value == null) return null;
+        if (!value.matches("tr1:[0-9a-f]{64}:[0-9a-f]{64}:(0|[1-9][0-9]{0,8})"))
+            throw new RequestFailure("invalid_request", "cursor must be a next_cursor value from the same query");
+        String[] fields = value.split(":");
+        return new TypeReferenceCursor(fields[1], fields[2], Integer.parseInt(fields[3]));
+    }
+
+    private String typeReferenceQueryBinding(JsonObject params, SessionDescriptor descriptor,
+            DataType selected, Function scope, long revision) throws Exception {
+        JsonArray identity = new JsonArray();
+        identity.add("tr1");
+        identity.add(descriptor.runId());
+        identity.add(descriptor.targetSha256());
+        identity.add(descriptor.profileDigest());
+        identity.add(Long.toString(revision));
+        identity.add(selected.getPathName());
+        identity.add(optionalString(params, "field"));
+        identity.add(scope == null ? null : canonicalAddress(scope.getEntryPoint()));
+        identity.add(optionalString(params, "document"));
+        identity.add(requireBoolean(params, "discover_types"));
+        identity.add(requireInteger(params, "max_functions"));
+        identity.add(decompileTimeoutSeconds);
+        identity.add(decompileMaxPayloadMiB);
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (JsonWriter out = digestWriter(digest)) { GSON.toJson(identity, out); }
+        return bytesHex(digest.digest());
+    }
+
+    /** Cursor digests bind observations; they are not authentication tokens. */
+    private static JsonWriter digestWriter(MessageDigest digest) {
+        return new JsonWriter(new java.io.OutputStreamWriter(
+            new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest),
+            StandardCharsets.UTF_8));
+    }
+
+    private static String typeReferenceResultBinding(List<TypeReferenceRow> rows, JsonObject coverage) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (JsonWriter out = digestWriter(digest)) {
+            out.beginObject();
+            out.name("references").beginArray();
+            for (TypeReferenceRow row : rows) GSON.toJson(typeReferenceJson(row), out);
+            out.endArray();
+            out.name("coverage");
+            GSON.toJson(coverage, out);
+            out.endObject();
+        }
+        return bytesHex(digest.digest());
+    }
+
+    private static final class TypeReferenceProgress {
+        final Map<String, TypeReferenceRow> rows = new LinkedHashMap<>();
+        final List<Function> signatureFunctions = new ArrayList<>();
+        final Set<Function> signatureSet = new HashSet<>();
+        final Set<Function> candidates = new LinkedHashSet<>();
+        final List<TypeReferenceFailure> failures = new ArrayList<>();
+        int examined, skipped, failed;
+        boolean listingComplete, signaturesComplete, candidatesComplete;
+        String stage = "listing";
+    }
+
+    private void recordListingTypeReference(Map<String, TypeReferenceRow> rows,
+            LocationReference reference, Function scope, String fieldName, DataType selected) {
+        Address address = reference.getLocationOfUse();
+        if (Address.NO_ADDRESS.equals(address) || Address.EXT_FROM_ADDRESS.equals(address)) return;
+        Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
+        if (scope != null && !scope.getBody().contains(address)) return;
+        String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
+            ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
+        addTypeReference(rows, new TypeReferenceRow(address, containing,
+            listingTypeReferenceAccess(reference), matched, "listing-typed-data"));
+    }
+
+    private static List<TypeReferenceRow> orderedTypeReferences(Map<String, TypeReferenceRow> rows) {
+        List<TypeReferenceRow> ordered = new ArrayList<>(rows.values());
+        ordered.sort(Comparator.comparing(TypeReferenceRow::address)
+            .thenComparing(TypeReferenceRow::source)
+            .thenComparing(TypeReferenceRow::matched)
+            .thenComparing(TypeReferenceRow::access));
+        return ordered;
+    }
+
+    private static JsonObject typeReferenceJson(TypeReferenceRow row) {
+        JsonObject item = new JsonObject();
+        item.addProperty("address", canonicalAddress(row.address()));
+        if (row.function() == null) item.add("procedure", JsonNull.INSTANCE);
+        else {
+            JsonObject procedure = new JsonObject();
+            procedure.addProperty("name", row.function().getName(true));
+            procedure.addProperty("address", canonicalAddress(row.function().getEntryPoint()));
+            item.add("procedure", procedure);
+        }
+        item.addProperty("access", row.access());
+        item.addProperty("matched", row.matched());
+        item.addProperty("source", row.source());
+        return item;
+    }
+
+    private static JsonArray typeReferenceFailures(List<TypeReferenceFailure> failures) {
+        JsonArray result = new JsonArray();
         for (TypeReferenceFailure failure : failures) {
             JsonObject item = new JsonObject();
             JsonObject procedure = new JsonObject();
@@ -2485,31 +2610,52 @@ public final class ReaGhidraBridge extends HeadlessScript {
             String reason = failure.reason().isEmpty() ? "Ghidra reported no reason." : failure.reason();
             item.addProperty("reason", reason.length() <= MAX_TYPE_REFERENCE_FAILURE_REASON ? reason
                 : reason.substring(0, MAX_TYPE_REFERENCE_FAILURE_REASON - 1) + "\u2026");
-            failedFunctions.add(item);
+            result.add(item);
         }
-        coverage.add("failed_functions", failedFunctions);
-        coverage.addProperty("max_functions", maxFunctions);
-        coverage.addProperty("complete", skipped == 0 && failed == 0);
+        return result;
+    }
+
+    private JsonObject typeReferencePartial(DataType selected, String fieldName,
+            TypeReferenceProgress progress, int limit, int maxFunctions) {
+        List<TypeReferenceRow> ordered = orderedTypeReferences(progress.rows);
         JsonObject result = new JsonObject();
+        result.addProperty("kind", "native-type-reference-partial");
+        result.addProperty("operation", "find_native_type_references");
+        JsonObject type = new JsonObject();
+        type.addProperty("id", selected.getPathName());
+        type.addProperty("name", selected.getName());
+        type.addProperty("kind", dataTypeKind(selected));
         result.add("type", type);
         result.add("field", fieldName == null ? JsonNull.INSTANCE : GSON.toJsonTree(fieldName));
+        JsonArray references = new JsonArray();
+        for (TypeReferenceRow row : ordered.subList(0, Math.min(limit, ordered.size())))
+            references.add(typeReferenceJson(row));
         result.add("references", references);
-        result.addProperty("total_references", ordered.size());
-        result.add("next_cursor", end < ordered.size() ? GSON.toJsonTree(Integer.toString(end)) : JsonNull.INSTANCE);
+        result.add("total_references", JsonNull.INSTANCE);
+        result.add("next_cursor", JsonNull.INSTANCE);
+        result.addProperty("observed_references", ordered.size());
+        result.addProperty("omitted_observed_references", ordered.size() - references.size());
+        JsonObject coverage = new JsonObject();
+        coverage.addProperty("stage", progress.stage);
+        coverage.addProperty("listing_searched", progress.listingComplete);
+        coverage.add("signature_functions", progress.signaturesComplete
+            ? GSON.toJsonTree(progress.signatureFunctions.size()) : JsonNull.INSTANCE);
+        coverage.add("candidate_functions", progress.candidatesComplete
+            ? GSON.toJsonTree(progress.candidates.size()) : JsonNull.INSTANCE);
+        coverage.addProperty("functions_examined", progress.examined);
+        coverage.addProperty("functions_skipped_budget", progress.skipped);
+        coverage.addProperty("functions_failed", progress.failed);
+        coverage.add("functions_unexamined", progress.candidatesComplete
+            ? GSON.toJsonTree(progress.candidates.size() - progress.examined - progress.skipped - progress.failed)
+            : JsonNull.INSTANCE);
+        coverage.add("failed_functions", typeReferenceFailures(progress.failures));
+        coverage.addProperty("max_functions", maxFunctions);
+        coverage.addProperty("complete", false);
         result.add("coverage", coverage);
-        List<String> limitations = new ArrayList<>(List.of(
-            "Rows come from defined listing data, applied function signatures and variables, and decompiled C of the examined functions. A field access in a function that was not examined, or that the decompiler did not type as the selected type, is not reported; no rows with incomplete coverage is not evidence that nothing uses the type. Even complete coverage cannot recover field uses lowered to untyped arithmetic instead of named field tokens.",
-            "access is read, write or read-write when the field address reaches a LOAD or STORE in the decompiler's p-code; bit-field extraction is read and insertion is write. Other address flows are address-of, typed data, parameters, locals and return types are declaration, and unclassified uses are unknown. It describes this decompilation, not runtime behavior."
-        ));
-        if (!discover)
-            limitations.add("Type discovery did not run: only functions whose applied signature or variables use the type were decompiled. Pass discover_types true to also examine their callers and functions holding typed data of the type.");
-        if (skipped > 0)
-            limitations.add(skipped + " candidate functions were not decompiled because max_functions (" + maxFunctions + ") was reached; raise max_functions or narrow with procedure.");
-        if (failed > 0)
-            limitations.add(failed + " candidate functions could not be decompiled and were counted against max_functions without rows" +
-                (failed > failures.size() ? "; coverage.failed_functions names the first " + failures.size() : "; coverage.failed_functions names each one") +
-                " with Ghidra's reason. For decompile_timed_out raise ghidra.decompile_timeout_seconds; for decompile_failed follow the reported payload recovery.");
-        result.add("limitations", GSON.toJsonTree(limitations));
+        result.add("limitations", GSON.toJsonTree(List.of(
+            "The search was cancelled. These are observations collected before interruption, not a complete or resumable page.",
+            "References beyond the requested page limit are counted by omitted_observed_references; rerun the query to collect a complete result."
+        )));
         return result;
     }
 
@@ -9498,6 +9644,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (failure.candidates != null) error.add("candidates", failure.candidates);
         if (failure.requiredValue != null) error.addProperty("required_value", failure.requiredValue);
         if (failure.field != null) error.addProperty("field", failure.field);
+        if (failure.partialResult != null) error.add("partial_result", failure.partialResult);
         JsonObject response = new JsonObject();
         response.addProperty("id", id);
         response.addProperty("ok", false);
@@ -9867,6 +10014,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         private final Integer requiredValue;
         /** The failing request parameter name, when one code covers multiple fields. */
         private final String field;
+        private final JsonObject partialResult;
 
         RequestFailure(String code, String message) {
             this(code, message, null, null, null);
@@ -9881,11 +10029,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
 
         RequestFailure(String code, String message, JsonArray candidates, Integer requiredValue, String field) {
+            this(code, message, candidates, requiredValue, field, null);
+        }
+
+        RequestFailure(String code, String message, JsonArray candidates, Integer requiredValue, String field, JsonObject partialResult) {
             super(message);
             this.code = code;
             this.candidates = candidates;
             this.requiredValue = requiredValue;
             this.field = field;
+            this.partialResult = partialResult;
+        }
+
+        RequestFailure withPartialResult(JsonObject partialResult) {
+            return new RequestFailure(code, getMessage(), candidates, requiredValue, field, partialResult);
         }
 
         static RequestFailure forField(String code, String message, String field) {
@@ -9894,7 +10051,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
         /** The same failure, its facts kept, with context before its message. */
         RequestFailure prefixed(String context) {
-            return new RequestFailure(code, context + getMessage(), candidates, requiredValue, field);
+            return new RequestFailure(code, context + getMessage(), candidates, requiredValue, field, partialResult);
         }
     }
 

@@ -10,13 +10,18 @@ import { createVerifierMcpOwner } from "./lib/verifier-mcp-owner.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { ghidraCheckpointEnvironment } from "./lib/ghidra-checkpoint-environment.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
-import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
+import {
+  requireMcpOperationResult,
+  requireMcpToolError,
+} from "./lib/mcp-verifier-results.mjs";
 import {
   createVerifierRun,
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 
 const run = createVerifierRun();
 const workspace = await VerifierFixture.open({
@@ -204,11 +209,146 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     });
     assert.equal(page.references.length, 1);
     assert.ok(page.next_cursor !== null);
+    assert.match(page.next_cursor, /^tr1:[0-9a-f]{64}:[0-9a-f]{64}:1$/u);
+    const combined = [...page.references];
+    let cursor = page.next_cursor;
+    while (cursor !== null) {
+      const next = await call("find_native_type_references", {
+        type: bitType.id,
+        field: "low",
+        limit: 2,
+        cursor,
+      });
+      combined.push(...next.references);
+      cursor = next.next_cursor;
+    }
+    assert.deepEqual(combined, lows.references);
+    const rejectCursor = async (args) => {
+      const error = requireMcpToolError(
+        await client.callTool({
+          name: "find_native_type_references",
+          arguments: args,
+        }),
+      );
+      assert.equal(error.code, "invalid_request");
+      assert.deepEqual(
+        error.details.issues.map((issue) => issue.path),
+        [["cursor"]],
+      );
+      assert.match(error.remediation.action, /without.*cursor/u);
+    };
+    await rejectCursor({
+      type: bitType.id,
+      field: "high",
+      cursor: page.next_cursor,
+    });
+    await rejectCursor({
+      type: bitType.id,
+      field: "low",
+      max_functions: 1,
+      cursor: page.next_cursor,
+    });
+    const readLowName = names.find(
+      (row) => row.address === address("read_low"),
+    ).value;
+    const changedName = readLowName + "_cursor_probe";
+    await call("annotate_native_function", {
+      procedure: address("read_low"),
+      name: changedName,
+    });
+    try {
+      await rejectCursor({
+        type: bitType.id,
+        field: "low",
+        cursor: page.next_cursor,
+      });
+      const restarted = await call("find_native_type_references", {
+        type: bitType.id,
+        field: "low",
+      });
+      assert.ok(
+        restarted.references.some((row) => row.procedure?.name === changedName),
+      );
+      assert.ok(
+        restarted.references.every(
+          (row) => row.procedure?.name !== readLowName,
+        ),
+      );
+    } finally {
+      await call("annotate_native_function", {
+        procedure: address("read_low"),
+        name: readLowName,
+      });
+    }
+    report.pagination = {
+      pages: "complete",
+      changedQueryRejected: true,
+      annotationInvalidated: true,
+    };
   }
   await call("close_binary");
   assert.equal(await sha256File(target), digest);
   await owner.close();
   assert.deepEqual(await readdir(env.TMPDIR), []);
+  const installation = await requireVerifierGhidraInstallation(process.env);
+  const project = join(root, "cancel-project");
+  const fixtures = fileURLToPath(
+    new URL("../tests/conformance/ghidra", import.meta.url),
+  );
+  const bridge = fileURLToPath(new URL("../bridge/ghidra", import.meta.url));
+  const bridgePath = join(bridge, "ReaGhidraBridge.java");
+  const bridgeDigest = await sha256File(bridgePath);
+  await mkdir(project);
+  const probeOutput = await commands.exec(
+    installation.analyzeHeadlessPath,
+    [
+      project,
+      "TypeReferenceCancellation",
+      "-import",
+      target,
+      "-readOnly",
+      "-deleteProject",
+      "-scriptPath",
+      `${fixtures};${bridge}`,
+      "-postScript",
+      join(fixtures, "ReaTypeReferenceCancellationProbe.java"),
+      bridge,
+      digest,
+    ],
+    {
+      env: {
+        ...process.env,
+        ...(await ghidraFixtureHome(join(root, "cancel-home"))),
+      },
+      timeout: 180000,
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  const matches = [
+    ...`${probeOutput.stdout}\n${probeOutput.stderr}`.matchAll(
+      /REA_TYPE_REFERENCE_CANCEL_PROBE_JSON (\{[^\r\n]*\})/gu,
+    ),
+  ];
+  assert.equal(matches.length, 1, probeOutput.stdout + probeOutput.stderr);
+  const cancellation = JSON.parse(matches[0][1]);
+  assert.equal(cancellation.status, "passed");
+  assert.equal(cancellation.ghidra_version, installation.providerVersion);
+  assert.equal(cancellation.target_sha256, digest);
+  assert.equal(cancellation.bridge_sha256, bridgeDigest);
+  for (const check of [
+    "native_request_cancelled",
+    "listing_retained",
+    "completed_function_rows_retained",
+    "remaining_are_unexamined",
+    "no_false_budget_or_failure",
+    "all_observed_rows_delivered",
+    "wire_partial_retained",
+    "same_session_recovers",
+  ])
+    assert.ok(cancellation.checks.includes(check), check);
+  assert.equal(await sha256File(target), digest);
+  assert.equal(await sha256File(bridgePath), bridgeDigest);
+  report.cancellation = cancellation;
 } catch (cause) {
   report.error = cause instanceof Error ? cause.stack : String(cause);
   process.exitCode = 1;

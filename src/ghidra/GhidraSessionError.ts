@@ -141,6 +141,20 @@ export class GhidraSessionError extends Error {
     );
   }
 
+  /** Preserve a bridge acknowledgement and its observations with the caller's exact reason. */
+  withCancellation(cancellation: {
+    readonly reason: unknown;
+  }): GhidraSessionError {
+    return this.#copy(
+      this.diagnostics,
+      this.cleanupFailure,
+      this.message,
+      this.partialObservation,
+      this.concurrentCancellation,
+      { cancellation, kind: "cancelled" },
+    );
+  }
+
   /**
    * Keep this failure primary while recording that caller cancellation closed
    * the session before it settled, so projections do not promise reuse.
@@ -163,23 +177,33 @@ export class GhidraSessionError extends Error {
     message = this.message,
     partialObservation = this.partialObservation,
     concurrentCancellation = this.concurrentCancellation,
+    override?: {
+      readonly cancellation: { readonly reason: unknown };
+      readonly kind: GhidraSessionFailureKind;
+    },
   ): GhidraSessionError {
-    const copied = new GhidraSessionError(this.kind, message, diagnostics, {
-      ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
-      ...(this.cancellation === undefined
-        ? {}
-        : { cancellation: this.cancellation }),
-      ...(this.configurationFailure === undefined
-        ? {}
-        : { configurationFailure: this.configurationFailure }),
-      ...(this.timeoutMs === undefined ? {} : { timeoutMs: this.timeoutMs }),
-      ...(this.remoteCode === undefined ? {} : { remoteCode: this.remoteCode }),
-      ...(cleanupFailure === undefined ? {} : { cleanupFailure }),
-      ...(partialObservation === undefined ? {} : { partialObservation }),
-      ...(concurrentCancellation === undefined
-        ? {}
-        : { concurrentCancellation }),
-    });
+    const cancellation = override?.cancellation ?? this.cancellation;
+    const copied = new GhidraSessionError(
+      override?.kind ?? this.kind,
+      message,
+      diagnostics,
+      {
+        ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
+        ...(cancellation === undefined ? {} : { cancellation }),
+        ...(this.configurationFailure === undefined
+          ? {}
+          : { configurationFailure: this.configurationFailure }),
+        ...(this.timeoutMs === undefined ? {} : { timeoutMs: this.timeoutMs }),
+        ...(this.remoteCode === undefined
+          ? {}
+          : { remoteCode: this.remoteCode }),
+        ...(cleanupFailure === undefined ? {} : { cleanupFailure }),
+        ...(partialObservation === undefined ? {} : { partialObservation }),
+        ...(concurrentCancellation === undefined
+          ? {}
+          : { concurrentCancellation }),
+      },
+    );
     // A diagnostic refresh is not a new failure. Secondary facts recorded
     // on this error, such as a manifest read that failed without owning
     // cleanup, stay with the copy.

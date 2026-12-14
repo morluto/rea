@@ -8,6 +8,18 @@ import { AnalysisInputError } from "../domain/analysisErrorCore.js";
  * proof that the project or target changed.
  */
 const CURSOR_BINDINGS = {
+  type_reference_cursor_mismatch: {
+    operation: "find_native_type_references",
+    boundTo: [
+      "session",
+      "analysis_revision",
+      "query",
+      "decompilation_controls",
+      "observed_result",
+    ],
+    remediation:
+      "Restart the query without cursor after analysis or annotation updates finish. Keep the same session, type, field, procedure, discovery and decompilation controls while paging. Do not repeat the unchanged cursor.",
+  },
   byte_search_cursor_mismatch: {
     operation: "search_bytes",
     boundTo: [

@@ -227,7 +227,10 @@ behavior. Enum members match constant tokens the decompiler typed as the enum.
 Switch case labels on an operand typed as the enum also count. Defined enum
 values are searched for the selected member, including values stored outside
 functions. Signed and unsigned bit-field extractions are reads; memory and
-register bit-field insertions emitted as named field tokens are writes. Ghidra\ncan lower a struct return to untyped arithmetic without a named field token;\nsuch a field use is not recovered, even when every candidate was examined.\nIncoming listing references use
+register bit-field insertions emitted as named field tokens are writes. Ghidra
+can lower a struct return to untyped arithmetic without a named field token;
+such a field use is not recovered, even when every candidate was examined.
+Incoming listing references use
 Ghidra's read/write flags; an unclassified reference is unknown access, while
 the defined data itself is a declaration. Entry-point metadata without a
 concrete source address is not a reference row.
@@ -249,9 +252,21 @@ the query. Each decompilation reuses the session's decompiler, deadline and
 cache. Results are not replayed from an analysis snapshot, so a raised timeout
 or payload allowance takes effect on the next query. An unknown type or field is refused with `invalid_request`
 naming `type` or `field`. Rows are ordered by address and paged with `limit`
-and `next_cursor`; every page repeats the search, so an edit between pages can
-shift rows. The operation does not change the database and is available on
-Windows P0.
+and `next_cursor`. Pass the returned opaque cursor unchanged. It binds the
+session, analysis revision, query, decompilation controls and ordered result;
+`limit` may change between pages. An annotation edit or changed result refuses
+the cursor with `invalid_request` naming `cursor`. Repeat without the cursor
+to start from the current analysis. If analysis changes during a query, wait
+for that change to finish and retry the call.
+
+Cancellation preserves the rows observed so far in the error's
+`details.partial_observation`, including completed functions. Its coverage names the
+interrupted stage and separates unexamined functions from budget skips and
+failed decompilations. Totals remain unknown (`null`), and the partial has no
+continuation cursor. At most `limit` rows are included;
+`omitted_observed_references` counts additional observed rows. Repeat the
+query to obtain a complete page. The operation does not change the database
+and is available on Windows P0.
 
 ## PE debug-symbol coverage
 

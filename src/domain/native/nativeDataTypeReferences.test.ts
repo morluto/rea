@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   nativeDataTypeReferencesInputSchema,
   nativeDataTypeReferencesSchema,
+  nativeTypeReferencesPartialSchema,
 } from "./nativeDataTypeReferences.js";
-import { sessionMaskReferences } from "./nativeDataTypeReferences.fixture.js";
+import {
+  sessionMaskReferences,
+  interruptedSessionMaskReferences,
+  TYPE_REFERENCE_CURSOR,
+} from "./nativeDataTypeReferences.fixture.js";
 
 describe("native data type reference coverage", () => {
   it("accepts a reply whose coverage accounts for every candidate", () => {
@@ -109,14 +114,18 @@ describe("native data type reference coverage", () => {
     ]);
   });
 
-  it("admits only a numeric continuation cursor and bounded budgets", () => {
+  it("admits only a bound continuation cursor and bounded budgets", () => {
     const type = "/rea_caller_defined/session";
     expect(
-      nativeDataTypeReferencesInputSchema.safeParse({ type, cursor: "100" })
-        .success,
+      nativeDataTypeReferencesInputSchema.safeParse({
+        type,
+        cursor: TYPE_REFERENCE_CURSOR,
+      }).success,
     ).toBe(true);
     for (const input of [
       { type, cursor: "next" },
+      { type, cursor: "100" },
+      { type, cursor: TYPE_REFERENCE_CURSOR.replace("tr1:", "tr2:") },
       { type, max_functions: 0 },
       { type, max_functions: 1025 },
       { type, limit: 1001 },
@@ -127,4 +136,40 @@ describe("native data type reference coverage", () => {
         false,
       );
   });
+});
+
+it("keeps interrupted coverage separate from successful result accounting", () => {
+  const partial = interruptedSessionMaskReferences();
+  expect(nativeTypeReferencesPartialSchema.safeParse(partial).success).toBe(
+    true,
+  );
+  expect(nativeDataTypeReferencesSchema.safeParse(partial).success).toBe(false);
+  expect(
+    nativeTypeReferencesPartialSchema.safeParse({
+      ...partial,
+      observed_references: 2,
+    }).success,
+  ).toBe(false);
+  expect(
+    nativeTypeReferencesPartialSchema.safeParse({
+      ...partial,
+      coverage: { ...partial.coverage, functions_unexamined: 0 },
+    }).success,
+  ).toBe(false);
+  expect(
+    nativeTypeReferencesPartialSchema.safeParse({
+      ...partial,
+      references: [],
+      observed_references: 0,
+      coverage: {
+        ...partial.coverage,
+        stage: "listing",
+        listing_searched: false,
+        signature_functions: null,
+        candidate_functions: null,
+        functions_examined: 0,
+        functions_unexamined: null,
+      },
+    }).success,
+  ).toBe(true);
 });

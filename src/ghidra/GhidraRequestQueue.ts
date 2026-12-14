@@ -215,8 +215,15 @@ export class GhidraRequestQueue {
         // session and the requests queued behind it stay. A reply that raced
         // the cancel is still a cancelled call; an unrelated failure stays
         // primary.
-        if (result.ok || isGhidraRemoteCancellation(result.error))
-          return err(this.#cancelled(signal));
+        if (result.ok)
+          return err(
+            this.#cancelled(signal).withPartialObservation({
+              operation: entry.method,
+              result: result.value,
+            }),
+          );
+        if (isGhidraRemoteCancellation(result.error))
+          return err(result.error.withCancellation({ reason: signal.reason }));
         if (result.error.kind === "remote") return result;
         // No reply was observed, so nothing shows the bridge stopped.
         closeSession();
@@ -225,7 +232,10 @@ export class GhidraRequestQueue {
       // An observed bridge reply stays primary, but it must carry the session
       // close so its projection does not promise that the session is usable.
       const primary = result.ok
-        ? cancellation.failure
+        ? cancellation.failure.withPartialObservation({
+            operation: entry.method,
+            result: result.value,
+          })
         : result.error.kind === "remote"
           ? result.error.withConcurrentCancellation({
               reason: signal?.reason,

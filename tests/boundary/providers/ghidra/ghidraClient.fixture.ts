@@ -52,6 +52,7 @@ type FixtureMode =
   | "hang_tools"
   | "interruptible_tools"
   | "interruptible_tools_reply_success"
+  | "type_reference_cancel_partial"
   | "exit_tools"
   | "silent"
   | "exit"

@@ -1,6 +1,10 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { z } from "zod";
 
+import {
+  nativeTypeReferencesPartialSchema,
+  type NativeTypeReferencesPartial,
+} from "../domain/native/nativeDataTypeReferences.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { JsonLineBridgeEnvelope } from "../process/JsonLineBridgeReader.js";
@@ -26,8 +30,22 @@ const responseSchema = z.discriminatedUnion("ok", [
         required_value: z.int().positive().exactOptional(),
         /** The failing request parameter name, when one code covers multiple fields. */
         field: z.string().min(1).exactOptional(),
+        partial_result: nativeTypeReferencesPartialSchema.exactOptional(),
       })
-      .strict(),
+      .strict()
+      .superRefine((error, context) => {
+        if (
+          error.partial_result !== undefined &&
+          error.code !== "request_cancelled" &&
+          error.code !== "decompile_cancelled"
+        )
+          context.addIssue({
+            code: "custom",
+            path: ["partial_result"],
+            message:
+              "Type-reference partial observations require a cancellation result",
+          });
+      }),
   }),
 ]);
 
@@ -45,6 +63,7 @@ export class GhidraRemoteError extends Error {
     readonly requiredValue?: number,
     /** The failing request parameter name, when one code covers multiple fields. */
     readonly field?: string,
+    readonly partialResult?: NativeTypeReferencesPartial,
   ) {
     super(message);
     this.name = "GhidraRemoteError";
@@ -61,6 +80,7 @@ export const ghidraRemoteError = (
     error.candidates,
     error.required_value,
     error.field,
+    error.partial_result,
   );
 
 /** Parse one complete Java-bridge response without accepting extra fields. */

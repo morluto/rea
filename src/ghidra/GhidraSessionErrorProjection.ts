@@ -177,6 +177,24 @@ const projectPrimarySessionError = (
   // is already the caller-facing refusal with its setting and allowed values.
   if (failure.configurationFailure !== undefined)
     return failure.configurationFailure;
+  if (
+    operation === "find_native_type_references" &&
+    failure.kind === "remote" &&
+    failure.remoteCode === "type_reference_analysis_changed"
+  )
+    return new AnalysisCapabilityUnavailableError(
+      "ghidra",
+      operation,
+      failure.message,
+      {
+        ...context,
+        retry: "same_call",
+        userMessage:
+          "The Ghidra analysis database changed while collecting type references.",
+        remediationAction:
+          "Let analysis or annotation updates finish, then repeat the same query.",
+      },
+    );
   if (failure.kind === "checkpoint") {
     if (failure.cause instanceof GhidraCheckpointBusyError)
       return new AnalysisCapabilityUnavailableError(
