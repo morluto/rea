@@ -136,6 +136,13 @@ export const BYTE_ENTROPY_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for execution-free printable-string listing of any local file. */
+export const FILE_STRINGS_PROVIDER = Object.freeze({
+  id: "file-strings",
+  name: "REA file strings",
+  version: "1",
+} as const);
+
 /** Provider identity for portable, execution-free PE and ELF export tables. */
 export const NATIVE_EXPORTS_PROVIDER = Object.freeze({
   id: "rea-native-exports",

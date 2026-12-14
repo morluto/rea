@@ -410,15 +410,12 @@ export class GpuInventory {
             readWorkOnly: (start, length, maximumBytes) => {
               checkGpuRange(size, start, length, maximumBytes);
               if (!parentMetered) this.#reserveWork(length);
-              if (source.readWorkOnly !== undefined)
-                return source.readWorkOnly(
-                  offset + start,
-                  length,
-                  maximumBytes,
-                );
-              return source.readBounded !== undefined
-                ? source.readBounded(offset + start, length, maximumBytes)
-                : source.read(offset + start, length);
+              return this.#readRecognitionChunk(
+                source,
+                offset + start,
+                length,
+                maximumBytes,
+              );
             },
             readPrecharged: (start, length) => {
               checkGpuRange(size, start, length, size);
@@ -1084,7 +1081,7 @@ export class GpuInventory {
               );
               return zstandardFrameKind(peek, 0) !== undefined;
             };
-            if (
+            while (
               completed.inputExhausted &&
               (await hasFollowingZstandardFrame(completed.consumedBytes))
             ) {
@@ -1098,21 +1095,11 @@ export class GpuInventory {
                 completed = undefined;
                 refilled = true;
                 completed = await decodeRefilledWindow();
-                if (
-                  completed.inputExhausted &&
-                  (await hasFollowingZstandardFrame(completed.consumedBytes))
-                ) {
-                  if (completed.frameAllowanceReached !== undefined)
-                    throw new ZstandardFrameAllowanceError(
-                      completed.frameAllowanceReached,
-                      completed.consumedBytes,
-                    );
-                  if (total - width > this.#budgets.maxObjectBytes)
-                    throw ccobWindowLimit();
-                }
-              } else if (total - width > this.#budgets.maxObjectBytes) {
-                throw ccobWindowLimit();
+                continue;
               }
+              if (total - width > this.#budgets.maxObjectBytes)
+                throw ccobWindowLimit();
+              break;
             }
             total = width + completed.consumedBytes;
             extentKnown = true;

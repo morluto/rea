@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -137,5 +138,82 @@ describe("inspect_labview_artifact delivery", () => {
       "DFDS",
       "LIvi",
     ]);
+  });
+});
+
+it("continues a filtered LabVIEW section page at the byte limit", async () => {
+  const dir = await createTestTempDirectory("rea-labview-page-budget-");
+  const path = join(dir, "fixture.vi");
+  const sectionCount = 1024;
+  const name = "\x01".repeat(255);
+  await writeFile(
+    path,
+    buildLabviewRsrc(
+      [
+        { ident: "LVSR", sections: [Buffer.from("a")] },
+        {
+          ident: "DFDS",
+          sections: Array.from({ length: sectionCount }, () =>
+            Buffer.from("b"),
+          ),
+        },
+      ],
+      [name],
+    ),
+  );
+  const client = await connect();
+  const inspection = await client.callTool({
+    name: "inspect_labview_artifact",
+    arguments: { path, detail: "summary" },
+  });
+  expect(inspection.isError).not.toBe(true);
+  const { evidence_links } = inspection.structuredContent as {
+    evidence_links: string[];
+  };
+
+  const read = async (offset: number) => {
+    const response = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: evidence_links[0] },
+        view: {
+          kind: "labview-artifact",
+          collection: "sections",
+          block: "DFDS",
+          limit: sectionCount,
+          offset,
+        },
+      },
+    });
+    expect(response.isError).not.toBe(true);
+    return (
+      response.structuredContent as {
+        normalized_result: {
+          items: { name: string; source_index: number }[];
+          coverage: { total: number; next_offset: number | null };
+        };
+      }
+    ).normalized_result;
+  };
+
+  const first = await read(0);
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(first.items.length).toBeGreaterThan(0);
+  expect(first.items.length).toBeLessThan(sectionCount);
+  expect(first.coverage).toMatchObject({
+    total: sectionCount,
+    next_offset: first.items.length,
+  });
+  const second = await read(first.items.length);
+  const items = [...first.items, ...second.items];
+  expect(items.map((item) => item.source_index)).toEqual(
+    Array.from({ length: sectionCount }, (_, i) => i + 1),
+  );
+  expect(items.every((item) => item.name === name)).toBe(true);
+  expect(second.coverage).toMatchObject({
+    total: sectionCount,
+    exhausted: true,
   });
 });

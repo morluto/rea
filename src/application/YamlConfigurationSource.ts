@@ -16,6 +16,7 @@ import {
 } from "yaml";
 import { isDeepStrictEqual } from "node:util";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import { countValues } from "../domain/valueCounts.js";
 import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
 
@@ -270,9 +271,7 @@ const resolvedStringKeys = (
         aliased.set(pair, target.value);
     }
   }
-  const counts = new Map<string, number>();
-  for (const key of [...resolved.values(), ...aliased.values()])
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+  const counts = countValues([...resolved.values(), ...aliased.values()]);
   for (const [pair, key] of aliased)
     if (counts.get(key) === 1) resolved.set(pair, key);
   return resolved;

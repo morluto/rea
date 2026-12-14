@@ -30,8 +30,14 @@ import {
   type AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
 } from "./AnalysisCleanupLease.js";
+import { settleChangeTimeBaseline } from "../filesystem/ChangeTimeBaseline.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
+import { publicationPathMatchesSelection } from "../filesystem/PublicationFileSelection.js";
+import {
+  RegularFileChangedError,
+  sameRegularFileState,
+} from "../filesystem/RegularFile.js";
 import { StagedOutputError } from "../filesystem/StagedOutputError.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
@@ -126,10 +132,7 @@ const writeTextPartsOwned = async (
       );
     const canonicalParent = await realpath(selectedParent);
     const destination = resolve(canonicalParent, basename(requestedPath));
-    const existing = await lstat(destination).catch((cause: unknown) => {
-      if (reportedSystemCode(cause) === "ENOENT") return undefined;
-      throw cause;
-    });
+    const existing = await readDestination(destination);
     if (existing !== undefined) {
       if (!existing.isFile() || existing.isSymbolicLink())
         return err(
@@ -150,11 +153,16 @@ const writeTextPartsOwned = async (
           }),
         );
     }
+    const selected =
+      existing === undefined
+        ? undefined
+        : await settleWriteDestination(destination, existing, cancellation);
     assertWriteActive(cancellation);
     const bytes = await publishFile(
       destination,
       parts,
       overwrite !== false,
+      selected,
       resources,
       cancellation,
     );
@@ -238,6 +246,8 @@ const classifyWriteFailure = (
   readonly reason: EvidenceFileError["reason"];
   readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
 } => {
+  if (cause instanceof RegularFileChangedError)
+    return { reason: "destination-changed" };
   const code = reportedSystemCode(cause);
   return code === "EFBIG" || code === "ENOSPC" || code === "EDQUOT"
     ? { reason: "storage-limit", systemCode: code }
@@ -278,10 +288,53 @@ const isAnyOf = async (
   return false;
 };
 
+const readDestination = async (path: string): Promise<Stats | undefined> =>
+  lstat(path).catch((cause: unknown) => {
+    if (reportedSystemCode(cause) === "ENOENT") return undefined;
+    throw cause;
+  });
+
+const settleWriteDestination = (
+  path: string,
+  selected: Stats,
+  cancellation?: TextWriteCancellation,
+): Promise<Stats> => {
+  let firstObservation: Stats | undefined = selected;
+  return settleChangeTimeBaseline(
+    async () => {
+      if (firstObservation !== undefined) {
+        const observed = firstObservation;
+        firstObservation = undefined;
+        return observed;
+      }
+      const observed = await readDestination(path);
+      // Only ChangeTime can settle after selection. Never adopt a new identity
+      // or changed content metadata as the baseline for an overwrite.
+      if (
+        observed === undefined ||
+        !sameRegularFileState(
+          { ...selected, ctimeMs: observed.ctimeMs },
+          observed,
+        )
+      )
+        throw new RegularFileChangedError(path);
+      return observed;
+    },
+    cancellation === undefined
+      ? undefined
+      : {
+          signal: cancellation.signal,
+          cancellationError: () =>
+            cancelledBy(cancellation.operation, cancellation.signal),
+        },
+  );
+};
+
 const publishFile = async (
   destination: string,
   parts: Iterable<string>,
   overwrite: boolean,
+  existing: Stats | undefined,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
 ): Promise<number> => {
@@ -312,6 +365,12 @@ const publishFile = async (
     await owner.assertReadyForPublication(staged);
     assertWriteActive(cancellation);
     if (overwrite) {
+      const matches = await publicationPathMatchesSelection(
+        destination,
+        existing,
+      );
+      assertWriteActive(cancellation);
+      if (!matches) throw new RegularFileChangedError(destination);
       await rename(staged, destination);
       owner.recordPublishedRename();
     }
