@@ -271,10 +271,7 @@ export const fitJavaScriptSemanticFileProjection = (
     projection,
     capacity.unknowns,
   );
-  const omissions = [
-    ...unknownPlan.omissions,
-    ...(projection.omittedUnknownOccurrences ?? []),
-  ];
+  const { omissions } = unknownPlan;
   const contextIds = new Set<string>();
   for (const items of [
     keptNodes,
@@ -599,7 +596,7 @@ export const createJavaScriptSemanticGraphProjection = (
         for (const unknown of result.unknowns)
           state.unknowns.set(unknown.unknown_id, unknown);
         for (const omission of omissions)
-          recordSemanticUnknownOmission(state, omission);
+          recordSemanticUnknownOmission(state.unknownOmissions, omission);
         if (sourceNodes || applicationNodes) truncatedFiles += 1;
         if (sourceNodes) nodeCeilingsReached.perFile = true;
         if (applicationNodes) nodeCeilingsReached.total = true;
@@ -649,7 +646,7 @@ export const createJavaScriptSemanticGraphProjection = (
           "Transferred semantic unknowns exceed the offered tree capacity",
         );
       for (const omission of projection.omittedUnknownOccurrences ?? [])
-        recordSemanticUnknownOmission(state, omission);
+        recordSemanticUnknownOmission(state.unknownOmissions, omission);
       for (const context of projection.evidenceContexts)
         state.evidenceContexts.adopt(context);
       for (const node of newNodes) {

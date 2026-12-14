@@ -1952,6 +1952,18 @@ describe("fitAndAdoptFileProjection", () => {
     expect(dropped.omissions).toEqual([
       { family: unknown.family, reason: unknown.reason, occurrences: 5 },
     ]);
+    const preexisting = {
+      family: unknown.family,
+      reason: unknown.reason,
+      occurrences: 7,
+    };
+    const combined = prepareFittedSemanticUnknowns(
+      noNodes,
+      noNodes,
+      { ...input, omittedUnknownOccurrences: [preexisting] },
+      0,
+    );
+    expect(combined.omissions).toEqual([{ ...preexisting, occurrences: 12 }]);
     const existing = prepareFittedSemanticUnknowns(
       noNodes,
       {
