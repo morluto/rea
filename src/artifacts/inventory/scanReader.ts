@@ -35,7 +35,10 @@ import {
   InesArtifactReader,
   type InesRegionScan,
 } from "../InesArtifactReader.js";
-import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import type {
+  ArtifactNode,
+  ArtifactOccurrence,
+} from "../../domain/artifactGraph.js";
 import {
   classifyArtifactContent,
   classifyArtifactHeader,
@@ -72,7 +75,18 @@ const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
   readonly occurrences: MutableOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
-} => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
+  readonly boundEntries: Map<
+    ArtifactOccurrence,
+    { readonly reader: ArtifactReader; readonly entry: ArtifactEntry }
+  >;
+  readonly readerResources: Map<ArtifactReader, string>;
+} => ({
+  nodes: new Map(),
+  occurrences: [],
+  pendingContradictions: [],
+  boundEntries: new Map(),
+  readerResources: new Map(),
+});
 
 type ScanEntries = ReturnType<typeof emptyScan>;
 
@@ -430,6 +444,8 @@ const visitArtifactEntries = async (
           );
       }
       context.occurrences.push(occurrence);
+      if (entry.kind === "file" || entry.kind === "slice")
+        context.boundEntries.set(occurrence, { reader: frame.reader, entry });
       if (frame.reader === context.reader && context.tree !== undefined)
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
       if (
@@ -445,6 +461,7 @@ const visitArtifactEntries = async (
             : { headerAdmission: context.asarHeaderAdmission },
         );
         context.ownedReaders.push(nested);
+        context.readerResources.set(nested, entry.adapterKey);
         await nested.prepareContainer(digested.node.sha256, context.signal);
         // Only traversed containers can own members, not opaque ASAR-named files.
         context.expandedContainerIds.add(occurrence.occurrence_id);

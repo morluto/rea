@@ -98,3 +98,22 @@ it("returns a rejected promise when an already-aborted wait cannot project cance
   expect(pending.size).toBe(0);
   expect(getEventListeners(signal, "abort")).toHaveLength(0);
 });
+
+it("keeps replacement waits registered during a failed batch", async () => {
+  const pending = new PendingOperations<number, string>();
+  const wait = (key: number) =>
+    pending.wait(key, { cancelledValue: () => "cancelled" });
+  const original = [wait(1), wait(2)];
+  const retries: Promise<string>[] = [];
+  pending.failAll((key) => {
+    if (key === 1 && retries.length === 0) {
+      pending.settle(2, "completed");
+      retries.push(wait(1), wait(2));
+    }
+    return "failed";
+  });
+  expect(await Promise.all(original)).toEqual(["failed", "completed"]);
+  expect(pending.settle(1, "first")).toBe(true);
+  expect(pending.settle(2, "second")).toBe(true);
+  expect(await Promise.all(retries)).toEqual(["first", "second"]);
+});
