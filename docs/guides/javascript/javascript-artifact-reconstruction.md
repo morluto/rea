@@ -665,7 +665,9 @@ Babel or esbuild emits: one function call that assigns string or number
 literals to fixed keys of a fresh object. Any other write to the enum or
 through an alias of it, a call that receives the enum before the read or at an
 unordered point such as a closure body, a computed key or value, or a read
-before that call keeps the member unknown.
+before that call keeps the member unknown. So does an `export enum` compiled
+to CommonJS: its initializer stores the object on an export receiver, where a
+setter could change the members.
 A channel or registration handler supplied through
 a wrapper argument is a candidate beside the call's own unresolved
 observation, because callers outside the traced paths may pass other values.

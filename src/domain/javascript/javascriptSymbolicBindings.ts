@@ -919,7 +919,7 @@ export class JavaScriptSymbolicBindings {
         this.state,
         node,
         node,
-        enumeration.declaration,
+        enumeration.call,
       )
     )
       return symbolicUnknown("enum members may have changed");

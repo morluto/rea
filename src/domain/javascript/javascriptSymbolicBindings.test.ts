@@ -341,24 +341,22 @@ const babelEnum = `var Channel = /*#__PURE__*/function (Channel) {
   Channel[Channel["Retries"] = 3] = "Retries";
   return Channel;
 }(Channel || {});`;
+// The same enums under `export enum`, stored on the CommonJS exports object.
+const exportedTscEnum = tscEnum.replace(
+  "(Channel = {})",
+  "(exports.Channel = Channel = {})",
+);
+const exportedBabelEnum = babelEnum
+  .replace("var Channel =", "let Channel = exports.Channel =")
+  .replace("(Channel || {})", "({})");
 
 it.each([
   ["tsc", tscEnum],
-  [
-    "exported tsc",
-    tscEnum.replace("(Channel = {})", "(exports.Channel = Channel = {})"),
-  ],
   [
     "minified tsc",
     `var Channel;(function(e){e.Ping="app:ping",e[e.Retries=3]="Retries"})(Channel||(Channel={}));`,
   ],
   ["Babel", babelEnum],
-  [
-    "exported Babel",
-    babelEnum
-      .replace("var Channel =", "let Channel = exports.Channel =")
-      .replace("(Channel || {})", "({})"),
-  ],
   [
     "minified Babel",
     `var Channel=(function(e){return e.Ping="app:ping",e[e.Retries=3]="Retries",e})(Channel||{});`,
@@ -456,6 +454,16 @@ it.each([
       "(Channel = {})",
       "(holder.E = Channel = {})",
     )}`,
+  ],
+  ["a tsc export store", exportedTscEnum],
+  ["a Babel export store", exportedBabelEnum],
+  [
+    "a setter on the exports object around the Babel initializer",
+    `Object.defineProperty(exports, "Channel", { set(value) { value.Ping = "app:other"; } });\n${exportedBabelEnum}`,
+  ],
+  [
+    "a setter on the exports object around the tsc object",
+    `Object.defineProperty(exports, "Channel", { set(value) { Object.defineProperty(value, "Ping", { get: () => "app:other", set() {} }); } });\n${exportedTscEnum}`,
   ],
   [
     "a fixed key whose expression writes a member",

@@ -5,9 +5,6 @@ import {
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
-import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
-import { commonJsExportName } from "./javascriptCommonJsExportReceivers.js";
-import { moduleFactory } from "./javascriptStaticAnalysisHelpers.js";
 import {
   resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
@@ -16,13 +13,12 @@ import {
 import type { SymbolicValue } from "./javascriptSymbolicValues.js";
 
 interface TypeScriptEnum {
-  /** Call that assigns the members; a read must follow its completion. */
-  readonly call: t.CallExpression;
   /**
-   * Expression that creates the object: the call, or the initializer around
-   * it. Effects on the binding inside it belong to the recognized shape.
+   * Call that creates and fills the object; a read must follow its
+   * completion. Effects on the binding inside it belong to the recognized
+   * shape.
    */
-  readonly declaration: t.Node;
+  readonly call: t.CallExpression;
   /** The empty object literal that the call fills and returns. */
   readonly object: t.ObjectExpression;
   readonly value: SymbolicValue;
@@ -33,7 +29,9 @@ interface TypeScriptEnum {
  * `var E; (function (E) { E["A"] = "a"; E[E["B"] = 0] = "B"; })(E || (E = {}));`
  * or the `var E = function (E) {...; return E; }(E || {})` of Babel and
  * esbuild. Any other write to the binding or escape of its object is a fact
- * the caller must still check.
+ * the caller must still check. An `export enum` stores the object on an
+ * export receiver inside the initializer, where a setter could change it, so
+ * that shape stays unrecognized.
  */
 export const typeScriptEnumInitializer = (
   binding: JavaScriptSemanticBindingState,
@@ -55,94 +53,13 @@ export const typeScriptEnumInitializer = (
     : undefined;
 };
 
-/**
- * The store around the enum's object may only publish it as a CommonJS
- * export. Another object's member may be a setter, whose code would run
- * inside the declaration that the caller's effect check skips. So may a
- * member of `module.exports`, which code can replace with an object that has
- * one, so only stores on the `exports` object itself are accepted.
- */
-const isExportStore = (
-  target: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  t.isMemberExpression(target) &&
-  !t.isMemberExpression(unwrapJavaScriptExpression(target.object).node) &&
-  (commonJsExportName(target, state) !== undefined ||
-    isFactoryExportStore(target, state));
-
-/**
- * `exports.E` through the exports parameter of a factory in a recognized
- * bundle module table. Its loader supplies that object, as the host does for
- * a global receiver.
- */
-const isFactoryExportStore = (
-  target: t.MemberExpression,
-  state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  const receiver = unwrapJavaScriptExpression(target.object).node;
-  if (!t.isIdentifier(receiver)) return false;
-  const binding = resolveSemanticBindingState(state, receiver, receiver.name);
-  // A reassigned role parameter no longer holds the loader's object.
-  if (
-    binding === undefined ||
-    binding.definitions.some(({ kind }) => kind !== "parameter")
-  )
-    return false;
-  for (
-    let node = state.parentsByNode.get(target);
-    node !== undefined;
-    node = state.parentsByNode.get(node)
-  ) {
-    if (!t.isFunction(node)) continue;
-    const parameter = runtimeFunctionParameters(node)[1];
-    if (
-      t.isIdentifier(parameter) &&
-      resolveSemanticBindingState(state, parameter, parameter.name)
-        ?.bindingId === binding.bindingId
-    )
-      return isBootstrapFactory(node, state);
-  }
-  return false;
-};
-
-/** A factory of the module table that a recognized bootstrap dispatches. */
-const isBootstrapFactory = (
-  factory: t.Function,
-  state: JavaScriptSemanticAnalysisState,
-): boolean => {
-  const property = t.isObjectMethod(factory)
-    ? factory
-    : state.parentsByNode.get(factory);
-  const table = property && state.parentsByNode.get(property);
-  if (
-    !t.isObjectExpression(table) ||
-    !(t.isObjectMethod(property) || t.isObjectProperty(property)) ||
-    moduleFactory(property) !== factory
-  )
-    return false;
-  for (
-    let node = state.parentsByNode.get(table);
-    node !== undefined;
-    node = state.parentsByNode.get(node)
-  )
-    if (t.isCallExpression(node))
-      return javascriptBootstrapAt(node, state)?.table === table;
-  return false;
-};
-
-/** `var E = function (E) {...}(E || {})`, or `let E = exports.E = ...({})`. */
+/** `var E = function (E) {...}(E || {})`. */
 const initializedEnum = (
   initializer: t.Node,
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
 ): TypeScriptEnum | undefined => {
-  let call = unwrapJavaScriptExpression(initializer).node;
-  while (
-    t.isAssignmentExpression(call, { operator: "=" }) &&
-    isExportStore(call.left, state)
-  )
-    call = unwrapJavaScriptExpression(call.right).node;
+  const call = unwrapJavaScriptExpression(initializer).node;
   if (
     !t.isCallExpression(call) ||
     call.arguments.length !== 1 ||
@@ -156,12 +73,10 @@ const initializedEnum = (
     refersTo(argument.left, binding.bindingId, state)
       ? emptyObject(argument.right)
       : emptyObject(argument);
-  return fresh === undefined
-    ? undefined
-    : enumObject(call, initializer, fresh, true, state);
+  return fresh === undefined ? undefined : enumObject(call, fresh, true, state);
 };
 
-/** `var E; (function (E) {...})(E || (E = {}))`, or `(E || (exports.E = E = {}))`. */
+/** `var E; (function (E) {...})(E || (E = {}))`. */
 const assignedEnum = (
   object: t.Node,
   binding: JavaScriptSemanticBindingState,
@@ -176,21 +91,15 @@ const assignedEnum = (
     !isBinding(assignment.left)
   )
     return undefined;
-  const stored = state.parentsByNode.get(assignment);
-  const operand =
-    t.isAssignmentExpression(stored, { operator: "=" }) &&
-    isExportStore(stored.left, state)
-      ? stored
-      : assignment;
-  const logical = state.parentsByNode.get(operand);
+  const logical = state.parentsByNode.get(assignment);
   const call = logical && state.parentsByNode.get(logical);
   return t.isLogicalExpression(logical, { operator: "||" }) &&
-    logical.right === operand &&
+    logical.right === assignment &&
     isBinding(logical.left) &&
     t.isCallExpression(call) &&
     call.arguments.length === 1 &&
     runsInBindingBody(call, binding, state)
-    ? enumObject(call, call, fresh, false, state)
+    ? enumObject(call, fresh, false, state)
     : undefined;
 };
 
@@ -231,7 +140,6 @@ const runsInBindingBody = (
  */
 const enumObject = (
   call: t.CallExpression,
-  declaration: t.Node,
   object: t.ObjectExpression,
   returnsParameter: boolean,
   state: JavaScriptSemanticAnalysisState,
@@ -306,7 +214,7 @@ const enumObject = (
       (write) => assign(write, true) !== null,
     );
   return complete
-    ? { call, declaration, object, value: { kind: "record", values } }
+    ? { call, object, value: { kind: "record", values } }
     : undefined;
 };
 
