@@ -260,7 +260,7 @@ it.each([
       "primary reply failure",
     );
     const cleanup = new ProviderCleanupError(
-      "wabt-artifact",
+      "wasm-tools-artifact",
       ["exact-owned-root"],
       { reason: "close refused" },
       { operation: "inspect_wasm_artifact" },

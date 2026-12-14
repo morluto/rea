@@ -3,7 +3,13 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import type { WasmInterface } from "../../../src/domain/wasm/wasmInterface.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { WasmArtifactExecution } from "../../../src/ports/wasm/WasmArtifactPort.js";
-import type { WasmArtifact } from "../../../src/domain/wasm/wasmArtifact.js";
+import {
+  WASM_TOOLS_COMMAND_ARGUMENTS,
+  WASM_TOOLS_SOURCE,
+  WASM_TOOLS_SOURCE_COMMIT,
+  WASM_TOOLS_VERSION,
+  type WasmArtifact,
+} from "../../../src/domain/wasm/wasmArtifact.js";
 export const wasmArtifactFixture = (
   path = "/artifacts/module.wasm",
 ): WasmArtifact => ({
@@ -22,21 +28,16 @@ export const wasmArtifactFixture = (
     representation: "decoded-wat" as const,
   },
   tool_profile: {
-    source: "https://github.com/WebAssembly/wabt" as const,
-    release: "1.0.42" as const,
-    source_commit: "ff0ef7e0009402740c805a9744c09b05be063e48" as const,
-    commands: (["wasm-validate", "wasm-objdump", "wasm2wat"] as const).map(
-      (tool) => ({
-        tool,
-        path: `/tools/${tool}`,
-        sha256: "b".repeat(64),
-        version_banner: "1.0.42\n",
-        arguments:
-          tool === "wasm-objdump"
-            ? ["-h", "-x", "module.wasm"]
-            : ["--enable-all", "--ignore-custom-section-errors", "module.wasm"],
-      }),
-    ),
+    source: WASM_TOOLS_SOURCE,
+    release: WASM_TOOLS_VERSION,
+    source_commit: WASM_TOOLS_SOURCE_COMMIT,
+    commands: WASM_TOOLS_COMMAND_ARGUMENTS.map((args) => ({
+      tool: "wasm-tools" as const,
+      path: "/tools/wasm-tools",
+      sha256: "b".repeat(64),
+      version_banner: `wasm-tools ${WASM_TOOLS_VERSION}\n`,
+      arguments: [...args],
+    })),
     timeout_ms: 30_000,
     output_budget_bytes: 32 * 1024 * 1024,
   },
@@ -73,7 +74,11 @@ export const wasmArtifactExecution = (
 ): WasmArtifactExecution => {
   return createAnalysisExecution(
     value,
-    { id: "fixture-wabt", name: "Source-owned WABT seam", version: "1" },
+    {
+      id: "fixture-wasm-tools",
+      name: "Source-owned wasm-tools seam",
+      version: "1",
+    },
     {
       subject: {
         path: value.artifact.path,
@@ -84,3 +89,9 @@ export const wasmArtifactExecution = (
     },
   );
 };
+
+export const moduleWasmBytes = (): Buffer =>
+  Buffer.from(
+    "0061736d01000000010401600000020b0103656e7603666f6f0000030201000503010001071002066d656d6f727902000372756e00010a0601040010000b000c04746573747061796c6f6164000d046e616d650106010003666f6f",
+    "hex",
+  );

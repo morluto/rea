@@ -14,20 +14,38 @@ export const PERSISTED_SETTINGS = [
   "REA_GHIDRA_NATIVEAOT_JAR",
   "REA_ILSPY_CMD_PATH",
   "HOPPER_LAUNCHER_PATH",
-  "REA_WABT_BIN_DIRECTORY",
+  "REA_WASM_TOOLS_PATH",
   "REA_KUNA_COMMAND",
 ] as const;
 
 export type PersistedSetting = (typeof PERSISTED_SETTINGS)[number];
 
+export const RETIRED_SETTINGS = ["REA_WABT_BIN_DIRECTORY"] as const;
+
+export type RetiredSetting = (typeof RETIRED_SETTINGS)[number];
+
+export const RETIRED_SETTING_GUIDANCE: Readonly<
+  Record<RetiredSetting, string>
+> = {
+  REA_WABT_BIN_DIRECTORY:
+    "is retired: WebAssembly inspection now runs wasm-tools (brew install wasm-tools), found on PATH or at /opt/homebrew/bin/wasm-tools; set REA_WASM_TOOLS_PATH to choose another copy, and remove this one with rea config --unset REA_WABT_BIN_DIRECTORY",
+};
+
+export const isRetiredSetting = (name: string): name is RetiredSetting =>
+  (RETIRED_SETTINGS as readonly string[]).includes(name);
+
 const PROVIDER_OWNED_ABSOLUTE_SETTINGS = [
   "REA_JADX_MCP_JAR",
-  "REA_WABT_BIN_DIRECTORY",
+  "REA_WASM_TOOLS_PATH",
   "REA_KUNA_COMMAND",
 ] as const satisfies readonly PersistedSetting[];
-export type UserSettings = Partial<Record<PersistedSetting, string>>;
+export type UserSettings = Partial<
+  Record<PersistedSetting | RetiredSetting, string>
+>;
 
-type RawUserConfig = Partial<Record<PersistedSetting, unknown>>;
+type RawUserConfig = Partial<
+  Record<PersistedSetting | RetiredSetting, unknown>
+>;
 
 export const parseUserConfig = (
   raw: unknown,
@@ -47,7 +65,10 @@ export const parseUserConfig = (
   const settings: Array<{ setting: string; constraint: string }> = [];
   const parsed: UserSettings = {};
   for (const [key, value] of Object.entries(raw as RawUserConfig)) {
-    if (!(PERSISTED_SETTINGS as readonly string[]).includes(key)) {
+    if (
+      !(PERSISTED_SETTINGS as readonly string[]).includes(key) &&
+      !isRetiredSetting(key)
+    ) {
       settings.push({
         setting: key,
         constraint:

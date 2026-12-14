@@ -1254,7 +1254,7 @@ it("rejects self-contained WASM and EVM Evidence views when the subject format d
           format: "elf",
           sha256: wasm.artifact.sha256,
         },
-        { id: "fixture-wabt", name: "WABT", version: "1" },
+        { id: "fixture-wasm-tools", name: "wasm-tools", version: "1" },
         {
           operation: "inspect_wasm_artifact",
           parameters: { path: wasm.artifact.path },

@@ -29,6 +29,7 @@ import { tsharkHostSupported } from "../captures/TsharkCaptureProvider.js";
 import { createSignalRecordingService } from "./signals.js";
 import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
+import { selectWasmToolsCommand } from "../process/wasmToolsCommand.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
 import {
@@ -295,11 +296,11 @@ const modules = {
   wasmArtifact: service(
     ({ environment, options, settings }) =>
       wasmArtifactModule.create(environment, options.wasmArtifact, settings),
-    ({ environment, options }) => ({
+    ({ environment, options, platform }) => ({
       optionalFeatures: {
         wasmArtifactEnabled:
           options.wasmArtifact !== undefined ||
-          isAbsolute(environment.REA_WABT_BIN_DIRECTORY ?? ""),
+          selectWasmToolsCommand(environment, platform).status === "selected",
       },
     }),
   ),

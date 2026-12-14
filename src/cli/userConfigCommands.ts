@@ -4,8 +4,11 @@ import { logCliCommand } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
+  isRetiredSetting,
   PERSISTED_SETTINGS,
+  RETIRED_SETTING_GUIDANCE,
   type PersistedSetting,
+  type RetiredSetting,
 } from "../config/userConfig.js";
 import {
   invalidUserConfigRequest,
@@ -53,24 +56,38 @@ export const registerUserConfigCommands = (
         ) {
           rejectSetting("--get", "cannot be combined with --set or --unset");
         }
+        type EffectiveSetting = {
+          value: string;
+          source: string;
+          retired?: string;
+        };
         const effectiveSettings = async (): Promise<
-          Record<string, { value: string; source: string }>
+          Record<string, EffectiveSetting>
         > => {
           const read = await loadUserConfiguration(environment);
           if (!read.ok) throw read.error;
-          const result: Record<string, { value: string; source: string }> = {};
-          for (const name of persistable) {
+          const result: Record<string, EffectiveSetting> = {};
+          for (const name of [
+            ...persistable,
+            ...Object.keys(RETIRED_SETTING_GUIDANCE),
+          ]) {
             const value = read.value.environment[name];
             if (value === undefined) continue;
             result[name] = {
               value,
               source: read.value.savedDefaults.has(name) ? "config" : "env",
+              ...(isRetiredSetting(name)
+                ? { retired: RETIRED_SETTING_GUIDANCE[name] }
+                : {}),
             };
           }
           return result;
         };
         if (options.get !== undefined) {
-          if (!persistable.includes(options.get)) {
+          if (
+            !persistable.includes(options.get) &&
+            !isRetiredSetting(options.get)
+          ) {
             rejectSetting(options.get, supported);
           }
           const entry = (await effectiveSettings())[options.get];
@@ -97,6 +114,9 @@ export const registerUserConfigCommands = (
               rejectSetting(pair, "--set expects NAME=VALUE");
             }
             const name = pair.slice(0, eq);
+            if (isRetiredSetting(name)) {
+              rejectSetting(name, RETIRED_SETTING_GUIDANCE[name]);
+            }
             if (!persistable.includes(name)) {
               rejectSetting(name, supported);
             }
@@ -107,7 +127,7 @@ export const registerUserConfigCommands = (
             settings[name as PersistedSetting] = value;
           }
           for (const name of options.unset) {
-            if (!persistable.includes(name)) {
+            if (!persistable.includes(name) && !isRetiredSetting(name)) {
               rejectSetting(name, supported);
             }
           }
@@ -118,7 +138,7 @@ export const registerUserConfigCommands = (
           const { removed } = await updateUserConfig(
             environment as Readonly<NodeJS.ProcessEnv>,
             settings,
-            options.unset as readonly PersistedSetting[],
+            options.unset as readonly (PersistedSetting | RetiredSetting)[],
           );
           return { path, saved: Object.keys(settings), removed };
         }
