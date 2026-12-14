@@ -1060,6 +1060,9 @@ it("enforces the caller-resolved representation allowance and names its setting"
     .action;
   expect(continuingRecovery).toContain("update_analysis_settings");
   expect(continuingRecovery).toContain("native.matching_representation_bytes");
+  expect(continuingRecovery).toContain(
+    "Splitting inventories changes global name and body uniqueness",
+  );
   expect(
     projectAnalysisError(lowered.error, "invocation").remediation.action,
   ).toContain("REA_NATIVE_MATCHING_REPRESENTATION_BYTES");
