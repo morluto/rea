@@ -43,6 +43,8 @@ it.each(["XDG cache", "home fallback", "future timestamp"] as const)(
     vi.stubEnv("npm_config_registry", "http://127.0.0.1:9/ambient/");
     vi.stubEnv("AMBIENT_ONLY", "must not be inherited");
     try {
+      const now = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(now);
       process.argv = [process.execPath, resolve("scripts/rea.mjs")];
       Object.defineProperty(process.stdout, "isTTY", {
         configurable: true,
@@ -80,9 +82,16 @@ it.each(["XDG cache", "home fallback", "future timestamp"] as const)(
       });
       expect(spawn.mock.calls[0]?.[2]?.env).toEqual(expected);
       expect(JSON.parse(await readFile(cache, "utf8"))).toEqual({
-        checkedAt: expect.any(Number),
+        checkedAt: now,
         ...(source === "future timestamp" ? { latest: "999.0.0" } : {}),
       });
+      if (source === "future timestamp") {
+        await cli.serve(["no-such-command"], {
+          stdout: () => {},
+          exit: () => {},
+        });
+        expect(spawn).toHaveBeenCalledTimes(1);
+      }
       await expect(
         readFile(
           join(

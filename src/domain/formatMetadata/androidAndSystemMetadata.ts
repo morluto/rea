@@ -20,7 +20,7 @@ import {
   KUBERNETES_AUDIT_INLINE_STAGE_LIMIT,
   KUBERNETES_AUDIT_INLINE_VERB_LIMIT,
 } from "../linux/kubernetesAuditLog.js";
-import { offset, uint32 } from "./primitives.js";
+import { byteRange, offset, uint32 } from "./primitives.js";
 
 const ntfsRecordHeaderSchema = z.strictObject({
   index: offset,
@@ -534,11 +534,16 @@ const kubernetesAuditCount = z.strictObject({
   label: z.string(),
   count: offset,
 });
-/** One stage line: the stage, its source line and the request's own instant. */
+/** Source bytes and timestamp text are absent from older Evidence. */
 const kubernetesAuditStageRecordSchema = z.strictObject({
   stage: kubernetesAuditStageSchema,
   // 1-based source line, as counted by the reader.
   line: offset,
+  // Zero-based bytes of the physical line, excluding the LF delimiter.
+  source_range: byteRange.exactOptional(),
+  request_received_timestamp_raw: z.string().nullable().exactOptional(),
+  stage_timestamp_raw: z.string().nullable().exactOptional(),
+  timestamp_text_omitted: z.literal(true).exactOptional(),
   // The requestReceivedTimestamp instant in epoch milliseconds, or null
   // when the event omitted it or the value could not be parsed.
   request_received_timestamp: z.number().int().nullable(),

@@ -12,6 +12,7 @@ import {
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
+import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
 import {
   dotnetResourcesFile,
@@ -428,6 +429,12 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   expect(recognize(mixedAndroidSparseImage())).toMatchObject(
     recognizedFormat("android-sparse-image"),
   );
+});
+
+it("recognizes Hermes bytecode by its full eight-byte magic only", () => {
+  const hermes = hermesBytecodeFixture();
+  expect(recognize(hermes)).toMatchObject(recognizedFormat("hermes-bytecode"));
+  expect(recognize(hermes.subarray(0, 7))).toBeUndefined();
 });
 
 it("recognizes Android super geometry in raw images and templates", () => {

@@ -349,6 +349,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "inspect_native_instruction",
     "trace_feature",
     "batch_decompile",
+    "read_bytes",
   ]);
   const requiredPredicate = (operation: string) => {
     const result = projectAnalysisView(
