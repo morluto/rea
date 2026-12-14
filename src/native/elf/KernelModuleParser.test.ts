@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createDeferred } from "../../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
@@ -1136,6 +1136,120 @@ it.each(
           reason: "version_ext_name_unterminated",
         });
         expect(completed?.coverage.status).toBe("partial");
+      }
+    }
+  },
+);
+
+it.each([
+  "modinfo",
+  "versions",
+  "ksymtabStrings",
+  "kcrctab",
+  "versionExtNames",
+  "versionExtCrcs",
+] as const)(
+  "bounds digest work and honors cancellation inside a large %s section",
+  async (section) => {
+    const content = Buffer.alloc(131_072, 113);
+    const payload =
+      section === "modinfo"
+        ? Buffer.concat([
+            Buffer.from("description="),
+            content,
+            Buffer.from([0]),
+          ])
+        : section === "versions" ||
+            section === "kcrctab" ||
+            section === "versionExtCrcs"
+          ? content
+          : Buffer.concat([content, Buffer.from([0])]);
+    const bytes = kernelModuleFixture({
+      modinfo: null,
+      versions: null,
+      ksymtab: null,
+      signature: null,
+      ...(section === "versionExtNames"
+        ? { versionExtNames: payload, versionExtCrcs: crc32Array([1], true) }
+        : section === "versionExtCrcs"
+          ? {
+              versionExtNames: Buffer.from("symbol\0"),
+              versionExtCrcs: payload,
+            }
+          : { [section]: payload }),
+    });
+    const input = inspectKernelModuleInputSchema.parse({
+      path: artifactPath,
+      max_entries: 65_536,
+    });
+    const expectedDigest = createHash("sha256").update(payload).digest("hex");
+    for (const cancel of [false, true]) {
+      const controller = new AbortController();
+      const reason = new Error("cancel during section digest");
+      const prototype = Object.getPrototypeOf(createHash("sha256")) as Hash;
+      const update = prototype.update;
+      let active: Hash | undefined;
+      let hashed = 0;
+      let largestChunk = 0;
+      const spy = vi.spyOn(prototype, "update").mockImplementation(function (
+        this: Hash,
+        data,
+        encoding,
+      ) {
+        if (
+          ArrayBuffer.isView(data) &&
+          data.byteLength >= 65_536 &&
+          active === undefined
+        )
+          active = this;
+        if (this === active && ArrayBuffer.isView(data)) {
+          hashed += data.byteLength;
+          largestChunk = Math.max(largestChunk, data.byteLength);
+        }
+        return update.call(this, data, encoding);
+      });
+      try {
+        const pending = parseKernelModuleFromHandle(
+          {
+            size: bytes.length,
+            prefix: bytes.subarray(0, 4096),
+            readRange: async (offset, length) =>
+              bytes.subarray(offset, offset + length),
+          },
+          { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
+          input,
+          controller.signal,
+          async () => {
+            if (cancel && active !== undefined) controller.abort(reason);
+            await yieldArtifactRead(controller.signal);
+          },
+        );
+        if (cancel) {
+          await expect(pending).rejects.toMatchObject({
+            reason: "cancelled",
+            cancellation: { reason },
+          });
+          expect(hashed).toBeLessThan(payload.length);
+        } else {
+          const report = kernelModuleSchema.parse(await pending);
+          const digest =
+            section === "modinfo"
+              ? report.modinfo?.sha256
+              : section === "versions"
+                ? report.versions?.sha256
+                : section === "ksymtabStrings"
+                  ? report.ksymtab?.strings?.sha256
+                  : section === "kcrctab"
+                    ? report.ksymtab?.kcrctab?.sha256
+                    : section === "versionExtNames"
+                      ? report.extended_versions?.names_section.sha256
+                      : report.extended_versions?.crcs_section.sha256;
+          expect(digest).toBe(expectedDigest);
+          expect(hashed).toBe(payload.length);
+        }
+        expect(largestChunk).toBe(65_536);
+      } finally {
+        spy.mockRestore();
       }
     }
   },

@@ -30,7 +30,6 @@ import {
   readElfImageFromReader,
 } from "../../domain/native/elfImage.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
-import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ByteSource } from "../../domain/byteSource.js";
 
 type ElfSection = Extract<ImageSection, { format: "elf" }>;
@@ -47,6 +46,22 @@ const SIGNATURE_HASH_CHUNK_BYTES = 1 << 20;
  * AbortSignal checks without yielding on every short symbol name.
  */
 const STRING_SCAN_CHECKPOINT_BYTES = 1 << 16;
+const hashStoredBytes = async (
+  bytes: Buffer,
+  pause: () => Promise<void>,
+): Promise<string> => {
+  const hash = createHash("sha256");
+  for (
+    let offset = 0;
+    offset < bytes.length;
+    offset += STRING_SCAN_CHECKPOINT_BYTES
+  ) {
+    if (offset > 0) await pause();
+    hash.update(bytes.subarray(offset, offset + STRING_SCAN_CHECKPOINT_BYTES));
+  }
+  return hash.digest("hex");
+};
+
 const MODULE_CODECS = ["gzip", "xz", "zstd"] as const;
 
 interface EntryBudget {
@@ -160,19 +175,20 @@ interface SectionUse {
   readonly limitations: Limitations;
 }
 
-const parseModinfoStored = (
+const parseModinfoStored = async (
   stored: Buffer,
   location: { offset: number; bytes: number },
   compressed: boolean,
   use: SectionUse,
   examined: EntryBudget,
   input: InspectKernelModuleInput,
-): NonNullable<Report["modinfo"]> => {
+  pause: () => Promise<void>,
+): Promise<NonNullable<Report["modinfo"]>> => {
   if (compressed)
     return {
       status: "unsupported",
       location,
-      sha256: sha256Hex(stored),
+      sha256: await hashStoredBytes(stored, pause),
       entries: [],
       reason: "modinfo_section_compressed",
     };
@@ -223,7 +239,7 @@ const parseModinfoStored = (
       },
       key,
       value,
-      raw_sha256: sha256Hex(raw),
+      raw_sha256: await hashStoredBytes(raw, pause),
       raw_hex: rawHex(raw),
       status: reason === null ? "observed" : "malformed",
       reason,
@@ -247,7 +263,7 @@ const parseModinfoStored = (
   return {
     status: "present",
     location,
-    sha256: sha256Hex(stored),
+    sha256: await hashStoredBytes(stored, pause),
     entries,
     reason: null,
     ...(omissionLimits.length === 0 ? {} : { omission_limits: omissionLimits }),
@@ -261,7 +277,7 @@ const versionsRecordLayout = (bits: 32 | 64) =>
     entry_bytes: KERNEL_MODULE_VERSION_ENTRY_BYTES,
   }) as const;
 
-const parseVersionsStored = (
+const parseVersionsStored = async (
   stored: Buffer,
   location: { offset: number; bytes: number },
   compressed: boolean,
@@ -269,8 +285,10 @@ const parseVersionsStored = (
   little: boolean,
   examined: EntryBudget,
   maxEntries: number,
-): NonNullable<Report["versions"]> => {
+  pause: () => Promise<void>,
+): Promise<NonNullable<Report["versions"]>> => {
   const { layout, entry_bytes: entryBytes } = versionsRecordLayout(bits);
+  const sha256 = await hashStoredBytes(stored, pause);
   type Versions = NonNullable<Report["versions"]>;
   const finish = (
     status: Versions["status"],
@@ -281,7 +299,7 @@ const parseVersionsStored = (
     layout,
     entry_bytes: entryBytes,
     location,
-    sha256: sha256Hex(stored),
+    sha256,
     entries,
     reason,
   });
@@ -680,6 +698,7 @@ const parseKsymtabStrings = async (
     loc.location.offset,
     loc.location.bytes,
   );
+  const sha256 = await hashStoredBytes(stored, pause);
   const finish = (
     status: KsymtabStrings["status"],
     reason: KsymtabStrings["reason"],
@@ -687,7 +706,7 @@ const parseKsymtabStrings = async (
   ): KsymtabStrings => ({
     status,
     location: loc.location,
-    sha256: sha256Hex(stored),
+    sha256,
     entries,
     reason,
   });
@@ -727,7 +746,7 @@ const parseKsymtabStrings = async (
       index: entries.length,
       location: { offset: loc.location.offset + at, bytes: raw.length },
       value: terminated && !omitted ? textBytes.toString("latin1") : null,
-      raw_sha256: sha256Hex(raw),
+      raw_sha256: await hashStoredBytes(raw, pause),
       raw_hex: rawHex(raw),
       status: terminated ? "observed" : "malformed",
       reason: terminated ? null : "ksymtab_string_unterminated",
@@ -750,6 +769,7 @@ const parseKcrctabSection = async (
   label: "__kcrctab" | "__kcrctab_gpl",
   fileLength: number,
   use: SectionUse,
+  pause: () => Promise<void>,
 ): Promise<NonNullable<NonNullable<Report["ksymtab"]>["kcrctab"]>> => {
   const loc = locateStoredSection(
     section,
@@ -783,7 +803,7 @@ const parseKcrctabSection = async (
     status: "unsupported",
     entry_bytes: null,
     location: loc.location,
-    sha256: sha256Hex(stored),
+    sha256: await hashStoredBytes(stored, pause),
     entries: [],
     reason,
   };
@@ -829,6 +849,7 @@ const readExtendedVersionNames = async (
   source: ByteSource,
   loc: LocatedStoredSection<"version_ext_names_not_file_backed">,
   use: SectionUse,
+  pause: () => Promise<void>,
 ): Promise<ExtendedSectionOutcome> => {
   if (!loc.ready) {
     if (loc.status === "malformed")
@@ -851,7 +872,7 @@ const readExtendedVersionNames = async (
     loc.location.offset,
     loc.location.bytes,
   );
-  const sha256 = sha256Hex(stored);
+  const sha256 = await hashStoredBytes(stored, pause);
   if (loc.compressed) {
     use.limitations.push(
       "__version_ext_names is stored compressed and is not inflated.",
@@ -885,6 +906,7 @@ const readExtendedVersionCrcs = async (
   source: ByteSource,
   loc: LocatedStoredSection<"version_ext_crcs_not_file_backed">,
   use: SectionUse,
+  pause: () => Promise<void>,
 ): Promise<ExtendedSectionOutcome> => {
   const entryCrcBytes = KERNEL_MODULE_CRC32_ENTRY_BYTES;
   if (!loc.ready) {
@@ -908,7 +930,7 @@ const readExtendedVersionCrcs = async (
     loc.location.offset,
     loc.location.bytes,
   );
-  const sha256 = sha256Hex(stored);
+  const sha256 = await hashStoredBytes(stored, pause);
   if (loc.compressed) {
     use.limitations.push(
       "__version_ext_crcs is stored compressed and is not inflated.",
@@ -1112,7 +1134,7 @@ const pairExtendedVersions = async (
         offset: names.location.offset + span.start,
         bytes: span.raw.length,
       },
-      name_sha256: sha256Hex(span.raw),
+      name_sha256: await hashStoredBytes(span.raw, pause),
       name_raw_hex: rawHex(span.raw),
       status: reason === null ? "observed" : "malformed",
       reason,
@@ -1186,8 +1208,8 @@ const parseExtendedVersions = async (
       maxEntries,
     );
   }
-  const names = await readExtendedVersionNames(source, namesLoc, use);
-  const crcs = await readExtendedVersionCrcs(source, crcsLoc, use);
+  const names = await readExtendedVersionNames(source, namesLoc, use, pause);
+  const crcs = await readExtendedVersionCrcs(source, crcsLoc, use, pause);
   if (!names.ready || !crcs.ready)
     return closeIncompleteExtendedVersions(names.meta, crcs.meta, use);
   const crcCount = crcs.stored.length / entryCrcBytes;
@@ -1466,7 +1488,7 @@ export const parseKernelModuleFromHandle = async (
     "modinfo_section_not_file_backed",
   );
   const modinfo = modinfoLoc.ready
-    ? parseModinfoStored(
+    ? await parseModinfoStored(
         await readSourceRange(
           source,
           modinfoLoc.location.offset,
@@ -1477,6 +1499,7 @@ export const parseKernelModuleFromHandle = async (
         prepared.use,
         prepared.examined,
         input,
+        pause,
       )
     : { status: modinfoLoc.status, ...modinfoLoc.report };
   const versionsLoc = locateStoredSection(
@@ -1486,7 +1509,7 @@ export const parseKernelModuleFromHandle = async (
     "versions_section_not_file_backed",
   );
   const versions = versionsLoc.ready
-    ? parseVersionsStored(
+    ? await parseVersionsStored(
         await readSourceRange(
           source,
           versionsLoc.location.offset,
@@ -1498,6 +1521,7 @@ export const parseKernelModuleFromHandle = async (
         little,
         prepared.examined,
         input.max_entries,
+        pause,
       )
     : {
         status: versionsLoc.status,
@@ -1530,6 +1554,7 @@ export const parseKernelModuleFromHandle = async (
     "__kcrctab",
     source.size,
     prepared.use,
+    pause,
   );
   const kcrctabGpl = await parseKcrctabSection(
     source,
@@ -1537,6 +1562,7 @@ export const parseKernelModuleFromHandle = async (
     "__kcrctab_gpl",
     source.size,
     prepared.use,
+    pause,
   );
   const signature = await parseSignatureFromSource(source, signal);
   return finalizeKernelModule(
