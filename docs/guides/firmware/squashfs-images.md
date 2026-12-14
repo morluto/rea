@@ -79,8 +79,9 @@ occurrence by its inventory identity to extract it separately.
 Every metadata block must declare 1 to 8192 stored bytes and decode to 1 to
 8192 bytes. A data block may not declare more stored bytes than the
 block size, and every block must lie inside `bytes_used`. When a file is
-read, each block must decode to exactly its share of the file; a corrupt or
-short block fails that read as malformed.
+read, each regular block decodes within its exact share of the file; a corrupt
+or short block fails that read as malformed. Fragment blocks retain the image
+block-size bound because several files can share their decoded bytes.
 
 ## Bounded work
 

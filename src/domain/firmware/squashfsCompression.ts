@@ -34,7 +34,8 @@ export type SquashfsStoredCompressor = "gzip" | "lz4" | "zstd";
 
 /**
  * Decompress one block. `maxOutputLength` is the format's output bound
- * (8192 for metadata, the declared block size for file data). LZ4 uses the
+ * (8192 for metadata, the exact file share for regular data, and the image
+ * block size for fragments). LZ4 uses the
  * shared block decoder, which calls `assertActive` before each sequence so a
  * caller can cancel; its failures other than malformed input propagate.
  */

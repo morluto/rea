@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   parseSquashfsImage,
@@ -833,4 +833,70 @@ describe("LZ4 blocks", () => {
     );
     await expect(chunks.next()).rejects.toBe(cancelled);
   });
+});
+
+it("bounds a short regular LZ4 block before allocating its output", async () => {
+  const parsed = await image(
+    buildSquashfsImage(
+      [{ kind: "file", name: "tiny", data: Buffer.from("A"), fragment: false }],
+      { compressor: "lz4", blockSize: 1024 * 1024 },
+    ),
+  );
+  const original = parsed.entries[0]!.content!;
+  const encoded = encodeLz4Block(Buffer.from("A"));
+  const content = {
+    ...original,
+    blockWords: new Uint32Array([encoded.length]),
+  };
+  const allocation = vi.spyOn(Buffer, "alloc");
+  const chunks: Buffer[] = [];
+  try {
+    for await (const chunk of squashfsFileChunks(
+      parsed.superblock,
+      content,
+      () => Promise.resolve(encoded),
+    ))
+      chunks.push(chunk);
+    const sizes = allocation.mock.calls.map(([size]) => size);
+    expect(Buffer.concat(chunks).equals(Buffer.from("A"))).toBe(true);
+    expect(sizes).toContain(1);
+    expect(sizes).not.toContain(parsed.superblock.blockSize);
+  } finally {
+    allocation.mockRestore();
+  }
+});
+
+it("refuses regular data expanding beyond its declared file share", async () => {
+  const parsed = await image(
+    buildSquashfsImage(
+      [{ kind: "file", name: "tiny", data: Buffer.from("A"), fragment: false }],
+      { compressor: "lz4", blockSize: 1024 * 1024 },
+    ),
+  );
+  const encoded = encodeLz4Block(Buffer.from("AB"));
+  const content = {
+    ...parsed.entries[0]!.content!,
+    blockWords: new Uint32Array([encoded.length]),
+  };
+  await expect(
+    (async () => {
+      for await (const _chunk of squashfsFileChunks(
+        parsed.superblock,
+        content,
+        () => Promise.resolve(encoded),
+      )) {
+        /* Consume the malformed file. */
+      }
+    })(),
+  ).rejects.toMatchObject({ kind: "malformed" });
+});
+
+it("retains full blocks and a short final regular LZ4 block", async () => {
+  const data = Buffer.from("x".repeat(4096) + "y".repeat(23));
+  const bytes = buildSquashfsImage(
+    [{ kind: "file", name: "two", data, fragment: false }],
+    { compressor: "lz4", blockSize: 4096 },
+  );
+  const parsed = await image(bytes);
+  expect((await contents(bytes, parsed, "two")).equals(data)).toBe(true);
 });

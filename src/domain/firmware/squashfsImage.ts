@@ -1495,8 +1495,8 @@ export function* squashfsDataBlocks(
 
 /**
  * Stream one regular file: its data blocks in order, a zero run for each
- * sparse block, then its fragment tail. Each block decodes within the image
- * block size; a block whose decoded length differs from its share of the
+ * sparse block, then its fragment tail. Regular blocks decode within their
+ * declared share of the file; a block whose decoded length differs from that
  * file is malformed. `fragmentBlocks` may reuse a fragment block decoded for
  * another file. Throws `ParseFailureError`, or whatever `assertActive` or
  * `fragmentBlocks` throws.
@@ -1534,7 +1534,7 @@ export async function* squashfsFileChunks(
       : await decodeSquashfsBlock(
           compressor,
           stored,
-          superblock.blockSize,
+          block.expectedSize,
           block.offset,
           assertActive,
         );
