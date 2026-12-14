@@ -626,6 +626,17 @@ const proposesHopper = async (host: FakeSetupHost) =>
   ).plannedActions.some(({ kind }) => kind === "install_hopper");
 
 describe("setup Hopper install eligibility", () => {
+  it("does not send Windows arm64 users to a Windows x64 provider", async () => {
+    const host = new FakeSetupHost("win32", "arm64");
+    const result = await runSetup(options(true, true), host);
+    expect(result.status).toBe("needs_human");
+    expect(result.remediation).toContain(
+      "Run rea setup without --install-hopper",
+    );
+    expect(result.remediation).not.toMatch(/GHIDRA_INSTALL_DIR|IDA/);
+    expect(host.hopperInstalls).toBe(0);
+  });
+
   it.each([
     {
       label: "Windows",
