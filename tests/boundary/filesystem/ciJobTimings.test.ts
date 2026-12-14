@@ -422,3 +422,35 @@ function runReporter(fixture: Awaited<ReturnType<typeof createFixture>>) {
     },
   });
 }
+
+it("excludes rolled dates from queue and step metrics while retaining valid execution", async () => {
+  const invalid = "2026-02-29T00:00:00Z";
+  const start = "2026-03-01T00:00:10Z";
+  const fixture = await completedJobFixture("calendar", {
+    created_at: invalid,
+    started_at: start,
+    completed_at: "2026-03-01T00:00:11Z",
+    steps: [
+      {
+        name: "Install dependencies",
+        started_at: invalid,
+        completed_at: start,
+      },
+    ],
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0]).toMatchObject({
+    createdAt: invalid,
+    queue: { seconds: null, reason: "invalid timestamp" },
+    execution: { seconds: 1 },
+    steps: [
+      expect.objectContaining({
+        duration: { seconds: null, reason: "invalid timestamp" },
+      }),
+    ],
+  });
+  expect(report.aggregates.queueSeconds.count).toBe(0);
+});
