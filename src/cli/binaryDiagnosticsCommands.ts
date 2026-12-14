@@ -558,10 +558,6 @@ export const registerBinaryDiagnosticsCommands = (
         partition_bytes: {
           description: "Optional 4096-byte multiple NVS slice length",
         },
-        max_entries: {
-          description:
-            "Optional inline cap on decoded NVS entries; complete entries remain in --evidence_output",
-        },
         max_file_bytes: { description: "Maximum input file size in bytes" },
         max_decoded_bytes: {
           description:
