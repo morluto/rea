@@ -1359,8 +1359,22 @@ try {
           );
         } else {
           assert.ok(error.remediation.action.includes("file-size"));
-          assert.ok(error.remediation.action.includes("signal alone"));
-          assert.ok(JSON.stringify(error).includes("SIGXFSZ"));
+          const outcome = error.details.captured_output;
+          if (outcome?.signal === "SIGXFSZ") {
+            assert.ok(error.remediation.action.includes("signal alone"));
+            assert.ok(error.message.includes("SIGXFSZ"));
+          } else {
+            assert.equal(outcome?.signal, null, JSON.stringify(error));
+            assert.equal(outcome?.exit_code, 76, JSON.stringify(error));
+            assert.ok(error.message.includes("EFBIG"));
+            assert.ok(error.remediation.action.includes("write failure"));
+            assert.ok(
+              Number.isSafeInteger(
+                error.details.diagnostics?.configured_file_bytes,
+              ),
+            );
+            assert.ok(error.details.diagnostics.configured_file_bytes > 0);
+          }
         }
         cases++;
       }
