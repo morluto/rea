@@ -44,6 +44,7 @@
   "tests/acceptance/peOverlayCli.test.ts + tests/boundary/mcp/peOverlayMcp.test.ts": 1,
   "tests/acceptance/protobufDescriptorsCli.test.ts + tests/boundary/mcp/protobufDescriptorsMcp.test.ts": 1,
   "tests/acceptance/pythonPycCli.test.ts + tests/boundary/mcp/pythonPycMcp.test.ts": 1,
+  "tests/acceptance/pythonWheelCli.test.ts + tests/boundary/mcp/pythonWheelMcp.test.ts": 1,
   "tests/acceptance/releaseExposureCli.test.ts + tests/boundary/mcp/releaseExposureMcp.test.ts": 1,
   "tests/acceptance/rustBinaryCli.test.ts + tests/boundary/mcp/rustBinaryMcp.test.ts": 1,
   "tests/acceptance/tarArchiveCli.test.ts + tests/boundary/mcp/tarArchiveMcp.test.ts": 1,

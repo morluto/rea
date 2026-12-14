@@ -311,6 +311,9 @@ explicit path or endpoint and do not need it.
     [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md)).
   - Debian `.deb`: `inspect_deb_package` for control metadata and archive
     inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
+  - Python wheel `.whl`: `inspect_python_wheel` for metadata, tags, entry
+    points and per-member `RECORD` digest checks, without installing or
+    importing. See [Python wheels](references/native-and-artifacts.md#python-wheels).
   - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
     `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
     `.vsix`: `inspect_vsix_package`
