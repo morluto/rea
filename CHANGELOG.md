@@ -50,6 +50,8 @@
 
 ### Fixes
 
+- Preserve Muse Code configuration peers while removing owned legacy registrations, validate the supported settings version, and normalize inferred or legacy stdio selectors. [#13223](https://github.com/morluto/rea/pull/13223). Thanks @XiaoBinGan.
+
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
@@ -360,7 +362,6 @@
 
 ### Fixes
 
-- Preserve Muse Code configuration peers while removing owned legacy registrations, validate the supported settings version, and normalize inferred or legacy stdio selectors.
 - Report unknown Mach-O slice coverage when lipo and FAT metadata disagree, while retaining the observed slice ranges.
 
 - Ghidra keeps its session open when it acknowledges cancellation of an active read. Sessions can open private copies of the same checkpoint, and publication detects competing edits. Decompilation can reuse completed work, read ahead for batches, and inspect mapped code outside known functions. [#14857](https://github.com/morluto/rea/pull/14857) [#14856](https://github.com/morluto/rea/pull/14856) [#14843](https://github.com/morluto/rea/pull/14843) [morluto/rea#14826](https://github.com/morluto/rea/issues/14826) [#14898](https://github.com/morluto/rea/pull/14898) [morluto/rea#14836](https://github.com/morluto/rea/issues/14836) [#15072](https://github.com/morluto/rea/pull/15072). Thanks @ShuaixinHuang.
