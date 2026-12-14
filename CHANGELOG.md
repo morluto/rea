@@ -70,6 +70,8 @@
 
 - Avoid unnecessary fragment arrays when reading streamed JSON scalars. [#17905](https://github.com/morluto/rea/pull/17905).
 
+- Preserve JSON input when a stdin stream reuses its read buffer. [#19441](https://github.com/morluto/rea/pull/19441). Thanks @ShuaixinHuang.
+
 - Refuse Evidence and snapshot overwrites when the destination changes during staging. [#19407](https://github.com/morluto/rea/issues/19407). Thanks @PCTEJA.
 
 - Resolve Windows Git executables on PATH before MCP registration, skipping relative search entries and batch launchers. [#15129](https://github.com/morluto/rea/pull/15129). Thanks @Adolanium.
