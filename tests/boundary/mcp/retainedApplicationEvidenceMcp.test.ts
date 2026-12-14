@@ -244,6 +244,36 @@ it("runs the same application workflows with inline Evidence, retained records, 
   }
 });
 
+it("preserves capture admission for a retained application summary", async () => {
+  const { client, session } = await connect();
+  const input = STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE;
+  expect(session.recordEvidence(input.application).ok).toBe(true);
+  const view = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(input.application.evidence_id),
+      view: { kind: "summary" },
+    },
+  });
+  expect(view.isError).not.toBe(true);
+  const summary = parseEvidence(view.structuredContent);
+  const comparison = await client.callTool({
+    name: "compare_static_and_observed_endpoints",
+    arguments: { ...input, capture: retained(summary.evidence_id) },
+  });
+  expect(parseMcpToolError(comparison)).toMatchObject({
+    error: {
+      details: {
+        operation: "compare_static_and_observed_endpoints",
+        path: summary.evidence_id,
+        reason: expect.stringContaining(
+          "parent operation inspect_analysis_view",
+        ),
+      },
+    },
+  });
+});
+
 it("resolves a retained application summary inside a runtime reconciliation layer", async () => {
   const { client, session } = await connect();
   const input = JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE;
