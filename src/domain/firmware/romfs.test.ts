@@ -570,7 +570,12 @@ describe("romfs domain parser", () => {
       });
       const entry = result.value.entries.find((item) => item.path === "a");
       expect(entry).toBeDefined();
-      if (entry === undefined) throw new Error("Expected the stored file");
+      if (
+        entry === undefined ||
+        entry.dataOffset === null ||
+        entry.size === null
+      )
+        throw new Error("Expected the stored file data");
       expect(
         bytes
           .subarray(entry.dataOffset, entry.dataOffset + entry.size)
