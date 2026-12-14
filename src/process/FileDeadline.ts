@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Deadline } from "../domain/deadline.js";
 
 /** How a wait for one file-system step ended. */
@@ -32,7 +33,12 @@ export const fileDeadline = (
     timeoutMs === undefined ? undefined : Deadline.after(timeoutMs);
   let ended: "cancellation" | "deadline" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortListener: Disposable | undefined;
   let interrupt: ((by: "cancellation" | "deadline") => void) | undefined;
+  const disposeAbort = (): void => {
+    abortListener?.[Symbol.dispose]();
+    abortListener = undefined;
+  };
   const interrupted = new Promise<"cancellation" | "deadline">((resolve) => {
     interrupt = (by) => {
       ended ??= by;
@@ -40,6 +46,7 @@ export const fileDeadline = (
         clearTimeout(timer);
         timer = undefined;
       }
+      disposeAbort();
       resolve(by);
     };
   });
@@ -58,7 +65,8 @@ export const fileDeadline = (
     interrupt?.("cancellation");
   } else {
     arm();
-    signal?.addEventListener("abort", cancel, { once: true });
+    if (ended === undefined && signal !== undefined)
+      abortListener = addAbortListener(signal, cancel);
   }
   return {
     get ended() {
@@ -94,8 +102,11 @@ export const fileDeadline = (
       ]);
     },
     release: () => {
-      if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", cancel);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      disposeAbort();
     },
   };
 };
