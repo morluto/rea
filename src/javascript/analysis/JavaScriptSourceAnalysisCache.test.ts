@@ -6,7 +6,14 @@ import {
   fitJavaScriptSemanticFileProjection,
 } from "../../application/javascript/JavaScriptSemanticGraphBuilder.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
-import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  readdir,
+  readFile,
+  rename,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -32,6 +39,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...actual,
     readFile: vi.fn(actual.readFile),
     rename: vi.fn(actual.rename),
+    unlink: vi.fn(actual.unlink),
   };
 });
 
@@ -342,6 +350,66 @@ describe("JavaScriptSourceAnalysisCache", () => {
       release.resolve();
       await Promise.allSettled(writes);
       serialize.mockRestore();
+      await cache.close();
+    }
+  });
+
+  it("keeps a failed eviction charged and retries removal before inserting", async () => {
+    const entry = sampleResult("export const value = 123;");
+    const first = "1".repeat(64);
+    const second = "2".repeat(64);
+    const maximum = Buffer.byteLength(
+      JSON.stringify({ version: 1, key: first, result: entry }),
+    );
+    const cache = new JavaScriptSourceAnalysisCache({ maxTotalBytes: maximum });
+    try {
+      await cache.set(first, entry);
+      const dir = cache.directory!;
+      vi.mocked(unlink).mockRejectedValueOnce(
+        Object.assign(new Error("cache entry is busy"), { code: "EBUSY" }),
+      );
+      await cache.set(second, entry);
+      expect(cache.peek(first)?.bytes).toBe(maximum);
+      expect(cache.peek(second)).toBeUndefined();
+      expect(await readdir(dir)).toEqual([first + ".json"]);
+
+      await cache.set(second, entry);
+      expect(cache.peek(first)).toBeUndefined();
+      expect(cache.peek(second)?.bytes).toBe(maximum);
+      expect(await readdir(dir)).toEqual([second + ".json"]);
+    } finally {
+      await cache.close();
+    }
+  });
+
+  it("retries removing a failed temporary write before writing another entry", async () => {
+    const entry = sampleResult("export const value = 123;");
+    const first = "1".repeat(64);
+    const second = "2".repeat(64);
+    const maximum = Buffer.byteLength(
+      JSON.stringify({ version: 1, key: first, result: entry }),
+    );
+    const cache = new JavaScriptSourceAnalysisCache({ maxTotalBytes: maximum });
+    const busy = Object.assign(new Error("temporary entry is busy"), {
+      code: "EBUSY",
+    });
+    try {
+      vi.mocked(rename).mockRejectedValueOnce(busy);
+      vi.mocked(unlink).mockRejectedValueOnce(busy);
+      await cache.set(first, entry);
+      const dir = cache.directory!;
+      expect(cache.peek(first)).toBeUndefined();
+      expect(await readdir(dir)).toEqual([expect.stringMatching(/\.tmp$/)]);
+
+      vi.mocked(unlink).mockRejectedValueOnce(busy);
+      await cache.set(second, entry);
+      expect(cache.peek(second)).toBeUndefined();
+      expect(await readdir(dir)).toEqual([expect.stringMatching(/\.tmp$/)]);
+
+      await cache.set(second, entry);
+      expect(cache.peek(second)?.bytes).toBe(maximum);
+      expect(await readdir(dir)).toEqual([second + ".json"]);
+    } finally {
       await cache.close();
     }
   });

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { jsonByteLength } from "../../domain/jsonSerialization.js";
+import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { canonicalJson } from "../../domain/comparisonSemantics.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -27,6 +28,15 @@ import { measureJavaScriptAnalysisTransfer } from "./JavaScriptAnalysisTransfer.
 
 const DEFAULT_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+
+const removeCacheFile = async (path: string): Promise<boolean> => {
+  try {
+    await unlink(path);
+    return true;
+  } catch (cause: unknown) {
+    return isMissingPathError(cause);
+  }
+};
 
 export interface JavaScriptSourceTransferMetrics {
   readonly staticBytes: number;
@@ -127,6 +137,7 @@ export class JavaScriptSourceAnalysisCache {
   readonly #maxTotalBytes: number;
   #dir: string | undefined;
   #dirCreation: Promise<string> | undefined;
+  #pendingTemporaryFile: string | undefined;
   #closed = false;
   #mutationQueue: Promise<void> = Promise.resolve();
 
@@ -204,6 +215,10 @@ export class JavaScriptSourceAnalysisCache {
   ): Promise<void> {
     await this.#enqueue(async () => {
       if (this.#closed) return;
+      if (this.#pendingTemporaryFile !== undefined) {
+        if (!(await removeCacheFile(this.#pendingTemporaryFile))) return;
+        this.#pendingTemporaryFile = undefined;
+      }
       const maximum = Math.min(this.#maxEntryBytes, this.#maxTotalBytes);
       let encoded: Buffer;
       let resolvedMetrics: JavaScriptSourceTransferMetrics;
@@ -239,12 +254,13 @@ export class JavaScriptSourceAnalysisCache {
         return;
       }
       const existing = this.#entries.get(key);
-      if (existing !== undefined) await this.#evictNow(key, existing);
+      if (existing !== undefined && !(await this.#evictNow(key, existing)))
+        return;
       while (this.#retainedBytes() + encoded.length > this.#maxTotalBytes) {
         const oldest = this.#entries.entries().next();
-        if (oldest.done) break;
+        if (oldest.done) return;
         const [oldestKey, oldestMeta] = oldest.value;
-        await this.#evictNow(oldestKey, oldestMeta);
+        if (!(await this.#evictNow(oldestKey, oldestMeta))) return;
       }
       const targetPath = join(dir, `${key}.json`);
       const tempPath = join(dir, `${key}.${randomUUID()}.tmp`);
@@ -263,7 +279,8 @@ export class JavaScriptSourceAnalysisCache {
           graphRecords,
         });
       } catch {
-        await unlink(tempPath).catch(() => undefined);
+        if (!(await removeCacheFile(tempPath)))
+          this.#pendingTemporaryFile = tempPath;
       }
     });
   }
@@ -285,6 +302,7 @@ export class JavaScriptSourceAnalysisCache {
       await rm(dir, { recursive: true, force: true });
       this.#dir = undefined;
       this.#dirCreation = undefined;
+      this.#pendingTemporaryFile = undefined;
     });
   }
 
@@ -319,10 +337,11 @@ export class JavaScriptSourceAnalysisCache {
   async #evictNow(
     key: string,
     meta: JavaScriptSourceCacheEntryMetadata,
-  ): Promise<void> {
-    if (this.#entries.get(key) !== meta) return;
+  ): Promise<boolean> {
+    if (this.#entries.get(key) !== meta) return true;
+    if (!(await removeCacheFile(meta.path))) return false;
     this.#entries.delete(key);
-    await unlink(meta.path).catch(() => undefined);
+    return true;
   }
 
   async #evict(
