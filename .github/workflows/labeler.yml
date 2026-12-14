@@ -1,0 +1,60 @@
+name: Triage labels
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request:
+    paths:
+      - .github/labeler.yml
+      - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/labeler.yml
+      - .github/actions/triage-labels/**
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: triage-labels-${{ github.event_name }}-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  test-rules:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/labeler.yml
+            /.github/ISSUE_TEMPLATE/
+            /.github/actions/triage-labels/
+      - run: ruby .github/actions/triage-labels/route_test.rb
+
+  route:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Read trusted labeling rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/labeler.yml
+            /.github/actions/triage-labels/
+      - name: Apply routing labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby .github/actions/triage-labels/route.rb

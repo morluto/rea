@@ -1,9 +1,9 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
 import { write32 } from "../BinaryInteger.fixture.js";
 import {
   elfSectionTableFixture,
   type ElfFixtureSection,
 } from "./ElfSectionTable.fixture.js";
-const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
 
 /** One `__versions` record: unsigned long CRC plus a fixed NUL-padded name. */
 export const modversionEntry = (
