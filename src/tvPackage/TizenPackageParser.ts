@@ -4,6 +4,8 @@ import { Uint8ArrayReader, ZipReader, type FileEntry } from "@zip.js/zip.js";
 
 import {
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
+  zipDirectoryRecords,
   isZipFileEntry,
   readBoundedZipMember,
   throwZipPackageFailure,
@@ -17,6 +19,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
   isXmlElement,
+  isXmlElementDepthLimit,
   xmlChildElements,
   parseXmlDocumentWithinNodeLimit,
   xmlTrimmedAttribute,
@@ -370,6 +373,7 @@ const readConfig = async (state: TizenArchiveState) => {
           maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
           lineEndings: "normalize",
         });
+        if (!doc.ok && isXmlElementDepthLimit(doc.error)) throw doc.error;
         const widgetRoot =
           doc.ok &&
           doc.value.documentElement?.localName === "widget" &&
@@ -408,6 +412,7 @@ const readConfig = async (state: TizenArchiveState) => {
           };
         }
       } catch (cause) {
+        if (isXmlElementDepthLimit(cause)) throw cause;
         if (
           cause instanceof Error &&
           "failure" in cause &&
@@ -474,6 +479,8 @@ const readSignatures = async (state: TizenArchiveState) => {
             maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
             lineEndings: "normalize",
           });
+    if (sigDoc !== null && !sigDoc.ok && isXmlElementDepthLimit(sigDoc.error))
+      throw sigDoc.error;
     if (sigDoc?.ok && sigDoc.value.documentElement !== null) {
       for (const ref of xmlDescendantsNamed(
         sigDoc.value.documentElement,
@@ -776,7 +783,10 @@ export const parseTizenPackage = async (
     );
   }
 
-  const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
+  const reader = new ZipReader(
+    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    ZIP_READER_OPTIONS,
+  );
   try {
     const records: ReturnType<typeof zipLocalRecord>[] = [];
     const selectedEntries: FileEntry[] = [];
@@ -786,7 +796,10 @@ export const parseTizenPackage = async (
     let directoryComplete = true;
     let configXmlExists = false;
     try {
-      for await (const entry of reader.getEntriesGenerator()) {
+      for await (const { entry } of zipDirectoryRecords(
+        reader,
+        signal === undefined ? {} : { signal },
+      )) {
         signal?.throwIfAborted();
         if (records.length < input.max_entries)
           records.push(zipLocalRecord(entry));

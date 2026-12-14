@@ -161,6 +161,41 @@ it.each([
   },
 );
 
+it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
+  "reports the actual XML depth allowance for %s",
+  async (name) => {
+    const dir = await createTestTempDirectory("rea-tv-depth-test-");
+    const service = new TvPackageService(new TvPackageProvider());
+    try {
+      const root = name === "config.xml" ? "widget" : "Signature";
+      const path = join(dir, "app.wgt");
+      await writeFile(
+        path,
+        await zip({
+          [name]: `<${root}>${"<x>".repeat(1024)}${"</x>".repeat(1024)}</${root}>`,
+        }),
+      );
+      expect(await service.inspectTizen({ path })).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisResourceConstraintError",
+          reportedLimits: {
+            boundary: "xml-element-depth",
+            maximum: 1024,
+            required: 1025,
+          },
+          recovery: {
+            retryable: false,
+            fixedAllowance: { kind: "parser", limit: 1024, unit: "levels" },
+          },
+        },
+      });
+    } finally {
+      await service.close();
+    }
+  },
+);
+
 it.each(["tizen", "webos"] as const)(
   "inspects %s and validates its summary projection",
   async (kind) => {

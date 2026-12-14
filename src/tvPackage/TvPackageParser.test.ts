@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { optionalZip64Archive } from "../../tests/fixtures/optionalZip64.js";
+import { rewriteZipMemberName } from "../../tests/fixtures/zipNames.js";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
 import * as xmlDocument from "../domain/xmlDocument.js";
 import {
@@ -83,7 +85,74 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
-  it("accepts ZIP64 declared member sizes", async () => {
+  it("reads a WGT with a consistent optional ZIP64 tail", async () => {
+    const bytes = await zipFixture([
+      ["config.xml", '<widget id="zip64.app"/>'],
+    ]);
+    const result = await parseTizenPackage(
+      optionalZip64Archive(bytes).bytes,
+      tizenInput,
+    );
+    expect(result.config_xml).toMatchObject({
+      well_formed: true,
+      widget_id: "zip64.app",
+    });
+    expect(result.coverage).toMatchObject({
+      total_entries: 1,
+      truncated: false,
+    });
+  });
+
+  it("decodes legacy ZIP member names through the shared directory reader", async () => {
+    const bytes = rewriteZipMemberName(
+      Buffer.from(await zipFixture([["name.txt", "content"]])),
+      "name.txt",
+      Buffer.from([0x82, 0x61, 0x6d, 0x65, 0x2e, 0x74, 0x78, 0x74]),
+      { utf8Flag: false },
+    );
+    const result = await parseTizenPackage(bytes, tizenInput);
+    expect(result.contents.map(({ path }) => path)).toEqual(["éame.txt"]);
+    await expect(
+      parseTizenPackage(
+        rewriteZipMemberName(
+          Buffer.from(await zipFixture([["name.txt", "content"]])),
+          "name.txt",
+          Buffer.from([0x82, 0x61, 0x6d, 0x65, 0x2e, 0x74, 0x78, 0x74]),
+          { utf8Flag: true },
+        ),
+        tizenInput,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
+    "preserves the XML depth allowance for %s",
+    async (name) => {
+      const root = name === "config.xml" ? "widget" : "Signature";
+      const document = (depth: number) =>
+        `<${root}>${"<x>".repeat(depth - 1)}${"</x>".repeat(depth - 1)}</${root}>`;
+      const admitted = await parseTizenPackage(
+        await zipFixture([[name, document(1024)]]),
+        tizenInput,
+      );
+      if (name === "config.xml")
+        expect(admitted.config_xml?.well_formed).toBe(true);
+      else expect(admitted.coverage.unreadable_entries).toBe(0);
+      await expect(
+        parseTizenPackage(
+          await zipFixture([[name, document(1025)]]),
+          tizenInput,
+        ),
+      ).rejects.toMatchObject({
+        failure: {
+          kind: "limit",
+          limit: { name: "xml-element-depth", maximum: 1024, required: 1025 },
+        },
+      });
+    },
+  );
+
+  it("retains ZIP64-sized member declarations in its schema", async () => {
     const result = await parseTizenPackage(
       await zipFixture([["index.html", "html"]]),
       tizenInput,
