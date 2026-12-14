@@ -1,7 +1,7 @@
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import { byteBoundedList } from "../boundedList.js";
+import { byteBoundedMappedList } from "../boundedList.js";
 import { squirrelPackageSchema } from "../squirrel/squirrelPackage.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -110,15 +110,14 @@ export const projectSquirrelPackageView = (
             malformed_line_count: report.releases.malformed_lines.length,
             checks,
           },
-    packages: byteBoundedList(
-      report.packages.map(
-        ({ app_files, delta_parts, nuspec: _nuspec, ...entry }) => ({
-          ...entry,
-          app_file_count: app_files.length,
-          delta_part_count: delta_parts.length,
-        }),
-      ),
+    packages: byteBoundedMappedList(
+      report.packages,
       PACKAGE_LIST_BYTES,
+      ({ app_files, delta_parts, nuspec: _nuspec, ...entry }) => ({
+        ...entry,
+        app_file_count: app_files.length,
+        delta_part_count: delta_parts.length,
+      }),
     ),
     limitation_count: report.limitations.length,
   };
