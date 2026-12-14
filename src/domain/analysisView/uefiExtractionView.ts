@@ -1,5 +1,10 @@
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
@@ -12,23 +17,17 @@ import {
   uefiResultSchemas,
   type UefiExtractResult,
 } from "../uefi/uefiFirmwareAnalysis.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { ok } from "../result.js";
 import {
-  createAnalysisViewResultReader,
+  boundedViewLimitations,
+  selectedViewPage,
+} from "./analysisViewCoverage.js";
+import {
+  createReportProjector,
   parentArtifactPath,
-  type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import {
-  indexedRow,
-  matchingViewFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { indexedRow, matchingViewFields } from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -129,8 +128,6 @@ type PageContext = z.output<typeof uefiExtractionPageContextSchema>;
 type Summary = z.output<typeof uefiExtractionSummarySchema>;
 type ExtractedFile = UefiExtractResult["files"][number];
 
-const readReport = createAnalysisViewResultReader(extraction);
-
 /** Counts and the size order derived once per retained report. */
 interface ExtractionIndex {
   readonly context: PageContext;
@@ -194,75 +191,117 @@ const fileFilter = (view: FilesView) =>
         );
       };
 
-const selectedRows = (
+const selectedRows = <
+  Context extends {
+    readonly parent_evidence_id: string;
+    readonly uefi_extraction: PageContext;
+    readonly limitations: readonly string[];
+  },
+>(
   view: UefiExtractionView,
   r: UefiExtractResult,
   index: ExtractionIndex,
+  context: Context,
 ) => {
+  const facet = `UEFI extraction ${view.collection}`;
+  const page = <Source, Item>(
+    rows: readonly Source[],
+    project: (row: Source, index: number) => Item,
+    matches?: (row: Source) => boolean,
+  ) => {
+    const selection = { matches, project };
+    let pageContext = context;
+    if (context.uefi_extraction.diagnostics !== "") {
+      const selected = selectByteBoundedViewRows(
+        rows,
+        view,
+        selection,
+        itemsPageOwner(context.parent_evidence_id, facet, context),
+      );
+      if (selected.ok)
+        return { ...context, ...selectedViewPage(view.offset, selected.value) };
+
+      // Measure the requested row with its context before dropping repeated
+      // diagnostics. Only an oversized row needs the transport fallback.
+      pageContext = {
+        ...context,
+        uefi_extraction: { ...context.uefi_extraction, diagnostics: "" },
+        limitations: [
+          ...context.limitations,
+          "Extraction diagnostics exceed the page budget and were omitted from this page. Read the parent Evidence for the complete diagnostics.",
+        ],
+      };
+    }
+    return {
+      ...pageContext,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        selection,
+        pageContext,
+        facet,
+      ),
+    };
+  };
   switch (view.collection) {
     case "files": {
       const matches = fileFilter(view);
-      if (view.order !== "size-desc")
-        return selectViewRows(r.files, view, matches, indexedRow);
-      // Equal sizes keep publication order.
+      if (view.order !== "size-desc") return page(r.files, indexedRow, matches);
+      // Equal sizes keep publication order; the page offset counts only matches.
       const order = (index.bySize ??= r.files
         .map((_, i) => i)
         .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-      return selectViewRows(r.files, view, matches, indexedRow, order);
+      return page(
+        order,
+        (sourceIndex) => indexedRow(r.files[sourceIndex]!, sourceIndex),
+        matches === undefined
+          ? undefined
+          : (sourceIndex) => matches(r.files[sourceIndex]!),
+      );
     }
     case "derivations":
-      return selectViewRows(r.derivations, view, undefined, indexedRow);
+      return page(r.derivations, indexedRow);
     case "gaps":
-      return selectViewRows(
+      return page(
         r.extraction_gaps,
-        view,
-        matchingViewFields([["kind", view.gap_kinds]]),
         indexedRow,
+        matchingViewFields([["kind", view.gap_kinds]]),
       );
   }
 };
 
 /** Page a retained extraction manifest without repeating the extraction. */
-export const projectUefiExtractionView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView | UefiExtractionView>(
-    admitted,
-    "summary",
-    "uefi-extraction",
-  );
-  if (view === undefined)
-    return invalidAnalysisView(
-      "UEFI extraction Evidence supports summary and uefi-extraction views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const r = parsed.value;
-  const index = cachedExtractionIndex(r) ?? buildExtractionIndex(r);
-  const subject = evidenceSubjectTarget(parent.subject);
-  const shared = {
-    ...viewParentIdentity(parent, "extract_uefi_firmware"),
-    artifact: {
-      path: subject?.path ?? parentArtifactPath(parent),
-      sha256: subject?.sha256 ?? null,
-    },
-    limitations: boundedViewLimitations(parent),
-    unknowns: [
-      "Page exhaustion covers published files and recorded gaps only; extraction gaps and parser limits name what was not published.",
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(
-      shared,
+export const projectUefiExtractionView = createReportProjector(
+  extraction,
+  ["summary", "uefi-extraction"],
+  "UEFI extraction Evidence supports summary and uefi-extraction views.",
+  (parent, view: SummaryAnalysisView | UefiExtractionView, r) => {
+    const index = cachedExtractionIndex(r) ?? buildExtractionIndex(r);
+    const subject = evidenceSubjectTarget(parent.subject);
+    const shared = {
+      ...viewParentIdentity(parent, "extract_uefi_firmware"),
+      artifact: {
+        path: subject?.path ?? parentArtifactPath(parent),
+        sha256: subject?.sha256 ?? null,
+      },
+      limitations: boundedViewLimitations(parent),
+      unknowns: [
+        "Page exhaustion covers published files and recorded gaps only; extraction gaps and parser limits name what was not published.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(
+        shared,
+        view,
+        extractionSummary(r, index),
+        r.files.length,
+      );
+    const context = {
+      ...shared,
+      kind: view.kind,
       view,
-      extractionSummary(r, index),
-      r.files.length,
-    );
-  return selectedReportView(
-    shared,
-    view,
-    { uefi_extraction: index.context },
-    selectedRows(view, r, index),
-  );
-};
+      uefi_extraction: index.context,
+    };
+    return ok(selectedRows(view, r, index, context));
+  },
+);

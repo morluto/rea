@@ -41,9 +41,11 @@ state and unknown reason remain. The other collections are
 `["unresolved","malformed"]` to skip resolved references) and `diagnostics`
 (optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
-Query a retained result with `inspect_analysis_view`, using the same view and
-`source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
-parent ID from `normalized_result.parent_evidence_id`, not the summary's own ID.
+Query a retained result with `inspect_analysis_view`. Set
+`source.kind` to `retained-evidence` and `source.evidence_id` to the summary's
+own ID or its `normalized_result.parent_evidence_id`. Both select the complete
+result for typed views. The `evidence-json` view reads the exact record named
+by the supplied ID.
 These pages use immutable retained facts without rereading the specification.
 Complete Evidence remains available through `get_evidence_bundle`.
 

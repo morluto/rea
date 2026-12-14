@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { fileOffsetRangeLocation } from "./artifactRange.js";
 import type {
   ExecutionOptions,
@@ -72,13 +73,7 @@ const createNvsEvidence = (
   );
 
 /** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
-export class EspNvsService {
-  constructor(readonly provider: EspNvsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class EspNvsService extends BinaryDiagnosticService<EspNvsPort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

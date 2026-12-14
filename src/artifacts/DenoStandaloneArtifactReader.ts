@@ -41,6 +41,7 @@ import {
   denoPathPartsLimitation,
   type DenoVfsMember,
 } from "./deno/DenoVirtualFs.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const UNLISTED_VFS_LIMITATION =
   "The Deno compile virtual filesystem could not be listed, so its files are not inventoried.";
@@ -72,12 +73,9 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     private readonly limits: DenoReaderLimits = DEFAULT_DENO_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const descriptor =
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted;
-    super(path, "Deno compile", descriptor, { verifySelectedPath: true });
-    if (admitted !== undefined && "kind" in admitted) {
-      this.#admission = admitted;
-    }
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Deno compile", source, { verifySelectedPath: true });
+    this.#admission = format;
   }
 
   override formatMetadata(): DenoStandaloneMetadata | undefined {
