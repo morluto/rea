@@ -99,11 +99,11 @@ export type SquirrelBundleMemberRole =
 export const SQUIRREL_PACKAGE_KINDS = ["full", "delta", "unknown"] as const;
 export type SquirrelPackageKind = (typeof SQUIRREL_PACKAGE_KINDS)[number];
 
-/** Package kind from Squirrel's `-full.nupkg` / `-delta.nupkg` naming convention. */
+/** Squirrel treats every non-delta .nupkg as a full package. */
 export const squirrelPackageKind = (name: string): SquirrelPackageKind => {
   const lower = name.toLowerCase();
-  if (lower.endsWith("-full.nupkg")) return "full";
   if (lower.endsWith("-delta.nupkg")) return "delta";
+  if (lower.endsWith(".nupkg")) return "full";
   return "unknown";
 };
 

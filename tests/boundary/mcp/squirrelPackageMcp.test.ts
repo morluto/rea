@@ -23,9 +23,9 @@ const completeEvidenceSchema = contractNamed(
   "inspect_squirrel_package",
 ).outputSchema.safeExtend({ normalized_result: squirrelPackageSchema });
 
-mcpTest(
-  "advertises inspect_squirrel_package and reads a Setup.exe bundle",
-  async ({ mcp }) => {
+mcpTest.for(["DemoApp-1.2.3-full.nupkg", "DemoApp-1.2.3.nupkg"])(
+  "advertises inspect_squirrel_package and reads a Setup.exe bundle: %s",
+  async (packageName, { mcp }) => {
     const session = createTestBinarySession(() => {
       throw new Error("Squirrel inspection must not start a deep provider");
     });
@@ -41,7 +41,7 @@ mcpTest(
         await createTestTempDirectory("rea-squirrel-mcp-"),
         "DemoSetup.exe",
       );
-      const { bundle } = await squirrelBundle();
+      const { bundle } = await squirrelBundle({ packageName });
       await writeFile(path, squirrelSetupImage(bundle));
       const response = await client.callTool({
         name: "inspect_squirrel_package",
@@ -56,11 +56,21 @@ mcpTest(
         flavor: "squirrel",
         setup: { payload: { location: "resource", content: "bundle" } },
       });
-      expect(report.packages[0]?.identity).toEqual({
-        id: "DemoApp",
-        version: "1.2.3",
+      expect(report.packages[0]).toMatchObject({
+        name: packageName,
+        kind: "full",
+        identity: { id: "DemoApp", version: "1.2.3" },
+        app_root: "lib/net45/",
+        electron: { asar: { path: "lib/net45/resources/app.asar" } },
       });
-      expect(report.releases?.entries[0]?.check.status).toBe("match");
+      expect(
+        report.setup?.members.find(({ name }) => name === packageName)?.role,
+      ).toBe("full-package");
+      expect(report.releases?.entries[0]).toMatchObject({
+        kind: "full",
+        check: { status: "match" },
+      });
+      expect(report.coverage.status).toBe("complete");
     } finally {
       await session.close();
     }

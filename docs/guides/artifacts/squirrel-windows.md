@@ -76,8 +76,8 @@ reporting part of an app.
 Each entry in `packages` gives the package file `name`, where it came from
 (`setup-bundle` for a package inside an installer, `selected-file` for the
 selected `.nupkg`), its SHA-1 and size, `kind`
-(`full`, `delta`, or `unknown` from the file name), and `identity` (`id`,
-`version`) from the `.nuspec`, read by the same reader as
+(`delta` for `-delta.nupkg`, `full` for other `.nupkg` names, or `unknown`
+for other names), and `identity` (`id`, `version`) from the `.nuspec`, read by the same reader as
 [NuGet packages](../managed/nuget-nupkg.md).
 
 `app_root` and `app_files` list the app folder (`lib/net45/` or `lib/app/`).

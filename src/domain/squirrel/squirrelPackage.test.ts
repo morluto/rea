@@ -67,6 +67,9 @@ it("names bundle member roles from their file names", () => {
       "RELEASES",
       "App-1.0.0-full.nupkg",
       "App-1.0.0-delta.nupkg",
+      "App-1.0.0.nupkg",
+      "APP-1.0.0-DELTA.NUPKG",
+      "App.zip",
       "background.gif",
     ].map(squirrelBundleMemberRole),
   ).toEqual([
@@ -74,6 +77,9 @@ it("names bundle member roles from their file names", () => {
     "releases",
     "full-package",
     "delta-package",
+    "full-package",
+    "delta-package",
+    "other",
     "other",
   ]);
 });

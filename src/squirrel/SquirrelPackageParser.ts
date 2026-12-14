@@ -940,7 +940,7 @@ const parseSetup = async (
     }
     if (packages.length === 0)
       limitations.push(
-        "The bundle holds no -full.nupkg or -delta.nupkg member; the app it installs is unknown.",
+        "The bundle holds no .nupkg member; the app it installs is unknown.",
       );
     return {
       artifact: context.artifact,

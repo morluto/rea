@@ -145,23 +145,25 @@ export const appendedPackageImage = (pkg: Buffer): Buffer =>
 export const squirrelBundle = async (
   options: {
     readonly fullPackage?: Buffer;
+    readonly packageName?: string;
     readonly releases?: (pkg: Buffer) => string;
   } = {},
 ): Promise<{ readonly bundle: Buffer; readonly fullPackage: Buffer }> => {
   const fullPackage = options.fullPackage ?? (await squirrelFullPackage());
+  const packageName = options.packageName ?? "DemoApp-1.2.3-full.nupkg";
   const releases =
     options.releases?.(fullPackage) ??
     releasesText([
       {
         sha1: sha1Hex(fullPackage),
-        filename: "DemoApp-1.2.3-full.nupkg",
+        filename: packageName,
         size: fullPackage.length,
       },
     ]);
   const bundle = await zipOf([
     { name: "Update.exe", data: "MZ synthetic Update.exe" },
     { name: "RELEASES", data: releases },
-    { name: "DemoApp-1.2.3-full.nupkg", data: fullPackage, stored: true },
+    { name: packageName, data: fullPackage, stored: true },
   ]);
   return { bundle, fullPackage };
 };
