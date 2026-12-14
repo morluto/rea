@@ -23,6 +23,8 @@ export const MAX_TV_PACKAGE_ENTRIES = 65536;
 export const MAX_TV_PACKAGE_MANIFEST_BYTES = 16 * 1024 * 1024;
 /** Hard ceiling on decoded bytes hashed for one interesting member. */
 export const MAX_TV_PACKAGE_MEMBER_BYTES = 16 * 1024 * 1024;
+/** Maximum caller-selected retained path/link metadata allowance. */
+export const MAX_TV_PACKAGE_METADATA_BYTES = 16 * 1024 * 1024;
 /** Fixed ceiling on XML nodes a selected config.xml or signature XML may expand into. */
 export const MAX_TV_PACKAGE_MANIFEST_XML_NODES = 1_048_576;
 /** Fixed ceiling on JSON values a selected appinfo.json may expand into. */
@@ -46,6 +48,12 @@ export const TV_PACKAGE_BUDGETS = {
     unit: "bytes",
     minimum: 1,
     maximum: MAX_TV_PACKAGE_MANIFEST_BYTES,
+    default_value: 1048576,
+  },
+  max_metadata_bytes: {
+    unit: "bytes",
+    minimum: 1,
+    maximum: MAX_TV_PACKAGE_METADATA_BYTES,
     default_value: 1048576,
   },
   max_signature_reference_bytes: {
@@ -225,6 +233,11 @@ export type InspectTizenPackageInput = z.infer<
 
 export const inspectWebosPackageInputSchema = z.strictObject({
   ...packageInputFields,
+  max_metadata_bytes: parameterBudgetSchema(
+    TV_PACKAGE_BUDGETS.max_metadata_bytes,
+  ).describe(
+    "Maximum estimated UTF-8 JSON bytes of retained tar path and link text, counting repeated report occurrences across both archives.",
+  ),
   path: absoluteLocalPathStringSchema.describe(
     "Absolute path to a local LG webOS .ipk package.",
   ),

@@ -4,7 +4,7 @@
 
 ### Features
 
-- Inspect Tizen WGT and webOS IPK packages offline, with bounded inventories and signature references, shared archive decoding, and retained partial metadata on later failures. [#16466](https://github.com/morluto/rea/pull/16466). Thanks @codedbyroy.
+- Inspect Tizen WGT and webOS IPK packages offline, with bounded inventories and signature references, shared archive decoding, and retained partial metadata on later failures. [#16466](https://github.com/morluto/rea/pull/16466). Thanks @codedbyroy. Bound repeated tar metadata independently of decompression, preserve unexamined entry counts as unknown, and use shared regular-file classification.
 
 - Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102.
 

@@ -16,8 +16,8 @@ import {
 } from "../domain/deb/debPackage.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
-import { parseTar } from "../domain/tarArchive.js";
-import { TAR_TYPEFLAGS } from "../domain/tarFormat.js";
+import { parseTar, type TarEntry } from "../domain/tarArchive.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { ParseFailureError } from "../domain/parseFailure.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { countJsonValues } from "../domain/jsonValue.js";
@@ -72,7 +72,8 @@ export const WEBOS_LIMITATIONS = {
 interface TarEntryRecord {
   readonly path: string;
   readonly bytes: number;
-  readonly typeflag: number;
+  readonly type: TarEntry["type"];
+  readonly kind: TvMemberKind;
   readonly linkTarget: string | null;
   readonly data: Buffer;
 }
@@ -198,6 +199,7 @@ const walkTarEntries = (
   maxEntries: number,
   manifestName: string,
   expansionBudget: Budget,
+  metadataBudget: Budget,
   signal?: AbortSignal,
 ) => {
   const entries: TarEntryRecord[] = [];
@@ -233,7 +235,7 @@ const walkTarEntries = (
         decodeLimit(WEBOS_PACKAGE_FORMAT, message, { name, maximum }),
       allowanceFailure: (name, maximum, message) =>
         decodeLimit(WEBOS_PACKAGE_FORMAT, message, { name, maximum }),
-      onEntry: (item, data, typeflag, size, undecodable) => {
+      onEntry: (item, data, _typeflag, size, undecodable) => {
         if (undecodable)
           throw malformedInput(
             WEBOS_PACKAGE_FORMAT,
@@ -247,10 +249,27 @@ const walkTarEntries = (
         if (isManifest) manifestCount += 1;
         if (totalEntries > maxEntries) return;
 
+        const pathKind = tvPackagePathKind(path);
+        const kind =
+          data.byteLength > 0 && pathKind === "unknown"
+            ? tvMemberMagicKind(data, pathKind)
+            : pathKind;
+        const text = [path, item.link_target];
+        if (isTvInterestingMemberKind(kind)) text.push(path);
+        metadataBudget.charge(
+          jsonValueByteLength(text, metadataBudget.remaining + 1),
+          () =>
+            decodeLimit(
+              WEBOS_PACKAGE_FORMAT,
+              "Retained tar path and link metadata exceeds max_metadata_bytes.",
+              { name: "max_metadata_bytes", maximum: metadataBudget.maximum },
+            ),
+        );
         const entry: TarEntryRecord = {
           path,
           bytes: size,
-          typeflag,
+          type: item.type,
+          kind,
           linkTarget: item.link_target,
           data: bufferView(data),
         };
@@ -455,6 +474,7 @@ const readControlArchive = async (
   controlArchive: { name: string; data: Buffer } | null,
   input: InspectWebosPackageInput,
   expansionBudget: Budget,
+  metadataBudget: Budget,
   limitations: Set<string>,
   signal?: AbortSignal,
 ) => {
@@ -481,6 +501,7 @@ const readControlArchive = async (
         input.max_entries,
         "control",
         expansionBudget,
+        metadataBudget,
         signal,
       );
       controlTruncated = walked.truncated;
@@ -506,10 +527,7 @@ const readControlArchive = async (
             ? "control appears beyond the max_entries limit and was not parsed."
             : WEBOS_LIMITATIONS.noControl,
         );
-      } else if (
-        controlEntry.typeflag !== 0 &&
-        controlEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
-      ) {
+      } else if (controlEntry.type !== "file") {
         limitations.add("The control manifest is not a regular file.");
       } else if (controlEntry.data.byteLength > input.max_manifest_bytes) {
         unreadableEntries += 1;
@@ -604,10 +622,7 @@ const readAppInfo = (
         ? "appinfo.json appears beyond the max_entries limit and was not parsed."
         : WEBOS_LIMITATIONS.noAppInfo,
     );
-  } else if (
-    appInfoEntry.typeflag !== 0 &&
-    appInfoEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
-  ) {
+  } else if (appInfoEntry.type !== "file") {
     limitations.add("The appinfo.json manifest is not a regular file.");
   } else if (appInfoEntry.data.byteLength > input.max_manifest_bytes) {
     unreadableEntries += 1;
@@ -682,6 +697,7 @@ const readDataArchive = async (
   dataArchive: { name: string; data: Buffer } | null,
   input: InspectWebosPackageInput,
   expansionBudget: Budget,
+  metadataBudget: Budget,
   limitations: Set<string>,
   signal?: AbortSignal,
 ) => {
@@ -689,7 +705,7 @@ const readDataArchive = async (
   let unreadableEntries = 0;
   const contents: WebosPackage["contents"] = [];
   const interestingItems: WebosPackage["interesting_members"][number][] = [];
-  let totalEntries = 0;
+  let totalEntries: number | null = null;
   let truncated = false;
   let appinfoResult: WebosPackage["appinfo"] = null;
 
@@ -711,6 +727,7 @@ const readDataArchive = async (
         input.max_entries,
         "appinfo.json",
         expansionBudget,
+        metadataBudget,
         signal,
       );
       totalEntries = walked.totalEntries;
@@ -731,11 +748,7 @@ const readDataArchive = async (
           limitations.add(WEBOS_LIMITATIONS.traversalMember(entry.path));
         }
         memberPaths.add(entry.path);
-        const pathKind = tvPackagePathKind(entry.path);
-        const effectiveKind: TvMemberKind =
-          entry.data.byteLength > 0 && pathKind === "unknown"
-            ? tvMemberMagicKind(entry.data, pathKind)
-            : pathKind;
+        const effectiveKind = entry.kind;
 
         contents.push({
           path: entry.path,
@@ -746,14 +759,9 @@ const readDataArchive = async (
 
         if (isTvInterestingMemberKind(effectiveKind)) {
           const withinLimit =
-            (entry.typeflag === 0 ||
-              entry.typeflag === TAR_TYPEFLAGS.regular[0]) &&
+            entry.type === "file" &&
             entry.data.byteLength <= input.max_member_bytes;
-          if (
-            !withinLimit &&
-            (entry.typeflag === 0 ||
-              entry.typeflag === TAR_TYPEFLAGS.regular[0])
-          ) {
+          if (!withinLimit && entry.type === "file") {
             unreadableEntries += 1;
             limitations.add(
               "Hash unavailable for " +
@@ -817,6 +825,7 @@ export const parseWebosPackage = async (
   const expansionBudget = new Budget(
     artifactExpansionBudgetBytes(buf.byteLength),
   );
+  const metadataBudget = new Budget(input.max_metadata_bytes);
 
   const {
     arMembers,
@@ -864,6 +873,7 @@ export const parseWebosPackage = async (
     controlArchive,
     input,
     expansionBudget,
+    metadataBudget,
     limitations,
     signal,
   );
@@ -880,6 +890,7 @@ export const parseWebosPackage = async (
     dataArchive,
     input,
     expansionBudget,
+    metadataBudget,
     limitations,
     signal,
   );

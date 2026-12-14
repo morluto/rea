@@ -40,6 +40,12 @@ entries; duplicates are charged once. It is not a process memory limit.
 On exhaustion, `signatures.references_complete` is false and the result explains
 the controlling limit. A zero allowance still reports signature presence.
 
+webOS also accepts `max_metadata_bytes` (`--max-metadata-bytes`), from 1 byte
+to 16 MiB with a 1 MiB default. It bounds retained tar path and link text,
+including repeated report fields, independently of decompression. The allowance
+counts estimated UTF-8 JSON bytes across the control and data archives. A refusal
+names this parameter and retains completed control metadata when available.
+
 webOS Zstandard decoding uses the shared `zstd.max_frames` runtime setting,
 which can be seeded with `REA_ZSTD_MAX_FRAMES`. See
 [analysis settings and recovery](../../reference/limits-and-recovery.md).

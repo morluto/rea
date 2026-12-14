@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
@@ -663,3 +664,156 @@ it.each(["control", "data"] as const)(
     ).toBe(true);
   },
 );
+
+it.each(["missing", "duplicates", "unsupported"] as const)(
+  "keeps an unexamined %s data inventory count unknown",
+  async (mode) => {
+    const control = tar([{ name: "control", body: "Package: example\n" }]);
+    const data: [string, Buffer][] =
+      mode === "missing"
+        ? []
+        : mode === "duplicates"
+          ? [
+              ["data.tar", tar([])],
+              ["data.tar", tar([])],
+            ]
+          : [["data.tar.bz2", Buffer.from("unsupported")]];
+    const value = await parseWebosPackage(
+      ar([["control.tar", control], ...data]),
+      input,
+    );
+    expect(value.coverage.total_entries).toBeNull();
+    expect(value.coverage.status).toBe("partial");
+    expect(value.control?.package).toBe("example");
+  },
+);
+
+it("reports zero only for an examined empty data archive", async () => {
+  const value = await parseWebosPackage(ar([["data.tar", tar([])]]), input);
+  expect(value.coverage.total_entries).toBe(0);
+});
+
+it("reads contiguous-file manifests and hashes through the shared tar type", async () => {
+  const script = "export const ok = 1;";
+  const value = await parseWebosPackage(
+    ar([
+      [
+        "control.tar",
+        tar([
+          {
+            name: "control",
+            type: "7",
+            body: "Package: contiguous\nVersion: 1\n",
+          },
+        ]),
+      ],
+      [
+        "data.tar",
+        tar([
+          {
+            name: "appinfo.json",
+            type: "7",
+            body: '{"id":"contiguous","main":"app.js"}',
+          },
+          { name: "app.js", type: "7", body: script },
+        ]),
+      ],
+    ]),
+    input,
+  );
+  expect(value.control?.package).toBe("contiguous");
+  expect(value.appinfo).toMatchObject({ id: "contiguous", main_present: true });
+  expect(value.coverage.status).toBe("complete");
+  expect(
+    value.interesting_members.find((entry) => entry.path === "app.js"),
+  ).toMatchObject({
+    bytes: Buffer.byteLength(script),
+    sha256: createHash("sha256").update(script).digest("hex"),
+  });
+});
+
+it("bounds repeated PAX metadata independently while retaining completed control facts", async () => {
+  const link = 'café/"\\' + "a".repeat(8192);
+  const bytes = ar([
+    [
+      "control.tar",
+      tar([{ name: "control", body: "Package: example\nVersion: 1\n" }]),
+    ],
+    [
+      "data.tar",
+      tar([
+        { name: "appinfo.json", body: '{"id":"example"}' },
+        { name: "global", type: "g", body: pax("linkpath", link) },
+        ...Array.from({ length: 128 }, (_, i) => ({
+          name: "link" + String(i),
+          type: "2",
+        })),
+      ]),
+    ],
+  ]);
+  const observed: {
+    partial?: {
+      control: { package: string | null } | null;
+      coverage: { total_entries: number | null };
+    };
+  } = {};
+  await expect(
+    parseWebosPackage(bytes, input, undefined, (partial) => {
+      observed.partial = partial;
+    }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "limit",
+      limit: { name: "max_metadata_bytes", maximum: 1048576 },
+    },
+  });
+  expect(observed.partial?.control?.package).toBe("example");
+  expect(observed.partial?.coverage.total_entries).toBeNull();
+  const complete = await parseWebosPackage(bytes, {
+    ...input,
+    max_metadata_bytes: 2 * 1024 * 1024,
+  });
+  expect(
+    complete.contents.filter((entry) => entry.link_target === link),
+  ).toHaveLength(128);
+  expect(complete.coverage.status).toBe("complete");
+});
+
+it("counts escaped UTF-8 metadata exactly and honors a local PAX reset", async () => {
+  const link = '界"\\target';
+  const paths = [
+    ["control", null],
+    ["first", link],
+    ["local", "short"],
+    ["last", link],
+  ];
+  const exact = paths.reduce(
+    (sum, fields) => sum + Buffer.byteLength(JSON.stringify(fields)),
+    0,
+  );
+  const bytes = ar([
+    ["control.tar", tar([{ name: "control", body: "Package: example\n" }])],
+    [
+      "data.tar",
+      tar([
+        { name: "global", type: "g", body: pax("linkpath", link) },
+        { name: "first", type: "2" },
+        { name: "reset", type: "x", body: pax("linkpath", "") },
+        { name: "local", type: "2", link: "short" },
+        { name: "last", type: "2" },
+      ]),
+    ],
+  ]);
+  await expect(
+    parseWebosPackage(bytes, { ...input, max_metadata_bytes: exact - 1 }),
+  ).rejects.toMatchObject({
+    failure: { limit: { name: "max_metadata_bytes", maximum: exact - 1 } },
+  });
+  const value = await parseWebosPackage(bytes, {
+    ...input,
+    max_metadata_bytes: exact,
+  });
+  expect(
+    value.contents.map((entry) => [entry.path, entry.link_target]),
+  ).toEqual(paths.slice(1));
+});
