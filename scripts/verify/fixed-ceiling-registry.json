@@ -462,11 +462,24 @@
       "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
     }
   },
+  "src/kuna/KunaCommand.ts": {
+    "`The kuna ${subcommand} output buffer`": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The Kuna command output buffer is a resource policy awaiting a caller control."
+    }
+  },
   "src/kuna/KunaProjectReader.ts": {
     "`Kuna's buffered function-text allowance of ${String(KUNA_FUNCTION_TEXT_BYTES)} bytes`": {
       "class": "pending",
       "issue": 14237,
       "reason": "Kuna's buffered function-text allowance is a resource policy."
+    }
+  },
+  "src/kuna/KunaSessionClient.ts": {
+    "failure.fixedAllowance.name": {
+      "class": "forwarding",
+      "reason": "Carries the command's capture ceiling through project-export recovery."
     }
   },
   "src/labview/LabviewArtifactProvider.ts": {
@@ -670,6 +683,28 @@
     "\"The Lua chunk prototype path allowance\"": {
       "class": "representation",
       "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
+    }
+  },
+  "src/artifacts/AmigaHunkArtifactReader.ts": {
+    "\"The Amiga Hunk file allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the admitted image at 64 MiB so every relocation offset can be checked without an unbounded buffer. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk hunk-count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the header hunk table at 1024 hunks before the size words are read. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk relocation allowance\"": {
+      "class": "representation",
+      "reason": "Bounds counted relocations in one hunk at 65536. Offsets are not retained. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk relocation-record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds distinct relocation records (kind and target) retained across the file at 65536, because the per-hunk relocation count does not bound them file-wide. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk symbol-byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
     }
   }
 }
