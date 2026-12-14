@@ -50,6 +50,8 @@
 
 ### Fixes
 
+- Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting.
+
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
 - Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
