@@ -613,6 +613,12 @@ it("can recover a standalone output overflow from a completed project", async ()
       remediation: { action: expect.stringContaining("reopen the target") },
       details: {
         reported_limits: { output_limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "procedure_pseudo_code",
+          limit: KUNA_FUNCTION_TEXT_BYTES,
+          unit: "bytes",
+        },
       },
     });
     const invocation = projectAnalysisError(failure.error, "invocation");
@@ -1230,10 +1236,11 @@ it.each([
     behavior: { project: "noisy" } as const,
     environment: {},
     cause: "AnalysisResourceConstraintError",
-    next: "REA buffers at most 8388608 bytes of kuna decompile-project output, so repeating this request for this target fails the same way. Use another provider for it.",
+    next: "Use another provider for this target.",
     details: {
       resource: "memory",
       reported_limits: { output_limit_bytes: 8 * 1024 ** 2 },
+      refusal: { kind: "fixed_ceiling", limit: 8 * 1024 ** 2, unit: "bytes" },
     },
   },
 ])(
