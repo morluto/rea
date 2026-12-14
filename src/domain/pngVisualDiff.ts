@@ -9,7 +9,17 @@ import {
   AnalysisResourceConstraintError,
   unsupportedTarget,
 } from "./analysisErrorCore.js";
-import { decodeCanonicalBase64 } from "./webScreenshot.js";
+import {
+  createWebScreenshotArtifact,
+  decodeCanonicalBase64,
+  DEFAULT_REGION_CELL_PIXELS,
+  DEFAULT_MAX_REGIONS,
+} from "./webScreenshot.js";
+import {
+  ChangedRegionGrid,
+  DiffImageWriter,
+  diffImageRawBytes,
+} from "./pngChangedRegions.js";
 import {
   createPngChunkReader,
   hasPngSignature,
@@ -47,9 +57,21 @@ const PNG_COMPARISON_WORKING_MEMORY_BYTES = 256 * 1024 * 1024;
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 
 /** Compare two validated screenshots using deterministic RGBA metrics. */
-export const comparePngScreenshots = (
-  input: CompareWebScreenshotsInput,
-): WebScreenshotDiff => {
+export const comparePngScreenshots = ({
+  region_cell_pixels = DEFAULT_REGION_CELL_PIXELS,
+  max_regions = DEFAULT_MAX_REGIONS,
+  include_diff_image = false,
+  ...input
+}: Omit<
+  CompareWebScreenshotsInput,
+  "region_cell_pixels" | "max_regions" | "include_diff_image"
+> &
+  Partial<
+    Pick<
+      CompareWebScreenshotsInput,
+      "region_cell_pixels" | "max_regions" | "include_diff_image"
+    >
+  >): WebScreenshotDiff => {
   const regionMetadataBytes =
     input.regions === undefined
       ? undefined
@@ -57,7 +79,12 @@ export const comparePngScreenshots = (
   admitEncodedInputPair(input.before, input.after, regionMetadataBytes);
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
-  admitPngPair(beforePlan, afterPlan, regionMetadataBytes);
+  const outputs = {
+    region_cell_pixels,
+    max_regions,
+    include_diff_image,
+  };
+  admitPngPair(beforePlan, afterPlan, regionMetadataBytes, outputs);
   if (input.regions !== undefined)
     admitScreenshotRegions(
       beforePlan,
@@ -83,17 +110,51 @@ export const comparePngScreenshots = (
       mean_absolute_channel_delta: null,
       limitations: limitations(),
     };
-  return {
+  const grid = new ChangedRegionGrid(
+    before.width,
+    before.height,
+    outputs.region_cell_pixels,
+  );
+  const diffImage = outputs.include_diff_image
+    ? new DiffImageWriter(before.width, before.height)
+    : undefined;
+  const metrics = compareScreenshotRegions(
+    before,
+    after,
+    input.channel_threshold,
+    input.regions,
+    (x, y, changed, offset) => {
+      if (changed) grid.record(x, y);
+      diffImage?.pixel(x, y, changed, after.rgba, offset);
+    },
+  );
+  const context = {
     before: dimensions(before),
     after: dimensions(after),
     channel_threshold: input.channel_threshold,
-    limitations: limitations(),
-    ...compareScreenshotRegions(
-      before,
-      after,
-      input.channel_threshold,
-      input.regions,
-    ),
+  };
+  if (metrics.status === "identical")
+    return { ...context, ...metrics, limitations: limitations() };
+  const changedRegions = grid.regions(outputs.max_regions);
+  return {
+    ...context,
+    ...metrics,
+    changed_regions: changedRegions,
+    ...(diffImage === undefined
+      ? {}
+      : { diff_image: createWebScreenshotArtifact(diffImage.encode()) }),
+    limitations: [
+      ...limitations(),
+      ...(changedRegions.omitted > 0
+        ? [
+            "Returned the " +
+              String(changedRegions.items.length) +
+              " largest of " +
+              String(changedRegions.total) +
+              " changed regions; raise max_regions or region_cell_pixels to see the rest.",
+          ]
+        : []),
+    ],
   };
 };
 
@@ -274,6 +335,10 @@ const admitPngPair = (
   before: ParsedPng,
   after: ParsedPng,
   regionMetadataBytes = 0n,
+  outputs?: Pick<
+    CompareWebScreenshotsInput,
+    "region_cell_pixels" | "max_regions" | "include_diff_image"
+  >,
 ): void => {
   // Input buffers remain live for both plans. For each decode, count the
   // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
@@ -297,9 +362,31 @@ const admitPngPair = (
       separateRgba
     );
   };
+  const sameSize =
+    before.width === after.width && before.height === after.height;
+  const outputBytes =
+    outputs === undefined || !sameSize
+      ? 0n
+      : ChangedRegionGrid.bytesFor(
+          before.width,
+          before.height,
+          outputs.region_cell_pixels,
+        ) +
+        BigInt(outputs.max_regions) * 256n +
+        // Reserve raw rows, deflate/chunk/PNG copies, base64 text and zlib scratch.
+        (outputs.include_diff_image
+          ? 8n * BigInt(diffImageRawBytes(before.width, before.height)) + 65536n
+          : 0n);
   const estimateBytes = [
     estimate(before, undefined),
     estimate(after, before),
+    outputBytes === 0n
+      ? 0n
+      : inputBytes +
+        before.rgbaBytes +
+        after.expectedRawBytes +
+        (after.channels === 3 ? after.rgbaBytes : 0n) +
+        outputBytes,
   ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
   if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
     throw pngWorkingMemoryError(

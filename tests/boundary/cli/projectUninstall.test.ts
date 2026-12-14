@@ -2,7 +2,7 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 const put = async (
@@ -16,11 +16,23 @@ const put = async (
   return text;
 };
 
-const piRegistration = {
+const uninstallProject = (
+  cli: TestCli,
+  project: string,
+  environment: NodeJS.ProcessEnv,
+  cwd: string,
+) =>
+  cli.run({
+    arguments: ["uninstall", "--project", project, "--json"],
+    environment,
+    cwd,
+  });
+
+const projectRegistration = {
   command: "npx",
   args: ["-y", "rea-agents", "mcp"],
-  enabled: false,
 };
+const piRegistration = { ...projectRegistration, enabled: false };
 const openCodeRegistration = {
   type: "local",
   command: ["npx", "-y", "rea-agents", "mcp"],
@@ -44,11 +56,8 @@ for (const distinctAlias of [false, true]) {
         mcp: { servers: { rea: openCodeRegistration, peer: openCodePeer } },
       });
       if (distinctAlias) await symlink(path, alias);
-      const result = await cli.run({
-        arguments: ["uninstall", "--project", project, "--json"],
-        environment: await registrationEnvironment(join(root, "home")),
-        cwd: root,
-      });
+      const environment = await registrationEnvironment(join(root, "home"));
+      const result = await uninstallProject(cli, project, environment, root);
       if (distinctAlias) {
         expect(result.exitCode, result.stdout).toBe(1);
         expect(result.json).toMatchObject({
@@ -114,10 +123,6 @@ cliTest(
     const openCodeOriginal = await put(openCodePath, {
       mcp: { servers: { rea: openCodeRegistration, peer: openCodePeer } },
     });
-    const projectRegistration = {
-      command: "npx",
-      args: ["-y", "rea-agents", "mcp"],
-    };
     const sharedPeer = { command: "unrelated" };
     const sharedOriginal = await put(sharedPath, {
       mcpServers: { rea: projectRegistration, peer: sharedPeer },
@@ -219,11 +224,7 @@ for (const { kind, retained } of [
         mcpServers: { rea: piRegistration, peer: { command: "unrelated" } },
       });
 
-      const result = await cli.run({
-        arguments: ["uninstall", "--project", project, "--json"],
-        environment,
-        cwd: root,
-      });
+      const result = await uninstallProject(cli, project, environment, root);
       expect(result.exitCode, result.stdout).toBe(0);
       expect(result.json).toMatchObject({ status: "complete" });
       expect(JSON.parse(await readFile(lower, "utf8"))).toEqual({
@@ -258,11 +259,7 @@ cliTest(
       mcp: { servers: { rea: openCodeRegistration, peer: openCodePeer } },
     });
 
-    const result = await cli.run({
-      arguments: ["uninstall", "--project", project, "--json"],
-      environment,
-      cwd: root,
-    });
+    const result = await uninstallProject(cli, project, environment, root);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.json).toMatchObject({
       status: "complete",
@@ -325,11 +322,7 @@ for (const [scenario, trusted, fallback, status = "failed"] of [
         mcpServers: { rea: piRegistration },
       });
 
-      const result = await cli.run({
-        arguments: ["uninstall", "--project", project, "--json"],
-        environment,
-        cwd: root,
-      });
+      const result = await uninstallProject(cli, project, environment, root);
       expect(result.exitCode, result.stdout).toBe(status === "removed" ? 0 : 1);
       expect(result.json).toMatchObject({
         status: status === "removed" ? "complete" : "failed",
@@ -372,11 +365,7 @@ for (const scope of ["outside", "user"] as const) {
       const link = join(project, "opencode.json");
       await symlink(external, link);
 
-      const result = await cli.run({
-        arguments: ["uninstall", "--project", project, "--json"],
-        environment,
-        cwd: root,
-      });
+      const result = await uninstallProject(cli, project, environment, root);
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "failed",
@@ -426,12 +415,7 @@ for (const aliasedClient of ["opencode", "pi"] as const) {
           ? { mcpServers: { rea: { command: "unrelated" } } }
           : { mcp: { servers: { peer: openCodePeer } } },
       );
-      const run = () =>
-        cli.run({
-          arguments: ["uninstall", "--project", project, "--json"],
-          environment,
-          cwd: root,
-        });
+      const run = () => uninstallProject(cli, project, environment, root);
       const noOp = await run();
       expect(noOp.exitCode, noOp.stdout).toBe(0);
       if (aliasedClient === "opencode")
@@ -487,11 +471,7 @@ cliTest(
       },
     });
 
-    const result = await cli.run({
-      arguments: ["uninstall", "--project", selected, "--json"],
-      environment,
-      cwd: root,
-    });
+    const result = await uninstallProject(cli, selected, environment, root);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.json).toMatchObject({
       status: "complete",
@@ -554,12 +534,7 @@ for (const { label, entry, permitsRemoval } of [
         entry === undefined
           ? undefined
           : await put(lowerPath, { mcp: { servers: { rea: entry } } });
-      const run = () =>
-        cli.run({
-          arguments: ["uninstall", "--project", selected, "--json"],
-          environment,
-          cwd: root,
-        });
+      const run = () => uninstallProject(cli, selected, environment, root);
 
       const result = await run();
       if (!permitsRemoval) {
@@ -633,18 +608,12 @@ cliTest(
     const childPath = join(project, ".agents", "mcp_config.json");
     const childOriginal = await put(childPath, {
       mcpServers: {
-        rea: {
-          command: "npx",
-          args: ["-y", "rea-agents", "mcp"],
-        },
+        rea: projectRegistration,
         peer,
       },
     });
-    const result = await cli.run({
-      arguments: ["uninstall", "--project", project, "--json"],
-      environment: await registrationEnvironment(home),
-      cwd: root,
-    });
+    const environment = await registrationEnvironment(home);
+    const result = await uninstallProject(cli, project, environment, root);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.json).toMatchObject({
       status: "complete",
@@ -680,16 +649,13 @@ cliTest(
     const peer = { command: "unrelated", args: ["mcp"] };
     const original = await put(workspace, {
       "amp.mcpServers": {
-        rea: { command: "npx", args: ["-y", "rea-agents", "mcp"] },
+        rea: projectRegistration,
         peer,
       },
     });
 
-    const result = await cli.run({
-      arguments: ["uninstall", "--project", project, "--json"],
-      environment: await registrationEnvironment(home),
-      cwd: root,
-    });
+    const environment = await registrationEnvironment(home);
+    const result = await uninstallProject(cli, project, environment, root);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.json).toMatchObject({
       status: "complete",
@@ -714,24 +680,17 @@ cliTest(
     const root = await createTestTempDirectory("rea-project-uninstall-devin-");
     const project = join(root, "project");
     await mkdir(join(project, ".git"), { recursive: true });
-    const devinRegistration = {
-      command: "npx",
-      args: ["-y", "rea-agents", "mcp"],
-    };
     const peer = { command: "unrelated", args: ["mcp"] };
     const sharedPath = join(project, ".devin", "mcp_config.json");
     const localPath = join(project, ".devin", "mcp_config.local.json");
     const shared = await put(sharedPath, {
-      mcpServers: { rea: devinRegistration, peer },
+      mcpServers: { rea: projectRegistration, peer },
     });
     const local = await put(localPath, {
-      mcpServers: { rea: devinRegistration },
+      mcpServers: { rea: projectRegistration },
     });
-    const result = await cli.run({
-      arguments: ["uninstall", "--project", project, "--json"],
-      environment: await registrationEnvironment(join(root, "home")),
-      cwd: root,
-    });
+    const environment = await registrationEnvironment(join(root, "home"));
+    const result = await uninstallProject(cli, project, environment, root);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.json).toMatchObject({
       status: "complete",
