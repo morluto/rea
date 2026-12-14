@@ -7,10 +7,15 @@ import { err, ok, type Result } from "../result.js";
 /** Maximum matches delivered by one byte-search page. */
 export const MAX_BYTE_SEARCH_MATCHES = 1000;
 
-/** Advertise linear lexical guards; the object parser owns byte-pair grammar. */
+/**
+ * Every byte needs two characters. Keep grammar in the linear parser to avoid
+ * regexp stack growth. Portable schemas may widen non-ASCII whitespace;
+ * canonical validation still enforces the exact alphabet.
+ */
 export const bytePatternFields = {
   pattern: z
     .string()
+    .min(2, { abort: true })
     .regex(/^[0-9A-Fa-f?\s]+$/u, {
       error: "Use hexadecimal byte pairs or ?? wildcards",
       abort: true,
@@ -20,6 +25,7 @@ export const bytePatternFields = {
     ),
   mask: z
     .string()
+    .min(2, { abort: true })
     .regex(/^[0-9A-Fa-f\s]+$/u, {
       error: "Use hexadecimal mask byte pairs",
       abort: true,

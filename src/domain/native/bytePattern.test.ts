@@ -70,14 +70,15 @@ describe("masked byte patterns", () => {
   });
 
   it.each([
-    ["", undefined, ["pattern"], "invalid_format"],
-    ["4", undefined, ["pattern"], "custom"],
+    ["", undefined, ["pattern"], "too_small"],
+    ["4", undefined, ["pattern"], "too_small"],
     ["4?", undefined, ["pattern"], "custom"],
     ["gg", undefined, ["pattern"], "invalid_format"],
     ["?? ??", undefined, ["pattern"], "custom"],
     ["ff", "00", ["pattern"], "custom"],
     ["ffff", "ff", ["mask"], "custom"],
     ["ff", "??", ["mask"], "invalid_format"],
+    ["ff", "f", ["mask"], "too_small"],
     ["aa ??", "00 ff", ["pattern"], "custom"],
     ["??", "0000", ["mask"], "custom"],
     ["aa", "00gg", ["mask"], "invalid_format"],
