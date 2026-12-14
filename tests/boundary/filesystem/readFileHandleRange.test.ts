@@ -115,6 +115,28 @@ it("rejects invalid windows even when the complete file is cached", async () => 
   ] as const) {
     await expect(read(position, length)).rejects.toThrow(RangeError);
   }
-  expect(await read(9, 3)).toEqual(Buffer.from("9"));
+  expect((await read(9, 3)).equals(Buffer.from("9"))).toBe(true);
+  expect(spy).not.toHaveBeenCalled();
+});
+
+it("validates cached windows before checking cancellation", async () => {
+  const { handle, spy } = await source();
+  const cancelled = new Error("read cancelled");
+  const assertActive = vi.fn(() => {
+    throw cancelled;
+  });
+  const read = createCachedPrefixReader(
+    handle,
+    Buffer.from("0123456789"),
+    10,
+    assertActive,
+  );
+
+  await expect(read(0.5, 2)).rejects.toThrow(RangeError);
+  expect(assertActive).not.toHaveBeenCalled();
+  expect(spy).not.toHaveBeenCalled();
+
+  await expect(read(0, 1)).rejects.toBe(cancelled);
+  expect(assertActive).toHaveBeenCalledTimes(1);
   expect(spy).not.toHaveBeenCalled();
 });

@@ -62,8 +62,8 @@ export const createCachedPrefixReader =
     assertActive: (bytesRead: number) => void = () => {},
   ): ((position: number, length: number) => Promise<Buffer>) =>
   async (position, length) => {
-    assertActive(0);
     assertReadRange(position, length);
+    assertActive(0);
 
     if (position + length <= prefix.length)
       return prefix.subarray(position, position + length);
