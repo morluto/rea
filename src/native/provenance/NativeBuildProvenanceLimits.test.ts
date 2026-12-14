@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 import {
@@ -534,4 +534,55 @@ it("accepts a Rich header whose XOR key is the Rich marker value", () => {
       .filter((row) => row.kind === "toolchain_record")
       .map((row) => row.value),
   ).toEqual(["product_id=0x0104 build=33145 count=3"]);
+});
+
+it("bounds unterminated comment searches to each admitted section", () => {
+  const values = ["vendor-one", "vendor-two", "vendor-three"];
+  const image = elfProvenanceFixture(
+    values.map((value) => ({
+      name: ".comment",
+      type: 1,
+      data: Buffer.from(value, "latin1"),
+    })),
+  );
+  const bytes = Buffer.concat([image, Buffer.alloc(1024 * 1024, 0x41)]);
+  const search = vi.spyOn(bytes, "indexOf");
+  try {
+    const findings = read(bytes).findings.filter(
+      (finding) => finding.source === "elf_comment",
+    );
+    expect(search.mock.calls.filter(([value]) => value === 0)).toEqual([]);
+    expect(findings).toHaveLength(values.length);
+    const table = bytes.readUInt32LE(32);
+    for (const [index, value] of values.entries())
+      expect(findings[index]?.location).toEqual({
+        offset: bytes.readUInt32LE(table + (index + 1) * 40 + 16),
+        bytes: value.length,
+      });
+  } finally {
+    search.mockRestore();
+  }
+});
+
+it("rejects a NUL outside an attribute subsection without searching the full image", () => {
+  const attributes = armAttributesSection([{ tag: 5, text: "Cortex-A7" }]);
+  const scope = 1 + 4 + Buffer.byteLength("aeabi") + 1;
+  attributes.writeUInt32LE(attributes.readUInt32LE(scope + 1) - 1, scope + 1);
+  const bytes = Buffer.concat([
+    elfProvenanceFixture([
+      { name: ".ARM.attributes", type: SHT_ARM_ATTRIBUTES, data: attributes },
+    ]),
+    Buffer.alloc(1024 * 1024, 0x41),
+  ]);
+  const search = vi.spyOn(bytes, "indexOf");
+  try {
+    const report = read(bytes);
+    expect(search.mock.calls.filter(([value]) => value === 0)).toEqual([]);
+    expect(source(report, "arm_attributes")?.status).toBe("malformed");
+    expect(
+      report.findings.some((finding) => finding.name === "Tag_CPU_name"),
+    ).toBe(false);
+  } finally {
+    search.mockRestore();
+  }
 });

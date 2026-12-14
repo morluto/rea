@@ -1,5 +1,6 @@
 import {
   closeArtifactScope,
+  selectedFileRequirement,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -84,7 +85,10 @@ const nativeBuildProvenanceFailure = (
           ),
           {
             retryable: false,
-            limit: nativeBuildProvenanceFileLimit(input.max_file_bytes),
+            limit: {
+              ...nativeBuildProvenanceFileLimit(input.max_file_bytes),
+              ...selectedFileRequirement(failure),
+            },
           },
         ),
     },

@@ -59,7 +59,19 @@ describe("native build provenance stable filesystem boundary", () => {
     try {
       const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
       if (tooSmall.ok) throw new Error("Expected resource budget failure");
-      expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+      expect(tooSmall.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        limit: {
+          parameter: "max_file_bytes",
+          effective_value: 64,
+          required_value: bytes.length,
+        },
+      });
+      const exactFileBudget = await service.inspect({
+        path,
+        max_file_bytes: bytes.length,
+      });
+      expect(exactFileBudget.ok).toBe(true);
       // The structure refusal names max_structure_bytes, and raising it works.
       const structure = await service.inspect({
         path,

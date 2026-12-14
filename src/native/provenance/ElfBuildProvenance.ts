@@ -67,12 +67,16 @@ function* cStrings(
   start: number,
   end: number,
 ): Generator<{ readonly offset: number; readonly text: string }> {
-  let cursor = start;
-  while (cursor < end) {
-    let stop = bytes.indexOf(0, cursor);
-    if (stop === -1 || stop > end) stop = end;
+  const section = bytes.subarray(start, end);
+  let cursor = 0;
+  while (cursor < section.length) {
+    let stop = section.indexOf(0, cursor);
+    if (stop === -1) stop = section.length;
     if (stop > cursor)
-      yield { offset: cursor, text: bytes.toString("latin1", cursor, stop) };
+      yield {
+        offset: start + cursor,
+        text: section.toString("latin1", cursor, stop),
+      };
     cursor = stop + 1;
   }
 }
@@ -431,13 +435,14 @@ class AttributeCursor {
   }
 
   ntbs(): string {
-    const stop = this.bytes.indexOf(0, this.at);
-    if (stop === -1 || stop >= this.end)
+    const localStop = this.bytes.subarray(this.at, this.end).indexOf(0);
+    if (localStop === -1)
       throw malformedInput(
         ATTRIBUTES_FORMAT,
         "Attribute string is not terminated inside the subsection",
         { offset: this.at },
       );
+    const stop = this.at + localStop;
     const text = this.bytes.toString("latin1", this.at, stop);
     this.at = stop + 1;
     return text;
