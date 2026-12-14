@@ -528,7 +528,6 @@ const aubeShimOwnership = (
 const directEntrypointIdentity = (
   candidate: string,
   current: string,
-  runtime: JavaScriptRuntime["id"] = javaScriptRuntime(process.versions).id,
 ): ClientRegistrationCommandIdentity => {
   const nativeIdentity = entrypointIdentity(candidate, current);
   const scriptPath = normalizeEntrypointPath(candidate, "node");

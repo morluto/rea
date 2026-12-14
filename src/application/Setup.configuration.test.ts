@@ -1098,7 +1098,10 @@ describe("selected setup runtime", () => {
       }),
     );
     expect(result.status).toBe("ready");
-    expect(doctor).toHaveBeenLastCalledWith(undefined, expected);
+    expect(doctor).toHaveBeenLastCalledWith(
+      { clients: [], providers: [], skill: false },
+      expected,
+    );
     expect(doctor.mock.calls[0]).toEqual([undefined]);
   });
 });
