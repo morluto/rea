@@ -12,6 +12,7 @@ import {
 import {
   isSetupFailure,
   DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS,
+  DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS,
   type SetupOptions,
 } from "../application/SetupTypes.js";
 import { isUninstallFailure } from "../application/UninstallFailure.js";
@@ -148,6 +149,13 @@ const registerSetupCommand = (
         .describe(
           "Python environment to connect for analysis tools (standard, uv, or none)",
         ),
+      runtimeDiscoveryTimeoutMs: cliDecimalField(
+        timerDurationMsSchema
+          .default(DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS)
+          .describe(
+            "Deadline for alternate JavaScript runtime discovery in milliseconds; default 5000",
+          ),
+      ),
       pythonDiscoveryTimeoutMs: cliDecimalField(
         timerDurationMsSchema
           .default(DEFAULT_SETUP_PYTHON_DISCOVERY_TIMEOUT_MS)
@@ -325,6 +333,7 @@ interface SetupCommandOptions {
   readonly runtime?: "node" | "bun" | undefined;
   readonly pythonRunner?: "standard" | "uv" | "none" | undefined;
   readonly pythonDiscoveryTimeoutMs?: number | undefined;
+  readonly runtimeDiscoveryTimeoutMs?: number | undefined;
   readonly quick: boolean;
   readonly custom: boolean;
 }
@@ -443,7 +452,10 @@ const runSetupCommand = async (
       ),
       environment,
       savedDefaults,
-      selectedRuntime !== undefined ? { runtime: selectedRuntime } : undefined,
+      {
+        runtime: selectedRuntime,
+        runtimeDiscoveryTimeoutMs: options.runtimeDiscoveryTimeoutMs,
+      },
     ),
     interactive
       ? (actions, context) =>

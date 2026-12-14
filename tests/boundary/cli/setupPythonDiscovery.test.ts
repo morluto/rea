@@ -1,3 +1,7 @@
+import { FakeSetupHost } from "../../../src/application/Setup.fixture.js";
+import { admitSetupRuntime } from "../../../src/application/SetupRuntimeAdmission.js";
+import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
+import { DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS } from "../../../src/application/SetupTypes.js";
 import { readdir } from "node:fs/promises";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createCliShell } from "../../../src/cli/cliShell.js";
@@ -25,7 +29,11 @@ beforeEach(() => {
   calls.discover.mockReset();
   calls.host.mockReset();
 });
-const setup = async (home: string, extra: readonly string[]) => {
+const setup = async (
+  home: string,
+  extra: readonly string[],
+  pythonRunner = "uv",
+) => {
   const registration = CLI_COMMAND_REGISTRATIONS.setup;
   const cli = createCliShell({
     selectedEnvironment: { HOME: home, USERPROFILE: home },
@@ -38,7 +46,7 @@ const setup = async (home: string, extra: readonly string[]) => {
     "cursor",
     "--no-skill",
     "--python-runner",
-    "uv",
+    pythonRunner,
     ...extra,
     "--json",
   ]);
@@ -103,3 +111,79 @@ it("distinguishes an unavailable interpreter from a timeout", async () => {
   expect(JSON.parse(result.stdout).message).not.toContain("timed out");
   expect(calls.host).not.toHaveBeenCalled();
 });
+
+it.each([undefined, 9_000, MAX_NODE_TIMER_DELAY_MS])(
+  "passes runtime deadline %s from CLI and reports it before any writes",
+  async (selected) => {
+    const home = await createTestTempDirectory("rea-setup-runtime-deadline-");
+    const before = await readdir(home);
+    const run = vi.fn<typeof execFileOutput>(async () => {
+      throw Object.assign(new Error("deadline"), { code: "ETIMEDOUT" });
+    });
+    const host = new FakeSetupHost();
+    calls.host.mockImplementation((_doctor, environment, _saved, selection) =>
+      Object.assign(host, {
+        admitRegistrationRuntime: (signal?: AbortSignal) =>
+          admitSetupRuntime(
+            "/fixture/bun",
+            "bun",
+            environment,
+            {
+              signal,
+              timeoutMs: selection.runtimeDiscoveryTimeoutMs,
+            },
+            run,
+          ),
+      }),
+    );
+    const result = await setup(
+      home,
+      [
+        "--runtime",
+        "bun",
+        ...(selected === undefined
+          ? []
+          : ["--runtime-discovery-timeout-ms", String(selected)]),
+      ],
+      "none",
+    );
+    const effective = selected ?? DEFAULT_SETUP_RUNTIME_DISCOVERY_TIMEOUT_MS;
+    expect(calls.discover).not.toHaveBeenCalled();
+    expect(run.mock.calls[0]?.[2]?.timeout).toBe(effective);
+    expect(result.exitCode).not.toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.status).toBe("needs_human");
+    expect(report.remediation).toContain(String(effective));
+    if (effective === MAX_NODE_TIMER_DELAY_MS)
+      expect(report.remediation).not.toContain("larger");
+    else expect(report.remediation).toContain("--runtime-discovery-timeout-ms");
+    expect(host.configurations).toBe(0);
+    expect(host.hopperInstalls).toBe(0);
+    expect(host.skillInstalls).toBe(0);
+    expect(await readdir(home)).toEqual(before);
+  },
+);
+
+it.each([
+  "0",
+  "-1",
+  "1.5",
+  "1e3",
+  " 9000",
+  String(MAX_NODE_TIMER_DELAY_MS + 1),
+])(
+  "rejects runtime deadline %s before constructing a setup host",
+  async (selected) => {
+    const home = await createTestTempDirectory("rea-setup-runtime-invalid-");
+    const before = await readdir(home);
+    const result = await setup(
+      home,
+      ["--runtime", "bun", "--runtime-discovery-timeout-ms", selected],
+      "none",
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(calls.host).not.toHaveBeenCalled();
+    expect(calls.discover).not.toHaveBeenCalled();
+    expect(await readdir(home)).toEqual(before);
+  },
+);

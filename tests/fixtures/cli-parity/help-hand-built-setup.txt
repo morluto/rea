@@ -20,6 +20,7 @@ Options:
   --accessible                            Use sequential accessible setup prompts
   --runtime <node|bun>                    JavaScript runtime to use for agent registrations (node or bun)
   --python-runner <standard|uv|none>      Python environment to connect for analysis tools (standard, uv, or none)
+  --runtime-discovery-timeout-ms <value>  Deadline for alternate JavaScript runtime discovery in milliseconds; default 5000 (default: 5000)
   --python-discovery-timeout-ms <value>   Deadline for uv Python discovery in milliseconds; default 5000 (default: 5000)
   --quick                                 Run quick setup with upstream defaults without prompting for profile
   --custom                                Force custom setup prompts for runtime and Python environment

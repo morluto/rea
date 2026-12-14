@@ -148,7 +148,10 @@ export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   savedDefaults?: ReadonlySet<string>,
-  options?: { readonly runtime?: "node" | "bun" | undefined },
+  options?: {
+    readonly runtime?: "node" | "bun" | undefined;
+    readonly runtimeDiscoveryTimeoutMs?: number | undefined;
+  },
 ): SetupHost => {
   const doctorHost =
     selectedDoctorHost ??
@@ -225,7 +228,10 @@ export const systemSetupHost = (
             registration.registrationCommandBlocker ??
             "Make the selected runtime available on PATH, then retry setup.",
         });
-      return admitSetupRuntime(executable, selected, environment, signal);
+      return admitSetupRuntime(executable, selected, environment, {
+        signal,
+        timeoutMs: options?.runtimeDiscoveryTimeoutMs,
+      });
     },
     nodeVersion: process.versions.node,
     macosVersion: () => doctorHost.macosVersion(),
