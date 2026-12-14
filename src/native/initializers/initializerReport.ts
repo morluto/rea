@@ -55,8 +55,6 @@ export interface CollectedInitializer {
   readonly detail: string | null;
 }
 
-/** Lowercase `0x` hex without leading zeros other than `0x0`. */
-
 const fitsName = (name: InitializerSymbolName | null): name is string =>
   typeof name === "string" &&
   name.length > 0 &&

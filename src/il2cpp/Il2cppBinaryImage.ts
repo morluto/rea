@@ -306,8 +306,6 @@ export const readUInt32 = (
   }
 };
 
-/** Exact lowercase hexadecimal form of an address in reports and issues. */
-
 export const isMapped = (image: NativeImage, address: bigint, size: number) => {
   try {
     image.fileMappings.offset(address, size);
