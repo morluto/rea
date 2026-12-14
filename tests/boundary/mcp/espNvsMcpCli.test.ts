@@ -62,6 +62,30 @@ const buildActiveNvsPage = (
   return page;
 };
 
+const connectNvsClient = async (name: string) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("No deep provider should start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { environment: {}, logger: silentLogger },
+  );
+  const client = new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  onTestFinished(async () => {
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+};
+
 describe("inspect_esp_nvs CLI and MCP parity", () => {
   it("decodes an NVS slice inside a flash dump with CLI and advertised MCP parity", async () => {
     const dir = await createTestTempDirectory("rea-esp-nvs-");
@@ -71,26 +95,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
 
     await writeFile(flashPath, Buffer.concat([prefix, page]));
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "esp-nvs-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectNvsClient("esp-nvs-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_esp_nvs",
@@ -108,6 +113,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
           namespace: string | null;
           key: string;
           value_integer: string | null;
+          file_offset: number;
         }[];
       };
     };
@@ -117,7 +123,12 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       partition_bytes: 4096,
     });
     expect(mcpStructured.normalized_result.entries).toMatchObject([
-      { namespace: "cfg", key: "baud", value_integer: "115200" },
+      {
+        namespace: "cfg",
+        key: "baud",
+        value_integer: "115200",
+        file_offset: prefix.length + 64 + 32,
+      },
     ]);
 
     let cliStdout = "";
@@ -165,26 +176,24 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     ]);
     await writeFile(nvsPath, page);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
+    const client = await connectNvsClient("esp-nvs-retained-test");
+
+    const exact = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path: nvsPath, max_entries: 5 },
     });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "esp-nvs-retained-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
+    expect(exact.isError).not.toBe(true);
+    expect(exact.structuredContent).toMatchObject({
+      parameters: { path: nvsPath, max_entries: 5 },
+      evidence_links: [],
+      normalized_result: {
+        coverage: {
+          status: "complete",
+          retained_entries: 5,
+          omitted_entries: 0,
+        },
+      },
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
 
     // 1. Inline max_entries=2 bounds inline delivery while retaining all 5 entries in parent Evidence.
     const boundedRes = await client.callTool({

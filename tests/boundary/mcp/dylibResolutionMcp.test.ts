@@ -125,7 +125,7 @@ it("traces dylib resolution for an opened app bundle and rejects a changed targe
         details: { reason: "integrity", integrity_check: "admitted-identity" },
       },
     });
-    expect(changedError.error.retry).toBeUndefined();
+    expect(changedError.error.retry_class).not.toBe("same_call");
   });
 });
 

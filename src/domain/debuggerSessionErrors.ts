@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
@@ -56,6 +57,22 @@ export const DEBUGGER_SESSION_STOP_CODES = [
 ] as const;
 export type DebuggerSessionStopCode =
   (typeof DEBUGGER_SESSION_STOP_CODES)[number];
+
+/** Closed-session observations common to both debugger status reports. */
+export const debuggerSessionStatusFields = {
+  closed_reason: z
+    .string()
+    .exactOptional()
+    .describe(
+      "Present when state is closed: why the session stopped accepting commands. Close it and start a new session to continue.",
+    ),
+  closed_reason_code: z
+    .enum(DEBUGGER_SESSION_STOP_CODES)
+    .exactOptional()
+    .describe(
+      "Present with closed_reason: input-stream-failure, output-correlation-failure, command-deadline, command-cancelled, server-shutdown, close-requested, process-exited, or stopped.",
+    ),
+};
 
 /** A stopped session's reason code and its explanation. */
 export interface DebuggerSessionStop {
@@ -127,6 +144,24 @@ export const DEBUGGER_CLEANUP_INCOMPLETE_CODES = [
 ] as const;
 export type DebuggerCleanupIncompleteCode =
   (typeof DEBUGGER_CLEANUP_INCOMPLETE_CODES)[number];
+
+/**
+ * What a completed debugger stop established about the inferior, as close
+ * tools report it.
+ * - `none_observed`: the debugger reported no inferior.
+ * - `detached`: the debugger confirmed detaching its one inferior, which may
+ *   keep running.
+ * - `exited`: every identified inferior process ended after detach or debugger exit.
+ * - `unknown`: the debugger was terminated without a verified detach, so the
+ *   inferior may still be running.
+ */
+export const INFERIOR_DISPOSITIONS = [
+  "none_observed",
+  "detached",
+  "exited",
+  "unknown",
+] as const;
+export type InferiorDispositionState = (typeof INFERIOR_DISPOSITIONS)[number];
 
 /** A debugger stop REA could not confirm: its code and explanation. */
 export interface DebuggerCleanupIncomplete {

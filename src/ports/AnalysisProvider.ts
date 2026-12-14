@@ -28,13 +28,20 @@ import {
   type PseudocodeAbsence,
 } from "../domain/native/pseudocodeAbsence.js";
 import {
+  pseudocodeRepresentationSchema,
+  type PseudocodeRepresentation,
+} from "../domain/native/pseudocodeRepresentation.js";
+import {
   analysisSourceDescriptorSchema,
   type AnalysisSourceDescriptor,
 } from "../domain/analysisSource.js";
 import type { ProgressReporter } from "./ProgressReporter.js";
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { ProcessLineageObservation } from "../process/ProcessOwnership.js";
-import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
+import type {
+  ProviderOperationHealth,
+  ProviderRequestCallerState,
+} from "../domain/providerOperationHealth.js";
 import type { ProviderReleaseVerification } from "../domain/providerReleaseVerification.js";
 import {
   relationshipCoverageSchema,
@@ -104,6 +111,8 @@ export interface AnalysisExecution extends AnalysisObservation {
   readonly provider: ProviderIdentity;
   /** Provider-observed cause of a null pseudocode result, when known. */
   readonly pseudocodeAbsence?: PseudocodeAbsence;
+  /** Provider-reported language or representation facts for pseudocode, when established. */
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   /**
    * Compact provider-owned facts for this execution. This is not an Evidence
    * record and is not restored by snapshot replay; consumers must treat its
@@ -154,6 +163,7 @@ export interface AnalysisExecution extends AnalysisObservation {
 export interface CreateAnalysisExecutionOptions {
   readonly rawResult?: unknown;
   readonly pseudocodeAbsence?: PseudocodeAbsence;
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   readonly sourceDescriptor?: AnalysisSourceDescriptor;
   readonly analysisProfile?: AnalysisProfileCommitment;
   readonly cachePolicy?: "live";
@@ -206,6 +216,13 @@ export function createAnalysisExecution(
       : {
           pseudocodeAbsence: pseudocodeAbsenceSchema.parse(
             options.pseudocodeAbsence,
+          ),
+        }),
+    ...(options.pseudocodeRepresentation === undefined
+      ? {}
+      : {
+          pseudocodeRepresentation: pseudocodeRepresentationSchema.parse(
+            options.pseudocodeRepresentation,
           ),
         }),
     ...(options.sourceDescriptor === undefined
@@ -295,7 +312,7 @@ export interface ProviderRequestActivitySnapshot {
     readonly requestId: number;
     readonly operation: string;
     readonly elapsedMs: number;
-    readonly callerState: "waiting" | "cancelled";
+    readonly callerState: ProviderRequestCallerState;
   } | null;
   readonly queuedRequests: number;
 }

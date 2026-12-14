@@ -23,6 +23,7 @@ import {
   GPU_OBJECT_BYTES_LIMIT,
   GPU_RETAINED_REPORT_BYTES_LIMIT,
 } from "../domain/gpu/gpuCodeObjectsBudgets.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 /** A retained-facts refusal aborts discovery; it is never downgraded to one opaque payload. */
 export class GpuReportCapacityFailure extends BinaryResourceFailure {
   /**
@@ -74,10 +75,7 @@ export const checkGpuRange = (
   limitName: string = GPU_OBJECT_BYTES_LIMIT,
 ): void => {
   if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
+    !isSafeByteRange(offset, size) ||
     offset > length ||
     size > length - offset
   )

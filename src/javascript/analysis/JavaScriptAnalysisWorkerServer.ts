@@ -32,7 +32,7 @@ import {
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
-  javaScriptCheckpointCeilingRemediation,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
   javaScriptWorkerMessageSchema,
@@ -209,11 +209,7 @@ export const encodeJavaScriptStaticCheckpoint = (
         checkpoint_bytes: bytes,
         checkpoint_limit_bytes: DEFAULTS.checkpointBytes,
       },
-      {
-        remediationAction: javaScriptCheckpointCeilingRemediation(
-          DEFAULTS.checkpointBytes,
-        ),
-      },
+      javaScriptCheckpointFixedAllowanceOptions(DEFAULTS.checkpointBytes),
     );
   return text;
 };

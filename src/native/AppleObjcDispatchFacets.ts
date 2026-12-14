@@ -40,6 +40,13 @@ export interface ObjcDispatchReaders {
 
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 const decoded = { status: "decoded" as const, reason: null };
+/**
+ * objc4 `RO_HAS_SWIFT_INITIALIZER`: a Swift metadata initializer runs before
+ * the class is realized. It writes each computed field offset into the ivar
+ * offset storage, and replaces an ivar's size, type, and alignment when its
+ * stored size does not match the field's layout.
+ */
+const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
 
 /** Admit the local class identity once for classes, superclasses and categories. */
 const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
@@ -108,27 +115,16 @@ export const decodeObjcDispatchFacets = (input: {
   const failures: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
-  const instanceImplementationsByClass = new Map<
-    string,
-    ObjcSwiftMetadata["objc_dispatch_implementations"][number][]
-  >();
-  const classImplementationsByClass = new Map<
-    string,
-    ObjcSwiftMetadata["objc_dispatch_implementations"][number][]
-  >();
-  const ownerIndex = (methodType: "instance" | "class") =>
-    methodType === "class"
-      ? classImplementationsByClass
-      : instanceImplementationsByClass;
   const methods = (
     list: bigint,
     className: string,
     methodType: "instance" | "class",
     category?: string,
     onTruncated?: () => void,
-  ): string[] => {
-    const selectors: string[] = [];
-    if (list === 0n) return selectors;
+  ): ObjcSwiftMetadata["objc_dispatch_implementations"] => {
+    const implementations: ObjcSwiftMetadata["objc_dispatch_implementations"] =
+      [];
+    if (list === 0n) return implementations;
     const flags = read.u32(list),
       count = read.u32(list + 4n),
       relative = (flags & 0x80000000) !== 0;
@@ -208,7 +204,6 @@ export const decodeObjcDispatchFacets = (input: {
           "macho",
           "Objective-C method has an empty selector",
         );
-      selectors.push(selector);
       const implementationRecord = {
         class_name: className,
         selector,
@@ -231,15 +226,9 @@ export const decodeObjcDispatchFacets = (input: {
         ),
       };
       result.objc_dispatch_implementations.push(implementationRecord);
-      const byClass = ownerIndex(methodType);
-      let bucket = byClass.get(className);
-      if (bucket === undefined) {
-        bucket = [];
-        byClass.set(className, bucket);
-      }
-      bucket.push(implementationRecord);
+      implementations.push(implementationRecord);
     }
-    return selectors;
+    return implementations;
   };
   const protocolReader = createObjcProtocolReader({
     readers: {
@@ -319,7 +308,9 @@ export const decodeObjcDispatchFacets = (input: {
     classObjectsExamined++;
     visited.add(address);
     const { ro, name } = readLocalClass(read, address);
-    const root = (read.u32(ro) & 2) !== 0;
+    const roFlags = read.u32(ro);
+    const root = (roFlags & 2) !== 0;
+    const swiftInitialized = (roFlags & RO_HAS_SWIFT_INITIALIZER) !== 0;
     const superclass = resolveSuperclass(read, address, name, failures);
     if (superclass.name === null && superclass.address === null && !root)
       failures.push(
@@ -360,15 +351,26 @@ export const decodeObjcDispatchFacets = (input: {
         if (ivarName.length === 0)
           throw malformedInput("macho", "Objective-C ivar has an empty name");
         const alignment = read.u32(entry + 24n);
+        const size = read.u32(entry + 28n);
+        // Swift stores 0 as the offset of a field whose offset is not fixed,
+        // and size 0 and alignment 1 for a field type without a fixed layout;
+        // its initializer assigns them at load. A field of a zero-size type,
+        // such as `Void`, has the same bytes, and ivar_t does not record the
+        // field's type, so its size stays unknown too.
+        const offsetAssignedAtLoad = swiftInitialized && value === 0;
+        const layoutAssignedAtLoad = swiftInitialized && size === 0;
         result.objc_ivars.push({
           class_name: name,
           name: ivarName,
-          type_encoding: read.string(read.pointer(entry + 16n)),
-          offset: value,
-          size: read.u32(entry + 28n),
+          type_encoding: layoutAssignedAtLoad
+            ? null
+            : read.string(read.pointer(entry + 16n)),
+          offset: offsetAssignedAtLoad ? null : value,
+          size: layoutAssignedAtLoad ? null : size,
           // objc4 ivar_t::alignment(): ~0 means word alignment (8 for 32-byte entries).
-          alignment:
-            alignment === 0xffffffff
+          alignment: layoutAssignedAtLoad
+            ? null
+            : alignment === 0xffffffff
               ? 8
               : alignment < 31
                 ? 2 ** alignment
@@ -377,7 +379,9 @@ export const decodeObjcDispatchFacets = (input: {
           decode:
             value === null
               ? { status: "partial", reason: "ivar_offset_pointer_unresolved" }
-              : decoded,
+              : offsetAssignedAtLoad || layoutAssignedAtLoad
+                ? { status: "partial", reason: "ivar_layout_assigned_at_load" }
+                : decoded,
           evidence: read.evidence(
             entry,
             "Objective-C ivar entry and encoded offset storage",
@@ -385,7 +389,7 @@ export const decodeObjcDispatchFacets = (input: {
         });
       }
     }
-    methods(
+    const classMethods = methods(
       read.pointer(ro + 32n),
       name,
       meta ? "class" : "instance",
@@ -418,9 +422,7 @@ export const decodeObjcDispatchFacets = (input: {
       super_class: superclass.name,
       is_meta_class: meta,
       is_root_class: root,
-      methods: projectObjcClassMethods(
-        ownerIndex(meta ? "class" : "instance").get(name) ?? [],
-      ),
+      methods: projectObjcClassMethods(classMethods),
       properties,
       protocols,
       ivar_count: ivarCount,
@@ -487,7 +489,7 @@ export const decodeObjcDispatchFacets = (input: {
     result,
     issues: categoryIssues,
     admit: () => budget.admit(),
-    methods,
+    methods: (...list) => methods(...list).map(({ selector }) => selector),
     protocolList: protocolReader.readList,
     localClassName: (address) => readLocalClass(read, address).name,
   });

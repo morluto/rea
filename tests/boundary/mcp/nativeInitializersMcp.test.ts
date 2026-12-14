@@ -16,7 +16,10 @@ import {
   CPU_X86_64,
   universalMacho,
 } from "../../fixtures/universalMacho.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 fileInspectionTest(
   "resolves two independently relocated ELF aliases through MCP",
@@ -49,13 +52,7 @@ fileInspectionTest(
 fileInspectionTest(
   "advertises inspect_native_initializers and pages ELF initializers",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_native_initializers",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_native_initializers");
     const root = await createTestTempDirectory("rea-native-init-mcp-");
     const path = join(root, "program");
     await writeFile(path, elf64PieInitializers());
