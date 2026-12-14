@@ -101,6 +101,28 @@ export const createAnalysisViewResultReader = <Value>(parser: {
   };
 };
 
+/** Admit an owned view and read its retained report before projecting it. */
+export const createReportProjector = <
+  Report,
+  View extends AdmittedView,
+  Output extends Result<unknown, AnalysisError>,
+>(
+  parser: Parameters<typeof createAnalysisViewResultReader<Report>>[0],
+  kinds: readonly View["kind"][],
+  unsupportedMessage: string,
+  project: (parent: AnalysisViewParent, view: View, report: Report) => Output,
+  ...unsupportedFields: readonly string[]
+) => {
+  const read = createAnalysisViewResultReader(parser);
+  return (parent: AnalysisViewParent, admitted: AdmittedView) => {
+    const view = ownedView<View>(admitted, ...kinds);
+    if (view === undefined)
+      return invalidAnalysisView(unsupportedMessage, ...unsupportedFields);
+    const parsed = read(parent);
+    return parsed.ok ? project(parent, view, parsed.value) : parsed;
+  };
+};
+
 /** Admit a summary and read its retained report before projecting it. */
 export const createSummaryReportProjector = <
   Report,
@@ -113,15 +135,7 @@ export const createSummaryReportProjector = <
     view: SummaryAnalysisView,
     report: Report,
   ) => Output,
-) => {
-  const read = createAnalysisViewResultReader(parser);
-  return (parent: AnalysisViewParent, admitted: AdmittedView) => {
-    const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-    if (view === undefined) return invalidAnalysisView(unsupportedMessage);
-    const parsed = read(parent);
-    return parsed.ok ? project(parent, view, parsed.value) : parsed;
-  };
-};
+) => createReportProjector(parser, ["summary"], unsupportedMessage, project);
 
 /** Parse a parent's result with its owning parser; issues point into the view source. */
 export const parseAnalysisViewResult = <Value>(

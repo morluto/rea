@@ -1,6 +1,6 @@
 import { gzipSync, zstdCompressSync } from "node:zlib";
 
-import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
+import { writeTarChecksum } from "../../tests/fixtures/tar.js";
 import {
   AR_MAGIC,
   arArchive,

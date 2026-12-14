@@ -150,6 +150,8 @@ interface ElectronIpcFindingContext extends ElectronFindingLocation {
   readonly resolution_basis?: "wrapper-substitution";
   /** Electron identity is conditional on an unproved loader. */
   readonly loader_authority?: "candidate";
+  /** Digest of a function written inline in a direct registration. */
+  readonly handler_source_sha256?: string;
   /** Outer syntax invocation when a wrapper produced this underlying IPC call. */
   readonly invocation_location?: JavaScriptSourceRange;
 }
@@ -244,8 +246,10 @@ export interface ElectronProtocolFinding extends ElectronFindingLocation {
   /**
    * `os-default-client`: `app.setAsDefaultProtocolClient`, which asks the OS to
    * open the scheme's links in this app; `privileged-scheme`: an entry passed to
-   * `protocol.registerSchemesAsPrivileged`; `handler` and `interceptor`:
-   * `protocol.handle`/`register*Protocol` and `intercept*Protocol`.
+   * `protocol.registerSchemesAsPrivileged`; `interceptor`: `intercept*Protocol`,
+   * or `protocol.handle` with a literal `http` or `https` scheme; `handler`:
+   * `register*Protocol` and other `protocol.handle` calls. A dynamic scheme,
+   * or a `file` scheme with an unknown Electron version, may still intercept.
    */
   readonly role:
     | "os-default-client"

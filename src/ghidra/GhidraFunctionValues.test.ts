@@ -757,6 +757,63 @@ describe("Ghidra jump-table mapping contract", () => {
   });
 });
 
+describe("Ghidra parameter-list facts", () => {
+  const boundary = () => {
+    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+    if (dossier.native_api?.available !== true)
+      throw new TypeError("Ghidra native API fixture is unavailable");
+    return { dossier, boundary: dossier.native_api };
+  };
+
+  it.each([
+    { basis: "signature", variadic: false },
+    { basis: "signature", variadic: true },
+    { basis: "recovered", variadic: false },
+  ])(
+    "admits the bridge's $basis parameter list (variadic $variadic)",
+    (list) => {
+      const { dossier, boundary: api } = boundary();
+      const parsed = parseFunctionValueFixture("analyze_function", {
+        ...dossier,
+        native_api: { ...api, parameter_list: list },
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(
+        functionDossierSchema.parse(parsed.value).native_api,
+      ).toMatchObject({ parameter_list: list });
+    },
+  );
+
+  it.each([
+    { basis: "declared", variadic: false },
+    { basis: "signature" },
+    { basis: "signature", variadic: "false" },
+    { basis: "signature", variadic: false, complete: true },
+  ])("rejects malformed bridge parameter-list facts %j", (list) => {
+    const { dossier, boundary: api } = boundary();
+    expect(
+      parseFunctionValueFixture(
+        "analyze_function",
+        jsonValueSchema.parse({
+          ...dossier,
+          native_api: { ...api, parameter_list: list },
+        }),
+      ),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  });
+
+  it("requires the facts from the bridge while older retained dossiers stay readable", () => {
+    const { dossier, boundary: api } = boundary();
+    const { parameter_list: omitted, ...older } = api;
+    expect(omitted).toEqual({ basis: "recovered", variadic: false });
+    const retained = { ...dossier, native_api: older };
+    expect(
+      parseFunctionValueFixture("analyze_function", retained),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+    expect(functionDossierSchema.parse(retained).native_api).toEqual(older);
+  });
+});
+
 describe("Ghidra function-analysis malformed results", () => {
   it.each(malformedOutputs())(
     "rejects malformed %s output",
@@ -1394,4 +1451,121 @@ it("accepts an address outside every function as an incoming-reference target, w
       observation({ ...ghidraFunctionIdentity(), classification: null }),
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+});
+
+describe("Ghidra instruction reference MMIO attribution", () => {
+  const peripheral = {
+    ...compactReference(),
+    target_address: "0x40021000",
+    type: "DATA",
+    call: false,
+    computed: false,
+  };
+  const instruction = (architecture: string, target = "0x40021000") => ({
+    ...compactInstruction([{ ...peripheral, target_address: target }]),
+    architecture,
+    incoming_references: [{ ...peripheral, target_address: target }],
+  });
+  const parse = (value: JsonValue) => {
+    const parsed = parseGhidraFunctionResult(
+      "inspect_native_instruction",
+      value,
+    );
+    if (!parsed.ok) throw parsed.error;
+    return parsed.value.value as unknown as {
+      references: Array<Record<string, JsonValue>>;
+      incoming_references: Array<Record<string, JsonValue>>;
+    };
+  };
+  const expected = {
+    region_kind: "cortex_m_peripheral",
+    attribution_basis: "address_map_convention",
+    architectural_block: null,
+  };
+
+  it("adds mmio to references and incoming references on a Cortex-M program", () => {
+    const parsed = parse(instruction("ARM:LE:32:Cortex") as JsonValue);
+    expect(parsed.references[0]?.mmio).toEqual(expected);
+    expect(parsed.incoming_references[0]?.mmio).toEqual(expected);
+    const v8 = parse(instruction("ARM:LE:32:v8-m") as JsonValue);
+    expect(v8.references[0]?.mmio).toEqual(expected);
+  });
+
+  it.each(["x86:LE:32:default", "ARM:LE:32:v7", "MIPS:LE:32:default"])(
+    "omits mmio on %s",
+    (architecture) => {
+      const parsed = parse(instruction(architecture) as JsonValue);
+      expect(parsed.references[0]).not.toHaveProperty("mmio");
+      expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
+    },
+  );
+
+  it("omits mmio for a target in a non-default address space", () => {
+    const parsed = parse(
+      instruction("ARM:LE:32:Cortex", "register:0x40021000") as JsonValue,
+    );
+    expect(parsed.references[0]).not.toHaveProperty("mmio");
+  });
+
+  it("never passes a provider-supplied mmio through", () => {
+    const forged = {
+      region_kind: "other",
+      attribution_basis: "address_map_convention",
+      architectural_block: null,
+    };
+    const withRaw = (architecture: string, target: string) => ({
+      ...compactInstruction([
+        { ...peripheral, target_address: target, mmio: forged },
+      ]),
+      architecture,
+      incoming_references: [
+        { ...peripheral, target_address: target, mmio: forged },
+      ],
+    });
+    // Unattributed cases: the raw field must be gone, not echoed.
+    for (const [arch, target] of [
+      ["x86:LE:32:default", "0x40021000"],
+      ["ARM:LE:32:Cortex", "register:0x40021000"],
+    ] as const) {
+      const parsed = parse(withRaw(arch, target) as JsonValue);
+      expect(parsed.references[0]).not.toHaveProperty("mmio");
+      expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
+    }
+    // Attributed case: the derived value wins over the raw one.
+    const parsed = parse(
+      withRaw("ARM:LE:32:Cortex", "0x40021000") as JsonValue,
+    );
+    expect(parsed.references[0]?.mmio).toEqual(expected);
+  });
+
+  it("rejects mmio on call-target references", () => {
+    const withMmio = compactCallTargets([{ ...peripheral, mmio: expected }]);
+    expect(
+      parseFunctionValueFixture("resolve_native_call_targets", withMmio),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+    expect(
+      parseFunctionValueFixture(
+        "resolve_native_call_targets",
+        compactCallTargets([peripheral]),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("keeps unavailable incoming references unavailable", () => {
+    for (const incoming of [null, undefined]) {
+      const value = {
+        ...compactInstruction([peripheral]),
+        architecture: "ARM:LE:32:Cortex",
+        ...(incoming === undefined ? {} : { incoming_references: incoming }),
+      };
+      const parsed = parseGhidraFunctionResult(
+        "inspect_native_instruction",
+        value as JsonValue,
+      );
+      if (!parsed.ok) throw parsed.error;
+      const result = parsed.value.value as unknown as Record<string, JsonValue>;
+      expect(result.incoming_references).toBe(incoming);
+      expect("incoming_references" in result).toBe(incoming !== undefined);
+    }
+  });
 });
