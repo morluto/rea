@@ -137,7 +137,7 @@ it("gates portable tests on the selected results after uploading diagnostics", a
     [false, true],
   ] as const) {
     expect(
-      conditionValue(gate.if, {
+      stepConditionValue(gate.if, {
         success: () => success,
         cancelled: () => cancelled,
         always: () => true,
@@ -222,17 +222,50 @@ async function expectShardResults(
 function conditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,
+  kind: "value" | "step" = "value",
 ) {
   if (!condition) throw new Error("Missing report collection condition");
   const expression = condition.startsWith("${{")
     ? condition.slice(3, -2)
     : condition;
+  // GitHub applies success() to step conditions that have no status function.
+  // Ignore quoted function spellings; environment values use raw expressions.
+  const unquoted = expression.replace(/'(?:''|[^'])*'/gu, "");
+  const guarded =
+    kind === "step" &&
+    !/(?<![\w.])(?:success|failure|cancelled|always)\s*\(/iu.test(unquoted)
+      ? `success() && (${expression})`
+      : expression;
   return runInNewContext(
-    expression.replaceAll("needs.test-source", 'needs["test-source"]'),
+    guarded.replaceAll("needs.test-source", 'needs["test-source"]'),
     context,
     { timeout: 1_000 },
   );
 }
+
+function stepConditionValue(
+  condition: string | undefined,
+  context: Record<string, unknown>,
+) {
+  return conditionValue(condition, { success: () => true, ...context }, "step");
+}
+
+it("applies default success to step conditions without changing environment values", () => {
+  const failed = {
+    success: () => false,
+    cancelled: () => false,
+    failure: () => true,
+    always: () => true,
+  };
+  expect(conditionValue("true", failed)).toBe(true);
+  expect(stepConditionValue("true", failed)).toBe(false);
+  expect(stepConditionValue("${{ true }}", failed)).toBe(false);
+  expect(stepConditionValue("'success()' == 'success()'", failed)).toBe(false);
+  expect(stepConditionValue("!cancelled()", failed)).toBe(true);
+  expect(stepConditionValue("failure()", failed)).toBe(true);
+  expect(stepConditionValue("always()", failed)).toBe(true);
+  expect(stepConditionValue("true", { success: () => true })).toBe(true);
+});
 
 it("collects either fast test group while keeping full reports tied to full shards", async () => {
   const steps = (await workflow()).test.steps;
@@ -284,13 +317,18 @@ it("collects either fast test group while keeping full reports tied to full shar
           expect(hasReports).toBe(code === "true" && available);
           const reportContext = {
             ...context,
+            success: () => hasReports,
             steps: { inputs: { outcome: hasReports ? "success" : "failure" } },
           };
-          expect(conditionValue(download?.if, reportContext)).toBe(
+          expect(stepConditionValue(download?.if, reportContext)).toBe(
             expected.download,
           );
-          expect(conditionValue(fast?.if, reportContext)).toBe(expected.fast);
-          expect(conditionValue(full?.if, reportContext)).toBe(expected.full);
+          expect(stepConditionValue(fast?.if, reportContext)).toBe(
+            expected.fast,
+          );
+          expect(stepConditionValue(full?.if, reportContext)).toBe(
+            expected.full,
+          );
         }
       }
     }
@@ -324,7 +362,8 @@ it("requires portable report validation even when the timing report is missing",
     for (const timingReportExists of [false, true]) {
       for (const canceled of [false, true]) {
         expect(
-          conditionValue(summary?.if, {
+          stepConditionValue(summary?.if, {
+            success: () => outcome === "success",
             steps: { inputs: { outcome } },
             cancelled: () => canceled,
             hashFiles: () => (timingReportExists ? "timing-report" : ""),
@@ -348,7 +387,7 @@ it("keeps diagnostics available after a failed merge when results exist", async 
     ["success", "true", false, false],
   ] as const) {
     expect(
-      conditionValue(diagnosis?.if, {
+      stepConditionValue(diagnosis?.if, {
         needs: { changes: { outputs: { code } } },
         success: () => outcome === "success",
         failure: () => outcome === "failure",
@@ -408,7 +447,7 @@ it("publishes timing history only for complete runs on the default branch", asyn
         success = true,
       } = {},
     ) =>
-      conditionValue(history.if, {
+      stepConditionValue(history.if, {
         github,
         success: () => success,
         needs: {
