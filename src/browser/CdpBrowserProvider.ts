@@ -451,9 +451,24 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: CaptureWebScreenshotInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebScreenshot, AnalysisError>> {
-    return await this.#withAdmission("capture_web_screenshot", () =>
-      this.#captureScreenshot(input, options),
-    );
+    return await this.#withAdmission("capture_web_screenshot", async () => {
+      try {
+        return await this.#unclosedFiles.run(() =>
+          this.#captureScreenshot(input, options),
+        );
+      } catch (cause: unknown) {
+        return err(
+          classifyProviderFailure(
+            cause,
+            artifactCloseFailureDialect(
+              CDP_BROWSER_PROVIDER_IDENTITY.id,
+              "capture_web_screenshot",
+              "retained browser page files",
+            ),
+          ),
+        );
+      }
+    });
   }
 
   async #captureScreenshot(

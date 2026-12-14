@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { appendFile, open, rm, stat, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  open,
+  rm,
+  stat,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -50,6 +58,25 @@ const capture = async (
     }),
     options,
   );
+
+const sameFile = async (
+  handle: Pick<FileHandle, "stat">,
+  expected: Pick<Stats, "dev" | "ino">,
+): Promise<boolean> => {
+  const actual = await handle.stat();
+  return actual.dev === expected.dev && actual.ino === expected.ino;
+};
+
+const unrelatedFileIo = async (directory: string): Promise<void> => {
+  const path = join(directory, "unrelated.txt");
+  await writeFile(path, "unrelated");
+  const handle = new OwnedFileHandle(await open(path));
+  try {
+    await handle.handle.read(Buffer.alloc(1), 0, 1, 0);
+  } finally {
+    await handle.close();
+  }
+};
 
 describe("file: page scope keys", () => {
   it("names a host-less file URL by its path, ignoring query and fragment", () => {
@@ -189,7 +216,6 @@ describe("file: page screenshots", () => {
         `${page.path} is not a regular file, so REA did not read it and the page's file has no digest.`,
       );
     },
-    10_000,
   );
 
   it("keeps the finished capture when cancelled while hashing", async () => {
@@ -283,14 +309,21 @@ describe("file: page screenshots", () => {
       read: (...args: unknown[]) => Promise<unknown>;
     };
     await probe.close();
+    const identity = await stat(page.path);
     const read = FileHandle.read;
+    let injected = false;
     const readSpy = vi
       .spyOn(FileHandle, "read")
-      .mockImplementationOnce(async function (this: unknown, ...args) {
-        await appendFile(page.path, "<p>after</p>");
+      .mockImplementation(async function (this: FileHandle, ...args) {
+        if (!injected && (await sameFile(this, identity))) {
+          injected = true;
+          await appendFile(page.path, "<p>after</p>");
+        }
         return await read.apply(this, args);
       });
     onTestFinished(() => readSpy.mockRestore());
+    await unrelatedFileIo(page.directory);
+    expect(injected).toBe(false);
     const result = await capture(browser.endpoint, [page.path]);
     if (!result.ok) throw result.error;
     expect(result.value.document_file).toEqual({
@@ -307,17 +340,22 @@ describe("file: page screenshots", () => {
     const contents = "<h1>local page</h1>";
     const page = await pageFile(contents);
     const browser = await fakeWithFilePage(page.url);
+    const identity = await stat(page.path);
     const close = OwnedFileHandle.prototype.close;
     let calls = 0;
     const closeSpy = vi
       .spyOn(OwnedFileHandle.prototype, "close")
       .mockImplementation(async function (this: OwnedFileHandle) {
-        calls += 1;
-        if (calls === 1) throw new Error("close failed");
+        if (await sameFile(this.handle, identity)) {
+          calls += 1;
+          if (calls === 1) throw new Error("close failed");
+        }
         await close.call(this);
       });
     onTestFinished(() => closeSpy.mockRestore());
     const provider = new CdpBrowserProvider();
+    await unrelatedFileIo(page.directory);
+    expect(calls).toBe(0);
     const result = await capture(browser.endpoint, [page.path], {}, provider);
     if (!result.ok) throw result.error;
     expect(result.value.document_file).toEqual({
@@ -358,12 +396,17 @@ it("drains an active file hash before retrying its failed close at shutdown", as
     read: (...args: unknown[]) => Promise<unknown>;
   };
   await probe.close();
+  const identity = await stat(page.path);
   const reading = phaseGate();
   const read = FileHandle.read;
+  let held = false;
   const readSpy = vi
     .spyOn(FileHandle, "read")
-    .mockImplementationOnce(async function (this: unknown, ...args) {
-      await reading.hold();
+    .mockImplementation(async function (this: FileHandle, ...args) {
+      if (!held && (await sameFile(this, identity))) {
+        held = true;
+        await reading.hold();
+      }
       return await read.apply(this, args);
     });
   const close = OwnedFileHandle.prototype.close;
@@ -371,11 +414,16 @@ it("drains an active file hash before retrying its failed close at shutdown", as
   const closeSpy = vi
     .spyOn(OwnedFileHandle.prototype, "close")
     .mockImplementation(async function (this: OwnedFileHandle) {
-      closeCalls += 1;
-      if (closeCalls === 1) throw new Error("first file close failed");
+      if (await sameFile(this.handle, identity)) {
+        closeCalls += 1;
+        if (closeCalls === 1) throw new Error("first file close failed");
+      }
       await close.call(this);
     });
   const provider = new CdpBrowserProvider();
+  await unrelatedFileIo(page.directory);
+  expect(held).toBe(false);
+  expect(closeCalls).toBe(0);
   const capturing = capture(browser.endpoint, [page.path], {}, provider);
   let closing: Promise<void> | undefined;
   try {
@@ -400,6 +448,55 @@ it("drains an active file hash before retrying its failed close at shutdown", as
     } finally {
       readSpy.mockRestore();
       closeSpy.mockRestore();
+    }
+  }
+});
+
+it("retries retained page files before admitting another capture", async () => {
+  const page = await pageFile();
+  const browser = await fakeWithFilePage(page.url);
+  const identity = await stat(page.path);
+  const provider = new CdpBrowserProvider();
+  const close = OwnedFileHandle.prototype.close;
+  let selectedCloses = 0;
+  let refuseClose = true;
+  const spy = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (await sameFile(this.handle, identity)) {
+        selectedCloses += 1;
+        if (refuseClose) throw new Error("selected page close failed");
+      }
+      await close.call(this);
+    });
+  try {
+    const first = await capture(browser.endpoint, [page.path], {}, provider);
+    expect(first.ok).toBe(true);
+    expect(selectedCloses).toBe(1);
+    const commandsBefore = browser.commands.length;
+    const refused = await capture(browser.endpoint, [page.path], {}, provider);
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("Expected retained-file admission refusal");
+    expect(refused.error._tag).toBe("ProviderAdapterError");
+    expect(refused.error.cleanupIncomplete).toBe(true);
+    expect(browser.commands).toHaveLength(commandsBefore);
+    expect(selectedCloses).toBe(2);
+    refuseClose = false;
+    const recovered = await capture(
+      browser.endpoint,
+      [page.path],
+      {},
+      provider,
+    );
+    expect(recovered.ok).toBe(true);
+    // One retained close and one close for the newly admitted capture.
+    expect(selectedCloses).toBe(4);
+  } finally {
+    refuseClose = false;
+    try {
+      await provider.close();
+    } finally {
+      spy.mockRestore();
     }
   }
 });
