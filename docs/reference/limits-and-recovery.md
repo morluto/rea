@@ -706,12 +706,16 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
-Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
-The PEF section count allowance is 256 sections. The PEF loader section read
-allowance is 8388608 bytes (8 MiB). This release has no runtime override for
-them. Inline loader arrays retain at most 256 imported libraries, 1024 imported
-symbols, and 1024 exported symbols, recording omitted counts in metadata and
-limitations. See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md).
+Linux romfs parsing enforces five representation allowances: 64 nested
+directory levels ("The romfs directory depth allowance"), 65,536 visited
+headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry
+name ("The romfs filename byte allowance"), 16 MiB of aggregate expanded
+logical, source and resolved hard link target paths ("The romfs expanded path
+allowance"), and 16 MiB of
+aggregate raw bytes for retained symlink targets ("The romfs symlink target
+byte allowance"). This release has no runtime override for them. Regular file bytes share
+`artifact_limits.expanded_bytes`. See
+[Linux romfs images](../guides/firmware/romfs-images.md).
 
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
