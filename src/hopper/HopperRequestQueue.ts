@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import type {
   ProgressReporter,
@@ -85,7 +86,7 @@ interface QueuedRequest {
   readonly signal: AbortSignal | undefined;
   readonly progress: ProgressReporter | undefined;
   readonly resolve: (result: HopperRequestResult) => void;
-  readonly onAbort: (() => void) | undefined;
+  abortListener: Disposable | undefined;
   callerState: HopperCallerState;
   stage: HopperWireStage;
   startedAt: number | undefined;
@@ -126,12 +127,7 @@ export class HopperRequestQueue {
         ),
       );
     return new Promise((resolve) => {
-      let entry: QueuedRequest;
-      const onAbort =
-        options.signal === undefined
-          ? undefined
-          : () => this.#abandon(entry, { kind: "cancelled" });
-      entry = {
+      const entry: QueuedRequest = {
         id,
         method,
         params,
@@ -140,7 +136,7 @@ export class HopperRequestQueue {
         signal: options.signal,
         progress: options.progress,
         resolve,
-        onAbort,
+        abortListener: undefined,
         callerState: "waiting",
         stage: "queued",
         startedAt: undefined,
@@ -151,8 +147,10 @@ export class HopperRequestQueue {
         timeoutMs,
       };
       this.#queue.push(entry);
-      if (onAbort !== undefined)
-        options.signal?.addEventListener("abort", onAbort, { once: true });
+      if (entry.signal !== undefined)
+        entry.abortListener = addAbortListener(entry.signal, () =>
+          this.#abandon(entry, { kind: "cancelled" }),
+        );
       if (timeoutMs !== undefined)
         entry.deadline = setTimeout(
           () => this.#abandon(entry, { kind: "timed_out", timeoutMs }),
@@ -387,16 +385,14 @@ export class HopperRequestQueue {
       clearInterval(entry.heartbeat);
       entry.heartbeat = undefined;
     }
-    if (entry.signal !== undefined && entry.onAbort !== undefined)
-      entry.signal.removeEventListener("abort", entry.onAbort);
+    entry.abortListener?.[Symbol.dispose]();
+    entry.abortListener = undefined;
     entry.resolve(result);
   }
 
   #releaseWire(entry: QueuedRequest): void {
     if (entry.heartbeat !== undefined) clearInterval(entry.heartbeat);
     entry.heartbeat = undefined;
-    if (entry.signal !== undefined && entry.onAbort !== undefined)
-      entry.signal.removeEventListener("abort", entry.onAbort);
   }
 
   #report(entry: QueuedRequest, message: string): void {

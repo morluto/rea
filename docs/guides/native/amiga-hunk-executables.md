@@ -30,7 +30,10 @@ blocks, and `HUNK_END`. Memory bits 30-31 are ignored when identifying a
 load-file block; load-file memory comes from the header size word. Bit 29
 marks an advisory record: its length-prefixed opaque payload is skipped
 without consuming a hunk, even when the remaining bits name a code block.
-Bounded file-level `HUNK_DEBUG` records are also accepted between hunks. In a load file, `HUNK_DREL32`
+Bounded file-level `HUNK_DEBUG` records are accepted before, between, or after
+load hunks. Their following `HUNK_SYMBOL` and `HUNK_END` records form a debug
+group; its symbols and debug presence are not assigned to a load hunk.
+In a load file, `HUNK_DREL32`
 (`0x3F7`) uses the same 16-bit count, target and offset words as
 `HUNK_RELOC32SHORT`, padded to a longword. The kind stays `drel32`.
 `HUNK_RELOC32` uses 32-bit words.
