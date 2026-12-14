@@ -1,3 +1,4 @@
+import { readLeb128, ULEB64 } from "../../domain/leb128.js";
 import { elfSectionFitsFile } from "../../domain/native/elfImage.js";
 import {
   BinaryReader,
@@ -410,28 +411,28 @@ class AttributeCursor {
   ) {}
 
   uleb(): number {
-    let value = 0;
-    let shift = 0;
-    for (;;) {
-      if (this.at >= this.end)
+    const decoded = readLeb128(this.bytes, this.at, this.end, ULEB64);
+    if ("failure" in decoded) {
+      if (decoded.failure === "truncated")
         throw truncatedInput(
           ATTRIBUTES_FORMAT,
           "ULEB128 value runs past the subsection",
-          { offset: this.at },
+          { offset: decoded.at },
         );
-      const byte = this.bytes[this.at] ?? 0;
-      const at = this.at;
-      this.at += 1;
-      value += (byte & 0x7f) * 2 ** shift;
-      if (!Number.isSafeInteger(value))
-        throw unsupportedInput(
-          ATTRIBUTES_FORMAT,
-          "ULEB128 value is above 2^53 - 1, the largest value decoded exactly",
-          { offset: at },
-        );
-      if ((byte & 0x80) === 0) return value;
-      shift += 7;
+      throw malformedInput(
+        ATTRIBUTES_FORMAT,
+        "ULEB128 encoding exceeds 64 bits",
+        { offset: decoded.at },
+      );
     }
+    if (decoded.value > BigInt(Number.MAX_SAFE_INTEGER))
+      throw unsupportedInput(
+        ATTRIBUTES_FORMAT,
+        "ULEB128 value is above 2^53 - 1, the largest value decoded exactly",
+        { offset: decoded.next - 1 },
+      );
+    this.at = decoded.next;
+    return Number(decoded.value);
   }
 
   ntbs(): string {

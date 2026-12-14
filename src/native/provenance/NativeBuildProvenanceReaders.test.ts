@@ -431,6 +431,51 @@ it.each([65, 82, 77, 83, 65601])(
   },
 );
 
+it.each([
+  { name: "ordinary", raw: [0xe5, 0x8e, 0x26], value: "624485" },
+  { name: "in-width padding", raw: [0x80, 0], value: "0" },
+  {
+    name: "maximum safe integer",
+    raw: [...Array<number>(7).fill(0xff), 0x0f],
+    value: "9007199254740991",
+  },
+])("reads $name Arm attribute integers", ({ raw, value }) => {
+  const report = read(
+    elfProvenanceFixture([
+      {
+        name: ".ARM.attributes",
+        type: 0x70000003,
+        data: armAttributesSection([{ tag: 7, raw }]),
+      },
+    ]),
+  );
+  expect(source(report, "arm_attributes")?.status).toBe("read");
+  expect(
+    report.findings.find((row) => row.name === "Tag_CPU_arch_profile"),
+  ).toMatchObject({ value, meaning: null });
+});
+
+it.each([
+  { name: "eleven-byte zero", raw: [...Array<number>(10).fill(0x80), 0] },
+  { name: "truncated integer", raw: [0x80] },
+  { name: "above safe integer", raw: [...Array<number>(7).fill(0x80), 0x10] },
+])("preserves malformed coverage for $name Arm attributes", ({ raw }) => {
+  const report = read(
+    elfProvenanceFixture([
+      {
+        name: ".ARM.attributes",
+        type: 0x70000003,
+        data: armAttributesSection([{ tag: 7, raw }]),
+      },
+    ]),
+  );
+  expect(source(report, "arm_attributes")?.status).toBe("malformed");
+  expect(
+    report.findings.some((row) => row.name === "Tag_CPU_arch_profile"),
+  ).toBe(false);
+  expect(report.coverage.status).toBe("partial");
+});
+
 it("decodes provenance during one shared Mach-O walk with exact file locations", () => {
   const built = machoProvenanceFixture({
     platform: 1,
