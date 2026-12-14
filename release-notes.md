@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-13)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-14)
 
 
 ### ⚠ BREAKING CHANGES
@@ -300,6 +300,7 @@
 * **errors:** select the alternative that admits the omitted arguments ([687e90e](https://github.com/morluto/rea/commit/687e90ef377f9b471db4e64d470b0802417cf367)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **errors:** vsix and pyc limit refusals state recovery from the measured requirement ([#15407](https://github.com/morluto/rea/issues/15407)) ([b211f21](https://github.com/morluto/rea/commit/b211f216d8dac0d8a9f78908c8a1f774faa935f0))
 * **evidence:** allow JSON paging without retaining page records ([#17805](https://github.com/morluto/rea/issues/17805)) ([0de81e7](https://github.com/morluto/rea/commit/0de81e7ecdf5d23ec35bbc6b32c67926c7b06a64))
+* **evidence:** point authentication refusals to the REA process heap ([#19402](https://github.com/morluto/rea/issues/19402)) ([e64c9e8](https://github.com/morluto/rea/commit/e64c9e82661e561761fe55043fd9ab1a2a3fccb2))
 * **evidence:** route web script export and WASM comparison through shared Evidence inputs ([#15385](https://github.com/morluto/rea/issues/15385)) ([fbfcad3](https://github.com/morluto/rea/commit/fbfcad3152af4eab7ad57dbc296316047a539d05))
 * **evm:** bound retained interface function pages by bytes ([#19089](https://github.com/morluto/rea/issues/19089)) ([4764adb](https://github.com/morluto/rea/commit/4764adb798e986f5f7a67a9cb9ad5ba8ce2dd126))
 * **evm:** separate host and limiter refusal remediation from error messages ([#16354](https://github.com/morluto/rea/issues/16354)) ([2fd5b0d](https://github.com/morluto/rea/commit/2fd5b0d666d83730d65a0ec253a8fbe1b96a9a56))
@@ -405,6 +406,7 @@
 * **mcp:** drain in-flight stdio requests on stdin EOF ([#17846](https://github.com/morluto/rea/issues/17846)) ([00d3507](https://github.com/morluto/rea/commit/00d350730cfb749ad9ef16354c69ed11631aa50b))
 * **mcp:** name a capable provider in capability_unavailable recovery ([#17439](https://github.com/morluto/rea/issues/17439)) ([413e8e6](https://github.com/morluto/rea/commit/413e8e68222f6e7788c6e847cfd1fc6b1117fa68))
 * **mcp:** name the string limit when a retained read crosses it ([#16932](https://github.com/morluto/rea/issues/16932)) ([5d81282](https://github.com/morluto/rea/commit/5d81282011a8bca404bfe42f2677659f567a823a))
+* **mcp:** resolve Windows git on PATH before launch ([#15129](https://github.com/morluto/rea/issues/15129)) ([5898213](https://github.com/morluto/rea/commit/58982131ea96a524515a1e61102f1bc3e92467fe))
 * **mcp:** serve input rules agents need within every client's schema budget ([#15393](https://github.com/morluto/rea/issues/15393)) ([bdba620](https://github.com/morluto/rea/commit/bdba620af3dff0bcfac837dc89e9d1c445a6dc6d))
 * **mcp:** serve refinement-only input rules agents need before the first call ([#15437](https://github.com/morluto/rea/issues/15437)) ([d958391](https://github.com/morluto/rea/commit/d958391201835383212d0fef6b5166c4056a2b04)), refs [#15311](https://github.com/morluto/rea/issues/15311)
 * **mcuboot:** read SHA-384 and SHA-512 key hashes ([fffe51f](https://github.com/morluto/rea/commit/fffe51f5bbc17bdeac4d1278be863aa40e620341))
@@ -555,6 +557,8 @@
 * **artifacts:** isolate offline session composition from deep providers ([#15194](https://github.com/morluto/rea/issues/15194)) ([aa01be1](https://github.com/morluto/rea/commit/aa01be1d0d5b333ce659024e5627455ca38cb1fa))
 * **artifacts:** verify and decode journal header pages in one pass ([#15835](https://github.com/morluto/rea/issues/15835)) ([76c4e7f](https://github.com/morluto/rea/commit/76c4e7fa184c5749682dc076ba5b02c0f9b6e898))
 * **audit:** avoid copying complete log lines ([#15184](https://github.com/morluto/rea/issues/15184)) ([2910817](https://github.com/morluto/rea/commit/291081729c2dd7565e0518687923a9f265ab0e49))
+* **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
+* **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **ci:** confirm test-only macOS selection on Linux ([#15203](https://github.com/morluto/rea/issues/15203)) ([c12177c](https://github.com/morluto/rea/commit/c12177ce0dec26450538c6c7d71e04a345006780))
 * **ci:** narrow the Android metadata checkout ([#15794](https://github.com/morluto/rea/issues/15794)) ([38a0750](https://github.com/morluto/rea/commit/38a075041b469ea31ad3a59dffc05bc56e38bed1))
 * **ci:** narrow the Windows native build checkout ([#15854](https://github.com/morluto/rea/issues/15854)) ([f5a5e70](https://github.com/morluto/rea/commit/f5a5e7024b0eab3ed0b2afe8cdc44e27afaf1547))
@@ -3086,6 +3090,7 @@
 * **hermes:** share YAML registration fixtures ([#19350](https://github.com/morluto/rea/issues/19350)) ([854efa5](https://github.com/morluto/rea/commit/854efa5734ffd2cc958bdfa88d712cd95e0910e4))
 * **hopper:** share launcher verification fixtures ([#17532](https://github.com/morluto/rea/issues/17532)) ([40861e9](https://github.com/morluto/rea/commit/40861e9980431374e424b9279cb22ceb4e899396))
 * **hopper:** share mocked reply validation ([#16936](https://github.com/morluto/rea/issues/16936)) ([119b8b1](https://github.com/morluto/rea/commit/119b8b129b6e005b2f0f7b17536eb5bfeb8c36f1))
+* **hopper:** stop the oversized-frame fixture at the refusal boundary ([#19404](https://github.com/morluto/rea/issues/19404)) ([c8f4907](https://github.com/morluto/rea/commit/c8f4907d50d0e43449f8d3d52f005447d8191f27))
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
 * **ida:** compare verifier reads in one database state ([#16483](https://github.com/morluto/rea/issues/16483)) ([fe29cab](https://github.com/morluto/rea/commit/fe29cab95a436b7fa51da931d561e5a752fcd073))
 * **ida:** share Windows fixture cleanup ([4e1766f](https://github.com/morluto/rea/commit/4e1766f4030d3123277710ff3809410a81237570))
