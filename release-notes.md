@@ -303,6 +303,7 @@
 * **delivery:** refuse within the budget when even the summary is over it ([#15591](https://github.com/morluto/rea/issues/15591)) ([6b57e8e](https://github.com/morluto/rea/commit/6b57e8e17de44763b263fcbd79ce2eac7c1bfba6))
 * **deps:** patch development minimatch and update ws and Knip ([#16907](https://github.com/morluto/rea/issues/16907)) ([d33b2bb](https://github.com/morluto/rea/commit/d33b2bb8c958b042897e0f78d4c1d4083b11ffd4))
 * **deps:** update frida to 17.31.1 ([#19002](https://github.com/morluto/rea/issues/19002)) ([49db422](https://github.com/morluto/rea/commit/49db422484883d5ab9212978fe2928bbbac0d931))
+* **deps:** update Release Please selector dependencies ([#19469](https://github.com/morluto/rea/issues/19469)) ([d92861f](https://github.com/morluto/rea/commit/d92861f927fbf375a88e2b9cd6a43c44e64924c8))
 * **deps:** update tokenx while preserving Node 22 support ([#16378](https://github.com/morluto/rea/issues/16378)) ([b0850d0](https://github.com/morluto/rea/commit/b0850d029eff912de662694b5547d0b6ea33f56e))
 * **deps:** use patched tar in the private Skills verifier ([#16168](https://github.com/morluto/rea/issues/16168)) ([62a620b](https://github.com/morluto/rea/commit/62a620b94949334b4816ecf1e05244cada9fc545))
 * **desktop:** bound retained inventory pages by bytes ([#18565](https://github.com/morluto/rea/issues/18565)) ([ba04114](https://github.com/morluto/rea/commit/ba041144df0449a7525141d1568b6f673d8fcd05))
