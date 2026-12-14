@@ -1,4 +1,4 @@
-import { hexLiteral } from "../hexLiteral.js";
+import { hexLiteral as hex } from "../hexLiteral.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invariantViolation } from "../internalInvariant.js";
 import {
@@ -149,8 +149,6 @@ const createRetention = (budgets: NativeExportBudgets) => {
     },
   };
 };
-
-const hex = hexLiteral;
 
 /** A declared table count is the complete need for that table. */
 const rowBudget = (count: number, label: string, rows: number): void => {

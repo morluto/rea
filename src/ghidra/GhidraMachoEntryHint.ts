@@ -1,4 +1,4 @@
-import { hexLiteral } from "../domain/hexLiteral.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { decodeMachoFixedName } from "../domain/apple/appleMachoNames.js";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
 import {
@@ -27,8 +27,6 @@ export const isGhidraMainSelector = (procedure: unknown): boolean => {
   const name = procedure.trim().toLowerCase();
   return name === "main" || name === "_main";
 };
-
-const hex = hexLiteral;
 
 const readExactly = async (
   read: GhidraSnapshotRangeReader,

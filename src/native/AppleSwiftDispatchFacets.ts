@@ -1,4 +1,4 @@
-import { hexLiteral } from "../domain/hexLiteral.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { decodeLimit, parseFailureFromCause } from "../domain/parseFailure.js";
 import {
   createSwiftContextReader,
@@ -191,7 +191,6 @@ export interface SwiftDispatchReaders {
   offset(address: bigint, size?: number): number;
 }
 
-const hex = hexLiteral;
 const decoded = { status: "decoded" as const, reason: null };
 
 /**
