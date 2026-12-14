@@ -79,6 +79,3 @@ const uninstallStatusPriority = (status: UninstallItem["status"]): number => {
     }
   }
 };
-
-export const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

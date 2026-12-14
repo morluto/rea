@@ -34,6 +34,7 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const LABEL = "ESP flash image";
 
@@ -54,7 +55,7 @@ type EspFlashImageFacts = NonNullable<
  * each entry is a positional read of the carrier, rechecked against its
  * identity.
  */
-export class EspFlashImageArtifactReader extends PositionalArtifactReader {
+export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFlashImageMetadata> {
   override readonly format = "esp-flash-image" as const;
   readonly #located: EspFlashLocation | undefined;
   readonly #selection: EspFlashSelection;
@@ -65,22 +66,14 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     admitted?: EspFlashAdmission | StableRegularFileDescriptor,
     selection: EspFlashSelection = {},
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      LABEL,
-      admission?.source ??
-        (admitted as StableRegularFileDescriptor | undefined),
-    );
-    this.#located = admission?.location;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, LABEL, source);
+    this.#located = format?.location;
     this.#selection = selection;
   }
 
-  formatMetadata(): EspFlashImageMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+  override formatMetadata(): EspFlashImageMetadata | undefined {
+    return structuredClone(this.#metadata);
   }
 
   protected override async prepareEntries(

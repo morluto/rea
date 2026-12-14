@@ -93,18 +93,8 @@ export class ProcessCaptureError extends AnalysisError {
       this.partialObservation ?? options.partialObservation;
     const cleanupReport = this.cleanupReport ?? options.cleanupReport;
     const finalized = new ProcessCaptureError(this.message, {
-      cleanupPrimary: this,
+      ...processCaptureFollowerFacts(this),
       ...(Object.hasOwn(this, "cause") ? { cause: this.cause } : {}),
-      ...(this.userMessage === undefined
-        ? {}
-        : { userMessage: this.userMessage }),
-      ...(this.userCategory === undefined
-        ? {}
-        : { userCategory: this.userCategory }),
-      reason: this.reason,
-      ...(this.capturedOutput === undefined
-        ? {}
-        : { capturedOutput: this.capturedOutput }),
       ...(secondary === undefined
         ? this.cleanup === undefined
           ? {}
@@ -113,7 +103,6 @@ export class ProcessCaptureError extends AnalysisError {
       ...(executionFailure === undefined ? {} : { executionFailure }),
       ...(partialObservation === undefined ? {} : { partialObservation }),
       ...(cleanupReport === undefined ? {} : { cleanupReport }),
-      ...(this.retryable ? { retryable: true } : {}),
     }).bindCleanupDependencies([
       this,
       ...(secondary === undefined ? [] : [secondary]),
@@ -122,6 +111,24 @@ export class ProcessCaptureError extends AnalysisError {
     return finalized;
   }
 }
+
+/** Preserve the primary capture facts shared by finalization and close followers. */
+const processCaptureFollowerFacts = (
+  error: ProcessCaptureError,
+): ProcessCaptureErrorOptions => ({
+  cleanupPrimary: error,
+  ...(error.userMessage === undefined
+    ? {}
+    : { userMessage: error.userMessage }),
+  ...(error.userCategory === undefined
+    ? {}
+    : { userCategory: error.userCategory }),
+  reason: error.reason,
+  ...(error.capturedOutput === undefined
+    ? {}
+    : { capturedOutput: error.capturedOutput }),
+  ...(error.retryable ? { retryable: true } : {}),
+});
 
 /**
  * One `retryCleanup` promise rejects with one error, so overlapping closes
@@ -134,15 +141,8 @@ export const processCaptureFailureForClose = (
 ): AnalysisError => {
   if (!(error instanceof ProcessCaptureError)) return error;
   const reported = new ProcessCaptureError(error.message, {
-    cleanupPrimary: error,
+    ...processCaptureFollowerFacts(error),
     ...(error.cause === undefined ? {} : { cause: error.cause }),
-    ...(error.userMessage === undefined
-      ? {}
-      : { userMessage: error.userMessage }),
-    ...(error.userCategory === undefined
-      ? {}
-      : { userCategory: error.userCategory }),
-    reason: error.reason,
     ...(error.executionFailure === undefined
       ? {}
       : { executionFailure: error.executionFailure }),
@@ -153,10 +153,6 @@ export const processCaptureFailureForClose = (
     ...(error.partialObservation === undefined
       ? {}
       : { partialObservation: error.partialObservation }),
-    ...(error.capturedOutput === undefined
-      ? {}
-      : { capturedOutput: error.capturedOutput }),
-    ...(error.retryable ? { retryable: true } : {}),
   });
   // The follower completes when this cleanup does. It is not either source,
   // so composition records that dependency on the follower.

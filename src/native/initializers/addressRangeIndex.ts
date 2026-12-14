@@ -1,3 +1,5 @@
+import { partitionPoint } from "../../kernel/partitionPoint.js";
+
 /** One half-open address range `[start, end)` and the value it names. */
 export interface AddressRange<T> {
   readonly start: bigint;
@@ -104,15 +106,10 @@ export const buildAddressRangeIndex = <T>(
   }
   return {
     at(address) {
-      let low = 0;
-      let high = starts.length - 1;
-      while (low <= high) {
-        const middle = (low + high) >> 1;
-        if ((starts[middle] as bigint) > address) high = middle - 1;
-        else if ((ends[middle] as bigint) <= address) low = middle + 1;
-        else return winners[middle];
-      }
-      return undefined;
+      const index =
+        partitionPoint(starts.length, (middle) => starts[middle]! <= address) -
+        1;
+      return index >= 0 && address < ends[index]! ? winners[index] : undefined;
     },
   };
 };

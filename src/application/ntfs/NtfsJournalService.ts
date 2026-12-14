@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import { isHostLimitFailure } from "../../domain/parseFailure.js";
 import type { BigIntStats } from "node:fs";
 import {
@@ -18,10 +19,7 @@ import {
   selectedFileRequirement,
   readerIntegrityFailure,
 } from "../../resources/index.js";
-import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../../domain/analysisErrorBase.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
@@ -47,7 +45,11 @@ import {
   type MftMetadata,
 } from "../../domain/windows/ntfsMft.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import {
+  artifactFailureObservation,
+  completeProviderEvidence,
+  retainProjectedArtifactObservation,
+} from "../ProviderOperationExecution.js";
 
 type PathParameter = "mft_path" | "journal_path";
 const inputFailure = (
@@ -216,9 +218,7 @@ const retainCompletedMft = (
   failure: AnalysisError,
   metadata: MftMetadata,
 ) => {
-  const prior =
-    failure.partialObservation ??
-    primaryAnalysisError(failure).partialObservation;
+  const prior = artifactFailureObservation(failure);
   const observation = createEvidence(
     { path: input.mft_path, format: "ntfs-mft", sha256: mft.snapshot.sha256 },
     NTFS_JOURNAL_PROVIDER,
@@ -244,15 +244,7 @@ const retainCompletedMft = (
       locations: [{ kind: "artifact-path", path: input.mft_path }],
     },
   );
-  let current: AnalysisError | undefined = failure;
-  while (current !== undefined) {
-    if (
-      current.partialObservation === prior ||
-      current.partialObservation === undefined
-    )
-      current.partialObservation = observation;
-    current = current.cleanupPrimary;
-  }
+  retainProjectedArtifactObservation(failure, prior, observation);
   return err(failure);
 };
 
@@ -337,7 +329,7 @@ const inspectAdmittedJournal = async (
         path: input.mft_path,
         sha256: mft.value.snapshot.sha256,
         bytes: mft.value.snapshot.bytes.length,
-      }),
+      } satisfies FileSnapshotPartialObservation),
     );
 
   const mftMetadata = selectMftMetadata(

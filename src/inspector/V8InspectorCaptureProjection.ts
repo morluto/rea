@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../domain/appendToMapList.js";
 import type {
   JavaScriptRuntimeObservation,
   JavaScriptRuntimeTargetLocation,
@@ -80,14 +81,10 @@ export const finalizeInspectorCapture = async ({
     string,
     JavaScriptRuntimeObservation["scripts"]["items"][number]
   >();
-  const draftsByUrl = new Map<string, ScriptDraft[]>();
-  if (locationMode === "verify")
-    for (const draft of state.scripts) {
-      const drafts = draftsByUrl.get(draft.rawUrl) ?? [];
-      drafts.push(draft);
-      draftsByUrl.set(draft.rawUrl, drafts);
-    }
-  const groups = [...draftsByUrl];
+  const groups =
+    locationMode === "verify"
+      ? [...groupByNonNullKey(state.scripts, (draft) => draft.rawUrl)]
+      : [];
   const authorizedGroups: AuthorizedLocationGroup[] = new Array(groups.length);
   let nextGroup = 0;
   let stopScheduling = false;
@@ -247,7 +244,7 @@ const scriptFromDraft = (
   draft: ScriptDraft,
   location: JavaScriptRuntimeTargetLocation,
 ): JavaScriptRuntimeObservation["scripts"]["items"][number] => {
-  const stable = JSON.stringify({
+  const identity = {
     location,
     ...(location.kind === "file" ? { reported_url: draft.rawUrl } : {}),
     execution_context_key: draft.executionContextKey,
@@ -255,16 +252,10 @@ const scriptFromDraft = (
     cdp_hash: draft.cdpHash,
     length: draft.length,
     is_module: draft.isModule,
-  });
+  };
   return {
-    script_key: `v8_script_${sha256Hex(stable)}`,
-    location,
-    ...(location.kind === "file" ? { reported_url: draft.rawUrl } : {}),
-    execution_context_key: draft.executionContextKey,
-    execution_context_id: draft.executionContextId,
-    cdp_hash: draft.cdpHash,
-    length: draft.length,
-    is_module: draft.isModule,
+    script_key: `v8_script_${sha256Hex(JSON.stringify(identity))}`,
+    ...identity,
     status: "observed-loaded",
   };
 };

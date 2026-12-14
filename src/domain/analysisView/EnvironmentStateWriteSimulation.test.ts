@@ -405,14 +405,15 @@ describe("slug rules learned from a later call", () => {
 });
 
 describe("clock rules learned across calls", () => {
+  const oldFirst = "2026-10-01T09:00:00Z";
+  const oldSecond = "2026-10-01T10:00:00Z";
+  const described = (
+    entry: Book,
+    description: string,
+    publishedAt: string,
+  ): Book => ({ ...entry, description, published_at: publishedAt });
+
   it("serves a clock only when every recorded call changed that field", () => {
-    const oldFirst = "2026-10-01T09:00:00Z";
-    const oldSecond = "2026-10-01T10:00:00Z";
-    const described = (
-      entry: Book,
-      description: string,
-      publishedAt: string,
-    ): Book => ({ ...entry, description, published_at: publishedAt });
     const first = described(FIRST_BOOK, "original", oldFirst);
     const second = described(SECOND_BOOK, "other", oldSecond);
     const published = described(
@@ -460,13 +461,6 @@ describe("clock rules learned across calls", () => {
   });
 
   it("leaves a clock unserved when an earlier call kept the field a later call stamped", () => {
-    const oldFirst = "2026-10-01T09:00:00Z";
-    const oldSecond = "2026-10-01T10:00:00Z";
-    const described = (
-      entry: Book,
-      description: string,
-      publishedAt: string,
-    ): Book => ({ ...entry, description, published_at: publishedAt });
     const first = described(FIRST_BOOK, "original", oldFirst);
     const second = described(SECOND_BOOK, "other", oldSecond);
     const edited = described(
@@ -3116,7 +3110,7 @@ it("learns omitted fields using the raw ID resolved by the item owner", () => {
   expect(outcome).toMatchObject({ pass: true, omitted: ["detail"] });
   if (outcome === undefined) throw new Error("Expected a counted read");
   omitted.keep(view, outcome);
-  expect(omitted.views([view])[0]).toMatchObject({
+  expect(omitted.view(view)).toMatchObject({
     required_fields: ["id", "name"],
   });
 });

@@ -1,4 +1,5 @@
 import { unescapeJsonPointerToken } from "../domain/jsonPointer.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   schemaArrays,
   schemaChildren,
@@ -7,6 +8,7 @@ import {
 
 type SchemaObject = Readonly<Record<string, unknown>>;
 type Dialect = "draft-07" | "draft-2020-12";
+const referenceKeywords = ["$ref", "$dynamicRef", "$recursiveRef"] as const;
 
 /** A fragment's resource and URI base are distinct facts. */
 export interface JsonSchemaScope {
@@ -33,9 +35,6 @@ type LocalReference =
         | "resource-boundary"
         | "dynamic";
     };
-
-const isObject = (value: unknown): value is SchemaObject =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 const dialectOf = (
   schema: SchemaObject,
@@ -78,7 +77,7 @@ const pushObjectChildren = (
 ): void => {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (isObject(item)) pending.push({ value: item, scope });
+    if (isRecord(item)) pending.push({ value: item, scope });
   }
 };
 
@@ -91,17 +90,17 @@ const enqueueSchemaChildren = (
     if (!Object.hasOwn(value, key)) continue;
     const child = value[key];
     if (schemaMaps.has(key)) {
-      if (!isObject(child)) continue;
+      if (!isRecord(child)) continue;
       for (const name in child) {
         if (!Object.hasOwn(child, name)) continue;
         const item = child[name];
-        if (isObject(item)) pending.push({ value: item, scope });
+        if (isRecord(item)) pending.push({ value: item, scope });
       }
     } else if (schemaArrays.has(key)) {
       if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
     } else if (schemaChildren.has(key)) {
       if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
-      else if (isObject(child)) pending.push({ value: child, scope });
+      else if (isRecord(child)) pending.push({ value: child, scope });
     }
   }
 };
@@ -150,7 +149,7 @@ export class JsonSchemaReferences {
     const visited = new WeakMap<JsonSchemaScope, WeakSet<object>>();
     while (pending.length > 0) {
       const { value, scope: parent } = pending.pop()!;
-      if (!isObject(value)) continue;
+      if (!isRecord(value)) continue;
       const scope = this.#scope(value, parent);
       if (scope === undefined) continue;
       let seen = visited.get(scope);
@@ -170,31 +169,16 @@ export class JsonSchemaReferences {
     scope: JsonSchemaScope,
     pending: { value: unknown; scope: JsonSchemaScope }[],
   ): void {
-    if (Object.hasOwn(value, "$ref") && typeof value.$ref === "string") {
-      const reference = value.$ref;
-      this.#referenceSites.push({ scope, reference, keyword: "$ref" });
+    for (const keyword of referenceKeywords) {
+      if (!Object.hasOwn(value, keyword) || typeof value[keyword] !== "string")
+        continue;
+      const reference = value[keyword];
+      this.#referenceSites.push({ scope, reference, keyword });
+      if (keyword !== "$ref") continue;
       const target = this.resolve(scope, reference);
-      if (target.kind === "target" && isObject(target.value))
+      if (target.kind === "target" && isRecord(target.value))
         pending.push({ value: target.value, scope });
     }
-    if (
-      Object.hasOwn(value, "$dynamicRef") &&
-      typeof value.$dynamicRef === "string"
-    )
-      this.#referenceSites.push({
-        scope,
-        reference: value.$dynamicRef,
-        keyword: "$dynamicRef",
-      });
-    if (
-      Object.hasOwn(value, "$recursiveRef") &&
-      typeof value.$recursiveRef === "string"
-    )
-      this.#referenceSites.push({
-        scope,
-        reference: value.$recursiveRef,
-        keyword: "$recursiveRef",
-      });
   }
 
   enter(
@@ -241,27 +225,22 @@ export class JsonSchemaReferences {
           dialect: dialectOf(schema, parent.dialect),
           parent,
         };
-        if (baseUri !== undefined) {
-          const existing = this.#identities.get(baseUri);
-          if (existing !== undefined && existing.root !== schema) {
-            this.#ambiguous.add(existing);
-            this.#ambiguous.add(scope);
-          } else if (existing !== undefined) scope = existing;
-          else this.#identities.set(baseUri, scope);
-        } else {
-          let identities = this.#relativeIdentities.get(parent);
-          if (identities === undefined) {
-            identities = new Map();
-            this.#relativeIdentities.set(parent, identities);
+        let identities = this.#identities;
+        if (baseUri === undefined) {
+          let relative = this.#relativeIdentities.get(parent);
+          if (relative === undefined) {
+            relative = new Map();
+            this.#relativeIdentities.set(parent, relative);
           }
-          const identity = schema.$id.replace(/#$/u, "");
-          const existing = identities.get(identity);
-          if (existing !== undefined && existing.root !== schema) {
-            this.#ambiguous.add(existing);
-            this.#ambiguous.add(scope);
-          } else if (existing !== undefined) scope = existing;
-          else identities.set(identity, scope);
+          identities = relative;
         }
+        const identity = baseUri ?? schema.$id.replace(/#$/u, "");
+        const existing = identities.get(identity);
+        if (existing !== undefined && existing.root !== schema) {
+          this.#ambiguous.add(existing);
+          this.#ambiguous.add(scope);
+        } else if (existing !== undefined) scope = existing;
+        else identities.set(identity, scope);
       } catch {
         // An opaque or unknown URI base must not be replaced with a guessed scope.
       }
@@ -335,7 +314,7 @@ const resolveLocalReference = (
       (Array.isArray(value) && !/^(?:0|[1-9][0-9]*)$/u.test(key))
     )
       return { kind: "unresolved", reason: "pointer" };
-    if (value !== scope.root && isObject(value) && "$id" in value)
+    if (value !== scope.root && isRecord(value) && "$id" in value)
       return { kind: "unresolved", reason: "resource-boundary" };
     path.push(key);
     value = Reflect.get(value, key);

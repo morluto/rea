@@ -9,14 +9,9 @@ import { supportedClients } from "../../../src/application/SupportedClients.js";
 import {
   readProjectRegistration,
   writeProjectConfiguration as writeConfiguration,
+  stdioServer as server,
 } from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const server = (command: string, env?: Record<string, string>) => ({
-  command,
-  args: ["mcp"],
-  ...(env === undefined ? {} : { env }),
-});
 
 const fixture = async (marker: ".git" | ".jj" | "none" = ".git") => {
   const root = await createTestTempDirectory("rea-devin-project-");

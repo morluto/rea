@@ -22,15 +22,81 @@ import {
 import { parseAdbTransportIdentity } from "../domain/adb/adbTransportIdentity.js";
 
 /**
- * The serial column of a `devices` line, which is not always a single token.
- *
- * AOSP `transport.cpp append_transport()` substitutes the literal `(no serial number)` when the
- * transport has none to report — `client/usb_linux.cpp` keeps an empty serial for a device that
- * cannot report one during early bringup (http://b/20883914) and still registers the transport.
- * The long listing pads that column with `%-22s`, the short one separates it with a tab, and in
- * both forms the placeholder carries spaces, so `\S+` alone never matched it.
+ * AOSP `transport.cpp append_transport()` substitutes this literal when the transport has no
+ * serial to report — `client/usb_linux.cpp` keeps an empty serial for a device that cannot report
+ * one during early bringup (http://b/20883914) and still registers the transport.
  */
-const DEVICE_LINE = /^(\(no serial number\)|\S+)\s+(.*)$/u;
+const NO_SERIAL_PLACEHOLDER = "(no serial number)";
+
+/** One trailing long-listing field, such as `usb:1-1`, `model:Pixel_7` or `transport_id:4`. */
+const DEVICE_FIELD = /^([a-z_]+):(.*)$/u;
+
+/**
+ * adb prints `no permissions[ (reason)]; see [URL]`, where the reason is free text, and omits the
+ * reason on a host where it finds no udev problem to name, so `;` can follow `permissions`.
+ */
+const NO_PERMISSIONS_HELP = /^permissions(?:;|$)/u;
+
+interface AdbDeviceLine {
+  /** Everything before the state, without the column padding; may contain spaces. */
+  readonly serial: string;
+  readonly state: AdbDeviceObservation["state"];
+  /** Field values by key; the rightmost wins, and `transport_id` only as the final token. */
+  readonly fields: ReadonlyMap<string, string>;
+}
+
+/**
+ * Split one `adb devices` line into serial, state, and trailing fields.
+ *
+ * `append_transport()` prints the serial (padded with `%-22s` in the long listing, followed by a
+ * tab in the short one), the state, then the long listing's devpath (`usb:...`), `product:`,
+ * `model:`, `device:`, and `transport_id:` last so that a parser "can always find it by scanning
+ * backwards". The serial is not always one token: the placeholder above has spaces, and a
+ * wireless-debugging transport is named after its mDNS instance, which the platform renames to
+ * `adb-<serial>-<id> (2)` when an earlier instance is still advertised. So the fields are read
+ * from the right, the state is the word before them, and the serial is everything before the
+ * state. `no permissions` is followed by free-text help instead, so it is found from the left.
+ */
+const parseAdbDeviceLine = (line: string): AdbDeviceLine | null => {
+  const tokens = Array.from(line.matchAll(/\S+/gu));
+  if (tokens[0]?.index !== 0) return null;
+  const fields = new Map<string, string>();
+  let end = tokens.length;
+  // Leave at least a serial and a state before the fields.
+  for (; end > 2; end -= 1) {
+    const field = DEVICE_FIELD.exec(tokens[end - 1]![0]);
+    if (field === null) break;
+    const [, key, value] = field;
+    // Only the final token is the transport's ID; an earlier one is metadata with that spelling.
+    if (key === "transport_id" && end !== tokens.length) continue;
+    if (!fields.has(key!)) fields.set(key!, value!);
+  }
+  const stateToken = tokens[end - 1]!;
+  const state =
+    end > 1
+      ? ADB_DEVICE_STATES.find((name) => name === stateToken[0])
+      : undefined;
+  if (state !== undefined)
+    return {
+      serial: line.slice(0, stateToken.index).trimEnd(),
+      state,
+      fields,
+    };
+  const noPermissions = tokens.findIndex(
+    (token, index) =>
+      index > 0 &&
+      index + 1 < end &&
+      token[0] === "no" &&
+      NO_PERMISSIONS_HELP.test(tokens[index + 1]![0]),
+  );
+  return noPermissions === -1
+    ? null
+    : {
+        serial: line.slice(0, tokens[noPermissions]!.index).trimEnd(),
+        state: "no permissions",
+        fields,
+      };
+};
 
 /**
  * adb prints a wireless-debugging transport's serial as the mDNS instance
@@ -45,6 +111,13 @@ const normalizeAdbOutputLine = (rawLine: string): string => rawLine.trimEnd();
 export const isSuccessfulDaemonStartNotice = (line: string): boolean =>
   line === "* daemon started successfully" ||
   line === "* daemon started successfully *";
+
+export const hasSuccessfulDaemonStartNotice = (output: string): boolean =>
+  output
+    .split(/\r?\n/u)
+    .some((rawLine) =>
+      isSuccessfulDaemonStartNotice(normalizeAdbOutputLine(rawLine)),
+    );
 
 /** Host-side startup line, shared by failure and successful probe parsing. */
 export const isDaemonStartingNotice = (line: string): boolean =>
@@ -66,21 +139,6 @@ export const hasOnlySuccessfulAdbStartupNotices = (output: string): boolean => {
     offset = newline === -1 ? output.length : newline + 1;
   }
   return started;
-};
-
-const ADB_METADATA_PATTERNS = {
-  usb: /(?:^|\s)usb:(\S+)/u,
-  product: /(?:^|\s)product:(\S+)/u,
-  model: /(?:^|\s)model:(\S+)/u,
-  device: /(?:^|\s)device:(\S+)/u,
-} as const;
-
-const metadataValue = (
-  remainder: string,
-  key: keyof typeof ADB_METADATA_PATTERNS,
-): string | null => {
-  const match = ADB_METADATA_PATTERNS[key].exec(remainder);
-  return match === null ? null : match[1]!;
 };
 
 /**
@@ -107,37 +165,24 @@ export const parseAdbDevicesOutput = (
     }
     if (line === "" || line.startsWith("List of devices attached")) continue;
     if (line.startsWith("* daemon")) continue;
-    const match = DEVICE_LINE.exec(line);
-    const state = ADB_DEVICE_STATES.find((candidate) => {
-      const remainder = match?.[2];
-      if (remainder === undefined || !remainder.startsWith(candidate))
-        return false;
-      const next = remainder[candidate.length];
-      // adb prints no-permissions as `no permissions[ (reason)]; see [URL]` and
-      // omits the reason on a host where it finds no udev problem to name,
-      // such as one without a plugdev group, so `;` can follow it directly.
-      return (
-        next === undefined ||
-        /\s/u.test(next) ||
-        (candidate === "no permissions" && next === ";")
-      );
-    });
-    if (match === null || state === undefined) {
+    const parsed = parseAdbDeviceLine(line);
+    if (parsed === null) {
       if (rawLine.trim() !== "") unparsed.add(rawLine);
       continue;
     }
+    const { state, fields } = parsed;
     // The placeholder names no device; two transports without a serial would otherwise be
     // indistinguishable, and the text cannot be passed to any device operation.
-    const placeholder = match[1]! === "(no serial number)";
-    const serial = placeholder ? null : match[1]!;
-    const remainder = match[2]!.slice(state.length);
-    const usb = metadataValue(remainder, "usb");
-    // AOSP appends the authoritative field last; earlier metadata may contain
-    // the same spelling. Keep the exact source token before decimal admission.
-    const transportToken =
-      /(?:^|\s)transport_id:(\S*)$/u.exec(remainder)?.[1] ?? null;
+    const serial =
+      parsed.serial === NO_SERIAL_PLACEHOLDER ? null : parsed.serial;
+    const field = (key: "usb" | "product" | "model" | "device") => {
+      const value = fields.get(key);
+      return value === undefined || value === "" ? null : value;
+    };
+    const usb = field("usb");
+    // Keep the exact source token, even an empty one, before decimal admission.
     const transportIdentity = parseAdbTransportIdentity(
-      transportToken,
+      fields.get("transport_id") ?? null,
       rawLine,
     );
     const isEmulator = serial !== null && /^emulator-\d+$/u.test(serial);
@@ -157,9 +202,9 @@ export const parseAdbDevicesOutput = (
                 (serial.includes(":") || isAdbMdnsTcpSerial(serial)))
             ? "tcp"
             : "unknown",
-      product: metadataValue(remainder, "product"),
-      model: metadataValue(remainder, "model"),
-      device: metadataValue(remainder, "device"),
+      product: field("product"),
+      model: field("model"),
+      device: field("device"),
       transport_identity: transportIdentity,
       kind,
       kind_basis:
@@ -171,13 +216,7 @@ export const parseAdbDevicesOutput = (
     });
   }
   if (!daemonStarted && stderr !== "") {
-    for (const rawLine of stderr.split(/\r?\n/u)) {
-      const line = normalizeAdbOutputLine(rawLine);
-      if (isSuccessfulDaemonStartNotice(line)) {
-        daemonStarted = true;
-        break;
-      }
-    }
+    daemonStarted = hasSuccessfulDaemonStartNotice(stderr);
   }
   return { devices, unparsedLines: unparsed.facts(), daemonStarted };
 };

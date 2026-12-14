@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -119,5 +119,71 @@ describe("DebArtifactReader", () => {
     expect(createHash("sha256").update(extractedBytes).digest("hex")).toBe(
       createHash("sha256").update(payload).digest("hex"),
     );
+  });
+
+  it("extracts zstd-compressed data.tar.zst archives", async () => {
+    const payload = Buffer.from("zstd payload", "utf8");
+    const padded = Buffer.alloc(512, 0);
+    payload.copy(padded);
+    const tar = Buffer.concat([
+      tarHeader("usr/bin/ztool", payload.length),
+      padded,
+      Buffer.alloc(1024, 0),
+    ]);
+    const deb = Buffer.concat([
+      Buffer.from("!<arch>\n", "ascii"),
+      arMember("debian-binary", "2.0\n"),
+      arMember("control.tar.gz", gzipSync(Buffer.alloc(1024, 0))),
+      arMember("data.tar.zst", zstdCompressSync(tar)),
+    ]);
+    const debPath = await createTestTempFile("rea-deb-zst-", "ztool.deb", deb);
+    const reader = new DebArtifactReader(debPath);
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const stream = await reader.open(entries[0]!);
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    await reader.close();
+    expect(entries.map((e) => e.path)).toEqual(["usr/bin/ztool"]);
+    expect(Buffer.concat(chunks).toString("utf8")).toBe("zstd payload");
+  });
+
+  it("preserves duplicate tar members with distinct keys and marks trailing non-zero bytes as unknown coverage", async () => {
+    const first = Buffer.from("first", "utf8");
+    const second = Buffer.from("second", "utf8");
+    const blockA = Buffer.alloc(512, 0);
+    first.copy(blockA);
+    const blockB = Buffer.alloc(512, 0);
+    second.copy(blockB);
+    const tar = Buffer.concat([
+      tarHeader("usr/bin/dup", first.length),
+      blockA,
+      tarHeader("usr/bin/dup", second.length),
+      blockB,
+      Buffer.alloc(1024, 0),
+      Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+    ]);
+    const deb = Buffer.concat([
+      Buffer.from("!<arch>\n", "ascii"),
+      arMember("debian-binary", "2.0\n"),
+      arMember("control.tar.gz", gzipSync(Buffer.alloc(1024, 0))),
+      arMember("data.tar.gz", gzipSync(tar)),
+    ]);
+    const debPath = await createTestTempFile("rea-deb-dup-", "dup.deb", deb);
+    const reader = new DebArtifactReader(debPath);
+    let coverage:
+      | { status: string; limitations: readonly string[] }
+      | undefined;
+    const entries = [];
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (c) => {
+        coverage = c;
+      },
+    }))
+      entries.push(entry);
+    await reader.close();
+    expect(entries.map((e) => e.path)).toEqual(["usr/bin/dup", "usr/bin/dup"]);
+    expect(new Set(entries.map((e) => e.adapterKey)).size).toBe(2);
+    expect(coverage?.status).toBe("unknown");
   });
 });
