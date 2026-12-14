@@ -69,6 +69,8 @@ export const BUGREPORT_LIMITATIONS = {
     `version.txt (${JSON.stringify(file)}) differs from the report's printed bugreport format version (${JSON.stringify(printed)}).`,
   truncatedMarkers: (lines: number, budget: number): string =>
     `${String(lines)} line(s) that begin like a marker are longer than the ${String(budget)}-byte max_line_bytes budget and were not indexed; raise max_line_bytes to read them.`,
+  truncatedHeaderFields: (fields: readonly string[], budget: number): string =>
+    `Header field(s) ${fields.join(", ")} are printed on a line longer than the ${String(budget)}-byte max_line_bytes budget and were not read; raise max_line_bytes to read them.`,
   undecodableMarkers: (lines: number): string =>
     `${String(lines)} indexed marker line(s) are not valid UTF-8; undecodable bytes appear as U+FFFD in their titles.`,
   unmatchedServiceDurations: (lines: number): string =>
@@ -339,6 +341,13 @@ export const parseAndroidBugreport = async (
             input.max_line_bytes,
           ),
         );
+      if (scan.truncatedHeaderFields.length > 0)
+        limitations.push(
+          BUGREPORT_LIMITATIONS.truncatedHeaderFields(
+            scan.truncatedHeaderFields,
+            input.max_line_bytes,
+          ),
+        );
       if (scan.undecodableMarkerLines > 0)
         limitations.push(
           BUGREPORT_LIMITATIONS.undecodableMarkers(scan.undecodableMarkerLines),
@@ -351,9 +360,12 @@ export const parseAndroidBugreport = async (
         );
     }
     const mainPath = selected?.member.path ?? null;
-    // A report that was not scanned, or marker lines cut at the line budget,
-    // leave a known gap in the index.
-    const indexed = scan !== undefined && scan.truncatedMarkerLines === 0;
+    // A report that was not scanned, or marker or header lines cut at the
+    // line budget, leave a known gap in the index.
+    const indexed =
+      scan !== undefined &&
+      scan.truncatedMarkerLines === 0 &&
+      scan.truncatedHeaderFields.length === 0;
 
     return {
       artifact: {

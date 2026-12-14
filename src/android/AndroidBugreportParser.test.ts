@@ -289,6 +289,30 @@ it("marks coverage partial when a marker line is cut at max_line_bytes", async (
   );
 });
 
+it("marks coverage partial and names a header field cut at max_line_bytes", async () => {
+  const kernel = `Kernel: Linux version ${"6".repeat(400)}`;
+  const report = await parse(
+    await androidBugreportFixture({
+      report: TEXT.replace("Kernel: Linux version 6.6.0-fixture", kernel),
+    }),
+    { max_line_bytes: 256 },
+  );
+  expect(report.header).toMatchObject({ build: "BUILD.1", kernel: null });
+  expect(report.sections).toHaveLength(4);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(
+    BUGREPORT_LIMITATIONS.truncatedHeaderFields(["kernel"], 256),
+  );
+  const raised = await parse(
+    await androidBugreportFixture({
+      report: TEXT.replace("Kernel: Linux version 6.6.0-fixture", kernel),
+    }),
+    { max_line_bytes: 1024 },
+  );
+  expect(raised.header?.kernel).toBe(kernel.slice("Kernel: ".length));
+  expect(raised.coverage.status).toBe("complete");
+});
+
 it("refuses a report above max_report_bytes with its declared size", async () => {
   const failure: unknown = await parse(await androidBugreportFixture(), {
     max_report_bytes: 64,

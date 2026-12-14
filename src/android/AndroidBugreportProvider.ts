@@ -16,6 +16,7 @@ import {
   ANDROID_BUGREPORT_BUDGETS,
   ANDROID_BUGREPORT_FORMAT,
   androidBugreportBudgetLimit,
+  type AndroidBugreport,
   type InspectAndroidBugreportInput,
   type AndroidBugreportBudget,
 } from "../domain/android/bugreport.js";
@@ -30,7 +31,8 @@ const OPERATION = "inspect_android_bugreport";
 const bugreportFailure = (
   cause: unknown,
   input: InspectAndroidBugreportInput,
-  identity?: { readonly sha256: string; readonly bytes: number },
+  identity: { readonly sha256: string; readonly bytes: number } | undefined,
+  completed: AndroidBugreport | undefined,
 ) => {
   return projectOfflineArtifactFailure(
     cause,
@@ -108,6 +110,7 @@ const bugreportFailure = (
         ),
     },
     identity,
+    completed,
   );
 };
 
@@ -131,9 +134,12 @@ export class AndroidBugreportProvider {
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
+    // A report verified against the file outlives a later close failure or
+    // cancellation; the caller still receives it as the partial observation.
+    let completed: AndroidBugreport | undefined;
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle(
+      return await this.#resources.run(async () => {
+        const report = await withStableArtifactHandle<AndroidBugreport>(
           input.path,
           input.max_file_bytes,
           {
@@ -143,20 +149,22 @@ export class AndroidBugreportProvider {
             onIdentity: (verified) => {
               identity = verified;
             },
+            onVerifiedResult: (verified) => {
+              completed = verified;
+            },
           },
-          async ({ prefix, size, sha256, readRange }) =>
-            ok(
-              await parseAndroidBugreport(
-                { prefix, size, readRange },
-                { path: input.path, sha256, bytes: size },
-                input,
-                options?.signal,
-              ),
+          ({ prefix, size, sha256, readRange }) =>
+            parseAndroidBugreport(
+              { prefix, size, readRange },
+              { path: input.path, sha256, bytes: size },
+              input,
+              options?.signal,
             ),
-        ),
-      );
+        );
+        return ok(report);
+      });
     } catch (cause) {
-      return err(bugreportFailure(cause, input, identity));
+      return err(bugreportFailure(cause, input, identity, completed));
     }
   }
 }

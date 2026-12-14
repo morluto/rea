@@ -93,10 +93,35 @@ members are listed.
 
 ## Reading a section's text
 
-The index gives positions, not text. To read a section, extract the main report
-with `extract_artifact` (see the [CLI guide](../../getting-started/cli.md)) and read `byte_length`
-bytes at `byte_offset` of the extracted file, or the `line_count` lines starting
-at `line`.
+The index gives positions, not text, and this tool does not open the archive as
+the session's target. To read a section, extract the main report through the
+artifact tools, which select members by inventory ID, not by path.
+
+With the CLI:
+
+```bash
+# 1. Inventory the archive; find the entry whose logical_path equals
+#    main_report.path and copy its occurrence_id (occ_...).
+rea inspect-artifact /absolute/path/to/bugreport.zip --json
+
+# 2. Extract that one member to a new directory.
+rea extract-artifact /absolute/path/to/bugreport.zip \
+  --occurrence-id occ_... --output-root /absolute/path/to/extracted --json
+```
+
+Over MCP:
+
+1. Call `open_binary` with the bugreport ZIP's path, so it is the active target.
+   `extract_artifact` reads the active target; without this step it would read
+   whatever was opened before.
+2. Call `inspect_artifact` and find the entry whose `logical_path` equals
+   `main_report.path`. Take its `occurrence_id`.
+3. Call `extract_artifact` with `occurrence_ids: ["occ_..."]` and an
+   `output_root` that does not exist yet.
+
+Then read `byte_length` bytes at `byte_offset` of the extracted file, or the
+`line_count` lines starting at `line`. Offsets are in the expanded report, which
+is the file extraction writes.
 
 ## What the index does not establish
 
@@ -127,12 +152,17 @@ fails without a partial result and names the control to raise.
 `max_line_bytes` (4096 by default, 256 to 1 MiB) is how much of one report line
 is kept to recognize a marker or header field. Longer lines are scanned past;
 log lines are routinely longer and are unaffected. A line that begins like a
-marker and is longer than the budget is not indexed: coverage is `partial` and a
-limitation gives the count. `version.txt` and `main_entry.txt` are read under
-the same budget.
+marker and is longer than the budget is not indexed, and a header field printed
+on a longer line stays `null`: coverage is `partial` and a limitation gives the
+marker count or names the fields. `version.txt` and `main_entry.txt` are read
+under the same budget.
 
 Invalid ZIP input, including a main report whose data fails its ZIP checksum,
 fails without a partial inventory. A standalone dumpstate text file is not a ZIP
 and is refused as an unrecognized format.
+
+When the index is complete and a later step fails, such as a cancellation or an
+error while the file is closed, the error still carries the completed Evidence
+as its partial observation.
 
 Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.

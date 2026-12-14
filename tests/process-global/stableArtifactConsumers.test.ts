@@ -126,6 +126,11 @@ import { nugetNupkgFixture } from "../../src/nuget/NugetNupkg.fixture.js";
 import { inspectNugetNupkgInputSchema } from "../../src/domain/nuget/nupkg.js";
 import { AndroidBugreportProvider } from "../../src/android/AndroidBugreportProvider.js";
 import { inspectAndroidBugreportInputSchema } from "../../src/domain/android/bugreport.js";
+import { AndroidBugreportService } from "../../src/application/android/AndroidBugreportService.js";
+import {
+  ANDROID_BUGREPORT_FIXTURE_REPORT,
+  androidBugreportFixture,
+} from "../../src/android/AndroidBugreport.fixture.js";
 import { VsixPackageProvider } from "../../src/vsix/VsixPackageProvider.js";
 import { VsixPackageService } from "../../src/application/vsix/VsixPackageService.js";
 import { vsixPackageFixture } from "../../src/vsix/VsixPackage.fixture.js";
@@ -349,6 +354,62 @@ it.each(
         projectAnalysisError(resolvedAnalysisError(result.error)).details
           ?.partial_observation,
       ).toEqual(beforeCleanup);
+      expect(fault.handles).toHaveLength(1);
+      expect(fault.handles[0]?.fd).toBe(-1);
+    } finally {
+      fault.onClose = undefined;
+      fault.blocked.clear();
+      await service.close();
+    }
+  },
+);
+
+it.each(["close failure", "close cancellation"])(
+  "retains the completed Android bugreport index through %s and cleanup retry",
+  async (outcome) => {
+    const path = await selectedImage();
+    const bytes = await androidBugreportFixture();
+    await writeFile(path, bytes);
+    const controller = new AbortController();
+    const reason = { source: "bugreport file finalization" };
+    if (outcome === "close cancellation")
+      fault.onClose = () => controller.abort(reason);
+    const service = new AndroidBugreportService(new AndroidBugreportProvider());
+    try {
+      const result = await service.inspect(
+        { path },
+        { signal: controller.signal },
+      );
+      if (result.ok)
+        throw new Error("Expected descriptor finalization failure");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      // The verified index is kept, not only the file's digest.
+      expect(result.error.partialObservation).toMatchObject({
+        operation: "inspect_android_bugreport",
+        subject: {
+          identity: {
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+        },
+        normalized_result: {
+          artifact: { path, bytes: bytes.length },
+          main_report: { path: ANDROID_BUGREPORT_FIXTURE_REPORT },
+          coverage: { status: "complete" },
+        },
+      });
+      expect(
+        (
+          result.error.partialObservation as {
+            normalized_result: { sections: unknown[]; services: unknown[] };
+          }
+        ).normalized_result,
+      ).toMatchObject({ sections: { length: 4 }, services: { length: 3 } });
+      if (outcome === "close cancellation")
+        expect(result.error.cleanupPrimary?.cause).toBe(reason);
+      await expect(service.close()).rejects.toBeDefined();
+      fault.blocked.clear();
+      await service.close();
+      expect(result.error.cleanupIncomplete).toBe(false);
       expect(fault.handles).toHaveLength(1);
       expect(fault.handles[0]?.fd).toBe(-1);
     } finally {

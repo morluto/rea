@@ -78,6 +78,63 @@ it.each([
 });
 
 it.each([
+  ["a heading of repeated ` (`", `------ ${" (".repeat(500_000)}`],
+  [
+    "a closed heading of repeated ` (`",
+    `------ ${" (".repeat(500_000)}) ------`,
+  ],
+  [
+    "a duration of repeated quotes",
+    `------ 1s was the duration of ${"'".repeat(1_000_000)} ------`,
+  ],
+  [
+    "a service heading of repeated spaces",
+    `DUMP OF SERVICE ${"A ".repeat(500_000)}:`,
+  ],
+  [
+    "a service duration of repeated endings",
+    `--------- 1s was the duration of dumpsys ${", ending at: ".repeat(80_000)}`,
+  ],
+])("reads %s in time that grows with its length", (_label, line) => {
+  const started = performance.now();
+  androidBugreportMarker(line);
+  // The overlapping patterns this replaced took minutes at one megabyte.
+  expect(performance.now() - started).toBeLessThan(1000);
+});
+
+it("keeps the first ` (` as the start of the command and refuses empty titles", () => {
+  expect(androidBugreportMarker("------  (a) (b) ------")).toEqual({
+    kind: "section",
+    title: " (a)",
+    command: "b",
+  });
+  expect(
+    androidBugreportMarker("------ 1s was the duration of '' ------"),
+  ).toEqual({
+    kind: "section",
+    title: "1s was the duration of ''",
+    command: null,
+  });
+  expect(
+    androidBugreportMarker("------ fasts was the duration of 'T' ------"),
+  ).toEqual({
+    kind: "section",
+    title: "fasts was the duration of 'T'",
+    command: null,
+  });
+  expect(androidBugreportMarker("DUMP OF SERVICE CRITICAL:")).toEqual({
+    kind: "service",
+    name: "CRITICAL",
+    priority: null,
+  });
+  expect(
+    androidBugreportMarker(
+      "--------- 2s was the duration of dumpsys a, ending at: b, ending at: now",
+    ),
+  ).toEqual({ kind: "service-duration", name: "a, ending at: b", seconds: 2 });
+});
+
+it.each([
   ["bugreport-x-1.txt", "main-report"],
   ["main_entry.txt", "main-entry"],
   ["version.txt", "version"],

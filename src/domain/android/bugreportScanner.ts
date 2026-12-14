@@ -23,6 +23,8 @@ export interface AndroidBugreportScan {
   readonly bytes: number;
   /** Lines cut at the line budget that began like a marker. */
   readonly truncatedMarkerLines: number;
+  /** Header fields whose line was cut at the line budget, so they were not read. */
+  readonly truncatedHeaderFields: (keyof Header)[];
   /** Recognized markers whose text was not valid UTF-8. */
   readonly undecodableMarkerLines: number;
   /** dumpsys duration lines naming no service dump still awaiting one. */
@@ -74,6 +76,7 @@ export class AndroidBugreportScanner {
   readonly #openServices = new Map<string, Service[]>();
   #currentService: Service | undefined;
   #truncatedMarkerLines = 0;
+  readonly #truncatedHeaderFields = new Set<keyof Header>();
   #undecodableMarkerLines = 0;
   #unmatchedServiceDurations = 0;
 
@@ -118,6 +121,7 @@ export class AndroidBugreportScanner {
       lines: this.#lines,
       bytes: this.#lineStart,
       truncatedMarkerLines: this.#truncatedMarkerLines,
+      truncatedHeaderFields: [...this.#truncatedHeaderFields],
       undecodableMarkerLines: this.#undecodableMarkerLines,
       unmatchedServiceDurations: this.#unmatchedServiceDurations,
     };
@@ -144,6 +148,12 @@ export class AndroidBugreportScanner {
     if (truncated) {
       if (MARKER_PREFIXES.some((prefix) => line.startsWith(prefix)))
         this.#truncatedMarkerLines += 1;
+      // A header field that was cut is unread, not absent.
+      else if (this.#sections.length === 0) {
+        const field = this.#headerFieldOf(line);
+        if (field !== undefined && this.#header[field] === null)
+          this.#truncatedHeaderFields.add(field);
+      }
       return;
     }
     const marker = androidBugreportMarker(line);
@@ -209,17 +219,23 @@ export class AndroidBugreportScanner {
     }
   }
 
+  /** The header field a line carries, by its leading key. */
+  #headerFieldOf(line: string): keyof Header | undefined {
+    if (line.startsWith(DUMPSTATE_TIME)) return "dumpstate_time";
+    const colon = line.indexOf(": ");
+    return colon === -1 ? undefined : HEADER_KEYS.get(line.slice(0, colon));
+  }
+
   #readHeaderLine(line: string): void {
-    if (line.startsWith(DUMPSTATE_TIME)) {
-      this.#header.dumpstate_time ??=
+    const field = this.#headerFieldOf(line);
+    if (field === undefined || this.#header[field] !== null) return;
+    if (field === "dumpstate_time") {
+      this.#header.dumpstate_time =
         line.slice(DUMPSTATE_TIME.length).trim() || null;
       this.#headerSeen ||= this.#header.dumpstate_time !== null;
       return;
     }
     const colon = line.indexOf(": ");
-    const field =
-      colon === -1 ? undefined : HEADER_KEYS.get(line.slice(0, colon));
-    if (field === undefined || this.#header[field] !== null) return;
     const value = line.slice(colon + 2).trim();
     if (value === "") return;
     this.#header[field] = value;

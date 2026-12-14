@@ -149,58 +149,94 @@ export type AndroidBugreportMarker =
       readonly seconds: number;
     };
 
-const SECTION_DURATION =
-  /^------ (\d+(?:\.\d+)?)s was the duration of '(.*)' ------$/u;
-const SECTION_WITH_COMMAND = /^------ (.+?) \((.*)\) ------$/u;
-const SECTION = /^------ (.+) ------$/u;
-const SERVICE = /^DUMP OF SERVICE (?:([A-Z]+) )?(\S.*):$/u;
-const SERVICE_DURATION =
-  /^--------- (\d+(?:\.\d+)?)s was the duration of dumpsys (.+), ending at: /u;
+const SECTION_OPEN = "------ ";
+const SECTION_CLOSE = " ------";
+const DURATION_OF = "s was the duration of ";
+const SERVICE_OPEN = "DUMP OF SERVICE ";
+const SERVICE_DURATION_OPEN = "--------- ";
+const SERVICE_DURATION_OF = "s was the duration of dumpsys ";
+const SERVICE_DURATION_END = ", ending at: ";
+
+/** A printed duration such as `2.434` or `0`; undefined for anything else. */
+const printedSeconds = (text: string): number | undefined =>
+  /^\d{1,15}(?:\.\d{1,15})?$/u.test(text) ? Number(text) : undefined;
+
+const isUpperWord = (text: string): boolean => /^[A-Z]+$/u.test(text);
 
 /**
  * Recognize the lines dumpstate and dumpsys print around their output:
  * `------ TITLE (command) ------`, the matching duration footer, and each
  * `DUMP OF SERVICE` heading with its duration line. Any other line is body
  * text and returns undefined.
+ *
+ * Each form is split at fixed delimiters found with one search, so the time
+ * to read a line grows with its length and no crafted line is rescanned.
  */
 export const androidBugreportMarker = (
   line: string,
 ): AndroidBugreportMarker | undefined => {
-  if (line.startsWith("------ ")) {
-    const duration = SECTION_DURATION.exec(line);
-    if (duration !== null)
-      return {
-        kind: "section-duration",
-        title: duration[2]!,
-        seconds: Number(duration[1]),
-      };
-    const withCommand = SECTION_WITH_COMMAND.exec(line);
-    if (withCommand !== null)
+  if (line.startsWith(SECTION_OPEN)) {
+    if (
+      !line.endsWith(SECTION_CLOSE) ||
+      line.length < SECTION_OPEN.length + SECTION_CLOSE.length + 1
+    )
+      return undefined;
+    const inner = line.slice(SECTION_OPEN.length, -SECTION_CLOSE.length);
+    // `N.NNNs was the duration of 'TITLE'`
+    const of = inner.indexOf(DURATION_OF);
+    if (
+      of > 0 &&
+      inner.endsWith("'") &&
+      inner[of + DURATION_OF.length] === "'"
+    ) {
+      const seconds = printedSeconds(inner.slice(0, of));
+      const title = inner.slice(of + DURATION_OF.length + 1, -1);
+      if (seconds !== undefined && title !== "")
+        return { kind: "section-duration", title, seconds };
+    }
+    // `TITLE (command)`: the command starts at the first ` (`.
+    const open = inner.endsWith(")") ? inner.indexOf(" (", 1) : -1;
+    if (open > 0)
       return {
         kind: "section",
-        title: withCommand[1]!,
-        command: withCommand[2]!,
+        title: inner.slice(0, open),
+        command: inner.slice(open + 2, -1),
       };
-    const plain = SECTION.exec(line);
-    return plain === null
+    return inner.trim() === ""
       ? undefined
-      : { kind: "section", title: plain[1]!, command: null };
+      : { kind: "section", title: inner, command: null };
   }
-  if (line.startsWith("DUMP OF SERVICE ")) {
-    const service = SERVICE.exec(line);
-    return service === null
+  if (line.startsWith(SERVICE_OPEN)) {
+    if (!line.endsWith(":")) return undefined;
+    const rest = line.slice(SERVICE_OPEN.length, -1);
+    const space = rest.indexOf(" ");
+    // `PRIORITY name`: a leading upper-case word before the service name.
+    if (
+      space > 0 &&
+      space + 1 < rest.length &&
+      rest[space + 1] !== " " &&
+      isUpperWord(rest.slice(0, space))
+    )
+      return {
+        kind: "service",
+        name: rest.slice(space + 1),
+        priority: rest.slice(0, space),
+      };
+    return rest === "" || rest.startsWith(" ")
       ? undefined
-      : { kind: "service", name: service[2]!, priority: service[1] ?? null };
+      : { kind: "service", name: rest, priority: null };
   }
-  if (line.startsWith("--------- ")) {
-    const duration = SERVICE_DURATION.exec(line);
-    return duration === null
+  if (line.startsWith(SERVICE_DURATION_OPEN)) {
+    const of = line.indexOf(SERVICE_DURATION_OF);
+    const end = line.lastIndexOf(SERVICE_DURATION_END);
+    const nameAt = of + SERVICE_DURATION_OF.length;
+    if (of < 0 || end <= nameAt) return undefined;
+    const seconds = printedSeconds(
+      line.slice(SERVICE_DURATION_OPEN.length, of),
+    );
+    return seconds === undefined
       ? undefined
-      : {
-          kind: "service-duration",
-          name: duration[2]!,
-          seconds: Number(duration[1]),
-        };
+      : { kind: "service-duration", name: line.slice(nameAt, end), seconds };
   }
   return undefined;
 };

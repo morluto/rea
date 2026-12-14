@@ -29,6 +29,8 @@ export class AndroidBugreportService extends ArtifactProviderService<AndroidBugr
         inputSchema: inspectAndroidBugreportInputSchema,
         outputSchema: androidBugreportSchema,
         provider: this.provider,
+        // A finished index survives a failure while the file is closed.
+        retainCompletedReport: true,
         invalidOutputMessage:
           "Android bugreport provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),

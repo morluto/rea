@@ -174,6 +174,24 @@ it("scans past a long body line and counts a marker cut at the line budget", () 
   );
 });
 
+it("names a header field whose line was cut at the line budget instead of leaving it absent", () => {
+  const result = scan(
+    [
+      "== dumpstate: 2026-01-02 03:04:05",
+      "Build: BUILD.1",
+      `Kernel: ${"k".repeat(400)}`,
+      `Unrelated: ${"u".repeat(400)}`,
+      "------ A ------",
+      `Uptime: ${"body text after the first section".repeat(20)}`,
+    ].join("\n"),
+    { maxLineBytes: 256 },
+  );
+  expect(result.header).toMatchObject({ build: "BUILD.1", kernel: null });
+  expect(result.truncatedHeaderFields).toEqual(["kernel"]);
+  expect(result.truncatedMarkerLines).toBe(0);
+  expect(scan("Build: BUILD.1\n").truncatedHeaderFields).toEqual([]);
+});
+
 it("reports no header and no sections for text that is not dumpstate output", () => {
   expect(scan("just\nsome\ntext\n")).toMatchObject({
     header: null,
