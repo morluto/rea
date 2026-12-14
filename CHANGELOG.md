@@ -84,6 +84,8 @@
 
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
 
+- Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19432](https://github.com/morluto/rea/pull/19432). Thanks @ShuaixinHuang01.
+
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
