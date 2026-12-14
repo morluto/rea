@@ -204,7 +204,6 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     });
     assert.equal(page.references.length, 1);
     assert.ok(page.next_cursor !== null);
-    report.status = "verified";
   }
   await call("close_binary");
   assert.equal(await sha256File(target), digest);
@@ -223,5 +222,6 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     report.cleanup_error = String(cause);
     process.exitCode = 1;
   }
+  report.status = process.exitCode === 1 ? "failed" : "verified";
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
 }
