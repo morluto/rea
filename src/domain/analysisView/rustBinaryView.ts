@@ -10,7 +10,6 @@ import {
   type RustBinary,
 } from "../rust/rustBinary.js";
 import { ok } from "../result.js";
-import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -25,17 +24,13 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES,
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
-import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
-
-const RUST_BINARY_RUNTIME_UNKNOWN =
-  "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.";
 
 /** Unknowns owned by the Rust binary view. Other projections reuse them. */
 export const rustBinaryUnknowns = (
@@ -44,18 +39,15 @@ export const rustBinaryUnknowns = (
   readonly values: readonly string[];
   readonly required: readonly string[];
 } => {
-  const metadata = report.auditable_metadata;
-  return {
-    required: [RUST_BINARY_RUNTIME_UNKNOWN],
-    values: [
-      RUST_BINARY_RUNTIME_UNKNOWN,
-      ...(metadata === null
-        ? [
-            "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
-          ]
-        : []),
-    ],
-  };
+  const required = [
+    "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.",
+  ];
+  const values = [...required];
+  if (report.auditable_metadata === null)
+    values.push(
+      "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
+    );
+  return { required, values };
 };
 export const rustBinarySummarySchema = z.strictObject({
   bytes: count,
@@ -192,13 +184,7 @@ export const projectRustBinaryView = (
     collection: Collection,
     { items, coverage }: { items: Row[]; coverage: Coverage },
   ) => {
-    // Only empty and single-row pages can bypass the selector's byte check.
-    // The row may exceed the allowance, but the surrounding page must fit.
-    if (
-      items.length <= 1 &&
-      viewPageBytesWithDigest({ ...envelope, coverage } as JsonValue) >
-        ANALYSIS_VIEW_PAGE_BYTES
-    )
+    if (fallbackEnvelopeTooLarge(items.length, envelope, coverage))
       return analysisViewPageTooLarge(
         parent.evidenceId,
         "The Rust view exceeds the page byte allowance before adding any rows.",

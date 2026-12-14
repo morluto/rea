@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { BeamPort } from "../../ports/erlang/BeamPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -19,13 +20,7 @@ import {
 const OPERATION = "inspect_erlang_beam";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class BeamService {
-  constructor(readonly provider: BeamPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class BeamService extends ArtifactProviderService<BeamPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

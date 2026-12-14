@@ -47,7 +47,12 @@ import {
   GhidraLaunchError,
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import type { GhidraDiagnostic } from "../../../../src/ghidra/GhidraClientTypes.js";
-import type { GhidraLauncher } from "../../../../src/ghidra/GhidraLauncher.js";
+import type {
+  GhidraLauncher,
+  GhidraLaunchSession,
+} from "../../../../src/ghidra/GhidraLauncher.js";
+import type { UniversalMachOSlice } from "../../../../src/domain/binaryTargetTypes.js";
+import { fat } from "../../../../src/domain/binaryTarget.fixture.js";
 import type { ProviderProcessHandle } from "../../../../src/process/ProviderProcess.js";
 import type { GhidraTransportKind } from "../../../../src/ghidra/GhidraTransport.js";
 import {
@@ -141,6 +146,8 @@ const clientFor = (
     readonly logger?: Logger;
     readonly targetPath?: string;
     readonly targetSha256?: string;
+    readonly universalSlice?: UniversalMachOSlice;
+    readonly universalContainerImport?: boolean;
     readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
     readonly cancelGrace?: GhidraCancelGrace;
   } = {},
@@ -158,6 +165,12 @@ const clientFor = (
       : { readStartupTimeoutMs: options.readStartupTimeoutMs }),
     ...(options.runId === undefined ? {} : { runId: options.runId }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
+    ...(options.universalSlice === undefined
+      ? {}
+      : { universalSlice: options.universalSlice }),
+    ...(options.universalContainerImport === undefined
+      ? {}
+      : { universalContainerImport: options.universalContainerImport }),
     ...(options.cancelGrace === undefined
       ? {}
       : { cancelGrace: options.cancelGrace }),
@@ -1082,6 +1095,47 @@ it("does not classify a later remote error as an identity admission failure", as
   expect(client.isReady()).toBe(true);
 });
 
+describe("GhidraClient universal Mach-O slice", () => {
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "completes the handshake under the digest Ghidra records (container import: %s)",
+    async (universalContainerImport) => {
+      const bytes = fat([0x01000007, 0x0100000c]);
+      const universalSlice = { offset: 80, size: 32 };
+      const directory = await createTestTempDirectory("rea-ghidra-slice-");
+      const targetPath = join(directory, "universal");
+      await writeFile(targetPath, bytes);
+      const sessions: GhidraLaunchSession[] = [];
+      const fixture = new FixtureLauncher();
+      const client = clientFor(
+        {
+          launch: (session) => {
+            sessions.push(session);
+            return fixture.launch(session);
+          },
+        },
+        {
+          targetPath,
+          targetSha256: createHash("sha256").update(bytes).digest("hex"),
+          universalSlice,
+          universalContainerImport,
+        },
+      );
+      const container = createHash("sha256").update(bytes).digest("hex");
+      const slice = createHash("sha256")
+        .update(bytes.subarray(80, 112))
+        .digest("hex");
+      expect(await client.start()).toMatchObject({ ok: true });
+      expect(sessions).toMatchObject([
+        {
+          targetSha256: universalContainerImport ? container : slice,
+          ...(universalContainerImport ? { targetSourceSha256: slice } : {}),
+          targetFileOffsetBase: 80,
+        },
+      ]);
+    },
+  );
+});
+
 describe("GhidraClient", () => {
   it("completes an exact, fragmented post-analysis handshake", async () => {
     const launcher = new FixtureLauncher("fragmented");
@@ -1538,12 +1592,67 @@ it("applies one startup deadline and removes the private runtime", async () => {
 
   expect(result).toMatchObject({
     ok: false,
-    error: { kind: "timeout", timeoutMs: 30 },
+    error: {
+      kind: "timeout",
+      timeoutMs: 30,
+      diagnostics: { elapsed_ms: expect.any(Number) },
+    },
   });
+  if (!result.ok)
+    expect(result.error.diagnostics.elapsed_ms).toBeGreaterThanOrEqual(30);
   await expectRemoved(launcher.runtimeRoots[0]);
   await client.close();
   await expect(waitForExit(child)).resolves.toBe(true);
 });
+
+it.skipIf(process.platform === "win32")(
+  "keeps the observed startup expiry while a target copy finishes",
+  async () => {
+    const launch = vi.fn<GhidraLauncher["launch"]>();
+    const client = clientFor({ launch }, { startupTimeoutMs: 250 });
+    const probe = await open(fixturePath, "r");
+    const prototype = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const original = prototype.read;
+    const snapshotRead = phaseGate<FileHandle>();
+    const read = vi
+      .spyOn(prototype, "read")
+      .mockImplementationOnce(async function (
+        this: FileHandle,
+        ...args: Parameters<FileHandle["read"]>
+      ) {
+        await snapshotRead.hold(this);
+        return Reflect.apply(original, this, args);
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const pending = client.start();
+    try {
+      const source = await snapshotRead.reached(pending, "startup target copy");
+      await vi.advanceTimersByTimeAsync(250);
+      await vi.advanceTimersByTimeAsync(50);
+      snapshotRead.release();
+      await expect(pending).resolves.toMatchObject({
+        ok: false,
+        error: {
+          kind: "timeout",
+          timeoutMs: 250,
+          diagnostics: { elapsed_ms: 250 },
+        },
+      });
+      expect(source.fd).toBe(-1);
+      expect(launch).not.toHaveBeenCalled();
+    } finally {
+      snapshotRead.release();
+      try {
+        await pending;
+      } finally {
+        vi.useRealTimers();
+        read.mockRestore();
+        await client.close();
+      }
+    }
+  },
+);
 
 it("returns an elapsed startup again until its deadline changes or the client closes", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });

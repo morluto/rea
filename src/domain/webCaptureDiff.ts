@@ -1,6 +1,7 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -27,13 +28,8 @@ export const compareWebCaptures = (
   const before = input.before.inspection;
   const after = input.after.inspection;
   const dimensions = compareWebCaptureDimensions(input);
-  const statuses = Object.values(dimensions).map(({ status }) => status);
   return webCaptureDiffSchema.parse({
-    overall_status: statuses.includes("changed")
-      ? "changed"
-      : statuses.includes("unknown")
-        ? "unknown"
-        : "unchanged",
+    overall_status: comparisonStatusForRows(Object.values(dimensions)),
     before_target: {
       target_id: before.target.target_id,
       url: before.target.url,

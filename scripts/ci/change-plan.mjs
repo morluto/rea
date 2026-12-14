@@ -8,9 +8,9 @@ import {
   AUTOMATIC_VERIFIERS,
   CI_LANES,
   SHARED_BOUNDARY,
-  WINDOWS_EXECUTABLE_SELECTION_INPUTS,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
+import { isGitAncestor } from "./git-ancestry.mjs";
 
 // Actionlint validates workflow syntax only. The semantic suite asserts these
 // workflows' release, publication and self-hosted runner safeguards.
@@ -52,6 +52,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/job-timings-batch.mjs",
   "scripts/ci/pr-ci-health.d.mts",
   "scripts/ci/pr-ci-health.mjs",
+  "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
@@ -280,7 +281,6 @@ export function planChanges(request, repository) {
           : "fast";
   /** Select the lanes one changed path owns. */
   const classifyFile = (file, base, head) => {
-    selected.package ||= matchesAny(file, WINDOWS_EXECUTABLE_SELECTION_INPUTS);
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
     ))
@@ -567,17 +567,7 @@ export const gitRepository = (cwd = process.cwd()) => {
     execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
   return {
     mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => {
-      try {
-        execFileSync("git", ["merge-base", "--is-ancestor", ancestor, head], {
-          cwd,
-          stdio: "ignore",
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
     // Disable rename detection so both the removed and added paths participate.
     changedFiles: (base, head) =>
       git("diff", "--name-only", "--no-renames", "-z", base, head)

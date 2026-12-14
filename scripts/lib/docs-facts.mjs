@@ -1,6 +1,9 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+const leavesRelativeRoot = (path) =>
+  path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
+
 const repoRelative = (root, from, target) => {
   const index = target.search(/[#?]/u);
   const pathPart = index === -1 ? target : target.slice(0, index);
@@ -9,12 +12,7 @@ const repoRelative = (root, from, target) => {
     return target;
   const absolute = resolve(root, dirname(from), pathPart);
   const withinRepo = relative(root, absolute);
-  if (
-    withinRepo === ".." ||
-    withinRepo.startsWith(`..${sep}`) ||
-    isAbsolute(withinRepo)
-  )
-    return target;
+  if (leavesRelativeRoot(withinRepo)) return target;
   return `${withinRepo.split(sep).join("/")}${suffix}`;
 };
 
@@ -71,11 +69,7 @@ export const skillReferenceIssues = async (skillRoot) => {
         destination.split("#")[0],
       );
       const withinBundle = relative(resolve(skillRoot), target);
-      if (
-        withinBundle === ".." ||
-        withinBundle.startsWith(`..${sep}`) ||
-        isAbsolute(withinBundle)
-      ) {
+      if (leavesRelativeRoot(withinBundle)) {
         issues.push(
           `${path}: reference escapes installed skill bundle: ${destination}`,
         );

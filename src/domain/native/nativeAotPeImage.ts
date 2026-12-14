@@ -11,6 +11,7 @@ import {
   NativeAotAdmissionError,
   WINDOWS_IMAGE_LOADER_SECTION_LIMIT,
 } from "./nativeAotReason.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 export const NATIVE_AOT_FORMAT = "native-aot-pe";
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -252,13 +253,7 @@ export class NativeAotPeImage {
     return 0;
   }
   #range(offset: number, size: number): void {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > this.#bytes.length - size
-    )
+    if (!isSafeByteRange(offset, size) || offset > this.#bytes.length - size)
       throw new NativeAotAdmissionError({ code: "field_outside_file" });
   }
 }

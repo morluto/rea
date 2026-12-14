@@ -4,6 +4,7 @@ import {
   canonicalOutputSchema,
 } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
+import { captureAddressSpaceVerifier } from "./lib/capture-verifier-address-space.mjs";
 import {
   requireMcpEvidenceBundle,
   requireMcpOutput,
@@ -41,17 +42,9 @@ if (!isAbsolute(process.env.REA_SIGROK_COMMAND ?? ""))
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 // Read host limits before acquiring the root so a failure cannot leak it.
-const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
-  .split("\n")
-  .find((line) => line.startsWith("Max address space "))
-  ?.trim()
-  .match(/^Max address space\s+(\S+)\s+(\S+)\s+bytes$/u);
-assert.ok(inheritedAddressSpace);
-const expectedAddressSpace = Math.min(
-  1073741824,
-  ...inheritedAddressSpace
-    .slice(1)
-    .map((value) => (value === "unlimited" ? Infinity : Number(value))),
+const verifyAddressSpace = await captureAddressSpaceVerifier(
+  process.env.REA_SIGROK_COMMAND,
+  process.env.REA_SIGROK_PRLIMIT_COMMAND,
 );
 const run = createVerifierRun();
 const commands = await createVerifierCommands();
@@ -191,17 +184,7 @@ await withVerifierFixture(root, async () => {
       createHash("sha256").update(source).digest("hex"),
     );
     assert.equal(report.hardware_acquisition, "not-performed");
-    assert.equal(report.limits.address_space_bytes, expectedAddressSpace);
-    assert.equal(report.tool.configured_path, process.env.REA_SIGROK_COMMAND);
-    assert.equal(
-      report.resource_limiter.configured_path,
-      process.env.REA_SIGROK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit",
-    );
-    assert.ok(
-      report.resource_limiter.arguments.includes(
-        `--as=${expectedAddressSpace}:${expectedAddressSpace}`,
-      ),
-    );
+    verifyAddressSpace(report);
     assert.equal(report.diagnostics, "");
     await assertDecodeCliEvidence(input, evidence);
     const bundle = requireMcpEvidenceBundle(
