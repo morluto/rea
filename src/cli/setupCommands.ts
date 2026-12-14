@@ -178,23 +178,28 @@ const registerDoctorCommand = (
     }),
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, "doctor", async () => {
-          const [{ runDoctorOwned }, { createSystemDoctorHost }] =
-            await Promise.all([
-              import("../application/Doctor.js"),
-              import("../doctorRuntime.js"),
-            ]);
-          return runDoctorOwned(
-            options.target,
-            createSystemDoctorHost(
-              environment,
-              signal,
-              HOST_PLATFORM,
-              savedDefaults,
-            ),
-            doctorScope(options),
-          );
-        }),
+        logCliCommand(
+          logger,
+          "doctor",
+          async () => {
+            const [{ runDoctorOwned }, { createSystemDoctorHost }] =
+              await Promise.all([
+                import("../application/Doctor.js"),
+                import("../doctorRuntime.js"),
+              ]);
+            return runDoctorOwned(
+              options.target,
+              createSystemDoctorHost(
+                environment,
+                signal,
+                HOST_PLATFORM,
+                savedDefaults,
+              ),
+              doctorScope(options),
+            );
+          },
+          (report) => (report.healthy ? false : "completedReport"),
+        ),
       ),
   });
 };

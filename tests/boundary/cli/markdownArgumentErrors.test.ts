@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   registerCliCommand,
   cliCommand,
@@ -144,7 +145,7 @@ const fixtureDiagnostic = (
 ): string => {
   const cli = createCommandCli();
   registerCliCommand(cli, "inspect", {
-    run: () => undefined,
+    run: () => new CliOutcome(undefined),
   });
   const entry = cliCommand(cli, "inspect")!;
   return renderCliCommandFailure(

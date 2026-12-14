@@ -32,7 +32,6 @@ import {
   withCliEvidencePublication,
   type CliPublicationInvocation,
 } from "./cliEvidencePublication.js";
-import { rebindLoggedCliFailure } from "../cliLogging.js";
 import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "../recordedCliCommandRegistrations.js";
 import {
   cliRefusalSpelling,
@@ -178,7 +177,7 @@ export const runCliCommand = async (
             recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
           };
           // Refusal recovery is rendered in this command's spelling.
-          const rawValue = await runWithAnalysisRefusalSpelling(
+          const outcome = await runWithAnalysisRefusalSpelling(
             cliRefusalSpelling(projection),
             () =>
               entry.definition.run({
@@ -187,10 +186,12 @@ export const runCliCommand = async (
                 stdoutIsTerminal,
               }),
           );
-          const value = projectCliCommandOutput(rawValue, projection);
-          rebindLoggedCliFailure(rawValue, value);
+          if (outcome.failure !== undefined) process.exitCode ||= 1;
+          const delivered = outcome.projectFailure((value) =>
+            projectCliCommandOutput(value, projection),
+          );
           if (!output.handled)
-            await output.write(value, {
+            await output.write(delivered, {
               command: entry.name,
               duration: `${Math.round(performance.now() - started)}ms`,
               renderOutput:
