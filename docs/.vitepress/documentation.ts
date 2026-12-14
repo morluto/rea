@@ -138,11 +138,6 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
-      guideAtRoute(
-        "Native build provenance",
-        "/native-build-provenance",
-        "guides/native/",
-      ),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
       guideAtRoute("Linux kernel modules", "/kernel-modules"),
