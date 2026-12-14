@@ -4,6 +4,8 @@
 
 ### Features
 
+- Inspect Tizen WGT and webOS IPK packages offline, with bounded inventories and signature references, shared archive decoding, and retained partial metadata on later failures. [#16466](https://github.com/morluto/rea/pull/16466). Thanks @codedbyroy. Bound repeated tar metadata independently of decompression, preserve unexamined entry counts as unknown, and use shared regular-file classification. Accept optional ZIP64 tails and legacy ZIP filenames, and preserve XML depth refusals with completed package metadata. Preserve decoded manifest totals beyond 4 GiB in reports and summaries.
+
 - Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102.
 
 - Inspect Amiga Hunk load files and extract stored code/data offline, preserving later hunks across file-level debug records. [#14932](https://github.com/morluto/rea/pull/14932). Thanks @mvanhorn.

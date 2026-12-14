@@ -32,7 +32,7 @@ import {
   compressXz,
   replaceXzBindingForTests,
   XZ_DICTIONARY_MAX_BYTES,
-} from "./xzDecoder.js";
+} from "../compression/xzDecoder.js";
 import { zstandardWindowFrameFixture } from "../../tests/fixtures/zipZstandard.js";
 
 const artifact = (bytes: Uint8Array) => ({

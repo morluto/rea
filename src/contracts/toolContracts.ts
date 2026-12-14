@@ -20,6 +20,7 @@ import { MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS } from "./managed/managedFeatu
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "./deb/debPackageToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nuget/nupkgToolContracts.js";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "./vsix/vsixPackageToolContracts.js";
+import { TV_PACKAGE_TOOL_CONTRACTS } from "./tvPackage/tvPackageToolContracts.js";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "./oci/ociImageLayoutToolContracts.js";
 import { YARA_TOOL_CONTRACTS } from "./yara/yaraToolContracts.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "./erlang/beamToolContracts.js";
@@ -85,6 +86,7 @@ const CATALOG_CONTRACT_GROUPS = {
   DEB_PACKAGE_TOOL_CONTRACTS,
   NUGET_NUPKG_TOOL_CONTRACTS,
   VSIX_PACKAGE_TOOL_CONTRACTS,
+  TV_PACKAGE_TOOL_CONTRACTS,
   BAML_TOOL_CONTRACTS,
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
   YARA_TOOL_CONTRACTS,

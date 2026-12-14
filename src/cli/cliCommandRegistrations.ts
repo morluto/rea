@@ -126,6 +126,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./vsixPackageCommands.js"),
     "registerVsixPackageCommands",
   ),
+  tvPackage: cliRegistrar(
+    () => import("./tvPackageCommands.js"),
+    "registerTvPackageCommands",
+  ),
   ociImageLayout: cliRegistrar(
     () => import("./ociImageLayoutCommands.js"),
     "registerOciImageLayoutCommands",
@@ -367,6 +371,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "debPackage",
     "nugetNupkg",
     "vsixPackage",
+    "tvPackage",
     "ociImageLayout",
     "yara",
     "erlang",

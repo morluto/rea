@@ -68,6 +68,8 @@ describe("tool families", () => {
     );
     for (const [name, ids] of owners)
       expect(toolFamilyId(name), name).toBe(ids[0]);
+    for (const name of ["inspect_tizen_package", "inspect_webos_package"])
+      expect(toolFamilyId(name)).toBe("artifact");
     for (const name of [
       "export_web_scripts",
       "trace_web_module_imports",

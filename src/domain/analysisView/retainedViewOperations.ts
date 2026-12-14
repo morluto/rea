@@ -133,6 +133,8 @@ export const RETAINED_VIEW_OPERATIONS = {
   trace_android_references: AGENT_BUDGET,
   extract_artifact: AGENT_BUDGET,
   trace_web_source_location: AGENT_BUDGET,
+  inspect_tizen_package: AGENT_BUDGET,
+  inspect_webos_package: AGENT_BUDGET,
 } as const satisfies Record<string, RetainedViewOperation>;
 
 export type RetainedViewOperationName = keyof typeof RETAINED_VIEW_OPERATIONS;

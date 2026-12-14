@@ -11,7 +11,6 @@ import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isAbortOf } from "../process/SignalAbort.js";
 
-const OPERATION = "inspect_deb_package";
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const XZ_HEADER_SIZE = 12;
 const XZ_FOOTER_SIZE = 12;
@@ -82,8 +81,11 @@ export const replaceXzBindingForTests = (
   override = binding;
 };
 
-const throwIfAborted = (signal: AbortSignal | undefined): void => {
-  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
+const throwIfAborted = (
+  operation: string,
+  signal: AbortSignal | undefined,
+): void => {
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
 };
 
 export const hasXzMagic = (bytes: Uint8Array, offset = 0): boolean => {
@@ -493,8 +495,9 @@ export const decodeXz = async (
   bytes: Uint8Array,
   limit: number,
   signal?: AbortSignal,
+  operation = "inspect_deb_package",
 ): Promise<Result<Uint8Array, XzDecodeFailure>> => {
-  throwIfAborted(signal);
+  throwIfAborted(operation, signal);
   const binding = loadXzBinding();
   if (binding.status === "unavailable") return err({ kind: "unavailable" });
   // Validate stream framing, CRCs, LZMA2 dictionary size, and index-declared
@@ -515,9 +518,9 @@ export const decodeXz = async (
   let total = 0;
   try {
     for (;;) {
-      throwIfAborted(signal);
+      throwIfAborted(operation, signal);
       const { done, value } = await reader.read();
-      throwIfAborted(signal);
+      throwIfAborted(operation, signal);
       if (done) break;
       if (value.length === 0) continue;
       total += value.length;
@@ -531,7 +534,7 @@ export const decodeXz = async (
   } catch (cause: unknown) {
     await reader.cancel().catch(() => {});
     if (cause instanceof AnalysisCancelledError) throw cause;
-    if (isAbortOf(cause, signal)) throw cancelledBy(OPERATION, signal);
+    if (isAbortOf(cause, signal)) throw cancelledBy(operation, signal);
     if (!hasXzMagic(bytes) || bytes.length < 32 || isTruncatedXzError(cause))
       return err({ kind: "truncated" });
     return err({ kind: "malformed", cause });
