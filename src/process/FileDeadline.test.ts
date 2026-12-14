@@ -91,27 +91,41 @@ it("observes cancellation inside the step factory", async () => {
   }
 });
 
-it("does not wake completed file steps on a later cancellation", async () => {
-  const owner = new AbortController();
-  const task = fileDeadline(owner.signal, undefined);
-  try {
-    for (let index = 0; index < 128; index++)
-      await task.run(async () => index);
-
-    // With no active steps, abort must not settle a shared interruption
-    // promise or any per-step resolvers. Observe only synchronous dispatch.
-    let settled = 0;
-    const stop = promiseHooks.onSettled(() => {
-      settled += 1;
-    });
+it.each(["fulfilled", "rejected"] as const)(
+  "does not wake %s file steps on a later cancellation",
+  async (status) => {
+    const owner = new AbortController();
+    const task = fileDeadline(owner.signal, undefined);
     try {
-      owner.abort();
+      const failure = new Error("The file step failed.");
+      for (let index = 0; index < 128; index++) {
+        const result = await task.run(() =>
+          status === "fulfilled"
+            ? Promise.resolve(index)
+            : Promise.reject(failure),
+        );
+        expect(result).toEqual(
+          status === "fulfilled"
+            ? { status, value: index }
+            : { status, cause: failure },
+        );
+      }
+
+      // With no active steps, abort must not settle a shared interruption
+      // promise or any per-step resolvers. Observe only synchronous dispatch.
+      let settled = 0;
+      const stop = promiseHooks.onSettled(() => {
+        settled += 1;
+      });
+      try {
+        owner.abort();
+      } finally {
+        stop();
+      }
+      expect(task.ended).toBe("cancellation");
+      expect(settled).toBe(0);
     } finally {
-      stop();
+      task.release();
     }
-    expect(task.ended).toBe("cancellation");
-    expect(settled).toBe(0);
-  } finally {
-    task.release();
-  }
-});
+  },
+);
