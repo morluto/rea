@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { cacheSourceFile } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import type { JavaScriptAnalyzedSource } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
@@ -39,21 +39,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-const makeSourceFile = (
-  path: string,
-  text: string,
-  sha256: string,
-): JavaScriptArtifactFile => ({
-  path,
-  container_sha256: "a".repeat(64),
-  sha256,
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: `art_${sha256}`,
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
-});
-
 const sampleResult = (text: string): JavaScriptAnalyzedSource => ({
   javascript: analyzeJavaScriptStaticSource(text),
   module: null,
@@ -70,7 +55,7 @@ const deferred = <T = void>() => {
 
 describe("JavaScriptSourceAnalysisCache", () => {
   it("changes cache key when any result-affecting input changes", () => {
-    const file = makeSourceFile(
+    const file = cacheSourceFile(
       "src/a.js",
       "export const x = 1;",
       "b".repeat(64),
@@ -121,7 +106,7 @@ describe("JavaScriptSourceAnalysisCache", () => {
         },
       }),
     ).not.toBe(baseKey);
-    const mjsFile = makeSourceFile(
+    const mjsFile = cacheSourceFile(
       "src/a.mjs",
       "export const x = 1;",
       "b".repeat(64),
@@ -395,7 +380,7 @@ describe("JavaScriptSourceAnalysisCache", () => {
       2,
     );
     try {
-      const file = makeSourceFile(
+      const file = cacheSourceFile(
         "src/huge.mjs",
         "export const h = 1;",
         "9".repeat(64),
@@ -454,7 +439,7 @@ it.each([false, true])(
   async (workerFit) => {
     const code =
       "export function first(x) { return x + 1; } export function second(x) { return first(x); }";
-    const file = makeSourceFile("cache-fit.mjs", code, "b".repeat(64));
+    const file = cacheSourceFile("cache-fit.mjs", code, "b".repeat(64));
     const capacity = { nodes: 100, unknowns: 100 };
     const ir = analyzeJavaScriptSemantics(code);
     const projection = completeSteps(
