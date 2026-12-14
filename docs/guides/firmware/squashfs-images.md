@@ -72,7 +72,9 @@ fragment table refuse the image as malformed. Names are decoded as UTF-8 and
 fall back to Latin-1 when the bytes are not valid UTF-8. Such an entry keeps
 its stored path bytes as hex in an entry limitation, and names are told apart
 by their stored bytes, so `ff` and `c3 bf` (both `ÿ`) in one directory are two
-entries at the same display path rather than a duplicate.
+entries at the same display path rather than a duplicate. Extracting both
+refuses the colliding destination before creating output. Select either
+occurrence by its inventory identity to extract it separately.
 
 Every metadata block must declare 1 to 8192 stored bytes and decode to 1 to
 8192 bytes. A data block may not declare more stored bytes than the
@@ -118,7 +120,7 @@ An optional real-tool lane
 (`tests/boundary/providers/squashfsImageRealCommand.test.ts`) builds images
 with the `mksquashfs` on `PATH` at test time and skips when it is absent. It
 was run against
-squashfs-tools 4.7.5 on macOS. It covers gzip, LZ4 and Zstandard images with
+squashfs-tools 4.7.5 on macOS and Linux. It covers gzip, LZ4 and Zstandard images with
 4 KiB, 128 KiB and 1 MiB blocks, the default tail handling plus
 `-no-fragments` and `-always-use-fragments`, nested directories, an empty
 directory, file and directory symlinks, a hard link, an empty file, a

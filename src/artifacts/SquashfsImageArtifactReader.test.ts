@@ -232,3 +232,54 @@ it("refuses a corrupt data block when the file is read", async () => {
     await reader.close();
   }
 });
+
+it("refuses colliding display paths before writing and can select either stored name", async () => {
+  const path = await writeCarrier(
+    "names.sqfs",
+    buildSquashfsImage([
+      { kind: "file", name: Buffer.from([0xff]), data: Buffer.from("latin") },
+      {
+        kind: "file",
+        name: Buffer.from([0xc3, 0xbf]),
+        data: Buffer.from("utf"),
+      },
+    ]),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  const entries = snapshot.occurrences.filter(
+    (entry) => entry.logical_path === "ÿ",
+  );
+  expect(entries).toHaveLength(2);
+  const nodes = new Map(snapshot.nodes.map((node) => [node.artifact_id, node]));
+  const outputRoot = join(path, "..", "collision");
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    await expect(
+      extractArtifact({
+        inputPath: path,
+        inputFormat: "squashfs",
+        outputRoot,
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      }),
+    ).rejects.toThrow("path collision");
+    await expect(lstat(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const [index, entry] of entries.entries()) {
+      const extracted = await extractArtifact({
+        inputPath: path,
+        inputFormat: "squashfs",
+        outputRoot: join(path, "..", "selected-" + String(index)),
+        occurrenceIds: [entry.occurrence_id],
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+      expect(sha256(await readFile(join(extracted.output_root, "ÿ")))).toBe(
+        nodes.get(entry.artifact_id!)!.sha256,
+      );
+    }
+  } finally {
+    await resourceScope.close();
+  }
+});

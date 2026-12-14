@@ -440,8 +440,9 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
         : [
             `SquashFS path is not UTF-8; names that are not UTF-8 are shown as Latin-1; stored path bytes (hex): ${inode.storedPathHex}.`,
           ],
-    // Keyed by the stored bytes, so names that share a display spelling stay
-    // distinct.
+    // Keyed by stored bytes so names sharing a display spelling stay distinct.
+    // Shared extraction preflight refuses colliding paths before any writes;
+    // callers can select either occurrence by its inventory identity.
     adapterKey:
       inode.storedPathHex === null
         ? `squashfs:inode:${String(inode.inode)}:path:${inode.path}`
