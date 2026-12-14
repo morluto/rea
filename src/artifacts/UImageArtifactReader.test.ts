@@ -225,7 +225,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
     "uimage-multi",
     buildUImage({
       type: 4,
-      name: "multi",
+      name: "multi-test",
       payload: buildMultiPayload([partA, partB]),
     }),
   );
@@ -234,6 +234,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
   const root = snapshot.occurrences.find((row) => row.logical_path === ".");
   expect(root?.format_metadata).toMatchObject({
     type_name: "multi",
+    name: "multi-test",
     sub_image_count: 2,
   });
   expect(snapshot.limitations.join(" ")).toContain("size table");
