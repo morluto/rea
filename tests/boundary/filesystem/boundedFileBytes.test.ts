@@ -1,3 +1,4 @@
+import type { FileHandle } from "node:fs/promises";
 import { appendFile, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -195,4 +196,19 @@ describe("bounded file byte reads with expectedSize", () => {
       await handle.close();
     }
   });
+});
+
+it("packs short reads into the same buffer until EOF", async () => {
+  const offsets: number[] = [];
+  const handle = {
+    read: async (target: Buffer, offset: number) => {
+      offsets.push(offset);
+      const bytesRead = offsets.length <= 3 ? 1 : 0;
+      if (bytesRead > 0) target[offset] = offsets.length;
+      return { bytesRead, buffer: target };
+    },
+  } as unknown as FileHandle;
+  const bytes = await readBoundedFileBytes(handle, 3);
+  expect(bytes).toEqual(Buffer.from([1, 2, 3]));
+  expect(offsets).toEqual([0, 1, 2, 3]);
 });
