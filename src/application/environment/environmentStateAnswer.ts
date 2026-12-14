@@ -581,12 +581,6 @@ const answerCheckedLine = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
-  const replayed =
-    view.shape === "list"
-      ? replayedCall(serving.source, view, callQuery(tool, args))
-      : undefined;
-  if (replayed !== undefined)
-    return fromRecording(serving.source, tool, args, replayed, observedQuery);
   const named = checkedLine(
     serving.source,
     tool,
@@ -594,6 +588,32 @@ const answerCheckedLine = (
     args,
     observedQuery,
   );
+  const recorded =
+    view.shape === "list" && named === undefined
+      ? checkedLine(
+          serving.source,
+          tool,
+          tool.record_ordinals,
+          args,
+          observedQuery,
+        )
+      : undefined;
+  if (
+    recorded !== undefined &&
+    recorded.exchange.status !== null &&
+    !isSuccessfulHttpStatus(recorded.exchange.status)
+  ) {
+    return ok({
+      ...replayAnswer(serving.source, recorded.exchange, recorded.exact),
+      state: { source: "recording", reason: "variant" },
+    });
+  }
+  const replayed =
+    view.shape === "list"
+      ? replayedCall(serving.source, view, callQuery(tool, args))
+      : undefined;
+  if (replayed !== undefined)
+    return fromRecording(serving.source, tool, args, replayed, observedQuery);
   const base =
     named?.exchange ??
     (view.shape === "list"
