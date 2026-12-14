@@ -147,7 +147,10 @@ import {
   GhidraRemoteError,
   type GhidraBridgeResponse,
 } from "./protocol.js";
-import { completeGhidraStartupHandshake } from "./GhidraClientStartup.js";
+import {
+  completeGhidraStartupHandshake,
+  ghidraStartupTimeout,
+} from "./GhidraClientStartup.js";
 import { ghidraSessionRoot } from "./GhidraSessionRoot.js";
 import {
   GhidraCheckpoint,
@@ -1688,7 +1691,6 @@ export class GhidraClient {
           this.#wire.request(method, params, requestOptions),
         parseSessionInfo: (value) => this.#parseSessionInfo(value),
         failure: this.#failure,
-        startupTimeoutMs: deadline.timeoutMs,
       });
       if (
         completed.ok ||
@@ -1719,7 +1721,6 @@ export class GhidraClient {
       failure: this.#failure,
       isClosed: () => this.#closing,
       processExited: () => this.#process?.observedExit() !== undefined,
-      startupTimeoutMs: deadline.timeoutMs,
       handlers: {
         data: this.#onSocketData,
         end: this.#onSocketEnd,
@@ -2053,21 +2054,7 @@ export class GhidraClient {
       return this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
         cancellation: { reason: deadline.signal.reason },
       });
-    const failure = this.#failure(
-      "timeout",
-      GHIDRA_STARTUP_DEADLINE_ELAPSED,
-      cause,
-      {
-        timeoutMs: deadline.timeoutMs,
-      },
-    );
-    const elapsedMs = deadline.timeoutElapsedMs;
-    return elapsedMs === undefined
-      ? failure
-      : failure.withDiagnostics({
-          ...failure.diagnostics,
-          elapsed_ms: elapsedMs,
-        });
+    return ghidraStartupTimeout(deadline, this.#failure, cause);
   }
 
   #diagnostics(
