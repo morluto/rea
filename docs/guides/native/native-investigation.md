@@ -1172,10 +1172,16 @@ complete observation.
   An unreadable adopted-protocol sublist leaves its class, category or
   `objc_protocol_records` entry available with partial decode status and
   `protocol_list_unreadable`. Independently decoded metadata and every
-  readable protocol name remain available; an empty partial list does not
-  establish that its owner adopts no protocols. Existing list and record
-  limits remain in effect. Reader v3 uses a new analysis profile; snapshots
-  bound to reader v2 are incompatible and must be regenerated for this recovery.
+  readable protocol name remain available, including entries after an
+  unreadable slot. Bound list pointers and entries report their external symbol
+  and affected slots without creating a local protocol record. Repeated bindings
+  group by the complete symbol; diagnostic display quotes at most 256 source
+  UTF-16 units and retains at most 8,192 units per list, explicitly marking
+  omitted text. Those display bounds do not stop independent entry reads or
+  alter the source artifact. An empty partial list does not establish that its
+  owner adopts no protocols. Existing list and record limits remain in effect.
+  Reader v9 uses a new analysis profile; snapshots bound to earlier reader
+  profiles must be regenerated.
   The byte reader holds the whole selected file in memory, so it admits files up
   to 64 MiB / 67108864 bytes by default. Select a larger budget with
   `max_input_bytes` (CLI `--max-input-bytes`), at most 1 GiB / 1073741824
