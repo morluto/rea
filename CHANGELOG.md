@@ -82,6 +82,8 @@
 
 - Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
 
+- Preserve replacement requests registered during a failed provider batch, so immediate retries are not failed with the original requests. [#19421](https://github.com/morluto/rea/pull/19421). Thanks @ShuaixinHuang.
+
 - Point JSON authentication heap failures to the REA process heap and its Node.js launch options. [#10153](https://github.com/morluto/rea/pull/10153). Thanks @box-grok.
 
 - Bound the number of rejected Gradle versions in dependency reports and show the per-call allowance when it stops a report. [#19457](https://github.com/morluto/rea/pull/19457). Thanks @ShuaixinHuang.
