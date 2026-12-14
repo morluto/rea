@@ -50,11 +50,16 @@ const STATIC_APPLICATION_PRODUCERS = [
 export const applicationGraphSummaryProducers = (
   path: EvidenceInputPath,
 ): readonly string[] | undefined => {
-  const field = path[0];
-  return path.length === 1 &&
-    (field === "application" || field === "left" || field === "right")
-    ? STATIC_APPLICATION_PRODUCERS
-    : undefined;
+  const [field, index, member] = path;
+  const graphInput =
+    path.length === 1 &&
+    (field === "application" || field === "left" || field === "right");
+  const staticLayer =
+    path.length === 3 &&
+    field === "static_layers" &&
+    typeof index === "number" &&
+    member === "analysis";
+  return graphInput || staticLayer ? STATIC_APPLICATION_PRODUCERS : undefined;
 };
 
 /** Supported immutable source for an application-level graph workflow. */

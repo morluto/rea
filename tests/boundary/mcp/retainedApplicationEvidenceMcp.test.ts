@@ -13,6 +13,7 @@ import {
 } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/javascriptExportShapeComparisonExample.js";
 import { STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/staticObservedEndpointExample.js";
+import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceReference.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -241,6 +242,33 @@ it("runs the same application workflows with inline Evidence, retained records, 
       );
     }
   }
+});
+
+it("resolves a retained application summary inside a runtime reconciliation layer", async () => {
+  const { client, session } = await connect();
+  const input = JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE;
+  const [layer] = input.static_layers;
+  if (layer === undefined) throw new Error("Missing static-layer fixture");
+  expect(session.recordEvidence(layer.analysis).ok).toBe(true);
+  const view = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(layer.analysis.evidence_id),
+      view: { kind: "summary" },
+    },
+  });
+  expect(view.isError).not.toBe(true);
+  const summary = parseEvidence(view.structuredContent);
+  const run = (args: Record<string, unknown>) =>
+    client.callTool({ name: "reconcile_javascript_runtime", arguments: args });
+  const inline = await run(input);
+  expect(inline.isError).not.toBe(true);
+  const summarized = await run({
+    ...input,
+    static_layers: [{ ...layer, analysis: retained(summary.evidence_id) }],
+  });
+  expect(summarized.isError).not.toBe(true);
+  expect(summarized.structuredContent).toEqual(inline.structuredContent);
 });
 
 it("keeps references connection-scoped through close and expires them on explicit investigation reset", async () => {
