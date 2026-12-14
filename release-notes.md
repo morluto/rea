@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **native:** Calling `read_bytes` without `detail` now returns a retained summary when the serialized Evidence exceeds `delivery.agent_result_budget_bytes` (32,768 bytes by default). Pass `detail: "complete"` (or `--detail complete` in the CLI) for full inline raw bytes, or page the retained Evidence via `inspect_analysis_view` with `view: { kind: "evidence-json" }`.
 * **il2cpp:** inspect_il2cpp_metadata adds optional per-call budget parameters (with binary-linked budgets requiring binary_path) and reports details.limit with details.refusal.kind "adjustable_budget" instead of "fixed_ceiling" for file, report, container-table, type-text, and candidate-index budget refusals.
 * **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772))
 * **elf:** inspect_elf_debug_link now accepts an optional max_candidate_bytes parameter (requiring candidate_path), widens candidate.bytes to safe integers, and refuses candidates exceeding max_candidate_bytes with resource_constraint and details.limit while retaining the decoded image linkage in partial_observation instead of degrading to candidate_unreadable.
@@ -54,6 +55,7 @@
 * **artifacts:** read ESP8266 images when the caller names the chip ([#16662](https://github.com/morluto/rea/issues/16662)) ([639da1a](https://github.com/morluto/rea/commit/639da1a3cf8ec1bf573cc6908db5fc529191d1f7))
 * **artifacts:** read precompiled Lua chunks as lua-bytecode ([#18416](https://github.com/morluto/rea/issues/18416)) ([64251b3](https://github.com/morluto/rea/commit/64251b34a3831c9836170367739e376307f6390b))
 * **browser:** add screenshot bounds and region comparisons ([#2988](https://github.com/morluto/rea/issues/2988)) ([bb0941f](https://github.com/morluto/rea/commit/bb0941fcf3dd2f2dde9e1dfca1564a6359b7fe59))
+* **browser:** list and capture file: pages at caller-allowed paths ([#17041](https://github.com/morluto/rea/issues/17041)) ([ddbbcfb](https://github.com/morluto/rea/commit/ddbbcfb26474bf7744544cd1ac0899ccd3c82fbd))
 * **browser:** report changed regions and an optional diff image from screenshot comparison ([#17033](https://github.com/morluto/rea/issues/17033)) ([81a719f](https://github.com/morluto/rea/commit/81a719f7480abd3098e4c22d37eaae58335e25c5))
 * **build:** add non-turbo source-build path for freebsd ([#15247](https://github.com/morluto/rea/issues/15247)) ([cfaee2f](https://github.com/morluto/rea/commit/cfaee2f5f75e25d55f600a5e3647e580e82bd94f))
 * **config:** persist REA_WABT_BIN_DIRECTORY in the user config file ([30bac88](https://github.com/morluto/rea/commit/30bac88e18d3d79908e388c7c583dd3c4135a0ec))
@@ -286,6 +288,7 @@
 * **devicetree:** keep limit recovery out of the refusal reason ([#15443](https://github.com/morluto/rea/issues/15443)) ([91b9999](https://github.com/morluto/rea/commit/91b9999d99fcc726346593d78a10626b2256a29f))
 * **devicetree:** read later FDT versions backwards compatible with v17 ([#14136](https://github.com/morluto/rea/issues/14136)) ([eb5cd34](https://github.com/morluto/rea/commit/eb5cd34258f35b7f12602c9fc95c4c9509c7be10))
 * **doctor:** check Hopper's Python framework on macOS ([#13167](https://github.com/morluto/rea/issues/13167)) ([3d04479](https://github.com/morluto/rea/commit/3d0447938417d51b4f0f4658515709ef0362efc2))
+* **doctor:** explain Claude Desktop launcher restrictions for Hopper ([#11685](https://github.com/morluto/rea/issues/11685)) ([98e4990](https://github.com/morluto/rea/commit/98e4990c2471dec921b80c4b3fb2499aa7620bb5))
 * **doctor:** omit package-runner cache shims from installations ([#15059](https://github.com/morluto/rea/issues/15059)) ([66ed787](https://github.com/morluto/rea/commit/66ed78735aab6490dd034b541b12d4d167ad47f8))
 * **doctor:** report configured WABT directory and origin ([#18189](https://github.com/morluto/rea/issues/18189)) ([2d62d5d](https://github.com/morluto/rea/commit/2d62d5d5186c2441f8add6b4c76fd077b8db7310))
 * **doctor:** stop offering Hopper setup where its installer cannot run ([#15633](https://github.com/morluto/rea/issues/15633)) ([6943bc3](https://github.com/morluto/rea/commit/6943bc32b5ec052927d32971f70e6f2431c60b39))
@@ -438,6 +441,7 @@
 * **native:** bound retained load image pages by bytes ([#18566](https://github.com/morluto/rea/issues/18566)) ([3f1b90d](https://github.com/morluto/rea/commit/3f1b90d619e6c08e0c279298cd3e003f7e921a56))
 * **native:** bump dispatch reader and workflow revisions for cache compatibility ([41d0ecf](https://github.com/morluto/rea/commit/41d0ecf7c9d9b9c96046b9853b646051064a2827))
 * **native:** continue adopted-protocol lists past unreadable entries ([ac9e66e](https://github.com/morluto/rea/commit/ac9e66ea312976e9191d292420b12df6ae7884a6))
+* **native:** enforce agent result budget on read_bytes ([#15457](https://github.com/morluto/rea/issues/15457)) ([c0b16f2](https://github.com/morluto/rea/commit/c0b16f25ff515e85fd43b29e6ffb1a2f027f5b9c))
 * **native:** honor cancellation during PE alias expansion ([#9063](https://github.com/morluto/rea/issues/9063)) ([7dc0356](https://github.com/morluto/rea/commit/7dc03565311e11401e19e9730ff2c7dd3a907ee3))
 * **native:** keep inspect_macho usable when dyld_info rejects the chained-fixups seg_count ([#15147](https://github.com/morluto/rea/issues/15147)) ([c552392](https://github.com/morluto/rea/commit/c5523922480e7a9e13c7a4732a45e22ed656d2f5))
 * **native:** map delegated procedure_address input errors to caller tool ([#19202](https://github.com/morluto/rea/issues/19202)) ([11d637a](https://github.com/morluto/rea/commit/11d637a182b12a73bb6747abcbebfccfa3a1ef60))
