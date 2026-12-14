@@ -251,8 +251,8 @@ explicit path or endpoint and do not need it.
   pages when the tool offers them and the inventory is large. A missing table or
   section is observed absence of that declaration in this file, not proof the
   behavior or metadata never existed.
-  - WebAssembly: `inspect_wasm_artifact` with WABT through
-    `REA_WABT_BIN_DIRECTORY`; select JavaScript glue and candidate paths
+  - WebAssembly: `inspect_wasm_artifact` with wasm-tools, found on PATH or
+    set by `REA_WASM_TOOLS_PATH`; select JavaScript glue and candidate paths
     explicitly ([WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md)).
   - APK, ZIP or AAB signing: `inspect_apk_signature`, identity and integrity
     rather than a trust verdict ([APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md)).

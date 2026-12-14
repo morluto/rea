@@ -1,8 +1,8 @@
 # Offline WebAssembly artifacts
 
 `inspect_wasm_artifact` / `inspect-wasm-artifact` inspects explicitly selected
-local WASM bytes using caller-supplied WABT tools
-([accepted releases](#configure-wabt)). No active binary target is required. REA does not install tools or fetch artifacts and does not execute WASM.
+local WASM bytes using a caller-installed
+[wasm-tools](#configure-wasm-tools) executable. No active binary target is required. REA does not install tools or fetch artifacts and does not execute WASM.
 
 `open_binary` is not the WASM inspection route. A recognized WASM v1 header
 returns `target_unavailable` with category `unsupported_target` and constraint
@@ -10,7 +10,7 @@ returns `target_unavailable` with category `unsupported_target` and constraint
 `inspect_wasm_artifact` call. Use that target-free tool or
 `rea inspect-wasm-artifact <path> --format json` with the toolchain below.
 Check `binary_session` for configured capability availability. A recognized
-header is not validation of the complete module; missing WABT is reported
+header is not validation of the complete module; missing wasm-tools is reported
 separately as an unavailable capability, not as missing native engine support.
 
 The recognized WASM header is checked before automatic database routing from a
@@ -18,47 +18,65 @@ The recognized WASM header is checked before automatic database routing from a
 diagnostic. An explicit database selection or raw/COM format selection retains
 the caller's requested interpretation; ordinary .hop database routing is unchanged.
 
-## Configure WABT
+## Configure wasm-tools
 
-Set `REA_WABT_BIN_DIRECTORY` to an absolute directory containing executable
-`wasm-validate`, `wasm-objdump` and `wasm2wat` (with `.exe` on Windows).
-To save the directory for subsequent CLI calls and MCP server launches, run:
+Install [wasm-tools](https://github.com/bytecodealliance/wasm-tools), for
+example with `brew install wasm-tools` or `cargo install --locked wasm-tools`.
+With no setting, REA uses the first executable `wasm-tools` on the PATH it was
+started with, then `/opt/homebrew/bin/wasm-tools` or `/usr/local/bin/wasm-tools`
+on macOS (`/home/linuxbrew/.linuxbrew/bin/wasm-tools` or
+`/usr/local/bin/wasm-tools` on Linux). The fixed locations cover MCP clients
+launched from a desktop session, whose PATH often omits Homebrew. Relative PATH
+entries are skipped.
+
+To use another copy, set `REA_WASM_TOOLS_PATH` to the absolute path of the
+executable (with `.exe` on Windows). To save it for subsequent CLI calls and MCP
+server launches, run:
 
 ```bash
-rea config --set REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin
+rea config --set REA_WASM_TOOLS_PATH=/absolute/path/to/wasm-tools
 ```
 
 A variable set in the CLI or MCP launch environment takes precedence.
-`rea config --get REA_WABT_BIN_DIRECTORY --json` and `rea doctor --json`
-report the effective path and its source. Restart an already running MCP server
-after changing the setting. This also configures plugin installs without a
-client-wide environment variable. Missing
+`rea config --get REA_WASM_TOOLS_PATH --json` and `rea doctor --json`
+report the effective path and its source; with no setting, doctor reports the
+discovered executable. Restart an already running MCP server after changing the
+setting. A relative or missing configured path is reported against the setting;
+REA does not fall back to discovery when the setting is present. Missing
 executables, unsupported banners and inaccessible tools produce actionable
 unavailable diagnostics. Capability discovery reports configured availability;
-execution validates tool files and version banners. Host process-ownership and
-private-workspace controls must also be available. The real-tool profile has
-been exercised on macOS arm64; other hosts require their own verification.
+execution validates the executable file and its version banner. Host
+process-ownership and private-workspace controls must also be available. The
+real-tool profile has been exercised on macOS arm64; other hosts require their
+own verification.
+
+`REA_WABT_BIN_DIRECTORY`, which selected WABT's `wasm-validate`, `wasm-objdump`
+and `wasm2wat` before this provider ran wasm-tools, is retired. REA ignores it,
+so an existing environment or saved configuration keeps starting; `rea doctor`
+reports it as unused, and `rea config --unset REA_WABT_BIN_DIRECTORY` removes a
+saved value. It can no longer be set.
 
 Configuration failures do not establish anything about the selected WASM bytes.
 For a rejected version probe, `details.diagnostics` identifies the executable,
-tool, verified version, accepted release range and configuration key;
-`details.captured_output` preserves
-its actual stdout and stderr, including empty banners or warnings. Fix the
-reported directory, executable access or release rather than changing the module
-or repeating an unchanged call. All three tools must report the same release on
-stdout with empty stderr, and that release must fall within the accepted range
-(`>=1.0.42 <1.1.0`, verified with 1.0.42). A release above 1.0.42 in that range is
-admitted: the observed banner becomes `tool_profile.release` and the
-`provider.version`, and the report states that only 1.0.42 was verified. For
-CLI calls, set the environment before the next invocation. For
-MCP, change the server's launch environment and restart/reconnect that server;
-exporting a variable in a different shell does not update a running server.
-REA never installs tools or relaxes version admission to recover.
+how it was selected, the verified version, accepted release range and
+configuration key; `details.captured_output` preserves its actual stdout and
+stderr, including empty banners or warnings. Fix the reported executable, access
+or release rather than changing the module or repeating an unchanged call.
+`wasm-tools --version` must print `wasm-tools <release>` on stdout with empty
+stderr (a source build's ` (<commit> <date>)` suffix is accepted), and that
+release must fall within the accepted range (`>=1.264.0 <2.0.0`, verified with
+1.264.0). A release above 1.264.0 in that range is admitted: the observed banner
+becomes `tool_profile.release` and the `provider.version`, and the report states
+that only 1.264.0 was verified. For CLI calls, set the environment before the
+next invocation. For MCP, change the server's launch environment and
+restart/reconnect that server; exporting a variable in a different shell does
+not update a running server. REA never installs tools or relaxes version
+admission to recover.
 
 ## Inspect a module
 
 ```bash
-REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin rea inspect-wasm-artifact \
+rea inspect-wasm-artifact \
   /artifacts/module.wasm --glue-paths /artifacts/glue.js \
   --candidate-paths /artifacts/other/module.wasm --format json
 ```
@@ -83,13 +101,21 @@ resource `file-size` and the effective allowance in
 `reported_limits.maximum_input_bytes`. Its recovery names `max_input_bytes`;
 raise that per-call value before retrying the same complete file. WASM bytes are copied
 into a private workspace as read-only `module.wasm`; its digest is rechecked
-before and after each tool. WABT validates with
-`wasm-validate --enable-all --ignore-custom-section-errors`, reports sections
-through `wasm-objdump -h -x`, and decodes through
-`wasm2wat --enable-all --ignore-custom-section-errors`. The result retains
-selected byte SHA-256 and size, section payload ranges, full header/detail output
-(including module-name preambles), exact import/export WAT forms, decoded WAT
-and its UTF-8 SHA-256. Producer format drift and invalid or truncated modules
+before and after each command. Bytes that do not begin with the binary magic
+`\0asm` are rejected before any command runs, because wasm-tools would
+otherwise parse WebAssembly text. wasm-tools then validates with
+`wasm-tools validate --features all,-component-model`, interprets optional
+custom sections with the same command plus `--validate-custom`, lists sections
+with `wasm-tools objdump`, and decodes with `wasm-tools print --features
+all,-component-model` and its `--skeleton` form; every command runs with
+`--color never` and `RUST_LOG=off`. Each objdump row is corroborated against the
+selected bytes (section id, size, custom-section name, contiguous coverage). The
+result retains selected byte SHA-256 and size, section payload ranges (after
+each section's id and size; a custom range includes its name), objdump output as
+`headers`, the skeleton WAT as `details`, exact import/export WAT forms, decoded
+WAT and its UTF-8 SHA-256. Start and data-count rows report the value read from
+their payload. Components are outside this core-module profile and are rejected
+by validation with wasm-tools' diagnostic. Producer format drift and invalid or truncated modules
 are failures, with validation diagnostics and partial Evidence retaining
 selected byte identity and tool provenance.
 If inspection stops after selected files were read, partial Evidence also keeps
@@ -100,7 +126,7 @@ before decoding retains its digest with `not-performed` parse status. Invalid
 UTF-8 retains the digest with failed parse status. Neither case invents
 references, and a failed file read contributes no invented facts.
 These independent observations do not establish that the selected WASM module is
-valid: partial results state whether WABT validation is unknown, rejected the
+valid: partial results state whether wasm-tools validation is unknown, rejected the
 module, or succeeded before a later inspection failure.
 CLI errors include this partial Evidence inline. MCP errors can return its
 `retained-evidence` reference in `details.partial_observation`; use
@@ -108,27 +134,31 @@ CLI errors include this partial Evidence inline. MCP errors can return its
 retrieve the matching record.
 
 Core validation remains authoritative when an optional custom section cannot
-be interpreted. WABT warning output is preserved in `custom_section_warnings`;
+be interpreted. `validate --validate-custom` stops at its first error and
+reports one diagnostic with the file offset it reached; that diagnostic, and any
+`;; failed to parse custom section` comment `wasm-tools print` emits, is
+preserved in `custom_section_warnings` with tool `wasm-tools`.
 `debug_name_metadata` reports whether the optional name section was absent,
-fully interpreted, uninterpretable, or unknown. WABT custom-section warnings
-whose section attribution is unknown prevent a complete debug-name claim, even
-when module names were decoded. They do not establish that the name section is
-malformed. Exact warnings retain their producing tool and text. Older portable
-reports retain their original strict command profile; missing metadata coverage
-is `unknown` and missing warning history is `null`. Decoded WAT retains readable
-custom sections; WABT omits a section whose name is invalid UTF-8. In that case
-REA verifies the selected bytes, retains the section range and exact producer
-diagnostic, and leaves its identity and debug-name coverage unknown. An uninterpretable name section leaves complete
-debug-name coverage unknown. Module names decoded before a later metadata
-failure remain available for exact objdump framing, including names containing
-newlines or NUL; those partial observations do not establish complete optional
-metadata.
+fully interpreted, uninterpretable, or unknown: an error whose offset falls
+within a name section (including its last byte) makes it uninterpretable, and an
+error elsewhere or without an offset leaves coverage unknown, because validation
+stopped before reaching any later name section. A repeated name section is
+uninterpretable. `wasm-tools print` uses the name section for identifiers and
+does not render it as a custom annotation; other custom sections become
+`(@custom ...)` annotations. A custom-section name that is not valid UTF-8 makes
+the module invalid under wasm-tools validation, so it is rejected rather than
+reported with a warning.
 
-The tool profile preserves upstream release/source identity, resolved executable
-paths, executable digests, exact banners and arguments. Executable digests are
-checked again after each command. Caller-supplied tools are trusted programs;
+Historical Evidence produced by the earlier WABT profile (`tool_profile.source`
+`https://github.com/WebAssembly/wabt`, three tools) stays readable for views and
+comparison; missing metadata coverage there is `unknown` and missing warning
+history is `null`. New inspections always use the wasm-tools profile.
+
+The tool profile preserves upstream release/source identity, the resolved
+executable path, its digest, the exact banner and each command's arguments. The
+executable digest is checked again after each command. Caller-supplied tools are trusted programs;
 version and digest recording are not publisher authentication or an OS sandbox.
-Each WABT version/analysis command defaults to a 30,000 ms deadline. Set optional
+Each wasm-tools version/analysis command defaults to a 30,000 ms deadline. Set optional
 MCP `command_timeout_ms`, or CLI `--command-timeout-ms <milliseconds>`, to select a
 positive integer up to 2,147,483,647 ms (the runtime timer range) for that call.
 The selected deadline is retained as `tool_profile.timeout_ms` and, when supplied,
@@ -149,7 +179,7 @@ For example, `rea inspect-wasm-artifact /artifacts/module.wasm
 --command-timeout-ms 60000 --format json` uses a 60-second per-command deadline;
 the equivalent MCP input is `{"path":"/artifacts/module.wasm",
 "command_timeout_ms":60000,"detail":"summary"}`. Summary delivery retains the
-complete Evidence but does not reduce WABT analysis work.
+complete Evidence but does not reduce wasm-tools analysis work.
 
 The default input, executable, and combined command-output allowances remain
 8 MiB, 64 MiB, and 32 MiB respectively. Select `max_input_bytes`,
@@ -165,7 +195,7 @@ Before cloning and committing complete Evidence, REA accounts for the actual
 escaped JSON representation and authentication copies. A large command budget
 does not guarantee that the complete report fits the runtime's single-string
 ceiling or available heap. Those refusals name the distinct representation or
-heap constraint; increasing `max_output_bytes` cannot repair them. WABT reports
+heap constraint; increasing `max_output_bytes` cannot repair them. Reports
 use no redundant raw-result mirror, but exact import/export forms and derived
 interface facts can still expand beyond their source WAT size.
 
@@ -182,9 +212,10 @@ can end in U+FFFD where the budget cut a multi-byte character.
 
 These excerpts bound the returned diagnostic text.
 [PR #2117](https://github.com/morluto/rea/pull/2117) reports elapsed time, CPU
-time, and peak process-family memory, including WABT children, for warm Linux
-x64 WABT 1.0.42 CLI workflows; those costs did not change outside measurement
-noise. Agent token usage and truly cold workflows remain
+time, and peak process-family memory, including tool children, for warm Linux
+x64 CLI workflows with the earlier WABT 1.0.42 profile; those costs did not
+change outside measurement noise. The wasm-tools profile has not been measured
+the same way. Agent token usage and truly cold workflows remain
 unmeasured. The underlying error cause still retains the full captured
 subprocess snapshot, so the excerpt does not establish lower retained memory
 or faster analysis.
@@ -208,7 +239,7 @@ Candidates are caller-selected files; their identity does not imply validation.
 
 Both CLI and MCP use the same typed port and application service. MCP publishes
 SDK-compatible schemas and records Evidence for `get_evidence_bundle` readback.
-See [WABT provenance](https://github.com/morluto/rea/blob/main/third_party/wabt/README.md) and
+See [wasm-tools provenance](https://github.com/morluto/rea/blob/main/third_party/wasm-tools/README.md) and
 [testing lanes](../../testing-lanes.md#offline-wasm-artifacts) for real-tool verification.
 
 ## Compare core-module interfaces
@@ -232,7 +263,7 @@ partial inventory or an unknown entry on otherwise known sides is `partial`.
 `compare_wasm_interfaces` accepts two complete `inspect_wasm_artifact` Evidence
 records, or exact retained references in the current MCP session, and required
 `scope: "imports" | "exports" | "both"`. It uses producer-owned typed facts
-without rereading the artifact and needs no active WABT toolchain. CLI accepts
+without rereading the artifact and needs no active wasm-tools. CLI accepts
 portable inline Evidence in one JSON document, or
 resolves the same retained-reference inputs from an explicit saved bundle:
 
@@ -262,10 +293,11 @@ Static type equality does not establish runtime compatibility, ABI compatibility
 or linking success. Comparison covers core modules; WebAssembly components and
 canonical ABI relationships belong to their separate inspection workflow.
 
-After building, run `REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin node
-scripts/verify-wasm-interface-comparison.mjs` for original-module comparison
-through the compiled CLI and stdio MCP. It uses owned fixtures and WABT 1.0.42;
-no WASM module is instantiated or executed.
+After building, run `node scripts/verify-wasm-interface-comparison.mjs` for
+original-module comparison through the compiled CLI and stdio MCP. It uses
+owned fixtures built with `wasm-tools parse` and the same wasm-tools selection
+as REA (`REA_WASM_TOOLS_PATH`, PATH, then the well-known locations); no WASM
+module is instantiated or executed.
 
 Glue parsing accepts Node-supported WASM source-phase imports, including
 `import source module from "./module.wasm"` and

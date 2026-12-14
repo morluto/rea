@@ -605,7 +605,8 @@ read a single object.
 
 ## Offline WASM
 
-Use `inspect_wasm_artifact` with caller-supplied WABT for selected local bytes.
+Use `inspect_wasm_artifact` with caller-installed wasm-tools for selected local
+bytes; it inspects core modules, and rejects components and WebAssembly text.
 For counts, validation and WAT identity, select `detail: "summary"` on the first
 MCP call. The complete original Evidence stays retained; use
 `normalized_result.parent_evidence_id` for exact exports or text pages. Omitted
