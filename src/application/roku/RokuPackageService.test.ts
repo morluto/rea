@@ -66,7 +66,7 @@ it("rejects a report whose source file exceeds the selected budget", async () =>
   expect(rejected.ok).toBe(false);
   if (!rejected.ok) expect(rejected.error).toBeInstanceOf(AnalysisOutputError);
   const allowed = await service.inspect({ path: report.artifact.path });
-  expect(allowed.ok).toBe(true);
+  if (!allowed.ok) throw allowed.error;
 });
 
 it("resolves inherited budgets once and keeps caller selections in Evidence", async () => {
@@ -80,49 +80,46 @@ it("resolves inherited budgets once and keeps caller selections in Evidence", as
     },
   });
   const settings = new AnalysisSettings({});
-  const call = (input: Record<string, unknown> = {}) =>
-    settings.run(() =>
+  const call = async (input: Record<string, unknown> = {}) => {
+    const result = await settings.run(() =>
       service.inspect({ path: report.artifact.path, ...input }),
     );
-  expect((await call()).ok).toBe(true);
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  await call();
   expect(received.at(-1)).toMatchObject({
     max_entries: 4096,
     max_report_bytes: 67108864,
   });
-  expect(
-    settings.update({
-      changes: [
-        { setting: "artifact.member_count", action: "set", value: 10000 },
-        { setting: "producer.output_bytes", action: "set", value: 1048576 },
-      ],
-    }).ok,
-  ).toBe(true);
+  const updated = settings.update({
+    changes: [
+      { setting: "artifact.member_count", action: "set", value: 10000 },
+      { setting: "producer.output_bytes", action: "set", value: 1048576 },
+    ],
+  });
+  if (!updated.ok) throw updated.error;
   for (let index = 0; index < 2; index++) {
     const result = await call();
-    expect(result.ok).toBe(true);
     expect(received.at(-1)).toMatchObject({
       max_entries: 10000,
       max_report_bytes: 1048576,
     });
-    if (result.ok)
-      expect(result.value.parameters).toEqual({ path: report.artifact.path });
+    expect(result.parameters).toEqual({ path: report.artifact.path });
   }
-  expect(
-    (await call({ max_entries: 4096, max_report_bytes: 67108864 })).ok,
-  ).toBe(true);
+  await call({ max_entries: 4096, max_report_bytes: 67108864 });
   expect(received.at(-1)).toMatchObject({
     max_entries: 4096,
     max_report_bytes: 67108864,
   });
-  expect(
-    settings.update({
-      changes: [
-        { setting: "artifact.member_count", action: "reset" },
-        { setting: "producer.output_bytes", action: "reset" },
-      ],
-    }).ok,
-  ).toBe(true);
-  expect((await call()).ok).toBe(true);
+  const reset = settings.update({
+    changes: [
+      { setting: "artifact.member_count", action: "reset" },
+      { setting: "producer.output_bytes", action: "reset" },
+    ],
+  });
+  if (!reset.ok) throw reset.error;
+  await call();
   expect(received.at(-1)).toMatchObject({
     max_entries: 4096,
     max_report_bytes: 67108864,
@@ -156,9 +153,8 @@ it("uses launch seeds with Roku bounds and refuses invalid applicable seeds befo
     [{ REA_PRODUCER_OUTPUT_BYTES: "1" }, 4096, 1024],
   ] as const) {
     const service = new RokuPackageService(provider, environment);
-    expect((await service.inspect({ path: report.artifact.path })).ok).toBe(
-      true,
-    );
+    const result = await service.inspect({ path: report.artifact.path });
+    if (!result.ok) throw result.error;
     expect(received.at(-1)).toMatchObject({
       max_entries: entries,
       max_report_bytes: bytes,

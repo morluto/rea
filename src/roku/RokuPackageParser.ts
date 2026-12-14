@@ -52,6 +52,8 @@ import { parseRokuManifest } from "../domain/roku/rokuManifest.js";
 import { indexBrightScript } from "../domain/roku/brightScriptIndex.js";
 import { RokuReportBudget } from "../domain/roku/RokuReportBudget.js";
 
+const ROKU_ENTRY_POINTS = new Set<string>(ROKU_ENTRY_POINT_NAMES);
+
 type Component = RokuPackage["components"][number];
 type PendingComponent = Omit<Component, "extends_component"> & {
   extends_component: boolean | null;
@@ -667,11 +669,7 @@ export const parseRokuPackage = async (
     for (const file of sourceFiles) {
       if (!file.path.toLowerCase().startsWith("source/")) continue;
       for (const fn of file.functions) {
-        if (
-          (ROKU_ENTRY_POINT_NAMES as readonly string[]).includes(
-            fn.name.toLowerCase(),
-          )
-        )
+        if (ROKU_ENTRY_POINTS.has(fn.name.toLowerCase()))
           budget.append(finalizedReport.entry_points, {
             name: fn.name,
             path: file.path,
