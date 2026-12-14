@@ -48,7 +48,7 @@ the first file `location`, and how many times the same value `occurrences`
 in that source. Identical values are counted, not repeated.
 
 Findings are returned in source order, one page at a time: `offset` (default 0) and `limit` (default 512, at most 4096) select the page, and `coverage`
-reports `total_findings`, `returned_findings`, the page bounds, and `status`.
+reports `total_findings`, `returned_findings`, the page bounds, and `status`. Coverage is also partial when an applicable source is malformed or not examined; findings from other sources remain available.
 Request the next page with `offset` set to the previous `offset` plus
 `returned_findings` until it reaches `total_findings`.
 
@@ -61,7 +61,7 @@ libraries.
 
 The report does not infer the optimization level, preprocessor configuration,
 or library build options. Rich header product ids are not mapped to tool
-releases, and the Rich header checksum is not validated.
+releases, and the Rich header checksum is not validated. Only structurally valid Rich headers are decoded; an invalid later marker does not hide an earlier valid header.
 
 ## Limits
 

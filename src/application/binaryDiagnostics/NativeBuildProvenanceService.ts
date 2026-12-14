@@ -5,6 +5,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
   NATIVE_BUILD_PROVENANCE_LIMITATIONS,
   NATIVE_BUILD_PROVENANCE_SOURCES,
+  nativeBuildProvenanceCoverage,
   inspectNativeBuildProvenanceInputSchema,
   nativeBuildProvenanceSchema,
   type InspectNativeBuildProvenanceInput,
@@ -105,7 +106,7 @@ const validReport = (
 
 /** The page is the one requested, and it lies inside the collected findings. */
 const validPage = (
-  { findings, coverage, omitted_findings }: NativeBuildProvenance,
+  { findings, coverage, omitted_findings, sources }: NativeBuildProvenance,
   input: InspectNativeBuildProvenanceInput,
 ): boolean =>
   coverage.offset === input.offset &&
@@ -117,4 +118,4 @@ const validPage = (
       0,
       Math.min(input.limit, coverage.total_findings - input.offset),
     ) &&
-  (coverage.status === "complete") === (omitted_findings === 0);
+  coverage.status === nativeBuildProvenanceCoverage(sources, omitted_findings);

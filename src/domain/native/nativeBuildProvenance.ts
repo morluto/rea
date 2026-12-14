@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 
 import {
   BINARY_ARCHITECTURES,
@@ -149,6 +150,21 @@ export type NativeBuildProvenanceSourceStatus = z.infer<
   typeof sourceStatusSchema
 >;
 
+/** Coverage includes every applicable source, even when no finding was retained. */
+export const nativeBuildProvenanceCoverage = (
+  sources: readonly NativeBuildProvenanceSourceStatus[],
+  omittedFindings: number,
+): "complete" | "partial" => {
+  const coverage = new CoverageAccumulator().recordComplete();
+  for (const source of sources) {
+    if (source.status === "malformed" || source.status === "not_examined")
+      coverage.recordOmission(source.note ?? source.source);
+  }
+  if (omittedFindings > 0)
+    coverage.recordOmission("Finding collection was incomplete.");
+  return coverage.finalizeKnown();
+};
+
 /**
  * Facts this inspection does not establish. Absence of a string is never
  * evidence that a toolchain or library was not used.
@@ -172,7 +188,7 @@ const artifactSchema = z.strictObject({
 });
 
 const coverageSchema = z.strictObject({
-  /** `partial` when findings past the collection bound were counted, not kept. */
+  /** Partial when a source or finding could not be fully examined or retained. */
   status: knownCoverageStatusSchema,
   /** Distinct findings collected; pages index into this list. */
   total_findings: z

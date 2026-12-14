@@ -351,3 +351,112 @@ it("reads the S CPU profile as Application or Real-time", () => {
     }),
   );
 });
+
+it.each([1, 2])(
+  "marks compressed section %i malformed when its range is outside the file",
+  (index) => {
+    const bytes = moveSectionPastEnd(
+      elfProvenanceFixture([
+        {
+          name: ".comment",
+          type: 1,
+          flags: SHF_COMPRESSED,
+          data: Buffer.alloc(24),
+        },
+        {
+          name: ".ARM.attributes",
+          type: SHT_ARM_ATTRIBUTES,
+          flags: SHF_COMPRESSED,
+          data: Buffer.alloc(24),
+        },
+      ]),
+      index,
+    );
+    const report = read(bytes);
+    expect(
+      source(report, index === 1 ? "elf_comment" : "arm_attributes")?.status,
+    ).toBe("malformed");
+    expect(report.coverage.status).toBe("partial");
+  },
+);
+
+it("retains sibling findings while malformed attributes make coverage partial", () => {
+  const report = read(
+    elfProvenanceFixture([
+      { name: ".comment", type: 1, data: strings(["GCC: (GNU) 12.2.0"]) },
+      {
+        name: ".ARM.attributes",
+        type: SHT_ARM_ATTRIBUTES,
+        data: Buffer.from([0]),
+      },
+    ]),
+  );
+  expect(report.findings.some((row) => row.name === "GCC")).toBe(true);
+  expect(report.coverage.status).toBe("partial");
+});
+
+it.each([4, 8, 12])(
+  "rejects a Rich header with invalid padding at byte %i",
+  (offset) => {
+    const bytes = peProvenanceFixture({
+      rich: [{ product: 0x0104, build: 33145, count: 3 }],
+    });
+    bytes.writeUInt32LE(0, 0x80 + offset);
+    const report = read(bytes);
+    expect(source(report, "pe_rich_header")?.status).toBe("malformed");
+    expect(
+      report.findings.filter((row) => row.kind === "toolchain_record"),
+    ).toEqual([]);
+    expect(report.coverage.status).toBe("partial");
+  },
+);
+
+it.each([
+  { offset: 0xd0, key: 0x11223344 },
+  { offset: 0xac, key: 0x5a5a1234 },
+])(
+  "keeps the valid Rich header before an invalid later marker at $offset",
+  ({ offset, key }) => {
+    const bytes = peProvenanceFixture({
+      rich: [{ product: 0x0104, build: 33145, count: 3 }],
+    });
+    bytes.write("Rich", offset, "latin1");
+    bytes.writeUInt32LE(key, offset + 4);
+    const report = read(bytes);
+    expect(source(report, "pe_rich_header")?.status).toBe("read");
+    expect(
+      report.findings
+        .filter((row) => row.kind === "toolchain_record")
+        .map((row) => row.value),
+    ).toEqual(["product_id=0x0104 build=33145 count=3"]);
+  },
+);
+
+it("selects the last valid Rich header and allows an empty one", () => {
+  const bytes = peProvenanceFixture({
+    rich: [{ product: 0x0104, build: 33145, count: 3 }],
+  });
+  bytes.copy(bytes, 0xb0, 0x80, 0xa0);
+  bytes.writeUInt32LE((7 ^ 0x5a5a1234) >>> 0, 0xc4);
+  expect(
+    read(bytes)
+      .findings.filter((row) => row.kind === "toolchain_record")
+      .map((row) => row.value),
+  ).toEqual(["product_id=0x0104 build=33145 count=7"]);
+  expect(
+    source(read(peProvenanceFixture({ rich: [] })), "pe_rich_header")?.status,
+  ).toBe("read");
+});
+
+it.each([
+  { type: 1, data: Buffer.alloc(0) },
+  { type: 8, data: Buffer.alloc(24) },
+])("keeps an empty or NOBITS compressed section absent", ({ type, data }) => {
+  const report = read(
+    elfProvenanceFixture([
+      { name: ".comment", type, flags: SHF_COMPRESSED, data },
+    ]),
+  );
+  expect(source(report, "elf_comment")?.status).toBe("absent");
+  expect(report.coverage.status).toBe("complete");
+});

@@ -1,3 +1,4 @@
+import { elfSectionFitsFile } from "../../domain/native/elfImage.js";
 import {
   BinaryReader,
   type BinaryContainer,
@@ -78,10 +79,21 @@ const missingSection = (
 const unreadableSection = (
   section: ElfSection,
   label: string,
+  fileLength: number,
 ): {
   readonly status: "not_examined" | "malformed" | "absent";
   readonly note: string;
 } | null => {
+  if (section.type === SHT_NOBITS || section.declared_range.size === 0n)
+    return {
+      status: "absent",
+      note: "The " + label + " section has no file bytes.",
+    };
+  if (!elfSectionFitsFile(section, fileLength))
+    return {
+      status: "malformed",
+      note: "The " + label + " section declares bytes outside the file.",
+    };
   if (section.compressed)
     return {
       status: "not_examined",
@@ -172,7 +184,7 @@ export const readElfComment = (
   const section = elfSection(container, (s) => s.name === ".comment");
   if (section === undefined)
     return missingSection(container, "elf_comment", ".comment");
-  const unreadable = unreadableSection(section, ".comment");
+  const unreadable = unreadableSection(section, ".comment", bytes.length);
   if (unreadable !== null)
     return provenanceStatus("elf_comment", unreadable.status, unreadable.note);
   const end = section.offset + section.size;
@@ -500,7 +512,11 @@ export const readArmAttributes = (
   );
   if (section === undefined)
     return missingSection(container, "arm_attributes", ".ARM.attributes");
-  const unreadable = unreadableSection(section, ".ARM.attributes");
+  const unreadable = unreadableSection(
+    section,
+    ".ARM.attributes",
+    bytes.length,
+  );
   if (unreadable !== null)
     return provenanceStatus(
       "arm_attributes",

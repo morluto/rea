@@ -4,6 +4,8 @@
 
 ### Features
 
+- Inspect native build provenance from ELF, PE and Mach-O metadata, preserving malformed and unread source coverage and validating Rich-header structure. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl.
+
 - Identify Fortran toolchains from corroborating GNU, Intel and LLVM Flang markers, preserving unknown versions and ambiguous language evidence. [#16822](https://github.com/morluto/rea/pull/16822). Thanks @thehobbit85.
 
 - Accept Wireshark 5 alongside Wireshark 4 for recorded packet analysis, retaining the existing capability and version checks. [#16699](https://github.com/morluto/rea/pull/16699). Thanks @anant8140.

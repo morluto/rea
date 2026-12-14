@@ -3,6 +3,7 @@ import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitect
 import {
   NATIVE_BUILD_PROVENANCE_LIMITATIONS,
   NATIVE_BUILD_PROVENANCE_SOURCES,
+  nativeBuildProvenanceCoverage,
   type NativeBuildProvenance,
   type NativeBuildProvenanceSource,
 } from "../../domain/native/nativeBuildProvenance.js";
@@ -112,17 +113,18 @@ export const readNativeBuildProvenance = (
   assertArtifactReadActive(signal);
   set(readVersionStrings(bytes, covered, sink, signal));
   const page = sink.rows.slice(offset, offset + limit);
+  const sources = NATIVE_BUILD_PROVENANCE_SOURCES.map(
+    (source) =>
+      statuses.get(source) ?? provenanceStatus(source, "not_applicable"),
+  );
   return {
     artifact,
     format: container.format === "macho" ? "mach-o" : container.format,
     architecture: knownArchitecture(container.architecture),
-    sources: NATIVE_BUILD_PROVENANCE_SOURCES.map(
-      (source) =>
-        statuses.get(source) ?? provenanceStatus(source, "not_applicable"),
-    ),
+    sources,
     findings: page,
     coverage: {
-      status: sink.omitted === 0 ? "complete" : "partial",
+      status: nativeBuildProvenanceCoverage(sources, sink.omitted),
       total_findings: sink.rows.length,
       returned_findings: page.length,
       offset,

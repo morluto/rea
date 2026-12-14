@@ -37,26 +37,33 @@ const readLinkerVersion = (
   return provenanceStatus("pe_linker_version", "read");
 };
 
-/**
- * The last aligned "Rich" marker before `end`. The linker writes the Rich
- * header after the DOS stub, so "Rich" text inside a custom stub comes before
- * it; taking the last marker keeps the search to one backward pass.
- */
-const lastRichMarker = (reader: BinaryReader, end: number): number => {
-  if (end < 0x40 + 8) return -1;
-  for (let at = 0x40 + ((end - 8 - 0x40) & ~3); at >= 0x40; at -= 4)
-    if (reader.u32(at) === RICH) return at;
-  return -1;
-};
-
-const findDansMarker = (
-  reader: BinaryReader,
-  rich: number,
-  key: number,
-): number => {
-  for (let at = rich - 4; at >= 0x40; at -= 4)
-    if ((reader.u32(at) ^ key) >>> 0 === DANS) return at;
-  return -1;
+/** Select the last structurally valid header in one pass over the DOS stub. */
+const findRichHeader = (reader: BinaryReader, end: number) => {
+  const starts = [
+    new Map<number, number>(),
+    new Map<number, number>(),
+  ] as const;
+  let sawRich = false;
+  let header: { dans: number; rich: number; key: number } | undefined;
+  for (let at = 0x40; at + 8 <= end; at += 4) {
+    // Register only starts whose complete padding precedes this candidate.
+    const dans = at - 16;
+    if (dans >= 0x40) {
+      const key = (reader.u32(dans) ^ DANS) >>> 0;
+      if (
+        reader.u32(dans + 4) === key &&
+        reader.u32(dans + 8) === key &&
+        reader.u32(dans + 12) === key
+      )
+        starts[(dans & 4) >>> 2]!.set(key, dans);
+    }
+    if (reader.u32(at) !== RICH) continue;
+    sawRich = true;
+    const key = reader.u32(at + 4);
+    const dansStart = starts[(at & 4) >>> 2]!.get(key);
+    if (dansStart !== undefined) header = { dans: dansStart, rich: at, key };
+  }
+  return { sawRich, header };
 };
 
 /** XOR-decoded Rich header records between the DOS stub and the PE header. */
@@ -65,25 +72,20 @@ const readRichHeader = (
   sink: ProvenanceFindingSink,
 ): ProvenanceStatus => {
   const reader = new BinaryReader(bytes, true, "pe");
-  // One backward pass for the marker and one for its DanS start, so the work
-  // is linear in the DOS stub however many "Rich" words it holds.
-  const rich = lastRichMarker(reader, Math.min(reader.u32(0x3c), bytes.length));
-  if (rich === -1) return provenanceStatus("pe_rich_header", "absent");
-  const key = reader.u32(rich + 4);
-  const dans = findDansMarker(reader, rich, key);
-  if (dans === -1)
+  const { sawRich, header } = findRichHeader(
+    reader,
+    Math.min(reader.u32(0x3c), bytes.length),
+  );
+  if (header === undefined)
     return provenanceStatus(
       "pe_rich_header",
-      "malformed",
-      "The last Rich marker before the PE header has no matching DanS start.",
+      sawRich ? "malformed" : "absent",
+      sawRich
+        ? "No Rich marker has a matching DanS header, zero padding and whole records."
+        : null,
     );
+  const { dans, rich, key } = header;
   const first = dans + 16;
-  if (first > rich || (rich - first) % 8 !== 0)
-    return provenanceStatus(
-      "pe_rich_header",
-      "malformed",
-      "Rich header entries are not whole 8-byte records.",
-    );
   for (let at = first; at < rich; at += 8) {
     const compid = (reader.u32(at) ^ key) >>> 0;
     const count = (reader.u32(at + 4) ^ key) >>> 0;
