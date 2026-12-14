@@ -10,6 +10,7 @@ import type {
   JavaScriptSemanticFingerprint,
   JavaScriptSemanticGraphNode,
   JavaScriptSemanticGraphUnknown,
+  JavaScriptSemanticUnknownOmission,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
@@ -271,10 +272,12 @@ export const fitJavaScriptSemanticFileProjection = (
     projection,
     capacity.unknowns,
   );
-  const omissions = [
+  const omissions = new Map<string, JavaScriptSemanticUnknownOmission>();
+  for (const omission of [
     ...unknownPlan.omissions,
     ...(projection.omittedUnknownOccurrences ?? []),
-  ];
+  ])
+    recordSemanticUnknownOmission(omissions, omission);
   const contextIds = new Set<string>();
   for (const items of [
     keptNodes,
@@ -294,9 +297,9 @@ export const fitJavaScriptSemanticFileProjection = (
     projection: {
       roots: keptRoots,
       nodesTruncated: projection.nodesTruncated || nodesDroppedByApp,
-      ...(omissions.length === 0
+      ...(omissions.size === 0
         ? {}
-        : { omittedUnknownOccurrences: omissions }),
+        : { omittedUnknownOccurrences: [...omissions.values()] }),
       ...(Object.keys(unknownPlan.emissionCounts).length === 0
         ? {}
         : { unknownEmissionCounts: unknownPlan.emissionCounts }),
@@ -599,7 +602,7 @@ export const createJavaScriptSemanticGraphProjection = (
         for (const unknown of result.unknowns)
           state.unknowns.set(unknown.unknown_id, unknown);
         for (const omission of omissions)
-          recordSemanticUnknownOmission(state, omission);
+          recordSemanticUnknownOmission(state.unknownOmissions, omission);
         if (sourceNodes || applicationNodes) truncatedFiles += 1;
         if (sourceNodes) nodeCeilingsReached.perFile = true;
         if (applicationNodes) nodeCeilingsReached.total = true;
@@ -649,7 +652,7 @@ export const createJavaScriptSemanticGraphProjection = (
           "Transferred semantic unknowns exceed the offered tree capacity",
         );
       for (const omission of projection.omittedUnknownOccurrences ?? [])
-        recordSemanticUnknownOmission(state, omission);
+        recordSemanticUnknownOmission(state.unknownOmissions, omission);
       for (const context of projection.evidenceContexts)
         state.evidenceContexts.adopt(context);
       for (const node of newNodes) {
