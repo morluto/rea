@@ -84,7 +84,7 @@ import { prepareProcessOwnershipInspection } from "../../process/ProcessOwnershi
 import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import {
   readJavaScriptAnalysisTransfer,
-  javaScriptForwardedTransferRemediation,
+  javaScriptForwardedTransferRecovery,
   javaScriptTransferRetentionBytes,
 } from "./JavaScriptAnalysisTransfer.js";
 import {
@@ -1354,23 +1354,17 @@ export class JavaScriptAnalysisWorker {
     if (response.reason === "resource") {
       const reported = response.limits;
       const limits = { ...this.#limits(), ...reported };
-      const transferRemediation =
-        javaScriptForwardedTransferRemediation(reported);
       const checkpointBytes = reported?.checkpoint_limit_bytes;
       const parentBudget =
         reported?.semantic_result_budget_bytes !== undefined ||
         reported?.parent_result_budget_bytes !== undefined;
-      const remediationAction =
-        transferRemediation ??
-        (parentBudget
-          ? JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION
-          : undefined);
       const recovery =
-        transferRemediation === undefined && typeof checkpointBytes === "number"
+        javaScriptForwardedTransferRecovery(reported) ??
+        (typeof checkpointBytes === "number"
           ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
-          : remediationAction === undefined
-            ? undefined
-            : { remediationAction };
+          : parentBudget
+            ? { remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION }
+            : undefined);
       // The member-mutation allowance names its own setting; worker heap
       // and other remediation do not admit the same source.
       if (reportsJavaScriptMemberMutationRefusal(reported))
