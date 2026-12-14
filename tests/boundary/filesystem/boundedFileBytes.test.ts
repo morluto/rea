@@ -196,3 +196,25 @@ describe("bounded file byte reads with expectedSize", () => {
     }
   });
 });
+
+it.each(["", "short"])(
+  "releases the stale allocation for a file shortened to %j",
+  async (content) => {
+    const root = await createTestTempDirectory("rea-shortened-");
+    const path = join(root, "input");
+    const expectedSize = Buffer.poolSize * 4;
+    await writeFile(path, Buffer.alloc(expectedSize));
+    const handle = await open(path, "r+");
+    try {
+      await handle.truncate(0);
+      await writeFile(path, content);
+      const actual = await readBoundedFileBytes(handle, expectedSize, {
+        expectedSize,
+      });
+      expect(actual).toEqual(Buffer.from(content));
+      expect(actual?.buffer.byteLength).toBeLessThanOrEqual(Buffer.poolSize);
+    } finally {
+      await handle.close();
+    }
+  },
+);
