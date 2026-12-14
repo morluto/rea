@@ -2347,16 +2347,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
         try {
 
             // Defined data whose type, or a component of it, is the selected type.
-            ListAccumulator<LocationReference> listing = new ListAccumulator<>() {
-                @Override public void add(LocationReference reference) {
-                    super.add(reference);
-                    recordListingTypeReference(progress.rows, reference, scope, fieldName, selected);
-                }
-            };
-            FieldMatcher matcher = fieldName == null
-                ? new FieldMatcher(target) : new FieldMatcher(target, fieldName);
-            ReferenceUtils.findDataTypeMatchesInDefinedData(
-                listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
+            if (fieldName == null) {
+                ListAccumulator<LocationReference> listing = new ListAccumulator<>() {
+                    @Override public void add(LocationReference reference) {
+                        super.add(reference);
+                        recordListingTypeReference(progress.rows, reference, scope, null, selected);
+                    }
+                };
+                ReferenceUtils.findDataTypeMatchesInDefinedData(
+                    listing, currentProgram, data -> usesType(data.getDataType(), declared),
+                    new FieldMatcher(target), monitor);
+            } else {
+                findListingFieldReferences(progress.rows, declared, fieldName, scope);
+            }
             monitor.checkCancelled();
             progress.listingComplete = true;
             progress.stage = "signatures";
@@ -2394,8 +2397,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     for (Function caller : function.getCallingFunctions(monitor))
                         if (!caller.isThunk() && !caller.isExternal()) discovered.add(caller);
                 }
-                for (LocationReference reference : listing) {
-                    Function containing = currentProgram.getFunctionManager().getFunctionContaining(reference.getLocationOfUse());
+                for (TypeReferenceRow row : progress.rows.values()) {
+                    Function containing = row.function();
                     if (containing != null && !containing.isThunk()) discovered.add(containing);
                 }
                 progress.candidates.addAll(discovered);
@@ -2561,14 +2564,84 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String stage = "listing";
     }
 
+    /** Resolve stored fields after removing typedef wrappers, without changing whole-type identity. */
+    private void findListingFieldReferences(
+            Map<String, TypeReferenceRow> rows, DataType declared, String fieldName, Function scope)
+            throws CancelledException {
+        DataIterator data = currentProgram.getListing().getDefinedData(true);
+        while (data.hasNext()) {
+            monitor.checkCancelled();
+            collectListingFieldReferences(rows, data.next(), declared, fieldName, scope);
+            monitor.incrementProgress(1);
+        }
+    }
+
+    private void collectListingFieldReferences(
+            Map<String, TypeReferenceRow> rows, Data data, DataType declared, String fieldName, Function scope)
+            throws CancelledException {
+        monitor.checkCancelled();
+        Data representative = data;
+        // Like Ghidra's listing search, arrays report the first element only.
+        while (representative != null &&
+                representative.getBaseDataType() instanceof ghidra.program.model.data.Array) {
+            monitor.checkCancelled();
+            representative = representative.getComponent(0);
+        }
+        if (representative != null) {
+            DataType storedType = representative.getBaseDataType();
+            // Pointer storage does not contain the pointed-to member.
+            if (!(storedType instanceof ghidra.program.model.data.Pointer) &&
+                    usesType(storedType, declared)) {
+                Data field = null;
+                if (storedType instanceof ghidra.program.model.data.Enum enumeration) {
+                    // Preserve Ghidra's named-value and named-flag interpretation.
+                    String rendered = representative.getDefaultValueRepresentation();
+                    if (enumeration.contains(fieldName) &&
+                            (fieldName.equals(rendered) ||
+                             java.util.Arrays.asList(rendered.split(" \\| ")).contains(fieldName)))
+                        field = representative;
+                } else if (storedType instanceof ghidra.program.model.data.Composite composite) {
+                    for (ghidra.program.model.data.DataTypeComponent component : composite.getDefinedComponents()) {
+                        monitor.checkCancelled();
+                        if (fieldName.equals(component.getFieldName())) {
+                            field = representative.getComponent(component.getOrdinal());
+                            break;
+                        }
+                    }
+                }
+                if (field != null) {
+                    Address address = field.getMinAddress();
+                    recordListingTypeReference(rows, address, null, scope, fieldName);
+                    ReferenceIterator incoming = currentProgram.getReferenceManager().getReferencesTo(address);
+                    while (incoming.hasNext()) {
+                        monitor.checkCancelled();
+                        Reference reference = incoming.next();
+                        recordListingTypeReference(rows, reference.getFromAddress(), reference, scope, fieldName);
+                    }
+                }
+            }
+        }
+        if (data.getBaseDataType() instanceof ghidra.program.model.data.Array) return;
+        for (int i = 0; i < data.getNumComponents(); i++) {
+            monitor.checkCancelled();
+            Data component = data.getComponent(i);
+            if (component != null)
+                collectListingFieldReferences(rows, component, declared, fieldName, scope);
+        }
+    }
+
     private void recordListingTypeReference(Map<String, TypeReferenceRow> rows,
             LocationReference reference, Function scope, String fieldName, DataType selected) {
-        Address address = reference.getLocationOfUse();
+        String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
+            ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
+        recordListingTypeReference(rows, reference.getLocationOfUse(), reference.getReference(), scope, matched);
+    }
+
+    private void recordListingTypeReference(Map<String, TypeReferenceRow> rows,
+            Address address, Reference reference, Function scope, String matched) {
         if (Address.NO_ADDRESS.equals(address) || Address.EXT_FROM_ADDRESS.equals(address)) return;
         Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
         if (scope != null && !scope.getBody().contains(address)) return;
-        String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
-            ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
         addTypeReference(rows, new TypeReferenceRow(address, containing,
             listingTypeReferenceAccess(reference), matched, "listing-typed-data"));
     }
@@ -2660,8 +2733,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     /** Defined data is a declaration; incoming references retain their observed access flags. */
-    private static String listingTypeReferenceAccess(LocationReference location) {
-        Reference reference = location.getReference();
+    private static String listingTypeReferenceAccess(Reference reference) {
         if (reference == null) return "declaration";
         RefType type = reference.getReferenceType();
         if (type.isRead() && type.isWrite()) return "read-write";

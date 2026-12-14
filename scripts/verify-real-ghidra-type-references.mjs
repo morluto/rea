@@ -44,6 +44,24 @@ try {
 volatile enum Mode busy = BUSY, idle = IDLE;
 struct Bits { unsigned low:3; unsigned high:5; signed signed_value:4; };
 struct Bits bits = { 2, 3, -1 };
+typedef struct Bits BitsAlias;
+BitsAlias alias_bits = { 2, 3, -1 };
+BitsAlias *alias_pointer = &alias_bits;
+BitsAlias alias_array[2] = { { 2, 3, -1 }, { 1, 4, -2 } };
+struct AliasHolder { unsigned prefix; BitsAlias inner; };
+struct AliasHolder nested_alias = { 7, { 2, 3, -1 } };
+__attribute__((noinline)) unsigned read_alias_global(void) { return alias_bits.low; }
+typedef enum Mode ModeAlias;
+volatile ModeAlias alias_busy = BUSY, alias_idle = IDLE;
+union Word { unsigned word; unsigned char bytes[4]; };
+union Word word = { .word = 23 };
+typedef union Word WordAlias;
+WordAlias alias_word = { .word = 23 };
+struct Pair { int first; int second; };
+struct Pair pair = { 3, 9 };
+typedef struct Pair PairAlias;
+PairAlias alias_pair = { 3, 9 };
+__attribute__((noinline)) int read_alias_second(void) { return alias_pair.second; }
 __attribute__((noinline)) unsigned read_low(struct Bits *s) { return s->low; }
 __attribute__((noinline)) void write_low(struct Bits *s, unsigned v) { s->low=v; }
 __attribute__((noinline)) unsigned read_high(struct Bits *s) { return s->high; }
@@ -127,6 +145,175 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     lows.coverage.candidate_functions >= 3,
     "DWARF function types were not recovered",
   );
+  const hasListingDeclaration = (value, name) =>
+    value.references.some(
+      (row) =>
+        row.address === address(name) &&
+        row.source === "listing-typed-data" &&
+        row.access === "declaration",
+    );
+  assert.ok(
+    hasListingDeclaration(lows, "bits"),
+    "ordinary struct field declaration",
+  );
+  assert.ok(
+    hasListingDeclaration(enums, "busy"),
+    "ordinary enum member declaration",
+  );
+  for (const [name, field, ordinary] of [
+    ["alias_bits", "low", "bits"],
+    ["alias_busy", "BUSY", "busy"],
+    ["alias_word", "word", "word"],
+  ]) {
+    const alias = await call("inspect_native_data_type", {
+      address: address(name),
+    });
+    assert.equal(
+      alias.kind,
+      "typedef",
+      name + " must retain the typedef in the analysis",
+    );
+    const references = await call("find_native_type_references", {
+      type: alias.id,
+      field,
+    });
+    assert.ok(
+      hasListingDeclaration(references, ordinary),
+      "underlying member control for " + name,
+    );
+    assert.ok(
+      hasListingDeclaration(references, name),
+      "typedef member declaration for " + name,
+    );
+    if (name === "alias_busy")
+      assert.equal(hasListingDeclaration(references, "alias_idle"), false);
+    const wholeAlias = await call("find_native_type_references", {
+      type: alias.id,
+    });
+    assert.ok(
+      hasListingDeclaration(wholeAlias, name),
+      "whole typedef declaration for " + name,
+    );
+    assert.equal(
+      hasListingDeclaration(wholeAlias, ordinary),
+      false,
+      "whole typedef query must retain its identity for " + name,
+    );
+  }
+  const aliasBits = await call("inspect_native_data_type", {
+    address: address("alias_bits"),
+  });
+  const aliasFields = await call("find_native_type_references", {
+    type: aliasBits.id,
+    field: "low",
+  });
+  assert.equal(
+    hasListingDeclaration(aliasFields, "alias_pointer"),
+    false,
+    "pointer storage is not a direct field use",
+  );
+  assert.ok(
+    hasListingDeclaration(aliasFields, "alias_array"),
+    "an array retains its representative first field",
+  );
+  assert.ok(bitType.size_bytes > 0);
+  const secondElement =
+    "0x" +
+    (BigInt(address("alias_array")) + BigInt(bitType.size_bytes)).toString(16);
+  assert.equal(
+    aliasFields.references.some(
+      (row) =>
+        row.address === secondElement &&
+        row.source === "listing-typed-data" &&
+        row.access === "declaration",
+    ),
+    false,
+    "array search reports only its first representative element",
+  );
+  const pairType = await call("inspect_native_data_type", {
+    address: address("pair"),
+  });
+  const secondField = pairType.fields.find((field) => field.name === "second");
+  assert.ok(secondField && secondField.offset_bytes > 0);
+  const pairAlias = await call("inspect_native_data_type", {
+    address: address("alias_pair"),
+  });
+  assert.equal(pairAlias.kind, "typedef");
+  const secondReferences = await call("find_native_type_references", {
+    type: pairAlias.id,
+    field: "second",
+    discover_types: true,
+  });
+  for (const name of ["pair", "alias_pair"]) {
+    const expected =
+      "0x" +
+      (BigInt(address(name)) + BigInt(secondField.offset_bytes)).toString(16);
+    assert.ok(
+      secondReferences.references.some(
+        (row) =>
+          row.address === expected &&
+          row.source === "listing-typed-data" &&
+          row.access === "declaration",
+      ),
+      "nonzero field address for " + name,
+    );
+  }
+  assert.ok(
+    secondReferences.references.some(
+      (row) =>
+        row.procedure?.name.endsWith("read_alias_second") &&
+        row.source === "listing-typed-data",
+    ),
+    "incoming nonzero field reference survives",
+  );
+  const nested = await call("inspect_native_data_type", {
+    address: address("nested_alias"),
+  });
+  const inner = nested.fields.find((field) => field.name === "inner");
+  assert.ok(inner, "nested alias field exists");
+  const nestedAddress =
+    "0x" +
+    (BigInt(address("nested_alias")) + BigInt(inner.offset_bytes)).toString(16);
+  assert.ok(
+    aliasFields.references.some(
+      (row) =>
+        row.address === nestedAddress &&
+        row.source === "listing-typed-data" &&
+        row.access === "declaration",
+    ),
+    "nested typedef fields retain their actual address",
+  );
+  assert.ok(
+    aliasFields.references.some(
+      (row) =>
+        row.procedure?.name.endsWith("read_alias_global") &&
+        row.source === "listing-typed-data",
+    ),
+    "incoming typedef field references survive",
+  );
+  const discoveredAlias = await call("find_native_type_references", {
+    type: aliasBits.id,
+    field: "low",
+    discover_types: true,
+  });
+  assert.ok(
+    discoveredAlias.references.some(
+      (row) =>
+        row.procedure?.name.endsWith("read_alias_global") &&
+        row.source === "decompiler-discovered",
+    ),
+    "listing references seed type discovery",
+  );
+  report.typedefDeclarations = {
+    struct: true,
+    enum: true,
+    union: true,
+    pointerExcluded: true,
+    arrayRepresentative: true,
+    nonzeroFieldOffset: true,
+    nestedAddress: true,
+    incomingAndDiscovery: true,
+  };
   const signed = await call("find_native_type_references", {
     type: bitType.id,
     field: "signed_value",
