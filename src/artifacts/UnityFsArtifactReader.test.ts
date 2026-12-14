@@ -13,6 +13,7 @@ import {
   encodeUnityLzmaWithEndMarker,
   type UnityFsMember,
 } from "../../tests/fixtures/unityfs.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 
@@ -365,14 +366,7 @@ describe("UnityFsArtifactReader member streams", () => {
     });
     let workersStarted = 0;
     let workerTerminations = 0;
-    let terminationReached!: () => void;
-    const terminationReachedPromise = new Promise<void>((resolve) => {
-      terminationReached = resolve;
-    });
-    let releaseTermination!: () => void;
-    const releaseTerminationPromise = new Promise<void>((resolve) => {
-      releaseTermination = resolve;
-    });
+    const terminationGate = phaseGate();
     const on = Worker.prototype.on;
     const onSpy = vi.spyOn(Worker.prototype, "on").mockImplementation(function (
       this: Worker,
@@ -387,10 +381,7 @@ describe("UnityFsArtifactReader member streams", () => {
       .spyOn(Worker.prototype, "terminate")
       .mockImplementation(async function (this: Worker) {
         workerTerminations += 1;
-        if (workerTerminations === 1) {
-          terminationReached();
-          await releaseTerminationPromise;
-        }
+        if (workerTerminations === 1) await terminationGate.hold();
         return await terminate.call(this);
       });
 
@@ -402,11 +393,12 @@ describe("UnityFsArtifactReader member streams", () => {
         const controller = new AbortController();
         const reason = new Error("abort during worker termination");
         const firstRead = buffer(await reader.open(entry, controller.signal));
-        void firstRead.catch(() => undefined);
-
-        await terminationReachedPromise;
-        controller.abort(reason);
-        releaseTermination();
+        try {
+          await terminationGate.reached(firstRead, "LZMA worker termination");
+          controller.abort(reason);
+        } finally {
+          terminationGate.release();
+        }
 
         await expect(firstRead).rejects.toMatchObject({
           reason: "cancelled",
@@ -424,7 +416,7 @@ describe("UnityFsArtifactReader member streams", () => {
         expect(workersStarted).toBe(2);
       });
     } finally {
-      releaseTermination();
+      terminationGate.release();
       terminateSpy.mockRestore();
       onSpy.mockRestore();
     }
