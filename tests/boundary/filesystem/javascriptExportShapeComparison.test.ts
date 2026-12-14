@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { compareJavaScriptExportShapes } from "../../../src/domain/javascript/javascriptExportShapeComparison.js";
@@ -1417,11 +1417,8 @@ const compare = (
   });
 
 const analyzeGraph = async (root: string) => {
-  const result = await analyzeJavaScriptApplication({
-    input_path: root,
-  });
-  if (!result.ok) throw result.error;
-  const parsed = parseApplicationGraphEvidence(result.value);
+  const result = await analyzeJavaScriptFixture(root);
+  const parsed = parseApplicationGraphEvidence(result);
   if (!parsed.ok) throw new Error("Analysis Evidence must parse");
   return parsed.value;
 };

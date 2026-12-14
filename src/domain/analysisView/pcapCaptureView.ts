@@ -1,23 +1,18 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
-import { appendToMapList } from "../appendToMapList.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
+import { sameOrderedStrings } from "../canonicalOrdering.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { createReportProjector } from "./analysisViewParent.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
-import { ok, type Result } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { ok } from "../result.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -111,20 +106,6 @@ type Capture = z.output<typeof captureSchema>;
 type DnsQuery = Capture["dns_queries"][number];
 type PcapView = z.output<typeof pcapViewRequestSchema>;
 
-const readCaptureParent = createAnalysisViewResultReader(captureSchema);
-
-const parseParent = (
-  parent: AnalysisViewParent,
-): Result<Capture, AnalysisError> => {
-  const parsed = readCaptureParent(parent);
-  if (!parsed.ok) return parsed;
-  const subject = evidenceFileTarget(parent);
-  if (subject == null || subject.sha256 !== parsed.value.target.sha256)
-    return invalidAnalysisViewSubject(
-      "Packet parent subject must identify the report's SHA-256.",
-    );
-  return ok(parsed.value);
-};
 const summarize = ({
   endpoints,
   dns_queries,
@@ -158,18 +139,10 @@ const equalLabelsHex = (
   right: readonly string[] | null,
 ): boolean =>
   left === right ||
-  (left !== null &&
-    right !== null &&
-    left.length === right.length &&
-    left.every((label, index) => label === right[index]));
+  (left !== null && right !== null && sameOrderedStrings(left, right));
 
-const indexedDnsQueries = cachedImmutableJsonIndex(
-  (capture: Capture): ReadonlyMap<string, readonly DnsQuery[]> => {
-    const grouped = new Map<string, DnsQuery[]>();
-    for (const entry of capture.dns_queries)
-      appendToMapList(grouped, entry.query, entry);
-    return grouped;
-  },
+const indexedDnsQueries = cachedImmutableJsonIndex((capture: Capture) =>
+  groupByNonNullKey(capture.dns_queries, (entry) => entry.query),
 );
 
 const matchesDnsAddressQuery = (
@@ -242,71 +215,69 @@ const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
 };
 
 /** Historical packet facts are paged without reopening the source or rerunning Wireshark. */
-export const projectPcapCaptureView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof pcapViewRequestSchema>
-  >(admitted, "summary", "pcap");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Packet summary parents support summary and pcap fact pages.",
-    );
-  const parsed = parseParent(parent);
-  if (!parsed.ok) return parsed;
-  const capture = parsed.value;
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_pcap_capture"),
-    artifact: { path: capture.target.path, sha256: capture.target.sha256 },
-    limitations: [
-      ...parent.limitations,
-      "Page totals count retained rows or UTF-16 diagnostic code units. Exhaustion does not prove whole-network completeness; source coverage and examined counts remain separate.",
-    ],
-    unknowns: [
-      "Saved packet observations do not establish process identity, causality, encrypted payload contents or traffic missing from the recording.",
-    ],
-  };
-  if (view.kind === "summary")
-    return completeSummaryView(shared, view, summarize(capture));
-  if (view.facet === "diagnostics") {
-    const value =
-      view.stream === "tshark"
-        ? capture.diagnostics?.tshark_stderr
-        : capture.diagnostics?.capinfos_stderr;
-    const text = analysisTextPage(
-      value ?? "",
-      view.offset,
-      view.limit,
-      "Diagnostics",
-    );
-    if (!text.ok) return text;
-    return ok({
+export const projectPcapCaptureView = createReportProjector(
+  captureSchema,
+  ["summary", "pcap"],
+  "Packet summary parents support summary and pcap fact pages.",
+  (
+    parent,
+    view: SummaryAnalysisView | z.output<typeof pcapViewRequestSchema>,
+    capture,
+  ) => {
+    const subject = evidenceFileTarget(parent);
+    if (subject == null || subject.sha256 !== capture.target.sha256)
+      return invalidAnalysisViewSubject(
+        "Packet parent subject must identify the report's SHA-256.",
+      );
+    const shared = {
+      ...viewParentIdentity(parent, "inspect_pcap_capture"),
+      artifact: { path: capture.target.path, sha256: capture.target.sha256 },
+      limitations: [
+        ...parent.limitations,
+        "Page totals count retained rows or UTF-16 diagnostic code units. Exhaustion does not prove whole-network completeness; source coverage and examined counts remain separate.",
+      ],
+      unknowns: [
+        "Saved packet observations do not establish process identity, causality, encrypted payload contents or traffic missing from the recording.",
+      ],
+    };
+    if (view.kind === "summary")
+      return completeSummaryView(shared, view, summarize(capture));
+    const pageEnvelope = <Request extends PcapView>(request: Request) => ({
       kind: "pcap" as const,
-      view,
+      view: request,
       ...shared,
       source_coverage: capture.coverage,
-      page: {
-        facet: "diagnostics" as const,
-        text: text.value.item.text,
-        status:
-          value === undefined ? ("unknown" as const) : ("retained" as const),
-      },
-      coverage: text.value.coverage,
-      unknowns:
-        value === undefined
-          ? [
-              ...shared.unknowns,
-              "The parent did not retain diagnostics; an empty text page does not establish their absence.",
-            ]
-          : shared.unknowns,
     });
-  }
-  const envelope = {
-    kind: "pcap" as const,
-    view,
-    ...shared,
-    source_coverage: capture.coverage,
-  };
-  return selectRows(capture, view, envelope);
-};
+    if (view.facet === "diagnostics") {
+      const value =
+        view.stream === "tshark"
+          ? capture.diagnostics?.tshark_stderr
+          : capture.diagnostics?.capinfos_stderr;
+      const text = analysisTextPage(
+        value ?? "",
+        view.offset,
+        view.limit,
+        "Diagnostics",
+      );
+      if (!text.ok) return text;
+      return ok({
+        ...pageEnvelope(view),
+        page: {
+          facet: "diagnostics" as const,
+          text: text.value.item.text,
+          status:
+            value === undefined ? ("unknown" as const) : ("retained" as const),
+        },
+        coverage: text.value.coverage,
+        unknowns:
+          value === undefined
+            ? [
+                ...shared.unknowns,
+                "The parent did not retain diagnostics; an empty text page does not establish their absence.",
+              ]
+            : shared.unknowns,
+      });
+    }
+    return selectRows(capture, view, pageEnvelope(view));
+  },
+);

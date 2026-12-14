@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import { findApplicationFeatureSeeds } from "../../../src/domain/javascript/javascriptFeatureSeed.js";
 import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
@@ -743,13 +743,12 @@ it("resolves parent segments against a nested source map's directory", async () 
 
 it("rejects static application Evidence whose subject path disagrees with its result", async () => {
   const root = await createTestTempDirectory("rea-application-subject-path-");
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  const subject = analyzed.value.subject;
+  const analyzed = await analyzeJavaScriptFixture(root);
+  const subject = analyzed.subject;
   if (subject.identity.kind !== "file")
     throw new Error("Analysis Evidence subject missing");
   const inconsistent = {
-    ...analyzed.value,
+    ...analyzed,
     subject: {
       ...subject,
       local_path: join(root, "relocated"),
@@ -778,10 +777,9 @@ const compareTrees = async (previous: string, current: string) => {
     policy: { secretPatterns: [] },
   });
   if (!reference.ok) throw new Error(reference.error.message);
-  const analyzed = await analyzeJavaScriptApplication({ input_path: current });
-  if (!analyzed.ok) throw analyzed.error;
+  const analyzed = await analyzeJavaScriptFixture(current);
   const parsedApplication = parseApplicationGraphEvidence(
-    JSON.parse(JSON.stringify(analyzed.value)),
+    JSON.parse(JSON.stringify(analyzed)),
   );
   if (!parsedApplication.ok) throw new Error("Analysis Evidence must parse");
   const application = parsedApplication.value;

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpOperationResult,
   requireMcpOutput,
@@ -160,20 +161,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       "Each real Ghidra relocation must record its symbol observation",
     );
     const cliImage = await cliEvidence("inspect-native-load-image");
-    // Snapshot filenames are session-specific. Every measured byte/range/check is stable.
-    const stableImage = (value) => ({
-      ...value,
-      observations: {
-        ...value.observations,
-        source_files: value.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(
-      stableImage(cliImage.normalized_result),
-      stableImage(image),
-    );
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     const mapped = await call("address_to_file_offset", {
       address: expected.entry,
     });

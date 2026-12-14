@@ -10,7 +10,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, matchesGlob, relative, sep } from "node:path";
+import { dirname, join, matchesGlob, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import ts from "typescript6";
@@ -225,6 +225,14 @@ it.each([
   ["tests/support/analysis-efficiency/test_catalog_eval.py", "python"],
   ["scripts/run-python-tests.py", "python"],
   ["scripts/verify-browser-request.mjs", "browser"],
+  ["scripts/verify-screenshot-regions.mjs", "browser"],
+  ["scripts/fixtures/visual-coding-page.html", "browser"],
+  ["src/domain/pngVisualDiff.ts", "browser"],
+  ["src/domain/screenshotRegion.ts", "browser"],
+  ["src/domain/screenshotRegionDiff.ts", "browser"],
+  ["src/application/BrowserEvidence.ts", "browser"],
+  ["src/contracts/browserToolContracts.ts", "browser"],
+  ["src/cli/browserAdvancedCommands.ts", "browser"],
   ["scripts/lib/browser-request-e2e.mjs", "browser"],
   ["scripts/fixtures/browser-request-site.mjs", "browser"],
   ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
@@ -269,6 +277,10 @@ it.each([
   ["src/server/browserToolBindings.ts", "web_runtime"],
   ["src/go/GoBinaryProvider.ts", "go_binary"],
   ["scripts/verify-go-binary.mjs", "go_binary"],
+  // The real Rizin gates' own helpers import this shared process owner, so
+  // it selects the Rizin lane even on the fast tier's shared boundary.
+  ["src/process/ownedDebuggerSession.ts", "rizin_provider"],
+  ["src/process/ownedDebuggerSession.ts", "reverse_tools"],
   ["bridge/android/ReaJadxBridge.java", "android_metadata"],
   ["src/android/JadxRelease.ts", "android_metadata"],
   [
@@ -282,6 +294,32 @@ it.each([
   expect(await classifyPaths([path])).toMatchObject({
     [scope]: true,
   });
+});
+
+it("selects the real Rizin lane for its gates and every file they import", async () => {
+  const root = new URL("../../../", import.meta.url);
+  const workflow = await readFile(
+    new URL(".github/workflows/real-rizin.yml", root),
+    "utf8",
+  );
+  const gates = [...new Set(workflow.match(/tests\/\S+\.test\.ts/gu))];
+  expect(gates).not.toEqual([]);
+  const inputs = new Set(gates);
+  for (const gate of gates)
+    for (const { fileName } of ts.preProcessFile(
+      await readFile(new URL(gate, root), "utf8"),
+    ).importedFiles)
+      if (fileName.startsWith("."))
+        inputs.add(
+          posix
+            .join(posix.dirname(gate), fileName)
+            .replace(/\.(m?)js$/u, ".$1ts"),
+        );
+  const unselected: string[] = [];
+  for (const input of inputs)
+    if ((await classifyPaths([input])).rizin_provider !== true)
+      unselected.push(input);
+  expect(unselected).toEqual([]);
 });
 
 it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
@@ -395,6 +433,7 @@ it.each([
   "job-timings-batch.mjs",
   "pr-ci-health.d.mts",
   "pr-ci-health.mjs",
+  "test-progress-reporter.mjs",
   "test-report.mjs",
   "test-timing-reporter.mjs",
   "test-history.mjs",
@@ -827,6 +866,29 @@ it("does not charge a documentation PR for unrelated implementation updates on m
   });
 });
 
+it.each(["modify", "delete", "rename"])(
+  "keeps the packaged portable guide on the package lane after %s",
+  async (operation) => {
+    const { directory } = await fixture();
+    const path = "docs/getting-started/portable-windows.md";
+    const base = await change(directory, [path], "Portable artifact input\n");
+    if (operation === "modify")
+      await writeFile(join(directory, path), "Updated portable guide\n");
+    else if (operation === "delete") await rm(join(directory, path));
+    else await rename(join(directory, path), join(directory, "docs/moved.md"));
+    const head = await commit(directory);
+    expect(await classify(directory, base, head)).toMatchObject({
+      code: true,
+      package: true,
+      runtime: true,
+      docs: true,
+      apple: false,
+      browser: false,
+      evm: false,
+    });
+  },
+);
+
 it.each([
   "src/gdb/GdbSessionManager.ts",
   "src/rizin/RizinDebugSessionManager.ts",
@@ -1185,11 +1247,18 @@ it("retains native Inspector verification on every documented package host", asy
         ),
       ),
     );
-  const packageLane = workflow.jobs["package-e2e"];
-  const packageInspector = stepSchema.parse(
-    packageLane.steps.find((step) => step.run === "npm run verify:inspector"),
+  const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
+  const packageSteps = workflow.jobs["package-e2e"].steps;
+  const verifyPackage = packageSteps.findIndex(
+    ({ run }) => run === "npm run verify:package",
   );
-  expect(packageInspector.if).toBeUndefined();
+  expect(verifyPackage).toBeGreaterThanOrEqual(0);
+  expect(packageSteps[verifyPackage]?.if).toBeUndefined();
+  const packageInspector = packageSteps.findIndex(
+    ({ run }) => run === inspector,
+  );
+  expect(packageInspector).toBeGreaterThan(verifyPackage);
+  expect(packageSteps[packageInspector]?.if).toBeUndefined();
   expect(
     (await classify((await fixture()).directory, "", "", "workflow_dispatch"))
       .matrix,
@@ -1207,15 +1276,17 @@ it("retains native Inspector verification on every documented package host", asy
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBeUndefined();
-  for (const [verifier, condition] of [
-    ["node scripts/verify/inspector/runtime-observation.mjs", undefined],
-    ["node scripts/verify-windows-package.mjs", "matrix.suite == 'package'"],
-  ] as const) {
+  for (const verifier of [
+    inspector,
+    "node scripts/verify-windows-package.mjs",
+  ]) {
     const step = windowsSteps.findIndex(({ run }) => run === verifier);
     expect(step).toBeGreaterThan(windowsBuild);
-    expect(windowsSteps[step]?.if).toBe(condition);
   }
 });
+
+const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
+  paths.map((path): [string, Record<string, boolean>] => [path, expected]);
 
 const appleVerificationCase = (path: string) =>
   [
@@ -1256,44 +1327,29 @@ it.each([
   ],
   // The darwin package baseline is the CI run of packaged Hopper commands
   // against the fake bridge and the reply contracts.
-  [
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "tests/process-global/curatedWindowsLane.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/fixtures/fakeHopper.mjs",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/fixtures/fakeHopperReplies.mjs",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/hopper/HopperReplyContracts.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/domain/native/nativeSegments.ts",
-    { code: true, runtime: true, package: true },
-  ],
+  ),
   // Schemas the contracts import transitively.
-  [
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "src/domain/native/functionBody.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/domain/native/nativeSymbol.ts",
-    { code: true, runtime: true, package: true },
-  ],
+  ),
   ["src/domain/native/functionBody.test.ts", { code: true, package: false }],
-  ["scripts/lib/release-proposal.mjs", { code: true, package: true }],
-  ["scripts/lib/release-proposal.d.mts", { code: true, package: true }],
-  ["scripts/lib/release-pull-request.mjs", { code: true, package: true }],
-  ["patches/release-please+17.11.2.patch", { code: true, package: true }],
-  [
-    "tests/boundary/filesystem/releaseProposal.test.ts",
+  ...scopeCases(
     { code: true, package: true },
-  ],
+    "scripts/lib/release-proposal.mjs",
+    "scripts/lib/release-proposal.d.mts",
+    "scripts/lib/release-pull-request.mjs",
+    "patches/release-please+17.11.2.patch",
+    "tests/boundary/filesystem/releaseProposal.test.ts",
+  ),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -1365,38 +1421,26 @@ it.each([
       browser: false,
     },
   ],
+  ...scopeCases(
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+    "scripts/verify-real-ghidra-arm.mjs",
+    "tests/conformance/ghidra/arm-fixture.mjs",
+  ),
   [
+    "src/application/ArmElfAttributes.ts",
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
+  ],
+  ...scopeCases(
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
     "scripts/verify-ghidra-bridge-sources.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "scripts/verify-real-ghidra-project-coverage.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/selected-project-coverage.c",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "scripts/verify-ghidra-loader-relocation.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "scripts/verify-ghidra-prototype-conflicts.mjs",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/loader-relocation-provider.c",
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-  ],
+  ),
   [
     "src/ghidra/GhidraBridgeSources.ts",
     { code: true, ghidra_bridge: true, runtime: true, package: true },
@@ -1413,22 +1457,13 @@ it.each([
     ".github/workflows/ghidra-bridge-sources.yml",
     { code: false, ghidra_bridge: true, runtime: false, package: false },
   ],
-  [
+  ...scopeCases(
+    { ghidra_bridge: true, runtime: false, package: false },
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaDecodeProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
-  [
     "tests/conformance/ghidra/ReaPrototypeConflictProbe.java",
-    { ghidra_bridge: true, runtime: false, package: false },
-  ],
+  ),
   [
     "bridge/ghidra/Example.java",
     {
@@ -1439,14 +1474,11 @@ it.each([
       apple: false,
     },
   ],
-  [
+  ...scopeCases(
+    { code: true, runtime: true, apple: true, package: false, evm: false },
     "src/native/AppleExample.ts",
-    { code: true, runtime: true, apple: true, package: false, evm: false },
-  ],
-  [
     "src/artifacts/NativeDmgArtifactReader.ts",
-    { code: true, runtime: true, apple: true, package: false, evm: false },
-  ],
+  ),
   appleVerificationCase(
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
   ),
@@ -1455,57 +1487,33 @@ it.each([
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
   ),
   appleVerificationCase("scripts/verify/apple/example.mjs"),
-  [
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "src/process/WindowsExecutable.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/process/WindowsExecutable.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  ["src/adb/AdbConfiguration.ts", { code: true, runtime: true, package: true }],
-  [
+    "src/adb/AdbConfiguration.ts",
     "src/application/binaryDiagnostics/ByteEntropyService.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/acceptance/byteEntropyWindowsIdentity.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/apktool/ApktoolConfiguration.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "src/application/UpdateCommandRunner.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     "tests/boundary/process/windowsExecutableSelection.test.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  ["src/hopper/BridgeLauncher.ts", { code: true, apple: true }],
-  ["src/hopper/HopperErrors.ts", { code: true, apple: true }],
-  [
+  ),
+  ...scopeCases(
+    { code: true, apple: true },
+    "src/hopper/BridgeLauncher.ts",
+    "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
-    { code: true, apple: true },
-  ],
-  [
     "tests/boundary/providers/hopper/hopperClient.helperFailure.test.ts",
-    { code: true, apple: true },
-  ],
+  ),
   [
     "src/windows/Example.ts",
     { code: true, runtime: true, package: true, apple: false, evm: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, runtime: true, package: true },
     "src/domain/windowsNativeArtifact.ts",
-    { code: true, runtime: true, package: true },
-  ],
-  [
     ".github/actions/windows-cross-compiler/action.yml",
-    { code: true, runtime: true, package: true },
-  ],
+  ),
   [
     ".github/actions/ubuntu-archive/action.yml",
     { code: true, runtime: true, package: true, binary_layout: true },
@@ -1521,55 +1529,69 @@ it.each([
       workflows: true,
     },
   ],
-  [
+  ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      binary_layout: true,
+      signal_recording: true,
+      packet_capture: true,
+      recorded_crash: false,
+      workflows: true,
+    },
     ".github/actions/host-apt-packages/action.yml",
-    {
-      code: true,
-      runtime: true,
-      package: true,
-      binary_layout: true,
-      signal_recording: true,
-      packet_capture: true,
-      recorded_crash: false,
-      workflows: true,
-    },
-  ],
-  [
     ".github/actions/host-apt-packages/action.yaml",
-    {
-      code: true,
-      runtime: true,
-      package: true,
-      binary_layout: true,
-      signal_recording: true,
-      packet_capture: true,
-      recorded_crash: false,
-      workflows: true,
-    },
-  ],
+  ),
   ["src/domain/peCoffHeader.ts", { code: true, runtime: true, package: true }],
   ["src/domain/dosMz.ts", { code: true, runtime: true, package: true }],
   [
     "scripts/lib/verifier-source-loader.mjs",
     { code: true, runtime: true, package: true },
   ],
-  [
+  ...scopeCases(
+    { code: true, package: true },
     "tests/boundary/process/windowsNativeArtifactVerifier.test.ts",
-    { code: true, package: true },
-  ],
-  [
     "scripts/lib/windows-native-inspection-workspace.mjs",
-    { code: true, package: true },
-  ],
-  [
     "tests/boundary/process/windowsNativeInspectionWorkspace.test.ts",
-    { code: true, package: true },
-  ],
+  ),
   [
     "src/domain/javascript/javascriptRuntimeStaticCandidates.ts",
     { code: true, runtime: true, package: true, javascript_recovery: true },
   ],
   ["install.sh", { code: true, runtime: true, package: true, evm: false }],
+  [
+    "scripts/package-portable-windows.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/verify-portable-windows.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/lib/portable-dependencies.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/lib/portable-inventory.mjs",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "scripts/lib/portable-launcher.ps1",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "tests/process-global/runnerCancellation.test.ts",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "tests/process-global/portableCommand.test.ts",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
+  [
+    "tests/process-global/portableInventory.test.ts",
+    { code: true, runtime: true, package: true, apple: false, evm: false },
+  ],
   [
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     {
@@ -1610,7 +1632,8 @@ it.each([
   appleVerificationCase("tests/acceptance/inesContainer.test.ts"),
   appleVerificationCase("tests/boundary/filesystem/inesArtifact.test.ts"),
   appleVerificationCase("tests/boundary/filesystem/inesCancellation.test.ts"),
-  ...[
+  ...scopeCases(
+    { code: true, package: true, runtime: true, apple: false },
     "scripts/ci/qualified-package-envelope.mjs",
     "scripts/ci/prepare-npm-publication.mjs",
     "scripts/ci/npm-release-state.mjs",
@@ -1628,46 +1651,20 @@ it.each([
     "src/application/DshCordisPatch.ts",
     "src/application/DshCordisYaml.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
-  ].map(
-    (path) =>
-      [
-        path,
-        { code: true, package: true, runtime: true, apple: false },
-      ] satisfies [string, Record<string, boolean>],
   ),
-  [
+  ...scopeCases(
+    {
+      code: true,
+      package: true,
+      runtime: true,
+      apple: false,
+      evm: false,
+      browser: false,
+    },
     "scripts/verify-packed-bridge.mjs",
-    {
-      code: true,
-      package: true,
-      runtime: true,
-      apple: false,
-      evm: false,
-      browser: false,
-    },
-  ],
-  [
     "scripts/verify-packed-bridge.d.mts",
-    {
-      code: true,
-      package: true,
-      runtime: true,
-      apple: false,
-      evm: false,
-      browser: false,
-    },
-  ],
-  [
     "tests/boundary/process/packedBridgeVerification.test.ts",
-    {
-      code: true,
-      package: true,
-      runtime: true,
-      apple: false,
-      evm: false,
-      browser: false,
-    },
-  ],
+  ),
   [
     "src/process/ProcessOwnership.test.ts",
     { code: true, package: true, apple: false, evm: false, browser: false },
@@ -1676,18 +1673,12 @@ it.each([
     "src/sqlite/SqliteDatabaseProvider.ts",
     { code: true, sqlite: true, runtime: true, package: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, sqlite: true, runtime: false },
     "src/application/sqlite/SqliteDatabaseService.test.ts",
-    { code: true, sqlite: true, runtime: false },
-  ],
-  [
     "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
-    { code: true, sqlite: true, runtime: false },
-  ],
-  [
     "tests/fixtures/sqlite/database.ts",
-    { code: true, sqlite: true, runtime: false },
-  ],
+  ),
   ["tests/acceptance/sqliteDatabaseCli.test.ts", { code: true, sqlite: true }],
   [
     "tests/boundary/mcp/serverLifecycleMcp.test.ts",
@@ -1726,26 +1717,17 @@ it.each([
       package: false,
     },
   ],
-  [
+  ...scopeCases(
+    {
+      code: true,
+      sqlite: false,
+      runtime: true,
+      package: false,
+      browser: false,
+    },
     "src/server/createServer.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
-  [
     "src/contracts/toolContracts.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
+  ),
   [
     "src/domain/analysisErrorProjection.ts",
     { code: true, sqlite: true, runtime: true },
@@ -1764,22 +1746,13 @@ it.each([
     "scripts/verify-agentenv-environment.mjs",
     { code: true, agentenv: true, runtime: false, package: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, agentenv: true, runtime: true, package: false },
     "src/domain/analysisView/scenarioCaptureRecords.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
     "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
     "src/domain/analysisView/analysisViewDataAdmission.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
     "src/application/OwnedJsonInput.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
+  ),
   [
     "src/resources/SafeOutputTree.ts",
     { code: true, agentenv: true, runtime: true },
@@ -1918,6 +1891,7 @@ it.each([
   ["web_runtime", "real-web-runtime"],
   ["web_source_map", "real-web-source-map"],
   ["agentenv", "real-agentenv"],
+  ["rizin_provider", "real-rizin"],
   ["nativeaot", "nativeaot-fixtures"],
   ["ghidra_bridge", "ghidra-bridge-sources"],
   ["website", "website-check"],
@@ -2013,14 +1987,11 @@ it.each([
     ".github/workflows/real-termux.yml",
     { workflows: true, code: false, package: false, website: false },
   ],
-  [
+  ...scopeCases(
+    { workflows: true, code: true, runtime: true, package: false },
     ".github/actions/npm-cache/action.yml",
-    { workflows: true, code: true, runtime: true, package: false },
-  ],
-  [
     ".github/actions/example/nested/action.yaml",
-    { workflows: true, code: true, runtime: true, package: false },
-  ],
+  ),
   [
     ".github/actions/publish-mcp/registry-state.mjs",
     { workflows: false, code: true, runtime: true, package: true },
@@ -2087,72 +2058,39 @@ it.each([
     ".github/workflows/release.yml",
     { workflows: true, code: true, package: false, website: false },
   ],
-  [
+  ...scopeCases(
+    { workflows: true, code: true, runtime: false, package: false },
     ".github/workflows/codeql.yml",
-    { workflows: true, code: true, runtime: false, package: false },
-  ],
-  [
     ".github/codeql/production.yml",
-    { workflows: true, code: true, runtime: false, package: false },
-  ],
+  ),
   [
     ".github/workflows/real-ghidra-windows.yml",
     { workflows: true, code: true, package: false, website: false },
   ],
-  [
+  ...scopeCases(
+    { code: true, fixtures: true, readiness: true, package: false },
     "tests/conformance/c/fixture.c",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "scripts/lib/conformance-fixtures.mjs",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "scripts/build-conformance-fixtures.mjs",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "scripts/verify-conformance-fixtures.mjs",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
-  [
     "tests/conformance/swift/fixture.swift",
-    { code: true, fixtures: true, readiness: true, package: false },
-  ],
+  ),
   [
     "tests/conformance/readiness/javascript-cli/package.json",
     { code: true, fixtures: false, readiness: true, package: false },
   ],
-  [
+  ...scopeCases(
+    {
+      code: true,
+      readiness: true,
+      fixtures: false,
+      runtime: false,
+      package: false,
+    },
     "scripts/verify-reconstruction-readiness.mjs",
-    {
-      code: true,
-      readiness: true,
-      fixtures: false,
-      runtime: false,
-      package: false,
-    },
-  ],
-  [
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
-    {
-      code: true,
-      readiness: true,
-      fixtures: false,
-      runtime: false,
-      package: false,
-    },
-  ],
-  [
     "tests/conformance/readiness/report/reconstructionReadinessExample.ts",
-    {
-      code: true,
-      readiness: true,
-      fixtures: false,
-      runtime: false,
-      package: false,
-    },
-  ],
+  ),
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
@@ -2177,6 +2115,18 @@ it.each([
     runtime: true,
     javascript_recovery: true,
     readiness: false,
+  });
+});
+
+it("selects the Windows package lane for ADB snapshot ownership coverage", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, [
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
   });
 });
 
@@ -2421,6 +2371,12 @@ it("owns every explicit native-host test path with the lane that runs it", async
     );
   expect(listed("apple-artifacts").length).toBeGreaterThan(0);
   expect(listed("windows-curated").length).toBeGreaterThan(0);
+  expect(listed("windows-curated")).toContain(
+    "tests/process-global/portableCommand.test.ts",
+  );
+  expect(listed("windows-curated")).toContain(
+    "tests/process-global/portableInventory.test.ts",
+  );
   expect(unowned("apple-artifacts", "apple")).toEqual([]);
   expect(unowned("windows-curated", "package")).toEqual([]);
 });

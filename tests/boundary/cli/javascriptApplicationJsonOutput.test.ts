@@ -7,6 +7,7 @@ import { z } from "zod";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const filter = "evidence_id,normalized_result.graph.nodes[0,1].node_id";
@@ -23,9 +24,7 @@ const readStreamGraph = async (
     arguments: ["analyze-javascript-application", root, "--json"],
   });
   expect(output.exitCode).toBe(0);
-  return z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(output.json).normalized_result.semantic_graph;
+  return parseApplicationResult(output.json).semantic_graph;
 };
 
 const expectCandidateStreamLifecycle = (

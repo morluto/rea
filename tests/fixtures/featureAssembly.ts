@@ -1,5 +1,6 @@
 import {
   buildManagedPeFixture,
+  fatMethodBody,
   managedUserStringHeap,
 } from "../../scripts/fixtures/managed/pe.mjs";
 
@@ -71,16 +72,8 @@ export const featureAssembly = (
     ...wideCalls,
     [0x2a], // 37: ret
   ].flat();
-  const bodyOf = (il: readonly number[]): Buffer => {
-    if (il.length < 64) return tiny(il);
-    const header = Buffer.alloc(12);
-    // Fat header: CorILMethod_FatFormat (3) | size=3 dwords (3 << 12).
-    header.writeUInt16LE(0x3003, 0);
-    header.writeUInt16LE(8, 2);
-    header.writeUInt32LE(il.length, 4);
-    header.writeUInt32LE(0, 8);
-    return Buffer.concat([header, Buffer.from(il)]);
-  };
+  const bodyOf = (il: readonly number[]): Buffer =>
+    il.length < 64 ? tiny(il) : fatMethodBody(Buffer.from(il));
   // TypeDefOrRef coded indexes: TypeDef row n is n << 2, TypeRef row n is (n << 2) | 1.
   const mode = 1 << 2;
   const shade = (4 << 2) | 1;
