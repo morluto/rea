@@ -33,14 +33,16 @@ const compileNib = async (xib: string, nib: string): Promise<void> => {
     } catch (cause: unknown) {
       // ibtool writes its structured diagnostic plist to stdout.
       if (cause instanceof Error && cause.name === "VerifierCommandExitError") {
-        const { stdout } = (cause as VerifierCommandExitError).snapshot;
-        if (stdout.text.length > 0)
-          throw new Error(
-            `${cause.message.trimEnd()}\n${stdout.text.trimEnd()}`,
-            {
-              cause,
-            },
-          );
+        const { exitCode, stdout, stderr } = (cause as VerifierCommandExitError)
+          .snapshot;
+        throw new Error(
+          `${cause.message.trimEnd()}\n${JSON.stringify({
+            exitCode,
+            stdout: stdout.text,
+            stderr: stderr.text,
+          })}`,
+          { cause },
+        );
       }
       throw cause;
     }
@@ -93,9 +95,13 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       const root = await createTestTempDirectory("rea-nib-invalid-source-");
       const xib = join(root, "Broken.xib");
       await writeFile(xib, "<document><objects><invalid");
-      await expect(compileNib(xib, join(root, "Broken.nib"))).rejects.toThrow(
-        "com.apple.ibtool.errors",
-      );
+      const compilation = compileNib(xib, join(root, "Broken.nib"));
+      await expect(compilation).rejects.toThrow("com.apple.ibtool.errors");
+      await expect(compilation).rejects.toMatchObject({
+        cause: { name: "VerifierCommandExitError" },
+      });
+      for (const field of ['"exitCode"', '"stdout"', '"stderr"'])
+        await expect(compilation).rejects.toThrow(field);
     });
 
     it.each([4, 40])(
