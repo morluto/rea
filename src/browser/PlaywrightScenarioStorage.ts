@@ -186,6 +186,39 @@ const defaultConnectBrowserCdp: BrowserCdpConnector = (
   );
 
 /** Owns pre-script storage seeding and its CDP instrumentation for one scenario. */
+type StorageFailureContext = Readonly<
+  Record<string, string | number | boolean | null>
+>;
+
+/** Add only protocol identities, preserving typed rejection and deadline ownership. */
+const withStorageFailureContext = (
+  cause: unknown,
+  context: StorageFailureContext,
+): BrowserObservationError => {
+  const primary = cause instanceof AggregateError ? cause.cause : cause;
+  const previous =
+    primary instanceof BrowserObservationError
+      ? primary.diagnostics?.browser_storage
+      : undefined;
+  const inherited =
+    typeof previous === "object" &&
+    previous !== null &&
+    !Array.isArray(previous)
+      ? previous
+      : {};
+  const failure =
+    cause instanceof BrowserObservationError
+      ? cause
+      : new BrowserObservationError(
+          "capture_browser_scenario",
+          "protocol_error",
+          { cause },
+        );
+  return failure.retainDiagnostics({
+    browser_storage: { ...inherited, ...context },
+  });
+};
+
 export class PlaywrightScenarioStorage {
   readonly #seeds = new Map<string, StorageSeed>();
   readonly #initializedLocal = new Set<string>();
@@ -764,7 +797,7 @@ export class PlaywrightScenarioStorage {
             return;
           this.#generation += 1;
           this.#work = this.#work
-            .then(() => this.seed(target, pause))
+            .then(() => this.seed(target, pause, sessionId))
             .catch((cause: unknown) => {
               const isRoot = sessionId === this.#rootSessionId;
               if (
@@ -845,17 +878,30 @@ export class PlaywrightScenarioStorage {
   private async seedPausedFrame(
     target: StorageTarget,
     frame: PausedCallFrames["callFrames"][number],
+    sessionId: string,
   ): Promise<void> {
     const contextId = target.scripts.get(frame.location.scriptId);
     const context =
       contextId === undefined ? undefined : target.contexts.get(contextId);
-    await this.seedContext(target, context, (expression) =>
-      this.sendObserved(target, "Debugger.evaluateOnCallFrame", {
-        callFrameId: frame.callFrameId,
-        expression,
-        returnByValue: true,
-      }),
-    );
+    try {
+      await this.seedContext(target, context, (expression) =>
+        this.sendObserved(target, "Debugger.evaluateOnCallFrame", {
+          callFrameId: frame.callFrameId,
+          expression,
+          returnByValue: true,
+        }),
+      );
+    } catch (cause: unknown) {
+      throw withStorageFailureContext(cause, {
+        stage: "private_seed",
+        session_id: sessionId,
+        script_id: frame.location.scriptId,
+        execution_context_id: contextId ?? null,
+        frame_id: context?.frameId ?? null,
+        script_known: contextId !== undefined,
+        context_known: context !== undefined,
+      });
+    }
   }
 
   private async seedContext(
@@ -931,6 +977,7 @@ export class PlaywrightScenarioStorage {
   private async seed(
     target: StorageTarget,
     pause: PausedCallFrames,
+    sessionId: string,
   ): Promise<void> {
     const frame = pause.callFrames[0];
     if (frame === undefined) return;
@@ -938,7 +985,7 @@ export class PlaywrightScenarioStorage {
     let primaryFailure: unknown;
     let hasPrimaryFailure = false;
     try {
-      await this.seedPausedFrame(target, frame);
+      await this.seedPausedFrame(target, frame, sessionId);
     } catch (cause: unknown) {
       primaryFailure = cause;
       hasPrimaryFailure = true;
@@ -996,7 +1043,14 @@ export class PlaywrightScenarioStorage {
           timeoutMs,
           "command",
           method,
-        ),
+        ).catch((cause: unknown) => {
+          throw withStorageFailureContext(cause, {
+            stage: "target_command",
+            method,
+            session_id: sessionId,
+            target_id: event.targetId,
+          });
+        }),
     );
     target.waitingForDebugger = waitingForDebugger;
     this.#targets.set(sessionId, target);

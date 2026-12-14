@@ -1476,10 +1476,26 @@ it.each([false, true])(
         canAccessOpener: true,
       },
     });
-    await expect(deniedOwner?.settle()).rejects.toMatchObject({
+    const denied = await deniedOwner?.settle().catch((cause: unknown) => cause);
+    expect(denied).toMatchObject({
       _tag: "BrowserObservationError",
       reason: "protocol_error",
+      diagnostics: {
+        browser_storage: {
+          stage: "private_seed",
+          session_id: "denied-wopen-session",
+          script_id: "initial-seed-script",
+          execution_context_id: 9,
+          frame_id: "denied-wopen-session-frame",
+          script_known: true,
+          context_known: true,
+        },
+      },
     });
+    if (!(denied instanceof BrowserObservationError)) throw denied;
+    expect(projectAnalysisError(denied).details?.diagnostics).toEqual(
+      denied.diagnostics,
+    );
     expect(
       deniedCdp.calls.some(
         (c) =>
@@ -1512,4 +1528,44 @@ it("releases a popup identity session that closes itself during lookup", async (
   expect(owner.limitations()).toHaveLength(1);
   await expect(owner.close()).resolves.toEqual({ loadingStopped: false });
   expect(popup.cdp.detachCalls).toBe(0);
+});
+
+it("retains safe command identity without replacing a typed CDP rejection", async () => {
+  const browserCdp = new FakeBrowserCdp();
+  const { owner } = await createLaunchedStorage(browserCdp);
+  const rejection = new CdpCommandRejection(
+    "capture_browser_scenario",
+    "Page.enable",
+    -32602,
+    "fixture rejection",
+  );
+  browserCdp.rejectOnce = {
+    sessionId: "rejected-popup-session",
+    method: "Page.enable",
+    error: rejection,
+  };
+  browserCdp.emitEvent("Target.attachedToTarget", {
+    sessionId: "rejected-popup-session",
+    waitingForDebugger: true,
+    targetInfo: {
+      targetId: "rejected-popup-target",
+      type: "page",
+      browserContextId: "ctx-1",
+      canAccessOpener: false,
+    },
+  });
+  try {
+    const failure = await owner?.settle().catch((cause: unknown) => cause);
+    expect(failure).toBe(rejection);
+    expect(projectAnalysisError(rejection).details?.diagnostics).toEqual({
+      browser_storage: {
+        stage: "target_command",
+        method: "Page.enable",
+        session_id: "rejected-popup-session",
+        target_id: "rejected-popup-target",
+      },
+    });
+  } finally {
+    await owner?.close();
+  }
 });
