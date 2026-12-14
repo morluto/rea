@@ -1544,9 +1544,9 @@ resource root reports its `layout` as `contents`, `root`,
 When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
-first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy` and
-`inspect_yara_matches`, which accept any file, and the explicit `raw-binary`
-load for headerless machine code.
+first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
+`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
+the explicit `raw-binary` load for headerless machine code.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
@@ -1582,7 +1582,9 @@ resource readers remain read-only within the selected bundle.
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
-executable is open, the Evidence subject remains that program.
+executable is open, the Evidence subject names that plist by `source_path` and
+`source_sha256` with format `plist`; a resource-only session keeps a null
+subject.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -1967,6 +1969,13 @@ characters in both `structuredContent` and the text block, so a full read fits
 the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
 longer range as consecutive calls that start where the previous `returned_bytes`
 ended.
+`read_bytes` also accepts `detail: "complete"` or `detail: "summary"`. Omitted
+`detail` follows the [agent result budget](limits-and-recovery.md#agent-result-budget):
+the complete read is returned inline when its UTF-8 JSON fits
+`delivery.agent_result_budget_bytes`, and otherwise the session retains the
+complete Evidence and returns its summary (`address`, counts, `bytes_sha256`,
+and a bounded `preview_hex` prefix) along with the `inspect_analysis_view`
+`evidence-json` continuation; `detail: "complete"` forces full inline delivery.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
@@ -2319,7 +2328,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
-(`lua-bytecode-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is

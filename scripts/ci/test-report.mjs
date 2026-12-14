@@ -11,8 +11,14 @@ import { parseTestSelection } from "./test-selection.mjs";
 const root = process.cwd();
 const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
+const windowsSelectionDirectory = join(root, ".cache");
+const windowsSelectionPath = join(
+  windowsSelectionDirectory,
+  "ci-windows-test-files.json",
+);
 // Never let a failed or partial rerun leave a previous successful history file.
 await rm(historyPath, { force: true });
+await rm(windowsSelectionPath, { force: true });
 const report = z
   .object({
     version: z.literal(1),
@@ -86,6 +92,7 @@ const expected = !verifyInventory
         .split("\0")
         .filter((path) => path.endsWith(".test.ts"));
 let macosOnlySelection = false;
+let windowsTestFiles = [];
 if (passed && verifyInventory) {
   const actual = files.map(({ name }) => name);
   if (actual.length === 0)
@@ -106,12 +113,19 @@ if (passed && verifyInventory) {
         isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
       ),
     );
-    macosOnlySelection =
-      selected &&
-      process.env.CI_APPLE_SELECTED === "true" &&
-      gated.every(Boolean);
-    if (!macosOnlySelection)
-      throw new Error("Every portable test module was skipped");
+    const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
+    macosOnlySelection = appleSelected && gated.every(Boolean);
+    if (!macosOnlySelection) {
+      if (!selected || process.env.CI_WINDOWS_SELECTED !== "true")
+        throw new Error("Every portable test module was skipped");
+      windowsTestFiles = actual.filter(
+        (_, index) => !appleSelected || !gated[index],
+      );
+      await mkdir(windowsSelectionDirectory, { recursive: true });
+      await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
+        flag: "wx",
+      });
+    }
   }
 }
 // A selected subset is not a timing baseline for the complete suite.
@@ -193,6 +207,13 @@ const summary = [
   ...(macosOnlySelection
     ? [
         "Every selected module is gated to macOS; the selected macOS lane runs them.",
+      ]
+    : []),
+  ...(windowsTestFiles.length
+    ? [
+        "The required gate will verify Windows execution for " +
+          windowsTestFiles.length +
+          " selected modules skipped here.",
       ]
     : []),
   ...(skippedFiles.length ? [""] : []),

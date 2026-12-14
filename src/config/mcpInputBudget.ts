@@ -1,3 +1,4 @@
+import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { defaultedNumberSettingParser } from "./optionalSetting.js";
 
@@ -18,6 +19,23 @@ export const MAXIMUM_MCP_MAX_INPUT_ELEMENTS = Number.MAX_SAFE_INTEGER;
 
 const setting = "REA_MCP_MAX_INPUT_ELEMENTS";
 const constraint = `${setting} must be a positive decimal safe integer counting combined array elements and object members; the default is ${String(DEFAULT_MCP_MAX_INPUT_ELEMENTS)}.`;
+
+/**
+ * The input element allowance this process enforced. Only a restart reads a
+ * new value, so this is an environment control rather than a runtime setting.
+ */
+export const mcpInputElementLimit = (
+  effectiveElements: number,
+): AnalysisControlLimit => ({
+  control_kind: "environment",
+  environment: setting,
+  effective_value: effectiveElements,
+  unit: "count",
+  minimum: MINIMUM_MCP_MAX_INPUT_ELEMENTS,
+  maximum: MAXIMUM_MCP_MAX_INPUT_ELEMENTS,
+  default_value: DEFAULT_MCP_MAX_INPUT_ELEMENTS,
+  applies_at: "next_startup",
+});
 
 export const mcpInputBudgetSchema = positiveDecimalIntegerSchema(
   MINIMUM_MCP_MAX_INPUT_ELEMENTS,

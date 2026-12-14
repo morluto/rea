@@ -1,13 +1,17 @@
 import {
   isBrowserNetworkRequest,
-  literalFetchRequestConstructorUrl,
+  isFetchCall,
+  literalRequestConstructorUrl,
 } from "./javascriptNetworkRequests.js";
 import * as t from "@babel/types";
 import {
   intrinsicPrototypeMemberMayHaveChanged,
   isIntrinsicMapLookup,
 } from "./javascriptSemanticIntrinsicInstances.js";
-import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
+import {
+  traverseJavaScriptAst,
+  traverseJavaScriptValueAst,
+} from "./javascriptSemanticTraversal.js";
 import { semanticIdentifierRole } from "./javascriptSemanticProjection.js";
 
 import {
@@ -15,7 +19,14 @@ import {
   htmlUrlText,
   stripQueryAndFragment,
 } from "../artifactPathSyntax.js";
-import { sanitizeEndpointCandidate } from "../browserObservation.js";
+import {
+  removeTransportCredentials,
+  sanitizeEndpointCandidate,
+} from "../browserObservation.js";
+import {
+  electronCalleePath,
+  electronCandidateAuthority,
+} from "./electronStaticAnalysisValues.js";
 import {
   addFindingOnce,
   addLocatedFinding,
@@ -35,6 +46,8 @@ import {
   stringValue,
   semanticStaticPropertyKey,
   semanticStaticPropertyName,
+  staticJavaScriptTruthiness,
+  staticObjectProperty,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import type {
@@ -147,24 +160,39 @@ export const inspectCall = (
   const workerConstructor =
     worker === undefined
       ? undefined
-      : workerConstructorKind(worker.callee, bindings);
+      : workerConstructorKind(worker.callee, bindings, context);
   if (
     workerConstructor !== undefined ||
     name === "Worker" ||
     name.endsWith(".Worker")
-  )
+  ) {
+    // A string path is relative to the document base URL in a browser and
+    // to the process cwd in Node; the analyzed source's artifact location
+    // establishes neither. Only `new URL(path, import.meta.url)` names a
+    // location relative to this module, as does a Node filename built from
+    // the module's own directory.
+    const script =
+      workerConstructor === "browser" ||
+      (workerConstructor === "node" &&
+        worker !== undefined &&
+        nodeWorkerEvalIsOff(worker, context))
+        ? worker
+        : undefined;
+    const moduleUrl =
+      script === undefined ? undefined : moduleUrlSpecifier(script, bindings);
+    const anchoredPath =
+      workerConstructor === "node" &&
+      script !== undefined &&
+      moduleUrl === undefined
+        ? sourceDirectoryWorkerPath(script, context)
+        : undefined;
     addReference(context, {
       node,
       kind: "worker",
-      // A string path is relative to the document base URL in a browser and
-      // to the process cwd in Node; the analyzed source's artifact location
-      // establishes neither. Only `new URL(path, import.meta.url)` names a
-      // location relative to this module.
-      specifier:
-        workerConstructor === undefined || worker === undefined
-          ? undefined
-          : moduleUrlSpecifier(worker, bindings),
+      specifier: moduleUrl ?? anchoredPath,
+      ...(anchoredPath === undefined ? {} : { pathBase: "source-directory" }),
     });
+  }
   // Service worker strings also use the document base URL. The complete called
   // path must retain its platform identity, including the register method.
   if (
@@ -274,9 +302,47 @@ const moduleUrlSpecifier = (
     : undefined;
 };
 
+/** Node runs a Worker filename as its main entrypoint. */
+const sourceDirectoryWorkerPath = (
+  worker: t.NewExpression,
+  context: FindingContext,
+): string | undefined => {
+  const argument = argumentNode(worker.arguments[0]);
+  const path =
+    argument === undefined
+      ? undefined
+      : staticFileExpressionPath(argument, context.pathIntrinsics);
+  return path?.base === "source-directory" ? path.path : undefined;
+};
+
+/**
+ * Node reads `options.eval` as a truthiness test. A truthy value makes a
+ * Worker string code and rejects a URL, so the options must prove it absent
+ * or falsy before either names a script.
+ */
+const nodeWorkerEvalIsOff = (
+  worker: t.NewExpression,
+  context: FindingContext,
+): boolean => {
+  if (worker.arguments.length < 2) return true;
+  const options = argumentNode(worker.arguments[1]);
+  if (options === undefined || t.isSpreadElement(options)) return false;
+  const property = staticObjectProperty(
+    unwrapJavaScriptExpression(options).node,
+    "eval",
+    context.expressionShapes.isNullish,
+  );
+  return (
+    property.status === "missing" ||
+    (property.status === "explicit" &&
+      staticJavaScriptTruthiness(property.value) === false)
+  );
+};
+
 const workerConstructorKind = (
   callee: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
+  context: FindingContext,
 ): "browser" | "node" | undefined => {
   const node = unwrapJavaScriptExpression(callee).node;
   const member =
@@ -292,8 +358,9 @@ const workerConstructorKind = (
   const binding = resolveSemanticBindingState(bindings, root, root.name);
   const [origin] = binding?.directOrigins ?? [];
   // Named ESM exports and module namespace exports are read-only. Default
-  // imports and CommonJS objects can replace Worker, so their identity is unknown.
-  return binding?.runtimeImport === true &&
+  // imports and CommonJS objects can replace Worker, so they need the shared
+  // built-in proof that no same-file write or escape changed it.
+  return (binding?.runtimeImport === true &&
     binding.definitions.length === 1 &&
     binding.directOrigins.length === 1 &&
     origin !== undefined &&
@@ -301,7 +368,10 @@ const workerConstructorKind = (
       origin.specifier === "node:worker_threads") &&
     (member
       ? origin.importedPath.length === 0
-      : origin.importedPath.length === 1 && origin.importedPath[0] === "Worker")
+      : origin.importedPath.length === 1 &&
+        origin.importedPath[0] === "Worker")) ||
+    (binding !== undefined &&
+      context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true)
     ? "node"
     : undefined;
 };
@@ -597,7 +667,9 @@ const inspectEndpointCall = (
     if (target === undefined) return;
     const literal =
       stringValue(target) ??
-      literalFetchRequestConstructorUrl(node, target, bindings);
+      (requestTargetObjects(node, bindings, context) === "request"
+        ? literalRequestConstructorUrl(target, bindings)
+        : undefined);
     if (literal !== undefined) {
       addEndpoint(context, {
         node,
@@ -690,6 +762,8 @@ const networkRequestAuthority = (
   context: FindingContext,
 ): "proven" | "candidate" | undefined => {
   if (isBrowserNetworkRequest(node, bindings)) return "proven";
+  const electron = electronNetRequest(node, context);
+  if (electron !== undefined) return electron.authority;
   const callee = unwrapJavaScriptExpression(node.callee).node;
   if (
     (t.isCallExpression(node) || t.isOptionalCallExpression(node)) &&
@@ -704,6 +778,57 @@ const networkRequestAuthority = (
         : "proven";
   }
   return undefined;
+};
+
+/**
+ * Electron's `net.fetch(input)` and `net.request(options)` take their target
+ * first. The shared Electron identity facts must name the direct callee:
+ * forwarding through `call` or `apply` moves that argument, and the same
+ * method on another receiver remains a candidate. A `require` whose loader is
+ * not established leaves the identity a candidate, and the endpoint keeps it.
+ */
+const electronNetRequest = (
+  node: JavaScriptCallLike,
+  context: FindingContext,
+):
+  | {
+      readonly api: "fetch" | "request";
+      readonly authority: "proven" | "candidate";
+    }
+  | undefined => {
+  if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
+    return undefined;
+  const path = electronCalleePath(node.callee, context);
+  if (path?.length !== 2 || path[0] !== "net") return undefined;
+  if (path[1] !== "fetch" && path[1] !== "request") return undefined;
+  return {
+    api: path[1],
+    authority:
+      electronCandidateAuthority(node.callee, context).loader_authority ??
+      "proven",
+  };
+};
+
+/**
+ * Objects that can name a known request's target besides a string. `fetch`
+ * and Electron's `net.fetch` construct a `Request` from a `Request` or a URL
+ * object; other recognized APIs resolve URL objects only. Electron's
+ * `ClientRequest` reads a shallow copy of a non-string argument as options,
+ * and a URL object has no own `url` or `href`, so only a string names a
+ * `net.request` target.
+ */
+type RequestTargetObjects = "request" | "url" | "none";
+
+const requestTargetObjects = (
+  node: JavaScriptCallLike,
+  bindings: JavaScriptSemanticAnalysisState,
+  context: FindingContext,
+): RequestTargetObjects => {
+  const electron = electronNetRequest(node, context)?.api;
+  if (electron === "request") return "none";
+  return electron === "fetch" || isFetchCall(node, bindings)
+    ? "request"
+    : "url";
 };
 
 /** Finish queued targets after shared member-mutation facts are indexed. */
@@ -721,7 +846,13 @@ export const finishPartialNetworkEndpoints = (
     }
     const target = argumentNode(node.arguments[0]);
     if (target === undefined) continue;
-    const resolved = resolvedRequestTarget(target, node, bindings, index);
+    const resolved = resolvedRequestTarget(
+      target,
+      node,
+      bindings,
+      index,
+      requestTargetObjects(node, bindings, context),
+    );
     if (resolved !== undefined)
       addEndpoint(context, {
         node,
@@ -748,18 +879,170 @@ const addPartialNetworkEndpoint = (
   addEndpoint(context, {
     node,
     kind: "network",
-    // Partial values preserve the original expression text, byte for byte.
-    value: sourceSlice(context.source, target),
+    value: partialEndpointValue(context.source, target),
     mechanism: `call:${name}`,
     ...(authority === "candidate" ? { interpretation: "candidate" } : {}),
     resolution: "partial",
   });
+
+interface SourceEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+/**
+ * Partial values preserve the original expression text, byte for byte, except
+ * URL userinfo in its literals. That is a transport credential, which exact
+ * endpoint values already omit, so no analyzer output echoes it.
+ */
+const partialEndpointValue = (source: string, target: t.Node): string => {
+  const texts = new Map<t.StringLiteral | t.TemplateElement, string>();
+  traverseJavaScriptAst(target, {
+    enter: (node) => {
+      if (!t.isStringLiteral(node) && !t.isTemplateElement(node)) return;
+      const cooked = cookedLiteral(node);
+      if (cooked !== undefined) texts.set(node, cooked);
+    },
+  });
+  // Userinfo inside one literal goes as in an exact value.
+  const redacted = new Map(
+    [...texts].map(([node, text]) => [node, removeTransportCredentials(text)]),
+  );
+  for (const pieces of urlTextSequences(target))
+    removeSplitUserinfo(pieces, redacted);
+  const edits = [...redacted].flatMap(([node, text]): SourceEdit[] => {
+    const cooked = texts.get(node)!;
+    if (text === cooked) return [];
+    const edit = literalEdit(source, node, cooked, text);
+    return edit === undefined ? [] : [edit];
+  });
+  let value = sourceSlice(source, target);
+  const base = target.start ?? 0;
+  // Apply the last edit first so earlier offsets stay valid.
+  for (const edit of edits.sort((left, right) => right.start - left.start))
+    value = `${value.slice(0, edit.start - base)}${edit.text}${value.slice(edit.end - base)}`;
+  return value;
+};
+
+const cookedLiteral = (
+  node: t.StringLiteral | t.TemplateElement,
+): string | undefined => {
+  const cooked = t.isStringLiteral(node) ? node.value : node.value.cooked;
+  return typeof cooked === "string" ? cooked : undefined;
+};
+
+/** A literal piece of a string's text, or null for a dynamic piece. */
+type UrlTextPiece = t.StringLiteral | t.TemplateElement | null;
+
+/**
+ * The pieces that join into each string a request target spells: the
+ * target, or each property value of an options object. Only `+` operands
+ * and template parts join; a literal inside another expression, such as a
+ * computed key, is not part of the text.
+ */
+const urlTextSequences = (target: t.Node): UrlTextPiece[][] => {
+  const node = unwrapJavaScriptExpression(target).node;
+  if (t.isObjectExpression(node))
+    return node.properties.flatMap((property) =>
+      t.isObjectProperty(property) ? urlTextSequences(property.value) : [],
+    );
+  return [urlTextPieces(node)];
+};
+
+const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
+  const pending: t.Node[] = [input];
+  const pieces: UrlTextPiece[] = [];
+  while (pending.length > 0) {
+    const node = unwrapJavaScriptExpression(pending.pop()!).node;
+    if (t.isStringLiteral(node) || t.isTemplateElement(node)) {
+      pieces.push(node);
+    } else if (t.isBinaryExpression(node, { operator: "+" })) {
+      pending.push(node.right, node.left);
+    } else if (t.isTemplateLiteral(node)) {
+      // Stack order is reversed so the emitted pieces retain source order.
+      for (let index = node.quasis.length - 1; index >= 0; index--) {
+        const expression = node.expressions[index];
+        if (expression !== undefined) pending.push(expression);
+        pending.push(node.quasis[index]!);
+      }
+    } else {
+      pieces.push(null);
+    }
+  }
+  return pieces;
+};
+
+/** A literal that ends inside a URL authority, before any `@`. */
+const OPEN_AUTHORITY = /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#\\@]*$/iu;
+
+/**
+ * A literal that ends inside a URL authority, such as `"https://user:"`,
+ * leaves its userinfo open: the following pieces belong to it up to the `@`
+ * that ends it, as in `"https://user:" + "secret@" + host`. A path, query or
+ * fragment delimiter before any `@` closes the authority without userinfo,
+ * and so does a dynamic piece, whose text may hold one.
+ */
+const removeSplitUserinfo = (
+  pieces: readonly UrlTextPiece[],
+  redacted: Map<t.StringLiteral | t.TemplateElement, string>,
+): void => {
+  let open: { readonly index: number; readonly from: number } | undefined;
+  for (let index = 0; index < pieces.length; index++) {
+    const piece = pieces[index];
+    // A dynamic piece may end the authority itself, so the text after it
+    // can be a path: keep it as written.
+    const text = piece === null ? undefined : redacted.get(piece!);
+    if (text === undefined) {
+      open = undefined;
+      continue;
+    }
+    if (open !== undefined) {
+      const end = text.search(/[@/?#\\]/u);
+      if (end === -1) continue;
+      if (text[end] === "@") {
+        const first = pieces[open.index]!;
+        redacted.set(first, redacted.get(first)!.slice(0, open.from));
+        for (let between = open.index + 1; between < index; between++) {
+          const middle = pieces[between];
+          if (middle !== null && middle !== undefined) redacted.set(middle, "");
+        }
+        redacted.set(piece!, text.slice(end + 1));
+      }
+      open = undefined;
+    }
+    const current = redacted.get(piece!)!;
+    if (OPEN_AUTHORITY.test(current))
+      open = { index, from: current.indexOf("//") + "//".length };
+  }
+};
+
+/** Write one literal with new text; keep its quotes and every other byte. */
+const literalEdit = (
+  source: string,
+  node: t.StringLiteral | t.TemplateElement,
+  cooked: string,
+  text: string,
+): SourceEdit | undefined => {
+  if (typeof node.start !== "number" || typeof node.end !== "number")
+    return undefined;
+  const quoted = t.isStringLiteral(node);
+  const start = quoted ? node.start + 1 : node.start;
+  const end = quoted ? node.end - 1 : node.end;
+  // An unescaped body keeps its quotes and every other byte.
+  if (source.slice(start, end) === cooked) return { start, end, text };
+  // An escape moves the offsets, so write the literal again from its value.
+  return quoted
+    ? { start: node.start, end: node.end, text: JSON.stringify(text) }
+    : { start, end, text: text.replace(/[\\`]|\$\{/gu, "\\$&") };
+};
 
 const resolvedRequestTarget = (
   node: t.Node,
   site: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
   index: JavaScriptBindingIndex,
+  objects: RequestTargetObjects,
 ): string | undefined => {
   const reference = requestReferenceNode(node);
   // A toString result is selected before the enclosing request invocation.
@@ -771,7 +1054,17 @@ const resolvedRequestTarget = (
   const evaluated = evaluateSemanticExpression(node, bindings);
   if (evaluated.status === "literal" && typeof evaluated.value === "string")
     return evaluated.value;
-  return urlObjectRequestTarget(node, capture, bindings, index);
+  // When no object names the target, a URL object passed directly stays
+  // partial, but the string its toString() returns still names it.
+  return objects === "none" && reference === expression
+    ? undefined
+    : urlObjectRequestTarget(
+        node,
+        capture,
+        bindings,
+        index,
+        objects === "request",
+      );
 };
 
 const requestInitializerPrecedesSite = (
@@ -819,6 +1112,7 @@ const urlObjectRequestTarget = (
   site: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
   index: JavaScriptBindingIndex,
+  requestObjects: boolean,
   seen = new Set<string>(),
   isToString = false,
 ): string | undefined => {
@@ -850,15 +1144,12 @@ const urlObjectRequestTarget = (
       site,
       bindings,
       index,
+      requestObjects,
       seen,
       isToString,
     );
-  if (!isToString) {
-    const requestUrl = literalFetchRequestConstructorUrl(
-      site,
-      initialized,
-      bindings,
-    );
+  if (!isToString && requestObjects) {
+    const requestUrl = literalRequestConstructorUrl(initialized, bindings);
     if (requestUrl !== undefined) return requestUrl;
   }
   if (!t.isNewExpression(initialized)) return undefined;
@@ -903,6 +1194,50 @@ export function* finishRpcScanSteps(
   for (const rpc of context.rpcScan.finish()) {
     if (rpc !== undefined) addEndpoint(context, { kind: "network", ...rpc });
     yield;
+  }
+}
+
+/** Feed one AST node into the provider-neutral client SDK call-shape scanner. */
+export const inspectClientSdkNode = (
+  node: t.Node,
+  context: FindingContext,
+): void => {
+  context.clientSdkScan?.inspect(node);
+};
+
+/** Finalize client SDK endpoints, summaries, and deferred calls for one source. */
+export function* finishClientSdkScanSteps(
+  context: FindingContext,
+): Generator<void, void> {
+  if (context.clientSdkScan === undefined) return;
+  const result = context.clientSdkScan.finish();
+  for (const endpoint of result.endpoints) {
+    addEndpoint(context, {
+      node: endpoint.node,
+      kind: "network",
+      value: endpoint.value,
+      mechanism: endpoint.mechanism,
+      sdkProfile: endpoint.sdk_profile,
+      targetName: endpoint.target_name,
+      bindingEvidence: endpoint.binding_evidence,
+      ...(endpoint.resolution === undefined
+        ? {}
+        : { resolution: endpoint.resolution }),
+      ...(endpoint.method === undefined ? {} : { method: endpoint.method }),
+      ...(endpoint.argument_keys === undefined
+        ? {}
+        : { argumentKeys: endpoint.argument_keys }),
+    });
+    yield;
+  }
+  for (const summary of result.clientSummaries)
+    context.accumulator.sdkClients.push(summary);
+  for (const deferred of result.deferredCalls) {
+    const { offset, ...serializable } = deferred;
+    context.accumulator.deferredSdkCalls.push({
+      offset: offset ?? 0,
+      value: serializable,
+    });
   }
 }
 
@@ -1046,6 +1381,7 @@ export const addReference = (
       ...(input.loaderAuthority === undefined
         ? {}
         : { loader_authority: input.loaderAuthority }),
+      ...(input.pathBase === undefined ? {} : { path_base: input.pathBase }),
       module_key: null,
       location: range(input.node),
     },
@@ -1058,7 +1394,18 @@ export const addEndpoint = (
 ): void =>
   addLocatedFinding(context, {
     collection: context.accumulator.endpoints,
-    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`,
+    key:
+      input.sdkProfile === undefined
+        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`
+        : `endpoint\0sdk\0${JSON.stringify([
+            input.sdkProfile,
+            input.method ?? null,
+            input.resolution ?? null,
+            input.mechanism,
+            input.value,
+            input.argumentKeys ?? [],
+            input.bindingEvidence ?? null,
+          ])}`,
     node: input.node,
     value: {
       kind: input.kind,
@@ -1073,6 +1420,19 @@ export const addEndpoint = (
       ...(input.resolution === undefined
         ? {}
         : { resolution: input.resolution }),
+      ...(input.method === undefined ? {} : { method: input.method }),
+      ...(input.sdkProfile === undefined
+        ? {}
+        : { sdk_profile: input.sdkProfile }),
+      ...(input.targetName === undefined
+        ? {}
+        : { target_name: input.targetName }),
+      ...(input.argumentKeys === undefined
+        ? {}
+        : { argument_keys: input.argumentKeys }),
+      ...(input.bindingEvidence === undefined
+        ? {}
+        : { binding_evidence: input.bindingEvidence }),
       module_key: null,
       location: range(input.node),
     },
