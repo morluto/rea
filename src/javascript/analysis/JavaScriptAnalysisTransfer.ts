@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { z } from "zod";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  type ResourceConstraintRecovery,
+} from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { safeParseUtf8Json } from "../../domain/safeJson.js";
 
@@ -72,22 +76,14 @@ export const javaScriptTransferByteBudget = (
     Math.max(TRANSFER_BYTES, Math.floor(resultBudgetBytes / 8)),
   );
 
-/**
- * The record ceiling and the 2 GiB file maximum are fixed. The effective file
- * ceiling follows the parent offered result budget and can rise until that maximum.
- */
-export const javaScriptTransferCeilingRemediation = (
+/** Recovery for an effective file ceiling below the fixed maximum. */
+const effectiveTransferCeilingRemediation = (
   transferFileBytes: number | undefined,
 ): string => {
   const recordBytes = String(JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES);
   const maximumBytes = String(MAX_TRANSFER_BYTES);
   const fixed = `The ${recordBytes}-byte transfer record ceiling and the ${maximumBytes}-byte transfer file maximum have no runtime override. Raising max_heap_mb does not raise either fixed ceiling. A request that exceeds the record ceiling or that maximum fails the same way when repeated unchanged.`;
   const adjustable = `${JAVASCRIPT_PARENT_HEAP_NODE_OPTIONS} to raise the effective file ceiling up to ${maximumBytes} bytes. Selecting fewer source_paths can also raise this effective file allowance, because earlier retained results and the reserve for remaining sources reduce the offered budget. Neither change raises the record ceiling or the maximum.`;
-  if (
-    transferFileBytes !== undefined &&
-    transferFileBytes >= MAX_TRANSFER_BYTES
-  )
-    return `${fixed} The effective transfer file ceiling is the ${maximumBytes}-byte maximum. Selecting fewer source_paths does not raise the record ceiling or that maximum.`;
   const effective =
     transferFileBytes === undefined
       ? "The effective transfer file ceiling follows the parent offered result budget, which follows the CLI/MCP process heap, and can be lower than the maximum."
@@ -95,17 +91,60 @@ export const javaScriptTransferCeilingRemediation = (
   return `${fixed} ${effective} ${adjustable}`;
 };
 
-/** Reattach transfer recovery after a worker protocol frame drops remediation. */
-export const javaScriptForwardedTransferRemediation = (
+/**
+ * Recovery for the ceiling that refused a transfer. The record ceiling and the
+ * 2 GiB file maximum are fixed. Below that maximum the file ceiling follows the
+ * parent's offered result budget, which retained results and the parent heap
+ * determine, so it is measured exhaustion.
+ */
+const javaScriptTransferRecovery = (
+  recordBytes: number | undefined,
+  transferFileBytes: number | undefined,
+): ResourceConstraintRecovery => {
+  if (recordBytes !== undefined && recordBytes > FRAME_BYTES)
+    return fixedAllowanceOptions(
+      "The JavaScript transfer record allowance",
+      "bytes",
+      {
+        limit: FRAME_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Analyze a source whose largest single fact fits one record; raising max_heap_mb or the CLI/MCP process heap, or selecting fewer source_paths, does not admit this fact.",
+      },
+    );
+  if (
+    transferFileBytes !== undefined &&
+    transferFileBytes >= MAX_TRANSFER_BYTES
+  )
+    return fixedAllowanceOptions(
+      "The JavaScript transfer file allowance",
+      "bytes",
+      {
+        limit: MAX_TRANSFER_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Analyze a smaller source whose complete facts fit the file; raising max_heap_mb or the CLI/MCP process heap, or selecting fewer source_paths, does not raise this maximum.",
+      },
+    );
+  return {
+    measuredExhaustion: true,
+    remediationAction: effectiveTransferCeilingRemediation(transferFileBytes),
+  };
+};
+
+/** Reattach transfer recovery after a worker protocol frame drops it. */
+export const javaScriptForwardedTransferRecovery = (
   limits: Readonly<Record<string, JsonValue>> | null,
-): string | undefined => {
+): ResourceConstraintRecovery | undefined => {
+  const recordBytes = limits?.record_bytes;
   const transferFileBytes = limits?.transfer_file_bytes;
   if (
     typeof limits?.transfer_record_bytes !== "number" &&
     typeof transferFileBytes !== "number"
   )
     return undefined;
-  return javaScriptTransferCeilingRemediation(
+  return javaScriptTransferRecovery(
+    typeof recordBytes === "number" ? recordBytes : undefined,
     typeof transferFileBytes === "number" ? transferFileBytes : undefined,
   );
 };
@@ -150,9 +189,7 @@ const encodeTransferRecord = (
         record_bytes: size,
         transfer_bytes_at_least: previousBytes + size,
       },
-      {
-        remediationAction: javaScriptTransferCeilingRemediation(transferBytes),
-      },
+      javaScriptTransferRecovery(size, transferBytes),
     );
   return { line, size, kind: record.kind };
 };

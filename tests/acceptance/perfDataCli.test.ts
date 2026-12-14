@@ -8,6 +8,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { buildPerfRecording, perfEntry } from "../fixtures/perfData.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks exit codes and --max-identifiers. MCP checks compact tool discovery and session reuse.
 const completePerfEvidenceSchema = contractNamed(
   PERF_DATA_TOOL_CONTRACTS,
   "inspect_perf_data",

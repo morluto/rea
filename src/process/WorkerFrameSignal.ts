@@ -9,11 +9,10 @@ export class WorkerFrameSignal {
 
   wake(outcome: FrameOutcome): void {
     for (const wake of this.#waiters) wake(outcome);
-    this.clear();
   }
 
   clear(): void {
-    this.#waiters.clear();
+    this.wake("failure");
   }
 
   wait(signal: AbortSignal): Promise<FrameOutcome | "interrupted"> {

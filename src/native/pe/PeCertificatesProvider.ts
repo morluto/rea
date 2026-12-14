@@ -14,7 +14,7 @@ import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertifi
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import {
-  MAX_INSPECT_PE_CERTIFICATE_ENTRIES,
+  peCertificateEntryLimit,
   MAX_INSPECT_PE_CERTIFICATE_FILE_BYTES,
   type InspectPeCertificatesInput,
 } from "../../domain/native/peCertificates.js";
@@ -84,11 +84,6 @@ export class PeCertificatesProvider implements PeCertificatesPort {
     }
   }
 }
-
-const entryBudgetRemediation = (input: InspectPeCertificatesInput): string =>
-  input.max_entries >= MAX_INSPECT_PE_CERTIFICATE_ENTRIES
-    ? `The image exceeds the ${String(MAX_INSPECT_PE_CERTIFICATE_ENTRIES)}-entry certificate-table ceiling this operation accepts; select a smaller artifact.`
-    : `Raise max_entries above ${String(input.max_entries)} or select a smaller artifact; the limit is the caller-selected certificate entry budget.`;
 
 /** A fixed PKCS#7 decoder allowance; neither request fields nor retries raise it. */
 const decoderAllowanceFailure = (
@@ -197,13 +192,12 @@ const peCertificatesFailure = (
             },
             {
               cause: failure,
-              ...(failure.boundary === undefined ||
-              failure.boundary === "memory"
-                ? {}
-                : {
+              ...(failure.boundary === "capacity"
+                ? {
                     retryable: false,
-                    remediationAction: entryBudgetRemediation(input),
-                  }),
+                    limit: peCertificateEntryLimit(input.max_entries),
+                  }
+                : {}),
             },
           );
         return undefined;

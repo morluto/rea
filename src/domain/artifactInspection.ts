@@ -21,6 +21,7 @@ import {
 } from "./artifactGraph.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { isJavaScriptSourcePath } from "./javascript/javascriptArtifactFiles.js";
+import { isJavaScriptApplicationFormat } from "./javascript/javascriptApplicationFormats.js";
 import { admitRawBinary } from "./rawBinary.js";
 import {
   isStandaloneArtifactFormat,
@@ -700,6 +701,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
   [
     "asar",
     "javascript-bundle",
+    "hermes-bytecode",
     "mach-o-universal",
     "mach-o",
     "elf",
@@ -716,15 +718,32 @@ const directoryProbes = (
     inventory.occurrences
       .filter(
         ({ entry_kind, artifact_format }) =>
-          entry_kind !== "symlink" || artifact_format !== "javascript-bundle",
+          entry_kind !== "symlink" ||
+          !isJavaScriptApplicationFormat(artifact_format),
       )
       .map(({ artifact_format }) => artifact_format),
   );
   const members = DIRECTORY_MEMBER_FORMATS.filter((memberFormat) =>
     present.has(memberFormat),
   );
-  return uniqueOperations(members.flatMap(probesForFormat));
+  return uniqueOperations(members.flatMap(directoryMemberProbes));
 };
+
+// A lone Hermes file is not an application input, so only a directory that
+// holds one proposes the application analysis.
+const directoryMemberProbes = (
+  format: ArtifactInventoryResult["manifest"]["root_format"],
+): ArtifactInspectionResult["next_probes"] =>
+  format === "hermes-bytecode"
+    ? [
+        {
+          operation: "analyze_javascript_application",
+          rationale:
+            "Recover the application's JavaScript graph. Hermes bytecode bundles are reported as present but unanalyzed; REA recognizes them and does not decompile them.",
+          authority: "ast-static-analysis",
+        },
+      ]
+    : probesForFormat(format);
 
 const probesForFormat = (
   format: ArtifactInventoryResult["manifest"]["root_format"],
