@@ -15,6 +15,7 @@ import {
   indexSemanticOpaqueEffects,
   opaqueCodeMayRebindBinding,
   semanticReferenceEffectsAtSite,
+  semanticReferenceChangedSinceDeclaration as semanticReferenceChangedSinceDeclarationIn,
   semanticReferenceEffectsMayHaveChanged,
   semanticReadMayObserveEffect,
   semanticReferenceRoot,
@@ -229,6 +230,24 @@ const ambientRootPaths = (
   return (root) => resolver(root).paths;
 };
 
+/**
+ * Whether effects on a resolved reference, other than those inside the
+ * expression that created its object, may have changed it by `site`.
+ */
+export const semanticReferenceChangedSinceDeclaration = (
+  state: JavaScriptSemanticAnalysisState,
+  site: t.Node,
+  referenceNode: t.Node,
+  declaration: t.Node,
+): boolean =>
+  semanticReferenceChangedSinceDeclarationIn(
+    state,
+    ambientRootPaths(state),
+    site,
+    referenceNode,
+    declaration,
+  );
+
 function* indexSemanticAmbientWritesSteps(
   state: JavaScriptSemanticAnalysisState,
 ): Generator<void, void> {
@@ -254,7 +273,7 @@ function* indexAmbientWritesOnceSteps(
 }
 
 /** Index alias-aware mutation facts only for consumers that request them. */
-function* indexSemanticMemberMutationFactsSteps(
+export function* indexSemanticMemberMutationFactsSteps(
   state: JavaScriptSemanticAnalysisState,
 ): Generator<void, void> {
   if (state.memberMutationFactsComplete) return;
@@ -834,6 +853,12 @@ export interface JavaScriptElectronIdentity {
   readonly invocationPath: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly boundCallable: (callee: t.Node) =>
+    | {
+        readonly path: readonly string[];
+        readonly arguments: readonly t.CallExpression["arguments"][number][];
+      }
+    | undefined;
   readonly mayChangeAppPath: (node: t.Node) => boolean;
   readonly candidateMayChangeAppPath: (node: t.Node) => boolean;
 }
@@ -956,6 +981,20 @@ export function* indexJavaScriptElectronIdentitySteps(
       ? electronExportPath(origin.importedPath)
       : undefined;
   };
+  const intactExport = (path: readonly (string | null)[]): boolean =>
+    ELECTRON_MODULE.test(path[0] ?? "") &&
+    !writes.covers(["electron", ...path.slice(1)]);
+  const callablePath = (callee: t.Node): readonly string[] | undefined => {
+    const { root, members } = electronMemberPath(callee);
+    const exported = rootExport(root);
+    if (
+      exported !== undefined &&
+      members.every((member): member is string => member !== null) &&
+      (!collectedWrites || intactExport(["electron", ...exported, ...members]))
+    )
+      return ["electron", ...exported, ...members];
+    return undefined;
+  };
   yield* collectJavaScriptIdentityWritesSteps(
     program,
     state.erasedSyntaxNodes,
@@ -970,7 +1009,8 @@ export function* indexJavaScriptElectronIdentitySteps(
         exported === undefined
           ? (interop.intrinsicPath(root) ??
             (kind === "member"
-              ? interop.boundIntrinsic(root)?.path
+              ? (interop.boundExternalValuePath(root, callablePath) ??
+                interop.boundIntrinsic(root)?.path)
               : undefined))
           : ["electron", ...exported];
       return path === undefined ? [] : [[...path, ...members]];
@@ -984,9 +1024,6 @@ export function* indexJavaScriptElectronIdentitySteps(
     },
   );
   collectedWrites = true;
-  const intactExport = (path: readonly (string | null)[]): boolean =>
-    ELECTRON_MODULE.test(path[0] ?? "") &&
-    !writes.covers(["electron", ...path.slice(1)]);
   yield* traverseJavaScriptValueAstSteps(program, state.erasedSyntaxNodes, {
     enter: (node) => {
       if (
@@ -1026,17 +1063,10 @@ export function* indexJavaScriptElectronIdentitySteps(
   const invocationPath = (
     node: t.CallExpression | t.OptionalCallExpression,
   ): readonly string[] | undefined => {
-    const invocation = interop.intrinsicInvocation(node, (callee) => {
-      const { root, members } = electronMemberPath(callee);
-      const exported = rootExport(root);
-      if (
-        exported !== undefined &&
-        members.every((member): member is string => member !== null) &&
-        intactExport(["electron", ...exported, ...members])
-      )
-        return ["electron", ...exported, ...members];
-      return interop.intrinsicPath(callee);
-    });
+    const invocation = interop.intrinsicInvocation(
+      node,
+      (callee) => callablePath(callee) ?? interop.intrinsicPath(callee),
+    );
     return invocation?.path[0] === "electron"
       ? invocation.path.slice(1)
       : undefined;
@@ -1048,6 +1078,14 @@ export function* indexJavaScriptElectronIdentitySteps(
     exportPath: rootExport,
     candidateExportPath: candidateRootExport,
     invocationPath,
+    boundCallable: (callee) => {
+      const bound = interop.boundIntrinsic(callee, undefined, callablePath);
+      return bound?.kind === "known" &&
+        bound.path[0] === "electron" &&
+        bound.arguments !== undefined
+        ? { path: bound.path.slice(1), arguments: bound.arguments }
+        : undefined;
+    },
     mayChangeAppPath: createSemanticElectronAppPathChangeQuery(
       state,
       rootOrigin,
@@ -1214,6 +1252,7 @@ const createState = (
     escapingReferenceStores: new WeakSet(),
     retainedGlobalCallReceivers: new WeakSet(),
     escapingThrows: [],
+    projectedPropertyReadSites: new WeakSet(),
     ambientEscapes: new SemanticPropertyPathCoverage(),
     ambientEscapeEffects: [],
     ambientWriteEffects: [],
@@ -1292,14 +1331,12 @@ function* collectProgramDefinitionsSteps(
         // declaration itself has no runtime value.
         const ambientFunction =
           t.isTSDeclareFunction(node) && t.isIdentifier(node.id);
-        if (
-          !(
-            ambientNamespaceAncestry(node, state) &&
-            (ambientStructure ||
-              ambientFunction ||
-              !isErasedJavaScriptValueChild(node, parent))
-          )
-        )
+        if (!(
+          ambientNamespaceAncestry(node, state) &&
+          (ambientStructure ||
+            ambientFunction ||
+            !isErasedJavaScriptValueChild(node, parent))
+        ))
           return;
       }
       if (

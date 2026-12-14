@@ -19,9 +19,8 @@ const measureJsonValueBytes = (value: JsonValue, budget: number): number => {
   if (typeof value === "string") return jsonStringByteLength(value, budget);
   if (Array.isArray(value)) {
     let bytes = 2 + Math.max(0, value.length - 1);
-    for (const child of value) {
-      if (bytes > budget) break;
-      bytes += measureJsonValueBytes(child, budget - bytes);
+    for (let index = 0; index < value.length && bytes <= budget; index++) {
+      bytes += measureJsonValueBytes(value[index]!, budget - bytes);
     }
     return bytes;
   }
