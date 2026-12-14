@@ -1,11 +1,11 @@
-import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
-import { projectJavaScriptModuleSemantics } from "../../domain/javascript/javascriptModuleSemanticIr.js";
+import { analyzeJavaScriptSemantics } from "../../../src/domain/javascript/javascriptSemanticAnalysis.js";
+import { projectJavaScriptModuleSemantics } from "../../../src/domain/javascript/javascriptModuleSemanticIr.js";
 import {
   createJavaScriptSemanticGraphProjection,
   projectJavaScriptSemanticFileSteps,
   fitJavaScriptSemanticFileProjection,
-} from "../../application/javascript/JavaScriptSemanticGraphBuilder.js";
-import { completeSteps } from "../../../tests/support/completeSteps.js";
+} from "../../../src/application/javascript/JavaScriptSemanticGraphBuilder.js";
+import { completeSteps } from "../../support/completeSteps.js";
 import {
   lstat,
   readdir,
@@ -17,21 +17,21 @@ import {
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
-import type { JavaScriptAnalyzedSource } from "../../domain/javascript/javascriptSourceAnalysis.js";
-import { ArtifactResourceScope } from "../../resources/index.js";
-import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import type { JavaScriptAnalyzedSource } from "../../../src/domain/javascript/javascriptSourceAnalysis.js";
+import { ArtifactResourceScope } from "../../../src/resources/index.js";
+import { analyzeJavaScriptStaticSource } from "../../fixtures/javascriptStaticAnalysis.js";
 import {
   javaScriptTransferRetentionBytes,
   measureJavaScriptAnalysisTransfer,
-} from "./JavaScriptAnalysisTransfer.js";
-import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
-import { createJavaScriptSourceAnalysis } from "./JavaScriptSourceAnalysis.js";
+} from "../../../src/javascript/analysis/JavaScriptAnalysisTransfer.js";
+import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
+import { createJavaScriptSourceAnalysis } from "../../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import {
   JavaScriptSourceAnalysisCache,
   javaScriptSourceAnalysisCacheKey,
-} from "./JavaScriptSourceAnalysisCache.js";
+} from "../../../src/javascript/analysis/JavaScriptSourceAnalysisCache.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
