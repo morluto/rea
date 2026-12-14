@@ -1,11 +1,12 @@
 import { runtimeArtifactMemberCount } from "./artifactMemberCount.js";
+import { readRuntimeSetting } from "./runtimeAnalysisSettings.js";
 import {
   resolveProducerOutputBytes,
   producerOutputBytesLimit,
 } from "./producerOutputBytes.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ok, type Result } from "../domain/result.js";
 import {
   ROKU_PACKAGE_BUDGETS,
   type InspectRokuPackageInput,
@@ -25,19 +26,18 @@ export const resolveRokuPackageBudgets = (
     source: "request" as "default" | "setting" | "runtime" | "request",
   };
   if (selected.max_entries === undefined) {
-    try {
-      const inherited = runtimeArtifactMemberCount(environment);
-      count = {
-        value:
-          inherited.source === "default"
-            ? countBounds.default_value
-            : Math.min(inherited.value, countBounds.maximum),
-        source: inherited.source,
-      };
-    } catch (cause) {
-      if (cause instanceof ConfigurationError) return err(cause);
-      throw cause;
-    }
+    const inherited = readRuntimeSetting(() =>
+      runtimeArtifactMemberCount(environment),
+    );
+    if (!inherited.ok) return inherited;
+    const resolved = inherited.value;
+    count = {
+      value:
+        resolved.source === "default"
+          ? countBounds.default_value
+          : Math.min(resolved.value, countBounds.maximum),
+      source: resolved.source,
+    };
   }
   const report = resolveProducerOutputBytes(
     selected.max_report_bytes,
