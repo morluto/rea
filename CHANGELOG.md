@@ -262,6 +262,8 @@
 
 - Verify retained CLI Evidence before reusing it or refreshing its age. Report a digest mismatch and keep the rerun instructions available. [#19323](https://github.com/morluto/rea/pull/19323). Thanks @PCTEJA.
 
+- Inventory and extract SquashFS 4.0 images offline. Count decoded fragment bytes against expansion limits, including unused tails and work repeated after cache eviction. [#15722](https://github.com/morluto/rea/pull/15722). Thanks @mvanhorn.
+
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
 
 ### Highlights
