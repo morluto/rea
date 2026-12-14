@@ -20,8 +20,9 @@ The root occurrence's `format_metadata` (`kind: "romfs"`) records:
   `volume_name_hex`.
 - `full_size`, `file_size`, and `trailing_bytes`: the declared 32-bit big-endian
   filesystem size from the superblock, the observed carrier file size, and any
-  bytes following `full_size`. Non-zero `trailing_bytes` or a truncated image
-  (`file_size < full_size`) adds a limitation and leaves coverage `unknown`.
+  bytes following `full_size`. Zero padding ending at the next 1024-byte
+  boundary is verified and accepted. Other trailing bytes or a truncated image
+  (`file_size < full_size`) add a limitation and leave coverage `unknown`.
 - `superblock_checksum`: the declared 32-bit checksum word at offset `0x0c`,
   the computed 32-bit big-endian word sum over `min(512, full_size)` bytes
   (`null` when truncated inside that window), and `valid` (`computed_sum === 0`
@@ -57,6 +58,8 @@ coverage `unknown`.
   without dereferencing. `hardlink_target` names the logical path of the listed
   entry at that offset, or is `null` when the header is not a listed entry or
   the expanded path allowance was spent before the target was resolved.
+  Zero, unaligned, or out-of-range targets retain their offsets and make
+  coverage `unknown` without discarding other entries.
   Artifact comparison compares a hard link by `hardlink_target`, so a link
   moved to another file is a change, and a `null` target is unknown.
 - **Block devices, character devices, sockets, and FIFOs** (types `4` through
@@ -73,8 +76,8 @@ one stored as UTF-8 `c3a9` differ even though both read as `é`.
 
 ## Bounded work
 
-Every visited header offset is tracked in a set; cyclic `next_filehdr` or
-`spec_info` pointers, unaligned offsets, and out-of-range header offsets stop
+Every visited header offset is tracked in a set; cyclic traversal pointers,
+unaligned offsets, and out-of-range traversal header offsets stop
 the directory walk. Entries, omissions and superblock facts read before that
 point are still listed, coverage is `unknown`, and a limitation names the
 malformed pointer. A ceiling below, or `artifact_limits.expanded_bytes`, also

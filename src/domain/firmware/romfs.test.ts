@@ -311,6 +311,7 @@ describe("romfs domain parser", () => {
       );
       expect(result.ok).toBe(true);
       if (!result.ok) return;
+      expect(result.value.complete).toBe(true);
       const alias = result.value.entries.find((e) => e.path === "alias");
       expect(alias?.metadata.hardlink_target).toBeNull();
       expect(alias?.limitations).toContainEqual(
@@ -320,6 +321,44 @@ describe("romfs domain parser", () => {
       );
     }
   });
+
+  it.each([0, 1, 16, 0xfffffff0])(
+    "retains malformed hardlink target %i with unknown coverage",
+    async (targetOffset) => {
+      const built = buildRomfsImage({
+        entries: [
+          { kind: "file", name: "target", content: "x" },
+          { kind: "hardlink", name: "alias", targetOffset },
+          { kind: "file", name: "later", content: "y" },
+        ],
+      });
+      const result = await parseRomfsImage(
+        built.bytes.length,
+        bufferReader(built.bytes),
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw result.error;
+      expect(result.value.complete).toBe(false);
+      expect(result.value.entries.map((entry) => entry.path)).toEqual([
+        "target",
+        "alias",
+        "later",
+      ]);
+      const alias = result.value.entries.find(
+        (entry) => entry.path === "alias",
+      );
+      expect(alias?.specInfo).toBe(targetOffset);
+      expect(alias?.metadata.hardlink_target).toBeNull();
+      expect(
+        alias?.limitations.some((line) => line.includes("spec_info pointer")),
+      ).toBe(true);
+      expect(
+        result.value.limitations.some((line) =>
+          line.includes("invalid hardlink target"),
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("charges resolved hardlink targets to the path budget", async () => {
     const built = buildRomfsImage({
@@ -502,6 +541,118 @@ describe("romfs domain parser", () => {
     expect(utf8?.sourceName).toBe("\u00e9");
     expect(utf8?.metadata).not.toHaveProperty("source_name_bytes_hex");
   });
+
+  it("accepts only zero padding to the next 1024-byte image boundary", async () => {
+    const compact = buildRomfsImage({
+      entries: [{ kind: "file", name: "a", content: "x" }],
+    });
+    const padded = Buffer.concat([
+      compact.bytes,
+      Buffer.alloc((1024 - (compact.fullSize % 1024)) % 1024),
+    ]);
+    const nonzero = Buffer.from(padded);
+    nonzero[nonzero.length - 1] = 1;
+    const excessive = Buffer.concat([padded, Buffer.alloc(1024)]);
+    for (const [bytes, complete] of [
+      [compact.bytes, true],
+      [padded, true],
+      [nonzero, false],
+      [excessive, false],
+    ] as const) {
+      const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw result.error;
+      expect(result.value.complete).toBe(complete);
+      expect(result.value.metadata).toMatchObject({
+        full_size: compact.fullSize,
+        file_size: bytes.length,
+        trailing_bytes: bytes.length - compact.fullSize,
+      });
+      const entry = result.value.entries.find((item) => item.path === "a");
+      expect(entry).toBeDefined();
+      if (entry === undefined) throw new Error("Expected the stored file");
+      expect(
+        bytes
+          .subarray(entry.dataOffset, entry.dataOffset + entry.size)
+          .toString(),
+      ).toBe("x");
+    }
+  });
+
+  it("does not accept another zero block after an already aligned image", async () => {
+    const initial = buildRomfsImage({
+      entries: [{ kind: "file", name: "a", content: "x" }],
+    });
+    const aligned = buildRomfsImage({
+      entries: [
+        {
+          kind: "file",
+          name: "a",
+          content: Buffer.alloc(
+            1 + ((1024 - (initial.fullSize % 1024)) % 1024),
+          ),
+        },
+      ],
+    });
+    expect(aligned.fullSize % 1024).toBe(0);
+    const bytes = Buffer.concat([aligned.bytes, Buffer.alloc(1024)]);
+    const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw result.error;
+    expect(result.value.complete).toBe(false);
+    expect(
+      result.value.limitations.some((line) => line.includes("trailing byte")),
+    ).toBe(true);
+  });
+
+  it("keeps checksum failures when the carrier has valid zero padding", async () => {
+    const compact = buildRomfsImage({
+      entries: [{ kind: "file", name: "a", content: "x" }],
+      corruptSuperblockChecksum: true,
+    });
+    const bytes = Buffer.concat([
+      compact.bytes,
+      Buffer.alloc((1024 - (compact.fullSize % 1024)) % 1024),
+    ]);
+    const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw result.error;
+    expect(result.value.complete).toBe(false);
+    expect(
+      result.value.limitations.some((line) =>
+        line.includes("checksum mismatch"),
+      ),
+    ).toBe(true);
+  });
+
+  it.each(["read", "checkpoint"] as const)(
+    "preserves %s failures while verifying alignment padding",
+    async (stage) => {
+      const compact = buildRomfsImage({
+        entries: [{ kind: "file", name: "a", content: "x" }],
+      });
+      const bytes = Buffer.concat([
+        compact.bytes,
+        Buffer.alloc((1024 - (compact.fullSize % 1024)) % 1024),
+      ]);
+      const failure = new Error("Padding verification interrupted");
+      let paddingRead = false;
+      await expect(
+        parseRomfsImage(bytes.length, {
+          read: async (offset, length) => {
+            if (offset === compact.fullSize) {
+              paddingRead = true;
+              if (stage === "read") throw failure;
+            }
+            return Buffer.from(bytes.subarray(offset, offset + length));
+          },
+          checkpoint: async () => {
+            if (stage === "checkpoint" && paddingRead) throw failure;
+          },
+        }),
+      ).rejects.toBe(failure);
+    },
+  );
 
   it("records trailing bytes and truncated images with explicit limitations", async () => {
     const withTrail = buildRomfsImage({

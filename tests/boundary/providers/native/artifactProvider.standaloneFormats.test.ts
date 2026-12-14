@@ -563,7 +563,11 @@ it("inventories a synthetic Linux romfs image regardless of file extension", asy
       { kind: "character-device", name: "console", major: 5, minor: 1 },
     ],
   });
-  const path = await writeBytes("rootfs.bin", () => built.bytes)(directory);
+  const paddedBytes = Buffer.concat([
+    built.bytes,
+    Buffer.alloc((1024 - (built.fullSize % 1024)) % 1024),
+  ]);
+  const path = await writeBytes("rootfs.bin", () => paddedBytes)(directory);
   const evidence = parseEvidence(
     await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
@@ -581,6 +585,9 @@ it("inventories a synthetic Linux romfs image regardless of file extension", asy
   ).toMatchObject({
     kind: "romfs",
     volume_name: "embedded-root",
+    full_size: built.fullSize,
+    file_size: paddedBytes.length,
+    trailing_bytes: paddedBytes.length - built.fullSize,
     superblock_checksum: { valid: true, computed_sum: 0 },
     directory_count: 1,
     file_count: 1,
@@ -594,6 +601,9 @@ it("inventories a synthetic Linux romfs image regardless of file extension", asy
     text: "/etc/version",
     hex: Buffer.from("/etc/version").toString("hex"),
   });
+  expect(
+    inventory?.limitations.some((line) => line.includes("trailing byte")),
+  ).toBe(false);
   expect(
     inventory?.limitations.some((line) =>
       line.includes("omitted character-device"),

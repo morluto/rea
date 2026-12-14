@@ -28,6 +28,7 @@ export const ROMFS_MAGIC = "-rom1fs-" as const;
 export const ROMFS_SUPERBLOCK_MIN_BYTES = 16 as const;
 export const ROMFS_HEADER_BYTES = 16 as const;
 export const ROMFS_ALIGNMENT = 16 as const;
+const ROMFS_IMAGE_ALIGNMENT = 1024;
 export const ROMFS_SUPERBLOCK_CHECKSUM_BYTES = 512 as const;
 
 export const ROMFS_MAX_DIRECTORY_DEPTH = 64 as const;
@@ -465,12 +466,23 @@ export async function inventoryRomfsImage(
   }
 
   const trailingBytes = fileSize > fullSize ? fileSize - fullSize : 0;
+  const paddingBytes =
+    (ROMFS_IMAGE_ALIGNMENT - (fullSize % ROMFS_IMAGE_ALIGNMENT)) %
+    ROMFS_IMAGE_ALIGNMENT;
+  let verifiedPadding = false;
+  if (trailingBytes > 0 && trailingBytes === paddingBytes) {
+    await options.checkpoint?.(false);
+    const padding = await options.read(fullSize, trailingBytes);
+    await options.checkpoint?.(false);
+    verifiedPadding =
+      padding.length === trailingBytes && padding.every((byte) => byte === 0);
+  }
   if (fileSize < fullSize) {
     complete = false;
     limitations.push(
       `romfs image is truncated: superblock declares full_size ${String(fullSize)} bytes, but only ${String(fileSize)} bytes are present.`,
     );
-  } else if (trailingBytes > 0) {
+  } else if (trailingBytes > 0 && !verifiedPadding) {
     complete = false;
     limitations.push(
       `romfs image has ${String(trailingBytes)} trailing byte${trailingBytes === 1 ? "" : "s"} after declared full_size (${String(fullSize)}); bytes past full_size are outside the filesystem.`,
@@ -1019,15 +1031,29 @@ export async function inventoryRomfsImage(
   const pathsByHeaderOffset = new Map(
     entries.map((entry) => [entry.headerOffset, entry.path]),
   );
+  let invalidHardlinkTargetCount = 0;
   let hardlinkTargetsExhausted = false;
   let targetResolutionLimit: ParseFailureError<"limit"> | undefined;
   const budgetSpentLimitation = `romfs hardlink target was not resolved because expanded paths reached the ${String(maxPathBytes)}-byte path budget; hardlink_target is unknown.`;
   const resolvedEntries = entries.map((entry): RomfsEntry => {
     if (entry.entryType !== "hardlink") return entry;
-    const listedTarget = pathsByHeaderOffset.get(entry.specInfo) ?? null;
+    const invalidTarget = validateHeaderOffset(
+      entry.specInfo,
+      firstHeaderOffset,
+      fullSize,
+      "spec_info",
+    );
+    const listedTarget =
+      invalidTarget === undefined
+        ? (pathsByHeaderOffset.get(entry.specInfo) ?? null)
+        : null;
     let hardlinkTarget: string | null = null;
     let limitation: string | undefined;
-    if (listedTarget === null) {
+    if (invalidTarget !== undefined) {
+      invalidHardlinkTargetCount += 1;
+      complete = false;
+      limitation = `${invalidTarget.message}; hardlink_target is unknown.`;
+    } else if (listedTarget === null) {
       limitation = `romfs hardlink target header ${formatHex32(entry.specInfo)} is not a listed entry; hardlink_target is unknown.`;
     } else if (hardlinkTargetsExhausted) {
       limitation = budgetSpentLimitation;
@@ -1065,6 +1091,11 @@ export async function inventoryRomfsImage(
     };
   });
 
+  if (invalidHardlinkTargetCount > 0) {
+    limitations.push(
+      `romfs contains ${String(invalidHardlinkTargetCount)} invalid hardlink target header pointer${invalidHardlinkTargetCount === 1 ? "" : "s"}.`,
+    );
+  }
   if (invalidHeaderChecksumCount > 0) {
     limitations.push(
       `romfs contains ${String(invalidHeaderChecksumCount)} file header${invalidHeaderChecksumCount === 1 ? "" : "s"} with an invalid 32-bit word-sum checksum.`,

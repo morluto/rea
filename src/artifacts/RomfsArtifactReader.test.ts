@@ -35,6 +35,67 @@ const writeFixture = async (name: string, bytes: Buffer): Promise<string> => {
 };
 
 describe("RomfsArtifactReader", () => {
+  it("retains later files while malformed hardlink targets make coverage unknown", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "hardlink", name: "alias", targetOffset: 0 },
+        { kind: "file", name: "later", content: "kept" },
+      ],
+    });
+    const path = await writeFixture("bad-hardlink.romfs", built.bytes);
+    const reader = new RomfsArtifactReader(path);
+    let coverage: ArtifactReaderTraversal | undefined;
+    try {
+      const entries = await collectWithOptions(reader, {
+        onCoverage: (value) => {
+          coverage = value;
+        },
+      });
+      expect(coverage?.status).toBe("unknown");
+      expect(
+        coverage?.limitations.some((line) =>
+          line.includes("invalid hardlink target"),
+        ),
+      ).toBe(true);
+      const later = entries.find((entry) => entry.path === "later");
+      if (later === undefined) throw new Error("Expected the later file");
+      expect((await buffer(await reader.open(later))).toString()).toBe("kept");
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("reports complete coverage and exact bytes for a padded carrier", async () => {
+    const compact = buildRomfsImage({
+      entries: [{ kind: "file", name: "a", content: "x" }],
+    });
+    const bytes = Buffer.concat([
+      compact.bytes,
+      Buffer.alloc((1024 - (compact.fullSize % 1024)) % 1024),
+    ]);
+    const path = await writeFixture("padded.romfs", bytes);
+    const reader = new RomfsArtifactReader(path);
+    let coverage: ArtifactReaderTraversal | undefined;
+    try {
+      const entries = await collectWithOptions(reader, {
+        onCoverage: (value) => {
+          coverage = value;
+        },
+      });
+      expect(coverage).toEqual({ status: "complete", limitations: [] });
+      expect(reader.formatMetadata()).toMatchObject({
+        full_size: compact.fullSize,
+        file_size: bytes.length,
+        trailing_bytes: bytes.length - compact.fullSize,
+      });
+      const entry = entries.find((item) => item.path === "a");
+      if (entry === undefined) throw new Error("Expected the stored file");
+      expect((await buffer(await reader.open(entry))).toString()).toBe("x");
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("inventories directories, files, symlinks, hardlinks, omits special nodes, and extracts exact bytes", async () => {
     const built = buildRomfsImage({
       volumeName: "firmware-rootfs",
