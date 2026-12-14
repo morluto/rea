@@ -32,3 +32,30 @@ it("does not start file work with an exhausted budget", async () => {
     deadline.release();
   }
 });
+
+it("rearms an early timer and interrupts stalled work at the deadline", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const now = vi.spyOn(performance, "now").mockReturnValue(100);
+  const deadline = fileDeadline(undefined, 500);
+  try {
+    const settled = vi.fn();
+    const pending = deadline.run(() => new Promise<void>(() => {}));
+    void pending.then(settled);
+    now.mockReturnValue(599);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(settled).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+
+    now.mockReturnValue(600);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({
+      status: "interrupted",
+      by: "deadline",
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    deadline.release();
+    now.mockRestore();
+    vi.useRealTimers();
+  }
+});
