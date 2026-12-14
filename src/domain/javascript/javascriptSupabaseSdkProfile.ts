@@ -1,7 +1,10 @@
 import * as t from "@babel/types";
 
 import { uniqueSorted } from "../canonicalOrdering.js";
-import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
+import {
+  completeSemanticSteps,
+  javaScriptBindingIdentifiers,
+} from "./javascriptSemanticTraversal.js";
 import { opaqueCodeMayRebindBinding } from "./javascriptSemanticEffectLog.js";
 import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedReferences.js";
 import {
@@ -1194,9 +1197,9 @@ export const createSupabaseSdkScan = (
       const sourceSpecifier = node.source?.value;
       if (t.isVariableDeclaration(node.declaration)) {
         for (const declarator of node.declaration.declarations) {
-          for (const identifier of Object.values(
-            t.getBindingIdentifiers(declarator.id),
-          )) {
+          for (const identifier of javaScriptBindingIdentifiers(
+            declarator.id,
+          ).values()) {
             const fact = resolveBindingClient(identifier);
             if (fact !== undefined) recordExport(identifier.name, fact);
             else {
