@@ -38,6 +38,8 @@
 
 ### Fixes
 
+- Track CommonJS module-wrapper exposure through getter reads and external property stores while preserving local member-write precision. [#15021](https://github.com/morluto/rea/pull/15021). Thanks @cyanseek.
+
 - Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
 
 - Point JSON authentication heap failures to the REA process heap and its Node.js launch options. [#10153](https://github.com/morluto/rea/pull/10153). Thanks @box-grok.
