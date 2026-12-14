@@ -488,7 +488,7 @@ it("retains PostgREST operand evidence after the final row disappears", () => {
         role: "filter",
         field: "field",
         syntax: "postgrest",
-        observed_types,
+        observed_types: Array.from(observed_types),
       },
     }) as const;
   for (const [types, value] of [

@@ -31,7 +31,7 @@ export type QueryParameter =
       readonly role: "filter";
       readonly field: string;
       readonly syntax?: "postgrest";
-      readonly observed_types?: readonly PostgrestObservedType[];
+      readonly observed_types?: PostgrestObservedType[];
     }
   | { readonly role: "search"; readonly fields: string[] }
   | { readonly role: "sort"; readonly syntax?: "postgrest" }
