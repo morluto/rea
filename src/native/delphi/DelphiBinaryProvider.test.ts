@@ -599,15 +599,16 @@ it.each([false, true])(
       expect(partial.forms.items).toEqual([]);
       expect(partial.forms.coverage.status).toBe("partial");
       if (failCleanup) {
-        expect(result.error).toMatchObject({
-          cleanupIncomplete: true,
-          diagnostics: {
-            primary_error: {
-              message: expect.stringContaining(
-                "Fixture form-signature read failed",
-              ),
+        expect(result.error.cleanupIncomplete).toBe(true);
+        expect(result.error.diagnostics).toMatchObject({
+          primary_error: {
+            code: "artifact_operation_failed",
+            details: {
+              reason: "io",
+              detail: "Fixture form-signature read failed",
             },
           },
+          cleanup_error: { code: "cleanup_incomplete" },
         });
       }
     } finally {
