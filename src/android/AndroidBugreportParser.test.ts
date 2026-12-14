@@ -56,6 +56,7 @@ it("reads the version, header, section index, service dumps and member roles", a
   const report = await parse(await androidBugreportFixture());
   expect(report.format_version).toBe("2.0");
   expect(report.main_report).toEqual({
+    name: REPORT,
     path: REPORT,
     bytes: Buffer.byteLength(TEXT),
     lines: TEXT.split("\n").length - 1,
@@ -311,6 +312,45 @@ it("marks coverage partial and names a header field cut at max_line_bytes", asyn
   );
   expect(raised.header?.kernel).toBe(kernel.slice("Kernel: ".length));
   expect(raised.coverage.status).toBe("complete");
+});
+
+it("names a header field printed with undecodable bytes and marks coverage partial", async () => {
+  const text = Buffer.from(TEXT);
+  const at =
+    text.indexOf(Buffer.from("Build: BUILD.1")) + "Build: BUILD".length;
+  // Replace the "." of BUILD.1 with a byte that is not valid UTF-8.
+  text[at] = 0xff;
+  const report = await parse(await androidBugreportFixture({ report: text }));
+  expect(report.header).toMatchObject({ build: null, sdk_version: "36" });
+  expect(report.sections).toHaveLength(4);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(
+    BUGREPORT_LIMITATIONS.undecodableHeaderFields(["build"]),
+  );
+});
+
+it("reports the main report under the inventory's path rules and keeps its stored name", async () => {
+  // Decomposed e-acute, a literal backslash and a leading ./ in the stored name.
+  const stored = "./bugreport-cafe\u0301\\x.txt";
+  const report = await parse(
+    await androidBugreportFixture({
+      members: {
+        [REPORT]: null,
+        [stored]: TEXT,
+        "main_entry.txt": "bugreport-cafe\u0301\\x.txt\n",
+      },
+    }),
+  );
+  expect(report.main_report).toMatchObject({
+    name: stored,
+    // NFC, ./ removed, backslash literal: inspect_artifact's logical_path.
+    path: "bugreport-caf\u00e9\\x.txt",
+    selected_by: "main-entry",
+  });
+  expect(
+    report.contents.find(({ role }) => role === "main-report"),
+  ).toMatchObject({ name: stored, path: "bugreport-caf\u00e9\\x.txt" });
+  expect(report.sections).toHaveLength(4);
 });
 
 it("refuses a report above max_report_bytes with its declared size", async () => {

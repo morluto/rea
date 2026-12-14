@@ -43,7 +43,11 @@ The inline Evidence result contains the artifact path, SHA-256, and byte length.
 absent or cannot be read.
 
 `main_report` names the dumpstate text report that was scanned, its expanded
-byte length and line count, and how it was selected. `main-entry` means the
+byte length and line count, and how it was selected. `name` is the member's
+name as stored in the ZIP. `path` is its logical path under the artifact
+inventory's rules (leading `./` removed, Unicode NFC, backslashes kept as
+ordinary characters), so it equals the `logical_path` that `inspect_artifact`
+reports for the same member. `main-entry` means the
 archive's `main_entry.txt` named it. `single-candidate` means `main_entry.txt`
 was not usable and exactly one `bugreport-*.txt` member sits at the archive
 root. Otherwise `main_report` is `null`, nothing is scanned, coverage is
@@ -52,7 +56,10 @@ root. Otherwise `main_report` is `null`, nothing is scanned, coverage is
 `header` reports the fields dumpstate prints before its first section, as
 printed: `dumpstate_time`, `build`, `build_fingerprint`, `bootloader`, `radio`,
 `network`, `sdk_version`, `kernel`, `uptime`, `format_version` and
-`dumpstate_info`. A field that was not printed is `null`. The kernel command
+`dumpstate_info`. A field that was not printed is `null`. A field printed with
+bytes that are not valid UTF-8 is also `null` and named in a limitation, with
+`partial` coverage; no substituted character is stored as if the device had
+written it. The kernel command
 line and boot configuration are not copied into the header; they remain in the
 report text.
 
@@ -72,7 +79,8 @@ A service dump ends at the next service dump or section heading.
 heading still waiting for one. dumpstate prints these for work that writes no
 section of its own, such as `DUMPSYS CRITICAL PROTO` or `for_each_pid`.
 
-`contents` lists file ZIP members with the stored ZIP `name`, a logical `path`,
+`contents` lists file ZIP members with the stored ZIP `name`, a logical `path`
+under the same inventory rules,
 uncompressed and compressed sizes, an `encrypted` flag, and a `path`-derived
 `role`:
 

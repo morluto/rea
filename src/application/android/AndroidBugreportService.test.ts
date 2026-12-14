@@ -19,6 +19,7 @@ const report: AndroidBugreport = {
   },
   format_version: "2.0",
   main_report: {
+    name: "bugreport-device.txt",
     path: "bugreport-device.txt",
     bytes: 48,
     lines: 4,

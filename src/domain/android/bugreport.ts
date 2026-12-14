@@ -83,10 +83,6 @@ export const ANDROID_BUGREPORT_ENTRY_ROLES = [
 export type AndroidBugreportEntryRole =
   (typeof ANDROID_BUGREPORT_ENTRY_ROLES)[number];
 
-/** Logical ZIP path with unified separators and without a leading `./`. */
-export const androidBugreportLogicalPath = (name: string): string =>
-  name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
-
 /**
  * Naming convention for one logical member path. `mainReport` is the path the
  * archive's own `main_entry.txt` (or a single candidate) selected, if any.
@@ -293,7 +289,11 @@ const extent = {
 const contentSchema = z.strictObject({
   /** ZIP member name as stored in the archive. */
   name: text,
-  /** Name with separators normalized and leading `./` removed; drives role and lookup. */
+  /**
+   * The member's logical path under the artifact inventory's rules (leading
+   * `./` removed, NFC, backslashes literal), so it equals inspect_artifact's
+   * logical_path for the same member. Drives role and lookup.
+   */
   path: text,
   uncompressed_size: count.nullable(),
   compressed_size: count.nullable(),
@@ -309,6 +309,9 @@ export const androidBugreportSchema = z.strictObject({
   ),
   main_report: z
     .strictObject({
+      /** ZIP member name as stored in the archive. */
+      name: text,
+      /** The member's logical path; equals inspect_artifact's logical_path. */
       path: text,
       bytes: count,
       lines: count,

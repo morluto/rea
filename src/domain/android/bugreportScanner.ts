@@ -1,3 +1,5 @@
+import { isUtf8 } from "node:buffer";
+
 import { Budget } from "../budget.js";
 import { decodeLimit } from "../parseFailure.js";
 import {
@@ -25,6 +27,8 @@ export interface AndroidBugreportScan {
   readonly truncatedMarkerLines: number;
   /** Header fields whose line was cut at the line budget, so they were not read. */
   readonly truncatedHeaderFields: (keyof Header)[];
+  /** Header fields whose only printed value is not valid UTF-8, so they were not read. */
+  readonly undecodableHeaderFields: (keyof Header)[];
   /** Recognized markers whose text was not valid UTF-8. */
   readonly undecodableMarkerLines: number;
   /** dumpsys duration lines naming no service dump still awaiting one. */
@@ -77,6 +81,7 @@ export class AndroidBugreportScanner {
   #currentService: Service | undefined;
   #truncatedMarkerLines = 0;
   readonly #truncatedHeaderFields = new Set<keyof Header>();
+  readonly #undecodableHeaderFields = new Set<keyof Header>();
   #undecodableMarkerLines = 0;
   #unmatchedServiceDurations = 0;
 
@@ -122,6 +127,9 @@ export class AndroidBugreportScanner {
       bytes: this.#lineStart,
       truncatedMarkerLines: this.#truncatedMarkerLines,
       truncatedHeaderFields: [...this.#truncatedHeaderFields],
+      undecodableHeaderFields: [...this.#undecodableHeaderFields].filter(
+        (field) => this.#header[field] === null,
+      ),
       undecodableMarkerLines: this.#undecodableMarkerLines,
       unmatchedServiceDurations: this.#unmatchedServiceDurations,
     };
@@ -138,12 +146,17 @@ export class AndroidBugreportScanner {
       first === 0x44 /* D */ ||
       !this.#sections.length
     )
-      this.#readLine(this.#line.toString("utf8", 0, held), truncated);
+      this.#readLine(
+        this.#line.toString("utf8", 0, held),
+        truncated,
+        // Validity is decided on the bytes, before decoding substitutes any.
+        truncated || isUtf8(this.#line.subarray(0, held)),
+      );
     this.#lineStart += this.#lineBytes + terminator;
     this.#lineBytes = 0;
   }
 
-  #readLine(raw: string, truncated: boolean): void {
+  #readLine(raw: string, truncated: boolean, valid: boolean): void {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (truncated) {
       if (MARKER_PREFIXES.some((prefix) => line.startsWith(prefix)))
@@ -158,10 +171,10 @@ export class AndroidBugreportScanner {
     }
     const marker = androidBugreportMarker(line);
     if (marker === undefined) {
-      if (this.#sections.length === 0) this.#readHeaderLine(line);
+      if (this.#sections.length === 0) this.#readHeaderLine(line, valid);
       return;
     }
-    if (line.includes("�")) this.#undecodableMarkerLines += 1;
+    if (!valid) this.#undecodableMarkerLines += 1;
     const at = { line: this.#lines, byte_offset: this.#lineStart };
     switch (marker.kind) {
       case "section": {
@@ -226,9 +239,15 @@ export class AndroidBugreportScanner {
     return colon === -1 ? undefined : HEADER_KEYS.get(line.slice(0, colon));
   }
 
-  #readHeaderLine(line: string): void {
+  #readHeaderLine(line: string, valid: boolean): void {
     const field = this.#headerFieldOf(line);
     if (field === undefined || this.#header[field] !== null) return;
+    // A value with undecodable bytes is not the device's text; leave the
+    // field unread and name it. Keys are ASCII, so the field is still known.
+    if (!valid) {
+      this.#undecodableHeaderFields.add(field);
+      return;
+    }
     if (field === "dumpstate_time") {
       this.#header.dumpstate_time =
         line.slice(DUMPSTATE_TIME.length).trim() || null;

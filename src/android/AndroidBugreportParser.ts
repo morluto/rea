@@ -3,7 +3,6 @@ import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import {
   ANDROID_BUGREPORT_FORMAT,
   androidBugreportEntryRole,
-  androidBugreportLogicalPath,
   isAndroidBugreportReportName,
   type AndroidBugreport,
   type InspectAndroidBugreportInput,
@@ -12,6 +11,7 @@ import {
   AndroidBugreportScanner,
   type AndroidBugreportScan,
 } from "../domain/android/bugreportScanner.js";
+import { logicalPathNfc } from "../domain/artifactIdentity.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
 import { joinCoverageStatus } from "../domain/coverage.js";
 import {
@@ -36,6 +36,7 @@ import {
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
+  withoutCurrentDirectoryPrefix,
   zipMemberSize,
 } from "../resources/index.js";
 
@@ -71,6 +72,8 @@ export const BUGREPORT_LIMITATIONS = {
     `${String(lines)} line(s) that begin like a marker are longer than the ${String(budget)}-byte max_line_bytes budget and were not indexed; raise max_line_bytes to read them.`,
   truncatedHeaderFields: (fields: readonly string[], budget: number): string =>
     `Header field(s) ${fields.join(", ")} are printed on a line longer than the ${String(budget)}-byte max_line_bytes budget and were not read; raise max_line_bytes to read them.`,
+  undecodableHeaderFields: (fields: readonly string[]): string =>
+    `Header field(s) ${fields.join(", ")} are printed with bytes that are not valid UTF-8 and were not read; the bytes remain in the report.`,
   undecodableMarkers: (lines: number): string =>
     `${String(lines)} indexed marker line(s) are not valid UTF-8; undecodable bytes appear as U+FFFD in their titles.`,
   unmatchedServiceDurations: (lines: number): string =>
@@ -95,8 +98,18 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
 
 interface InventoriedMember {
   readonly entry: FileEntry;
+  /** ZIP member name as stored in the archive. */
+  readonly name: string;
   readonly path: string;
 }
+
+/**
+ * A member's logical path under the artifact inventory's rules, so a path
+ * reported here is the `logical_path` inspect_artifact gives the same member:
+ * leading `./` removed, NFC, trailing slashes dropped, backslashes literal.
+ */
+const inventoryLogicalPath = (name: string): string =>
+  logicalPathNfc(withoutCurrentDirectoryPrefix(name)).replace(/\/+$/u, "");
 
 /** Scan the main report's expanded bytes as a stream; nothing is retained. */
 const scanReport = async (
@@ -228,12 +241,12 @@ export const parseAndroidBugreport = async (
     );
     limitations.push(...listing.limitations);
 
-    const files: (InventoriedMember & { readonly name: string })[] = [];
+    const files: InventoriedMember[] = [];
     const membersByPath = new Map<string, InventoriedMember[]>();
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const name = zipEntryPath(entry);
-      const path = androidBugreportLogicalPath(name);
+      const path = inventoryLogicalPath(name);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(`ZIP member ${JSON.stringify(name)}: ${limitation}`);
@@ -298,7 +311,7 @@ export const parseAndroidBugreport = async (
         }
       | undefined;
     if (mainEntry !== null) {
-      const named = androidBugreportLogicalPath(mainEntry);
+      const named = inventoryLogicalPath(mainEntry);
       if (!membersByPath.has(named))
         limitations.push(BUGREPORT_LIMITATIONS.mainEntryMissing(mainEntry));
       const member = usableMember(named);
@@ -348,6 +361,12 @@ export const parseAndroidBugreport = async (
             input.max_line_bytes,
           ),
         );
+      if (scan.undecodableHeaderFields.length > 0)
+        limitations.push(
+          BUGREPORT_LIMITATIONS.undecodableHeaderFields(
+            scan.undecodableHeaderFields,
+          ),
+        );
       if (scan.undecodableMarkerLines > 0)
         limitations.push(
           BUGREPORT_LIMITATIONS.undecodableMarkers(scan.undecodableMarkerLines),
@@ -365,7 +384,8 @@ export const parseAndroidBugreport = async (
     const indexed =
       scan !== undefined &&
       scan.truncatedMarkerLines === 0 &&
-      scan.truncatedHeaderFields.length === 0;
+      scan.truncatedHeaderFields.length === 0 &&
+      scan.undecodableHeaderFields.length === 0;
 
     return {
       artifact: {
@@ -378,6 +398,7 @@ export const parseAndroidBugreport = async (
         selected === undefined || scan === undefined
           ? null
           : {
+              name: selected.member.name,
               path: selected.member.path,
               bytes: scan.bytes,
               lines: scan.lines,

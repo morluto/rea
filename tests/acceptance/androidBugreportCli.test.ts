@@ -144,6 +144,54 @@ cliTest(
 );
 
 cliTest(
+  "reports the main report under the same logical_path the artifact inventory gives it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-bugreport-inventory-path-");
+    const path = join(root, "bugreport.zip");
+    // A decomposed e-acute and a leading ./ in the stored member name.
+    const stored = "./bugreport-cafe\u0301.txt";
+    await writeFile(
+      path,
+      await androidBugreportFixture({
+        members: {
+          [REPORT]: null,
+          [stored]: TEXT,
+          "main_entry.txt": "bugreport-cafe\u0301.txt\n",
+        },
+      }),
+    );
+    const indexed = await cli.run({
+      arguments: ["inspect-android-bugreport", path, "--json"],
+    });
+    expect(indexed.exitCode, indexed.stderr).toBe(0);
+    const report = completeEvidenceSchema.parse(indexed.json).normalized_result
+      .main_report;
+    expect(report).toMatchObject({ name: stored, selected_by: "main-entry" });
+    const inventory = await cli.run({
+      arguments: ["inspect-artifact", path, "--json", "--detail", "complete"],
+    });
+    expect(inventory.exitCode, inventory.stderr).toBe(0);
+    const logicalPaths: string[] = [];
+    const collect = (value: unknown): void => {
+      if (Array.isArray(value)) value.forEach(collect);
+      else if (typeof value === "object" && value !== null) {
+        const record = value as Record<string, unknown>;
+        if (
+          typeof record.occurrence_id === "string" &&
+          typeof record.logical_path === "string"
+        )
+          logicalPaths.push(record.logical_path);
+        Object.values(record).forEach(collect);
+      }
+    };
+    collect(inventory.json);
+    // The documented lookup: an inventory entry whose logical_path is the path.
+    expect(logicalPaths).toContain(report?.path);
+    expect(report?.path).toBe("bugreport-caf\u00e9.txt");
+  },
+);
+
+cliTest(
   "names max_records and its range when the report has more sections and service dumps",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-bugreport-record-budget-");

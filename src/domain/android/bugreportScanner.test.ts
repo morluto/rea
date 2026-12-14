@@ -72,6 +72,8 @@ it("indexes header fields, sections, service dumps and durations with exact exte
     lines: REPORT.length,
     bytes: Buffer.byteLength(TEXT),
     truncatedMarkerLines: 0,
+    truncatedHeaderFields: [],
+    undecodableHeaderFields: [],
     undecodableMarkerLines: 0,
     unmatchedServiceDurations: 0,
   });
@@ -226,6 +228,35 @@ it("pairs a duration with the newest heading of that name still waiting", () => 
     { title: "T", seconds: 3, line: 5 },
   ]);
   expect(result.unmatchedServiceDurations).toBe(1);
+});
+
+it("leaves a header field unread when its value is not valid UTF-8, and names it", () => {
+  const result = scan(
+    Buffer.concat([
+      Buffer.from("== dumpstate: 2026-01-02 03:04:05\nBuild: BUILD"),
+      Buffer.from([0xff]),
+      Buffer.from("\nKernel: Linux\nBootloader: bad"),
+      Buffer.from([0xc3]),
+      Buffer.from("\nBootloader: later-valid\n------ A ------\n"),
+    ]),
+  );
+  // The undecodable Build value is not stored with a substituted character.
+  expect(result.header).toMatchObject({
+    build: null,
+    kernel: "Linux",
+    // A later valid line for the same field is read.
+    bootloader: "later-valid",
+  });
+  expect(result.undecodableHeaderFields).toEqual(["build"]);
+  expect(result.undecodableMarkerLines).toBe(0);
+});
+
+it("does not count a heading that contains a literal U+FFFD as undecodable", () => {
+  const result = scan("Build: B\uFFFD\n------ A\uFFFD ------\n");
+  expect(result.header?.build).toBe("B\uFFFD");
+  expect(result.sections).toMatchObject([{ title: "A\uFFFD" }]);
+  expect(result.undecodableMarkerLines).toBe(0);
+  expect(result.undecodableHeaderFields).toEqual([]);
 });
 
 it("counts an indexed marker whose title is not valid UTF-8", () => {
