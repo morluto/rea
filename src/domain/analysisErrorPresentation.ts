@@ -291,6 +291,11 @@ export const analysisErrorRemediationAction = (
     return "Correct the reported load argument (format, architecture, architecture_variant, entry_point, base_address, or vector_table_address) and retry.";
   if (
     error instanceof BinaryTargetError &&
+    error.constraint === "target_in_use"
+  )
+    return "Wait for the file to become available or select a readable copy, then retry.";
+  if (
+    error instanceof BinaryTargetError &&
     error.constraint === "file_format_rejected"
   )
     return "Review the reported file-format reason and select a supported, well-formed target.";

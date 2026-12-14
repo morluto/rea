@@ -312,6 +312,7 @@ const BINARY_TARGET_CLASSIFICATIONS = {
   wasm_requires_static_inspection:
     unavailableBinaryTarget("unsupported_target"),
   file_format_rejected: unavailableBinaryTarget("unsupported_target"),
+  target_in_use: classified("target_unavailable", "unavailable", "same_call"),
   load_selection_rejected: classified(
     "invalid_request",
     "invalid_input",
