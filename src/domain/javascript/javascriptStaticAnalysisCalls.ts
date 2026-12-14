@@ -1357,7 +1357,7 @@ export const addEndpoint = (
   const resolution = sanitized === null ? "partial" : input.resolution;
   addLocatedFinding(context, {
     collection: context.accumulator.endpoints,
-    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${resolution ?? "exact"}\0${value}`,
+    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`,
     node: input.node,
     value: {
       kind: input.kind,
@@ -1366,7 +1366,9 @@ export const addEndpoint = (
       ...(input.interpretation === undefined
         ? {}
         : { interpretation: input.interpretation }),
-      ...(resolution === undefined ? {} : { resolution }),
+      ...(input.resolution === undefined
+        ? {}
+        : { resolution: input.resolution }),
       module_key: null,
       location: range(input.node),
     },
