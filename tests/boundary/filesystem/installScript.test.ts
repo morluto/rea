@@ -242,6 +242,21 @@ describe("installer PATH report", () => {
     );
     expect(result.stderr).toBe("");
   });
+
+  it("reports an earlier rea installation that shadows the new command", async () => {
+    const fixture = await createFixture();
+    const oldRea = join(fixture.bin, "rea");
+    await executable(oldRea, "printf '0.2.0\\n'");
+    const installDirectory = join(fixture.home, ".local/bin");
+    const result = await runInstaller(
+      fixture,
+      ["--version", "0.3.0", "--no-setup"],
+      { PATH: [fixture.bin, installDirectory].join(delimiter) },
+    );
+    expect(result.stdout).toContain("REA 0.3.0 is installed");
+    expect(result.stdout).toContain("NOTE: bare rea resolves to " + oldRea);
+    expect(result.stderr).toBe("");
+  });
 });
 
 describe("installer TTY fallback", () => {
