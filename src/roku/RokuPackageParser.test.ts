@@ -595,7 +595,7 @@ it("keeps irrelevant parentheses out of the retained report", () => {
       "source/a.brs",
       text,
       text.length,
-      new RokuReportBudget(Buffer.byteLength(JSON.stringify(file))),
+      new RokuReportBudget(256),
     ),
   ).toEqual(file);
   expect(file.observe_field).toEqual([]);
