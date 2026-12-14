@@ -74,8 +74,11 @@ export class PendingOperations<Key, Value> {
 
   /** Fail every active operation while releasing all timers and listeners. */
   failAll(valueFor: (key: Key) => Value): void {
-    for (const key of this.#pending.keys())
-      this.#finish(key, () => valueFor(key));
+    // Projection can register a retry or replace a sibling under the same key.
+    const batch = Array.from(this.#pending);
+    for (const [key, entry] of batch)
+      if (this.#pending.get(key) === entry)
+        this.#finish(key, () => valueFor(key));
   }
 
   #finish(key: Key, project: () => Value): boolean {
