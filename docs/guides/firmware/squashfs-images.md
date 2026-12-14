@@ -103,7 +103,7 @@ Extended attributes and the export table are not decoded.
 
 ## Verification scope
 
-Source and compiled CLI/MCP tests cover images synthesized in the
+Source and compiled MCP tests cover images synthesized in the
 `mksquashfs` layout with gzip, Zstandard and LZ4 compression: nested
 directories, data blocks, sparse blocks, fragment tails, files stored without
 fragments, extended file inodes, hard links, symlinks with non-UTF-8 targets,

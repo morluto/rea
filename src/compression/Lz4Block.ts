@@ -29,5 +29,6 @@ export const decodeLz4Block = async (
   );
   if (output.length !== expected)
     rejectLz4("LZ4 decoded length disagrees with its declaration");
+  assertArtifactReadActive(signal);
   return output;
 };

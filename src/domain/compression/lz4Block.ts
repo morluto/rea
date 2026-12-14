@@ -16,6 +16,7 @@ export const decodeLz4BlockWithin = async (
   capacity: number,
   assertActive?: () => void,
 ): Promise<Buffer> => {
+  assertActive?.();
   const output = Buffer.alloc(capacity);
   let read = 0,
     write = 0,
