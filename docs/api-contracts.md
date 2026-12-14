@@ -43,7 +43,8 @@ state and unknown reason remain. The other collections are
 
 Query a retained result with `inspect_analysis_view`, using the same view and
 `source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
-parent ID from `normalized_result.parent_evidence_id`, not the summary's own ID.
+parent ID from `normalized_result.parent_evidence_id`. The summary's own ID
+selects the same parent, except in `evidence-json`, which reads the summary.
 These pages use immutable retained facts without rereading the specification.
 Complete Evidence remains available through `get_evidence_bundle`.
 
