@@ -11,6 +11,12 @@ import {
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
+/**
+ * Fixed estimate for one retained `{name, value}` property attribute object.
+ * A type encoding of many comma tokens retains one object per token.
+ */
+const PROPERTY_ATTRIBUTE_OBJECT_BYTES = 64;
+
 /** Presence of an undecoded `_classProperties` pointer slot. */
 export type UndecodedClassPropertyList =
   | { readonly kind: "absent" }
@@ -191,8 +197,14 @@ export const readObjcPropertyList = (
               decoded.property.type_encoding,
               decoded.property.getter,
               decoded.property.setter,
+              ...decoded.property.attributes.flatMap(({ name, value }) => [
+                name,
+                value,
+              ]),
             ],
-          ),
+          ) +
+            decoded.property.attributes.length *
+              PROPERTY_ATTRIBUTE_OBJECT_BYTES,
         )
       )
         break;

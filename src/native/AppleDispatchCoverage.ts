@@ -5,6 +5,7 @@ import type {
   FacetDecodeFacts,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import type { DispatchRepresentationFamily } from "./AppleSwiftDispatchFacets.js";
+import { formatRepresentationStopReason } from "./AppleSwiftDispatchFacets.js";
 
 const describeFixups = (fixups: PointerFixups): string => {
   const descriptions: string[] = [];
@@ -65,7 +66,10 @@ export const pushDispatchCoverage = (input: {
     family: DispatchRepresentationFamily,
   ): string | null =>
     representation.stopped.includes(family)
-      ? `max_representation_bytes_reached (max_representation_bytes ${String(representation.allowanceBytes)}; raise it, at most ${String(representation.maximumBytes)})`
+      ? formatRepresentationStopReason(
+          representation.allowanceBytes,
+          representation.maximumBytes,
+        )
       : null;
   const classRecords: string[] = [];
   let decodedClasses = 0;
@@ -125,11 +129,17 @@ export const pushDispatchCoverage = (input: {
   const relativePointerRepresentationReason = representationReason(
     "binary_relative_pointers",
   );
+  // The Objective-C scans stop when their family stops, so relative pointers
+  // from unscanned classes are never examined: this facet cannot be complete.
+  const objcScanCutReason = representationReason(
+    "objc_class_method_ivar_metadata",
+  );
   const relativePointerReasons = [
     ...(truncated || objcClassListScanTruncated ? ["max_records_reached"] : []),
     ...(relativePointerRepresentationReason === null
       ? []
       : [relativePointerRepresentationReason]),
+    ...(objcScanCutReason === null ? [] : [objcScanCutReason]),
     ...(hasUnresolvedRelativePointers
       ? ["relative_pointer_targets_unresolved"]
       : []),
@@ -258,12 +268,16 @@ export const pushDispatchCoverage = (input: {
   const vtablesRepresentationReason = representationReason(
     "swift_class_vtable_descriptors",
   );
+  // Vtable slots are visited through nominal-type discovery; when that
+  // discovery stops, the vtable facet cannot claim completeness either.
+  const declarationsCutReason = representationReason("swift_declarations");
   const vtablesReasons = [
     ...vtables.issues.map(formatIssue),
     ...(truncated ? ["max_records_reached"] : []),
     ...(vtablesRepresentationReason === null
       ? []
       : [vtablesRepresentationReason]),
+    ...(declarationsCutReason === null ? [] : [declarationsCutReason]),
     ...(hasUnresolvedVtableSlot ? ["vtable_implementations_unresolved"] : []),
   ];
   result.coverage.push({

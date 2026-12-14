@@ -4310,6 +4310,69 @@ describe("Retained-representation byte budget", () => {
     expect(coverage?.reason).toContain("max_representation_bytes_reached");
   });
 
+  it("keeps a stopped family stopped when later rows of it would fit", () => {
+    // The first ivar copies the long shared type encoding and fails; the two
+    // following ivars copy the one-character encoding and would fit the
+    // remaining allowance, but the family already stopped.
+    const page = fixture();
+    const bytes = Buffer.alloc(page.length + sharedTypeEncoding.length + 1);
+    page.copy(bytes);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+    bytes.writeUInt32LE(3, 0x504);
+    for (const [index, entry] of [0x508, 0x528, 0x548].entries()) {
+      bytes.writeBigUInt64LE(base + 0x580n, entry);
+      bytes.writeBigUInt64LE(
+        base + BigInt([0x5a0, 0x6a0, 0x6b0][index]!),
+        entry + 8,
+      );
+      bytes.writeBigUInt64LE(
+        base + BigInt(index === 0 ? page.length : 0x5c0),
+        entry + 16,
+      );
+      bytes.writeUInt32LE(3, entry + 24);
+      bytes.writeUInt32LE(8, entry + 28);
+    }
+    bytes.write("b\0", 0x6a0);
+    bytes.write("c\0", 0x6b0);
+    bytes.write(`${sharedTypeEncoding}\0`, page.length);
+    const result = decodeAppleDispatchMetadata(
+      bytes,
+      100,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      allowance,
+    );
+    expect(result.objc_ivars).toHaveLength(0);
+    const coverage = result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+    expect(coverage?.reason).toContain("max_representation_bytes_reached");
+  });
+
+  it("withholds class-import bindings that do not fit the allowance", () => {
+    const result = decodeAppleDispatchMetadata(
+      swiftExternalSwiftBindingImage("objc-class"),
+      100,
+      provenance,
+      "arm64",
+      ["0x100000b00"],
+      true,
+      undefined,
+      1,
+    );
+    expect(result.objc_class_import_bindings).toEqual([]);
+    expect(result.objc_class_import_binding_coverage).toMatchObject({
+      status: "partial",
+    });
+    expect(result.objc_class_import_binding_coverage?.reason).toContain(
+      "max_representation_bytes_reached",
+    );
+  });
+
   it("keeps the default allowance when the caller selects none", () => {
     const result = decodeAppleDispatchMetadata(
       sharedSelectorMethodFixture(methodCount, 2_000),

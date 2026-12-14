@@ -50,9 +50,17 @@ export const DISPATCH_REPRESENTATION_FAMILIES = [
   "swift_conformances_static_witness_slots",
   "swift_declarations",
   "swift_class_vtable_descriptors",
+  "objc_class_import_bindings",
 ] as const;
 export type DispatchRepresentationFamily =
   (typeof DISPATCH_REPRESENTATION_FAMILIES)[number];
+
+/** The coverage reason a stopped representation family gives. */
+export const formatRepresentationStopReason = (
+  allowanceBytes: number,
+  maximumBytes: number,
+): string =>
+  `max_representation_bytes_reached (max_representation_bytes ${String(allowanceBytes)}; raise it, at most ${String(maximumBytes)})`;
 
 /**
  * Fixed per-row estimate in bytes: structural keys, decode status and
@@ -361,7 +369,10 @@ export const createSwiftRelativeReader = (input: {
             if (
               budget.admitRepresentation(
                 "binary_relative_pointers",
-                estimateDispatchRowBytes(evidence, []),
+                estimateDispatchRowBytes(evidence, [
+                  pointer.symbol,
+                  pointer.library,
+                ]),
               )
             )
               result.relative_pointers.push({
@@ -543,6 +554,10 @@ export const decodeSwiftDispatchFacets = (input: {
               typeReference.name,
               protocolName,
               typeReference.module,
+              typeReference.binding?.symbol ?? null,
+              typeReference.binding?.library ?? null,
+              protocolBinding?.symbol ?? null,
+              protocolBinding?.library ?? null,
             ]),
           )
         )
@@ -659,6 +674,12 @@ export const decodeSwiftDispatchFacets = (input: {
                 estimateDispatchRowBytes(slotEvidence, [
                   slotOwner,
                   slotImplementationAddress,
+                  implementationResolution.kind === "bind"
+                    ? implementationResolution.symbol
+                    : null,
+                  implementationResolution.kind === "bind"
+                    ? implementationResolution.library
+                    : null,
                 ]),
               )
             )

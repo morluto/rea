@@ -56,6 +56,13 @@ const protocolClassPropertyReason = (
     : `protocol class properties are bound to ${list.symbol} and are not decoded`;
 };
 
+/**
+ * Fixed estimate for one nested protocol method entry retained in a record:
+ * its type, address, required and optional fields beyond the selector, which
+ * the charge counts. Each method appears in both retained protocol records.
+ */
+const PROTOCOL_METHOD_OBJECT_BYTES = 96;
+
 /** Read protocol lists and absolute protocol method declarations with cycle-safe identities. */
 export const createObjcProtocolReader = (input: {
   readers: Pick<
@@ -363,7 +370,8 @@ export const createObjcProtocolReader = (input: {
           estimateDispatchRowBytes(
             protocolRecordEvidence,
             protocolRecordStrings,
-          ),
+          ) +
+            (required.length + optional.length) * PROTOCOL_METHOD_OBJECT_BYTES,
         )
       )
         return;
