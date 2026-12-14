@@ -4,6 +4,8 @@
 
 ### Features
 
+- Inspect native build provenance from ELF, PE and Mach-O with paged findings, caller-selected limits, explicit coverage and bounded string scans. Preserve exact source offsets, measured file-limit recovery, unknown CPU profiles, validated Rich headers and SQLite-specific attribution while counting shared metadata once. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl.
+
 - Inspect Amiga Hunk load files and extract stored code/data offline, preserving later hunks across file-level debug records. [#14932](https://github.com/morluto/rea/pull/14932). Thanks @mvanhorn.
 
 - Preserve unknown kernel export-CRC layouts as raw section evidence and honor cancellation during long symbol-name scans. [#14394](https://github.com/morluto/rea/pull/14394). Thanks @saariuslystoned. Bound section and long-name digest work between cancellation checks.
