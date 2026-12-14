@@ -354,7 +354,8 @@ it.skipIf(process.platform === "win32")(
     });
     if (!started.ok) throw started.error;
     const reason = { stage: "frame waiter installation" };
-    const signal = abortOnCheck(5, reason);
+    // addAbortListener checks the signal once more before registration.
+    const signal = abortOnCheck(6, reason);
     const registration = vi.spyOn(signal, "addEventListener");
     const result = await manager.execute(
       started.value.session_id,
