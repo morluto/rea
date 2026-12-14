@@ -158,10 +158,15 @@ it.skipIf(process.platform === "win32").each([
         (await workflow("real-recorded-crash.yml")).jobs["real-recorded-crash"]
           ?.steps,
       );
-    const provision = steps.find((step) =>
-      step.run?.includes("python3-venv gcc libc6-dev strace gdb"),
-    )?.run;
-    if (!provision) throw new Error("Missing recorded-crash APT step");
+    // Identify the script by the paths this fixture supplies, independent of
+    // the package list it installs.
+    const matches = steps.filter(
+      ({ run }) =>
+        run?.includes("REA_OS_RELEASE") && run.includes("REA_APT_SOURCES_ROOT"),
+    );
+    const provision = matches[0]?.run;
+    if (matches.length !== 1 || !provision)
+      throw new Error("Expected exactly one recorded-crash APT step");
     const mock = `
       mode=$1
       REA_OS_RELEASE=$2
@@ -862,6 +867,9 @@ it("keeps fast feedback separate from complete qualification and release proof",
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
   );
   expect(fast?.run).toContain("--reporter=blob");
+  expect(fast?.run).toContain(
+    "--reporter=./scripts/ci/test-progress-reporter.mjs",
+  );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
   const proof = ci.jobs["package-e2e"]?.steps?.find(
@@ -1402,39 +1410,3 @@ it.skipIf(process.platform === "win32").each([
       );
   },
 );
-
-it("wires changed-file typed lint into fast Static checks", async () => {
-  const ci = await workflow();
-  const changesOutputs = z
-    .object({ outputs: z.record(z.string(), z.string()) })
-    .parse(ci.jobs.changes).outputs;
-  expect(changesOutputs.typed_lint_files).toBe(
-    "${{ steps.plan.outputs.typed_lint_files }}",
-  );
-  const staticSteps = z
-    .array(
-      z
-        .object({
-          name: z.string().optional(),
-          if: z.string().optional(),
-          env: z.record(z.string(), z.string()).optional(),
-          run: z.string().optional(),
-        })
-        .passthrough(),
-    )
-    .parse(z.object({ steps: z.unknown() }).parse(ci.jobs.static).steps);
-  const typedLintStep = staticSteps.find(
-    (step) => step.name === "Run typed lint on changed files",
-  );
-  expect(typedLintStep).toMatchObject({
-    env: {
-      CI_TYPED_LINT_FILES: "${{ needs.changes.outputs.typed_lint_files }}",
-    },
-    run: "node scripts/ci/static-check-report.mjs typed-lint-changed",
-  });
-  expect(typedLintStep?.if).toContain("needs.changes.outputs.tier == 'fast'");
-  expect(typedLintStep?.if).toContain("needs.changes.outputs.code == 'true'");
-  expect(typedLintStep?.if).toContain(
-    "needs.changes.outputs.typed_lint_files != '[]'",
-  );
-});

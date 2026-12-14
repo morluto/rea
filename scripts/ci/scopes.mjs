@@ -438,6 +438,7 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
     "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
     "src/windows/WindowsNativeLoader.test.ts",
     "src/windows/WindowsOwnedProcess.test.ts",
@@ -800,10 +801,12 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraJavaProperties.ts",
     "src/ghidra/GhidraReleasePolicy.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
+    "scripts/verify-real-ghidra-xtensa.mjs",
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
     "tests/conformance/ghidra/ReaDecodeProbe.java",
+    "tests/conformance/ghidra/ReaParameterListProbe.java",
     "scripts/verify-ghidra-loader-relocation.mjs",
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
     "tests/conformance/ghidra/loader-relocation*.c",
@@ -998,4 +1001,5 @@ export const MANUAL_VERIFIERS = [
 export const AUTOMATIC_VERIFIERS = [
   "scripts/verify-opencode-client.mjs",
   "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/verify-real-ghidra-xtensa.mjs",
 ];

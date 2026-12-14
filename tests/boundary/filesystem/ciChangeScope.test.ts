@@ -433,6 +433,7 @@ it.each([
   "job-timings-batch.mjs",
   "pr-ci-health.d.mts",
   "pr-ci-health.mjs",
+  "test-progress-reporter.mjs",
   "test-report.mjs",
   "test-timing-reporter.mjs",
   "test-history.mjs",
@@ -2117,6 +2118,18 @@ it.each([
   });
 });
 
+it("selects the Windows package lane for ADB snapshot ownership coverage", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, [
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+  });
+});
+
 it("unions provider scopes across mixed changes and deletions", async () => {
   const { directory } = await fixture();
   const base = await change(directory, ["src/evm/client.ts"]);
@@ -2413,10 +2426,12 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
-    [...files].filter((file) =>
-      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
-    ),
-  ).toEqual(AUTOMATIC_VERIFIERS);
+    [...files]
+      .filter((file) =>
+        AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+      )
+      .sort(),
+  ).toEqual([...AUTOMATIC_VERIFIERS].sort());
   expect(
     [...files].filter(
       (file) =>
