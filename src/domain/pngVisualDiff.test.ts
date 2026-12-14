@@ -213,6 +213,25 @@ describe("PNG comparison memory budget", () => {
     );
   });
 
+  it("charges the extra compressed buffer for split IDAT chunks", () => {
+    const compressed = deflateSync(Buffer.from([0]));
+    const image = createWebScreenshotArtifact(
+      Buffer.concat([
+        headerOnlyPng(0x7fffffff, 1).subarray(0, 33),
+        pngChunk("IDAT", compressed.subarray(0, 2)),
+        pngChunk("IDAT", compressed.subarray(2)),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      expect.objectContaining({
+        reportedLimits: expect.objectContaining({
+          estimated_working_memory_bytes: "25769803935",
+        }),
+      }),
+    );
+  });
+
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(0x7fffffff, 1));
     const input = compareWebScreenshotsInputSchema.parse({
@@ -229,7 +248,7 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
