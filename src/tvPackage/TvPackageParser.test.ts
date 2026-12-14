@@ -174,7 +174,7 @@ describe("TV package archive fixtures", () => {
     },
   );
 
-  it("counts out-of-limit ZIP paths without tracking ordinary duplicates", async () => {
+  it("tracks later duplicates only for retained ZIP paths", async () => {
     const bytes = await zipFixture([
       ["config.xml", "<widget/>"],
       ["first.html", "first"],
@@ -195,9 +195,16 @@ describe("TV package archive fixtures", () => {
       total_entries: 5,
       truncated: true,
     });
-    expect(limited.coverage.limitations.join("\n")).not.toContain(
-      "Duplicate ZIP member",
+    expect(limited.coverage.limitations).toContain(
+      TIZEN_LIMITATIONS.duplicatePath("first.html"),
     );
+    expect(limited.coverage.limitations).not.toContain(
+      TIZEN_LIMITATIONS.duplicatePath("tail.html"),
+    );
+    expect(
+      limited.interesting_members.find((entry) => entry.path === "first.html")
+        ?.sha256,
+    ).toBeNull();
 
     const complete = await parseTizenPackage(bytes, tizenInput);
     expect(complete.coverage.limitations).toEqual(
