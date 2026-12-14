@@ -1,5 +1,8 @@
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import type { SelectorRecovery } from "../domain/selectorRecovery.js";
+import type {
+  SelectorRecovery,
+  SelectorRecoveryPart,
+} from "../domain/selectorRecovery.js";
 import {
   MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS,
   DEFAULT_GHIDRA_SIGNATURE_MAX_UTF16,
@@ -106,13 +109,33 @@ export interface GhidraProjection {
   readonly source: GhidraSessionSource;
 }
 
+/** Artifact-derived LC_MAIN entry hint for a thin Mach-O binary. */
+export interface GhidraMainEntryHint {
+  readonly address: string;
+  readonly fileOffset: string;
+}
+
+const entryHintRecoveryParts = (
+  entryHint: GhidraMainEntryHint | undefined,
+): readonly SelectorRecoveryPart[] =>
+  entryHint === undefined
+    ? []
+    : [
+        {
+          kind: "text",
+          text: `Retry the same operation at Ghidra procedure address ${entryHint.address} (Mach-O LC_MAIN file offset ${entryHint.fileOffset}) by setting `,
+        },
+        { kind: "parameter", name: "procedure" },
+        { kind: "text", text: ` to "${entryHint.address}". ` },
+      ];
+
 export const projectSessionError = (
   operation: AnalysisOperation,
   failure: GhidraSessionError,
   projection: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
-  entryHint?: string,
+  entryHint?: GhidraMainEntryHint,
 ): AnalysisError => {
   const primary = projectPrimarySessionError(
     operation,
@@ -141,7 +164,7 @@ const projectPrimarySessionError = (
   { limits, programName, source }: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
-  entryHint?: string,
+  entryHint?: GhidraMainEntryHint,
 ): AnalysisError => {
   const context = {
     cause: failure,
@@ -253,7 +276,7 @@ const projectPrimarySessionError = (
     const unavailable = failure.cause.code === "import_identity_unavailable";
     const constraint = unavailable
       ? "The Ghidra program did not report a valid imported SHA-256, so REA cannot verify its target identity"
-      : "The Ghidra program's imported SHA-256 differs from the selected target's SHA-256";
+      : "The Ghidra program's imported SHA-256 or loaded universal slice differs from the selected target";
     const remediationAction = unavailable
       ? "Select a Ghidra program whose imported identity can be verified, or investigate the missing identity in Ghidra. Configure a different project or program when starting REA. REA did not fall back to a fresh import."
       : "Select a target matching the configured program and retry, or configure a matching project or program when starting REA. Resolve any reported cleanup before reopening. REA did not fall back to a fresh import.";
@@ -396,11 +419,10 @@ const projectPrimarySessionError = (
         break;
       default:
         recovery = [
+          ...entryHintRecoveryParts(entryHint),
           {
             kind: "text",
-            text:
-              (entryHint === undefined ? "" : `${entryHint} `) +
-              "Choose an observed name or address from the current Ghidra inventory; ",
+            text: "Choose an observed name or address from the current Ghidra inventory; ",
           },
           {
             kind: "operations",

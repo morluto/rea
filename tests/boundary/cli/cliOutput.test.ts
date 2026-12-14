@@ -452,6 +452,25 @@ describe("CLI output filter slice validation", () => {
       });
     },
   );
+
+  workspaceCliTest(
+    "emits the first capability and the later filter after a legacy slice",
+    async ({ cli }) => {
+      const full = await cli.run({ arguments: ["providers", "--json"] });
+      expect(full.exitCode).toBe(0);
+      const unfiltered = JSON.parse(full.stdout) as { capabilities: unknown[] };
+      expect(unfiltered.capabilities[0]).toEqual(expect.any(Object));
+
+      const result = await cli.run(
+        freshProviderFilter("capabilities[[0,1],open"),
+      );
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        capabilities: [unfiltered.capabilities[0]],
+        open: false,
+      });
+    },
+  );
 });
 
 describe("CLI output valued-flag parsing", () => {

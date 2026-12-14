@@ -1,4 +1,5 @@
 import type * as t from "@babel/types";
+import type { JavaScriptElectronIdentity } from "./javascriptSemanticAnalysis.js";
 import type { JavaScriptBundlerFactoryRoles } from "./javascriptBundlerFactoryRoles.js";
 import type { JavaScriptOpenReceiverFact } from "./javascriptSemanticReceiverFacts.js";
 import type { JavaScriptRpcScan } from "./javascriptRpcEndpoint.js";
@@ -106,6 +107,12 @@ export interface JavaScriptAnalysisAccumulator {
 export interface JavaScriptFindingContext {
   /** Native path/URL identities established by shared lexical and mutation owners. */
   readonly pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery;
+  /** Unchanged Node built-in exports, proven by the same owners. */
+  readonly nodeBuiltinExport?: (
+    callee: t.Node,
+    name: string,
+    modules: readonly string[],
+  ) => boolean;
   readonly electronExportIntact?: (path: readonly string[]) => boolean;
   readonly browserWindowReceiver?: (
     node: t.Node,
@@ -141,6 +148,7 @@ export interface JavaScriptFindingContext {
   readonly electronInvocationPath?: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly electronBoundCallable?: JavaScriptElectronIdentity["boundCallable"];
   /** A possible shared-app mutation does not establish concrete API identity. */
   readonly electronAppPathChangePossible?: (node: t.Node) => boolean;
   readonly electronCandidateAppPathChangePossible?: (node: t.Node) => boolean;
@@ -155,6 +163,7 @@ export interface JavaScriptReferenceInput {
   readonly resolutionBasePath?: string;
   readonly loader?: JavaScriptStaticReference["loader"];
   readonly loaderAuthority?: "candidate";
+  readonly pathBase?: JavaScriptStaticReference["path_base"];
 }
 
 /** Candidate route or network endpoint literal. */

@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import socket
+import threading
 import unittest
 
 BRIDGE_PATH = Path(__file__).resolve().parent / "hopper_bridge.py"
@@ -443,6 +445,104 @@ class HopperBridgeTest(unittest.TestCase):
             [row["address"] for row in bridge["_search_results"](doc, "procedure", {"pattern": "renamed_target", "mode": "literal", "case_sensitive": False})],
             ["0x1000"],
         )
+
+
+class HopperBridgeAuthTest(unittest.TestCase):
+    TOKEN = "a" * 64
+
+    def serve(self, frames, *, expect_closed=False):
+        bridge = load_bridge()
+        bridge["REA_TOKEN"] = self.TOKEN
+        dispatched = []
+        bridge["_dispatch"] = lambda method, params: dispatched.append(method) or {"ok": True}
+        server_side, client_side = socket.socketpair()
+        client_side.settimeout(5)
+        thread = threading.Thread(
+            target=bridge["_serve_connection"], args=(server_side,), daemon=True
+        )
+        thread.start()
+        replies = []
+        reader = client_side.makefile("rb")
+        try:
+            for frame in frames:
+                client_side.sendall(frame if isinstance(frame, bytes) else frame.encode())
+                while True:
+                    line = reader.readline()
+                    if not line:
+                        replies.append(None)
+                        break
+                    message = json.loads(line)
+                    if "result" in message or "error" in message:
+                        replies.append(message)
+                        break
+            if expect_closed:
+                self.assertEqual(reader.read(1), b"")
+        finally:
+            reader.close()
+            client_side.close()
+            thread.join(timeout=5)
+        return replies, dispatched
+
+    def frame(self, request_id, token, method="health", params=None):
+        return json.dumps(
+            {"id": request_id, "token": token, "method": method, "params": params or {}},
+            separators=(",", ":"),
+        ) + "\n"
+
+    def test_oversized_first_frame_is_refused_before_dispatch(self):
+        # An unterminated frame crosses the 4096-byte limit at the next byte.
+        # Sending beyond that point races the server closing the connection.
+        replies, dispatched = self.serve([b"x" * 4097], expect_closed=True)
+        self.assertEqual(dispatched, [])
+        self.assertEqual(replies[0]["error"], {
+            "code": -32000,
+            "type": "invalid_request",
+            "message": "Bridge authentication frame exceeds the 4096-byte limit",
+        })
+
+    def test_rejected_first_frame_releases_the_connection(self):
+        for frame, error_type in [
+            (self.frame(1, "b" * 64), "authorization"),
+            ("not-json\n", "invalid_request"),
+        ]:
+            with self.subTest(error_type=error_type):
+                replies, dispatched = self.serve([frame], expect_closed=True)
+                self.assertEqual(dispatched, [])
+                self.assertEqual(replies[0]["error"]["type"], error_type)
+
+    def test_field_order_and_spacing_do_not_matter(self):
+        # The reconnect probe sends method before token with default json
+        # spacing, and the facade probe sends spaced JSON in envelope order.
+        # Both are existing clients, so both shapes must authenticate.
+        reconnect_shape = json.dumps(
+            {"id": 1, "method": "health", "token": self.TOKEN, "params": {}}
+        ) + "\n"
+        facade_shape = json.dumps(
+            {"id": 2, "token": self.TOKEN, "method": "health", "params": {}}
+        ) + "\n"
+        replies, dispatched = self.serve([reconnect_shape, facade_shape])
+        self.assertEqual(dispatched, ["health", "health"])
+        self.assertEqual(replies[0]["result"], {"ok": True})
+        self.assertEqual(replies[1]["result"], {"ok": True})
+
+    def test_admitted_connection_survives_request_errors(self):
+        replies, dispatched = self.serve([
+            self.frame(0, self.TOKEN),
+            "not-json\n",
+            self.frame(1, "b" * 64),
+            self.frame(2, self.TOKEN),
+        ])
+        self.assertEqual(dispatched, ["health", "health"])
+        self.assertEqual(replies[0]["result"], {"ok": True})
+        self.assertEqual(replies[1]["error"]["type"], "invalid_request")
+        self.assertEqual(replies[2]["error"]["type"], "authorization")
+        self.assertEqual(replies[3]["result"], {"ok": True})
+
+    def test_large_request_is_admitted_after_authentication(self):
+        big = self.frame(2, self.TOKEN, params={"blob": "x" * 8192})
+        replies, dispatched = self.serve([self.frame(1, self.TOKEN), big])
+        self.assertEqual(dispatched, ["health", "health"])
+        self.assertEqual(replies[1]["result"], {"ok": True})
 
 
 if __name__ == "__main__":
