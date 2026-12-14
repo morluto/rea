@@ -119,6 +119,10 @@ const validateBytePatternValue = (
   return invalid("pattern", BYTE_PATTERN_RULES.constrained);
 };
 
+/** Count an already validated pattern with the same grammar used by its decoder. */
+export const bytePatternByteLength = (pattern: string): number =>
+  countBytePairs(pattern, "pattern") ?? 0;
+
 /**
  * Decode an already validated pattern into value and mask bytes, reading pairs
  * with the same helpers as the validator. Wildcards select no bits and the
@@ -128,8 +132,10 @@ export const decodeBytePattern = (value: {
   pattern: string;
   mask?: string | undefined;
 }): { readonly value: Uint8Array; readonly mask: Uint8Array } => {
-  const values: number[] = [];
-  const masks: number[] = [];
+  const count = bytePatternByteLength(value.pattern);
+  const values = new Uint8Array(count);
+  const masks = new Uint8Array(count);
+  let index = 0;
   let patternOffset = 0;
   let maskOffset = 0;
   while (patternOffset >= 0 && patternOffset < value.pattern.length) {
@@ -138,13 +144,14 @@ export const decodeBytePattern = (value: {
       value.mask === undefined ? 255 : readBytePair(value.mask, maskOffset);
     const mask =
       typeof byte === "number" && typeof selected === "number" ? selected : 0;
-    values.push(typeof byte === "number" ? byte & mask : 0);
-    masks.push(mask);
+    values[index] = typeof byte === "number" ? byte & mask : 0;
+    masks[index] = mask;
+    index += 1;
     patternOffset = nextPairOffset(value.pattern, patternOffset);
     if (value.mask !== undefined)
       maskOffset = nextPairOffset(value.mask, maskOffset);
   }
-  return { value: Uint8Array.from(values), mask: Uint8Array.from(masks) };
+  return { value: values, mask: masks };
 };
 
 /** Shared semantic validation for public and provider inputs. */

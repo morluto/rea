@@ -741,10 +741,9 @@ rea search-raw-bytes ./data.xcr "52 49 46 46 ?? ?? ?? ?? 57 41 56 45" --context-
 ```
 
 `inspect_raw_bytes` takes `path`, `offset` (default 0) and `length`, and returns
-`artifact` (path and byte size), `window`, `data_hex` and `hex_dump`. `length` is
-1 to 4096. A larger request is rejected before the file is opened. A window that
-extends beyond the end of the file is an `invalid_request` error, not a short
-result, and the whole file is never returned. The dump is plain xxd-style text,
+`artifact` (path and byte size), `window`, `data_hex` and `hex_dump`. `length`
+selects a positive exact byte count. A window beyond EOF is an `invalid_request`
+error, not a short result. The dump is plain xxd-style text,
 sixteen bytes per line with an absolute file offset, hex in four-digit groups and
 `.` for non-printable bytes:
 
@@ -757,14 +756,19 @@ sixteen bytes per line with an absolute file offset, hex in four-digit groups an
 (default 0, at most 8). The pattern and mask use the same grammar and validation
 as `search_bytes`: hexadecimal byte pairs or `??` whole-byte wildcards, with a
 same-length hexadecimal mask, and a pattern that constrains no bit is rejected.
-A pattern is at most 256 bytes. The file is scanned as a stream in 64 KiB steps,
+Patterns have no separate fixed length cap. The file is scanned in 64 KiB steps,
 so a large file is never held in memory, and a match that straddles two steps is
 still found. Each match is reported by the file offset of its first byte with a
 hex dump of the lines that cover it plus `context_lines` lines on each side.
 Overlapping matches are all reported. When `max_matches` stops the scan,
 `complete` is `false` and `next_offset` is the `start_offset` for the next page.
-There is no total output budget: 1000 matches with `context_lines` 8 can return
-about 1 MB, so lower `max_matches` or `context_lines` to keep replies small.
+Both calls accept `max_work_bytes` (default 33,554,432 bytes). This per-call
+budget counts buffered bytes and rendered text, including pattern decoding,
+scan overlap and retained contexts. A refusal reports `details.limit` and its
+required value; raise `max_work_bytes` on the next call, with no restart.
+Individual buffers and strings remain subject to runtime representation
+limits, and available heap remains independent. Lower `max_matches` or
+`context_lines` when only an offset or short page is needed.
 
 Both operations check that the file identity, size and timestamps do not change
 during the read and honor cancellation. Their Evidence carries no whole-file

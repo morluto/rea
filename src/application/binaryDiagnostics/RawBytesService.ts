@@ -1,3 +1,6 @@
+import { constants as bufferConstants } from "node:buffer";
+import { RawBytesBudget } from "./RawBytesBudget.js";
+import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js";
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { z } from "zod";
@@ -6,15 +9,22 @@ import { RAW_BYTES_PROVIDER } from "../../domain/investigationProviders.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   cancelledBy,
   carriedReason,
   AnalysisInputError,
 } from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  evidenceEnvelopeForAdmission,
+  type Evidence,
+} from "../../domain/evidence.js";
 import {
   formatHexDump,
+  hexDumpCodeUnits,
+  RAW_BYTES_WORK_BUDGET,
   inspectRawBytesInputSchema,
   inspectRawBytesSchema,
   searchRawBytesInputSchema,
@@ -70,6 +80,7 @@ interface RawBytesObservation<
 > {
   readonly operation: string;
   readonly path: string;
+  readonly maxWorkBytes: number;
   readonly parameters: Record<string, unknown>;
   readonly schema: z.ZodType<Report>;
   readonly read: (
@@ -110,8 +121,13 @@ export class RawBytesService {
         {
           operation: INSPECT,
           path: input.path,
+          maxWorkBytes:
+            input.max_work_bytes ?? RAW_BYTES_WORK_BUDGET.default_value,
           parameters: {
             path: input.path,
+            ...(input.max_work_bytes === undefined
+              ? {}
+              : { max_work_bytes: input.max_work_bytes }),
             offset: input.offset,
             length: input.length,
           },
@@ -128,6 +144,11 @@ export class RawBytesService {
                 "length",
                 "Selected byte window extends beyond the end of the file.",
               );
+            admitted.work.buffer(input.length);
+            admitted.work.text(BigInt(input.length) * 2n);
+            const dumpUnits = hexDumpCodeUnits(input.length, input.offset);
+            admitted.work.text(dumpUnits);
+            admitted.work.text(dumpUnits);
             const bytes = Buffer.alloc(input.length);
             await admitted.readExactly(bytes, 0, input.length, input.offset);
             return {
@@ -162,8 +183,13 @@ export class RawBytesService {
         {
           operation: SEARCH,
           path: input.path,
+          maxWorkBytes:
+            input.max_work_bytes ?? RAW_BYTES_WORK_BUDGET.default_value,
           parameters: {
             path: input.path,
+            ...(input.max_work_bytes === undefined
+              ? {}
+              : { max_work_bytes: input.max_work_bytes }),
             pattern: input.pattern,
             ...(input.mask === undefined ? {} : { mask: input.mask }),
             start_offset: input.start_offset,
@@ -177,6 +203,9 @@ export class RawBytesService {
                 "start_offset",
                 "Search start lies beyond the end of the file.",
               );
+            admitted.work.reserve(
+              BigInt(input.pattern.length + (input.mask?.length ?? 0)) * 2n,
+            );
             const matches: SearchRawBytes["matches"] = [];
             let patternBytes = 0;
             let nextOffset: number | null = input.start_offset;
@@ -191,7 +220,7 @@ export class RawBytesService {
               limitations: [
                 OFFSET_LIMITATION,
                 "Overlapping matches are all reported; a match is reported at the offset of its first byte.",
-                "There is no total output budget: a page of 1000 matches with context_lines 8 can return about 1 MB; lower max_matches or context_lines to keep replies small.",
+                "max_work_bytes bounds materialized buffers and rendered text; lower max_matches or context_lines for smaller replies.",
                 ...(nextOffset === null
                   ? []
                   : [
@@ -278,27 +307,42 @@ export class RawBytesService {
     const { operation, path } = observation;
     const invalid = (field: string, message: string) =>
       invalidInput(operation, field, message);
-    const evidenceFromReport = (report: Report): Evidence =>
-      createEvidence(
-        { kind: "unknown", reason: "not-observed" },
-        RAW_BYTES_PROVIDER,
+    const evidenceFromReport = (report: Report): Evidence => {
+      const target = { kind: "unknown", reason: "not-observed" } as const;
+      const record = {
+        operation,
+        parameters: observation.parameters,
+        result: report,
+        rawResult: null,
+        confidence: "observed" as const,
+        limitations: report.limitations,
+        locations: [{ kind: "artifact-path" as const, path }],
+      };
+      const admission = requireAuthenticationHeadroom(
+        evidenceEnvelopeForAdmission(target, RAW_BYTES_PROVIDER, record),
         {
           operation,
-          parameters: observation.parameters,
-          result: report,
-          rawResult: null,
-          confidence: "observed",
-          limitations: report.limitations,
-          locations: [{ kind: "artifact-path", path }],
+          path,
+          description: "Raw byte Evidence cannot be materialized",
+          serializedCodeUnitLimit: bufferConstants.MAX_STRING_LENGTH,
         },
       );
+      if (!admission.ok) throw admission.error;
+      return createEvidence(target, RAW_BYTES_PROVIDER, record);
+    };
+    const work = new RawBytesBudget(observation.maxWorkBytes, operation);
     // Cleanup errors erase the callback's generic type. Validate their completed
     // value before publishing it as this operation's observation.
     const completedObservation = (value: unknown): Evidence | undefined => {
       const report = observation.schema.safeParse(value);
-      return report.success && report.data.artifact.path === path
-        ? evidenceFromReport(report.data)
-        : undefined;
+      if (!report.success || report.data.artifact.path !== path)
+        return undefined;
+      try {
+        return evidenceFromReport(report.data);
+      } catch (cause) {
+        if (cause instanceof AnalysisResourceConstraintError) return undefined;
+        throw cause;
+      }
     };
     let observePartial: (() => Report | undefined) | undefined;
     const partialObservation = (): Evidence | undefined => {
@@ -395,6 +439,7 @@ export class RawBytesService {
           const result = await observation.read(
             {
               file,
+              work,
               size,
               signal: options?.signal,
               invalid,

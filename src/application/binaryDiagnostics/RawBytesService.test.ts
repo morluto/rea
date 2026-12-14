@@ -767,9 +767,14 @@ describe.each([
 describe.each(["read-failure", "cancel", "context-failure"] as const)(
   "retained matches after %s",
   (mode) => {
-    it.each([false, true])(
-      "keeps earlier matches through cleanup (close fails: %s)",
-      async (closeFails) => {
+    it.each([
+      { closeFails: false, shortReads: false },
+      { closeFails: true, shortReads: false },
+      { closeFails: false, shortReads: true },
+      { closeFails: true, shortReads: true },
+    ])(
+      "keeps earlier matches (close fails: $closeFails; short reads: $shortReads)",
+      async ({ closeFails, shortReads }) => {
         const path = await fileWith(
           "rea-raw-partial-",
           RAW_BYTES_SCAN_CHUNK_BYTES * 2,
@@ -782,24 +787,45 @@ describe.each(["read-failure", "cancel", "context-failure"] as const)(
         const reason = { request: "stop after first read" };
         const readFailure = new Error("later read failed");
         let failClose = closeFails;
-        let reads = 0;
+        let faultTriggered = false;
         const service = new RawBytesService({
           stat,
           open: async (...args) => {
             const file = await open(...args);
             const read = file.read.bind(file);
             const close = file.close.bind(file);
-            vi.spyOn(file, "read").mockImplementation(async (...readArgs) => {
-              reads++;
-              if (
-                (mode === "read-failure" && reads === 2) ||
-                (mode === "context-failure" && reads === 4)
-              )
-                throw readFailure;
-              const result = await read(...readArgs);
-              if (mode === "cancel" && reads === 1)
-                queueMicrotask(() => controller.abort(reason));
-              return result;
+            Object.defineProperty(file, "read", {
+              value: async (
+                buffer: Buffer,
+                offset: number,
+                length: number,
+                position: number,
+              ) => {
+                if (
+                  (mode === "read-failure" &&
+                    position >= RAW_BYTES_SCAN_CHUNK_BYTES) ||
+                  (mode === "context-failure" &&
+                    position === RAW_BYTES_SCAN_CHUNK_BYTES + 16 &&
+                    length === 16)
+                ) {
+                  faultTriggered = true;
+                  throw readFailure;
+                }
+                const result = await read(
+                  buffer,
+                  offset,
+                  shortReads ? Math.min(length, 3571) : length,
+                  position,
+                );
+                if (
+                  mode === "cancel" &&
+                  position + result.bytesRead === RAW_BYTES_SCAN_CHUNK_BYTES
+                ) {
+                  faultTriggered = true;
+                  queueMicrotask(() => controller.abort(reason));
+                }
+                return result;
+              },
             });
             vi.spyOn(file, "close").mockImplementation(async () => {
               if (failClose) throw new Error("close still owned");
@@ -810,10 +836,11 @@ describe.each(["read-failure", "cancel", "context-failure"] as const)(
         });
         try {
           const result = await service.search(
-            { path, pattern: "50 45 00 00", max_matches: 10 },
+            { path, pattern: "50 45 00 00", max_matches: 10, context_lines: 0 },
             { signal: controller.signal },
           );
           if (result.ok) throw new Error("Expected interrupted search");
+          expect(faultTriggered).toBe(true);
           const evidence = result.error.partialObservation;
           const report = searchRawBytesSchema.parse(
             parseEvidence(evidence).normalized_result,
@@ -928,3 +955,113 @@ describe.each(["final-stat", "cancel"] as const)(
     );
   },
 );
+
+it("keeps matches and contexts after short physical reads", async () => {
+  const path = await fileWith(
+    "rea-raw-short-control-",
+    RAW_BYTES_SCAN_CHUNK_BYTES * 2,
+    [
+      [17, PE_SIGNATURE],
+      [RAW_BYTES_SCAN_CHUNK_BYTES + 17, PE_SIGNATURE],
+    ],
+  );
+  const service = new RawBytesService({
+    stat,
+    open: async (...args) => {
+      const file = await open(...args);
+      const read = file.read.bind(file);
+      Object.defineProperty(file, "read", {
+        value: (
+          buffer: Buffer,
+          offset: number,
+          length: number,
+          position: number,
+        ) => read(buffer, offset, Math.min(length, 3571), position),
+      });
+      return file;
+    },
+  });
+  try {
+    const result = await searchResult(service, {
+      path,
+      pattern: "50 45 00 00",
+      context_lines: 0,
+    });
+    expect(result.matches.map(({ offset }) => offset)).toEqual([
+      17,
+      RAW_BYTES_SCAN_CHUNK_BYTES + 17,
+    ]);
+    expect(
+      result.matches.every(({ context }) => typeof context === "string"),
+    ).toBe(true);
+    expect(result.complete).toBe(true);
+  } finally {
+    await service.close();
+  }
+});
+it("admits larger reads and reports an exact adjustable work budget", async () => {
+  const path = await fileWith("rea-raw-budget-", 5000, []);
+  const service = new RawBytesService();
+  try {
+    for (const length of [4096, 4097]) {
+      const result = await service.inspect({ path, length });
+      if (!result.ok) throw result.error;
+      expect(
+        inspectRawBytesSchema.parse(result.value.normalized_result).data_hex,
+      ).toHaveLength(length * 2);
+    }
+    expect(
+      await service.inspect({ path, length: 16, max_work_bytes: 347 }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        limit: {
+          parameter: "max_work_bytes",
+          effective_value: 347,
+          required_value: 348,
+        },
+      },
+    });
+    expect(
+      (await service.inspect({ path, length: 16, max_work_bytes: 348 })).ok,
+    ).toBe(true);
+  } finally {
+    await service.close();
+  }
+});
+it("retains the observed offset when context exceeds the work budget", async () => {
+  const needle = [0x7f, ...Array<number>(9999).fill(0xaa)];
+  const path = await fileWith(
+    "rea-raw-context-budget-",
+    11000,
+    [[17, needle]],
+    0,
+  );
+  const pattern = Buffer.from(needle).toString("hex");
+  const service = new RawBytesService();
+  try {
+    const result = await service.search({
+      path,
+      pattern,
+      max_work_bytes: 135535,
+    });
+    if (result.ok) throw new Error("Expected context budget refusal");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: { parameter: "max_work_bytes" },
+    });
+    const partial = searchRawBytesSchema.parse(
+      parseEvidence(result.error.partialObservation).normalized_result,
+    );
+    expect(partial.matches).toEqual([{ offset: 17, context: null }]);
+    expect(partial.complete).toBe(true);
+    const retried = await searchResult(service, {
+      path,
+      pattern,
+      max_work_bytes: 300000,
+    });
+    expect(retried.matches[0]?.context).toEqual(expect.any(String));
+  } finally {
+    await service.close();
+  }
+});

@@ -1,11 +1,11 @@
+import {
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { z } from "zod";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import {
-  bytePatternFields,
-  decodeBytePattern,
-  validateBytePattern,
-} from "./bytePattern.js";
+import { bytePatternFields, validateBytePattern } from "./bytePattern.js";
 
 /**
  * Raw file bytes are addressed by absolute offset into the file as stored on
@@ -14,14 +14,21 @@ import {
  * offset of the same byte.
  */
 
-/** Largest slice one inspect_raw_bytes call can return. */
-export const MAX_RAW_BYTES_LENGTH = 4096;
+/** Buffered bytes and rendered text retained or materialized by one raw-byte call. */
+export const RAW_BYTES_WORK_BUDGET: ParameterBudget = {
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: 32 * 1024 * 1024,
+  unit: "bytes",
+};
+const workBudget = parameterBudgetSchema(RAW_BYTES_WORK_BUDGET)
+  .removeDefault()
+  .optional()
+  .describe(
+    "Buffer and rendered-text budget in bytes (default 33554432). Raise max_work_bytes on the next call after a budget refusal; host heap and runtime representation limits remain separate.",
+  );
 /** Hex-dump lines kept before and after a match when context is requested. */
 export const MAX_RAW_BYTE_CONTEXT_LINES = 8;
-/** Longest pattern, in bytes, that search_raw_bytes admits. */
-export const MAX_RAW_BYTE_PATTERN_BYTES = 256;
-/** Maximum character length of input pattern and mask strings. */
-export const MAX_RAW_BYTE_PATTERN_TEXT_LENGTH = 2048;
 /** Largest page of matches one search_raw_bytes call returns. */
 export const MAX_RAW_BYTE_MATCHES = 1000;
 /** Bytes per hex-dump line. */
@@ -44,21 +51,17 @@ export const inspectRawBytesInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(MAX_RAW_BYTES_LENGTH)
-    .describe(`Bytes to read, 1 to ${String(MAX_RAW_BYTES_LENGTH)}`),
+    .max(Number.MAX_SAFE_INTEGER)
+    .describe("Bytes to read at the selected offset"),
+  max_work_bytes: workBudget,
 });
 
 export const searchRawBytesInputSchema = z
   .strictObject({
     path: absoluteLocalPathStringSchema,
-    pattern: bytePatternFields.pattern
-      .max(MAX_RAW_BYTE_PATTERN_TEXT_LENGTH)
-      .describe(bytePatternFields.pattern.description ?? ""),
-    mask: bytePatternFields.mask
-      .unwrap()
-      .max(MAX_RAW_BYTE_PATTERN_TEXT_LENGTH)
-      .optional()
-      .describe(bytePatternFields.mask.description ?? ""),
+    pattern: bytePatternFields.pattern,
+    mask: bytePatternFields.mask,
+    max_work_bytes: workBudget,
     start_offset: offsetSchema
       .default(0)
       .describe("Absolute file offset where the scan starts (default 0)"),
@@ -79,15 +82,7 @@ export const searchRawBytesInputSchema = z
         `Hex-dump lines shown before and after each match, 0 to ${String(MAX_RAW_BYTE_CONTEXT_LINES)}`,
       ),
   })
-  .superRefine((value, context) => {
-    validateBytePattern(value, context);
-    if (decodeBytePattern(value).value.length > MAX_RAW_BYTE_PATTERN_BYTES)
-      context.addIssue({
-        code: "custom",
-        path: ["pattern"],
-        message: `Pattern is limited to ${String(MAX_RAW_BYTE_PATTERN_BYTES)} bytes`,
-      });
-  });
+  .superRefine(validateBytePattern);
 
 const artifactSchema = z.strictObject({
   path: z.string(),
@@ -105,7 +100,7 @@ export type InspectRawBytes = z.infer<typeof inspectRawBytesSchema>;
 
 export const searchRawBytesSchema = z.strictObject({
   artifact: artifactSchema,
-  pattern_bytes: z.int().min(1).max(MAX_RAW_BYTE_PATTERN_BYTES),
+  pattern_bytes: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
   start_offset: offsetSchema,
   matches: z
     .array(
@@ -144,4 +139,22 @@ export const formatHexDump = (
     );
   }
   return lines.join("\n");
+};
+
+/** Exact xxd text size without allocating or iterating over the selected bytes. */
+export const hexDumpCodeUnits = (bytes: number, baseOffset: number): bigint => {
+  if (bytes === 0) return 0n;
+  const count = BigInt(bytes);
+  const base = BigInt(baseOffset);
+  const line = BigInt(HEX_DUMP_LINE_BYTES);
+  const lines = (count + line - 1n) / line;
+  const last = base + (lines - 1n) * line;
+  let offsetCharacters = lines * 8n;
+  for (let threshold = 16n ** 8n; threshold <= last; threshold *= 16n) {
+    const first =
+      threshold <= base ? 0n : (threshold - base + line - 1n) / line;
+    offsetCharacters += lines - first;
+  }
+  // Each line has ": ", a padded 39-character hex column, two spaces, and ASCII.
+  return offsetCharacters + lines * 43n + count + lines - 1n;
 };

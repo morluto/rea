@@ -2041,8 +2041,11 @@ the bytes themselves. Pass a program address to `read_bytes` and a file offset t
   and the result can be passed to `inspect_raw_bytes`. The conversion is
   start-address only; see [Static Ghidra bytes](#static-ghidra-bytes-and-source-mappings).
 
-`inspect_raw_bytes` returns at most 4096 bytes per call (larger requests are
-rejected before the file is opened) and an out-of-range window is an error.
+`inspect_raw_bytes` returns the caller-selected exact byte window; a window
+beyond EOF is an error. Both raw-byte tools expose `max_work_bytes` (default
+33,554,432) for buffered bytes and rendered text. A resource refusal names this
+per-call control and the required value; raising it does not raise runtime
+buffer/string or host-heap limits.
 `search_raw_bytes` streams the file, caps matches per page and pages with
 `start_offset`/`next_offset`. Both return complete Evidence and are described in
 [Raw file bytes](../guides/native/binary-diagnostics.md#raw-file-bytes).

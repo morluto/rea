@@ -116,16 +116,12 @@ mcpTest(
 );
 
 mcpTest(
-  "rejects an oversized read, an unconstrained pattern, a read past EOF and a relative path",
+  "rejects an unconstrained pattern, a read past EOF and a relative path",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     try {
       const path = await fileWithPeSignature();
       const cases = [
-        {
-          name: "inspect_raw_bytes",
-          arguments: { path, offset: 0, length: 4097 },
-        },
         { name: "search_raw_bytes", arguments: { path, pattern: "?? ??" } },
         {
           name: "inspect_raw_bytes",

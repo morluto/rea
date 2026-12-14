@@ -69,7 +69,7 @@ cliTest(
   },
 );
 
-cliTest("refuses a read longer than the ceiling", async ({ cli }) => {
+cliTest("refuses a read extending beyond EOF", async ({ cli }) => {
   const path = await fixture();
   const result = await cli.run({
     arguments: ["inspect-raw-bytes", path, "--length", "4097", "--json"],
@@ -115,5 +115,90 @@ cliTest(
         };
       }),
     ).toEqual([{ offset: 120, lines: ["00000060", "00000070", "00000080"] }]);
+  },
+);
+
+cliTest(
+  "admits larger windows and patterns through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-raw-work-cli-");
+    const path = join(root, "bytes.bin");
+    const bytes = Buffer.alloc(66000, 0);
+    const pattern = Buffer.alloc(257, 0xaa);
+    pattern[0] = 0x7f;
+    pattern.copy(bytes, 65535);
+    await writeFile(path, bytes);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected shared MCP");
+    for (const length of [4096, 4097]) {
+      const result = await cli.run({
+        arguments: [
+          "inspect-raw-bytes",
+          path,
+          "--length",
+          String(length),
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const response = await call("inspect_raw_bytes", { path, length });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      for (const value of [result.json, response.structuredContent]) {
+        const report =
+          toolContract("inspect_raw_bytes").outputSchema.parse(
+            value,
+          ).normalized_result;
+        expect(report.window.length).toBe(length);
+        expect(report.data_hex).toBe("00".repeat(length));
+      }
+    }
+    const result = await cli.run({
+      arguments: ["search-raw-bytes", path, pattern.toString("hex"), "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const response = await call("search_raw_bytes", {
+      path,
+      pattern: pattern.toString("hex"),
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    for (const value of [result.json, response.structuredContent]) {
+      const report =
+        toolContract("search_raw_bytes").outputSchema.parse(
+          value,
+        ).normalized_result;
+      expect(report.pattern_bytes).toBe(257);
+      expect(report.matches.map(({ offset }) => offset)).toEqual([65535]);
+    }
+    const refused = await cli.run({
+      arguments: [
+        "inspect-raw-bytes",
+        path,
+        "--length",
+        "16",
+        "--max-work-bytes",
+        "347",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.json).toMatchObject({
+      error: {
+        details: {
+          limit: { parameter: "max_work_bytes", required_value: 348 },
+        },
+      },
+    });
+    const retried = await cli.run({
+      arguments: [
+        "inspect-raw-bytes",
+        path,
+        "--length",
+        "16",
+        "--max-work-bytes",
+        "348",
+        "--json",
+      ],
+    });
+    expect(retried.exitCode, retried.stderr).toBe(0);
   },
 );

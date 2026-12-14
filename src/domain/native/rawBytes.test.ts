@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { decodeBytePattern } from "./bytePattern.js";
 import {
-  MAX_RAW_BYTES_LENGTH,
+  hexDumpCodeUnits,
   formatHexDump,
   inspectRawBytesInputSchema,
   searchRawBytesInputSchema,
@@ -43,33 +43,18 @@ it("renders nothing for no bytes", () => {
   expect(formatHexDump(new Uint8Array(), 0)).toBe("");
 });
 
-it("rejects a read longer than the ceiling at the schema, before any provider work", () => {
-  expect(
-    inspectRawBytesInputSchema.safeParse({
-      path: "/f",
-      offset: 0,
-      length: MAX_RAW_BYTES_LENGTH,
-    }).success,
-  ).toBe(true);
-  expect(
-    inspectRawBytesInputSchema.safeParse({
-      path: "/f",
-      offset: 0,
-      length: MAX_RAW_BYTES_LENGTH + 1,
-    }).success,
-  ).toBe(false);
+it("accepts exact positive read lengths separately from the work budget", () => {
+  for (const length of [4096, 4097, Number.MAX_SAFE_INTEGER])
+    expect(
+      inspectRawBytesInputSchema.safeParse({ path: "/f", length }).success,
+    ).toBe(true);
   for (const length of [0, -1, 1.5])
     expect(
-      inspectRawBytesInputSchema.safeParse({ path: "/f", offset: 0, length })
-        .success,
+      inspectRawBytesInputSchema.safeParse({ path: "/f", length }).success,
     ).toBe(false);
   expect(
-    inspectRawBytesInputSchema.safeParse({
-      path: "/f",
-      offset: 0,
-      length: 4,
-      extra: true,
-    }).success,
+    inspectRawBytesInputSchema.safeParse({ path: "/f", length: 4, extra: true })
+      .success,
   ).toBe(false);
 });
 
@@ -85,7 +70,7 @@ it("reuses the canonical byte-pattern grammar and rejects unconstrained patterns
   expect(search({ pattern: "50 45", max_matches: 1001 }).success).toBe(false);
   expect(search({ pattern: "50 45", max_matches: 0 }).success).toBe(false);
   expect(search({ pattern: "50 45", context_lines: 9 }).success).toBe(false);
-  expect(search({ pattern: "50".repeat(257) }).success).toBe(false);
+  expect(search({ pattern: "50".repeat(257) }).success).toBe(true);
   expect(search({ pattern: "50".repeat(256) }).success).toBe(true);
 });
 
@@ -100,13 +85,25 @@ it("decodes wildcards and masks into value and mask bytes", () => {
   });
 });
 
-it("rejects pattern and mask strings exceeding the maximum text length", () => {
-  const search = (extra: Record<string, unknown>) =>
-    searchRawBytesInputSchema.safeParse({ path: "/f", ...extra });
-  expect(search({ pattern: "ff", mask: "ff" + " ".repeat(2047) }).success).toBe(
-    false,
-  );
-  expect(search({ pattern: "ff" + " ".repeat(2047) }).success).toBe(false);
+it("accepts long valid pattern text and rejects malformed trailing whitespace", () => {
+  const pattern = Array<string>(1000).fill("ff").join(" ");
+  expect(
+    searchRawBytesInputSchema.safeParse({ path: "/f", pattern, mask: pattern })
+      .success,
+  ).toBe(true);
+  expect(
+    searchRawBytesInputSchema.safeParse({
+      path: "/f",
+      pattern: "ff" + " ".repeat(2047),
+    }).success,
+  ).toBe(false);
+});
+it("predicts exact dump sizes across line and offset boundaries", () => {
+  for (const length of [0, 1, 15, 16, 17, 49])
+    for (const offset of [0, 0xfffffff8, 0xffffffff, 0x100000000])
+      expect(hexDumpCodeUnits(length, offset)).toBe(
+        BigInt(formatHexDump(new Uint8Array(length), offset).length),
+      );
 });
 
 it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])(

@@ -706,5 +706,15 @@
       "class": "representation",
       "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
     }
+  },
+  "src/application/binaryDiagnostics/RawBytesBudget.ts": {
+    "\"The raw byte Buffer representation limit\"": {
+      "class": "representation",
+      "reason": "An individual Buffer cannot exceed node:buffer.constants.MAX_LENGTH; raising the per-call budget does not change the runtime."
+    },
+    "\"The raw byte string representation limit\"": {
+      "class": "representation",
+      "reason": "An individual hex/dump string cannot exceed node:buffer.constants.MAX_STRING_LENGTH; checked before string allocation."
+    }
   }
 }
