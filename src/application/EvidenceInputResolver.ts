@@ -144,9 +144,9 @@ export function resolveEvidenceRequest(
           ? options.completeProducers(path)
           : options.completeProducers;
       if (completeProducers !== undefined) {
-        const parent = summaryParent(
+        const parent = resolveSummaryParent(
           selected,
-          completeProducers,
+          (operation) => completeProducers.includes(operation),
           read,
           options.referenceScope,
         );
@@ -181,16 +181,16 @@ export function resolveEvidenceRequest(
 }
 
 /**
- * The retained parent a summary of one of `producers` names, or `selected`
+ * The retained parent a summary of an accepted producer names, or `selected`
  * itself. Only the parent's identity is read from the summary; the parent
  * comes from the ledger and is admitted by its format owner like any record.
  */
-const summaryParent = (
-  selected: unknown,
-  producers: readonly string[],
-  lookup: EvidenceLookup,
-  referenceScope: EvidenceReferenceError["referenceScope"],
-): Result<unknown, EvidenceReferenceError> => {
+export const resolveSummaryParent = <Selected>(
+  selected: Selected,
+  acceptsProducer: (operation: string) => boolean,
+  lookup: EvidenceLookup | undefined,
+  referenceScope?: EvidenceReferenceError["referenceScope"],
+): Result<Selected | Evidence, EvidenceReferenceError> => {
   if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
     return ok(selected);
   const summary = selected.normalized_result;
@@ -198,7 +198,7 @@ const summaryParent = (
     !isRecord(summary) ||
     summary.kind !== "summary" ||
     typeof summary.parent_operation !== "string" ||
-    !producers.includes(summary.parent_operation) ||
+    !acceptsProducer(summary.parent_operation) ||
     typeof summary.parent_evidence_id !== "string"
   )
     return ok(selected);

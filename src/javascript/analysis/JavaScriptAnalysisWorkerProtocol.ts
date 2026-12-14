@@ -56,6 +56,15 @@ export const javaScriptWorkerRequestSchema = z.strictObject({
 export const javaScriptWorkerAdmissionSchema = z.strictObject({
   id: z.uuid(),
   semantic_result_budget_bytes: z.int().nonnegative(),
+  projection_fit: z
+    .strictObject({
+      capacity: z.strictObject({
+        nodes: z.int().min(0).max(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM),
+        unknowns: z.int().min(0).max(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM),
+      }),
+      maximum_transfer_bytes: z.int().nonnegative(),
+    })
+    .optional(),
 });
 
 const identity = { id: z.uuid() };
@@ -82,6 +91,14 @@ export const javaScriptWorkerMessageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("complete"),
     ...identity,
     descriptor: javaScriptAnalysisTransferDescriptorSchema.nullable(),
+    source_projection_limits: z
+      .strictObject({
+        nodes: z.boolean(),
+        unknowns: z.boolean(),
+        applicationNodes: z.boolean(),
+        applicationUnknowns: z.boolean(),
+      })
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal("failure"),
