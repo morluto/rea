@@ -54,9 +54,6 @@ it.each([
   "https://\n/user:password@example.test/path",
   "https://\r/user:password@example.test/path",
   "ht\ttps://user:password@example.test/path",
-  "\\\\user:password@example.test/path",
-  "/\\user:password@example.test/path",
-  "\\/user:password@example.test/path",
   "/\t/user:password@example.test/path",
 ])("excludes credentials whose raw URL span is ambiguous: %s", (value) => {
   const redactor = new CaptureRedaction([]);
@@ -66,6 +63,31 @@ it.each([
   ]);
   expect(new CaptureRedaction([]).text(value, "/_extension")).toBe(value);
 });
+
+it.each([
+  {
+    value: "\\\\user:password@example.test/path",
+    expected: "\\\\example.test/path",
+  },
+  {
+    value: "/\\user:password@example.test/path",
+    expected: "/\\example.test/path",
+  },
+  {
+    value: "\\/user:password@example.test/path",
+    expected: "\\/example.test/path",
+  },
+])(
+  "removes credentials while retaining relative authority separators: $value",
+  ({ value, expected }) => {
+    const redactor = new CaptureRedaction([]);
+    expect(redactor.text(value, "/request/url", {})).toBe(expected);
+    expect(redactor.redactions).toEqual([
+      { pointer: "/request/url", reason: "transport-credential" },
+    ]);
+    expect(new CaptureRedaction([]).text(value, "/_extension")).toBe(value);
+  },
+);
 
 it("uses non-special URL authority rules to remove the complete userinfo span", () => {
   const value = "custom://user:secret@part\\more:password@host/path";
