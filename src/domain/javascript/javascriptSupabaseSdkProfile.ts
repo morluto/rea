@@ -2,6 +2,12 @@ import * as t from "@babel/types";
 
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
+import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedReferences.js";
+import {
+  semanticCallableResultExpressions,
+  semanticCallableResultKind,
+} from "./javascriptSemanticCallableResults.js";
+
 import {
   evaluateSemanticExpressionBeforeInvocation,
   semanticValueDefinitelyNullish,
@@ -905,69 +911,153 @@ export const createSupabaseSdkScan = (
     if (factory !== undefined)
       registerClientBinding(binding.bindingId, factory);
   }
-  // Propagate simple local aliases (const db = supabase).
-  for (let pass = 0; pass < 3; pass += 1) {
-    for (const binding of index.bindings.bindingsById.values()) {
-      if (
-        foreignBindings.has(binding.bindingId) ||
-        clientBindings.has(binding.bindingId)
-      )
-        continue;
-      const init = semanticStableInitializer(binding, index.bindings);
-      if (init === undefined || init.projection.length !== 0) continue;
-      const target = unwrapJavaScriptExpression(init.node).node;
-      if (!t.isIdentifier(target)) continue;
-      const targetBinding = resolveSemanticBindingState(
-        index.bindings,
-        target,
-        target.name,
-      );
-      if (targetBinding === undefined) continue;
-      const fact = clientBindings.get(targetBinding.bindingId);
-      if (fact !== undefined) registerClientBinding(binding.bindingId, fact);
-    }
-  }
-
   const recordExport = (name: string, fact: ClientBindingFact): void => {
     const existing = exportedClients.get(name);
     if (existing === undefined || existing.origin === null)
       exportedClients.set(name, fact);
   };
 
+  let returnedReferences:
+    | ReturnType<typeof createSemanticReturnedReferences>
+    | undefined;
+
+  const directReturnedExpression = (node: t.Node): t.Node | undefined => {
+    if (
+      !t.isCallExpression(node) ||
+      node.arguments.length !== 0 ||
+      node.optional
+    )
+      return undefined;
+    const callable = resolveStableExpression(node.callee, index);
+    if (
+      callable === undefined ||
+      !t.isFunction(callable) ||
+      callable.params.length !== 0 ||
+      semanticCallableResultKind(callable) !== "value"
+    )
+      return undefined;
+    if (
+      t.isBlockStatement(callable.body) &&
+      (callable.body.body.length !== 1 ||
+        !t.isReturnStatement(callable.body.body[0]))
+    )
+      return undefined;
+    const expressions = semanticCallableResultExpressions(callable);
+    if (expressions.length !== 1 || expressions[0]!.node === null)
+      return undefined;
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    returnedReferences ??= createSemanticReturnedReferences(
+      index.bindings,
+      "direct-call",
+    );
+    const result = returnedReferences(node.callee, node);
+    if (
+      result.unresolvedInvocation ||
+      result.precision !== "exact" ||
+      result.callables.size !== 1 ||
+      !result.callables.has(callable) ||
+      result.references.length !== 1 ||
+      result.references[0]!.projection.length !== 0
+    )
+      return undefined;
+    return result.references[0]!.node;
+  };
+
   const resolveBindingClient = (
     node: t.Node,
+    seen = new Set<t.Node>(),
+    depth = 0,
   ): ClientBindingFact | undefined => {
+    if (depth >= index.bindings.precision.expression_depth) {
+      index.bindings.observations.valueResourceLimits.add("expression-depth");
+      return undefined;
+    }
     const unwrapped = unwrapJavaScriptExpression(node).node;
+    if (seen.has(unwrapped)) return undefined;
+    const next = new Set(seen).add(unwrapped);
     if (t.isIdentifier(unwrapped)) {
       const binding = resolveSemanticBindingState(
         index.bindings,
         unwrapped,
         unwrapped.name,
       );
-      const fact =
-        binding === undefined
-          ? undefined
-          : clientBindings.get(binding.bindingId);
-      if (fact !== undefined) return fact;
+      if (binding === undefined || foreignBindings.has(binding.bindingId))
+        return undefined;
+      const known = clientBindings.get(binding.bindingId);
+      if (known !== undefined) return known;
+      const initializer = semanticStableInitializer(binding, index.bindings);
+      if (initializer === undefined || initializer.projection.length !== 0)
+        return undefined;
+      const fact = resolveBindingClient(initializer.node, next, depth + 1);
+      if (fact === undefined) return undefined;
+      registerClientBinding(binding.bindingId, fact);
+      return clientBindings.get(binding.bindingId);
     }
-    const resolved = resolveStableExpression(node, index);
-    if (resolved === undefined) return undefined;
     const direct = classifyClientFactoryCall(
-      resolved,
+      unwrapped,
       index,
       foreignBindings,
       hasBundledRuntimeMarker,
     );
     if (direct !== undefined) return direct;
-    if (!t.isIdentifier(resolved)) return undefined;
-    const binding = resolveSemanticBindingState(
-      index.bindings,
-      resolved,
-      resolved.name,
-    );
-    return binding === undefined
+    const returned = directReturnedExpression(unwrapped);
+    return returned === undefined
       ? undefined
-      : clientBindings.get(binding.bindingId);
+      : resolveBindingClient(returned, next, depth + 1);
+  };
+
+  for (const binding of index.bindings.bindingsById.values()) {
+    if (
+      foreignBindings.has(binding.bindingId) ||
+      clientBindings.has(binding.bindingId)
+    )
+      continue;
+    const initializer = semanticStableInitializer(binding, index.bindings);
+    if (
+      initializer === undefined ||
+      initializer.projection.length !== 0 ||
+      !t.isIdentifier(unwrapJavaScriptExpression(initializer.node).node)
+    )
+      continue;
+    const fact = resolveBindingClient(initializer.node);
+    if (fact !== undefined) registerClientBinding(binding.bindingId, fact);
+  }
+
+  const knownNonClientValue = (
+    node: t.Node,
+    seen = new Set<t.Node>(),
+    depth = 0,
+  ): boolean => {
+    if (depth >= index.bindings.precision.expression_depth) {
+      index.bindings.observations.valueResourceLimits.add("expression-depth");
+      return false;
+    }
+    const resolved = resolveStableExpression(node, index);
+    if (resolved === undefined || seen.has(resolved)) return false;
+    const next = new Set(seen).add(resolved);
+    if (
+      t.isObjectExpression(resolved) ||
+      t.isArrayExpression(resolved) ||
+      t.isFunction(resolved) ||
+      t.isClass(resolved) ||
+      t.isLiteral(resolved) ||
+      t.isTemplateLiteral(resolved)
+    )
+      return true;
+    if (t.isCallExpression(resolved)) {
+      const callable = resolveStableExpression(resolved.callee, index);
+      if (
+        callable !== undefined &&
+        t.isFunction(callable) &&
+        semanticCallableResultKind(callable) !== "value"
+      )
+        return true;
+      const returned = directReturnedExpression(resolved);
+      return (
+        returned !== undefined && knownNonClientValue(returned, next, depth + 1)
+      );
+    }
+    return false;
   };
 
   const resolveImportTarget = (
@@ -1172,13 +1262,8 @@ export const createSupabaseSdkScan = (
     }
     const mentionsSupabase =
       name !== undefined && name.toLowerCase().includes("supabase");
-    const directFactory = classifyClientFactoryCall(
-      unwrapped,
-      index,
-      foreignBindings,
-      hasBundledRuntimeMarker,
-    );
-    if (directFactory !== undefined) {
+    const directFactory = resolveBindingClient(unwrapped);
+    if (directFactory !== undefined && !t.isIdentifier(unwrapped)) {
       return {
         client: directFactory,
         ...(name === undefined ? {} : { name }),
@@ -1213,7 +1298,7 @@ export const createSupabaseSdkScan = (
       client === undefined &&
       importSpecifier === undefined &&
       resolved !== undefined &&
-      !t.isIdentifier(resolved);
+      knownNonClientValue(resolved);
     return {
       ...(knownNonClient ? { foreign: true } : {}),
       ...(binding === undefined ? {} : { binding }),

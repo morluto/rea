@@ -1137,3 +1137,98 @@ it.each([
     expect(endpoints[0]!.method ?? null).toBe(expectedMethod);
   },
 );
+
+it.each([
+  "function read(){ return original; }",
+  "const read = () => original;",
+])(
+  "preserves the original client identity through a simple helper: %s",
+  (helper) => {
+    const result = analyzeJavaScriptStaticSource(
+      'import {createClient} from "@supabase/supabase-js"; export const original=createClient("https://project.supabase.co","public-fixture-key");' +
+        helper +
+        'export const db=read(); const a=db;const b=a;const c=b;const d=c;d.rpc("via_helper");',
+    );
+    const clients = result.sdk_clients?.[0]?.exported_clients ?? [];
+    const original = clients.find((value) => value.export_name === "original");
+    const alias = clients.find((value) => value.export_name === "db");
+    expect(original?.binding_id).toBeDefined();
+    expect(alias?.binding_id).toBe(original?.binding_id);
+    expect(result.endpoints).toContainEqual(
+      expect.objectContaining({
+        value: "https://project.supabase.co/rest/v1/rpc/via_helper",
+        binding_evidence: expect.objectContaining({
+          basis: "client-factory-binding",
+          origin_source: "literal-factory",
+        }),
+      }),
+    );
+  },
+);
+
+it("assigns fresh client identities to separate helper factory calls", () => {
+  const result = analyzeJavaScriptStaticSource(
+    'import {createBrowserClient} from "@supabase/ssr"; const make=()=>createBrowserClient("https://project.supabase.co","public-fixture-key"); export const first=make();export const second=make();first.rpc("first");second.rpc("second");',
+  );
+  const clients = result.sdk_clients?.[0]?.exported_clients ?? [];
+  const first = clients.find((value) => value.export_name === "first");
+  const second = clients.find((value) => value.export_name === "second");
+  expect(first?.binding_id).toBeDefined();
+  expect(second?.binding_id).toBeDefined();
+  expect(first?.binding_id).not.toBe(second?.binding_id);
+  expect(
+    result.endpoints
+      .filter((endpoint) => endpoint.sdk_profile === "supabase-js")
+      .map((endpoint) => endpoint.value)
+      .sort(),
+  ).toEqual([
+    "https://project.supabase.co/rest/v1/rpc/first",
+    "https://project.supabase.co/rest/v1/rpc/second",
+  ]);
+});
+
+it.each([
+  "async function make(){ return original; }",
+  "function* make(){ yield original; }",
+  "function make(){ return {rpc(){return 1}}; }",
+])("does not promote non-client helper results: %s", (helper) => {
+  const source =
+    'import {createClient} from "@supabase/supabase-js"; const original=createClient("https://project.supabase.co","public-fixture-key");' +
+    helper +
+    'const db=make();db.rpc("not_a_client");';
+  expect(sdkEndpoints(source)).toEqual([]);
+});
+
+it.each([
+  "function make(flag){ return flag ? original : other; }",
+  "function make(){ if(flag) return original; }",
+  "function make(){ return flag ? original : other; }",
+  "let make=()=>original; make=otherFactory;",
+])(
+  "does not claim observed client identity for unresolved helper returns: %s",
+  (helper) => {
+    const source =
+      'import {createClient} from "@supabase/supabase-js"; const original=createClient("https://project.supabase.co","public-fixture-key");const other=createClient("https://other.supabase.co","public-fixture-key");' +
+      helper +
+      'const db=make();db.rpc("uncertain");';
+    expect(
+      sdkEndpoints(source).some(
+        (endpoint) => endpoint.binding_evidence?.state === "observed",
+      ),
+    ).toBe(false);
+  },
+);
+
+it("retains an unresolved helper result as deferred rather than foreign", () => {
+  const result = analyzeJavaScriptStaticSource(
+    'import {createClient} from "@supabase/supabase-js"; const database=unknownFactory();database.rpc("unknown_client");',
+  );
+  expect(result.deferred_sdk_calls).toContainEqual(
+    expect.objectContaining({
+      profile: "supabase-js",
+      receiver: "database",
+      target_name: "unknown_client",
+      value: "/rest/v1/rpc/unknown_client",
+    }),
+  );
+});
