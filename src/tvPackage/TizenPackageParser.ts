@@ -275,6 +275,9 @@ type TizenArchiveState = {
   ) => Promise<Uint8Array>;
   distributorSignatures: string[];
   referencedUris: Set<string>;
+  signatureReferenceBudget: Budget;
+  referencesComplete: boolean;
+  referenceRetentionStopped: boolean;
   interestingItems: TizenPackage["interesting_members"];
   signal: AbortSignal | undefined;
 };
@@ -440,6 +443,7 @@ const readSignatures = async (state: TizenArchiveState) => {
       entry.uncompressedSize > state.input.max_manifest_bytes
     ) {
       state.unreadableEntries += 1;
+      state.referencesComplete = false;
       if (entry.encrypted) {
         state.limitations.add(
           TIZEN_LIMITATIONS.encryptedSignatureXml(logicalPath),
@@ -455,6 +459,7 @@ const readSignatures = async (state: TizenArchiveState) => {
       }
       continue;
     }
+    if (state.referenceRetentionStopped) continue;
     const sigBytes = await state.readMember(
       entry,
       state.input.max_manifest_bytes,
@@ -475,10 +480,24 @@ const readSignatures = async (state: TizenArchiveState) => {
         "Reference",
       )) {
         const uri = xmlTrimmedAttribute(ref, "URI");
-        if (uri !== null && uri.length > 0) state.referencedUris.add(uri);
+        if (uri === null || uri.length === 0 || state.referencedUris.has(uri))
+          continue;
+        // Retained UTF-16 storage and a conservative string/set-entry allowance.
+        if (!state.signatureReferenceBudget.tryCharge(2 * uri.length + 64)) {
+          state.referencesComplete = false;
+          state.referenceRetentionStopped = true;
+          state.limitations.add(
+            "Signature URI retention reached max_signature_reference_bytes=" +
+              String(state.input.max_signature_reference_bytes) +
+              "; raise that option to retain more references.",
+          );
+          break;
+        }
+        state.referencedUris.add(uri);
       }
     } else {
       state.unreadableEntries += 1;
+      state.referencesComplete = false;
       state.limitations.add(
         sigDoc !== null && !sigDoc.ok && sigDoc.error.kind === "node-limit"
           ? TIZEN_LIMITATIONS.overgrownManifest(
@@ -497,6 +516,7 @@ const collectInterestingMembers = async (state: TizenArchiveState) => {
     let effectiveKind: TvMemberKind = item.kind;
     let memberHash: string | null = null;
     let memberByteCount: number | null = null;
+    let unreadable = false;
     const shouldProbe =
       isTvInterestingMemberKind(item.kind) || item.kind === "unknown";
     if (
@@ -525,10 +545,20 @@ const collectInterestingMembers = async (state: TizenArchiveState) => {
           (cause as { failure?: { kind?: string } }).failure?.kind === "limit"
         )
           throw cause;
-        state.unreadableEntries += 1;
+        unreadable = true;
       }
     }
     if (isTvInterestingMemberKind(effectiveKind)) {
+      if (memberHash === null) {
+        unreadable = true;
+        state.limitations.add(
+          "Hash unavailable for " +
+            JSON.stringify(item.path) +
+            ": the member is unreadable, ambiguous, encrypted, or exceeds max_member_bytes=" +
+            String(state.input.max_member_bytes) +
+            ".",
+        );
+      }
       state.interestingItems.push({
         path: item.path,
         kind: effectiveKind,
@@ -536,6 +566,7 @@ const collectInterestingMembers = async (state: TizenArchiveState) => {
         sha256: memberHash,
       });
     }
+    if (unreadable) state.unreadableEntries += 1;
   }
 };
 
@@ -585,9 +616,16 @@ const finishArchive = async (
     records: ReturnType<typeof zipLocalRecord>[];
     bytes: Uint8Array;
     totalEntries: number;
+    directoryComplete: boolean;
   },
 ): Promise<ParsedTizenArchive> => {
-  const { records, bytes, totalEntries } = archive;
+  const { records, bytes, totalEntries, directoryComplete } = archive;
+  if (!directoryComplete) {
+    state.referencesComplete = false;
+    state.limitations.add(
+      "ZIP physical-record verification stopped at max_entries; unexamined records leave source coverage unknown.",
+    );
+  }
   const {
     interestingItems,
     input,
@@ -606,10 +644,11 @@ const finishArchive = async (
     state.encryptedEntries > 0 ||
     state.unreadableEntries > 0 ||
     state.configXml === null ||
-    !state.configXml.well_formed;
+    !state.configXml.well_formed ||
+    !state.referencesComplete;
 
   const listingCoverage = zipListingCoverage(
-    reader.directoryOffset === undefined
+    !directoryComplete || reader.directoryOffset === undefined
       ? undefined
       : await accountZipMemberRegion(
           records,
@@ -637,6 +676,7 @@ const finishArchive = async (
           : false,
       distributor_signatures: distributorSignatures.sort(),
       referenced_uris: [...referencedUris].sort(),
+      references_complete: state.referencesComplete && !truncated,
       verified: false,
     },
     contents,
@@ -713,6 +753,9 @@ const createArchiveState = (
     readMember,
     distributorSignatures,
     referencedUris,
+    signatureReferenceBudget: new Budget(input.max_signature_reference_bytes),
+    referencesComplete: !truncated,
+    referenceRetentionStopped: false,
     interestingItems,
     signal,
   };
@@ -740,19 +783,22 @@ export const parseTizenPackage = async (
     const seenPaths = new Set<string>();
     const duplicatePaths = new Set<string>();
     let totalEntries = 0;
+    let directoryComplete = true;
+    let configXmlExists = false;
     try {
       for await (const entry of reader.getEntriesGenerator()) {
         signal?.throwIfAborted();
-        records.push(zipLocalRecord(entry));
+        if (records.length < input.max_entries)
+          records.push(zipLocalRecord(entry));
+        else directoryComplete = false;
         if (!isZipFileEntry(entry)) continue;
         totalEntries += 1;
         const selected = totalEntries <= input.max_entries;
         if (selected) selectedEntries.push(entry);
         const path = tvPackageLogicalPath(zipEntryPath(entry));
-        if (!selected && path !== "config.xml" && !isSignaturePath(path))
-          continue;
+        if (path === "config.xml") configXmlExists = true;
         if (seenPaths.has(path)) duplicatePaths.add(path);
-        seenPaths.add(path);
+        if (selected) seenPaths.add(path);
       }
     } catch (cause) {
       signal?.throwIfAborted();
@@ -765,7 +811,7 @@ export const parseTizenPackage = async (
     const { state } = createArchiveState(
       selectedEntries,
       totalEntries,
-      seenPaths.has("config.xml"),
+      configXmlExists,
       duplicatePaths,
       bytes,
       input,
@@ -783,6 +829,7 @@ export const parseTizenPackage = async (
       records,
       bytes,
       totalEntries,
+      directoryComplete,
     });
   } catch (cause) {
     signal?.throwIfAborted();

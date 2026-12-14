@@ -1,5 +1,10 @@
 import { posix } from "node:path";
-import { zstdDecompressSync } from "node:zlib";
+import { scheduler } from "node:timers/promises";
+import {
+  decodeZstandardFramesCooperative,
+  isZstandardTruncationReason,
+} from "../domain/compression/zstandardExactFrame.js";
+import { ZstandardFrameAllowanceError } from "../domain/compression/zstandardFrameAllowance.js";
 import { decodeXz, hasXzMagic } from "../compression/xzDecoder.js";
 
 import { ArNameTable, arInlineName, readArHeader } from "../domain/arFormat.js";
@@ -145,22 +150,42 @@ const decompressTarMember = async (
     }
     out = result.value;
   } else if (lower.endsWith(".tar.zst") || matchesMagic(raw, ZSTD_MAGIC)) {
-    try {
-      out = zstdDecompressSync(raw, { maxOutputLength });
-    } catch (cause: unknown) {
-      if (
-        typeof cause === "object" &&
-        cause !== null &&
-        "code" in cause &&
-        cause.code === "ERR_BUFFER_TOO_LARGE"
-      )
-        throw oversize(cause);
+    const result = await decodeZstandardFramesCooperative(
+      raw,
+      { maxOutputLength, mode: "exact" },
+      async () => {
+        await scheduler.yield();
+        if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
+      },
+    );
+    if (!result.ok) {
+      if (result.reason === "invalid_allowance" && result.configuration)
+        throw result.configuration;
+      if (result.reason === "work_limit")
+        throw new ZstandardFrameAllowanceError(
+          { maxFrames: result.value ?? 0, source: result.source ?? "default" },
+          result.offset,
+        );
+      if (result.reason === "output_limit") throw oversize(result);
+      if (isZstandardTruncationReason(result.reason))
+        throw truncatedInput(
+          WEBOS_PACKAGE_FORMAT,
+          "Truncated tar.zst archive.",
+          {
+            offset: result.offset,
+            field: result.reason,
+          },
+        );
       throw malformedInput(
         WEBOS_PACKAGE_FORMAT,
         "Unreadable tar.zst archive.",
-        { cause },
+        {
+          offset: result.offset,
+          field: result.reason,
+        },
       );
     }
+    out = result.bytes;
   } else {
     return null;
   }
@@ -242,6 +267,7 @@ const walkTarEntries = (
     manifestBeyondLimit: manifestCount > 0 && manifest === undefined,
     totalEntries,
     truncated: totalEntries > maxEntries,
+    trailingNonZeroBytes: result.trailingNonZeroBytes,
   };
 };
 
@@ -458,6 +484,13 @@ const readControlArchive = async (
         signal,
       );
       controlTruncated = walked.truncated;
+      if (walked.trailingNonZeroBytes > 0) {
+        unreadableEntries += 1;
+        limitations.add(
+          String(walked.trailingNonZeroBytes) +
+            " non-zero bytes follow the control tar end marker; they were not inventoried.",
+        );
+      }
       if (walked.truncated)
         limitations.add(
           "Control archive listing was truncated by max_entries.",
@@ -508,6 +541,10 @@ const readControlArchive = async (
         }
       }
     }
+  } else {
+    limitations.add(
+      "No unique control archive is available; control metadata was not read.",
+    );
   }
 
   return {
@@ -677,6 +714,13 @@ const readDataArchive = async (
         signal,
       );
       totalEntries = walked.totalEntries;
+      if (walked.trailingNonZeroBytes > 0) {
+        unreadableEntries += 1;
+        limitations.add(
+          String(walked.trailingNonZeroBytes) +
+            " non-zero bytes follow the data tar end marker; they were not inventoried.",
+        );
+      }
       truncated = walked.truncated;
       if (walked.truncated)
         limitations.add("Data archive listing was truncated by max_entries.");
@@ -705,6 +749,20 @@ const readDataArchive = async (
             (entry.typeflag === 0 ||
               entry.typeflag === TAR_TYPEFLAGS.regular[0]) &&
             entry.data.byteLength <= input.max_member_bytes;
+          if (
+            !withinLimit &&
+            (entry.typeflag === 0 ||
+              entry.typeflag === TAR_TYPEFLAGS.regular[0])
+          ) {
+            unreadableEntries += 1;
+            limitations.add(
+              "Hash unavailable for " +
+                JSON.stringify(entry.path) +
+                ": the member exceeds max_member_bytes=" +
+                String(input.max_member_bytes) +
+                ".",
+            );
+          }
           interestingItems.push({
             path: entry.path,
             kind: effectiveKind,
@@ -719,6 +777,10 @@ const readDataArchive = async (
       examinedManifestBytes += appinfo.examinedManifestBytes;
       unreadableEntries += appinfo.unreadableEntries;
     }
+  } else {
+    limitations.add(
+      "No unique data archive is available; appinfo.json and data members were not read.",
+    );
   }
 
   return {
@@ -737,6 +799,7 @@ export const parseWebosPackage = async (
   bytes: Uint8Array,
   input: InspectWebosPackageInput,
   signal?: AbortSignal,
+  observe?: (partial: ParsedWebosArchive) => void,
 ): Promise<ParsedWebosArchive> => {
   if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
   const buf = bufferView(bytes);
@@ -770,6 +833,33 @@ export const parseWebosPackage = async (
     limitations.add("Duplicate control archives were not parsed.");
   if (duplicateData)
     limitations.add("Duplicate data archives were not parsed.");
+  let retainedControl: WebosPackage["control"] = null;
+  let retainedManifestBytes = 0;
+  let retainedUnreadable = Number(duplicateControl) + Number(duplicateData);
+  let retainedControlTruncated = false;
+  const publishPartial = () =>
+    observe?.({
+      package_kind: "ipk",
+      ar_members: [...arMembers],
+      control: retainedControl,
+      appinfo: null,
+      contents: [],
+      interesting_members: [],
+      coverage: {
+        status: "partial",
+        entries: 0,
+        total_entries: null,
+        truncated: arTruncated || retainedControlTruncated,
+        examined_manifest_bytes: retainedManifestBytes,
+        unreadable_entries: retainedUnreadable,
+        limitations: [
+          ...limitations,
+          "Data archive inspection has not completed; its contents remain unexamined.",
+        ],
+      },
+    });
+  publishPartial();
+
   const control = await readControlArchive(
     controlArchive,
     input,
@@ -780,6 +870,11 @@ export const parseWebosPackage = async (
   const { controlTruncated, controlResult } = control;
   let { examinedManifestBytes, unreadableEntries } = control;
   unreadableEntries += Number(duplicateControl) + Number(duplicateData);
+  retainedControl = controlResult;
+  retainedManifestBytes = examinedManifestBytes;
+  retainedUnreadable = unreadableEntries;
+  retainedControlTruncated = controlTruncated;
+  publishPartial();
 
   const data = await readDataArchive(
     dataArchive,

@@ -1,3 +1,4 @@
+import type { WebosPackage } from "./tvPackage/tvPackage.js";
 import type { AnalysisLimit } from "./analysisSettings.js";
 import type { JsonValue } from "./jsonValue.js";
 import type { AnalysisCleanupRetry } from "./analysisErrorRecovery.js";
@@ -703,5 +704,6 @@ export type OwnedPartialObservation = {
 
 /** Provider-neutral evidence collected before a typed analysis failure. */
 export type AnalysisPartialObservation =
+  | WebosPackage
   | PartialObservationEnvelope
   | OwnedPartialObservation;

@@ -15,7 +15,7 @@ import * as expansionBudget from "../../domain/artifactExpansionBudget.js";
 import * as xmlDocument from "../../domain/xmlDocument.js";
 import * as webosParser from "../../tvPackage/WebosPackageParser.js";
 import { compressXz } from "../../compression/xzDecoder.js";
-import { writeTarChecksum } from "../../artifacts/tar/tar.fixture.js";
+import { writeTarChecksum } from "../../../tests/fixtures/tar.js";
 
 const TAR_BLOCK = 512;
 

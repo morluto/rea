@@ -6,7 +6,7 @@ import {
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
   completedStableArtifactObservation,
-  closeArtifactResources,
+  closeArtifactScope,
   projectOwnedArtifactInputFailure,
   selectedFileRequirement,
   translateArtifactFailure,
@@ -17,6 +17,10 @@ import {
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import {
+  projectZstandardFrameAllowance,
+  zstandardFrameAllowanceCause,
+} from "../domain/compression/zstandardFrameAllowance.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -37,6 +41,8 @@ import {
   TV_PACKAGE_BUDGETS,
   WEBOS_PACKAGE_FORMAT,
   tvPackageBudgetLimit,
+  webosPackageSchema,
+  type WebosPackage,
   type InspectTizenPackageInput,
   type InspectWebosPackageInput,
   type TvPackageBudget,
@@ -91,6 +97,9 @@ const tvFailureDialect = (
   recognise: (raw, details) => {
     const facts = artifactFilePrimaryFacts(raw);
     const { cause, origin } = facts;
+    const frames = zstandardFrameAllowanceCause(cause);
+    if (frames !== undefined)
+      return projectZstandardFrameAllowance(operation, frames);
     const depth = xmlElementDepthConstraint(operation, input.path, cause);
     if (depth !== undefined) return depth;
     if (isParseLimit(cause, format)) {
@@ -226,11 +235,14 @@ const tvFailure = (
   cause: unknown,
   input: InspectTizenPackageInput | InspectWebosPackageInput,
   snapshot?: StableArtifactSnapshot,
+  partial?: WebosPackage,
 ) => {
   const failure = classifyProviderFailure(
     cause,
     tvFailureDialect(operation, format, description, input),
   );
+  if (partial !== undefined && failure.partialObservation === undefined)
+    failure.retainPartialObservation(partial);
   const observation = completedStableArtifactObservation(
     cause,
     input.path,
@@ -248,8 +260,8 @@ export class TvPackageProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       TV_PACKAGE_PROVIDER_IDENTITY,
       "inspect_tizen_package",
     );
@@ -298,6 +310,7 @@ export class TvPackageProvider {
     input: InspectWebosPackageInput,
     options?: { readonly signal?: AbortSignal },
   ) {
+    let partial: WebosPackage | undefined;
     return inspectScopedBufferedArtifact(
       this.#resources,
       input,
@@ -305,7 +318,15 @@ export class TvPackageProvider {
       async (bytes, artifact) => {
         if (options?.signal?.aborted)
           throw cancelledBy("inspect_webos_package", options.signal);
-        const parsed = await parseWebosPackage(bytes, input, options?.signal);
+        const parsed = await parseWebosPackage(
+          bytes,
+          input,
+          options?.signal,
+          (stage) => {
+            partial = webosPackageSchema.parse({ artifact, ...stage });
+          },
+        );
+        partial = webosPackageSchema.parse({ artifact, ...parsed });
         if (options?.signal?.aborted)
           throw cancelledBy("inspect_webos_package", options.signal);
         return { artifact, ...parsed };
@@ -318,6 +339,7 @@ export class TvPackageProvider {
           cause,
           input,
           snapshot,
+          partial,
         ),
     );
   }

@@ -1,3 +1,7 @@
+import {
+  projectTizenPackageView,
+  projectWebosPackageView,
+} from "./tvPackageView.js";
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
@@ -298,6 +302,8 @@ const retainedViewProjectors: {
   trace_android_references: projectAndroidReferencesView,
   extract_artifact: projectArtifactExtractionView,
   trace_web_source_location: projectWebSourceLocationView,
+  inspect_tizen_package: projectTizenPackageView,
+  inspect_webos_package: projectWebosPackageView,
 };
 
 const parentEvidencePredicates = {

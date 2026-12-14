@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
+import { writeTarChecksum } from "../../tests/fixtures/tar.js";
 import * as xmlDocument from "../domain/xmlDocument.js";
 import {
   inspectTizenPackageInputSchema,
@@ -661,6 +661,114 @@ describe("TV package archive fixtures", () => {
         webosInput,
       );
       expect(result.coverage.status).toBe("partial");
+    }
+  });
+});
+
+describe("bounded retained TV package facts", () => {
+  const config =
+    '<widget xmlns="http://www.w3.org/ns/widgets" id="example" version="1"><content src="index.html"/></widget>';
+
+  it("keeps oversized Tizen member hashes explicitly incomplete", async () => {
+    const bytes = await zipFixture([
+      ["config.xml", config],
+      ["index.html", "html"],
+      ["app.js", "x".repeat(64)],
+    ]);
+    const value = await parseTizenPackage(bytes, {
+      ...tizenInput,
+      max_member_bytes: 32,
+    });
+    expect(value.coverage.status).toBe("partial");
+    expect(
+      value.interesting_members.find((item) => item.path === "app.js"),
+    ).toMatchObject({ sha256: null, bytes: null });
+    expect(value.coverage.limitations.join(" ")).toContain(
+      "max_member_bytes=32",
+    );
+  });
+
+  it("charges distinct retained signature references once", async () => {
+    const signature =
+      '<Signature><Reference URI="alpha"/><Reference URI="alpha"/></Signature>';
+    const bytes = await zipFixture([
+      ["config.xml", config],
+      ["index.html", "html"],
+      ["author-signature.xml", signature],
+      [
+        "signature1.xml",
+        '<Signature><Reference URI="alpha"/><Reference URI="beta"/></Signature>',
+      ],
+    ]);
+    const alphaBytes = 2 * "alpha".length + 64;
+    const betaBytes = 2 * "beta".length + 64;
+    const limited = await parseTizenPackage(bytes, {
+      ...tizenInput,
+      max_signature_reference_bytes: alphaBytes,
+    });
+    expect(limited.signatures.referenced_uris).toEqual(["alpha"]);
+    expect(limited.signatures.references_complete).toBe(false);
+    expect(limited.coverage.status).toBe("partial");
+    expect(limited.coverage.limitations.join(" ")).toContain(
+      "max_signature_reference_bytes=" + String(alphaBytes),
+    );
+    const complete = await parseTizenPackage(bytes, {
+      ...tizenInput,
+      max_signature_reference_bytes: alphaBytes + betaBytes,
+    });
+    expect(complete.signatures.referenced_uris).toEqual(["alpha", "beta"]);
+    expect(complete.signatures.references_complete).toBe(true);
+    expect(complete.coverage.status).toBe("complete");
+  });
+
+  it("does not claim complete physical coverage after directory bookkeeping stops", async () => {
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    await writer.add("config.xml", new TextReader(config));
+    for (let index = 0; index < 20; index += 1)
+      await writer.add("folder" + String(index) + "/", undefined, {
+        directory: true,
+      });
+    await writer.add("index.html", new TextReader("html"));
+    const value = await parseTizenPackage(await writer.close(), {
+      ...tizenInput,
+      max_entries: 1,
+    });
+    expect(value.contents).toHaveLength(1);
+    expect(value.coverage.total_entries).toBe(2);
+    expect(value.coverage.status).toBe("unknown");
+    expect(value.signatures.references_complete).toBe(false);
+    expect(value.coverage.limitations.join(" ")).toContain(
+      "physical-record verification stopped",
+    );
+  });
+
+  it("keeps completed webOS control facts when later data parsing fails", async () => {
+    const bytes = arFixture([
+      [
+        "control.tar",
+        tarFixture([["control", "Package: example.app\nVersion: 1.2\n"]]),
+      ],
+      ["data.tar", Buffer.from("broken tar")],
+    ]);
+    const root = await createTestTempDirectory("rea-webos-partial-");
+    const path = join(root, "app.ipk");
+    await writeFile(path, bytes);
+    const provider = new TvPackageProvider();
+    try {
+      const result = await provider.inspectWebos(
+        inspectWebosPackageInputSchema.parse({ path }),
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("Expected malformed data tar to fail");
+      expect(result.error.partialObservation).toMatchObject({
+        package_kind: "ipk",
+        control: { package: "example.app", version: "1.2" },
+        ar_members: [{ name: "control.tar" }, { name: "data.tar" }],
+        coverage: { status: "partial", total_entries: null },
+      });
+      expect(result.error.message).toMatch(/tar/i);
+    } finally {
+      await provider.close();
     }
   });
 });

@@ -48,6 +48,12 @@ export const TV_PACKAGE_BUDGETS = {
     maximum: MAX_TV_PACKAGE_MANIFEST_BYTES,
     default_value: 1048576,
   },
+  max_signature_reference_bytes: {
+    unit: "bytes",
+    minimum: 0,
+    maximum: MAX_TV_PACKAGE_MANIFEST_BYTES,
+    default_value: 1048576,
+  },
   max_member_bytes: {
     unit: "bytes",
     minimum: 1,
@@ -204,6 +210,11 @@ const packageInputFields = {
 
 export const inspectTizenPackageInputSchema = z.strictObject({
   ...packageInputFields,
+  max_signature_reference_bytes: parameterBudgetSchema(
+    TV_PACKAGE_BUDGETS.max_signature_reference_bytes,
+  ).describe(
+    "Maximum estimated retained bytes for distinct signature URI strings and their set entries.",
+  ),
   path: absoluteLocalPathStringSchema.describe(
     "Absolute path to a local Samsung Tizen .wgt package.",
   ),
@@ -285,6 +296,7 @@ export const tizenPackageSchema = z.strictObject({
     author_signature_present: z.boolean().nullable(),
     distributor_signatures: z.array(z.string()),
     referenced_uris: z.array(z.string()),
+    references_complete: z.boolean(),
     verified: z.literal(false),
   }),
   contents: z.array(
@@ -361,7 +373,7 @@ export const webosPackageSchema = z.strictObject({
   coverage: z.strictObject({
     status: coverageStatusSchema,
     entries: uint,
-    total_entries: uint,
+    total_entries: uint.nullable(),
     truncated: z.boolean(),
     examined_manifest_bytes: uint,
     unreadable_entries: uint,

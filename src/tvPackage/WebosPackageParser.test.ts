@@ -1,6 +1,6 @@
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
+import { writeTarChecksum } from "../../tests/fixtures/tar.js";
 import {
   compressXz,
   replaceXzBindingForTests,
@@ -491,3 +491,175 @@ describe("webOS archive boundaries", () => {
     ).rejects.toMatchObject({ _tag: "AnalysisCancelledError" });
   });
 });
+
+describe("webOS completed stages and exact compressed frames", () => {
+  const controlTar = () =>
+    tar([{ name: "control", body: "Package: example.app\nVersion: 1.2\n" }]);
+  const dataTar = () =>
+    tar([
+      {
+        name: "appinfo.json",
+        body: '{"id":"example.app","main":"index.html"}',
+      },
+      { name: "index.html", body: "html" },
+    ]);
+
+  it("reads concatenated and skippable Zstandard frames as one tar", async () => {
+    const data = dataTar();
+    const split = Math.floor(data.length / 2);
+    const skip = Buffer.alloc(12);
+    skip.writeUInt32LE(0x184d2a50, 0);
+    skip.writeUInt32LE(4, 4);
+    const packed = Buffer.concat([
+      zstdCompressSync(data.subarray(0, split)),
+      skip,
+      zstdCompressSync(data.subarray(split)),
+    ]);
+    const value = await parseWebosPackage(
+      ar([
+        ["control.tar", controlTar()],
+        ["data.tar.zst", packed],
+      ]),
+      input,
+    );
+    expect(value.appinfo).toMatchObject({
+      id: "example.app",
+      main_present: true,
+    });
+    expect(value.coverage.status).toBe("complete");
+  });
+
+  it("distinguishes a truncated second Zstandard frame from trailing junk", async () => {
+    const data = dataTar();
+    const one = zstdCompressSync(data.subarray(0, 512));
+    const two = zstdCompressSync(data.subarray(512));
+    await expect(
+      parseWebosPackage(
+        ar([
+          [
+            "data.tar.zst",
+            Buffer.concat([one, two.subarray(0, two.length - 2)]),
+          ],
+        ]),
+        input,
+      ),
+    ).rejects.toMatchObject({ failure: { kind: "truncated" } });
+    await expect(
+      parseWebosPackage(
+        ar([
+          [
+            "data.tar.zst",
+            Buffer.concat([zstdCompressSync(data), Buffer.from("junk")]),
+          ],
+        ]),
+        input,
+      ),
+    ).rejects.toMatchObject({
+      failure: { kind: "malformed", field: "trailing_bytes" },
+    });
+  });
+
+  it("retains control metadata before cancellation in XZ data decoding", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop data decode");
+    const bytes = ar([
+      ["control.tar", controlTar()],
+      ["data.tar.xz", compressXz(dataTar())],
+    ]);
+    const observed: {
+      partial?: import("./WebosPackageParser.js").ParsedWebosArchive;
+    } = {};
+    abortXzDecodeOnPull(controller, reason);
+    try {
+      await expect(
+        parseWebosPackage(bytes, input, controller.signal, (stage) => {
+          observed.partial = stage;
+        }),
+      ).rejects.toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "inspect_webos_package",
+        cause: reason,
+      });
+      expect(observed.partial?.control).toMatchObject({
+        package: "example.app",
+        version: "1.2",
+      });
+      expect(observed.partial?.coverage.total_entries).toBeNull();
+    } finally {
+      replaceXzBindingForTests(undefined);
+    }
+  });
+
+  it("marks regular member hashes skipped by the selected budget as partial", async () => {
+    const value = await parseWebosPackage(
+      ar([
+        ["control.tar", controlTar()],
+        [
+          "data.tar",
+          tar([
+            {
+              name: "appinfo.json",
+              body: '{"id":"example.app","main":"index.html"}',
+            },
+            { name: "index.html", body: "html" },
+            { name: "app.js", body: "x".repeat(64) },
+          ]),
+        ],
+      ]),
+      { ...input, max_member_bytes: 32 },
+    );
+    expect(value.coverage.status).toBe("partial");
+    expect(
+      value.interesting_members.find((item) => item.path === "app.js"),
+    ).toMatchObject({ sha256: null });
+    expect(value.coverage.limitations.join(" ")).toContain(
+      "max_member_bytes=32",
+    );
+  });
+
+  it("explains missing control and data archives", async () => {
+    const value = await parseWebosPackage(ar([]), input);
+    expect(value.coverage.status).toBe("partial");
+    expect(value.coverage.limitations.join(" ")).toContain(
+      "No unique control archive",
+    );
+    expect(value.coverage.limitations.join(" ")).toContain(
+      "No unique data archive",
+    );
+  });
+});
+
+it.each(["control", "data"] as const)(
+  "retains %s metadata but reports bytes after the tar end marker",
+  async (role) => {
+    const control = tar([
+      { name: "control", body: "Package: example\nVersion: 1.2\n" },
+    ]);
+    const data = tar([
+      { name: "appinfo.json", body: '{"id":"example","version":"1.2"}' },
+    ]);
+    const hidden = tar([{ name: "hidden.txt", body: "hidden" }]);
+    const bytes = (suffix: Buffer) =>
+      ar([
+        [
+          "control.tar",
+          role === "control" ? Buffer.concat([control, suffix]) : control,
+        ],
+        ["data.tar", role === "data" ? Buffer.concat([data, suffix]) : data],
+      ]);
+    const padded = await parseWebosPackage(bytes(Buffer.alloc(1024)), input);
+    expect(padded.coverage.status).toBe("complete");
+    const result = await parseWebosPackage(bytes(hidden), input);
+    expect(result.control?.package).toBe("example");
+    expect(result.appinfo?.id).toBe("example");
+    expect(result.contents.some((entry) => entry.path === "hidden.txt")).toBe(
+      false,
+    );
+    expect(result.coverage.status).toBe("partial");
+    expect(
+      result.coverage.limitations.some((message) =>
+        message.includes("tar end marker"),
+      ),
+    ).toBe(true);
+  },
+);

@@ -156,6 +156,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Model file declarations](model-artifacts.md)
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
+- [Tizen and webOS packages](guides/artifacts/tv-packages.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)

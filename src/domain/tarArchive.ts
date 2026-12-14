@@ -1,3 +1,4 @@
+import { trimTrailing } from "../kernel/trimEdges.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 import type { Budget } from "./budget.js";
 import {
@@ -55,6 +56,7 @@ type TarParse<E> = {
   readonly files: ReadonlyMap<string, Uint8Array>;
   readonly error?: E;
   undecodableNames: number;
+  trailingNonZeroBytes: number;
 };
 const ascii = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("ascii");
@@ -151,15 +153,12 @@ const paxId = (value: string | undefined): number | undefined => {
   return Number.isSafeInteger(id) ? id : undefined;
 };
 
-/** Drop trailing `/` by a backward scan; an unanchored regex retries per slash. */
-const trimTrailingSlashes = (name: string): string => {
-  let end = name.length;
-  while (end > 0 && name.charCodeAt(end - 1) === 0x2f) end -= 1;
-  return name.slice(0, end);
-};
-
+/** Archive paths ignore leading ./ segments and trailing slashes. */
 export const logicalTarPath = (name: string): string =>
-  trimTrailingSlashes(name.replace(/^(?:\.\/)+/u, ""));
+  trimTrailing(
+    name.replace(/^(?:\.\/)+/u, ""),
+    (character) => character === "/",
+  );
 
 type PaxKey = (typeof PAX_KEYS)[number];
 
@@ -186,7 +185,12 @@ export const parseTar = <E>(
 ): TarParse<E> => {
   const entries: TarEntry[] = [];
   const files = new Map<string, Uint8Array>();
-  const result = { entries, files, undecodableNames: 0 };
+  const result = {
+    entries,
+    files,
+    undecodableNames: 0,
+    trailingNonZeroBytes: 0,
+  };
   if (options.requireEndMarkers && bytes.length % TAR_BLOCK_BYTES !== 0)
     return {
       ...result,
@@ -202,6 +206,21 @@ export const parseTar = <E>(
   // fresh keys cannot grow or repeatedly copy an object.
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
+  let pendingMemberHeader: number | undefined;
+  const finish = (): TarParse<E> =>
+    pendingMemberHeader === undefined
+      ? result
+      : {
+          ...result,
+          error: options.formatFailure(
+            "malformed",
+            "Tar per-file extension at offset " +
+              String(pendingMemberHeader) +
+              " in " +
+              memberName +
+              " has no following member.",
+          ),
+        };
   const paxUndecodable = new Set<string>();
   // Global (g) records apply to every later entry; per-file (x) records only
   // to the next one, and override global values for it.
@@ -224,6 +243,11 @@ export const parseTar = <E>(
     options.onBlock?.();
     const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
     if (isZeroBlock(header)) {
+      for (let at = offset + TAR_BLOCK_BYTES; at < bytes.length; at += 1) {
+        if (at % TAR_BLOCK_BYTES === 0) options.onBlock?.();
+        if (bytes[at] !== 0) result.trailingNonZeroBytes += 1;
+      }
+      if (pendingMemberHeader !== undefined) return finish();
       if (
         options.requireEndMarkers &&
         (offset + 2 * TAR_BLOCK_BYTES > bytes.length ||
@@ -241,7 +265,7 @@ export const parseTar = <E>(
             "Truncated tar end-of-archive markers.",
           ),
         };
-      return result;
+      return finish();
     }
     if (!tarHeaderChecksumMatches(header))
       return {
@@ -268,7 +292,7 @@ export const parseTar = <E>(
     // the following entry's header size field; reading or skipping by the
     // header field would desynchronize the stream.
     let size: number | null;
-    if (!extension && pax.size !== undefined) {
+    if (!extension && pax.size !== undefined && pax.size !== "") {
       const parsedSize = paxId(pax.size);
       if (parsedSize === undefined)
         return {
@@ -279,7 +303,7 @@ export const parseTar = <E>(
           ),
         };
       size = parsedSize;
-    } else if (!extension && globalSize !== undefined) {
+    } else if (!extension && pax.size !== "" && globalSize !== undefined) {
       if (globalSize === "invalid")
         return {
           ...result,
@@ -325,6 +349,7 @@ export const parseTar = <E>(
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader ??= offset;
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -498,6 +523,7 @@ export const parseTar = <E>(
     longlink = undefined;
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
+    pendingMemberHeader = undefined;
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
@@ -519,5 +545,5 @@ export const parseTar = <E>(
         "Truncated tar header or missing end-of-archive markers.",
       ),
     };
-  return result;
+  return finish();
 };
