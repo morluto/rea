@@ -82,3 +82,23 @@ export async function withLoggedVerifierMcpClient(
     await client.close();
   }
 }
+
+/** Close both SDK resources early and let the fixture retry a failed close. */
+export async function withFixtureMcpClient(
+  { fixture, command, args, env, name },
+  useClient,
+) {
+  const client = completeEvidenceClient(new Client({ name, version: "1" }));
+  const transport = new StdioClientTransport({
+    command,
+    args,
+    env,
+    stderr: "pipe",
+  });
+  try {
+    await client.connect(transport);
+    await useClient(client);
+  } finally {
+    await fixture.closeEarly([() => client.close(), () => transport.close()]);
+  }
+}

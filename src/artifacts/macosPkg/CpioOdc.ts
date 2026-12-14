@@ -489,17 +489,6 @@ export const parseCpioOdcPrefix = (
   }
 };
 
-/**
- * Parse an uncompressed odc (`070707`) cpio archive. Member bytes are retained
- * only for files and symlink targets so the reader can hash/extract them.
- */
-export const parseCpioOdc = (
-  bytes: Buffer,
-): Result<readonly CpioMember[], MacosPkgParseError> => {
-  const parsed = parseCpioOdcPrefix(bytes);
-  return parsed.failure === null ? ok(parsed.members) : err(parsed.failure);
-};
-
 const cpioArchiveLimit = (maximum: number): MacosPkgParseError =>
   macosPkgLimitFailure(
     `cpio archive exceeds the ${String(maximum)}-byte decode allowance; raise artifact_limits.expanded_bytes to admit larger Scripts/Payload archives`,

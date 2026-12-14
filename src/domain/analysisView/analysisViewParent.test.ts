@@ -139,31 +139,42 @@ it("caches and returns the frozen normalized snapshot when borrowing is rejected
   });
 });
 
-it("rejects an unsupported view before reading the retained report", () => {
-  const unread = Object.defineProperty(parent("retained"), "normalizedResult", {
-    get() {
-      throw new Error("Unsupported views must not open the report");
-    },
-  });
-  const project = createReportProjector(
-    z.string(),
-    ["summary"],
-    "Only summary views are supported.",
-    (_parent, _view: { readonly kind: "summary" }, report) =>
-      ({ ok: true, value: report }) as const,
-  );
+it.each([{ fields: [] }, { fields: ["kind"] }])(
+  "rejects unsupported views before reading the retained report at $fields",
+  ({ fields }) => {
+    const unread = Object.defineProperty(
+      parent("retained"),
+      "normalizedResult",
+      {
+        get() {
+          throw new Error("Unsupported views must not open the report");
+        },
+      },
+    );
+    const project = createReportProjector(
+      z.string(),
+      ["summary"],
+      "Only summary views are supported.",
+      (_parent, _view: { readonly kind: "summary" }, report) =>
+        ({ ok: true, value: report }) as const,
+      ...fields,
+    );
 
-  const rejected = project(unread, { kind: "page" });
-  expect(rejected).toMatchObject({
-    ok: false,
-    error: {
-      issues: [
-        { path: ["view"], message: "Only summary views are supported." },
-      ],
-    },
-  });
-  expect(project(parent("retained"), { kind: "summary" })).toEqual({
-    ok: true,
-    value: "retained",
-  });
-});
+    const rejected = project(unread, { kind: "page" });
+    expect(rejected).toMatchObject({
+      ok: false,
+      error: {
+        issues: [
+          {
+            path: ["view", ...fields],
+            message: "Only summary views are supported.",
+          },
+        ],
+      },
+    });
+    expect(project(parent("retained"), { kind: "summary" })).toEqual({
+      ok: true,
+      value: "retained",
+    });
+  },
+);

@@ -96,9 +96,8 @@ const diagnose = (
 };
 
 /**
- * Walks one chunk's record list. A chunk whose record region has been consumed
- * still reports the events it produced: the unread tail is not an error, and a
- * log that wrapped leaves stale bytes after the last record.
+ * Walks one chunk's record list. Bytes at or after the free-space offset are
+ * unused; non-zero bytes before it that the walk never reaches are diagnosed.
  */
 const readChunk = (
   chunk: Buffer,
@@ -213,10 +212,55 @@ const readChunk = (
       "truncated-record",
       truncation,
     );
+  // Archived chunks set the free-space offset to the chunk end with zero
+  // padding after the last record; non-zero bytes there were never walked.
+  const unexamined =
+    truncation === null &&
+    validOffset &&
+    validLast &&
+    chunk.subarray(cursor, recordLimit).some((byte) => byte !== 0);
+  if (unexamined)
+    diagnose(
+      state,
+      chunkNumber,
+      startOrdinal + events,
+      "invalid-chunk",
+      `Non-zero bytes between byte ${cursor} and the free-space offset ${recordLimit} were not inventoried; the declared last record does not reach the end of the used region.`,
+    );
   state.records += events;
-  // A damaged tail leaves the chunk's true final record unobserved.
+  // Record numbers and identifiers are distinct header fields; compare the
+  // record identifiers with the stated endpoints at 0x18 and 0x20. An empty
+  // chunk stating an endpoint claims records the walk did not observe.
+  const stated = {
+    first: readRecordId(reading, 0x18),
+    last: readRecordId(reading, 0x20),
+  };
+  const observed = {
+    first,
+    last: truncation === null && !unexamined ? last : null,
+  };
+  for (const endpoint of RECORD_ENDPOINTS) {
+    const seen = observed[endpoint];
+    if (seen !== null && stated[endpoint] !== seen)
+      diagnose(
+        state,
+        chunkNumber,
+        null,
+        `${endpoint}-record-id-mismatch`,
+        `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the ${endpoint} record reads ${seen}.`,
+      );
+    else if (validOffset && empty && stated[endpoint] !== "0")
+      diagnose(
+        state,
+        chunkNumber,
+        null,
+        `${endpoint}-record-id-mismatch`,
+        `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the chunk contains no records.`,
+      );
+  }
+  // A damaged or unexamined tail leaves the true final record unobserved.
   const lastTs =
-    truncation === null && events > 0
+    truncation === null && !unexamined && events > 0
       ? timestamp(chunk, lastCursor + 16).milliseconds
       : null;
   return {
@@ -224,7 +268,7 @@ const readChunk = (
     ordinal,
     bytes: chunk.length,
     first_event_record_id: first,
-    last_event_record_id: truncation === null ? last : null,
+    last_event_record_id: truncation === null && !unexamined ? last : null,
     first_timestamp_ms: firstTs,
     last_timestamp_ms: lastTs,
     events,
@@ -394,24 +438,7 @@ export const parseEvtxArchive = (
       );
       continue;
     }
-    // Record numbers and identifiers are distinct header fields; compare the
-    // record identifiers with the stated endpoints at 0x18 and 0x20.
-    const statedFirstRecordId = readRecordId(reader(chunk), 0x18);
-    const statedLastRecordId = readRecordId(reader(chunk), 0x20);
     const inventory = readChunk(chunk, index, index, state);
-    for (const endpoint of RECORD_ENDPOINTS) {
-      const observed = inventory[`${endpoint}_event_record_id`];
-      const stated =
-        endpoint === "first" ? statedFirstRecordId : statedLastRecordId;
-      if (observed !== null && stated !== observed)
-        diagnose(
-          state,
-          index,
-          null,
-          `${endpoint}-record-id-mismatch`,
-          `Chunk at position ${index} states its ${endpoint} record identifier is ${stated}, but the ${endpoint} record reads ${observed}.`,
-        );
-    }
     // A mismatched header checksum stays visible in `chunks[].checksum`, but
     // the summary view omits `chunks`, so an analyst reading only the summary
     // would see zero diagnostics and complete coverage over a chunk whose
