@@ -627,6 +627,7 @@
 * **windows:** name the stale native artifact's version and its recovery ([#16741](https://github.com/morluto/rea/issues/16741)) ([a02a982](https://github.com/morluto/rea/commit/a02a982b2d253584b78183a0a52713985a77d60e))
 * **windows:** reject native addons with unusable delay-import tables ([#15216](https://github.com/morluto/rea/issues/15216)) ([608378c](https://github.com/morluto/rea/commit/608378c3112d146d6256653ceb3977932ffebd14))
 * **windows:** report the ACE count a private DACL check observed ([#14450](https://github.com/morluto/rea/issues/14450)) ([0985a6b](https://github.com/morluto/rea/commit/0985a6b053ae65932cf718040bd3b660a7a75bd5))
+* **windows:** trim a shell-link path the way Win32 does ([#10280](https://github.com/morluto/rea/issues/10280)) ([d9342d0](https://github.com/morluto/rea/commit/d9342d0bb87c74a88714c40d1327491f58ef554a))
 * **yara:** resolve the yara command before copying the scanned file ([#15386](https://github.com/morluto/rea/issues/15386)) ([77ba430](https://github.com/morluto/rea/commit/77ba430ffb8518709d7894302b03ba9f2ad7bddc))
 * **zip:** read consistent optional ZIP64 tails ([#19148](https://github.com/morluto/rea/issues/19148)) ([b7377db](https://github.com/morluto/rea/commit/b7377dbdc1341fc0c0ba3d28c4793b7fd51f1046))
 
