@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { expect, it, type TestContext } from "vitest";
@@ -238,6 +238,22 @@ it("fails a scan the installed yr could not complete although it exits 0", async
     exit_code: 0,
     reported_errors: [expect.stringContaining(`error: scanning "${sample}"`)],
   });
+});
+
+it("selects yr from PATH when no yara is installed", async (context) => {
+  const command = requireYr(context);
+  const { root, sample, rule } = await sampleFile();
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  await symlink(command, join(bin, "yr"));
+  const service = createYaraMatchesService({ PATH: bin });
+  const result = await service.inspect({ path: sample, rule_paths: [rule] });
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  if (!result.ok) return;
+  expect(
+    yaraMatchesSchema.parse(result.value.normalized_result).implementation,
+  ).toBe("yara-x");
+  await service.close();
 });
 
 /** The include paths the installed yr tries to open for `text`. */

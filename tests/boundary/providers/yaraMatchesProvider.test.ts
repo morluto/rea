@@ -1414,7 +1414,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     {
       name: "a bare name missing from PATH",
       environment: (root: string) => ({ PATH: root }),
-      reason: "The yara command yara was not found on PATH.",
+      reason:
+        "Neither the yara command nor the YARA-X yr command was found on PATH.",
     },
     {
       // An empty PATH names only the child's working directory, the root.
@@ -1440,6 +1441,7 @@ describe("inspect_yara_matches with a yara stand-in", () => {
         expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
         expect(result.error.message).toContain(reason);
         expect(result.error.userMessage).toContain("REA_YARA_COMMAND");
+        expect(result.error.userMessage).toContain("brew install yara-x");
       } finally {
         createRuntime.mockRestore();
       }
@@ -1948,6 +1950,29 @@ describe("selecting the YARA implementation", () => {
     await writeFile(rule, RULE);
     return { bin, sample, rule };
   };
+
+  it.each([
+    { names: ["yr"], implementation: "yara-x", name: "YARA-X yr command" },
+    { names: ["yara", "yr"], implementation: "yara", name: "yara command" },
+    { names: ["yara"], implementation: "yara", name: "yara command" },
+  ] as const)(
+    "with $names on PATH, runs $implementation",
+    async ({ names, implementation, name }) => {
+      const { bin, sample, rule } = await commandDirectory(names);
+      const service = createYaraMatchesService({ PATH: bin });
+      const result = await service.inspect({
+        path: sample,
+        rule_paths: [rule],
+      });
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      if (!result.ok) return;
+      expect(
+        yaraMatchesSchema.parse(result.value.normalized_result).implementation,
+      ).toBe(implementation);
+      expect(result.value.provider.name).toBe(name);
+      await service.close();
+    },
+  );
 
   it("runs REA_YARA_COMMAND named yr as YARA-X, ahead of yara on PATH", async () => {
     const { bin, sample, rule } = await commandDirectory(["yara", "yr"]);
