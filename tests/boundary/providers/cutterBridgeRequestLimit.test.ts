@@ -236,6 +236,11 @@ const ceilingMismatch = (error: unknown): boolean => {
     client_max_request_bytes: 8192,
   });
   expect(error.requestSent).toBe(false);
+  const projected = projectAnalysisError(error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details).not.toHaveProperty("refusal");
+  expect(projected.remediation.action).toContain("update_analysis_settings");
+  expect(projected.remediation.action).toContain("restart");
   return true;
 };
 

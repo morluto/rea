@@ -475,6 +475,7 @@ const inputBudgetExceeded = (
               control_kind: "parameter",
               parameter: "max_input_bytes",
               effective_value: admission.maximum_bytes,
+              required_value: observedBytes,
               unit: "bytes",
               minimum: 1,
               maximum: MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,

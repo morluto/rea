@@ -156,7 +156,12 @@ export const bridgeRequestLimitMismatchError = (
   peer: BridgePeer,
   sent = peer === "Cutter" ? "No command was sent." : "No request was sent.",
 ): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, peer);
+  const recovery = [
+    bridgeMaxRequestBytesRecovery(limit, peer),
+    bridgeMaxRequestBytesSchema.safeParse(String(bridgeBytes)).success
+      ? `Set bridge.max_request_bytes to ${String(bridgeBytes)} with update_analysis_settings to match the ${peer} bridge, or set ${BRIDGE_MAX_REQUEST_BYTES_SETTING} to ${String(limit.maximumBytes)} for the ${peer} bridge and restart it.`
+      : `The advertised ${peer} ceiling is outside the admitted range. Set ${BRIDGE_MAX_REQUEST_BYTES_SETTING} to ${String(limit.maximumBytes)} for the ${peer} bridge and restart it to match the REA client.`,
+  ].join(" ");
   return new AnalysisResourceConstraintError(
     operation,
     "transport",
@@ -167,7 +172,7 @@ export const bridgeRequestLimitMismatchError = (
     },
     {
       retryable: false,
-      limit: bridgeRequestLimit(limit),
+      remediationAction: recovery,
       requestSent: false,
     },
   );

@@ -50,7 +50,7 @@
 
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
-- Derive recovery from typed refusals while preserving launch environment guidance, measured capacity and partial report counts. [#15553](https://github.com/morluto/rea/pull/15553). Thanks @aakash1552005.
+- Derive recovery from typed refusals while preserving launch environment guidance, measured capacity and partial report counts. Keep bridge-ceiling alignment separate from budget exhaustion and retain measured Apple metadata retry sizes. [#15553](https://github.com/morluto/rea/pull/15553). Thanks @aakash1552005.
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
 
