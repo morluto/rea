@@ -4,7 +4,7 @@ import type {
 } from "../AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type {
-  InspectRokuPackageInput,
+  ResolvedRokuPackageInput,
   RokuPackage,
 } from "../../domain/roku/rokuPackage.js";
 import type { Result } from "../../domain/result.js";
@@ -14,7 +14,7 @@ export interface RokuPackagePort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;
   inspect(
-    input: InspectRokuPackageInput,
+    input: ResolvedRokuPackageInput,
     options?: ExecutionOptions,
   ): Promise<Result<RokuPackage, AnalysisError>>;
 }

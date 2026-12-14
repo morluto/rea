@@ -485,7 +485,8 @@ const modules = {
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),
   ),
   rokuPackage: service(
-    ({ options }) => options.rokuPackage ?? createRokuPackageService(),
+    ({ environment, options }) =>
+      options.rokuPackage ?? createRokuPackageService(environment),
   ),
   ociImageLayout: service(
     ({ options }) => options.ociImageLayout ?? createOciImageLayoutService(),

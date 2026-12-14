@@ -1,3 +1,6 @@
+import { AnalysisSettings } from "../AnalysisSettings.js";
+import { runWithAnalysisOperationSnapshot } from "../../domain/analysisOperationSnapshot.js";
+import type { ResolvedRokuPackageInput } from "../../domain/roku/rokuPackage.js";
 import { rokuInspectionReport } from "../../../tests/fixtures/rokuInspectionReport.js";
 import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
@@ -64,4 +67,167 @@ it("rejects a report whose source file exceeds the selected budget", async () =>
   if (!rejected.ok) expect(rejected.error).toBeInstanceOf(AnalysisOutputError);
   const allowed = await service.inspect({ path: report.artifact.path });
   expect(allowed.ok).toBe(true);
+});
+
+it("resolves inherited budgets once and keeps caller selections in Evidence", async () => {
+  const received: ResolvedRokuPackageInput[] = [];
+  const service = new RokuPackageService({
+    close: async () => {},
+    identity,
+    inspect: async (input) => {
+      received.push(input);
+      return ok(report);
+    },
+  });
+  const settings = new AnalysisSettings({});
+  const call = (input: Record<string, unknown> = {}) =>
+    settings.run(() =>
+      service.inspect({ path: report.artifact.path, ...input }),
+    );
+  expect((await call()).ok).toBe(true);
+  expect(received.at(-1)).toMatchObject({
+    max_entries: 4096,
+    max_report_bytes: 67108864,
+  });
+  expect(
+    settings.update({
+      changes: [
+        { setting: "artifact.member_count", action: "set", value: 10000 },
+        { setting: "producer.output_bytes", action: "set", value: 1048576 },
+      ],
+    }).ok,
+  ).toBe(true);
+  for (let index = 0; index < 2; index++) {
+    const result = await call();
+    expect(result.ok).toBe(true);
+    expect(received.at(-1)).toMatchObject({
+      max_entries: 10000,
+      max_report_bytes: 1048576,
+    });
+    if (result.ok)
+      expect(result.value.parameters).toEqual({ path: report.artifact.path });
+  }
+  expect(
+    (await call({ max_entries: 4096, max_report_bytes: 67108864 })).ok,
+  ).toBe(true);
+  expect(received.at(-1)).toMatchObject({
+    max_entries: 4096,
+    max_report_bytes: 67108864,
+  });
+  expect(
+    settings.update({
+      changes: [
+        { setting: "artifact.member_count", action: "reset" },
+        { setting: "producer.output_bytes", action: "reset" },
+      ],
+    }).ok,
+  ).toBe(true);
+  expect((await call()).ok).toBe(true);
+  expect(received.at(-1)).toMatchObject({
+    max_entries: 4096,
+    max_report_bytes: 67108864,
+  });
+});
+
+it("uses launch seeds with Roku bounds and refuses invalid applicable seeds before reading", async () => {
+  const received: ResolvedRokuPackageInput[] = [];
+  const provider = {
+    close: async () => {},
+    identity,
+    inspect: async (input: ResolvedRokuPackageInput) => {
+      received.push(input);
+      return ok(report);
+    },
+  };
+  for (const [environment, entries, bytes] of [
+    [
+      { REA_ARTIFACT_MEMBER_COUNT: "200", REA_PRODUCER_OUTPUT_BYTES: "2048" },
+      200,
+      2048,
+    ],
+    [
+      {
+        REA_ARTIFACT_MEMBER_COUNT: "99999",
+        REA_PRODUCER_OUTPUT_BYTES: "9999999999",
+      },
+      65536,
+      536870912,
+    ],
+    [{ REA_PRODUCER_OUTPUT_BYTES: "1" }, 4096, 1024],
+  ] as const) {
+    const service = new RokuPackageService(provider, environment);
+    expect((await service.inspect({ path: report.artifact.path })).ok).toBe(
+      true,
+    );
+    expect(received.at(-1)).toMatchObject({
+      max_entries: entries,
+      max_report_bytes: bytes,
+    });
+  }
+  const service = new RokuPackageService(provider, {
+    REA_ARTIFACT_MEMBER_COUNT: "bad",
+    REA_PRODUCER_OUTPUT_BYTES: "bad",
+  });
+  const before = received.length;
+  expect((await service.inspect({ path: report.artifact.path })).ok).toBe(
+    false,
+  );
+  expect(received).toHaveLength(before);
+  expect(
+    (
+      await service.inspect({
+        path: report.artifact.path,
+        max_entries: 2,
+        max_report_bytes: 2048,
+      })
+    ).ok,
+  ).toBe(true);
+});
+
+it("keeps the accepted budgets while another operation updates settings", async () => {
+  const settings = new AnalysisSettings({});
+  settings.update({
+    changes: [
+      { setting: "artifact.member_count", action: "set", value: 10000 },
+    ],
+  });
+  const received: ResolvedRokuPackageInput[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const service = new RokuPackageService({
+    close: async () => {},
+    identity,
+    inspect: async (input) => {
+      received.push(input);
+      await gate;
+      return ok(report);
+    },
+  });
+  const pending = settings.run(() =>
+    service.inspect({ path: report.artifact.path }),
+  );
+  settings.update({
+    changes: [
+      { setting: "artifact.member_count", action: "set", value: 20000 },
+    ],
+  });
+  release();
+  expect((await pending).ok).toBe(true);
+  expect(received[0]?.max_entries).toBe(10000);
+  expect(
+    (await settings.run(() => service.inspect({ path: report.artifact.path })))
+      .ok,
+  ).toBe(true);
+  expect(received[1]?.max_entries).toBe(20000);
+  expect(
+    (
+      await runWithAnalysisOperationSnapshot(
+        { revision: 3, overrides: {} },
+        () => service.inspect({ path: report.artifact.path }),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(received[2]?.max_entries).toBe(4096);
 });

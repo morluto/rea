@@ -229,12 +229,14 @@ export const ANALYSIS_SETTINGS = {
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
     relatedProviders: [
+      "rea-roku-package",
       "flutter",
       "rea-playwright-trace",
       "web-network-capture",
       "jadx",
     ],
     operations: [
+      "inspect_roku_package",
       "inspect_artifact",
       "inventory_artifact",
       "extract_artifact",
@@ -679,12 +681,14 @@ export const ANALYSIS_SETTINGS = {
     appliesAt: "next_operation",
     provider: "producer",
     relatedProviders: [
+      "rea-roku-package",
       "tshark-capture",
       "sigrok-recording",
       "apktool",
       "rea-artifact-graph",
     ],
     operations: [
+      "inspect_roku_package",
       "inspect_packet_capture",
       "decode_signal_recording",
       "inspect_signal_decoders",

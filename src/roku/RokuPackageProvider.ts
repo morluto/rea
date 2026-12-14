@@ -31,7 +31,7 @@ import {
   ROKU_PACKAGE_BUDGETS,
   ROKU_PACKAGE_FORMAT,
   rokuPackageBudgetLimit,
-  type InspectRokuPackageInput,
+  type ResolvedRokuPackageInput,
   type RokuPackageBudget,
 } from "../domain/roku/rokuPackage.js";
 import { err, ok } from "../domain/result.js";
@@ -48,10 +48,13 @@ const OPERATION = "inspect_roku_package";
 const budgetRecovery = (
   parameter: RokuPackageBudget,
   selected: number,
+  input: ResolvedRokuPackageInput,
   required?: number | bigint,
 ) => ({
   limit: {
-    ...rokuPackageBudgetLimit(parameter, selected),
+    ...((parameter === "max_entries" || parameter === "max_report_bytes"
+      ? input.budgetLimits?.[parameter]
+      : undefined) ?? rokuPackageBudgetLimit(parameter, selected)),
     ...(typeof required === "number" ? { required_value: required } : {}),
   },
 });
@@ -59,7 +62,7 @@ const budgetRecovery = (
 const rokuFileSizeFailure = (
   cause: ArtifactReaderFailure,
   details: AnalysisErrorOptions,
-  input: InspectRokuPackageInput,
+  input: ResolvedRokuPackageInput,
 ) =>
   parseLimitConstraint(
     OPERATION,
@@ -83,7 +86,7 @@ const rokuFileSizeFailure = (
 /** The Roku package parse ceilings, with recovery for each caller-selected budget. */
 const rokuParseLimit = (
   cause: Parameters<typeof parseLimitConstraint>[2],
-  input: InspectRokuPackageInput,
+  input: ResolvedRokuPackageInput,
 ) => {
   const parameter = (
     Object.keys(ROKU_PACKAGE_BUDGETS) as RokuPackageBudget[]
@@ -102,6 +105,7 @@ const rokuParseLimit = (
         : budgetRecovery(
             parameter,
             cause.failure.limit.maximum,
+            input,
             cause.failure.limit.required,
           )),
     },
@@ -115,7 +119,7 @@ const rokuParseLimit = (
  * owner's.
  */
 const rokuFailureDialect = (
-  input: InspectRokuPackageInput,
+  input: ResolvedRokuPackageInput,
 ): ProviderFailureDialect => ({
   providerId: ROKU_PACKAGE_PROVIDER_IDENTITY.id,
   operation: OPERATION,
@@ -188,7 +192,7 @@ const rokuFailureDialect = (
  */
 const rokuFailure = (
   cause: unknown,
-  input: InspectRokuPackageInput,
+  input: ResolvedRokuPackageInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
   const failure = classifyProviderFailure(cause, rokuFailureDialect(input));
@@ -216,7 +220,7 @@ export class RokuPackageProvider {
   }
 
   async inspect(
-    input: InspectRokuPackageInput,
+    input: ResolvedRokuPackageInput,
     options?: { readonly signal?: AbortSignal },
   ) {
     let snapshot: StableArtifactSnapshot | undefined;

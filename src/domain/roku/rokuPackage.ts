@@ -3,6 +3,7 @@ import {
   parameterBudgetSchema,
 } from "../parameterBudget.js";
 import { z } from "zod";
+import type { AnalysisSettingLimit } from "../analysisSettings.js";
 
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -300,3 +301,10 @@ export type RokuPackage = z.infer<typeof rokuPackageSchema>;
 export type InspectRokuPackageInput = z.infer<
   typeof inspectRokuPackageInputSchema
 >;
+
+/** Effective provider input; setting provenance stays internal to execution. */
+export interface ResolvedRokuPackageInput extends InspectRokuPackageInput {
+  readonly budgetLimits?: Partial<
+    Record<"max_entries" | "max_report_bytes", AnalysisSettingLimit>
+  >;
+}

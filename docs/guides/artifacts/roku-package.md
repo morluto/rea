@@ -72,3 +72,13 @@ their kind. Each also adds a limitation.
 | `max_manifest_bytes` | 64 KiB  | Decoded manifest bytes; a larger manifest fails.                                                     |
 | `max_source_bytes`   | 1 MiB   | Decoded bytes per `.brs` or component XML; larger are listed; also bounds XML nodes.                 |
 | `max_report_bytes`   | 64 MiB  | JSON bytes of indexed functions, calls, components and inventory; more fail without partial success. |
+
+When `max_entries` is omitted, the `artifact.member_count` setting supplies a
+configured count, capped at 65,536 entries. With no override or launch seed,
+Roku keeps its 4,096-entry default. When `max_report_bytes` is omitted,
+`producer.output_bytes` supplies a configured retained-output budget, clamped
+to 1 KiB–512 MiB; Roku's unset default remains 64 MiB. Explicit per-call values
+take precedence. Use `update_analysis_settings` to change these settings for
+subsequent MCP operations, or `REA_ARTIFACT_MEMBER_COUNT` and
+`REA_PRODUCER_OUTPUT_BYTES` for new CLI invocations. A refusal reports the
+effective control and value.

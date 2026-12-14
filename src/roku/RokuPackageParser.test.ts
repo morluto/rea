@@ -1,3 +1,5 @@
+import { RokuPackageService } from "../application/roku/RokuPackageService.js";
+import { runWithAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { RokuReportBudget } from "../domain/roku/RokuReportBudget.js";
 import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
@@ -633,7 +635,7 @@ it.each([75, 76, 77])(
         comment: Buffer.from("channel"),
       });
       const report = await parse(wrapped.bytes);
-      expect(report.identity.title).toBe("ZIP64 Channel");
+      expect(report.identity?.title).toBe("ZIP64 Channel");
       expect(report.unparsed_members).toEqual([]);
     }
   },
@@ -667,4 +669,69 @@ it("preserves unsupported XML separately from malformed XML", async () => {
   expect(report.limitations).not.toContain(
     ROKU_LIMITATIONS.malformedXml("components/Unsupported.xml"),
   );
+});
+
+it("names the inherited setting when entry or report admission stops a real package", async () => {
+  const root = await createTestTempDirectory("rea-roku-settings-");
+  const path = join(root, "channel.zip");
+  await writeFile(
+    path,
+    await rokuPackageFixture({
+      manifest: "title=" + "Channel".repeat(300) + "\n",
+      "source/main.brs": "sub Main()\nend sub\n",
+    }),
+  );
+  const service = new RokuPackageService(new RokuPackageProvider());
+  try {
+    for (const [overrides, setting, parameter, effectiveValue] of [
+      [
+        { "artifact.member_count": 1 },
+        "artifact.member_count",
+        "max_entries",
+        1,
+      ],
+      [
+        { "producer.output_bytes": 1024 },
+        "producer.output_bytes",
+        "max_report_bytes",
+        1024,
+      ],
+    ] as const) {
+      const result = await runWithAnalysisOperationSnapshot(
+        { revision: 1, overrides },
+        () => service.inspect({ path }),
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          remediation: { action: expect.stringContaining(setting) },
+          details: {
+            limit: {
+              setting,
+              parameter,
+              source: "runtime",
+              effective_value: effectiveValue,
+            },
+          },
+        });
+    }
+    const explicit = await runWithAnalysisOperationSnapshot(
+      {
+        revision: 1,
+        overrides: {
+          "artifact.member_count": 1,
+          "producer.output_bytes": 1024,
+        },
+      },
+      () =>
+        service.inspect({
+          path,
+          max_entries: 4096,
+          max_report_bytes: 67108864,
+        }),
+    );
+    expect(explicit.ok).toBe(true);
+  } finally {
+    await service.close();
+  }
 });

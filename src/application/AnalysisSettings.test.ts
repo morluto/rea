@@ -210,6 +210,7 @@ it("lists artifact.member_count for the ZIP consumers outside artifact inventory
       operation: "inspect_web_network_capture",
     },
     { provider: "jadx", operation: "inspect_android_jni_bindings" },
+    { provider: "rea-roku-package", operation: "inspect_roku_package" },
   ] as const)
     expect(
       inspected(store, scope).settings.map(({ setting }) => setting),
@@ -619,4 +620,14 @@ it("includes producer.output_bytes when filtering inspect_analysis_settings by s
       ({ setting }) => setting,
     ),
   ).toContain("producer.output_bytes");
+});
+
+it("lists both inherited budgets for Roku package inspection", () => {
+  const result = inspected(new AnalysisSettings({}), {
+    provider: "rea-roku-package",
+    operation: "inspect_roku_package",
+  });
+  expect(result.settings.map(({ setting }) => setting)).toEqual(
+    expect.arrayContaining(["artifact.member_count", "producer.output_bytes"]),
+  );
 });

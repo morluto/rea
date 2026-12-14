@@ -6,17 +6,22 @@ import {
   inspectRokuPackageInputSchema,
   rokuPackageSchema,
   type RokuPackage,
+  type ResolvedRokuPackageInput,
 } from "../../domain/roku/rokuPackage.js";
-import type { Result } from "../../domain/result.js";
+import { ok, type Result } from "../../domain/result.js";
+import { resolveRokuPackageBudgets } from "../../config/rokuPackageBudgets.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_roku_package";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class RokuPackageService {
-  constructor(readonly provider: RokuPackagePort) {}
+  constructor(
+    readonly provider: RokuPackagePort,
+    readonly environment: Readonly<Record<string, string | undefined>> = {},
+  ) {}
 
   close(): Promise<void> {
     return this.provider.close();
@@ -27,12 +32,24 @@ export class RokuPackageService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    let resolved: ResolvedRokuPackageInput;
+    return executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectRokuPackageInputSchema,
         outputSchema: rokuPackageSchema,
         provider: this.provider,
+        checkInput: (input) => {
+          const result = resolveRokuPackageBudgets(
+            input,
+            selectedParameters(input),
+            this.environment,
+          );
+          if (!result.ok) return result;
+          resolved = result.value;
+          return ok(undefined);
+        },
+        toParameters: () => resolved,
         invalidOutputMessage:
           "Roku package provider returned malformed output or changed artifact identity.",
         validateReport: (report, parameters) =>
