@@ -1,20 +1,18 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { selectWasmToolsCommand } from "../dist/process/wasmToolsCommand.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-const execute = promisify(execFile);
 const selection = selectWasmToolsCommand(process.env);
 if (selection.status !== "selected")
   throw new Error(
@@ -29,9 +27,10 @@ const rootFixture = await VerifierFixture.open({
 const root = rootFixture.path;
 const cli = resolve("scripts/rea.mjs");
 const environment = { ...process.env };
+const commands = await createVerifierCommands();
 const command = async (file, args) =>
   (
-    await execute(file, args, {
+    await commands.exec(file, args, {
       env: { ...environment, RUST_LOG: "off" },
       cwd: root,
       timeout: 120000,
@@ -44,11 +43,13 @@ const client = completeEvidenceClient(
     version: "1",
   }),
 );
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [cli, "mcp"],
-  env: environment,
-  stderr: "pipe",
+  arguments: [cli, "mcp"],
+  hostEnvironment: environment,
+  cwd: process.cwd(),
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 const source = (parameter) =>
   `(module (type (func (param ${parameter}) (result i64))) (import "env" "f" (func (type 0))) (table 1 3 funcref) (memory 1 2) (global (mut i64) (i64.const 0)) (tag (param i32)) (export "run\\22\\ef\\bb\\bf" (func 0)) (export "table" (table 0)) (export "memory" (memory 0)) (export "global" (global 0)) (export "tag" (tag 0)))`;
@@ -96,6 +97,8 @@ const compare = async (left, right, scope = "both") => {
   return mcp.normalized_result;
 };
 rootFixture.releaseAfter(() => client.close());
+rootFixture.releaseAfter(() => transport.close());
+rootFixture.releaseAfter(() => commands.close());
 await withVerifierFixture(rootFixture, async () => {
   const toolchain = (await command(selection.path, ["--version"])).trim();
   assert.match(toolchain, /^wasm-tools \d+\.\d+\.\d+/u);
