@@ -18290,6 +18290,27 @@ msgid ""
 "{ph0}{ph1}we've been training something new{ph2} {ph3}learn more{ph4}{ph5}"
 msgstr "{ph0}{ph1}हम कुछ नया ट्रेन कर रहे हैं{ph2} {ph3}और जानें{ph4}{ph5}"
 
+#: website/public/assets/page.js:71
+#, python-brace-format
+msgctxt "runtime"
+msgid "Copy link to section: {heading}"
+msgstr ""
+
+#: website/public/assets/page.js:80
+msgctxt "runtime"
+msgid "Link copied"
+msgstr ""
+
+#: website/public/assets/page.js:81 website/public/assets/page.js:84
+msgctxt "runtime"
+msgid "Link added to address bar"
+msgstr ""
+
+#: website/public/assets/page.js:101
+msgctxt "runtime"
+msgid "On this page"
+msgstr ""
+
 #, python-brace-format
 #~ msgctxt "page:index.html"
 #~ msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"
