@@ -144,9 +144,12 @@ export class RawBytesService {
                 "length",
                 "Selected byte window extends beyond the end of the file.",
               );
+            const dumpUnits = hexDumpCodeUnits(input.length, input.offset);
+            admitted.work.requirePeak(
+              BigInt(input.length) * 5n + dumpUnits * 4n,
+            );
             admitted.work.buffer(input.length);
             admitted.work.text(BigInt(input.length) * 2n);
-            const dumpUnits = hexDumpCodeUnits(input.length, input.offset);
             admitted.work.text(dumpUnits);
             admitted.work.text(dumpUnits);
             const bytes = Buffer.alloc(input.length);

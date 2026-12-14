@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { RawBytesBudget } from "./RawBytesBudget.js";
 import type { FileHandle } from "node:fs/promises";
 import type { z } from "zod";
@@ -40,11 +41,7 @@ export interface PatternScan {
   readonly nextOffset: number | null;
 }
 
-/**
- * Stream the file from `start_offset`, keeping the last `pattern - 1` bytes of
- * every step so a match that straddles two physical reads is still found. Each
- * start position is tested exactly once.
- */
+/** Stream exact KMP or masked Shift-And state across physical reads. */
 export const scanForPattern = async (
   admitted: AdmittedFile,
   input: z.infer<typeof searchRawBytesInputSchema>,
@@ -58,61 +55,97 @@ export const scanForPattern = async (
     admitted.size - input.start_offset,
   );
   const mark = admitted.work.used;
-  admitted.work.buffer(length);
-  admitted.work.buffer(length);
-  admitted.work.buffer(chunkBytes + length - 1);
   try {
+    admitted.work.buffer(length);
+    admitted.work.buffer(length);
+    admitted.work.buffer(chunkBytes);
     const { value, mask } = decodeBytePattern(input);
-    // The validated pattern constrains at least one bit. Prefer a fully
-    // constrained byte anywhere in the pattern so Buffer.indexOf can skip
-    // unmatching regions rapidly; fall back to the first partially constrained byte.
-    const exactAnchor = mask.findIndex((selected) => selected === 0xff);
-    const anchor =
-      exactAnchor >= 0
-        ? exactAnchor
-        : mask.findIndex((selected) => selected !== 0);
-    const anchorExact = exactAnchor >= 0;
-    const buffer = Buffer.alloc(chunkBytes + length - 1);
+    const exact = mask.every((selected) => selected === 0xff);
+    const words = Math.ceil(length / 32);
+    // A Float64 prefix table preserves every admitted byte index.
+    admitted.work.buffer(exact ? length * 8 : words * 4 * 17);
+    const prefix = exact ? new Float64Array(length) : undefined;
+    const planes = exact ? undefined : new Uint32Array(words * 16);
+    const active = exact ? undefined : new Uint32Array(words);
+    const buffer = Buffer.alloc(chunkBytes);
+    let untilYield = 16_384;
+    const cooperate = async () => {
+      await yieldToEventLoop();
+      assertArtifactReadActive(admitted.signal);
+      untilYield = 16_384;
+    };
+    assertArtifactReadActive(admitted.signal);
+    if (prefix !== undefined) {
+      let matched = 0;
+      for (let index = 1; index < length; index += 1) {
+        while (matched > 0 && value[index] !== value[matched]) {
+          matched = prefix[matched - 1]!;
+          if (--untilYield === 0) await cooperate();
+        }
+        if (value[index] === value[matched]) matched += 1;
+        prefix[index] = matched;
+        if (--untilYield === 0) await cooperate();
+      }
+    } else {
+      for (let index = 0; index < length; index += 1) {
+        for (let bit = 0; bit < 8; bit += 1) {
+          const bitMask = 1 << bit;
+          if ((mask[index]! & bitMask) !== 0) {
+            const plane = bit * 2 + ((value[index]! & bitMask) === 0 ? 0 : 1);
+            const at = plane * words + (index >>> 5);
+            planes![at] = planes![at]! | (1 << (index & 31));
+          }
+          if (--untilYield === 0) await cooperate();
+        }
+      }
+    }
     const offsets: number[] = [];
-    let nextOffset: number | null = null;
-    let carried = 0;
-    let bufferBase = input.start_offset;
+    let matched = 0;
     let position = input.start_offset;
     while (position < admitted.size) {
       assertArtifactReadActive(admitted.signal);
       const wanted = Math.min(chunkBytes, admitted.size - position);
-      await admitted.readExactly(buffer, carried, wanted, position);
-      position += wanted;
-      const filled = carried + wanted;
-      const lastStart = filled - length;
-      const view = buffer.subarray(0, filled);
-      for (let start = 0; start <= lastStart; start += 1) {
-        if (anchorExact) {
-          const next = view.indexOf(value[anchor]!, start + anchor);
-          if (next < 0 || next - anchor > lastStart) break;
-          start = next - anchor;
-        }
-        let matched = true;
-        for (let index = 0; index < length; index += 1)
-          if ((buffer[start + index]! & mask[index]!) !== value[index]!) {
-            matched = false;
-            break;
+      await admitted.readExactly(buffer, 0, wanted, position);
+      for (let index = 0; index < wanted; index += 1) {
+        if (--untilYield === 0) await cooperate();
+        const byte = buffer[index]!;
+        let found = false;
+        if (prefix !== undefined) {
+          while (matched > 0 && byte !== value[matched]) {
+            matched = prefix[matched - 1]!;
+            if (--untilYield === 0) await cooperate();
           }
-        if (!matched) continue;
-        const offset = bufferBase + start;
-        if (offsets.length === input.max_matches) {
-          nextOffset = offset;
-          return { offsets, patternBytes: length, nextOffset };
+          if (byte === value[matched]) matched += 1;
+          if (matched === length) {
+            found = true;
+            matched = prefix[matched - 1]!;
+          }
+        } else {
+          let carry = 1;
+          for (let word = 0; word < words; word += 1) {
+            const previous = active![word]!;
+            let allowed = 0xffffffff;
+            for (let bit = 0; bit < 8; bit += 1) {
+              const incompatible =
+                bit * 2 + ((byte & (1 << bit)) === 0 ? 1 : 0);
+              allowed &= ~planes![incompatible * words + word]!;
+            }
+            active![word] = ((previous << 1) | carry) & allowed;
+            carry = previous >>> 31;
+            if (--untilYield === 0) await cooperate();
+          }
+          found = (active![words - 1]! & (1 << ((length - 1) & 31))) !== 0;
         }
+        if (!found) continue;
+        const offset = position + index - length + 1;
+        if (offsets.length === input.max_matches)
+          return { offsets, patternBytes: length, nextOffset: offset };
         offsets.push(offset);
         onMatch?.(offset, length);
       }
-      const keep = Math.min(length - 1, filled);
-      buffer.copyWithin(0, filled - keep, filled);
-      bufferBase += filled - keep;
-      carried = keep;
+      position += wanted;
     }
-    return { offsets, patternBytes: length, nextOffset };
+    return { offsets, patternBytes: length, nextOffset: null };
   } finally {
     admitted.work.restore(mark);
   }

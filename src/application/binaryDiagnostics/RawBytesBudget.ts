@@ -24,7 +24,7 @@ export class RawBytesBudget {
   refund(bytes: number): void {
     this.#budget.refund(bytes);
   }
-  reserve(bytes: bigint | number): number {
+  #require(bytes: bigint | number, complete: boolean): void {
     const count = typeof bytes === "bigint" ? bytes : BigInt(bytes);
     const required = BigInt(this.#budget.used) + count;
     if (required > BigInt(this.maximum)) {
@@ -37,7 +37,7 @@ export class RawBytesBudget {
           {
             name: "max_work_bytes",
             maximum: this.maximum,
-            ...(required <= BigInt(Number.MAX_SAFE_INTEGER)
+            ...(complete && required <= BigInt(Number.MAX_SAFE_INTEGER)
               ? { required: Number(required) }
               : {}),
           },
@@ -45,21 +45,33 @@ export class RawBytesBudget {
         {
           reportedLimitContext: {
             max_work_bytes: this.maximum,
-            required_bytes: required.toString(),
+            minimum_required_bytes: required.toString(),
           },
           retryable: false,
           limit: parameterBudgetLimit(
             "max_work_bytes",
             RAW_BYTES_WORK_BUDGET,
             this.maximum,
-            required <= BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(required)
-              : required,
+            complete
+              ? required <= BigInt(Number.MAX_SAFE_INTEGER)
+                ? Number(required)
+                : required
+              : undefined,
           ),
-          remediationAction: `Raise max_work_bytes to at least ${required} bytes on the next call, or select a smaller read window/page. No restart is required; host heap and runtime representation limits remain separate.`,
+          remediationAction: complete
+            ? `Raise max_work_bytes to ${required} bytes for this read, or select a smaller window. No restart is required.`
+            : `This stage needs at least ${required} bytes; later contexts may need more. Raise max_work_bytes or select a smaller page/context. No restart is required.`,
         },
       );
     }
+  }
+  /** Admit a known complete operation peak before the first allocation. */
+  requirePeak(bytes: bigint | number): void {
+    this.#require(bytes, true);
+  }
+  reserve(bytes: bigint | number): number {
+    const count = typeof bytes === "bigint" ? bytes : BigInt(bytes);
+    this.#require(count, false);
     this.#budget.charge(
       Number(count),
       () => new Error("Raw byte reservation arithmetic changed."),

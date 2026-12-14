@@ -355,7 +355,9 @@ export const registerBinaryDiagnosticsCommands = (
         offset: {
           description: "Start offset as a decimal raw file byte offset",
         },
-        length: { description: "Number of bytes to read (1 to 4096)" },
+        length: {
+          description: "Number of bytes to read within max_work_bytes",
+        },
       },
     },
     inspectWithService(
@@ -379,7 +381,7 @@ export const registerBinaryDiagnosticsCommands = (
         path: { description: "Local file" },
         pattern: {
           description:
-            "Hexadecimal byte pattern with optional ?? wildcards (up to 256 bytes)",
+            "Hexadecimal byte pattern with optional ?? wildcards, within max_work_bytes",
         },
         mask: {
           description:

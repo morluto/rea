@@ -1011,18 +1011,20 @@ it("admits larger reads and reports an exact adjustable work budget", async () =
         inspectRawBytesSchema.parse(result.value.normalized_result).data_hex,
       ).toHaveLength(length * 2);
     }
-    expect(
-      await service.inspect({ path, length: 16, max_work_bytes: 347 }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        limit: {
-          parameter: "max_work_bytes",
-          effective_value: 347,
-          required_value: 348,
+    for (const budget of [1, 16, 80, 214, 347]) {
+      expect(
+        await service.inspect({ path, length: 16, max_work_bytes: budget }),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          limit: {
+            parameter: "max_work_bytes",
+            effective_value: budget,
+            required_value: 348,
+          },
         },
-      },
-    });
+      });
+    }
     expect(
       (await service.inspect({ path, length: 16, max_work_bytes: 348 })).ok,
     ).toBe(true);
@@ -1044,13 +1046,17 @@ it("retains the observed offset when context exceeds the work budget", async () 
     const result = await service.search({
       path,
       pattern,
-      max_work_bytes: 135535,
+      max_work_bytes: 185535,
     });
     if (result.ok) throw new Error("Expected context budget refusal");
     expect(result.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       limit: { parameter: "max_work_bytes" },
     });
+    expect(result.error).not.toHaveProperty("limit.required_value");
+    expect(result.error.reportedLimits).toHaveProperty(
+      "minimum_required_bytes",
+    );
     const partial = searchRawBytesSchema.parse(
       parseEvidence(result.error.partialObservation).normalized_result,
     );
@@ -1066,3 +1072,138 @@ it("retains the observed offset when context exceeds the work budget", async () 
     await service.close();
   }
 });
+
+it("finishes a repeated million-byte exact search without restarting each prefix", async () => {
+  const size = 2_000_000;
+  const needle = Buffer.alloc(1_000_000, 0x41);
+  needle[needle.length - 1] = 0x42;
+  const path = await fileWith("rea-raw-long-exact-", size, [], 0x41);
+  const service = new RawBytesService();
+  try {
+    const result = await searchResult(service, {
+      path,
+      pattern: needle.toString("hex"),
+      context_lines: 0,
+    });
+    expect(result.matches).toEqual([]);
+    expect(result.complete).toBe(true);
+  } finally {
+    await service.close();
+  }
+});
+
+it.each([
+  {
+    bytes: [0x41, 0x41, 0x41, 0x41, 0x41],
+    pattern: "41 41 41",
+    expected: [0, 1, 2],
+  },
+  { bytes: [0x41, 0x43, 0x42, 0x42], pattern: "41 ?? 42", expected: [0] },
+])(
+  "preserves exact and masked overlap semantics for $pattern",
+  async ({ bytes, pattern, expected }) => {
+    const path = await fileWith("rea-raw-overlap-", bytes.length, [[0, bytes]]);
+    const service = new RawBytesService();
+    try {
+      const result = await searchResult(service, {
+        path,
+        pattern,
+        context_lines: 0,
+      });
+      expect(result.matches.map(({ offset }) => offset)).toEqual(expected);
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+it("matches arbitrary masks across word boundaries against a literal oracle", async () => {
+  const bytes = Buffer.from(
+    Array.from({ length: 160 }, (_, i) => 0x40 | (i % 16)),
+  );
+  const path = await fileWith("rea-raw-mask-words-", bytes.length, [
+    [0, [...bytes]],
+  ]);
+  const service = new RawBytesService();
+  try {
+    for (const length of [1, 31, 32, 33, 64, 65]) {
+      const masks = Buffer.alloc(length, 0xf0);
+      masks[length - 1] = 0xff;
+      const values = Buffer.alloc(length, 0x40);
+      values[length - 1] = 0x45;
+      const expected: number[] = [];
+      for (let at = 3; at + length <= bytes.length; at += 1) {
+        let matches = true;
+        for (let i = 0; i < length; i += 1)
+          if ((bytes[at + i]! & masks[i]!) !== values[i]!) matches = false;
+        if (matches) expected.push(at);
+      }
+      const result = await searchResult(service, {
+        path,
+        pattern: values.toString("hex"),
+        mask: masks.toString("hex"),
+        start_offset: 3,
+        context_lines: 0,
+      });
+      expect(result.matches.map(({ offset }) => offset)).toEqual(expected);
+    }
+  } finally {
+    await service.close();
+  }
+});
+
+it.each(["exact", "masked"] as const)(
+  "cancels %s CPU scanning before another file read",
+  async (kind) => {
+    const controller = new AbortController();
+    const path = await fileWith(
+      "rea-raw-cpu-cancel-",
+      RAW_BYTES_SCAN_CHUNK_BYTES * 2,
+      [],
+      0x41,
+    );
+    let reads = 0;
+    const service = new RawBytesService({
+      stat,
+      open: async (...args) => {
+        const file = await open(...args);
+        const read = file.read.bind(file);
+        Object.defineProperty(file, "read", {
+          value: async (
+            buffer: Buffer,
+            offset: number,
+            length: number,
+            position: number,
+          ) => {
+            const result = await read(buffer, offset, length, position);
+            reads += 1;
+            if (reads === 1)
+              setImmediate(() =>
+                controller.abort(new Error("cancel CPU scan")),
+              );
+            return result;
+          },
+        });
+        return file;
+      },
+    });
+    try {
+      const result = await service.search(
+        {
+          path,
+          pattern: kind === "exact" ? "41".repeat(999) + "42" : "41 ?? 42",
+          context_lines: 0,
+        },
+        { signal: controller.signal },
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCancelledError" },
+      });
+      expect(controller.signal.aborted).toBe(true);
+      expect(reads).toBe(1);
+    } finally {
+      await service.close();
+    }
+  },
+);
