@@ -1,16 +1,14 @@
+import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
 import { firmwareSvdXmlInputError } from "../firmwareSvdXmlInputError.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   readAdmittedRange,
   withStableArtifactHandle,
   type StableArtifactFileSystem,
@@ -31,8 +29,7 @@ import {
 } from "../../domain/firmware/firmwareVectorTableParser.js";
 import { FIRMWARE_VECTOR_TABLE_PROVIDER } from "../../domain/investigationProviders.js";
 import { err, ok } from "../../domain/result.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 const OPERATION = "inspect_firmware_vector_table";
 const FORMAT = "firmware-vector-table";
@@ -122,8 +119,8 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_VECTOR_TABLE_PROVIDER,
       OPERATION,
     );
@@ -298,10 +295,9 @@ const vectorTableFailure = (
   observed?: { readonly sha256: string; readonly bytes: number },
   completed?: FirmwareVectorTable,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: FIRMWARE_VECTOR_TABLE_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -328,51 +324,15 @@ const vectorTableFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) => {
-        const requiredBytes =
-          failure.observedBytes === undefined
-            ? undefined
-            : failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(failure.observedBytes)
-              : failure.observedBytes;
-        return parseLimitConstraint(
+      fileSize: (failure) =>
+        firmwareInputFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            FORMAT,
-            failure.message,
-            {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-              ...(requiredBytes === undefined
-                ? {}
-                : { required: requiredBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: {
-              ...firmwareVectorBudgetLimit(
-                "max_file_bytes",
-                input.max_file_bytes,
-              ),
-              ...(typeof requiredBytes === "number"
-                ? { required_value: requiredBytes }
-                : {}),
-            },
-          },
-        );
-      },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    FIRMWARE_VECTOR_TABLE_PROVIDER.id,
-    OPERATION,
+          FORMAT,
+          failure,
+          firmwareVectorBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ),
+    },
     observed,
+    completed,
   );
 };

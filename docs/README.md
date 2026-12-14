@@ -7,6 +7,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Installation and setup](getting-started/installation.md)
 - [Supported targets and requirements](reference/supported-targets.md)
+- [Windows portable preparation](getting-started/portable-windows.md)
 - [Client configuration and troubleshooting](getting-started/client-configuration.md)
 - [CLI and Evidence](getting-started/cli.md)
 - [Guided MCP prompts and completion](getting-started/mcp-prompts.md)
@@ -53,6 +54,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [PE overlay](guides/native/pe-overlay.md)
+- [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
 - [Rust binary dependency metadata](rust-binaries.md)
 - [LabVIEW RSRC containers](guides/native/labview-analysis.md)
@@ -208,6 +210,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [MIPS ELF analysis through Ghidra](providers/ghidra-mips.md)
 - [PSP static ELF analysis through Ghidra](providers/ghidra-psp.md)
 - [RISC-V ELF analysis through Ghidra](providers/ghidra-riscv.md)
+- [32-bit ARM (armhf) analysis through Ghidra](providers/ghidra-arm.md)
 - [Windows Ghidra P0](providers/windows-ghidra-p0.md)
 - [Headerless raw-binary analysis with Ghidra](providers/raw-binary.md)
 - [IDA provider](providers/ida-provider.md)

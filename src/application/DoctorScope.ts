@@ -322,8 +322,7 @@ const selectedProviderChecksFor = (
       ? providers.hopperAvailable
       : providers.providerInspections?.find(({ id }) => id === providerId)
           ?.available === true;
-  if (available && selected.every(({ ok }) => ok)) return selected;
-  if (selected.some(({ ok }) => !ok)) return selected;
+  if (available || selected.some(({ ok }) => !ok)) return selected;
   return [
     ...selected,
     {

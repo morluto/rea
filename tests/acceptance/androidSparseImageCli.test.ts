@@ -3,76 +3,49 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
   MIXED_ANDROID_SPARSE_EXPANDED,
   buildAndroidSparseImage,
   mixedAndroidSparseImage,
+  oneBlockFillAndroidSparseImage,
 } from "../../src/domain/firmware/androidSparseImage.fixture.js";
 
-const sparseCoverageCases = [
-  {
-    label: "without trailing bytes",
-    trailing: Buffer.alloc(0),
-    coverage: "complete",
-  },
-  {
-    label: "with trailing bytes",
-    trailing: mixedAndroidSparseImage(),
-    coverage: "unknown",
-  },
-] as const;
-
-cliTest.for(sparseCoverageCases)(
-  "inspects an Android sparse image $label through the compiled CLI",
-  async ({ trailing, coverage }, { cli }) => {
+// distinct-adapter: CLI checks exit codes and --artifact-limits. MCP retries in one open session.
+cliTest(
+  "reports unknown coverage for trailing bytes and extracts only the first sparse image",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-sparse-cli-");
     const source = join(root, "system.img");
+    const trailing = oneBlockFillAndroidSparseImage(1);
     const bytes = Buffer.concat([mixedAndroidSparseImage(), trailing]);
     await writeFile(source, bytes);
+
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("android-sparse-image");
-    expect(graph.coverage.status).toBe(coverage);
+    expect(graph.coverage.status).toBe("unknown");
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,
     ).toMatchObject({
       kind: "android-sparse-image",
-      block_size: 4,
-      expanded_size: 16,
       trailing_bytes: trailing.length,
-      checksums_verified: false,
-      chunk_counts: { raw: 1, fill: 1, dont_care: 1, crc32: 1 },
     });
     expect((await readFile(source)).equals(bytes)).toBe(true);
-  },
-);
 
-cliTest.for(sparseCoverageCases)(
-  "extracts an Android sparse image $label through the compiled CLI",
-  async ({ trailing, coverage }, { cli }) => {
-    const root = await createTestTempDirectory("rea-android-sparse-cli-");
-    const source = join(root, "system.img");
-    const bytes = Buffer.concat([mixedAndroidSparseImage(), trailing]);
-    await writeFile(source, bytes);
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    const result = readArtifactExtraction(extracted);
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
-    expect(result.coverage.status).toBe(coverage);
+    expect(result.coverage.status).toBe("unknown");
     expect(
       (await readFile(join(result.output_root, "image.raw"))).equals(
         MIXED_ANDROID_SPARSE_EXPANDED,
@@ -99,12 +72,19 @@ cliTest(
       arguments: ["inspect-artifact", source, "--json"],
     });
     expect(inspected.exitCode).toBe(1);
-    expect(`${inspected.stdout}\n${inspected.stderr}`).toContain("total_blks");
+    expect(inspected.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        format: "android-sparse-image",
+        failure_kind: "malformed",
+        field: "total_blks",
+      },
+    });
   },
 );
 
 cliTest(
-  "refuses a chunk table above the selected budget and admits it on retry through the compiled CLI",
+  "rejects an over-budget chunk table and retries with raised --artifact-limits",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-sparse-cli-");
     const source = join(root, "system.img");
@@ -139,11 +119,8 @@ cliTest(
         '{"android_sparse_image":{"chunk_count":4}}',
       ],
     });
-    expect(recovered.exitCode, recovered.stdout + recovered.stderr).toBe(0);
-    const evidence = parseEvidence(recovered.json);
-    const inventory = artifactInspectionResultSchema.parse(
-      evidence.normalized_result,
-    ).substeps[0]!.evidence.normalized_result;
+    const { graph: inventory } = readArtifactInspection(recovered);
+    expect(inventory.coverage.status).toBe("complete");
     expect(inventory.effective_limits).toMatchObject({
       android_sparse_image: { chunk_count: 4 },
     });

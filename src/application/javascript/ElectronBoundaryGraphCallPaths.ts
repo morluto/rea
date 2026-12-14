@@ -13,10 +13,10 @@ import {
   addElectronInferenceEdge,
   ELECTRON_CANDIDATE_LIMITATION,
   electronFindingSourceNode,
+  electronGraphFiles,
 } from "./ElectronBoundaryGraphContext.js";
 import {
   artifactLocalIdentity,
-  javascriptAnalysisCoverage,
   type JavaScriptArtifactGraphContext,
   type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
@@ -35,9 +35,7 @@ export const addElectronCallPaths = (
   ipc: ElectronIpcContext,
 ): void => {
   const projected: ProjectedPath[] = [];
-  for (const { file, javascript } of context.analysis.files) {
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const path of javascript.electron.call_paths ?? []) {
       const pathId = electronCallPathId(file.path, path);
       const nodes = path.steps.map((step, index) =>

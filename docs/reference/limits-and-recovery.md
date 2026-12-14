@@ -119,11 +119,19 @@ Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
-`max_file_bytes`, a decoded section-name table above it, or more notes than
+`max_file_bytes`, a decoded section-name table above it, a streamed
+`candidate_path` above `max_candidate_bytes` (default 4 GiB minus 1 byte, up to
+`Number.MAX_SAFE_INTEGER`, retaining image linkage on refusal), or more notes than
 `max_entries` with `details.limit` naming that field
 (`control_kind: "parameter"`), its effective value, default and range. `inspect_il2cpp_metadata`
-accepts `max_native_index_bytes` (default 1 GiB) for the estimated ELF pointer
-index of `binary_path`; its refusal reports the same kind of limit. See
+accepts `max_file_bytes` (default and maximum 256 MiB), `max_output_bytes`
+(default and maximum 64 MiB), and with `binary_path`: `max_binary_bytes`
+(default and maximum 1 GiB), `max_structure_bytes` (default 16
+MiB, up to 512 MiB), `max_native_index_bytes` (default 1 GiB),
+`max_native_type_text_bytes` (default and maximum 64 MiB),
+`max_native_candidates` (default and maximum 65,536), and
+`max_module_array_candidates` (default 64, up to 4,096); each refusal reports
+the same kind of limit. See
 [IL2CPP metadata](../il2cpp-metadata.md#native-method-addresses).
 
 `inspect_devicetree`, `inspect_windows_shortcut`, `inspect_kernel_build_config`,
@@ -169,16 +177,20 @@ and default; `details.reported_limits.boundary` is `max_structure_bytes`.
 decoded section names against `max_file_bytes` as well. For `inspect_binary_hardening` it
 covers the ELF header tables, section names and dynamic table; Mach-O load
 commands keep the Mach-O command reader's own limit, and the PE headers it reads
-are bounded by the PE format.
+are bounded by the PE format. `inspect_binary_hardening` also accepts
+`max_table_entries` (CLI `--max-table-entries`, 1 to 1,048,576, default
+65,536) for ELF `PT_DYNAMIC` entries, ELF dynamic symbol counts, and Mach-O
+`LC_SYMTAB` symbol scans; an ELF dynamic table above `max_table_entries`
+reports `details.limit` with `required_value`.
 
 For `inspect_native_exports` it also bounds the ELF dynamic, symbol and version
 tables located through PT_DYNAMIC. For `inspect_native_initializers` it also
 bounds Android APS2 packed relocation tables (both compressed input bytes and
 equivalent unpacked REL/RELA work).
 
-`inspect_go_binary` and `inspect_rust_binary` accept it for their ELF directory
-and Mach-O load commands. The IL2CPP reader reads the same tables with the 16
-MiB default and reports it as a fixed allowance.
+`inspect_go_binary`, `inspect_rust_binary` and `inspect_il2cpp_metadata` accept
+it for their ELF directory, Mach-O load commands, and PE optional headers and
+section tables (`inspect_il2cpp_metadata` requires `binary_path`).
 
 `inspect_rust_binary` also accepts `max_wasm_sections` (WebAssembly sections
 walked; default 65,536, at most 16,777,216). The walk stops at the first excess,
@@ -458,6 +470,20 @@ unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
+Each of these refusals binds the limit it enforced. A tool result above the
+stdio response budget reports `details.limit` with
+`control_kind: "environment"` and `environment: "REA_MCP_MAX_RESPONSE_BYTES"`
+(its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
+An MCP argument bag above the input element allowance reports
+`control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
+(count, default 1,024). A tool result that would exceed REA's reserved
+single-string limit reports the fixed allowance "The MCP response
+single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
+`unit: "code_units"`); neither the response budget nor the input element
+allowance raises it, and its `narrowing` names the paging or export step that
+fits the reply. A `resources/read` refusal is a protocol error that names the
+crossed bound in its message and data instead.
+
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the complete result remains intact. Delivery can be withheld when its
 summary exceeds the budget or cannot be retained:
@@ -478,7 +504,8 @@ summary exceeds the budget or cannot be retained:
   delivery note says the summary could not be retained. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
-  The CLI prints the delivery facts without the summary, and `--evidence_output`
+  `details.limit` names `delivery.agent_result_budget_bytes` with the
+  effective value and its source. The CLI prints the delivery facts without the summary, and `--evidence_output`
   or the retained-Evidence cache still holds the complete Evidence that
   `delivery.next` pages.
 - `inspect_analysis_view` with view
@@ -549,6 +576,10 @@ summary exceeds the budget or cannot be retained:
     reaches. An invalid seed also retains nothing, and settings inspection
     reports it. The MCP server ignores this setting: its session retains
     over-budget Evidence instead.
+  - **Directory inputs:** if the cache resolves to the input directory or
+    a directory inside it, the CLI skips automatic retention so the read
+    does not change the input. Use `--detail complete` or choose an
+    `--evidence_output` path outside the input to keep the full result.
   - **Fallback:** when nothing is kept (opted out, too large, a cache path
     that holds a value marked sensitive, or the save failed), the CLI writes
     nothing and prints `{"summary", "delivery"}`
@@ -648,6 +679,14 @@ JSON values stop at `MAX_JSON_DEPTH` (1000) in
 [`jsonValue.ts`](https://github.com/morluto/rea/blob/main/src/domain/jsonValue.ts):
 "JSON value exceeds maximum nesting depth of 1000. This release has no runtime
 override."
+
+Amiga Hunk inventory stops at fixed allowances: 64 MiB for the file, 1024
+hunks (and 1024 object units), 65536 relocations in one hunk, 65536 relocation records (distinct kind and target pairs) across the file (a separate relocation-record allowance), and 65536 bytes of resident-library,
+hunk, symbol and object-file unit names. A larger table is a fixed ceiling, not a partial
+inventory. The reader loads an admitted file in one read: Hunk blocks carry no
+index, so each block's offset is known only after the one before it is walked,
+and the 64 MiB file allowance is the memory bound. This release has no runtime override. See
+[Amiga Hunk executables](../guides/native/amiga-hunk-executables.md).
 
 XML syntax refuses element depth above 1024 (`xml-element-depth`) in
 [`xmlDocument.ts`](https://github.com/morluto/rea/blob/main/src/domain/xmlDocument.ts).
@@ -909,8 +948,9 @@ images linked to one range by `image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
 fixed 128 MiB in-memory inflation ceiling), and the zlib body of
 [Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
-readable logical occurrences. Omission retains each archive's
-encoded-size-derived default. The
+readable logical occurrences. Amiga Hunk does not use
+`artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
+file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
