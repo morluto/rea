@@ -352,8 +352,14 @@ it("reclaims idle member capacity when an earlier listener stops abort propagati
     await expect(reader.open(entry!)).rejects.toMatchObject({
       boundary: "capacity",
     });
+    const closed = streams.map(
+      (stream) =>
+        new Promise<void>((resolve) => {
+          stream.once("close", resolve);
+        }),
+    );
     controller.abort(new Error("caller stopped"));
-    await setImmediate();
+    await Promise.all(closed);
     await expect(
       reader.open(entry!).then((stream) => text(stream)),
     ).resolves.toBe("bytes");
