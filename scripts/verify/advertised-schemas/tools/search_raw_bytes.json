@@ -1,6 +1,6 @@
 {
   "schemas": {
-    "input compact": "e15ff9af89290228",
+    "input compact": "0711449d47073d0e",
     "output compact": "4babf3ed292a48aa"
   },
   "patterns": {
@@ -9,6 +9,9 @@
       "^[^\\x00-\\x08\\x0e-\\x1f\\x21-\\x2f\\x3a-\\x3e@G-\\x60g-\\x7f]+$",
       "^[^\\x00-\\x08\\x0e-\\x1f\\x21-\\x2f\\x3a-\\x40G-\\x60g-\\x7f]+$"
     ],
-    "output": ["^[^\\x00]*$", "^ev_[0-9a-f]{64}$"]
+    "output": [
+      "^[^\\x00]*$",
+      "^ev_[0-9a-f]{64}$"
+    ]
   }
 }
