@@ -48,6 +48,36 @@ export interface XarTocFile {
   readonly link: string | null;
 }
 
+export type XarEntryDeclaration = {
+  readonly kind: "directory" | "symlink" | "file" | "metadata";
+  readonly unexposedData: string | undefined;
+};
+
+/** Select the entry body from the declared record type before reading heap bytes. */
+export const xarEntryBody = (
+  file: XarTocFile,
+): { readonly storedData: XarFileData } | XarEntryDeclaration => {
+  if (file.data !== null && (file.type === "file" || file.type === "hardlink"))
+    return { storedData: file.data };
+
+  const kind =
+    file.type === "directory"
+      ? "directory"
+      : file.type === "symlink"
+        ? "symlink"
+        : file.type === "file"
+          ? "file"
+          : "metadata";
+  const data = file.data;
+  return {
+    kind,
+    unexposedData:
+      data === null || data.length === 0
+        ? undefined
+        : `XAR ${file.type} record ${file.path} declares ${String(data.length)} stored byte(s) at heap offset ${String(data.offset)} that were not exposed as entry contents.`,
+  };
+};
+
 export interface XarCertificateNames {
   readonly subjectCn: string | null;
   readonly issuerCn: string | null;

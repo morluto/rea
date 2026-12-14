@@ -75,6 +75,9 @@ import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
   parseXarTocXml,
+  xarEntryBody,
+  type XarEntryDeclaration,
+  type XarFileData,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -90,10 +93,11 @@ type StoredEntry = ArtifactEntry & {
     | { readonly kind: "memory"; readonly bytes: Buffer };
 };
 
-const xarEntryMetadata = (
-  file: XarTocFile,
-  data: XarTocFile["data"],
-): MacosPkgEntryMetadata => ({
+const xarEntryMetadata = ({
+  data,
+  mode,
+  link,
+}: XarTocFile): MacosPkgEntryMetadata => ({
   kind: "macos-pkg-entry",
   role: "xar-file",
   encoding: data?.encoding ?? null,
@@ -102,10 +106,10 @@ const xarEntryMetadata = (
   extracted_size: data?.size ?? null,
   archived_checksum: data?.archivedChecksum ?? null,
   extracted_checksum: data?.extractedChecksum ?? null,
-  mode: file.mode,
+  mode,
   uid: null,
   gid: null,
-  symlink_target: file.link,
+  symlink_target: link,
 });
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
@@ -596,26 +600,26 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         limitations.push(rangeError.message);
         continue;
       }
-      if (file.type === "directory" || file.data === null)
-        this.#addXarDeclaration(file, index);
-      else {
-        const adapterKey = this.#addXarFile(file, index, header.heapOffset);
-        if (
-          adapterKey !== undefined &&
-          isXarStoredEncoding(file.data.encoding) &&
-          file.data.size !== file.data.length
-        ) {
-          const refusal = refusalFromParse(
-            extractedSizeMismatchError(
-              file.path,
-              file.data.size,
-              file.data.length,
-            ),
-            file.path,
-          );
-          metadata.refusals.push(refusal);
-          this.#refusedContent.set(adapterKey, refusal.message);
-        }
+      const body = xarEntryBody(file);
+      if (!("storedData" in body)) {
+        this.#addXarDeclaration(file, index, body);
+        if (body.unexposedData !== undefined)
+          metadata.refusals.push({
+            code: "unexposed-heap-data",
+            message: body.unexposedData,
+            path: file.path,
+          });
+        continue;
+      }
+      const data = body.storedData;
+      const adapterKey = this.#addXarFile(file, index, header.heapOffset, data);
+      if (isXarStoredEncoding(data.encoding) && data.size !== data.length) {
+        const refusal = refusalFromParse(
+          extractedSizeMismatchError(file.path, data.size, data.length),
+          file.path,
+        );
+        metadata.refusals.push(refusal);
+        this.#refusedContent.set(adapterKey, refusal.message);
       }
     }
     let chargedXarBytes = 0;
@@ -672,22 +676,16 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     file: XarTocFile,
     tocIndex: number,
     heapStart: number,
-  ): string | undefined {
-    const data = file.data;
-    if (data === null) return undefined;
+    data: XarFileData,
+  ): string {
     // Key by TOC occurrence: a later record at the same path is a distinct
     // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const executable = xarModeIsExecutable(file.mode);
-    const kind = file.type === "symlink" ? "symlink" : "file";
-    const linkTarget =
-      kind === "symlink" && file.link !== null
-        ? observedSymlinkTarget(Buffer.from(file.link, "utf8"))
-        : undefined;
     this.#entries.set(adapterKey, {
       path: file.path,
       sourcePath: file.path,
-      kind,
+      kind: "file",
       declaredSize: data.size,
       compressedSize: data.length,
       executable,
@@ -698,8 +696,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,
-      ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: xarEntryMetadata(file, data),
+      formatMetadata: xarEntryMetadata(file),
       origin: {
         kind: "xar",
         heapOffset: heapStart + data.offset,
@@ -711,20 +708,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   }
 
   /**
-   * Keep a TOC record with no heap body (a directory, a `<link>`-only symlink,
-   * an empty file or a special node) as its own occurrence. Nothing is read
-   * from the heap; a symlink opens as its declared target text.
+   * Keep directory, link, empty-file and special declarations as occurrences.
+   * A symlink opens as its declared target text.
    */
-  #addXarDeclaration(file: XarTocFile, tocIndex: number): void {
+  #addXarDeclaration(
+    file: XarTocFile,
+    tocIndex: number,
+    { kind, unexposedData }: XarEntryDeclaration,
+  ): void {
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
-    const kind =
-      file.type === "directory"
-        ? "directory"
-        : file.type === "symlink"
-          ? "symlink"
-          : file.type === "file"
-            ? "file"
-            : "metadata";
     const bytes =
       kind === "symlink"
         ? Buffer.from(file.link ?? "", "utf8")
@@ -745,15 +737,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       byteOffset: null,
       declaredIntegrity: null,
       unpacked: false,
-      limitations:
-        kind === "metadata"
-          ? [
-              `XAR ${file.type} record has no file contents and is not materialized.`,
-            ]
-          : [],
+      limitations: [
+        ...(kind === "metadata"
+          ? [`XAR ${file.type} record is not materialized.`]
+          : []),
+        ...(unexposedData === undefined ? [] : [unexposedData]),
+      ],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: xarEntryMetadata(file, null),
+      formatMetadata: xarEntryMetadata(file),
       origin: { kind: "memory", bytes },
     });
   }

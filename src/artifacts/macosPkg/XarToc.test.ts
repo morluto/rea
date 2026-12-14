@@ -6,7 +6,49 @@ import {
   MACOS_PKG_MAX_TOC_XML_NODES,
 } from "../../domain/macosPkgFormat.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
-import { parseXarTocXml } from "./XarToc.js";
+import { parseXarTocXml, xarEntryBody } from "./XarToc.js";
+
+const record = {
+  id: null,
+  path: "item",
+  mode: null,
+  link: null,
+};
+const data = {
+  offset: 12,
+  length: 3,
+  size: 3,
+  encoding: "application/octet-stream",
+  archivedChecksum: null,
+  extractedChecksum: null,
+};
+
+it.each([
+  ["directory", "directory"],
+  ["symlink", "symlink"],
+  ["fifo", "metadata"],
+  ["unknown", "metadata"],
+] as const)(
+  "keeps declared %s data separate from entry contents",
+  (type, kind) => {
+    expect(xarEntryBody({ ...record, type, data })).toEqual({
+      kind,
+      unexposedData: expect.stringContaining(
+        "3 stored byte(s) at heap offset 12",
+      ),
+    });
+    expect(
+      xarEntryBody({ ...record, type, data: { ...data, length: 0 } }),
+    ).toEqual({
+      kind,
+      unexposedData: undefined,
+    });
+  },
+);
+
+it.each(["file", "hardlink"])("keeps %s bodies byte-addressable", (type) => {
+  expect(xarEntryBody({ ...record, type, data })).toEqual({ storedData: data });
+});
 
 const toc = (body: string): Buffer =>
   Buffer.from(`<?xml version="1.0"?><xar><toc>${body}</toc></xar>`);

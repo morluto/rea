@@ -14,6 +14,7 @@ const macosPkgRefusalSchema = z.strictObject({
     "toc-inflate",
     "toc-xml",
     "heap-out-of-bounds",
+    "unexposed-heap-data",
     "unsupported-encoding",
     "unsupported-compression",
     "gzip-inflate",
