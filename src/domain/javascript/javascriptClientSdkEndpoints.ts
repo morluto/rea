@@ -11,7 +11,10 @@ import type {
   JavaScriptSdkDeferredCall,
   JavaScriptSdkHttpMethod,
 } from "./javascriptClientSdkTypes.js";
-import { createSupabaseSdkScan } from "./javascriptSupabaseSdkProfile.js";
+import {
+  createSupabaseSdkScan,
+  supabaseSdkEndpointUrl,
+} from "./javascriptSupabaseSdkProfile.js";
 
 /**
  * Create the provider-neutral client SDK call-shape scanner for one source.
@@ -139,7 +142,11 @@ export const resolveBundleClientSdkFindings = <
       string,
       Map<
         string,
-        { readonly origin: string | null; readonly bindingId: string }
+        {
+          readonly origin: string | null;
+          readonly base_url: string | null;
+          readonly bindingId: string;
+        }
       >
     >
   >();
@@ -189,6 +196,7 @@ export const resolveBundleClientSdkFindings = <
         for (const exported of summary.exported_clients)
           exportsMap.set(exported.export_name, {
             origin: exported.origin,
+            base_url: exported.base_url ?? null,
             bindingId: exported.binding_id ?? exported.export_name,
           });
       }
@@ -250,6 +258,7 @@ export const resolveBundleClientSdkFindings = <
     | {
         readonly sourceId: string;
         readonly origin: string | null;
+        readonly base_url: string | null;
         readonly matchedClient: boolean;
         readonly ambiguous?: false;
       }
@@ -275,6 +284,7 @@ export const resolveBundleClientSdkFindings = <
       {
         readonly sourceId: string;
         readonly origin: string | null;
+        readonly base_url: string | null;
         readonly matchedClient: boolean;
         readonly markerCandidate?: true;
       }
@@ -294,6 +304,7 @@ export const resolveBundleClientSdkFindings = <
           bindings.set(compositeKey([current.unitId, exported.bindingId]), {
             sourceId: current.unitId,
             origin: exported.origin,
+            base_url: exported.base_url ?? null,
             matchedClient: true,
           });
           continue;
@@ -311,6 +322,7 @@ export const resolveBundleClientSdkFindings = <
         bindings.set(visitKey, {
           sourceId: current.unitId,
           origin: null,
+          base_url: null,
           matchedClient: false,
           ...(localExports?.get(current.name) === true &&
           markersByUnitProfile.get(current.unitId)?.has(profile) === true
@@ -360,7 +372,12 @@ export const resolveBundleClientSdkFindings = <
     }
     return markerUnitId === undefined
       ? undefined
-      : { sourceId: markerUnitId, origin: null, matchedClient: false };
+      : {
+          sourceId: markerUnitId,
+          origin: null,
+          base_url: null,
+          matchedClient: false,
+        };
   };
 
   const stripHttpOrigin = (value: string): string => {
@@ -412,7 +429,9 @@ export const resolveBundleClientSdkFindings = <
       const nextValue =
         endpoint.binding_evidence.basis === "client-factory-binding"
           ? endpoint.value
-          : applyOrigin(basePath, origin);
+          : resolvedClientImport !== undefined
+            ? supabaseSdkEndpointUrl(basePath, resolvedClientImport.base_url)
+            : applyOrigin(basePath, origin);
       const nextOriginSource: JavaScriptSdkBindingEvidence["origin_source"] =
         endpoint.binding_evidence.basis === "client-factory-binding"
           ? endpoint.binding_evidence.origin_source
@@ -465,10 +484,10 @@ export const resolveBundleClientSdkFindings = <
         deferred.mechanism.includes(":from.");
       if (isTableChain && !resolvedImport.matchedClient) continue;
       // Marker-only imported units do not carry an established client URL, so keep origin unknown.
-      const origin = resolvedImport.matchedClient
-        ? resolvedImport.origin
-        : null;
-      const resolvedValue = applyOrigin(deferred.value, origin);
+      const resolvedValue = supabaseSdkEndpointUrl(
+        deferred.value,
+        resolvedImport.base_url,
+      );
       const basis: JavaScriptSdkBindingEvidence["basis"] =
         "imported-client-binding";
       const originSource: JavaScriptSdkBindingEvidence["origin_source"] =

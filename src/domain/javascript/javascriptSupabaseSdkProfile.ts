@@ -375,6 +375,7 @@ interface ClientBindingFact {
   readonly bindingId?: string;
   readonly explicitFactory: boolean;
   readonly origin: string | null;
+  readonly base_url: string | null;
 }
 
 type CallNode = t.CallExpression | t.OptionalCallExpression;
@@ -459,12 +460,34 @@ const isExternalForeignBinding = (
     isKnownForeignPackage(origin.specifier),
   );
 
-/** Extract a clean HTTP(S) origin without credentials, path, or query. */
-const extractHttpOrigin = (raw: string): string | undefined => {
+/** Preserve the SDK's configured URL separately from its origin. */
+const extractHttpBase = (
+  raw: string,
+): { readonly origin: string; readonly base_url: string } | undefined => {
   if (!/^https?:\/\//iu.test(raw)) return undefined;
   const parsed = parseRecordedTransportUrl(raw);
   if (parsed.origin === null || parsed.credentials !== null) return undefined;
-  return parsed.origin;
+  // Supabase resolves each service against the configured URL with a trailing slash.
+  const base = URL.parse(raw.endsWith("/") ? raw : `${raw}/`);
+  return base === null
+    ? undefined
+    : { origin: parsed.origin, base_url: base.href };
+};
+
+const extractHttpOrigin = (raw: string): string | undefined =>
+  extractHttpBase(raw)?.origin;
+
+/** Resolve the service root without re-encoding symbolic endpoint suffixes. */
+export const supabaseSdkEndpointUrl = (
+  path: string,
+  baseUrl: string | null | undefined,
+): string => {
+  if (baseUrl == null) return path;
+  const service = /^\/(rest|storage|functions)\/v1(?=\/|$)/u.exec(path);
+  if (service === null) return path;
+  return (
+    new URL(service[0]!.slice(1), baseUrl).href + path.slice(service[0]!.length)
+  );
 };
 
 /** Recognize a hosted Supabase project URL (excluding marketing/docs domains). */
@@ -766,8 +789,10 @@ const classifyClientFactoryCall = (
 
   const firstArg = resolveLiteralString(unwrapped.arguments[0], index);
   const secondArg = resolveLiteralString(unwrapped.arguments[1], index);
-  const literalOrigin =
-    firstArg === undefined ? undefined : extractHttpOrigin(firstArg);
+  const literalBase =
+    firstArg === undefined ? undefined : extractHttpBase(firstArg);
+  const literalOrigin = literalBase?.origin;
+  const base_url = literalBase?.base_url ?? null;
   const hostedOrigin =
     literalOrigin !== undefined && isHostedSupabaseOrigin(literalOrigin);
 
@@ -777,7 +802,7 @@ const classifyClientFactoryCall = (
     ) === true;
 
   if (importedFromSupabase)
-    return { explicitFactory: true, origin: literalOrigin ?? null };
+    return { explicitFactory: true, origin: literalOrigin ?? null, base_url };
   if (
     SUPABASE_EXPLICIT_FACTORIES.has(shortName) ||
     shortName === "createClient"
@@ -790,7 +815,11 @@ const classifyClientFactoryCall = (
         hasBundledRuntimeMarker &&
         unwrapped.arguments.length >= 2)
     )
-      return { explicitFactory: false, origin: literalOrigin ?? null };
+      return {
+        explicitFactory: false,
+        origin: literalOrigin ?? null,
+        base_url,
+      };
     return undefined;
   }
   // Minified factory call: Ve("https://<ref>.supabase.co", "eyJ...")
@@ -798,7 +827,7 @@ const classifyClientFactoryCall = (
     hostedOrigin &&
     (unwrapped.arguments.length >= 2 || looksLikeSupabaseKey(secondArg))
   ) {
-    return { explicitFactory: false, origin: literalOrigin };
+    return { explicitFactory: false, origin: literalOrigin, base_url };
   }
   return undefined;
 };
@@ -888,6 +917,7 @@ export const createSupabaseSdkScan = (
         bindingId: existing.bindingId ?? fact.bindingId ?? bindingId,
         explicitFactory: existing.explicitFactory || fact.explicitFactory,
         origin: existing.origin ?? fact.origin,
+        base_url: existing.base_url ?? fact.base_url,
       });
     } else {
       clientBindings.set(bindingId, {
@@ -1465,7 +1495,12 @@ export const createSupabaseSdkScan = (
               ? null
               : uniqueOrigin;
         return {
-          value: origin === null ? path : `${origin}${path}`,
+          value:
+            resolution.client !== undefined
+              ? supabaseSdkEndpointUrl(path, resolution.client.base_url)
+              : origin === null
+                ? path
+                : `${origin}${path}`,
           origin,
         };
       };
@@ -1854,6 +1889,7 @@ export const createSupabaseSdkScan = (
                   .map(([export_name, fact]) => ({
                     export_name,
                     origin: fact.origin,
+                    base_url: fact.base_url,
                     ...(fact.bindingId === undefined
                       ? {}
                       : { binding_id: fact.bindingId }),

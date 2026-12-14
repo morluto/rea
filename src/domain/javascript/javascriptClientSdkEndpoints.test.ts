@@ -1360,3 +1360,70 @@ it("preserves a callable alias captured before opaque rebinding", () => {
     }),
   );
 });
+
+it.each([
+  "https://api.example.test",
+  "https://api.example.test/supabase",
+  "https://api.example.test/supabase/",
+])(
+  "preserves the configured SDK base %s locally and across exports",
+  (base) => {
+    const service = new URL("rest/v1", base.endsWith("/") ? base : `${base}/`)
+      .href;
+    for (const declaration of [
+      `const db = createClient("${base}", "public-fixture-key");`,
+      `function client() { return createClient("${base}", "public-fixture-key"); } const db = client();`,
+    ]) {
+      const analyzed = analyzeJavaScriptStaticSource(
+        `import { createClient } from "@supabase/supabase-js"; ${declaration} export {db}; db.from("items").select("*");`,
+      );
+      expect(analyzed.endpoints).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: `${service}/items` }),
+        ]),
+      );
+      expect(analyzed.sdk_clients?.[0]?.exported_clients).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            export_name: "db",
+            origin: "https://api.example.test",
+            base_url: new URL(base.endsWith("/") ? base : `${base}/`).href,
+          }),
+        ]),
+      );
+      const consumer = analyzeJavaScriptStaticSource(
+        'import {db} from "./barrel.js"; db.rpc("ping");',
+      );
+      const barrel = analyzeJavaScriptStaticSource(
+        'export {db} from "./client.js";',
+      );
+      const resolved = resolveBundleClientSdkFindings([
+        {
+          id: "client.js",
+          endpoints: analyzed.endpoints,
+          sdkClients: analyzed.sdk_clients ?? [],
+          deferredCalls: analyzed.deferred_sdk_calls ?? [],
+        },
+        {
+          id: "barrel.js",
+          endpoints: barrel.endpoints,
+          sdkClients: barrel.sdk_clients ?? [],
+          deferredCalls: barrel.deferred_sdk_calls ?? [],
+        },
+        {
+          id: "consumer.js",
+          endpoints: consumer.endpoints,
+          sdkClients: consumer.sdk_clients ?? [],
+          deferredCalls: consumer.deferred_sdk_calls ?? [],
+        },
+      ]);
+      expect(
+        resolved.find((unit) => unit.id === "consumer.js")?.promotedCalls,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ resolvedValue: `${service}/rpc/ping` }),
+        ]),
+      );
+    }
+  },
+);
