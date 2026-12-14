@@ -601,6 +601,31 @@ it("reads a summary's parent views through the summary's own evidence_id", async
     ),
   ).toEqual(summary);
 
+  // A summary-only bundle falls back to the session that retained the parent.
+  const summaryOnly = join(root, "summary.json");
+  await writeFile(summaryOnly, JSON.stringify(createEvidenceBundle([summary])));
+  const summaryFile = {
+    kind: "evidence-file",
+    path: summaryOnly,
+    evidence_id: summary.evidence_id,
+  };
+  const retainedParent = evidence(await read(summaryFile, modules));
+  expect(retainedParent.evidence_links).toEqual([parent.evidence_id]);
+  expect(retainedParent.normalized_result).toEqual(direct.normalized_result);
+  const missingParent = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: summaryFile, view: modules },
+  });
+  expect(parseMcpToolError(missingParent)).toMatchObject({
+    error: {
+      details: {
+        reason: "missing",
+        evidence_id: parent.evidence_id,
+        diagnostics: { input_path: ["source"] },
+      },
+    },
+  });
+
   const orphan = await other.callTool({
     name: "inspect_analysis_view",
     arguments: { source: { kind: "inline", evidence: summary }, view: modules },
