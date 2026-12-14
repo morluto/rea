@@ -6,13 +6,13 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import {
   systemDoctorHost,
-  type DoctorCheck,
   type DoctorHost,
 } from "../../../src/application/Doctor.js";
 import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics/peResources.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import type { DoctorCheck } from "../../../src/ports/DoctorProviderInspection.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
