@@ -527,6 +527,7 @@ const expectSnapshotPolicy = (
     ["full", true],
     ["fast", true],
     ["fast", false],
+    ["warm", true],
   ] as const) {
     // The deep job itself requires full qualification on a code change.
     if (job === "static-deep" && tier !== "full") continue;
