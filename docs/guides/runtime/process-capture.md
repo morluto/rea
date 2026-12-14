@@ -36,7 +36,8 @@ Node.js version with optional dependencies enabled. Capability diagnostics
 distinguish this from the Windows capture-adapter limitation.
 
 macOS also requires REA's process-inspection helper for ownership inspection.
-REA reuses a verified cached helper or compiles one with the selected Swift
+REA uses a helper shipped by the package when available. Otherwise, it reuses
+a verified cached helper or compiles one with the selected Swift
 toolchain before a capture or owned provider process starts; the same
 prerequisite applies to owned provider-process supervision on macOS.
 Per-process temporary helper directories are removed on exit; the verified
@@ -736,8 +737,16 @@ as well. A newly started unreadable process can prevent verified cleanup even
 after the selected command exits. REA preserves this uncertainty and leaves
 that process untouched.
 
-Reading those tokens requires compiling a small Swift helper with `xcrun swiftc`.
-By default that compilation reuses Swift's shared module cache, while the
+Reading those tokens uses a small Swift helper. Downstream packages can build it
+from the matching release sources and install it as
+`bridge/process/rea-process-token-reader` under the installed REA package. The
+packaged executable is outside REA's writable caches and temporary workspace.
+A package can also supply `bridge/native/rea-native-ui` from the matching release
+for native UI observation, which keeps the existing host permissions.
+
+Without a packaged ownership helper or with an explicit compiler or module
+cache selection, REA prepares the helper using the Swift toolchain. The default
+compiler is `xcrun swiftc`. By default compilation reuses Swift's shared module cache, while the
 compiler's intermediate objects stay inside the per-run temporary root that REA
 removes afterwards. Set `REA_DARWIN_MODULE_CACHE_PATH` to a writable directory
 when a shared cache is unavailable, for example under an enforced write
