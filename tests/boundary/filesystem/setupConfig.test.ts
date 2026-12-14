@@ -14,7 +14,10 @@ import { parse as parseToml } from "smol-toml";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { resolveClientConfigTransactionPath } from "../../../src/application/ClientConfigPath.js";
+import {
+  resolveClientConfigTransactionPath,
+  resolveClientConfigTransactionPathWithWindowsAuthority,
+} from "../../../src/application/ClientConfigPath.js";
 import { readConfigurationFile } from "../../../src/application/ClientConfigurationFiles.js";
 import {
   configureClientConfiguration,
@@ -193,6 +196,28 @@ it
 );
 
 describe("JSON client configuration transaction: writing configuration through safe paths", () => {
+  it("resolves owned config file symlinks on Windows when native authority is available", async () => {
+    const fakeFs = {
+      lstat: async (path: string) => ({
+        uid: undefined,
+        isFile: () => path === "/target/config.json",
+        isSymbolicLink: () => path === "/config/config.json",
+      }),
+      realpath: async () => "/target/config.json",
+    };
+    const calls: string[] = [];
+    const result = await resolveClientConfigTransactionPathWithWindowsAuthority(
+      "/config/config.json",
+      fakeFs,
+      (path) => {
+        calls.push(path);
+        return path === "/config/config.json" || path === "/target/config.json";
+      },
+    );
+    expect(result).toBe("/target/config.json");
+    expect(calls).toEqual(["/config/config.json", "/target/config.json"]);
+  });
+
   it.skipIf(typeof process.getuid !== "function")(
     "rejects a symlink target not owned by the current user",
     async () => {
