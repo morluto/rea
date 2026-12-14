@@ -50,7 +50,7 @@
 
 ### Fixes
 
-- Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting.
+- Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
