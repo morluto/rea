@@ -1855,7 +1855,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/squirrelPackageMcp.test.ts",
-        "advertises inspect_squirrel_package and reads a Setup.exe bundle",
+        "advertises inspect_squirrel_package and reads a Setup.exe bundle: %s",
       ),
     ),
     covered(
