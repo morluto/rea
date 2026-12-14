@@ -244,7 +244,7 @@ const stageCompanionDsym = async (
                 resources,
                 signal,
                 async ({ handle: target }) =>
-                  selectCompanionDwarfRange(target, source, slice),
+                  selectCompanionDwarfRange(target, source, slice, signal),
               );
         // A universal target whose dSYM has no matching architecture keeps
         // the snapshot's unknown-symbol semantics instead of staging a fat

@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { afterEach, expect, it, vi, type MockInstance } from "vitest";
@@ -12,6 +19,7 @@ import { createGhidraTargetSnapshot } from "./GhidraTargetSnapshot.js";
 import {
   companionDwarfPath,
   ghidraCompanionDsymDigest,
+  selectCompanionDwarfRange,
 } from "./GhidraCompanionDsym.js";
 
 const controls = vi.hoisted(() => ({
@@ -638,6 +646,48 @@ it.each([false, true])(
     }
   },
 );
+
+it("reads Mach-O layout through short positional reads and observes cancellation", async () => {
+  const { bytes, slices } = createFatMachO([
+    { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: Buffer.alloc(32) },
+  ]);
+  const slice = slices[0]!;
+  const dwarf = createThinMachO(CPU_TYPE_ARM64, 0, Buffer.alloc(20), true);
+  const handle = (contents: Buffer, didRead?: () => void): FileHandle =>
+    ({
+      stat: async () => ({ size: contents.length }),
+      read: async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number,
+      ) => {
+        const bytesRead = contents.copy(
+          buffer,
+          offset,
+          position,
+          Math.min(contents.length, position + Math.min(length, 7)),
+        );
+        didRead?.();
+        return { bytesRead, buffer };
+      },
+    }) as unknown as FileHandle;
+
+  await expect(
+    selectCompanionDwarfRange(handle(bytes), handle(dwarf), slice),
+  ).resolves.toEqual({ offset: 0, size: dwarf.length });
+
+  const controller = new AbortController();
+  const reason = new Error("cancel header read");
+  await expect(
+    selectCompanionDwarfRange(
+      handle(bytes),
+      handle(dwarf, () => controller.abort(reason)),
+      slice,
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+});
 
 it("rejects a thin companion whose CPU identity differs from the admitted slice", async () => {
   const { targetPath, armSlice } = await universalFixture();

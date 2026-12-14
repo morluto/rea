@@ -10,6 +10,7 @@ import {
   withArtifactRegularFile,
   type ArtifactResourceScope,
 } from "../resources/index.js";
+import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import {
   FAT_SLICE_HEADER_PREFIX_BYTES,
@@ -41,13 +42,12 @@ export const companionCleanupFailure = (cause: unknown): boolean =>
   cause instanceof ArtifactFileCleanupFailure;
 
 /** One measured Mach-O prefix, with container ranges validated by the shared reader. */
-const readMachOLayout = async (file: FileHandle) => {
+const readMachOLayout = async (file: FileHandle, signal?: AbortSignal) => {
   const { size } = await file.stat();
-  const readPrefix = async (length: number): Promise<Buffer> => {
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await file.read(buffer, 0, length, 0);
-    return buffer.subarray(0, bytesRead);
-  };
+  const readPrefix = (length: number): Promise<Buffer> =>
+    readFileHandleRange(file, 0, length, () =>
+      assertArtifactReadActive(signal),
+    );
 
   const prefix = await readPrefix(FAT_SLICE_HEADER_PREFIX_BYTES);
   const initial = readFatContainerHeader(prefix, size);
@@ -75,14 +75,15 @@ export const selectCompanionDwarfRange = async (
   target: FileHandle,
   companion: FileHandle,
   slice: UniversalMachOSlice,
+  signal?: AbortSignal,
 ): Promise<{ readonly offset: number; readonly size: number } | null> => {
-  const targetImage = await readMachOLayout(target);
+  const targetImage = await readMachOLayout(target, signal);
   const admitted = targetImage.slices.find(
     (entry) => entry.offset === slice.offset && entry.size === slice.size,
   );
   if (admitted === undefined) return null;
 
-  const companionImage = await readMachOLayout(companion);
+  const companionImage = await readMachOLayout(companion, signal);
   const match = companionImage.slices.find(
     (entry) =>
       entry.cpuType === admitted.cpuType &&
@@ -127,7 +128,7 @@ export const ghidraCompanionDsymDigest = async (
                 resources,
                 signal,
                 async ({ handle: target }) =>
-                  selectCompanionDwarfRange(target, source, slice),
+                  selectCompanionDwarfRange(target, source, slice, signal),
               );
         // An empty companion carries no DWARF; treat it like an absent one so
         // the digest probe and staging agree instead of committing a digest
