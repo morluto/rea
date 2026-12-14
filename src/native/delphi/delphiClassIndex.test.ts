@@ -213,3 +213,52 @@ describe("DelphiClassIndex", () => {
     expect(answers[7_999]?.get("h3")).toBe(7_999 * 2 * 16 + 3);
   });
 });
+
+it.each(["stopped", "malformed"] as const)(
+  "does not inherit across a %s method table, but keeps nearer validated methods",
+  (status) => {
+    const list = classes([
+      ["Base", "Child", { AncestorOnly: 0x10, Override: 0x11 }],
+      ["Child", "Base", { Prefix: 0x20 }],
+      ["Near", "Child", { Override: 0x30 }],
+    ]);
+    list[1] = { ...list[1]!, tables: { methods: status, fields: "absent" } };
+    const index = new DelphiClassIndex(list);
+    const answers = index
+      .nearestDeclarations(
+        list.map((root) => ({
+          root,
+          names: new Set(["ancestoronly", "override", "prefix"]),
+        })),
+      )
+      .map((answer) => Object.fromEntries(answer));
+    expect(answers).toEqual([
+      { ancestoronly: 0x10, override: 0x11, prefix: 0x20 },
+      { prefix: 0x20 },
+      { prefix: 0x20, override: 0x30 },
+    ]);
+    expect(list[1]!.parent.status).toBe("resolved");
+  },
+);
+
+it.each(["absent", "decoded"] as const)(
+  "inherits through a %s method table even when fields are incomplete",
+  (status) => {
+    const list = classes([
+      ["Base", null, { FormCreate: 0x10 }],
+      ["Child", "Base", {}],
+    ]);
+    list[1] = { ...list[1]!, tables: { methods: status, fields: "malformed" } };
+    const index = new DelphiClassIndex(list);
+    expect(
+      index
+        .nearestDeclarations([
+          {
+            root: list[1]!,
+            names: new Set(["formcreate"]),
+          },
+        ])[0]
+        ?.get("formcreate"),
+    ).toBe(0x10);
+  },
+);

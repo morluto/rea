@@ -104,7 +104,7 @@
 
 - Skip cancelled APK signature requests at queue handoff so the next live request can use the scan slot. [#19461](https://github.com/morluto/rea/pull/19461). Thanks @ShuaixinHuang.
 
-- Inspect Delphi and C++Builder classes, PACKAGEINFO metadata and form resources, preserving unresolved dialects and completed facts on read failures. [#16841](https://github.com/morluto/rea/pull/16841). Thanks @thehobbit85.
+- Inspect Delphi and C++Builder classes, PACKAGEINFO metadata and form resources, preserving unresolved dialects and completed facts on read failures. [#16841](https://github.com/morluto/rea/pull/16841). Thanks @thehobbit85. Keep event bindings unresolved across incomplete published-method tables.
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
 

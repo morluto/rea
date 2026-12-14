@@ -622,3 +622,42 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps form identifiers unresolved when an unread override may exist", async () => {
+  const image = delphiPeFixture({
+    classes: [
+      { name: "TObject" },
+      { name: "TBase", parent: "TObject", methods: ["FormCreate"] },
+      { name: "TChild", parent: "TBase", methods: ["FormCreate"] },
+    ],
+    resources: [
+      {
+        name: "FORM",
+        payload: dfmStream({
+          className: "TChild",
+          name: "Form",
+          properties: [["OnCreate", { ident: "FormCreate" }]],
+        }),
+      },
+    ],
+  });
+  const bounded = await inspect(image.bytes, { max_published_members: 1 });
+  if (!bounded.ok) throw bounded.error;
+  expect(
+    bounded.value.vmt.classes.find((entry) => entry.name === "TChild")?.tables
+      .methods,
+  ).toBe("stopped");
+  const retained = bounded.value.forms.items[0];
+  expect(retained?.objects[0]?.properties).toEqual([
+    expect.objectContaining({
+      name: "OnCreate",
+      value: expect.objectContaining({ type: "ident", value: "FormCreate" }),
+    }),
+  ]);
+  expect(retained?.event_handlers).toEqual([]);
+  const complete = await inspect(image.bytes);
+  if (!complete.ok) throw complete.error;
+  expect(complete.value.forms.items[0]?.event_handlers).toEqual([
+    expect.objectContaining({ property: "OnCreate", method: "FormCreate" }),
+  ]);
+});

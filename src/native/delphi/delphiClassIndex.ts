@@ -29,7 +29,8 @@ export class DelphiClassIndex {
   /**
    * For each query, the RVA of each lowercase name's nearest declaration in
    * `root` and its resolved ancestors; a name nothing in the chain declares
-   * is absent. The chain ends at an unresolved parent or where a parent
+   * is unresolved. The chain ends at an incomplete method table, an unresolved
+   * parent, or where a parent
    * cycle returns to a class already in it.
    */
   nearestDeclarations(
@@ -98,10 +99,18 @@ export class DelphiClassIndex {
     methods: Map<string, number>[];
   } {
     const byRva = new Map(this.#classes.map((entry) => [entry.vmt_rva, entry]));
-    const parentOf = (entry: DelphiClass) =>
-      entry.parent.status === "resolved"
+    const parentOf = (entry: DelphiClass) => {
+      // An unread method may override an ancestor. Keep the validated prefix,
+      // but do not resolve other names across this uncertainty boundary.
+      if (
+        entry.tables.methods === "stopped" ||
+        entry.tables.methods === "malformed"
+      )
+        return undefined;
+      return entry.parent.status === "resolved"
         ? byRva.get(entry.parent.vmt_rva)
         : undefined;
+    };
     const methods: Map<string, number>[] = [];
     const parents: (number | undefined)[] = [];
     const nodeOf = new Map<DelphiClass, number>();
