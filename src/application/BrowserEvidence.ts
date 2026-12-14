@@ -12,6 +12,7 @@ import {
 import {
   browserUrlTargetIdentity,
   sanitizeBrowserUrl,
+  FILE_PAGE_ORIGIN,
 } from "../domain/browserObservation.js";
 import type {
   InspectWebPageInput,
@@ -214,6 +215,9 @@ const browserParameters = (
         before_artifact_sha256: input.before.sha256,
         after_artifact_sha256: input.after.sha256,
         channel_threshold: input.channel_threshold,
+        region_cell_pixels: input.region_cell_pixels,
+        max_regions: input.max_regions,
+        include_diff_image: input.include_diff_image,
         ...(input.regions === undefined ? {} : { regions: input.regions }),
         ...(input.max_region_pixel_visits === undefined
           ? {}
@@ -227,9 +231,14 @@ const browserParameters = (
     allowed_origins:
       input.allowed_origins.length > 0
         ? input.allowed_origins
-        : "target_id" in input && observedOrigin !== undefined
+        : "target_id" in input &&
+            observedOrigin !== undefined &&
+            observedOrigin !== FILE_PAGE_ORIGIN
           ? [observedOrigin]
           : [],
+    ...("allowed_file_paths" in input && input.allowed_file_paths.length > 0
+      ? { allowed_file_paths: input.allowed_file_paths }
+      : {}),
     ...("discovery_timeout_ms" in input &&
     input.discovery_timeout_ms !== undefined
       ? { discovery_timeout_ms: input.discovery_timeout_ms }

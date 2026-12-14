@@ -1,5 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
+import { POSTGREST_OBSERVED_TYPES } from "./postgrestQuery.js";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { ok } from "../result.js";
@@ -35,6 +36,18 @@ const queryParameterSchema = z.discriminatedUnion("role", [
       .describe(
         "Entities whose field equals the value as text, or whose array field holds it directly or as an object's id, slug or name.",
       ),
+    syntax: z
+      .literal("postgrest")
+      .exactOptional()
+      .describe(
+        "When set, filter values use PostgREST horizontal operator syntax (eq., neq., in.(...), is., gt., gte., lt., lte., like., ilike., optional not.).",
+      ),
+    observed_types: z
+      .array(z.enum(POSTGREST_OBSERVED_TYPES))
+      .exactOptional()
+      .describe(
+        "Initial non-null JSON field categories that keep filter syntax evidence after rows are deleted; these are not SQL column type declarations.",
+      ),
   }),
   z.strictObject({
     role: z.literal("search"),
@@ -45,9 +58,12 @@ const queryParameterSchema = z.discriminatedUnion("role", [
       ),
   }),
   z
-    .strictObject({ role: z.literal("sort") })
+    .strictObject({
+      role: z.literal("sort"),
+      syntax: z.literal("postgrest").exactOptional(),
+    })
     .describe(
-      "Orders by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending.",
+      "Orders by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending. PostgREST syntax preserves numeric order and SQL null placement; text collation must be observed.",
     ),
   z
     .strictObject({ role: z.literal("direction") })
@@ -349,6 +365,12 @@ const writePlanSchema = z.strictObject({
       "unknown-clock",
     ])
     .nullable(),
+  reason_detail: z
+    .string()
+    .exactOptional()
+    .describe(
+      "Specific evidence-based explanation when a write could not be linked to a state target (for example an RPC or edge function whose returned id only appeared as a PostgREST filter parameter or in a recorded-only view).",
+    ),
   exemplar_ordinal: ordinalSchema
     .nullable()
     .describe("The first successful recorded call the plan was built from."),

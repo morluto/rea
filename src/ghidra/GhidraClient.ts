@@ -147,7 +147,10 @@ import {
   GhidraRemoteError,
   type GhidraBridgeResponse,
 } from "./protocol.js";
-import { completeGhidraStartupHandshake } from "./GhidraClientStartup.js";
+import {
+  completeGhidraStartupHandshake,
+  ghidraStartupTimeout,
+} from "./GhidraClientStartup.js";
 import { ghidraSessionRoot } from "./GhidraSessionRoot.js";
 import {
   GhidraCheckpoint,
@@ -1137,8 +1140,14 @@ export class GhidraClient {
           : { remoteCode: primary.remoteCode }),
       },
     );
+    const { elapsed_ms: elapsedMs } = primary.diagnostics;
     primary = await this.#withMemoryCgroupEvidence(
-      primary.withDiagnostics(refreshed.diagnostics, refreshed.message),
+      primary.withDiagnostics(
+        elapsedMs === undefined
+          ? refreshed.diagnostics
+          : { ...refreshed.diagnostics, elapsed_ms: elapsedMs },
+        refreshed.message,
+      ),
     );
     try {
       await this.#cleanup();
@@ -1682,7 +1691,6 @@ export class GhidraClient {
           this.#wire.request(method, params, requestOptions),
         parseSessionInfo: (value) => this.#parseSessionInfo(value),
         failure: this.#failure,
-        startupTimeoutMs: deadline.timeoutMs,
       });
       if (
         completed.ok ||
@@ -1713,7 +1721,6 @@ export class GhidraClient {
       failure: this.#failure,
       isClosed: () => this.#closing,
       processExited: () => this.#process?.observedExit() !== undefined,
-      startupTimeoutMs: deadline.timeoutMs,
       handlers: {
         data: this.#onSocketData,
         end: this.#onSocketEnd,
@@ -2043,13 +2050,11 @@ export class GhidraClient {
         "Ghidra session closed during startup",
         cause,
       );
-    return deadline.interruption === "cancelled"
-      ? this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
-          cancellation: { reason: deadline.signal.reason },
-        })
-      : this.#failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, cause, {
-          timeoutMs: deadline.timeoutMs,
-        });
+    if (deadline.interruption === "cancelled")
+      return this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
+        cancellation: { reason: deadline.signal.reason },
+      });
+    return ghidraStartupTimeout(deadline, this.#failure, cause);
   }
 
   #diagnostics(
