@@ -394,28 +394,40 @@ export const staticFileExpressionPath = (
  * invalid escape has no value and is not a concatenation.
  */
 const concatenationOperands = (
-  node: t.Node,
+  root: t.Node,
 ): readonly (string | t.Node)[] | undefined => {
-  if (t.isTemplateLiteral(node)) {
-    const operands: (string | t.Node)[] = [];
-    for (const [index, quasi] of node.quasis.entries()) {
-      const text = quasi.value.cooked;
-      if (text === null || text === undefined) return undefined;
-      if (text !== "") operands.push(text);
-      const expression = node.expressions[index];
-      if (expression !== undefined) operands.push(expression);
+  if (
+    !t.isTemplateLiteral(root) &&
+    !t.isBinaryExpression(root, { operator: "+" })
+  )
+    return undefined;
+  const pending: (string | t.Node)[] = [root];
+  const operands: (string | t.Node)[] = [];
+  while (pending.length > 0) {
+    const operand = pending.pop()!;
+    if (typeof operand === "string") {
+      operands.push(operand);
+      continue;
     }
-    return operands;
+    const node = unwrapJavaScriptExpression(operand).node;
+    if (t.isBinaryExpression(node, { operator: "+" })) {
+      pending.push(node.right, node.left);
+      continue;
+    }
+    if (!t.isTemplateLiteral(node)) {
+      operands.push(node);
+      continue;
+    }
+    // Stack order preserves cooked text and substitutions before normalization.
+    for (let index = node.quasis.length - 1; index >= 0; index--) {
+      const text = node.quasis[index]?.value.cooked;
+      if (text === null || text === undefined) return undefined;
+      const expression = node.expressions[index];
+      if (expression !== undefined) pending.push(expression);
+      if (text !== "") pending.push(text);
+    }
   }
-  const operands: t.Node[] = [];
-  let current: t.Node = node;
-  while (t.isBinaryExpression(current, { operator: "+" })) {
-    operands.push(current.right);
-    current = unwrapJavaScriptExpression(current.left).node;
-  }
-  if (operands.length === 0) return undefined;
-  operands.push(current);
-  return operands.reverse();
+  return operands;
 };
 
 /**
@@ -657,12 +669,13 @@ const isFilesystemPathExpression = (
   if (isFileIdentity(node) || isDirectoryPath(node, pathIntrinsics))
     return true;
   const operands = concatenationOperands(node);
-  if (operands !== undefined)
-    return operands.some((operand) =>
-      typeof operand === "string"
-        ? operand.startsWith("/")
-        : isFilesystemPathExpression(operand, pathIntrinsics),
+  if (operands !== undefined) {
+    const fact = staticConcatenation(operands, pathIntrinsics);
+    return (
+      fact?.base === "source-directory" ||
+      (fact?.base === "literal-path" && fact.path.startsWith("/"))
     );
+  }
   if (t.isCallExpression(node) || t.isNewExpression(node)) {
     if (!t.isCallExpression(node)) return false;
     const native =

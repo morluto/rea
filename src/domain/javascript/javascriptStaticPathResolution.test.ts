@@ -151,6 +151,25 @@ const unknownExpressions = [
 ];
 
 const pathValueExpressions = [
+  [
+    '`${__dirname + "/lib"}/preload.js`',
+    "lib/preload.js",
+    "filesystem-expression",
+  ],
+  [
+    "`${`${__dirname}/lib`}/preload.js`",
+    "lib/preload.js",
+    "filesystem-expression",
+  ],
+  [
+    '`${__dirname + "/lib/.."}/../preload.js`',
+    "../preload.js",
+    "filesystem-expression",
+  ],
+  ['"prefix" + "/preload.js"', "prefix/preload.js", "module-specifier"],
+  ['`prefix${"/preload.js"}`', "prefix/preload.js", "module-specifier"],
+  ['`prefix/${"preload.js"}`', "prefix/preload.js", "module-specifier"],
+  ['`${""}/app/preload.js`', "/app/preload.js", "filesystem-expression"],
   ['"./preload.js" as const', "./preload.js", "module-specifier"],
   [
     'path.join(__dirname, "preload.js") as string',
