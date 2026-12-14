@@ -59,7 +59,11 @@ const workspace = fixture.path;
 const node = join(directory, "runtime/node.exe");
 // Every verification command runs under this owner, so cleanup and deadlines
 // share one lifetime instead of a second runner.
-const commands = await createVerifierCommands();
+// The inventory above verified this exact node.exe. Launch it by application
+// path so literal percent signs in the portable directory never reach cmd.exe.
+const commands = await createVerifierCommands({
+  windowsNativeExecutable: node,
+});
 const entry = join(directory, "app/scripts/rea.mjs");
 // Node derives the imported entrypoint from a file URL, which canonicalizes UNC hosts.
 const registeredEntry = fileURLToPath(pathToFileURL(entry));
@@ -114,13 +118,11 @@ try {
         maxBuffer: 64 * 1024,
       },
     ),
-    (cause) => {
-      assert.match(
-        cause.stderr,
-        /Portable verification forbids Node network connections/u,
-      );
-      return true;
-    },
+    (cause) =>
+      typeof cause?.stderr === "string" &&
+      cause.stderr.includes(
+        "Portable verification forbids Node network connections",
+      ),
   );
   nodeSocketConnectionsDenied = true;
   // Invoke the full script path through inbox Windows PowerShell (including 5.1).
@@ -205,7 +207,7 @@ try {
     }
   }
 
-  const runMcpProbe = async (invocation, mode) =>
+  const runMcpProbe = async (invocation, mode, extraEnv = {}) =>
     JSON.parse(
       (
         await execute(
@@ -223,7 +225,7 @@ try {
           ],
           {
             cwd: process.cwd(),
-            env: environment,
+            env: { ...environment, ...extraEnv },
             timeout: 120_000,
             maxBuffer: 8 * 1024 * 1024,
           },
@@ -304,6 +306,7 @@ try {
       ],
     },
     "pipe",
+    { REA_PORTABLE_LAUNCHER_TRACE: "1" },
   );
   assert.deepEqual(pipeFacts, {
     argv: ["mcp"],

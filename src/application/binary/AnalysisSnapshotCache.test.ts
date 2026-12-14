@@ -1252,6 +1252,11 @@ it.each([
       limitations: [],
     },
   },
+  {
+    operation: "inspect_native_dispatch_metadata",
+    parameters: {},
+    result: { coverage: [] },
+  },
 ] as const)(
   "does not replay old $operation results under the revised workflow profile",
   ({ operation, parameters, result: oldResult }) => {
@@ -1387,7 +1392,7 @@ it.each([1, 2])(
   },
 );
 
-it("keeps revision-7 dispatch Evidence as history without replaying it", () => {
+it.each([6, 7, 8])("keeps reader revision %i as history", (revision) => {
   const cache = new AnalysisSnapshotCache();
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const operation = "inspect_native_dispatch_metadata" as const;
@@ -1396,17 +1401,17 @@ it("keeps revision-7 dispatch Evidence as history without replaying it", () => {
     {
       id: "native-macos",
       name: "macOS native inspection utilities",
-      version: "apple-metadata-reader-7",
+      version: `apple-metadata-reader-${String(revision)}`,
     },
     {
       operation,
       reader: "apple-dispatch-metadata",
-      revision: 7,
+      revision,
     },
   );
   const currentProfile = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE;
-  expect(currentProfile.provider.version).toBe("apple-metadata-reader-8");
-  expect(currentProfile.parameters.revision).toBe(8);
+  expect(currentProfile.provider.version).toBe("apple-metadata-reader-9");
+  expect(currentProfile.parameters.revision).toBe(9);
   expect(currentProfile.digest).not.toBe(oldProfile.digest);
   const oldResult = {
     adopted_protocols: ["AdoptedQ"],
@@ -1450,89 +1455,96 @@ it("keeps revision-7 dispatch Evidence as history without replaying it", () => {
   ).toBeUndefined();
 });
 
-it("keeps workflow-revision-1 dispatch Evidence as history without replaying it", () => {
-  const cache = new AnalysisSnapshotCache();
-  const target = ANALYSIS_SNAPSHOT_TARGET;
-  const operation = "inspect_native_dispatch_metadata" as const;
-  const parameters = { binary: "/tmp/app" };
-  const oldReaderProfile = createAnalysisProfile(
-    {
-      id: "native-macos",
-      name: "macOS native inspection utilities",
-      version: "apple-metadata-reader-6",
-    },
-    {
+it.each([
+  { revision: 1, readerRevision: 6 },
+  { revision: 2, readerRevision: 7 },
+  { revision: 3, readerRevision: 8 },
+])(
+  "keeps reader $readerRevision workflow $revision as history",
+  ({ revision, readerRevision }) => {
+    const cache = new AnalysisSnapshotCache();
+    const target = ANALYSIS_SNAPSHOT_TARGET;
+    const operation = "inspect_native_dispatch_metadata" as const;
+    const parameters = { binary: "/tmp/app" };
+    const oldReaderProfile = createAnalysisProfile(
+      {
+        id: "native-macos",
+        name: "macOS native inspection utilities",
+        version: `apple-metadata-reader-${String(readerRevision)}`,
+      },
+      {
+        operation,
+        reader: "apple-dispatch-metadata",
+        revision: readerRevision,
+      },
+    );
+    const oldProfile = createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
+      ...workflowAnalysisProfile(oldReaderProfile, operation).parameters,
+      workflow_revision: revision,
+    });
+    const currentProfile = workflowAnalysisProfile(
+      APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
       operation,
-      reader: "apple-dispatch-metadata",
-      revision: 6,
-    },
-  );
-  const oldProfile = createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
-    ...workflowAnalysisProfile(oldReaderProfile, operation).parameters,
-    workflow_revision: 1,
-  });
-  const currentProfile = workflowAnalysisProfile(
-    APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
-    operation,
-  );
-  expect(currentProfile.parameters.workflow_revision).toBe(2);
-  expect(currentProfile.digest).not.toBe(oldProfile.digest);
-  const oldResult = {
-    adopted_protocols: ["AdoptedQ"],
-    target_sha256: target.sha256,
-    limitations: [],
-  };
-  const execution = {
-    ...snapshotExecution(
-      createAnalysisExecution(oldResult, REA_WORKFLOW_PROVIDER, {
-        subject: target,
+    );
+    expect(currentProfile.parameters.workflow_revision).toBe(3);
+    expect(currentProfile.digest).not.toBe(oldProfile.digest);
+    const oldResult = {
+      adopted_protocols: ["AdoptedQ"],
+      target_sha256: target.sha256,
+      limitations: [],
+    };
+    const execution = {
+      ...snapshotExecution(
+        createAnalysisExecution(oldResult, REA_WORKFLOW_PROVIDER, {
+          subject: target,
+        }),
+      ),
+      analysisProfile: oldProfile,
+    };
+    cache.recordWorkflow({
+      target,
+      profile: oldReaderProfile,
+      operation,
+      parameters,
+      execution,
+    });
+    const evidence = createEvidence(target, REA_WORKFLOW_PROVIDER, {
+      operation,
+      parameters,
+      result: oldResult,
+      confidence: "derived",
+      analysisProfile: oldProfile,
+    });
+    const exported = cache.export(
+      target,
+      oldReaderProfile,
+      createEvidenceBundle([evidence]),
+    );
+    if (!exported.ok) throw exported.error;
+    const snapshot = parseAnalysisSnapshot(exported.value);
+    expect(snapshot.evidence_bundle.records).toContainEqual(evidence);
+    expect(
+      snapshotEvidenceForQuery(snapshot, {
+        target,
+        bindingProfile: APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
+        operation,
+        parameters,
+        provider: REA_WORKFLOW_PROVIDER,
+        evidenceProfile: currentProfile,
       }),
-    ),
-    analysisProfile: oldProfile,
-  };
-  cache.recordWorkflow({
-    target,
-    profile: oldReaderProfile,
-    operation,
-    parameters,
-    execution,
-  });
-  const evidence = createEvidence(target, REA_WORKFLOW_PROVIDER, {
-    operation,
-    parameters,
-    result: oldResult,
-    confidence: "derived",
-    analysisProfile: oldProfile,
-  });
-  const exported = cache.export(
-    target,
-    oldReaderProfile,
-    createEvidenceBundle([evidence]),
-  );
-  if (!exported.ok) throw exported.error;
-  const snapshot = parseAnalysisSnapshot(exported.value);
-  expect(snapshot.evidence_bundle.records).toContainEqual(evidence);
-  expect(
-    snapshotEvidenceForQuery(snapshot, {
-      target,
-      bindingProfile: APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE,
-      operation,
-      parameters,
-      provider: REA_WORKFLOW_PROVIDER,
-      evidenceProfile: currentProfile,
-    }),
-  ).toBeUndefined();
-  expect(
-    snapshotEvidenceForQuery(snapshot, {
-      target,
-      bindingProfile: oldReaderProfile,
-      operation,
-      parameters,
-      provider: REA_WORKFLOW_PROVIDER,
-      evidenceProfile: currentProfile,
-    }),
-  ).toBeUndefined();
-});
+    ).toBeUndefined();
+    expect(
+      snapshotEvidenceForQuery(snapshot, {
+        target,
+        bindingProfile: oldReaderProfile,
+        operation,
+        parameters,
+        provider: REA_WORKFLOW_PROVIDER,
+        evidenceProfile: currentProfile,
+      }),
+    ).toBeUndefined();
+  },
+);
 
 it("declines source-bearing snapshot entries while replaying omitted and empty source controls", () => {
   const cache = new AnalysisSnapshotCache();
