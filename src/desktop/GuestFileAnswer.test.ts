@@ -140,41 +140,37 @@ describe("guest file answers", () => {
     });
     expect(refusal.remediationAction).toBeUndefined();
     expect(refusal.retryable).toBe(false);
-    expect(refusal.fixedAllowance).toEqual({
-      name: "The AgentEnv guest-file wire allowance",
-      kind: "bytes",
-      limit: 333,
-      unit: "bytes",
-      narrowing:
-        "Restart REA with a larger Node --max-old-space-size so the process heap quarter (v8.heap_size_limit/4) covers the answer.",
-    });
+    expect(refusal.fixedAllowance).toBeUndefined();
     const projected = projectAnalysisError(refusal);
-    expect(projected.remediation.action).toContain(
-      "The AgentEnv guest-file wire allowance",
-    );
     expect(projected.remediation.action).toContain("333 bytes");
+    expect(projected.remediation.action).toContain("135072 wire bytes");
     expect(projected.remediation.action).toContain("v8.heap_size_limit/4");
     expect(projected.remediation.action).toContain("--max-old-space-size");
     expect(projected.remediation.action).toContain("Restart REA");
     expect(projected).toMatchObject({
       code: "resource_constraint",
       retryable: false,
-      retry_class: "never",
+      retry_class: "change_first",
       details: {
         operation: "data/get",
         reported_limits: { answer_working_bytes: 333 },
         refusal: {
-          kind: "fixed_ceiling",
+          kind: "host_capacity",
           operation: "data/get",
-          allowance: "The AgentEnv guest-file wire allowance",
-          allowance_kind: "bytes",
-          limit: 333,
+          effective_value: 333,
+          required_value: 135_072,
           unit: "bytes",
-          narrowing:
-            "Restart REA with a larger Node --max-old-space-size so the process heap quarter (v8.heap_size_limit/4) covers the answer.",
+          derivation: {
+            source: "v8.heap_size_limit/4",
+            observed_bytes: ceiling,
+            simultaneous_copies: 3,
+          },
+          recovery: "node-heap-startup",
+          applies_at: "next_startup",
         },
       },
     });
+    expect(guestFileAnswerRefusal(reported, 2, 135_072 * 3)).toBeUndefined();
     expect(guestFileAnswerBytes(reported, 2)).toBeGreaterThan(
       guestFileAnswerWorkingBytes(ceiling),
     );
@@ -190,15 +186,13 @@ describe("guest file answers", () => {
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "resource_constraint",
       retryable: false,
-      retry_class: "never",
+      retry_class: "change_first",
       details: {
         operation: "data/get",
         refusal: {
-          kind: "fixed_ceiling",
+          kind: "host_capacity",
           operation: "data/get",
-          allowance: "The AgentEnv guest-file wire allowance",
-          allowance_kind: "bytes",
-          limit: expectedLimit,
+          effective_value: expectedLimit,
           unit: "bytes",
         },
       },

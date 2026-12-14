@@ -336,6 +336,17 @@ are runtime-wide, not scoped to a target or an individual connection.
 
 ### Failure and retry
 
+AgentEnv guest-file admission derives its wire allowance from a quarter of the
+current V8 heap, divided among three simultaneous answer copies. When the
+base64 answer and file envelopes exceed it, `details.refusal.kind` is
+`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
+`derivation` records the heap-quarter source, observed bytes and copy count.
+The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
+Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
+when the resulting allowance covers the answer. This is a launch-derived
+capacity, not a fixed release ceiling or an `update_analysis_settings` control.
+Incorrect guest size reports keep their separate correction guidance.
+
 An ASAR admission error supplies `details.limit` with the exact setting,
 effective value, units, bounds, scope, application point, `update_mode`,
 `pending_restart` and, when known, required bytes and value source. The agent can immediately call:

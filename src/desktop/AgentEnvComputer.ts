@@ -10,7 +10,6 @@ import {
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import { Deadline } from "../domain/deadline.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import { isCanonicalBase64 } from "../domain/stringPatterns.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
@@ -123,11 +122,19 @@ export const guestFileAnswerRefusal = (
     answerCeiling,
     reason,
     { answer_bytes: answerBytes },
-    fixedAllowanceOptions("The AgentEnv guest-file wire allowance", "bytes", {
-      limit: workingBytes,
-      unit: "bytes",
-      narrowing: `Restart REA with a larger Node --max-old-space-size so the process heap quarter (${GUEST_FILE_ANSWER_SOURCE}) covers the answer.`,
-    }),
+    {
+      hostCapacity: {
+        effectiveBytes: workingBytes,
+        requiredBytes: answerBytes,
+        derivation: {
+          source: GUEST_FILE_ANSWER_SOURCE,
+          observedBytes: answerCeiling,
+          simultaneousCopies: GUEST_FILE_ANSWER_COPIES,
+        },
+        recovery: "node-heap-startup",
+      },
+      retryable: false,
+    },
   );
 };
 

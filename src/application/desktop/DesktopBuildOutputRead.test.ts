@@ -130,15 +130,13 @@ describe("endedCapture", () => {
     expect(failure.operation).toBe("data/get");
     expect(failure.retryable).toBe(false);
     const projected = projectAnalysisError(failure);
-    expect(projected.retry_class).toBe("never");
+    expect(projected.retry_class).toBe("change_first");
     expect(projected.remediation.action).toContain("--max-old-space-size");
     expect(projected.details).toMatchObject({
       refusal: {
-        kind: "fixed_ceiling",
+        kind: "host_capacity",
         operation: "data/get",
-        allowance: "The AgentEnv guest-file wire allowance",
-        allowance_kind: "bytes",
-        limit: guestFileAnswerWorkingBytes(guestFileAnswerCeiling()),
+        effective_value: guestFileAnswerWorkingBytes(guestFileAnswerCeiling()),
         unit: "bytes",
       },
     });
