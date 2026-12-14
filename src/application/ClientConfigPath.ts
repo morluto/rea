@@ -1,4 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
@@ -18,22 +19,28 @@ interface ClientConfigPathFileSystem {
 
 const systemFileSystem: ClientConfigPathFileSystem = { lstat, realpath };
 
-export const resolveClientConfigTransactionPathWithWindowsAuthority = (
-  requestedPath: string,
-  fileSystem?: ClientConfigPathFileSystem,
-  windowsOwnerChecker?: (path: string) => boolean,
-) =>
-  resolveClientConfigTransactionPath(
-    requestedPath,
-    fileSystem,
-    windowsOwnerChecker,
-  );
-
-const defaultWindowsOwnerChecker = (path: string): boolean => {
-  // Compatibility seam: the default checker stays refusal-closed; the real
-  // native ownership op is wired in once the artifact exposes one.
-  void path;
-  return false;
+/**
+ * Windows has no process.getuid, so ownership there comes from the bundled
+ * native authority (#19466). An unavailable authority or a failed native
+ * lookup stays unverified (undefined); callers refuse, never admit.
+ */
+const systemWindowsOwnerChecker = (path: string): boolean | undefined => {
+  const loaded = systemWindowsNativeAuthority();
+  if (!loaded.available) return undefined;
+  try {
+    const observed: unknown = loaded.authority.call(
+      "config_path_owner_is_current_user",
+      [path],
+    );
+    return (
+      typeof observed === "object" &&
+      observed !== null &&
+      "owned" in observed &&
+      observed.owned === true
+    );
+  } catch {
+    return undefined;
+  }
 };
 
 /**
@@ -46,10 +53,9 @@ const defaultWindowsOwnerChecker = (path: string): boolean => {
 export const resolveClientConfigTransactionPath = async (
   requestedPath: string,
   fileSystem: ClientConfigPathFileSystem = systemFileSystem,
-  windowsOwnerChecker?: (path: string) => boolean,
+  windowsOwnerChecker?: (path: string) => boolean | undefined,
 ): Promise<string | undefined> => {
-  const isOwnedByCurrentUser =
-    windowsOwnerChecker ?? defaultWindowsOwnerChecker;
+  const isOwnedByCurrentUser = windowsOwnerChecker ?? systemWindowsOwnerChecker;
   let requestedStats: ClientConfigPathStats | undefined;
   try {
     requestedStats = await fileSystem.lstat(requestedPath);
@@ -70,7 +76,7 @@ const resolveOwnedConfigSymlink = async (
   requestedPath: string,
   requestedStats: ClientConfigPathStats,
   fileSystem: ClientConfigPathFileSystem,
-  isOwnedByCurrentUser: (path: string) => boolean,
+  isOwnedByCurrentUser: (path: string) => boolean | undefined,
 ): Promise<string | undefined> => {
   if (fileSystem.realpath === undefined) return undefined;
 
@@ -78,11 +84,10 @@ const resolveOwnedConfigSymlink = async (
   // asks the bundled windows authority; POSIX keeps the UID comparison.
   const currentUid =
     typeof process.getuid === "function" ? process.getuid() : undefined;
-  const ownedByCurrentUser = (
-    path: string,
-    uid: number | undefined,
-  ): boolean =>
-    currentUid === undefined ? isOwnedByCurrentUser(path) : uid === currentUid;
+  const ownedByCurrentUser = (path: string, uid: number | undefined): boolean =>
+    currentUid === undefined
+      ? isOwnedByCurrentUser(path) === true
+      : uid === currentUid;
   if (
     !ownedByCurrentUser(requestedPath, requestedStats.uid) ||
     fileSystem.realpath === undefined
