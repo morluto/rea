@@ -1,3 +1,4 @@
+import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -228,6 +229,7 @@ const retainedViewProjectors: {
   inspect_pcap_capture: projectPcapCaptureView,
   inspect_evtx_archive: projectEvtxArchiveView,
   procedure_pseudo_code: projectProcedurePseudocodeView,
+  read_bytes: projectNativeByteReadView,
   inspect_native_instruction: projectNativeInstructionReferencesView,
   trace_feature: projectNativeFeatureTraceView,
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, projectNativeObservationView),

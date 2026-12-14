@@ -63,6 +63,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_pcap_capture: AGENT_BUDGET,
   inspect_evtx_archive: AGENT_BUDGET,
   procedure_pseudo_code: ANALYSIS_AGENT_BUDGET,
+  read_bytes: ANALYSIS_AGENT_BUDGET,
   inspect_native_instruction: ANALYSIS_CONTRACT_DETAIL,
   trace_feature: ANALYSIS_AGENT_BUDGET,
   procedure_references: ANALYSIS_AGENT_BUDGET,
