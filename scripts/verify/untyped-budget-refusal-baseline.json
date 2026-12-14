@@ -1,5 +1,4 @@
 {
-  "src/cli/cliJsonInput.ts": 1,
   "src/cli/environmentCommands.ts": 1,
   "src/desktop/AgentEnvComputer.ts": 1,
   "src/javascript/analysis/JavaScriptAnalysisWorker.ts": 6,
