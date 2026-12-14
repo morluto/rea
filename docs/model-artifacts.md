@@ -339,10 +339,17 @@ references by name, or by extension code for a callable stated only by code,
 with counts and the first offset.
 
 `allow_listed` marks the callables PyTorch's own writer emits to rebuild
-tensors and state dicts: `collections.OrderedDict`, `torch.Size`,
-`torch._utils._rebuild_tensor_v2`, `torch._utils._rebuild_tensor`,
-`torch._utils._rebuild_parameter`, `torch._utils._rebuild_parameter_with_state`
-and the `torch.<Type>Storage` classes. For every other name, a limitation states
+tensors and state dicts: `collections.OrderedDict`, `torch.Size`, the tensor
+rebuild functions of torch 2.12's restricted loader (`torch._utils._rebuild_tensor_v2`,
+`_rebuild_tensor_v3`, `_rebuild_tensor`, `_rebuild_parameter`,
+`_rebuild_parameter_with_state`, `_rebuild_qtensor`, `_rebuild_sparse_tensor`,
+`_rebuild_nested_tensor`, `_rebuild_meta_tensor_no_storage`,
+`_rebuild_wrapper_subclass` and the two `_rebuild_device_tensor_from_*`
+functions) and `torch._tensor._rebuild_from_type_v2`, the `torch.<Type>Storage`
+classes and `torch.storage.UntypedStorage`, the `torch.<dtype>` global of each
+dtype `torch.save` serializes, and the other arguments those functions take:
+`torch.Tensor`, `torch.serialization._get_layout` and the `torch.per_*`
+quantization schemes. For every other name, a limitation states
 that loading the file with an unrestricted unpickler would import or call it.
 A separate limitation lists the extension codes the stream uses. An unpickler
 looks each code up in its own process's copyreg extension registry and imports
@@ -354,19 +361,29 @@ This is an observation of what the stream states, not a malware verdict: an
 allow-listed name is not proof of safety, and a foreign name is not proof of
 intent.
 
-Tensor rows come from `_rebuild_tensor_v2` and `_rebuild_tensor` calls whose
-arguments state a storage persistent ID, offset, shape and stride, including
-those wrapped by `_rebuild_parameter`. `type` is the storage dtype (for example
-`float32`, `bfloat16`) or, for an unknown storage class, its name with unknown
-byte lengths. `byte_length` is the storage span the shape and stride cover, and
-an extent past the storage's declared element count is malformed. A tensor is
+Tensor rows come from `_rebuild_tensor_v2`, `_rebuild_tensor_v3` and
+`_rebuild_tensor` calls whose arguments state a storage persistent ID, offset,
+shape and stride, including those wrapped by `_rebuild_parameter`. `type` is the
+storage dtype (for example `float32`, `bfloat16`) or, for an unknown storage
+class, its name with unknown byte lengths. `torch.save` writes dtypes without a
+typed storage class, such as `float8_e4m3fn`, `uint16` and `complex32`, through
+`torch.storage.UntypedStorage`, whose elements are bytes, and a
+`_rebuild_tensor_v3` call whose last argument is the dtype global. Such a row's
+`type` is that dtype, or its global name with unknown byte lengths when the
+dtype is unknown; its offset and stride count elements of that dtype.
+`byte_length` is the storage span the shape and stride cover, and an extent
+past the storage's declared size is malformed. A tensor is
 named by its key path from the pickled root, joined with `.`, when every step
 is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
 collides with another row is treated the same way. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
-`coverage.tensor_ranges` are then `partial`. A protocol 0 integer longer than
+`coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
+functions above, for quantized, sparse, nested, meta, subclass and device
+tensors, are not read either: a limitation names them and counts their calls,
+and both coverage fields are `partial`. Tensors stored inside them, such as a
+sparse tensor's indices and values, keep their own rows. A protocol 0 integer longer than
 an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
 storage persistent ID in the data pickle, whether or not a tensor uses it, with
 its key, class, dtype, location, element count, byte length and record or file

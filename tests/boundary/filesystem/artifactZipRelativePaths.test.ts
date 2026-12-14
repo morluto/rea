@@ -98,3 +98,55 @@ it("rejects traversal after removing harmless leading current-directory prefixes
     message: 'Artifact path is not normalized: "../escape.txt"',
   });
 });
+
+it("skips a POSIX root directory marker (/) and inventories the other members", async () => {
+  // Some packagers record the archive root itself as a directory entry named
+  // "/"; it names no member and holds no bytes.
+  const root = await createTestTempDirectory("rea-zip-posix-root-");
+  const path = join(root, "posix-root.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("/", undefined, { directory: true });
+  await writer.add("app.js", new TextReader("retained bytes"));
+  await writeFile(path, await writer.close());
+
+  const inventory = await inventoryArtifact(path);
+  expect(inventory.occurrences.map(({ logical_path }) => logical_path)).toEqual(
+    [".", "app.js"],
+  );
+  expect(inventory.coverage.status).toBe("complete");
+});
+
+it.each([
+  { name: "/escape.txt", directory: false },
+  { name: "/nested/", directory: true },
+  { name: "//", directory: true },
+])("still rejects the absolute ZIP name $name", async ({ name, directory }) => {
+  const root = await createTestTempDirectory("rea-zip-absolute-");
+  const path = join(root, "absolute.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  if (directory) await writer.add(name, undefined, { directory: true });
+  else await writer.add(name, new TextReader("escape"));
+  await writeFile(path, await writer.close());
+
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    name: "ArtifactReaderFailure",
+    reason: "path",
+  });
+});
+
+it("does not skip a ZIP symlink spelled /", async () => {
+  const root = await createTestTempDirectory("rea-zip-posix-root-symlink-");
+  const path = join(root, "root-symlink.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    msDosCompatible: false,
+    versionMadeBy: 0x0314,
+    externalFileAttributes: 0o120777 * 0x10000,
+  });
+  await writer.add("/", new TextReader("target"));
+  await writeFile(path, await writer.close());
+
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    name: "ArtifactReaderFailure",
+    reason: "path",
+  });
+});

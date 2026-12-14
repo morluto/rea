@@ -834,6 +834,12 @@ export interface JavaScriptElectronIdentity {
   readonly invocationPath: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly boundCallable: (callee: t.Node) =>
+    | {
+        readonly path: readonly string[];
+        readonly arguments: readonly t.CallExpression["arguments"][number][];
+      }
+    | undefined;
   readonly mayChangeAppPath: (node: t.Node) => boolean;
   readonly candidateMayChangeAppPath: (node: t.Node) => boolean;
 }
@@ -956,6 +962,20 @@ export function* indexJavaScriptElectronIdentitySteps(
       ? electronExportPath(origin.importedPath)
       : undefined;
   };
+  const intactExport = (path: readonly (string | null)[]): boolean =>
+    ELECTRON_MODULE.test(path[0] ?? "") &&
+    !writes.covers(["electron", ...path.slice(1)]);
+  const callablePath = (callee: t.Node): readonly string[] | undefined => {
+    const { root, members } = electronMemberPath(callee);
+    const exported = rootExport(root);
+    if (
+      exported !== undefined &&
+      members.every((member): member is string => member !== null) &&
+      (!collectedWrites || intactExport(["electron", ...exported, ...members]))
+    )
+      return ["electron", ...exported, ...members];
+    return undefined;
+  };
   yield* collectJavaScriptIdentityWritesSteps(
     program,
     state.erasedSyntaxNodes,
@@ -970,7 +990,8 @@ export function* indexJavaScriptElectronIdentitySteps(
         exported === undefined
           ? (interop.intrinsicPath(root) ??
             (kind === "member"
-              ? interop.boundIntrinsic(root)?.path
+              ? (interop.boundExternalValuePath(root, callablePath) ??
+                interop.boundIntrinsic(root)?.path)
               : undefined))
           : ["electron", ...exported];
       return path === undefined ? [] : [[...path, ...members]];
@@ -984,9 +1005,6 @@ export function* indexJavaScriptElectronIdentitySteps(
     },
   );
   collectedWrites = true;
-  const intactExport = (path: readonly (string | null)[]): boolean =>
-    ELECTRON_MODULE.test(path[0] ?? "") &&
-    !writes.covers(["electron", ...path.slice(1)]);
   yield* traverseJavaScriptValueAstSteps(program, state.erasedSyntaxNodes, {
     enter: (node) => {
       if (
@@ -1026,17 +1044,10 @@ export function* indexJavaScriptElectronIdentitySteps(
   const invocationPath = (
     node: t.CallExpression | t.OptionalCallExpression,
   ): readonly string[] | undefined => {
-    const invocation = interop.intrinsicInvocation(node, (callee) => {
-      const { root, members } = electronMemberPath(callee);
-      const exported = rootExport(root);
-      if (
-        exported !== undefined &&
-        members.every((member): member is string => member !== null) &&
-        intactExport(["electron", ...exported, ...members])
-      )
-        return ["electron", ...exported, ...members];
-      return interop.intrinsicPath(callee);
-    });
+    const invocation = interop.intrinsicInvocation(
+      node,
+      (callee) => callablePath(callee) ?? interop.intrinsicPath(callee),
+    );
     return invocation?.path[0] === "electron"
       ? invocation.path.slice(1)
       : undefined;
@@ -1048,6 +1059,14 @@ export function* indexJavaScriptElectronIdentitySteps(
     exportPath: rootExport,
     candidateExportPath: candidateRootExport,
     invocationPath,
+    boundCallable: (callee) => {
+      const bound = interop.boundIntrinsic(callee, undefined, callablePath);
+      return bound?.kind === "known" &&
+        bound.path[0] === "electron" &&
+        bound.arguments !== undefined
+        ? { path: bound.path.slice(1), arguments: bound.arguments }
+        : undefined;
+    },
     mayChangeAppPath: createSemanticElectronAppPathChangeQuery(
       state,
       rootOrigin,
@@ -1186,10 +1205,14 @@ const createState = (
     staticImportResolutionMode,
     observations: createSemanticObservations(),
     indexObservations: createSemanticObservations(),
+    ambientDeclarationFile:
+      (program as { ambientDeclarationFile?: boolean })
+        .ambientDeclarationFile === true,
     parentsByNode: new WeakMap(),
     erasedSyntaxNodes: new WeakSet(),
     scopes: [root],
     scopesById: new Map([[root.scopeId, root]]),
+    namespaceExportScopes: new Map(),
     scopeByNode: new WeakMap([[program, root]]),
     bindingsById: new Map(),
     bindingWrites: new Map(),
@@ -1210,6 +1233,7 @@ const createState = (
     escapingReferenceStores: new WeakSet(),
     retainedGlobalCallReceivers: new WeakSet(),
     escapingThrows: [],
+    projectedPropertyReadSites: new WeakSet(),
     ambientEscapes: new SemanticPropertyPathCoverage(),
     ambientEscapeEffects: [],
     ambientWriteEffects: [],
@@ -1278,7 +1302,23 @@ function* collectProgramDefinitionsSteps(
         isErasedJavaScriptValueChild(node, parent)
       ) {
         state.erasedSyntaxNodes.add(node);
-        return;
+        // Ambient modules and `declare global` blocks declare bindings even
+        // though their values are erased. Index their structure and members
+        // for name resolution while keeping the subtree erased for every
+        // value-only traversal.
+        const ambientStructure =
+          t.isTSModuleDeclaration(node) || t.isTSModuleBlock(node);
+        // An ambient function declaration names a binding even though the
+        // declaration itself has no runtime value.
+        const ambientFunction =
+          t.isTSDeclareFunction(node) && t.isIdentifier(node.id);
+        if (!(
+          ambientNamespaceAncestry(node, state) &&
+          (ambientStructure ||
+            ambientFunction ||
+            !isErasedJavaScriptValueChild(node, parent))
+        ))
+          return;
       }
       if (
         t.isWithStatement(node) ||
@@ -1322,7 +1362,15 @@ function* collectProgramDefinitionsSteps(
         openedScopes.set(node, 1);
         parentScope = dynamicScope;
       }
-      bindOuterDeclaration(node, parentScope, state);
+      bindOuterDeclaration(
+        node,
+        t.isFunctionDeclaration(node) ||
+          t.isClassDeclaration(node) ||
+          t.isTSDeclareFunction(node)
+          ? namespaceDeclarationScope(node, parentScope, state)
+          : parentScope,
+        state,
+      );
       if (
         t.isFunctionDeclaration(node) &&
         node.id != null &&
@@ -1836,6 +1884,16 @@ const bindOuterDeclaration = (
       definitionNode: node.id,
       initializer: node,
     });
+  else if (t.isTSDeclareFunction(node) && t.isIdentifier(node.id))
+    addBinding({
+      state,
+      scope,
+      name: node.id.name,
+      kind: "function",
+      mutable: false,
+      definitionNode: node.id,
+      initializer: null,
+    });
 };
 
 const bindInnerDeclaration = (
@@ -1846,12 +1904,20 @@ const bindInnerDeclaration = (
 ): void => {
   if (t.isImportDeclaration(node)) bindImports(node, scope, state);
   else if (t.isTSImportEqualsDeclaration(node))
-    bindImportEquals(node, scope, state);
+    bindImportEquals(
+      node,
+      namespaceDeclarationScope(node, scope, state),
+      state,
+    );
   else if (t.isVariableDeclarator(node))
     bindPattern({
       pattern: node.id,
       initializer: node.init ?? null,
-      scope: semanticVariableScope(scope, parent, state),
+      scope: semanticVariableScope(
+        namespaceDeclarationScope(node, scope, state),
+        parent,
+        state,
+      ),
       state,
       mutable:
         parent !== null && t.isVariableDeclaration(parent)
@@ -1892,8 +1958,8 @@ const bindImportEquals = (
   scope: JavaScriptSemanticScopeState,
   state: JavaScriptSemanticAnalysisState,
 ): void => {
+  if (node.importKind === "type") return;
   const specifier = semanticImportEqualsSpecifier(node);
-  if (specifier === null) return;
   addBinding({
     state,
     scope,
@@ -1901,8 +1967,16 @@ const bindImportEquals = (
     kind: "import",
     mutable: false,
     definitionNode: node.id,
-    initializer: null,
-    directOrigin: { specifier, importedPath: [], resolutionMode: "require" },
+    initializer: specifier === null ? node.moduleReference : null,
+    ...(specifier === null
+      ? {}
+      : {
+          directOrigin: {
+            specifier,
+            importedPath: [],
+            resolutionMode: "require" as const,
+          },
+        }),
   });
 };
 
@@ -2126,6 +2200,138 @@ const bindMappedArgumentWrite = (
   }
 };
 
+// Exported namespace declarations belong to the shared exported-member owner;
+// every namespace block keeps a distinct private lexical environment. Ambient
+// namespace and module bodies export every member without an export wrapper.
+const namespaceDeclarationScope = (
+  node: t.Node,
+  scope: JavaScriptSemanticScopeState,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptSemanticScopeState => {
+  if (scope.namespaceExportScopeId === undefined) return scope;
+  let declaration = node;
+  let parent = state.parentsByNode.get(declaration);
+  if (t.isVariableDeclarator(declaration) && t.isVariableDeclaration(parent)) {
+    declaration = parent;
+    parent = state.parentsByNode.get(declaration);
+  }
+  // Ambient namespaces export ordinary declarations by default, but TypeScript
+  // keeps import aliases private unless they are explicitly exported. Storing
+  // a bare ambient alias in the shared owner would let it shadow a same-named
+  // program binding in reopened blocks.
+  if (
+    (t.isExportNamedDeclaration(parent) &&
+      parent.declaration === declaration) ||
+    (ambientNamespaceContext(declaration, state) &&
+      !t.isTSImportEqualsDeclaration(declaration))
+  )
+    return state.scopesById.get(scope.namespaceExportScopeId) ?? scope;
+  return scope;
+};
+
+/** Ambient declarations export their members by default, at any nesting depth. */
+const ambientNamespaceContext = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  // A declaration that is itself ambient (`declare namespace B`) exports its
+  // own name, so the walk starts at the declaration before climbing.
+  let candidate: t.Node | undefined = node;
+  while (candidate !== undefined) {
+    if (
+      t.isTSModuleDeclaration(candidate) &&
+      (candidate.declare === true || state.ambientDeclarationFile)
+    )
+      return true;
+    candidate = state.parentsByNode.get(candidate);
+  }
+  return false;
+};
+
+/**
+ * Whether a node sits inside an ambient (`declare`) namespace or module
+ * declaration whose members still name bindings even though their values are
+ * erased by the runtime-semantics traversal.
+ */
+const ambientNamespaceAncestry = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  let candidate: t.Node | undefined = node;
+  while (candidate !== undefined) {
+    if (t.isTSModuleDeclaration(candidate) && candidate.declare === true)
+      return true;
+    candidate = state.parentsByNode.get(candidate);
+  }
+  return false;
+};
+
+/**
+ * Identify a top-level `declare global` augmentation. Babel discriminates it
+ * with `kind: "global"`; a nested or namespaced `declare namespace global`
+ * carries `kind: "namespace"` and stays an ordinary named namespace.
+ */
+const globalAugmentationDeclaration = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (!t.isTSModuleDeclaration(node) || node.kind !== "global") return false;
+  const parent = state.parentsByNode.get(node);
+  if (t.isProgram(parent)) return node.declare === true;
+  // An ambient module can nest a global augmentation without repeating
+  // `declare`; Babel then carries `declare` on the enclosing module only.
+  if (t.isTSModuleBlock(parent)) {
+    const moduleDeclaration = state.parentsByNode.get(parent);
+    return (
+      t.isTSModuleDeclaration(moduleDeclaration) &&
+      moduleDeclaration.declare === true
+    );
+  }
+  return false;
+};
+
+/**
+ * Return the outer scope holding `declare global` members, creating it once
+ * per program. Augmentation members live outside the module scope so
+ * file-local bindings shadow them instead of merging with them.
+ */
+const globalAugmentationScope = (
+  programScope: JavaScriptSemanticScopeState,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptSemanticScopeState => {
+  const scopeId = `${programScope.scopeId}:globals`;
+  const existing = state.scopesById.get(scopeId);
+  if (existing !== undefined) return existing;
+  const outer: JavaScriptSemanticScopeState = {
+    scopeId,
+    parentScopeId: null,
+    kind: "namespace",
+    location: programScope.location,
+    bindingsComplete: true,
+    bindings: new Map(),
+  };
+  state.scopes.push(outer);
+  state.scopesById.set(scopeId, outer);
+  programScope.parentScopeId = scopeId;
+  return outer;
+};
+
+const programScopeForGlobalAugmentation = (
+  scope: JavaScriptSemanticScopeState,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptSemanticScopeState => {
+  let candidate: JavaScriptSemanticScopeState | undefined = scope;
+  while (candidate !== undefined && candidate.kind !== "program") {
+    candidate =
+      candidate.parentScopeId === null
+        ? undefined
+        : state.scopesById.get(candidate.parentScopeId);
+  }
+  return (
+    candidate ?? state.scopes.find(({ kind }) => kind === "program") ?? scope
+  );
+};
+
 const nestedScope = (
   node: t.Node,
   parent: t.Node | null,
@@ -2144,6 +2350,50 @@ const nestedScope = (
   }
   const kind = scopeKind(node, parent);
   if (kind === undefined) return undefined;
+  let namespaceExportScopeId: string | undefined;
+  if (t.isTSModuleBlock(node) && t.isTSModuleDeclaration(parent)) {
+    if (globalAugmentationDeclaration(parent, state)) {
+      // Global augmentations contribute to the surrounding global
+      // environment, outside the module scope, so file-local bindings
+      // shadow them instead of merging with them.
+      namespaceExportScopeId = globalAugmentationScope(
+        programScopeForGlobalAugmentation(parentScope, state),
+        state,
+      ).scopeId;
+    } else {
+      // Babel 8 stores dotted declarations as one qualified id, not nested
+      // TSModuleDeclaration bodies. Preserve every parsed segment in its owner.
+      const names: string[] = [];
+      let id = parent.id;
+      while (t.isTSQualifiedName(id)) {
+        names.unshift(id.right.name);
+        id = id.left;
+      }
+      if (t.isIdentifier(id) || t.isStringLiteral(id)) {
+        names.unshift(t.isIdentifier(id) ? id.name : id.value);
+        let owner = namespaceDeclarationScope(parent, parentScope, state);
+        for (const [index, name] of names.entries()) {
+          const key = JSON.stringify([owner.scopeId, name]);
+          let exported = state.namespaceExportScopes.get(key);
+          if (exported === undefined) {
+            exported = {
+              scopeId: `${semanticScopeId("namespace", parent)}:exports:${JSON.stringify(names.slice(0, index + 1))}`,
+              parentScopeId: owner.scopeId,
+              kind: "namespace",
+              location: range(parent),
+              bindingsComplete: true,
+              bindings: new Map(),
+            };
+            state.namespaceExportScopes.set(key, exported);
+            state.scopes.push(exported);
+            state.scopesById.set(exported.scopeId, exported);
+          }
+          owner = exported;
+        }
+        namespaceExportScopeId = owner.scopeId;
+      }
+    }
+  }
   const scope: JavaScriptSemanticScopeState = {
     scopeId: semanticScopeId(kind, switchOwner ?? node),
     parentScopeId:
@@ -2151,6 +2401,7 @@ const nestedScope = (
       parentScope.scopeId,
     kind,
     location: range(switchOwner ?? node),
+    ...(namespaceExportScopeId === undefined ? {} : { namespaceExportScopeId }),
     bindingsComplete: true,
     bindings: new Map(),
     ...(t.isFunction(node) && !t.isArrowFunctionExpression(node)
@@ -2199,6 +2450,7 @@ const scopeKind = (
   parent: t.Node | null,
 ): JavaScriptSemanticScopeState["kind"] | undefined => {
   if (t.isFunction(node)) return "function";
+  if (t.isTSModuleBlock(node)) return "namespace";
   if (t.isClass(node)) return "class";
   if (t.isCatchClause(node)) return "catch";
   if (

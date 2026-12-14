@@ -41,6 +41,16 @@ state, annotations, other target architectures and formats, and Hopper-only
 operations remain unavailable through this provider. Managed PE/CLI inspection
 uses its separate execution-free provider.
 
+## ELF targets on Windows
+
+Windows Ghidra P0 declines ELF executables and shared libraries, including
+Android native libraries, with `target_format_unsupported`. For an ELF
+import, run REA, Linux Ghidra, and a supported Linux JDK inside WSL2 or on a
+supported Linux host. Follow the
+[Ghidra installation instructions](../getting-started/installation.md#ghidra),
+then reopen the target using its Linux path. Launch the REA MCP server in that
+environment so it uses the Linux provider.
+
 Raw 6502 imports retain the same native filesystem and process ownership
 requirements. The complete image must fit in the 16-bit address space; no
 console-specific cartridge loader, CPU variant, or bank-switching model is

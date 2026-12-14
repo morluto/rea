@@ -4,6 +4,7 @@ import {
   type FileStatStamp,
 } from "../filesystem/FileStatStamp.js";
 import { boundedList, type BoundedList } from "../domain/boundedList.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
@@ -576,7 +577,7 @@ const rankSections = (
       right.score - left.score ||
       // Prefer a focused recipe over a long overview when term scores tie.
       left.section.content.length - right.section.content.length ||
-      compareText(left.section.guide, right.section.guide) ||
+      compareUtf16Strings(left.section.guide, right.section.guide) ||
       left.section.ordinal - right.section.ordinal,
   );
   return { coverage, ranked };
@@ -806,6 +807,3 @@ const contextFor = (content: string, matched: readonly string[]): string => {
     .replaceAll(/\s+/gu, " ")
     .slice(0, 500);
 };
-
-const compareText = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

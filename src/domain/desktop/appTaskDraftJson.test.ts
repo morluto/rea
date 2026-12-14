@@ -4,6 +4,7 @@ import type { JsonValue } from "../jsonValue.js";
 import {
   draftFile,
   draftOf,
+  expectedValueCheck as expectedFileValueCheck,
   jsonStateArchive,
   passing as passingChecks,
   pointerOf,
@@ -16,12 +17,7 @@ import type { DesktopTaskCheckInput } from "./appTask.js";
 
 const FILE = "Documents/reading-list.trln";
 
-const expectedValueCheck = (pointer: string, value: string) => ({
-  kind: "value_equals",
-  file: FILE,
-  pointer,
-  value,
-});
+const expectedValueCheck = expectedFileValueCheck.bind(undefined, FILE);
 
 /** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (
@@ -816,6 +812,38 @@ describe("jsonCounts over many edited records", () => {
     const paired = pairRecordsById(records("New"), records("Old"));
     expect(paired?.newer.keys).toEqual(["[uid=one]", "[uid=two]"]);
     expect(paired?.newer.partners).toEqual([0, 1]);
+  });
+
+  it("keeps an _id record when its unique parent changes and the array is reordered", () => {
+    const before = {
+      items: [
+        { parent_id: "p1", _id: "one", name: "First", done: false },
+        { parent_id: "p2", _id: "two", name: "Second", done: false },
+      ],
+    };
+    const after = {
+      items: [
+        before.items[1]!,
+        { parent_id: "p3", _id: "one", name: "First", done: true },
+      ],
+    };
+    const file = drafted(before, after);
+
+    expect(file.change).toMatchObject({
+      added: [],
+      removed: [],
+      changed: ["/items/[_id=one]/parent_id", "/items/[_id=one]/done"],
+      changed_count: 2,
+    });
+    expect(file.suggested).toEqual([
+      expectedValueCheck("/items/[_id=one]/parent_id", "p3"),
+      expectedValueCheck("/items/[_id=one]/done", true),
+    ]);
+    expect(passing(before, file.suggested)).toEqual([false, false]);
+    expect(passing(after, file.suggested)).toEqual([true, true]);
+    expect(
+      passing({ items: after.items.toReversed() }, file.suggested),
+    ).toEqual([true, true]);
   });
 
   it("does not pair records through a field whose name is a selector mark", () => {

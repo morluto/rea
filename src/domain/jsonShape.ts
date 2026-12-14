@@ -95,18 +95,15 @@ export const inferJsonShape = (
     max_depth_observed: 0,
     properties: [],
   });
-  let requiredBytesAtLeast = serializedBytes;
   const capacity = (): Result<never, JsonShapeFailure> =>
     err({
       kind: "capacity",
       maximumBytes,
-      requiredBytesAtLeast,
+      requiredBytesAtLeast: serializedBytes,
     });
   const reserve = (bytes: number): boolean => {
-    requiredBytesAtLeast = serializedBytes + bytes;
-    if (requiredBytesAtLeast > maximumBytes) return false;
-    serializedBytes = requiredBytesAtLeast;
-    return true;
+    serializedBytes += bytes;
+    return serializedBytes <= maximumBytes;
   };
   if (serializedBytes > maximumBytes) return capacity();
   const rootShape: ShapeNode = {

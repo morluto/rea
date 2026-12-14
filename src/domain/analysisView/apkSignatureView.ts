@@ -19,6 +19,8 @@ import { ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { filterSet } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
 import {
   ownedView,
   type AdmittedView,
@@ -279,6 +281,15 @@ export const projectApkSignatureView = (
   const signers = filterSet(view.signer_ids);
   const fields = filterSet<string>(view.fields);
   const items: Record<string, JsonValue>[] = [];
+  const envelope = {
+    kind: "apk-signature" as const,
+    view,
+    ...shared,
+    source_coverage: summary.source_coverage,
+    items: [],
+    coverage: PLACEHOLDER_COVERAGE,
+  } as unknown as JsonValue;
+  const budget = createRowByteBudget(envelope, "retain");
   let total = 0;
   const rows =
     ids?.size === 0 || signers?.size === 0 ? [] : records(report, view);
@@ -286,12 +297,17 @@ export const projectApkSignatureView = (
     if (ids !== undefined && !ids.has(row.id)) continue;
     if (signers !== undefined && !signers.has(row.signer_id ?? row.id))
       continue;
-    if (total++ < view.offset || items.length >= view.limit) continue;
+    if (
+      total++ < view.offset ||
+      items.length >= view.limit ||
+      !budget.canAdmitMore()
+    )
+      continue;
     const item: Record<string, JsonValue> = {};
     for (const [key, value] of Object.entries(row))
       if (identityFields.has(key) || fields === undefined || fields.has(key))
         item[key] = value;
-    items.push(item);
+    if (budget.admit(item as unknown as JsonValue)) items.push(item);
   }
   return ok({
     kind: "apk-signature" as const,

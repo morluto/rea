@@ -159,3 +159,10 @@ describe("UTF-8 NDJSON line buffer", () => {
     },
   );
 });
+
+it("releases the backing allocation of an empty input view", () => {
+  const lines = new Utf8NdjsonLineBuffer(() => 128);
+  const empty = Buffer.allocUnsafeSlow(65536).subarray(0, 0);
+  expect(texts(lines.push(empty))).toEqual([]);
+  expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
+});

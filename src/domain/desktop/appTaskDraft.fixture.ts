@@ -7,6 +7,12 @@ import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
 
+export const expectedValueCheck = (
+  file: string,
+  pointer: string,
+  value: JsonValue,
+) => ({ kind: "value_equals", file, pointer, value });
+
 type Format = DesktopStatePath["format"];
 type Role = DesktopStatePath["role"];
 

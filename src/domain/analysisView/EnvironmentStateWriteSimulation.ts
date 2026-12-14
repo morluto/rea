@@ -96,24 +96,7 @@ import {
 } from "./environmentStateWriteRules.js";
 import { WriteTaint } from "./environmentStateWriteTaint.js";
 import { writeVerdict } from "./environmentStateWriteVerdict.js";
-import { compareValues, orderedBy } from "./environmentStateWriteExplain.js";
-
-/** Whether members are in a sorted rule's order, ties kept in place as an insert keeps them. */
-const keptInOrder = (
-  members: readonly JsonObject[],
-  rule: Extract<InsertRule, { rule: "sorted" }>,
-): boolean =>
-  members.every((member, index) => {
-    if (index === 0) return true;
-    const order = compareValues(
-      ownMember(members[index - 1]!, rule.field),
-      ownMember(member, rule.field),
-    );
-    return (
-      order !== undefined &&
-      (rule.direction === "ascending" ? order <= 0 : order >= 0)
-    );
-  });
+import { orderedBy } from "./environmentStateWriteExplain.js";
 
 /** The sorts by a field every listed item holds as a string or number, and whether the items follow each. */
 const listedSorts = (
@@ -1100,7 +1083,7 @@ export class EnvironmentStateWriteSimulation {
       (candidate) =>
         (current === undefined || !same(candidate, current)) &&
         refuted?.has(sortRuleKey(candidate)) !== true &&
-        keptInOrder(kept, candidate),
+        orderedBy(kept, candidate.field, candidate.direction, "allow"),
     )) {
       // A create placed by another sort shows the collection is not kept in this order.
       if (
