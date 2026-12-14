@@ -50,7 +50,7 @@
 
 ### Fixes
 
-- Reject out-of-range provider reply timers before they can expire immediately. [#19517](https://github.com/morluto/rea/pull/19517). Thanks @ShuaixinHuang.
+- Reject out-of-range provider reply timers before they can expire immediately. [#19517](https://github.com/morluto/rea/pull/19517). Thanks @ShuaixinHuang. Validate Ghidra request timeouts before transferring admission and reply-limit ownership.
 
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
 

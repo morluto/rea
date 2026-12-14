@@ -1,6 +1,19 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
 
+/** Validate a bounded wait before its caller transfers operation ownership. */
+export const validatePendingOperationTimeout = (
+  timeoutMs: number | undefined,
+): void => {
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isFinite(timeoutMs) ||
+      timeoutMs < 0 ||
+      timeoutMs > MAX_NODE_TIMER_DELAY_MS)
+  )
+    throw new RangeError("Invalid pending operation timeout");
+};
+
 /** Timeout and cancellation projections for one correlated operation. */
 export type PendingOperationOptions<Value> = {
   readonly signal?: AbortSignal;
@@ -44,13 +57,7 @@ export class PendingOperations<Key, Value> {
     if (options.signal?.aborted === true)
       return new Promise((resolve) => resolve(options.cancelledValue()));
 
-    if (
-      options.timeoutMs !== undefined &&
-      (!Number.isFinite(options.timeoutMs) ||
-        options.timeoutMs < 0 ||
-        options.timeoutMs > MAX_NODE_TIMER_DELAY_MS)
-    )
-      throw new RangeError("Invalid pending operation timeout");
+    validatePendingOperationTimeout(options.timeoutMs);
 
     return new Promise((resolve, reject) => {
       const onAbort =

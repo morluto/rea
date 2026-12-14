@@ -103,6 +103,7 @@ it("returns a rejected promise when an already-aborted wait cannot project cance
 it("rejects invalid delays before registering a pending reply", async () => {
   const pending = new PendingOperations<number, string>();
   const owner = new AbortController();
+  vi.useFakeTimers();
   const wait = (timeoutMs: number) =>
     pending.wait(1, {
       signal: owner.signal,
@@ -110,14 +111,39 @@ it("rejects invalid delays before registering a pending reply", async () => {
       timeoutMs,
       timeoutValue: () => "timeout",
     });
-  for (const delay of [MAX_NODE_TIMER_DELAY_MS + 1, Infinity, NaN, -1]) {
-    expect(() => wait(delay)).toThrow(RangeError);
-    expect(pending.size).toBe(0);
-    expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+  try {
+    for (const delay of [MAX_NODE_TIMER_DELAY_MS + 1, Infinity, NaN, -1]) {
+      expect(() => wait(delay)).toThrow(RangeError);
+      expect(pending.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+    }
+    for (const delay of [0, MAX_NODE_TIMER_DELAY_MS]) {
+      const reply = wait(delay);
+      pending.settle(1, "ok");
+      expect(await reply).toBe("ok");
+    }
+  } finally {
+    owner.abort();
+    vi.useRealTimers();
   }
-  for (const delay of [0, MAX_NODE_TIMER_DELAY_MS]) {
-    const reply = wait(delay);
-    pending.settle(1, "ok");
-    expect(await reply).toBe("ok");
+});
+
+it("keeps duplicate-key and already-aborted precedence over an invalid delay", async () => {
+  const pending = new PendingOperations<number, string>();
+  const first = pending.wait(1, { cancelledValue: () => "cancelled" });
+  const options = {
+    signal: AbortSignal.abort(),
+    timeoutMs: Infinity,
+    timeoutValue: () => "timeout",
+    cancelledValue: () => "cancelled",
+  };
+  try {
+    expect(() => pending.wait(1, options)).toThrow("duplicate_key");
+    await expect(pending.wait(2, options)).resolves.toBe("cancelled");
+    expect(pending.size).toBe(1);
+  } finally {
+    pending.failAll(() => "done");
+    await first;
   }
 });
