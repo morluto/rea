@@ -309,7 +309,7 @@ it("reads policy from the selected nested Cline launcher", () => {
 
 const museTarget: ClientRegistrationTarget = {
   dialect: "muse",
-  profile: mcpClientRegistrationProfile("muse"),
+  profile: mcpClientRegistrationProfile("muse-code"),
 };
 
 it.each([{}, { type: "stdio" }, { transport: "stdio" }])(

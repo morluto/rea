@@ -908,7 +908,7 @@ it("canonicalizes an existing Muse legacy selector through MCP registration", as
   };
   await writeFile(path, JSON.stringify(original));
   const result = await registerMcpClientOnHost(
-    globalClient(path, "muse", "muse"),
+    globalClient(path, "muse", "muse-code"),
     { command: "rea", args: ["mcp"] },
     undefined,
     resources,
