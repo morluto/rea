@@ -4,8 +4,8 @@ import { projectAnalysisView } from "./analysisView.js";
 
 it("continues retained Dart package URI pages within the byte allowance", () => {
   const expected = Array.from(
-    { length: 80 },
-    (_, i) => "package:demo/" + i + "/" + "x".repeat(15_000),
+    { length: 160 },
+    (_, i) => "package:demo/" + i + "/" + "界".repeat(5_000),
   );
   const report = {
     target: { path: "/source.apk", bytes: 10, sha256: "a".repeat(64) },
@@ -53,15 +53,23 @@ it("continues retained Dart package URI pages within the byte allowance", () => 
     );
     return result.value;
   };
-  const first = read(0);
-  expect(first.coverage.total).toBe(expected.length);
-  const next = first.coverage.next_offset;
-  expect(next).toBe(first.items.length);
-  if (next === null) throw new Error("Expected continuation");
-  const second = read(next);
-  expect(second.coverage).toMatchObject({
-    total: expected.length,
-    next_offset: null,
-  });
-  expect([...first.items, ...second.items].map((row) => row)).toEqual(expected);
+  const seen: string[] = [];
+  let pages = 0;
+  while (true) {
+    const page = read(seen.length);
+    pages++;
+    expect(page.source_coverage).toBe("partial");
+    expect(page.string_pool.returned_counts.package_uris).toBe(expected.length);
+    expect(page.string_pool.package_uri_count_at_least).toBe(
+      expected.length + 1,
+    );
+    expect(page.coverage.total).toBe(expected.length);
+    expect(page.items.length).toBeGreaterThan(0);
+    for (const uri of page.items) seen.push(uri);
+    expect(seen.length).toBeLessThanOrEqual(expected.length);
+    if (page.coverage.next_offset === null) break;
+    expect(page.coverage.next_offset).toBe(seen.length);
+  }
+  expect(pages).toBeGreaterThanOrEqual(3);
+  expect(seen).toEqual(expected);
 });

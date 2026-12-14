@@ -2,6 +2,7 @@ import { unknownTarget } from "../../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { redactSecrets } from "../../domain/desktop/buildSecrets.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { guestFileAnswerCeiling } from "../../desktop/AgentEnvComputer.js";
@@ -125,7 +126,9 @@ describe("endedCapture", () => {
     if (!(failure instanceof AnalysisResourceConstraintError)) return;
     expect(failure.operation).toBe("data/get");
     expect(failure.retryable).toBe(false);
-    expect(failure.remediationAction).toContain("--max-old-space-size");
+    const projected = projectAnalysisError(failure);
+    expect(projected.retry_class).toBe("change_first");
+    expect(projected.remediation.action).toContain("--max-old-space-size");
     expect(failure.reportedLimits).toMatchObject({
       guest_file_bytes: Number.MAX_SAFE_INTEGER,
       file_count: 1,

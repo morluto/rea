@@ -38,6 +38,17 @@ Select an exact name or address from the returned inventory, then use it with
 that every target names its entry function `entry`. MCP uses `open_binary` and
 focused tools such as `list_procedures` and `analyze_function` on the same session.
 
+Ghidra's `native_api.parameter_list` says where `parameters` came from and
+whether the function takes variable arguments. `basis: "signature"` means a
+stored, non-default signature fixes those parameters; `basis: "recovered"`
+means the decompiler inferred them from uses and may have missed some.
+`variadic: true` records a variadic prototype. With a signature basis, variable
+arguments follow the listed fixed parameters. With a recovered basis, fixed
+parameters may also be missing, so their count stays unknown. No storage is
+reported for variable arguments, and `inspect_native_api` names them as a
+residual unknown. Evidence recorded before this field existed, and providers
+that do not report it, omit it, so parameter completeness stays unknown.
+
 For analysis-inferred x86-32 Ghidra signatures, `native_api.prototype_conflicts` can
 identify a direct `EBP`-framed stack argument read beyond a zero-parameter
 inference, or an immediate `RET` cleanup (including zero) that disagrees with an
@@ -313,12 +324,18 @@ exhausted, remains unresolved.
 pseudocode file per analyzed function and returns only a manifest: counts, the
 output directory, capped failure reasons, provider identity, and the
 analysis-profile digest. The manifest and `decompile-index.json` do not contain
-pseudocode. Each file records the provider name, canonical address, inclusive
-body ranges when `procedure_info` supplies them, and the `procedure_info` and
-pseudocode limitations for that function. Header values are abbreviated to
-2,000 characters per value and the joined limitation line to 4,000 characters;
-the index retains the complete selected names, addresses, provider facts and
-caveats. Failure details retain at most 32 rows within 2,048 JSON-encoded
+pseudocode. Function files use resume-stable `.c` naming that does not establish
+C syntax; providers may emit Rust-like or other provider-specific pseudocode.
+Each file header records the provider name, canonical address, inclusive
+body ranges when `procedure_info` supplies them, the provider-reported
+`pseudocode_language`, `pseudocode_representation`, and `pseudocode_source`
+(`unavailable` when the provider does not establish them), and the
+`procedure_info` and pseudocode limitations for that function. Header values are
+abbreviated to 2,000 characters per value and the joined limitation line to 4,000
+characters; the index retains the complete selected names, addresses, provider
+facts (`provider_source`, and optional `pseudocode_language` and
+`pseudocode_representation` when established), and caveats. Failure details
+retain at most 32 rows within 2,048 JSON-encoded
 UTF-8 bytes; names may be omitted to keep complete addresses and reasons. The
 index retains every failure and its complete observed name.
 The manifest reports the procedure-inventory limitations of the current call in
@@ -1155,10 +1172,16 @@ complete observation.
   An unreadable adopted-protocol sublist leaves its class, category or
   `objc_protocol_records` entry available with partial decode status and
   `protocol_list_unreadable`. Independently decoded metadata and every
-  readable protocol name remain available; an empty partial list does not
-  establish that its owner adopts no protocols. Existing list and record
-  limits remain in effect. Reader v3 uses a new analysis profile; snapshots
-  bound to reader v2 are incompatible and must be regenerated for this recovery.
+  readable protocol name remain available, including entries after an
+  unreadable slot. Bound list pointers and entries report their external symbol
+  and affected slots without creating a local protocol record. Repeated bindings
+  group by the complete symbol; diagnostic display quotes at most 256 source
+  UTF-16 units and retains at most 8,192 units per list, explicitly marking
+  omitted text. Those display bounds do not stop independent entry reads or
+  alter the source artifact. An empty partial list does not establish that its
+  owner adopts no protocols. Existing list and record limits remain in effect.
+  Reader v9 uses a new analysis profile; snapshots bound to earlier reader
+  profiles must be regenerated.
   The byte reader holds the whole selected file in memory, so it admits files up
   to 64 MiB / 67108864 bytes by default. Select a larger budget with
   `max_input_bytes` (CLI `--max-input-bytes`), at most 1 GiB / 1073741824
@@ -1398,10 +1421,12 @@ The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
 at most 2,048 pixels and captured only for the selected window. On macOS, REA
-compiles one owned helper per scenario, removes its temporary compiler cache
-and stops its helper on cancellation; on Windows, REA runs each capture inside
-a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
-terminate even a hung capture without abandoning host resources. REA does not
+uses the [packaged UI helper](../runtime/process-capture.md#finalization-interval)
+when available. Otherwise it compiles one helper per scenario and removes the
+temporary compiler cache on cleanup. Both paths stop the helper on cancellation.
+On Windows, REA runs each capture inside a Job-Object-owned worker process so
+cancellation and `native_ui_deadline_ms` terminate even a hung capture
+without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 

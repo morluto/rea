@@ -164,6 +164,28 @@ it("names a nested enum the same way in its definition and at its call sites", (
   });
 });
 
+it("lists the enums of a core library, which defines System.Enum itself", () => {
+  const result = inventory(featureAssembly({ coreLibrary: true }));
+  expect(result.enums).toEqual([
+    {
+      type: "Demo.Mode",
+      token: "0x02000001",
+      underlying_type: "i4",
+      kind_name: true,
+      members: [
+        { name: "Simple", value: "0" },
+        { name: "Advanced", value: "5" },
+      ],
+      argument_sites: 2,
+    },
+  ]);
+  expect(result.enum_arguments).toMatchObject([
+    { enum: "Demo.Mode", defined_here: true, member: "Advanced" },
+    { enum: "External.Shade", defined_here: false, member: null },
+    { enum: "Demo.Mode", defined_here: true, member: "Simple" },
+  ]);
+});
+
 it("marks coverage partial when a callee signature references a missing TypeDef", () => {
   const result = inventory(featureAssembly({ brokenUseSignature: true }));
   expect(result.coverage).toEqual({
