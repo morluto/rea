@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { byteBoundedList } from "../boundedList.js";
+import { byteBoundedMappedList } from "../boundedList.js";
 import {
   visualBasicFieldsSchema,
   visualBasicSchema,
@@ -121,7 +121,11 @@ export const projectVisualBasicView = (
     coverage: report.coverage,
     project_name: nameOf(report.header?.project_name ?? null),
     form_count: report.header?.form_count ?? null,
-    objects: byteBoundedList(report.objects.map(objectRow), OBJECT_LIST_BYTES),
+    objects: byteBoundedMappedList(
+      report.objects,
+      OBJECT_LIST_BYTES,
+      objectRow,
+    ),
     gui_table_count: report.gui_table.length,
     issue_count: report.issues.length,
     limitation_count: report.limitations.length,

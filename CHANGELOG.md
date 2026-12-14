@@ -104,7 +104,7 @@
 
 - Skip cancelled APK signature requests at queue handoff so the next live request can use the scan slot. [#19461](https://github.com/morluto/rea/pull/19461). Thanks @ShuaixinHuang.
 
-- Inspect Classic Visual Basic executable metadata and VB6 P-code method ranges without executing the target. Preserve unresolved VB5 method layouts and designer types explicitly. [#16880](https://github.com/morluto/rea/pull/16880). Thanks @thehobbit85.
+- Inspect Classic Visual Basic executable metadata and VB6 P-code method ranges without executing the target. Preserve unresolved VB5 method layouts and designer types explicitly. Build summary rows only until the output budget is full. [#16880](https://github.com/morluto/rea/pull/16880). Thanks @thehobbit85.
 
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
 
