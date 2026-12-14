@@ -303,7 +303,6 @@ const runSetupCommand = async (
     input.stdoutIsTerminal,
   );
   const journey = createSetupJourney();
-  const hasExplicitScope = setupHasExplicitScope(options);
   const [{ runSetup }, { systemSetupHost }, { createSystemDoctorHost }] =
     await Promise.all([
       import("../application/Setup.js"),
@@ -311,7 +310,7 @@ const runSetupCommand = async (
       import("../doctorRuntime.js"),
     ]);
   const result = await runSetup(
-    { ...setupRunOptions(input, interactive, hasExplicitScope), signal },
+    { ...setupRunOptions(input, interactive), signal },
     systemSetupHost(
       createSystemDoctorHost(
         environment,
@@ -363,18 +362,19 @@ const setupRunOptions = (
     readonly structuredOutput: boolean;
   },
   interactive: boolean,
-  hasExplicitScope: boolean,
 ): SetupOptions => {
   const { options } = input;
-  const desktopBuild = desktopBuildSelected(options);
+  // --install-agentenv implies --desktop-build.
+  const desktopBuild = options.desktopBuild || options.installAgentenv;
+  const hasSkillClients = options.skillClient.length > 0;
+  const hasSelectedClients = options.client.length > 0 || hasSkillClients;
   const agentIntegrationSelected =
-    options.allDetected ||
-    options.client.length > 0 ||
-    options.skillClient.length > 0 ||
-    desktopBuild;
-  const hasSelectedClients =
-    hasExplicitScope &&
-    (options.client.length > 0 || options.skillClient.length > 0);
+    options.allDetected || hasSelectedClients || desktopBuild;
+  const hasExplicitScope =
+    agentIntegrationSelected ||
+    options.skill !== undefined ||
+    options.installHopper;
+  const installSkill = options.skill ?? agentIntegrationSelected;
   return {
     approved: options.yes && !options.dryRun,
     installHopper: options.installHopper,
@@ -382,14 +382,12 @@ const setupRunOptions = (
     dryRun: options.dryRun,
     allDetectedClients: options.allDetected,
     proposeHopper: interactive || options.installHopper,
-    ...desktopBuildOptions(options),
+    ...(desktopBuild
+      ? { desktopBuild: true, installAgentenv: options.installAgentenv }
+      : {}),
     ...(hasSelectedClients ? { clientIds: options.client } : {}),
-    ...(options.skillClient.length > 0
-      ? { skillClientIds: options.skillClient }
-      : {}),
-    ...(hasExplicitScope
-      ? { installSkill: options.skill ?? agentIntegrationSelected }
-      : {}),
+    ...(hasSkillClients ? { skillClientIds: options.skillClient } : {}),
+    ...(hasExplicitScope ? { installSkill } : {}),
     ...(options.toolFamilies === undefined
       ? {}
       : { toolFamilies: options.toolFamilies }),
@@ -401,33 +399,17 @@ const setupRunOptions = (
       ? {
           readinessScope: {
             clients: options.client,
-            ...(options.skillClient.length > 0
-              ? { skillClients: options.skillClient }
-              : {}),
-            providers: setupProviders(options),
-            skill: options.skill ?? agentIntegrationSelected,
+            ...(hasSkillClients ? { skillClients: options.skillClient } : {}),
+            providers: [
+              ...(options.installHopper ? ["hopper"] : []),
+              ...(desktopBuild ? [DESKTOP_BUILD_PROVIDER_ID] : []),
+            ],
+            skill: installSkill,
           },
         }
       : {}),
   };
 };
-
-/** `--install-agentenv` implies `--desktop-build`. */
-const desktopBuildSelected = (options: SetupCommandOptions): boolean =>
-  options.desktopBuild || options.installAgentenv;
-
-const desktopBuildOptions = (
-  options: SetupCommandOptions,
-): Pick<SetupOptions, "desktopBuild" | "installAgentenv"> =>
-  desktopBuildSelected(options)
-    ? { desktopBuild: true, installAgentenv: options.installAgentenv }
-    : {};
-
-/** Providers whose readiness the selected setup requires. */
-const setupProviders = (options: SetupCommandOptions): readonly string[] => [
-  ...(options.installHopper ? ["hopper"] : []),
-  ...(desktopBuildSelected(options) ? [DESKTOP_BUILD_PROVIDER_ID] : []),
-];
 
 const setupIsInteractive = (
   options: SetupCommandOptions,
@@ -443,15 +425,6 @@ const hasInteractiveTerminal = (stdoutIsTerminal: boolean): boolean =>
   process.stdin.isTTY === true &&
   stdoutIsTerminal &&
   process.stderr.isTTY === true;
-
-const setupHasExplicitScope = (options: SetupCommandOptions): boolean =>
-  options.allDetected ||
-  options.client.length > 0 ||
-  options.skillClient.length > 0 ||
-  options.skill !== undefined ||
-  options.installHopper ||
-  options.desktopBuild ||
-  options.installAgentenv;
 
 const doctorScope = (options: {
   readonly client: readonly string[];

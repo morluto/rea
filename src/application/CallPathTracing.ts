@@ -19,7 +19,10 @@ import {
   failedWithPartialResult,
   type EnhancedResult,
 } from "./EnhancedToolTypes.js";
-import { resolveProcedureAddress } from "./ProcedureAddressResolution.js";
+import {
+  remapProcedureAddressError,
+  resolveProcedureAddress,
+} from "./ProcedureAddressResolution.js";
 import {
   combineRelationshipDiscovery,
   withRequiredLimitedDirections,
@@ -93,11 +96,19 @@ export const traceCallPath = async (
   signal?: AbortSignal,
 ): EnhancedResult => {
   const start = await resolveProcedureAddress(call, input.start, signal);
-  if (!start.ok) return start;
+  if (!start.ok) {
+    return err(
+      remapProcedureAddressError(start.error, "trace_call_path", "start"),
+    );
+  }
   let goal: string | undefined;
   if (input.goal !== undefined) {
     const resolved = await resolveProcedureAddress(call, input.goal, signal);
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "trace_call_path", "goal"),
+      );
+    }
     goal = resolved.value;
   }
   const resolvedInput: CallPathTraceInput = {
