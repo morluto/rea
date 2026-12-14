@@ -76,17 +76,40 @@ describe("Objective-C protocol pointer diagnostics", () => {
     expect(read.pointer).not.toHaveBeenCalled();
   });
 
-  it("bounds diagnostic presentation and reports omitted text", () => {
-    // Small source-reader values exercise the display budget without an
-    // oversized file or runtime memory exhaustion.
+  it("groups long bindings by the full symbol when their excerpts match", () => {
+    const prefix = "p".repeat(256);
     const read = reader(
       (field) =>
         field === 0x80n
           ? { kind: "raw", target: 0x1000n }
-          : bound(`Protocol_${field.toString(16)}_${"x".repeat(300)}`),
-      40,
+          : bound(prefix + (field === 0x1010n ? "B" : "A")),
+      3,
     );
     const result = read.readList(0x80n);
+    if (result.ok) throw new Error("expected a partial list");
+    expect(result.error.reason).toContain("at 0x1008, 0x1018;");
+    expect(result.error.reason).toMatch(/at 0x1010$/u);
+  });
+
+  it("bounds diagnostic presentation and reports omitted text", () => {
+    // Small source-reader values exercise the display budget without an
+    // oversized file or runtime memory exhaustion.
+    const readSymbol = vi.fn(
+      (field: bigint) => `Protocol_${field.toString(16)}_${"x".repeat(300)}`,
+    );
+    const resolvePointer = vi.fn((field: bigint): PointerResolution => {
+      if (field === 0x80n) return { kind: "raw", target: 0x1000n };
+      return {
+        ...bound(""),
+        get symbol() {
+          return readSymbol(field);
+        },
+      };
+    });
+    const read = reader(resolvePointer, 40);
+    const result = read.readList(0x80n);
+    expect(resolvePointer).toHaveBeenCalledTimes(41);
+    expect(readSymbol.mock.calls.length).toBeLessThan(40);
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected a partial list");
     expect(result.error.reason.length).toBeLessThanOrEqual(8192);

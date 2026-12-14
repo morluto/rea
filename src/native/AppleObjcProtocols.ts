@@ -14,6 +14,7 @@ import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
 import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import { ellipsisExcerpt, quotedExcerpt } from "../domain/excerpt.js";
 
 /** A partial list retains every independently readable protocol name. */
@@ -26,9 +27,8 @@ export type ObjcProtocolListResult = Result<
   }
 >;
 
-// Presentation bounds, not admission limits: source identity remains in the
-// artifact and grouping uses the complete symbol. Bound text before formatting
-// and joining; diagnostic truncation never stops the independent entry reads.
+// Bound diagnostic retention while reading entries. Symbol identity never uses
+// the display excerpt, and diagnostic exhaustion does not stop entry reads.
 const PROTOCOL_DIAGNOSTIC_SOURCE_UNITS = 256;
 const PROTOCOL_LIST_DIAGNOSTIC_UNITS = 8192;
 const OMITTED_PROTOCOL_DIAGNOSTICS =
@@ -80,33 +80,51 @@ export const createObjcProtocolReader = (input: {
     onTruncated?: () => void,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
-    const bindings = new Map<string, bigint[]>();
-    const parts: string[] = [];
+    type BindingDiagnostic = { label: string; slots: string[] };
+    const bindings = new Map<string, BindingDiagnostic>();
+    const diagnostics: (string | BindingDiagnostic)[] = [];
     let units = 0;
     let omitted = false;
-    const append = (text: string) => {
-      if (omitted) return;
+    const reserve = (length: number): boolean => {
+      if (omitted) return false;
       if (
-        units + text.length >
+        units + length >
         PROTOCOL_LIST_DIAGNOSTIC_UNITS - OMITTED_PROTOCOL_DIAGNOSTICS.length
       ) {
         omitted = true;
+        return false;
+      }
+      units += length;
+      return true;
+    };
+    const separatorLength = () => (diagnostics.length === 0 ? 0 : 2);
+    const note = (prefix: string, reason: string) => {
+      if (omitted) return;
+      const text =
+        prefix + ellipsisExcerpt(reason, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS);
+      if (reserve(separatorLength() + text.length)) diagnostics.push(text);
+    };
+    const noteBinding = (symbol: string, slot: bigint) => {
+      const key =
+        symbol.length <= PROTOCOL_DIAGNOSTIC_SOURCE_UNITS
+          ? `text:${symbol}`
+          : `sha256:${sha256Hex(symbol, "utf16le")}`;
+      const address = `0x${slot.toString(16)}`;
+      const existing = bindings.get(key);
+      if (existing !== undefined) {
+        if (reserve(2 + address.length)) existing.slots.push(address);
         return;
       }
-      parts.push(text);
-      units += text.length;
-    };
-    const note = (prefix: string, reason: string) => {
-      if (parts.length > 0) append("; ");
-      append(prefix);
-      append(ellipsisExcerpt(reason, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS));
+      const label = `protocol list pointer bound to ${quotedExcerpt(symbol, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS)} at `;
+      if (!reserve(separatorLength() + label.length + address.length)) return;
+      const diagnostic = { label, slots: [address] };
+      diagnostics.push(diagnostic);
+      bindings.set(key, diagnostic);
     };
     const localProtocolPointer = (slot: bigint): bigint | undefined => {
       const pointer = read.resolvePointer(slot);
       if (pointer.kind === "bind") {
-        const slots = bindings.get(pointer.symbol);
-        if (slots === undefined) bindings.set(pointer.symbol, [slot]);
-        else slots.push(slot);
+        if (!omitted) noteBinding(pointer.symbol, slot);
         return undefined;
       }
       if (pointer.kind === "unsupported")
@@ -118,29 +136,21 @@ export const createObjcProtocolReader = (input: {
       // coverage still marks an unknown word as non-authoritative.
       return pointer.kind === "unknown" ? pointer.raw : pointer.target;
     };
-    const finish = (): ObjcProtocolListResult => {
-      for (const [symbol, slots] of bindings) {
-        if (parts.length > 0) append("; ");
-        append("protocol list pointer bound to ");
-        append(quotedExcerpt(symbol, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS));
-        append(" at ");
-        // Do not materialize all slot strings or an unbounded joined reason.
-        for (const [index, slot] of slots.entries()) {
-          if (omitted) break;
-          if (index > 0) append(", ");
-          append(`0x${slot.toString(16)}`);
-        }
-        if (omitted) break;
-      }
-      return parts.length === 0 && !omitted
+    const finish = (): ObjcProtocolListResult =>
+      diagnostics.length === 0 && !omitted
         ? ok(names)
         : err({
             _tag: "ProtocolListUnreadable",
             names,
             reason:
-              parts.join("") + (omitted ? OMITTED_PROTOCOL_DIAGNOSTICS : ""),
+              diagnostics
+                .map((item) =>
+                  typeof item === "string"
+                    ? item
+                    : item.label + item.slots.join(", "),
+                )
+                .join("; ") + (omitted ? OMITTED_PROTOCOL_DIAGNOSTICS : ""),
           });
-    };
     try {
       const address = localProtocolPointer(field);
       if (address === undefined) return finish();
