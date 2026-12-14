@@ -21,6 +21,40 @@ const allocation = vi.hoisted(() => ({
   staged: [] as FileHandle[],
 }));
 
+const destinationChangeTime = vi.hoisted(() => ({
+  path: "",
+  reads: 0,
+}));
+
+vi.mock(
+  "../../../src/filesystem/ChangeTimeBaseline.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../src/filesystem/ChangeTimeBaseline.js")
+      >();
+    return {
+      ...actual,
+      settleChangeTimeBaseline: (
+        read: Parameters<typeof actual.settleChangeTimeBaseline>[0],
+        options: Parameters<typeof actual.settleChangeTimeBaseline>[1],
+      ) =>
+        actual.settleChangeTimeBaseline(
+          read,
+          destinationChangeTime.path === ""
+            ? options
+            : {
+                ...options,
+                platform: "win32",
+                now: () => (destinationChangeTime.reads < 2 ? 2000 : 4000),
+                sleep: async () => undefined,
+                environment: {},
+              },
+        ),
+    };
+  },
+);
+
 // FAT and exFAT on macOS report a placeholder file ID for an empty file and
 // assign its cluster-derived ID when the first write allocates storage.
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -28,6 +62,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const { basename, dirname } = await import("node:path");
   return {
     ...filesystem,
+    lstat: async (...args: Parameters<typeof filesystem.lstat>) => {
+      const stats = await filesystem.lstat(...args);
+      if (
+        args[0] === destinationChangeTime.path &&
+        stats !== undefined &&
+        typeof stats.ctimeMs === "number"
+      )
+        stats.ctimeMs = ++destinationChangeTime.reads === 1 ? 1000 : 1100;
+      return stats;
+    },
     open: async (...args: Parameters<typeof filesystem.open>) => {
       const handle = await filesystem.open(...args);
       if (
@@ -100,6 +144,27 @@ it("closes the descriptor and retains staged content when its final identity is 
     allocation.staged = [];
     await resources.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("allows overwrite after the selected file's Windows ChangeTime settles", async () => {
+  const root = await createTestTempDirectory(
+    "rea-json-destination-change-time-",
+  );
+  const resources = new ArtifactResourceScope();
+  const destination = join(await fs.realpath(root), "output.json");
+  writeFileSync(destination, "original");
+  destinationChangeTime.path = destination;
+  destinationChangeTime.reads = 0;
+  try {
+    const result = await writeTextParts(["new"], destination, true, resources);
+    expect(result.ok).toBe(true);
+    expect(destinationChangeTime.reads).toBe(3);
+    expect(await fs.readFile(destination, "utf8")).toBe("new");
+    expect(requireStages(root)).toEqual([]);
+  } finally {
+    destinationChangeTime.path = "";
+    await resources.close();
   }
 });
 
