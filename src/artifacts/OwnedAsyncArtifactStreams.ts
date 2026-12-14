@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 
 import {
@@ -57,9 +58,11 @@ export const cancellableArtifactChunks = (
   const onAbort = (): void => {
     if (!pending && !output.destroyed) output.destroy(cancelled());
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  output.once("close", () => signal?.removeEventListener("abort", onAbort));
   if (signal?.aborted === true) onAbort();
+  else if (signal !== undefined) {
+    const listener = addAbortListener(signal, onAbort);
+    output.once("close", () => listener[Symbol.dispose]());
+  }
   return output;
 };
 
@@ -87,8 +90,10 @@ export class OwnedAsyncArtifactStreams {
     const chunks = readChunks(controller.signal);
     // Abort the member's reads before the stream retires its iterator.
     const abortChunks = (): void => controller.abort(signal?.reason);
-    signal?.addEventListener("abort", abortChunks, { once: true });
+    let listener: Disposable | undefined;
     if (signal?.aborted === true) abortChunks();
+    else if (signal !== undefined)
+      listener = addAbortListener(signal, abortChunks);
     const output = cancellableArtifactChunks(chunks, {
       signal,
       cancellationFailure: (reason) =>
@@ -103,7 +108,7 @@ export class OwnedAsyncArtifactStreams {
     this.#streams.set(output, controller);
     const completion = new Promise<void>((resolve) => {
       output.once("close", () => {
-        signal?.removeEventListener("abort", abortChunks);
+        listener?.[Symbol.dispose]();
         this.#streams.delete(output);
         resolve();
       });
