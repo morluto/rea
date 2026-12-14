@@ -539,7 +539,8 @@ and other MCP servers. Uninstall and `--purge-data` leave the saved provider
 settings file `rea.json` in place and can run when it is malformed. Purging
 removes REA's legacy cache and state under
 `~/.rea`, the default Kuna cache (`~/Library/Caches/rea/kuna` on macOS or
-`${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), and Linux Hopper release
+`${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), the macOS process-inspection
+helper cache (`~/Library/Caches/rea/process-helper`), and Linux Hopper release
 archives under `${XDG_CACHE_HOME:-~/.cache}/rea/hopper-releases`. Other cache
 namespaces remain intact. A caller-selected `REA_KUNA_CACHE_DIR` is retained
 and reported because REA cannot establish ownership of its entire contents.
@@ -1811,9 +1812,13 @@ No separate save/restore tool or runtime analysis-setting update is required;
 enabling checkpoint mode requires the startup environment and an MCP restart.
 
 Storage is separated by target SHA-256 and analysis-profile identity, including
-the supported Ghidra version. Identical executable bytes at another path can
-reuse the Program. Only REA-owned Programs are checkpointed. Caller-selected
-existing projects retain their separate read-only workflow below.
+the supported Ghidra version and the content digest of a staged sibling dSYM
+when present. That companion digest also binds saved analysis snapshots, so
+adding or changing a dSYM starts a separate analysis and checkpoint instead of
+replaying results produced without its symbols. Identical executable bytes at
+another path can reuse the Program. Only REA-owned Programs are checkpointed.
+Caller-selected existing projects retain their separate read-only workflow
+below.
 
 Several sessions and parallel CLI commands can use one checkpointed target at
 the same time. Each restores the packed Program into its own private project,

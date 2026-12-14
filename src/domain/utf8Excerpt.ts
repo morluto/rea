@@ -13,6 +13,9 @@ export const utf8TailExcerpt = (
   readonly bytes: number;
   readonly truncated: boolean;
 } => {
+  // NaN would otherwise coerce both slice offsets to zero and return all text.
+  if (!(maximumBytes > 0))
+    return { text: excerptText(""), bytes: 0, truncated: text.length > 0 };
   // A UTF-16 suffix needs at least one UTF-8 byte per code unit.
   // Include one extra unit so the candidate cannot cut a surrogate pair
   // that would fit in the result.
