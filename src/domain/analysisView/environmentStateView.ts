@@ -1,5 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
+import { POSTGREST_OBSERVED_TYPES } from "./postgrestQuery.js";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { ok } from "../result.js";
@@ -40,6 +41,12 @@ const queryParameterSchema = z.discriminatedUnion("role", [
       .exactOptional()
       .describe(
         "When set, filter values use PostgREST horizontal operator syntax (eq., neq., in.(...), is., gt., gte., lt., lte., like., ilike., optional not.).",
+      ),
+    observed_types: z
+      .array(z.enum(POSTGREST_OBSERVED_TYPES))
+      .exactOptional()
+      .describe(
+        "Initial non-null JSON field categories that keep filter syntax evidence after rows are deleted; these are not SQL column type declarations.",
       ),
   }),
   z.strictObject({

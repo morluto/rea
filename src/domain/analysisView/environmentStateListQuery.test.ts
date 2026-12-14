@@ -478,3 +478,55 @@ it("requires Boolean evidence for Boolean IS predicates and decimal evidence for
     ])?.page.map((row) => row.fields["id"]),
   ).toEqual([1.5]);
 });
+
+it("retains PostgREST operand evidence after the final row disappears", () => {
+  const filter = (
+    observed_types: readonly ("string" | "integer" | "decimal" | "boolean")[],
+  ) =>
+    ({
+      field: {
+        role: "filter",
+        field: "field",
+        syntax: "postgrest",
+        observed_types,
+      },
+    }) as const;
+  for (const [types, value] of [
+    [["string"], "eq.new"],
+    [["string"], "like.*new*"],
+    [["integer"], "eq.2"],
+    [["boolean"], "is.true"],
+    [["decimal"], "eq.1.5"],
+  ] as const)
+    expect(
+      evaluateQuery(filter(types), new Map([["field", value]]), [])?.page,
+    ).toEqual([]);
+  for (const [types, value] of [
+    [["integer"], "eq.1.5"],
+    [["integer"], "in.(1,2e0)"],
+    [["integer"], "is.true"],
+    [["boolean"], "eq.not-a-boolean"],
+  ] as const)
+    expect(
+      evaluateQuery(filter(types), new Map([["field", value]]), []),
+    ).toBeUndefined();
+  expect(
+    evaluateQuery(filter(["integer"]), new Map([["field", "eq.2"]]), [
+      entity({ field: "new-type" }),
+    ])?.page,
+  ).toEqual([]);
+  expect(
+    evaluateQuery(filter(["boolean"]), new Map([["field", "is.true"]]), [
+      entity({ field: "new-type" }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    evaluateQuery(
+      {
+        field: { role: "filter", field: "field", syntax: "postgrest" },
+      },
+      new Map([["field", "eq.new"]]),
+      [],
+    ),
+  ).toBeUndefined();
+});

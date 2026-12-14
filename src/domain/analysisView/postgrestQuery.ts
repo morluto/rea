@@ -345,12 +345,53 @@ export const evaluatePostgrestFilter = (
   return filter.negated ? !outcome : outcome;
 };
 
-/** Validate against all evidenced field types before any row selection can short-circuit. */
+export const POSTGREST_OBSERVED_TYPES = [
+  "string",
+  "integer",
+  "decimal",
+  "boolean",
+  "array",
+  "object",
+] as const;
+
+export type PostgrestObservedType = (typeof POSTGREST_OBSERVED_TYPES)[number];
+
+/** JSON categories observed in captured fields; these do not assert a SQL column type. */
+export const postgrestObservedType = (
+  value: JsonValue | undefined,
+): PostgrestObservedType | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "number")
+    return Number.isInteger(value) ? "integer" : "decimal";
+  if (typeof value === "string") return "string";
+  if (typeof value === "boolean") return "boolean";
+  return Array.isArray(value) ? "array" : "object";
+};
+
+// Only operand validity is consulted, never these values' match results.
+// One representative per category shares the actual evaluator's syntax rules.
+const POSTGREST_TYPE_REPRESENTATIVES: Record<PostgrestObservedType, JsonValue> =
+  {
+    string: "",
+    integer: 0,
+    decimal: 0.5,
+    boolean: false,
+    array: [],
+    object: {},
+  };
+
+/** Validate against retained and current field types before row selection can short-circuit. */
 export const supportsPostgrestFilter = (
   filter: PostgrestFilter,
   fields: readonly (JsonValue | undefined)[],
+  observedTypes: readonly PostgrestObservedType[] = [],
 ): boolean => {
-  const known = fields.filter((value) => value !== undefined && value !== null);
+  const types = new Set(observedTypes);
+  for (const value of fields) {
+    const type = postgrestObservedType(value);
+    if (type !== undefined) types.add(type);
+  }
+  const known = [...types].map((type) => POSTGREST_TYPE_REPRESENTATIVES[type]);
   if (filter.operator === "is")
     return (
       filter.value === "null" ||

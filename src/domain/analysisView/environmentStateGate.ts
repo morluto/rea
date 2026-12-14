@@ -44,6 +44,8 @@ import {
 import { itemTotals, listFacts } from "./environmentStateListFacts.js";
 import {
   isPostgrestTablePath,
+  postgrestObservedType,
+  type PostgrestObservedType,
   parsePostgrestFilter,
   parsePostgrestOrder,
 } from "./postgrestQuery.js";
@@ -288,6 +290,38 @@ const postgrestLaterParameters = (
   return added;
 };
 
+/** Keep initial type evidence with a query, independent of mutable row membership. */
+const retainPostgrestTypes = (
+  context: StateGateContext,
+  plan: StatePlan,
+  parameters: ListQuery["parameters"],
+): ListQuery["parameters"] => {
+  const fields = new Map<string, Set<PostgrestObservedType>>();
+  for (const parameter of Object.values(parameters)) {
+    if (parameter.role === "filter" && parameter.syntax === "postgrest")
+      fields.set(parameter.field, new Set());
+  }
+  if (fields.size === 0) return parameters;
+  const collections = new Set(
+    plan.latest.map((record) => collectionPathOf(record, false)),
+  );
+  for (const collection of collections)
+    for (const entity of context.inCollection(plan.type, collection))
+      for (const [field, types] of fields) {
+        const type = postgrestObservedType(ownMember(entity.fields, field));
+        if (type !== undefined) types.add(type);
+      }
+  return Object.fromEntries(
+    Object.entries(parameters).map(([name, parameter]) => {
+      if (parameter.role !== "filter" || parameter.syntax !== "postgrest")
+        return [name, parameter];
+      const types = [...fields.get(parameter.field)!].sort(compare);
+      context.retain(ENTRY_BYTES * (types.length + 1));
+      return [name, { ...parameter, observed_types: types }];
+    }),
+  );
+};
+
 /** The query that lines which are not whole follow, with the item totals that count its matches before paging. */
 const listQuery = (
   context: StateGateContext,
@@ -345,7 +379,7 @@ const listQuery = (
   if (learned === undefined) {
     if (Object.keys(postgrestExtras).length === 0) return undefined;
     return {
-      parameters: postgrestExtras,
+      parameters: retainPostgrestTypes(context, plan, postgrestExtras),
       record_ordinals: [],
       totals: [],
     };
@@ -371,7 +405,10 @@ const listQuery = (
     }
   }
   return {
-    parameters: { ...postgrestExtras, ...learned.parameters },
+    parameters: retainPostgrestTypes(context, plan, {
+      ...postgrestExtras,
+      ...learned.parameters,
+    }),
     record_ordinals: learned.record_ordinals,
     totals: [...totals].filter((name) => !contradicted.has(name)).sort(compare),
   };

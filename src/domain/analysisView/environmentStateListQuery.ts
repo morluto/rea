@@ -10,6 +10,7 @@ import {
   parsePostgrestOrder,
   supportsPostgrestFilter,
   type PostgrestFilter,
+  type PostgrestObservedType,
 } from "./postgrestQuery.js";
 import {
   ownMember,
@@ -30,6 +31,7 @@ export type QueryParameter =
       readonly role: "filter";
       readonly field: string;
       readonly syntax?: "postgrest";
+      readonly observed_types?: readonly PostgrestObservedType[];
     }
   | { readonly role: "search"; readonly fields: string[] }
   | { readonly role: "sort"; readonly syntax?: "postgrest" }
@@ -218,6 +220,7 @@ interface QueryCall {
   readonly postgrestFilters: {
     readonly field: string;
     readonly filter: PostgrestFilter;
+    readonly observedTypes: readonly PostgrestObservedType[];
   }[];
   sort?: string;
   sortSyntax?: "postgrest" | undefined;
@@ -247,7 +250,11 @@ const readCall = (
       if (parameter.syntax === "postgrest") {
         const parsed = parsePostgrestFilter(value);
         if (parsed === undefined) return undefined;
-        call.postgrestFilters.push({ field: parameter.field, filter: parsed });
+        call.postgrestFilters.push({
+          field: parameter.field,
+          filter: parsed,
+          observedTypes: parameter.observed_types ?? [],
+        });
         call.selections.push(
           (entity) =>
             evaluatePostgrestFilter(
@@ -374,11 +381,12 @@ export const evaluateQuery = (
 ): QueryPage | undefined => {
   const call = readCall(parameters, values);
   if (call === undefined) return undefined;
-  for (const { field, filter } of call.postgrestFilters)
+  for (const { field, filter, observedTypes } of call.postgrestFilters)
     if (
       !supportsPostgrestFilter(
         filter,
         entities.map((entity) => ownMember(entity.fields, field)),
+        observedTypes,
       )
     )
       return undefined;
