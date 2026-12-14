@@ -40,7 +40,8 @@ export const zipOf = async (
 export const sha1Hex = (bytes: Uint8Array): string =>
   createHash("sha1").update(bytes).digest("hex");
 
-const nuspec = (
+/** The `.nuspec` text each fixture package holds. */
+export const nuspec = (
   id: string,
   version: string,
 ) => `<?xml version="1.0" encoding="utf-8"?>

@@ -137,7 +137,9 @@ To analyze the packaged Electron app:
 
 Exceeding a budget fails with that budget's parameter and effective value so the
 call can be retried with a larger value. The PE resource walk and the `.nuspec` read
-use fixed allowances that no parameter raises. Invalid ZIP input fails without a
+use fixed allowances that no parameter raises. So does the total expanded from one
+bundle: its members and the metadata of each bundled package share 500 times the
+bundle's size, at least 256 MiB. Invalid ZIP input fails without a
 partial inventory. Encrypted members are listed and not read.
 
 This workflow does not verify Authenticode signatures (see

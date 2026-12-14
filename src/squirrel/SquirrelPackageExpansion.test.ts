@@ -10,6 +10,7 @@ import {
   squirrelPackageSchema,
 } from "../domain/squirrel/squirrelPackage.js";
 import {
+  nuspec,
   releasesText,
   sha1Hex,
   squirrelFullPackage,
@@ -43,6 +44,9 @@ const inspect = async (image: Buffer) => {
   }
 };
 
+const nuspecBytes = (version: string): number =>
+  Buffer.byteLength(nuspec("DemoApp", version));
+
 const twoPackageBundle = async () => {
   const first = await squirrelFullPackage();
   const second = await squirrelFullPackage({ version: "1.2.4" });
@@ -57,7 +61,9 @@ const twoPackageBundle = async () => {
 it("bounds the bytes expanded across all bundled packages, not only each one", async () => {
   // Each package fits max_package_bytes and the allowance alone; both do not.
   const { first, second, bundle } = await twoPackageBundle();
-  allowance.mockReturnValue(first.length + second.length - 1);
+  const total =
+    first.length + nuspecBytes("1.2.3") + second.length + nuspecBytes("1.2.4");
+  allowance.mockReturnValue(total - nuspecBytes("1.2.4") - 1);
   const result = await inspect(squirrelSetupImage(bundle));
   expect(allowance).toHaveBeenCalledWith(bundle.length);
   expect(result.ok).toBe(false);
@@ -65,7 +71,7 @@ it("bounds the bytes expanded across all bundled packages, not only each one", a
   expect(result.error).toMatchObject({
     retryable: false,
     message: expect.stringContaining(
-      `above the ${String(first.length + second.length - 1)}-byte allowance shared by every member of this bundle`,
+      `above the ${String(total - nuspecBytes("1.2.4") - 1)}-byte allowance shared by every member of this bundle`,
     ),
   });
   // A fixed ceiling: no tool parameter is offered as its recovery.
@@ -74,12 +80,28 @@ it("bounds the bytes expanded across all bundled packages, not only each one", a
 
 it("reads every bundled package when their total fits the shared allowance", async () => {
   const { first, second, bundle } = await twoPackageBundle();
-  allowance.mockReturnValue(first.length + second.length);
+  const total =
+    first.length + nuspecBytes("1.2.3") + second.length + nuspecBytes("1.2.4");
+  allowance.mockReturnValue(total);
   const result = await inspect(squirrelSetupImage(bundle));
   if (!result.ok) throw new Error(JSON.stringify(result.error));
   expect(
     squirrelPackageSchema.parse(result.value).packages.map((p) => p.bytes),
   ).toEqual([first.length, second.length]);
+});
+
+it("charges each package's expanded metadata to the shared allowance", async () => {
+  const { first, second, bundle } = await twoPackageBundle();
+  const total =
+    first.length + nuspecBytes("1.2.3") + second.length + nuspecBytes("1.2.4");
+  // Every package fits; the last package's .nuspec is one byte over.
+  allowance.mockReturnValue(total - 1);
+  const result = await inspect(squirrelSetupImage(bundle));
+  if (result.ok) throw new Error("Expected the shared allowance to refuse");
+  expect(result.error.message).toContain(
+    `need at least ${String(total)} expanded bytes, above the ${String(total - 1)}-byte allowance`,
+  );
+  expect(result.error).not.toHaveProperty("limit.parameter");
 });
 
 it("leaves a RELEASES line unchecked when its member exceeds what the allowance has left", async () => {
@@ -100,7 +122,9 @@ it("leaves a RELEASES line unchecked when its member exceeds what the allowance 
     { name: "notes.bin", data: extra, stored: true },
   ]);
   // The package and RELEASES fit; the 64-byte member does not.
-  allowance.mockReturnValue(pkg.length + Buffer.byteLength(releases) + 63);
+  allowance.mockReturnValue(
+    pkg.length + nuspecBytes("1.2.3") + Buffer.byteLength(releases) + 63,
+  );
   const result = await inspect(squirrelSetupImage(bundle));
   if (!result.ok) throw new Error(JSON.stringify(result.error));
   const checks = squirrelPackageSchema

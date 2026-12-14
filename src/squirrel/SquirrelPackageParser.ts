@@ -157,8 +157,9 @@ export const SQUIRREL_BUNDLE_EXPANDED_BYTES = "bundle_expanded_bytes";
 
 /**
  * One expanded-byte allowance shared by every bundle member read from a
- * Setup.exe, sized from the bundle by the repo's archive expansion policy.
- * `max_package_bytes` still bounds each package; this bounds their total.
+ * Setup.exe and by the metadata expanded from each bundled package, sized from
+ * the bundle by the repo's archive expansion policy. `max_package_bytes` still
+ * bounds each package; this bounds their total.
  */
 class ExpansionBudget {
   readonly #budget: Budget;
@@ -181,13 +182,18 @@ class ExpansionBudget {
   exceeded(required: number): ParseFailureError<"limit"> {
     return decodeLimit(
       SQUIRREL_PACKAGE_FORMAT,
-      `The bundle members read need at least ${String(required)} expanded bytes, above the ${String(this.maximum)}-byte allowance shared by every member of this bundle (500 times the bundle's size, at least 256 MiB); no parameter of this tool raises it.`,
+      `The bundle members and package metadata read need at least ${String(required)} expanded bytes, above the ${String(this.maximum)}-byte allowance shared by every member of this bundle (500 times the bundle's size, at least 256 MiB); no parameter of this tool raises it.`,
       { name: SQUIRREL_BUNDLE_EXPANDED_BYTES, maximum: this.maximum, required },
     );
   }
 
+  /** The failure for a read that needs `bytes` more than is already used. */
+  refusal(bytes: number): ParseFailureError<"limit"> {
+    return this.exceeded(this.used + bytes);
+  }
+
   charge(bytes: number): void {
-    this.#budget.charge(bytes, () => this.exceeded(this.used + bytes));
+    this.#budget.charge(bytes, () => this.refusal(bytes));
   }
 }
 
@@ -319,6 +325,7 @@ const readPackage = async (
   context: SquirrelPackageContext,
   budget: EntryBudget,
   limitations: LimitationList,
+  expansion?: ExpansionBudget,
 ): Promise<SquirrelPackageEntry> => {
   const allowance = budget.remaining;
   if (allowance < 1) throw budget.exceeded(budget.used + 1);
@@ -338,6 +345,7 @@ const readPackage = async (
         max_nuspec_bytes: NUGET_NUPKG_BUDGETS.max_nuspec_bytes.default_value,
       },
       context.signal,
+      expansion,
     );
   } catch (cause: unknown) {
     // The package was given what is left of the shared budget; report the
@@ -660,8 +668,7 @@ const readMember = async (
   const cap = Math.min(maximum, remaining);
   const exceeded =
     cap < maximum
-      ? (required?: number) =>
-          shared.exceeded(shared.used + (required ?? remaining + 1))
+      ? (required?: number) => shared.refusal(required ?? remaining + 1)
       : ownExceeded;
   const owned = ownedZipSignal(signal);
   try {
@@ -833,6 +840,7 @@ const parseSetup = async (
           context,
           budget,
           limitations,
+          expansion,
         ),
       );
     }
