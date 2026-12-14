@@ -149,6 +149,15 @@ export const analyzeScript = (
       endpoint.resolution === "partial"
         ? endpoint.value
         : sanitizeEndpointCandidate(endpoint.value);
+    if (value === null) {
+      addUnresolvedEndpoint(
+        script,
+        accumulator,
+        endpoint.mechanism,
+        endpoint.node,
+      );
+      continue;
+    }
     const key = compositeKey([
       "sdk-finding",
       script.script_key,

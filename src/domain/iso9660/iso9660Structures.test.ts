@@ -681,6 +681,22 @@ it("renames unsafe identifiers deterministically and keeps names unique", () => 
   ]);
 });
 
+it("keeps identifiers whose percent escapes are ordinary name characters", () => {
+  // An identifier is not a URL path: `%XX` is literal text, while a
+  // backslash is still a documented rename trigger.
+  const used = new Set<string>();
+  expect(
+    ["report%2F2024.txt", "v1%2e0.txt", "a%5Cb", "a\\b"].map((name, index) =>
+      iso9660PathSegment(name, index, used),
+    ),
+  ).toEqual([
+    { segment: "report%2F2024.txt", renamed: false },
+    { segment: "v1%2e0.txt", renamed: false },
+    { segment: "a%5Cb", renamed: false },
+    { segment: "entry-3", renamed: true },
+  ]);
+});
+
 it("requires the padding byte an even-length identifier needs to fit its record", () => {
   // A 37-byte record holds a 4-byte identifier but not its padding byte.
   const record = Buffer.alloc(37);
