@@ -50,6 +50,7 @@ override is `source: "runtime"`. The structured field is `update_mode: "runtime"
 | `ghidra.value_flow_max_operations`           | `REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS`           | `src/domain/analysisResourceLimits.ts`                        | 3000                                      |     1 |                             2147483647 | per operation         |
 | `ghidra.value_flow_max_inputs_per_operation` | `REA_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION` | `src/domain/analysisResourceLimits.ts`                        | 64                                        |     1 |                             2147483647 | per operation         |
 | `ghidra.value_flow_max_edges`                | `REA_GHIDRA_VALUE_FLOW_MAX_EDGES`                | `src/domain/analysisResourceLimits.ts`                        | 12000                                     |     1 |                             2147483647 | per operation         |
+| `ghidra.instruction_search_max_instructions` | `REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS` | `src/domain/analysisResourceLimits.ts`                        | 1000000                                   |     1 |                             2147483647 | per operation         |
 | `ghidra.decompile_max_payload_mib`           | `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`           | `src/domain/analysisResourceLimits.ts`                        | unset (`null`, unbounded payload policy)  |     1 |                                   2047 | per operation         |
 | `ghidra.startup_timeout_ms`                  | `REA_GHIDRA_STARTUP_TIMEOUT_MS`                  | `src/domain/analysisResourceLimits.ts`                        | 330000                                    |     1 |                             2147483647 | next provider startup |
 | `hopper.startup_timeout_ms`                  | `REA_HOPPER_STARTUP_TIMEOUT_MS`                  | `src/domain/analysisResourceLimits.ts`                        | 120000                                    |     1 |                             2147483647 | next provider startup |
@@ -155,6 +156,7 @@ or logger.
 | `REA_EVM_PRLIMIT_COMMAND`            | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_FIRMWARE_PRLIMIT_COMMAND`       | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_GDB_COMMAND`                    | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected debugger binary.            |
+| `REA_GHIDRA_ANALYZER_OPTIONS`        | `src/config/environment.ts`                        | Provider analysis choice.                   |
 | `REA_GHIDRA_CHECKPOINT_DIR`          | `src/config/environment.ts`                        | Filesystem root.                            |
 | `REA_GHIDRA_COMPILER_SPEC_ID`        | `src/config/environment.ts`                        | Provider analysis choice.                   |
 | `REA_GHIDRA_DISABLED_ANALYZERS`      | `src/config/environment.ts`                        | Provider analysis choice.                   |
@@ -235,8 +237,10 @@ These parameters report that limit:
 | `annotate_native_function`                    | `signature_max_utf16`             | 2048       |    16 |                                 4096 | `src/domain/analysisResourceLimits.ts`    |
 | `define_native_data_types`                    | `declarations_max_utf16`          | 4096       |    16 |                                 8192 | `src/domain/analysisResourceLimits.ts`    |
 | `annotate_native_function`                    | `parenthesis_max_depth`           | 8          |     1 |                                   12 | `src/domain/analysisResourceLimits.ts`    |
+| `inspect_binary_hardening`                    | `max_table_entries`               | 65536      |     1 |                              1048576 | `src/domain/native/binaryHardening.ts`    |
 | `inspect_il2cpp_metadata`                     | `max_native_index_bytes`          | 1073741824 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/il2cpp/il2cppMetadata.ts`     |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/elfReadBudgets.ts`     |
+| `inspect_elf_debug_link`                      | `max_candidate_bytes`             | 4294967295 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/native/elfDebugLink.ts`       |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_entries`                     | 128        |     1 |                                  256 | `src/domain/native/elfReadBudgets.ts`     |
 | `inspect_kernel_module`                       | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/kernelModule.ts`       |
 | `inspect_kernel_module`                       | `max_entries`                     | 8192       |     1 |                                65536 | `src/domain/native/kernelModule.ts`       |
@@ -248,6 +252,17 @@ Refusals that still name a per-call control only in prose are counted by
 `scripts/verify/fixed-ceilings.mjs` against
 `scripts/verify/untyped-budget-refusal-baseline.json` and tracked in
 [#14234](https://github.com/morluto/rea/issues/14234).
+
+Additional `inspect_il2cpp_metadata` per-call parameters (heap-bound allowances keep their existing ceilings):
+
+| Operation                 | Parameter                     |    Default | Floor |    Maximum | Owner                                 |
+| ------------------------- | ----------------------------- | ---------: | ----: | ---------: | ------------------------------------- |
+| `inspect_il2cpp_metadata` | `max_file_bytes`              |  268435456 |     1 |  268435456 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_output_bytes`            |   67108864 |     1 |   67108864 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_binary_bytes`            | 1073741824 |     1 | 1073741824 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_native_type_text_bytes`  |   67108864 |     1 |   67108864 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_native_candidates`       |      65536 |     1 |      65536 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_module_array_candidates` |         64 |     1 |       4096 | `src/domain/il2cpp/il2cppMetadata.ts` |
 
 Fixed ceilings are listed with their class and reason in
 `scripts/verify/fixed-ceiling-registry.json`, which `npm run lint` checks with

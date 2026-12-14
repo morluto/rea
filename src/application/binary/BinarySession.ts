@@ -88,6 +88,7 @@ import {
   bindExecutionTarget,
   commitExecutionProfile,
   prepareSessionExecution,
+  profileForCapability,
 } from "./BinarySessionExecution.js";
 import {
   retainCloseOutcome,
@@ -1572,6 +1573,11 @@ export class BinarySession
       isOperationAdvertised: options?.isOperationAdvertised,
       unboundOperationError: (operation, route) =>
         this.#providerRouter.unboundOperationError(operation, route),
+      alternativeProvider: (operation) =>
+        this.#providerRouter.alternativeProviderFor(
+          sessionBinding.route,
+          operation,
+        ),
       lookupSnapshot: (target, profile, operation, parameters) =>
         this.lookupSnapshot(
           target,
@@ -1764,11 +1770,7 @@ export class BinarySession
     if (active === undefined) return undefined;
     const capability = active.route.capabilities.get(name);
     if (capability?.available !== true) return undefined;
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     if (
       profile === undefined ||
       !isSnapshotCacheable(
@@ -1806,11 +1808,7 @@ export class BinarySession
     if (active === undefined) return ok(execution);
     const capability = active.route.capabilities.get(operation);
     if (capability?.available !== true) return ok(execution);
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     const cacheable =
       profile !== undefined &&
       isSnapshotCacheable(

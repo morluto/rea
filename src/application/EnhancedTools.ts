@@ -1,4 +1,5 @@
 import { boundedList } from "../domain/boundedList.js";
+import { committedProvidersEqual } from "../domain/analysisProfile.js";
 import { withRequiredLimitedDirections } from "../domain/relationshipCoverage.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import { withOverviewInventoryCoverage } from "../domain/native/inventoryCoverage.js";
@@ -82,6 +83,7 @@ import { traceCallPath } from "./CallPathTracing.js";
 import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
 import {
   parseProcedureAddress,
+  remapProcedureAddressError,
   resolveProcedureAddress,
 } from "./ProcedureAddressResolution.js";
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
@@ -362,9 +364,15 @@ export class EnhancedTools {
       nameSubject.format !== bindingSubject.format ||
       native.data.target_sha256 !== nameSubject.sha256 ||
       native.data.target_architecture !== nameSubject.architecture ||
-      native.data.provider.id !== bindingsExecution.value.provider.id ||
-      namesExecution.analysisProfile?.provider.id !==
-        namesExecution.provider.id ||
+      !committedProvidersEqual(
+        native.data.provider,
+        bindingsExecution.value.provider,
+      ) ||
+      namesExecution.analysisProfile === undefined ||
+      !committedProvidersEqual(
+        namesExecution.analysisProfile.provider,
+        namesExecution.provider,
+      ) ||
       nativeSelection === undefined ||
       !machoTargetSelectionMatchesArchitecture(
         nativeSelection,
@@ -593,7 +601,11 @@ export class EnhancedTools {
       { procedure: input.address },
       signal,
     );
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "get_call_graph", "address"),
+      );
+    }
     for (const limitation of resolved.value.limitations)
       limitations.add(limitation);
     const parsedAddress = parseProcedureAddress(resolved.value.result);

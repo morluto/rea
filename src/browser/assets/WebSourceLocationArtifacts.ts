@@ -45,6 +45,7 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
         this.#load(input, acquisition, options),
       );
     } catch (cause: unknown) {
+      const { mapBytes } = selectedSourceMapLimits(input.source_map_limits);
       return err(
         acquisition.retain(
           webArtifactReadError(
@@ -54,15 +55,12 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
               field: ["source_map", "path"],
               targetPath: input.source_map.path,
               callerSelected: true,
-              limitRecovery: sourceMapLimitRecovery(
-                "map_bytes",
-                selectedSourceMapLimits(input.source_map_limits).mapBytes,
-              ),
+              limitRecovery: sourceMapLimitRecovery("map_bytes", mapBytes),
               limit: (failure) =>
                 failure.boundary === "file-size"
                   ? sourceMapBudgetLimit(
                       "map_bytes",
-                      selectedSourceMapLimits(input.source_map_limits).mapBytes,
+                      mapBytes,
                       failure.observedBytes !== undefined &&
                         failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
                         ? Number(failure.observedBytes)

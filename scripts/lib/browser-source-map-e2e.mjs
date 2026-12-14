@@ -1,10 +1,12 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { webSourceLocationResultSchema } from "../../dist/domain/webSourceLocation.js";
 import { PrivateRuntimeRoot } from "../../dist/process/PrivateRuntimeRoot.js";
@@ -13,10 +15,7 @@ import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createPackageVerifierCommands } from "./verify-package-commands.mjs";
 import { importVerifierSource } from "./verifier-source-loader.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const { BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS } = await importVerifierSource(
   new URL("./browser-process-startup.mts", import.meta.url).href,
@@ -65,15 +64,8 @@ export async function verifyBrowserSourceMap(
       );
       return parseEvidence(JSON.parse(stdout));
     };
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = completeEvidenceClient(
-      new Client({ name: "source-map-real-e2e", version: "1" }),
-    );
+    transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("source-map-real-e2e");
     const capture = await cli(
       "capture-browser-scenario",
       JSON.stringify({

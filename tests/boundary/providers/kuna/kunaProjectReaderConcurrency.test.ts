@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test, vi } from "vitest";
 
+import { createDeferred } from "../../../fixtures/binarySession.js";
 import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import { run, session } from "./kunaSessionFixture.js";
 
@@ -53,20 +54,12 @@ afterEach(() => {
   reading.onSpanClosed = undefined;
 });
 
-const barrier = () => {
-  let release = () => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-};
-
 test.skipIf(process.platform === "win32")(
   "retries the whole dossier when another read loses its project",
   async () => {
-    const assembly = barrier();
-    const rebuild = barrier();
-    const closed = barrier();
+    const assembly = createDeferred<void>();
+    const rebuild = createDeferred<void>();
+    const closed = createDeferred<void>();
     let exports = 0;
     const { cacheRoot, open } = await session(
       "rea-kuna-reader-eviction-",
@@ -86,7 +79,7 @@ test.skipIf(process.platform === "win32")(
       const project = join(cacheRoot, "projects", key ?? "");
       reading.asm = join(project, "project", "program.asm");
       reading.gate = assembly.promise;
-      reading.onSpanClosed = closed.release;
+      reading.onSpanClosed = closed.resolve;
       dossier = run(client, "analyze_function", { procedure: "main" });
       await expect.poll(() => reading.held).toBe(true);
       await rename(project, join(cacheRoot, "trash", "evicted-elsewhere"));
@@ -98,11 +91,11 @@ test.skipIf(process.platform === "win32")(
         source: { kind: "single-function" },
       });
       await expect.poll(() => exports).toBe(2);
-      assembly.release();
+      assembly.resolve();
       // Release the rebuild after the evicted span relinquishes its descriptor.
       // Detection may happen through descriptor state or the missing path.
       await Promise.race([dossier, closed.promise]);
-      rebuild.release();
+      rebuild.resolve();
       const result = await dossier;
       expect(result.rawResult).toMatchObject({
         source: {
@@ -115,8 +108,8 @@ test.skipIf(process.platform === "win32")(
         assembly: ["main:  ; 0x1000", "  00001000: c3     RET"],
       });
     } finally {
-      assembly.release();
-      rebuild.release();
+      assembly.resolve();
+      rebuild.resolve();
       await dossier?.catch(() => undefined);
       expect(await client.close()).toEqual({ ok: true, value: null });
     }

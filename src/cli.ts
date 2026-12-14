@@ -35,6 +35,8 @@ import * as gpuModule from "./cli/gpuCommands.js";
 import * as rustModule from "./cli/rustCommands.js";
 import * as pythonPycModule from "./cli/pythonPycCommands.js";
 import * as bamlModule from "./cli/bamlCommands.js";
+import * as protobufDescriptorsModule from "./cli/protobufDescriptorCommands.js";
+import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCommands.js";
 import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
 import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
@@ -45,6 +47,7 @@ import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
+import * as artifactComparisonModule from "./cli/artifactComparisonCommand.js";
 import * as managedModule from "./cli/managedCommands.js";
 import * as firmwareModule from "./cli/firmwareCommands.js";
 import * as uefiModule from "./cli/uefiCommands.js";
@@ -104,6 +107,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   rust: rustModule,
   pythonPyc: pythonPycModule,
   baml: bamlModule,
+  protobufDescriptors: protobufDescriptorsModule,
+  managedFeatureInventory: managedFeatureInventoryModule,
   debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
   vsixPackage: vsixPackageModule,
@@ -114,6 +119,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   mavenGradleMetadata: mavenGradleMetadataModule,
   sqlite: sqliteModule,
   artifact: artifactModule,
+  artifactComparison: artifactComparisonModule,
+  appleBundleArtifact: artifactModule,
   managed: managedModule,
   firmware: firmwareModule,
   uefi: uefiModule,

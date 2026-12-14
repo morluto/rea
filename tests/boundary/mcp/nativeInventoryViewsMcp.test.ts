@@ -15,7 +15,7 @@ import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js"
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { NATIVE_INVENTORY_OPERATIONS } from "../../../src/domain/native/nativeInventory.js";
+import { NATIVE_INVENTORY_OPERATIONS } from "../../../src/domain/native/nativeOperations.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";

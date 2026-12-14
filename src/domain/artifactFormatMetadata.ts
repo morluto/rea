@@ -46,6 +46,8 @@ import {
   tarEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  amigaHunkMetadataSchema,
+  amigaHunkEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
   n64RomEntryMetadataSchema,
@@ -120,6 +122,10 @@ import {
   mqlProgramEntryMetadataSchema,
   mqlProgramMetadataSchema,
 } from "./formatMetadata/mqlProgramMetadata.js";
+import {
+  luaBytecodeEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+} from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -139,6 +145,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   dotnetAssemblyResourceMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  amigaHunkMetadataSchema,
+  amigaHunkEntryMetadataSchema,
   pyInstallerMetadataSchema,
   pyInstallerEntryMetadataSchema,
   dotnetBundleEntryMetadataSchema,
@@ -211,6 +219,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mediaAssetRegionMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+  luaBytecodeEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
   gameBoyRomMetadataSchema,
@@ -421,6 +431,17 @@ const declarationsByKind: {
   bflt: "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
   "bflt-segment":
     "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",
+  "amiga-hunk":
+    "Its fields come from the file's own hunk header and blocks, which content comparison covers.",
+  /**
+   * Memory, extended memory flags and the allocated size are header facts. The hunk index and role
+   * are the entry path, and content comparison covers the stored bytes.
+   */
+  "amiga-hunk-entry": declaredFields(
+    "memory",
+    "extended_flags",
+    "declared_bytes",
+  ),
   "esp-flash-image":
     "Its fields come from the dump's bytes and from the caller's flash_offset and partition_table_offset, which are target identity; each partition's range, compared by content, reflects them.",
   /**
@@ -455,6 +476,22 @@ const declarationsByKind: {
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
+  "lua-bytecode":
+    "Its header facts come from the chunk's own bytes, which content comparison covers.",
+  /** What the prototype declares beyond its instruction bytes. The code range is layout. */
+  "lua-bytecode-entry": declaredFields(
+    "source",
+    "linedefined",
+    "lastlinedefined",
+    "parameters",
+    "is_vararg",
+    "max_stack",
+    "instructions",
+    "constants",
+    "upvalues",
+    "children",
+    "line_info",
+  ),
   "n64-rom":
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":
@@ -540,17 +577,17 @@ const declarationsByKind: {
    * placement: the image's name, index and data position are layout.
    */
   "fit-image": {
-    declaration: (metadata) => ({
-      type: metadata.type,
-      arch: metadata.arch,
-      os: metadata.os,
-      compression: metadata.compression,
-      load: metadata.load,
-      entry: metadata.entry,
-      image_data: metadata.image_data,
-      cipher_present: metadata.cipher_present,
-      cipher_algo: metadata.cipher_algo,
-    }),
+    ...declaredFields(
+      "type",
+      "arch",
+      "os",
+      "compression",
+      "load",
+      "entry",
+      "image_data",
+      "cipher_present",
+      "cipher_algo",
+    ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
 };

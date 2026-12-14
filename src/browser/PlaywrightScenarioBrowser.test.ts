@@ -6,7 +6,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdir, writeFile, rm, access, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import type {
   Browser,
   BrowserContext,
@@ -21,7 +24,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   attachedScenarioLeaseKey,
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   openPlaywrightScenarioBrowser,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
@@ -376,7 +379,7 @@ it.each([false, true])(
     let profile = "";
     const close = vi.fn(async () => undefined);
     const newPage = vi.fn(async () => ({}) as Page);
-    const opening = openPlaywrightScenarioBrowser(
+    const launching = openPlaywrightScenarioBrowser(
       launchScenario,
       {},
       {
@@ -391,10 +394,8 @@ it.each([false, true])(
           },
         },
       },
-    ).then(
-      (value) => ({ ok: true as const, value }),
-      (cause: unknown) => ({ ok: false as const, cause }),
     );
+    const opening = observeOutcome(launching);
     const context = {
       close,
       browser: () => ({}) as Browser,
@@ -1302,7 +1303,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
     cause: new Error("cancelled opening"),
   });
   const settled = vi.fn<(cause: unknown) => void>();
-  const opening = failBrowserScenarioOperation(lease, primary).catch(settled);
+  const retain = vi.fn<(lease: AnalysisCleanupLease) => void>();
+  const opening = failBrowserOpen(lease, primary, retain).catch(settled);
   try {
     await late.reached(opening, "opening failure cleanup");
     await vi.advanceTimersByTimeAsync(29_999);
@@ -1318,6 +1320,7 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: ["browser_profile"],
     });
     expect(lease.released).toBe(false);
+    expect(retain.mock.calls).toEqual([[lease]]);
     late.release();
     await lease.release();
     expect(failure).toMatchObject({
@@ -1325,6 +1328,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: [],
     });
     expect(projectAnalysisError(failure).code).toBe("cancelled");
+    await expect(failBrowserOpen(lease, primary, retain)).rejects.toBe(primary);
+    expect(retain).toHaveBeenCalledOnce();
   } finally {
     late.release();
     try {

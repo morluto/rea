@@ -92,11 +92,7 @@ const FORMAT = "dotnet-resources";
 
 /** Little-endian reads; callers check every range before reading. */
 const littleEndian = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, FORMAT);
 
 /** Whether the bytes start with a resource set's magic and a usable header. */
 export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {
@@ -550,20 +546,27 @@ const dateTimeValue = (
   const kindBits = Number(BigInt.asUintN(64, raw) >> 62n);
   const kind =
     kindBits === 0 ? "unspecified" : kindBits === 1 ? "utc" : "local";
-  const ticks = BigInt.asUintN(62, raw);
-  // DateTime.MaxValue.Ticks; larger values are not a valid DateTime.
-  if (ticks > 3_155_378_975_999_999_999n) return { text: null, kind };
-  const milliseconds = ticks / TICKS_PER_MILLISECOND - EPOCH_OFFSET_MS;
+  let ticks = BigInt.asUintN(62, raw);
+  // TimeZoneInfo bounds UTC offsets to +/-14 hours. Local ToBinary ticks
+  // may cross the calendar bounds; negative ticks wrap just below 2^62.
+  const margin = kind === "local" ? 504_000_000_000n : 0n;
+  const ceiling = 1n << 62n;
+  if (ticks >= ceiling - margin) ticks -= ceiling;
+  if (ticks > 3_155_378_975_999_999_999n + margin) {
+    return { text: null, kind };
+  }
+  const remainder =
+    ((ticks % TICKS_PER_MILLISECOND) + TICKS_PER_MILLISECOND) %
+    TICKS_PER_MILLISECOND;
+  const milliseconds =
+    (ticks - remainder) / TICKS_PER_MILLISECOND - EPOCH_OFFSET_MS;
   const date = new Date(Number(milliseconds));
   const iso = date.toISOString();
-  // toISOString uses expanded years outside 0000-9999; the range check keeps
-  // four-digit years. Append the remaining sub-millisecond ticks.
-  const subMillisecond = (ticks % TICKS_PER_MILLISECOND)
-    .toString()
-    .padStart(4, "0");
+  // Keep toISOString's expanded year when Local UTC ticks reach year 10000.
+  const subMillisecond = remainder.toString().padStart(4, "0");
   // ToBinary stores a Local value's UTC instant, so it is shown as UTC too;
   // only an Unspecified value has no instant.
-  const text = `${iso.slice(0, 23)}${subMillisecond}${kind === "unspecified" ? "" : "Z"}`;
+  const text = `${iso.slice(0, -1)}${subMillisecond}${kind === "unspecified" ? "" : "Z"}`;
   return { text, kind };
 };
 
@@ -616,6 +619,13 @@ const primitiveValue = (
   }
 };
 
+const resourcePayloadRange = (
+  base: Pick<DotnetResourceValue, "typeCode" | "typeCodeName" | "userTypeName">,
+  valueKind: Exclude<DotnetResourceValueKind, "scalar" | "serialized">,
+  payloadStart: number,
+  payloadLength: number,
+) => ok({ ...base, valueKind, payloadStart, payloadLength, value: null });
+
 /**
  * Decode one entry from the start of its data at `entry` in the reader's
  * bytes, which hold at least DOTNET_RESOURCE_VALUE_HEAD_BYTES of it, or all of
@@ -667,21 +677,8 @@ export const readDotnetResourceValue = (
   const codeName = typeCodeName(raw) ?? null;
   const base = { typeCode: raw, typeCodeName: codeName, userTypeName: null };
   if (codeName === null)
-    return ok({
-      ...base,
-      valueKind: "unknown",
-      payloadStart: start,
-      payloadLength: remaining,
-      value: null,
-    });
-  if (raw === 0x00)
-    return ok({
-      ...base,
-      valueKind: "null",
-      payloadStart: start,
-      payloadLength: 0,
-      value: null,
-    });
+    return resourcePayloadRange(base, "unknown", start, remaining);
+  if (raw === 0x00) return resourcePayloadRange(base, "null", start, 0);
   if (raw === 0x01) {
     const length = readInt7(bytes, entry + start);
     if (!length.ok || length.value.value < 0)
@@ -689,13 +686,12 @@ export const readDotnetResourceValue = (
     const payloadStart = start + length.value.size;
     if (payloadStart + length.value.value > extent)
       return err("The string overruns the entry");
-    return ok({
-      ...base,
-      valueKind: "string",
+    return resourcePayloadRange(
+      base,
+      "string",
       payloadStart,
-      payloadLength: length.value.value,
-      value: null,
-    });
+      length.value.value,
+    );
   }
   if (raw === 0x20 || raw === 0x21) {
     if (remaining < 4 || bytes.length < entry + start + 4)
@@ -703,13 +699,12 @@ export const readDotnetResourceValue = (
     const length = reader.i32(entry + start);
     if (length < 0 || length > remaining - 4)
       return err("The byte payload overruns the entry");
-    return ok({
-      ...base,
-      valueKind: raw === 0x20 ? "bytes" : "stream",
-      payloadStart: start + 4,
-      payloadLength: length,
-      value: null,
-    });
+    return resourcePayloadRange(
+      base,
+      raw === 0x20 ? "bytes" : "stream",
+      start + 4,
+      length,
+    );
   }
   const size = FIXED_SIZES[raw];
   if (

@@ -1,3 +1,4 @@
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { describe, expect, it } from "vitest";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { parseFirmwareMmioSynthesis } from "../firmware/firmwareMmioSynthesisParser.js";
@@ -166,4 +167,61 @@ describe("firmware-mmio analysis view", () => {
       true,
     );
   });
+});
+
+it("keeps filtered SVD access identities across byte-bounded MMIO pages", () => {
+  const template = report();
+  const access = template.accesses[0]!;
+  const ids = Array.from({ length: 40 }, (_, index) => index);
+  const expected = ids.map((index) => index * 2 + 1);
+  const name = "UART_" + "x".repeat(31_000);
+  const accesses = ids.flatMap((index) => [
+    {
+      ...access,
+      peripheral_name: "OTHER",
+      instruction_address: "0x" + (0x8000000 + index * 8).toString(16),
+    },
+    {
+      ...access,
+      peripheral_name: name,
+      instruction_address: "0x" + (0x8000004 + index * 8).toString(16),
+    },
+  ]);
+  const fixture = { ...template, accesses };
+  const source = {
+    evidenceId: `ev_${"a".repeat(64)}`,
+    predicateType: "rea.analysis",
+    operation: "inspect_firmware_mmio",
+    normalizedResult: fixture,
+    limitations: [],
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(source, {
+      kind: "firmware-mmio",
+      collection: "accesses",
+      peripheral_name: name,
+      offset,
+      limit: expected.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "firmware-mmio")
+      throw new Error("Unexpected view");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(expected.length);
+  const next = first.coverage.next_offset;
+  expect(next).toBe(first.items.length);
+  if (next === null) throw new Error("Expected continuation");
+  const second = read(next);
+  expect(second.coverage).toMatchObject({
+    total: expected.length,
+    next_offset: null,
+  });
+  expect(
+    [...first.items, ...second.items].map((row) => row.source_index),
+  ).toEqual(expected);
 });

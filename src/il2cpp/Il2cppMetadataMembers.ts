@@ -184,34 +184,29 @@ function* readStringLiterals(
   return rows;
 }
 
+const typeMemberRow = (name: string, declaring_type: number) => ({
+  name,
+  declaring_type,
+});
+
 /** Decode each fact directly into its final row shape, yielding through ownership and content. */
 export function* readIl2cppMembers(
   tables: MetadataTables,
   owners: MetadataMemberOwners,
 ): Generator<void, Members> {
-  const member = (name: string, declaring_type: number) => ({
-    name,
-    declaring_type,
-  });
-  const fields = yield* readNamed(tables, "fields", owners.fields, member);
-  const properties = yield* readNamed(
-    tables,
-    "properties",
-    owners.properties,
-    member,
-  );
-  const events = yield* readNamed(tables, "events", owners.events, member);
-  const parameters = yield* readNamed(
-    tables,
-    "parameters",
-    owners.parameters,
-    (name, method) => ({ name, method }),
-  );
+  const readTypeMembers = (
+    table: keyof Omit<MetadataMemberOwners, "parameters">,
+  ) => readNamed(tables, table, owners[table], typeMemberRow);
   return {
-    fields,
-    properties,
-    events,
-    parameters,
+    fields: yield* readTypeMembers("fields"),
+    properties: yield* readTypeMembers("properties"),
+    events: yield* readTypeMembers("events"),
+    parameters: yield* readNamed(
+      tables,
+      "parameters",
+      owners.parameters,
+      (name, method) => ({ name, method }),
+    ),
     string_literals: yield* readStringLiterals(tables),
   };
 }

@@ -32,6 +32,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
@@ -57,6 +58,7 @@ import {
   PE_UNWIND_RANGES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
+  UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
@@ -105,6 +107,8 @@ import {
 } from "../kuna/KunaProviderMetadata.js";
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "../model/ModelArtifactProviderIdentity.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "../native/NativeMacosProviderIdentity.js";
+import { NATIVE_UI_PROVIDER_IDENTITY } from "../native/NativeUiProviderIdentity.js";
+import { NATIVE_WINDOWS_PROVIDER_IDENTITY } from "../native/NativeWindowsProviderIdentity.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../native/pwntools/PwntoolsProviderIdentity.js";
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
@@ -114,6 +118,8 @@ import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProvide
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "../python/PythonPycProviderIdentity.js";
 import { BAML_PROVIDER_IDENTITY } from "../dotnet/baml/BamlProviderIdentity.js";
+import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "../dotnet/protobuf/ProtobufDescriptorsProviderIdentity.js";
+import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "../dotnet/features/ManagedFeatureInventoryProviderIdentity.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "../deb/DebPackageProviderIdentity.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProviderIdentity.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
@@ -233,6 +239,7 @@ export const CAPABILITY_DECLARATIONS = {
     ],
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
+  fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {
@@ -443,9 +450,29 @@ export const CAPABILITY_DECLARATIONS = {
   ),
   nativeMacOS: {
     providers: [
-      providerBinding(NATIVE_MACOS_PROVIDER_IDENTITY, {
-        group: "NATIVE_TOOL_CONTRACTS",
-      }),
+      providerBinding(NATIVE_MACOS_PROVIDER_IDENTITY, [
+        "observe_native_calls",
+        "inspect_macho",
+        "inspect_signature",
+        "inspect_plist",
+        "list_architectures",
+        "demangle_swift",
+      ]),
+    ],
+  },
+  nativeUi: {
+    providers: [
+      providerBinding(NATIVE_UI_PROVIDER_IDENTITY, [
+        "observe_native_ui",
+        "capture_native_ui_scenario",
+      ]),
+    ],
+  },
+  nativeWindows: {
+    providers: [
+      providerBinding(NATIVE_WINDOWS_PROVIDER_IDENTITY, [
+        "sample_windows_process",
+      ]),
     ],
   },
   packetCapture: {
@@ -479,6 +506,10 @@ export const CAPABILITY_DECLARATIONS = {
     "inspect_binary_hardening",
   ),
   peResources: singleOperation(PE_RESOURCES_PROVIDER, "inspect_pe_resources"),
+  uniffiLibrary: singleOperation(
+    UNIFFI_LIBRARY_PROVIDER,
+    "inspect_uniffi_library",
+  ),
   labviewArtifact: singleOperation(
     LABVIEW_PROVIDER_IDENTITY,
     "inspect_labview_artifact",
@@ -502,6 +533,20 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(BAML_PROVIDER_IDENTITY, {
         group: "BAML_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  protobufDescriptors: {
+    providers: [
+      providerBinding(PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY, {
+        group: "PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  managedFeatureInventory: {
+    providers: [
+      providerBinding(MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY, {
+        group: "MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS",
       }),
     ],
   },

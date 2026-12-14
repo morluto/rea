@@ -41,6 +41,15 @@ WEBSITE = load_script("website")
 AUDIT = load_script("audit-website-links")
 
 
+@contextlib.contextmanager
+def website_project(*directories):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in directories:
+            shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        yield root
+
+
 class WebsiteLinkAuditChecks(unittest.TestCase):
     """Check GitHub transport and URL classification without live network access."""
 
@@ -409,10 +418,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(displayed, (public / "examples/notes-electron/renderer.js").read_text(encoding="utf-8"))
 
     def test_contributors_render_from_snapshot_and_reject_drift_without_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/contributors/index.html"
             snapshot = root / "website/public/contributors/people.json"
             data = json.loads(snapshot.read_text())
@@ -501,10 +507,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     WEBSITE.checked_contributors(data)
 
     def test_shared_edits_preserve_body_and_catch_drift_before_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/blog/touhou-reconstruction/index.html"
             original = page.read_text()
             body = original.split('<main id="main"', 1)[1].split("</main>", 1)[0]
@@ -523,10 +526,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 WEBSITE.sync_pages(root)
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             site = root / "website/public"
             WEBSITE.sync_pages(root)
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
@@ -585,7 +585,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for _, message in cases:
                 with self.subTest(message=message):
-                    self.assertIn(f"{page.relative_to(site)}: {message}", diagnostics)
+                    self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
     def test_repository_fragments_use_rendered_headings_and_html_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -611,6 +611,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
                 ## ![Caf&eacute; *crème*](badge.svg)
 
+                ## Build
+                ## Build
+                ## Build 1
+                ## Build
+
+                ## Test-1
+                ## Test
+                ## Test
+
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
@@ -626,6 +635,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Leading rule](../docs/rule.md#ordinary-heading)
                 [Formatted](../docs/guide.md#read-the-guide-with-rea)
                 [Image alt text](../docs/guide.md#caf%C3%A9-cr%C3%A8me)
+                [Numbered build](../docs/guide.md#build-1-1)
+                [Third build](../docs/guide.md#build-2)
+                [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
                 [Metadata title](../docs/guide.md#title-guide)
@@ -633,7 +645,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Fenced ID](../docs/guide.md#example-id)
             """), encoding="utf-8")
 
-            source = page.relative_to(root)
+            source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
@@ -869,10 +881,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     @contextlib.contextmanager
     def translated_project(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates", "locales"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates", "locales") as root:
             inventory = [item for item in languages(ROOT) if item["code"] in {"en", "zh-CN", "ar"}]
             (root / "website/locales/languages.json").write_text(json.dumps(inventory))
             for item in inventory:
