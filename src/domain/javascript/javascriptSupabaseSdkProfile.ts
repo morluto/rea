@@ -1,6 +1,14 @@
 import * as t from "@babel/types";
 
 import { uniqueSorted } from "../canonicalOrdering.js";
+import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
+import {
+  evaluateSemanticExpressionBeforeInvocation,
+  semanticValueDefinitelyNullish,
+} from "./javascriptSemanticValues.js";
+import { semanticSlotAtPath } from "./javascriptSemanticSlots.js";
+import type { JavaScriptSemanticValue } from "./javascriptSemanticValueTypes.js";
+
 import { parseRecordedTransportUrl } from "../recordedTransportUrl.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
@@ -543,103 +551,71 @@ const resolveObjectExpression = (
     : undefined;
 };
 
-const isExplicitNullish = (node: t.Node): boolean =>
-  t.isNullLiteral(node) || (t.isIdentifier(node) && node.name === "undefined");
-
-const hasDynamicObjectProperties = (obj: t.ObjectExpression): boolean =>
-  obj.properties.some(
-    (property) =>
-      t.isSpreadElement(property) ||
-      ((t.isObjectProperty(property) || t.isObjectMethod(property)) &&
-        semanticStaticPropertyKey(property.key, property.computed) === null),
-  );
-
-const resolveLiteralBoolean = (
-  node: t.Node | null | undefined,
+const readOptions = (
+  node: t.Node | undefined,
   index: JavaScriptBindingIndex,
-): boolean | undefined => {
-  const resolved = resolveStableExpression(node, index);
-  return resolved !== undefined && t.isBooleanLiteral(resolved)
-    ? resolved.value
-    : undefined;
+  call: CallNode,
+): JavaScriptSemanticValue | undefined => {
+  if (node === undefined) return undefined;
+  completeSemanticSteps(index.indexMemberMutationFactsSteps());
+  return evaluateSemanticExpressionBeforeInvocation(node, index.bindings, call);
 };
 
 const resolveBooleanOption = (
-  optionsObj: t.ObjectExpression,
+  options: JavaScriptSemanticValue,
   key: string,
-  hasDynamic: boolean,
-  index: JavaScriptBindingIndex,
 ):
   | { readonly known: true; readonly value: boolean | undefined }
   | { readonly known: false } => {
-  const valueNode = semanticFinalObjectProperty(optionsObj, key);
-  if (valueNode === undefined) {
-    return hasDynamic ? { known: false } : { known: true, value: undefined };
-  }
-  const unwrapped = unwrapJavaScriptExpression(valueNode).node;
-  if (isExplicitNullish(unwrapped)) return { known: true, value: undefined };
-  const literal = resolveLiteralBoolean(unwrapped, index);
-  return literal === undefined
-    ? { known: false }
-    : { known: true, value: literal };
+  const slot = semanticSlotAtPath(options, [key]);
+  if (slot.presence === "absent") return { known: true, value: undefined };
+  if (slot.presence !== "present") return { known: false };
+  if (semanticValueDefinitelyNullish(slot.value))
+    return { known: true, value: undefined };
+  return slot.value.status === "literal" &&
+    typeof slot.value.value === "boolean"
+    ? { known: true, value: slot.value.value }
+    : { known: false };
 };
 
 const resolveSelectMethod = (
-  optionsNode: t.Node | undefined,
-  index: JavaScriptBindingIndex,
+  options: JavaScriptSemanticValue | undefined,
 ): JavaScriptSdkHttpMethod | undefined => {
-  if (optionsNode === undefined) return "GET";
-  if (isExplicitNullish(unwrapJavaScriptExpression(optionsNode).node))
+  if (options === undefined || semanticValueDefinitelyNullish(options))
     return "GET";
-  const optionsObj = resolveObjectExpression(optionsNode, index);
-  if (optionsObj === undefined) return undefined;
-  const head = resolveBooleanOption(
-    optionsObj,
-    "head",
-    hasDynamicObjectProperties(optionsObj),
-    index,
-  );
-  if (!head.known) return undefined;
-  return head.value === true ? "HEAD" : "GET";
+  const head = resolveBooleanOption(options, "head");
+  return head.known ? (head.value === true ? "HEAD" : "GET") : undefined;
 };
 
 const resolveRpcMethod = (
-  optionsNode: t.Node | undefined,
-  index: JavaScriptBindingIndex,
+  options: JavaScriptSemanticValue | undefined,
 ): JavaScriptSdkHttpMethod | undefined => {
-  if (optionsNode === undefined) return "POST";
-  if (isExplicitNullish(unwrapJavaScriptExpression(optionsNode).node))
+  if (options === undefined || semanticValueDefinitelyNullish(options))
     return "POST";
-  const optionsObj = resolveObjectExpression(optionsNode, index);
-  if (optionsObj === undefined) return undefined;
-  const hasDynamic = hasDynamicObjectProperties(optionsObj);
-  const head = resolveBooleanOption(optionsObj, "head", hasDynamic, index);
-  const get = resolveBooleanOption(optionsObj, "get", hasDynamic, index);
+  const head = resolveBooleanOption(options, "head");
+  const get = resolveBooleanOption(options, "get");
   if (head.known && head.value === true) return "HEAD";
   if (!head.known) return undefined;
   if (get.known && get.value === true) return "GET";
-  if (!get.known) return undefined;
-  return "POST";
+  return get.known ? "POST" : undefined;
 };
 
 const resolveInvokeMethod = (
-  optionsNode: t.Node | undefined,
-  index: JavaScriptBindingIndex,
+  options: JavaScriptSemanticValue | undefined,
 ): JavaScriptSdkHttpMethod | undefined => {
-  if (optionsNode === undefined) return "POST";
-  if (isExplicitNullish(unwrapJavaScriptExpression(optionsNode).node))
+  if (options === undefined || semanticValueDefinitelyNullish(options))
     return "POST";
-  const optionsObj = resolveObjectExpression(optionsNode, index);
-  if (optionsObj === undefined) return undefined;
-  const hasDynamic = hasDynamicObjectProperties(optionsObj);
-  const methodProp = semanticFinalObjectProperty(optionsObj, "method");
-  if (methodProp === undefined) return hasDynamic ? undefined : "POST";
-  const unwrapped = unwrapJavaScriptExpression(methodProp).node;
-  if (isExplicitNullish(unwrapped)) return "POST";
-  const literal = resolveLiteralString(unwrapped, index)?.toUpperCase();
-  if (literal !== undefined && HTTP_METHODS.has(literal))
-    return literal as JavaScriptSdkHttpMethod;
-  return undefined;
+  const slot = semanticSlotAtPath(options, ["method"]);
+  if (slot.presence === "absent") return "POST";
+  if (slot.presence !== "present") return undefined;
+  if (semanticValueDefinitelyNullish(slot.value)) return "POST";
+  const literal =
+    slot.value.status === "literal" && typeof slot.value.value === "string"
+      ? slot.value.value.toUpperCase()
+      : undefined;
+  return literal !== undefined && HTTP_METHODS.has(literal)
+    ? (literal as JavaScriptSdkHttpMethod)
+    : undefined;
 };
 
 const extractInvokeBodyKeys = (
@@ -1417,7 +1393,9 @@ export const createSupabaseSdkScan = (
                 if (!resolution.foreign) {
                   markCorroborated(resolution);
                   const opts = firstStep.call.arguments[1];
-                  const method = resolveInvokeMethod(opts, index);
+                  const method = resolveInvokeMethod(
+                    readOptions(opts, index, firstStep.call),
+                  );
                   const argumentKeys = uniqueSorted(
                     extractInvokeBodyKeys(opts, index),
                   );
@@ -1589,7 +1567,9 @@ export const createSupabaseSdkScan = (
             } else if (step.method === "select") {
               if (primaryOp === undefined) {
                 primaryOp = "select";
-                method = resolveSelectMethod(step.call.arguments[1], index);
+                method = resolveSelectMethod(
+                  readOptions(step.call.arguments[1], index, step.call),
+                );
               }
             } else if (POSTGREST_COLUMN_FILTERS.has(step.method)) {
               const col = resolveLiteralString(step.call.arguments[0], index);
@@ -1645,7 +1625,9 @@ export const createSupabaseSdkScan = (
           const tail = steps.slice(offset + 1);
           if (!tail.every((step) => POSTGREST_CHAIN_MODIFIERS.has(step.method)))
             continue;
-          const method = resolveRpcMethod(entry.call.arguments[2], index);
+          const method = resolveRpcMethod(
+            readOptions(entry.call.arguments[2], index, entry.call),
+          );
           const argsArg = entry.call.arguments[1];
           const argumentKeys = uniqueSorted(
             objectLiteralKeys(

@@ -1072,3 +1072,68 @@ it.each([
     );
   },
 );
+
+it.each([
+  ['const opts={get:false}; opts.get=true; db.rpc("probe",{},opts);', null],
+  ['const opts={get:false}; db.rpc("probe",{},opts); opts.get=true;', "POST"],
+  [
+    'const opts={get:false}; const alias=opts; alias.get=true; db.rpc("probe",{},opts);',
+    null,
+  ],
+  ['const opts={get:false}; mutate(opts); db.rpc("probe",{},opts);', null],
+  [
+    'let value=undefined; const opts={get:value}; value=true; db.rpc("probe",{},opts);',
+    "POST",
+  ],
+  ['const value=undefined; db.rpc("probe",{},value);', "POST"],
+  ['const value=void unknownCall(); db.rpc("probe",{},value);', "POST"],
+  ['db.rpc("probe",{},null);', "POST"],
+  ['function run(undefined){db.rpc("probe",{},{get:undefined});}', null],
+  ['db.rpc("probe",{},{...unknownOptions});', null],
+  ['db.rpc("probe",{},{...unknownOptions,head:true});', "HEAD"],
+  ['db.rpc("probe",{},{get:true,head:true});', "HEAD"],
+  [
+    'const opts={head:false}; opts.head=true; db.from("probe").select("*",opts);',
+    null,
+  ],
+  ['db.from("probe").select("*",{head:null});', "GET"],
+  [
+    'const opts={method:"POST"}; opts.method="GET"; db.functions.invoke("probe",opts);',
+    null,
+  ],
+  [
+    'const opts={method:"GET"}; mutate(opts); db.functions.invoke("probe",opts);',
+    null,
+  ],
+  [
+    'let method=undefined; const opts={method}; method="DELETE"; db.functions.invoke("probe",opts);',
+    "POST",
+  ],
+  ['const opts={get:flag?undefined:null}; db.rpc("probe",{},opts);', "POST"],
+  ['db.rpc("probe",{},unknownOptions);', null],
+  ['const opts={get:unknownValue}; db.rpc("probe",{},opts);', null],
+  ['const opts={get:false}; db.rpc("probe",{},opts);', "POST"],
+  ['const opts={head:true}; db.from("probe").select("*",opts);', "HEAD"],
+  ['const opts={method:"GET"}; db.functions.invoke("probe",opts);', "GET"],
+  ['const value=undefined; db.rpc("probe",{},{get:value});', "POST"],
+  ['db.rpc("probe",{},{get:flag?undefined:null});', "POST"],
+  ['const opts={get:false}; db.rpc("probe",mutate(opts),opts);', null],
+  ['const opts={get:false}; db.rpc("probe",{},opts,mutate(opts));', null],
+  ['const opts={get:false}; use(opts); db.rpc("probe",{},opts);', null],
+  ['const opts={get:false}; function later(){db.rpc("probe",{},opts);}', null],
+  [
+    'const opts={get:false}; for(let i=0;i<2;i++){db.rpc("probe",{},opts);}',
+    null,
+  ],
+  ['function later(){const opts={get:false};db.rpc("probe",{},opts);}', "POST"],
+])(
+  "uses proven call-time SDK options and leaves unresolved writes unknown: %s",
+  (body, expectedMethod) => {
+    const endpoints = sdkEndpoints(
+      'import {createClient} from "@supabase/supabase-js"; const db=createClient("https://project.supabase.co","public-fixture-key");' +
+        body,
+    );
+    expect(endpoints).toHaveLength(1);
+    expect(endpoints[0]!.method ?? null).toBe(expectedMethod);
+  },
+);

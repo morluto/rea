@@ -36,6 +36,7 @@ import {
   semanticDefiniteEffectPrecedesReference,
   semanticEffectTiming,
   semanticBindingEffectFollowsRead,
+  semanticBindingPrecedesInvocation,
   semanticReadPrecedesEffectWithinActivation,
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
@@ -1285,18 +1286,45 @@ export const applySemanticBindingReferenceEffects = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
   capturePoint: t.Node | undefined,
+  beforeInvocation?: t.CallExpression | t.OptionalCallExpression,
 ): JavaScriptSemanticValue => {
+  const beforeCall =
+    beforeInvocation !== undefined &&
+    semanticBindingPrecedesInvocation(
+      binding,
+      beforeInvocation,
+      state.parentsByNode,
+    );
   let projected = invalidateSemanticMutationPaths(
     value,
     binding.memberWrites
       .filter(({ node }) =>
-        observesCapturedWrite(binding, capturePoint, node, state),
+        beforeCall && node !== undefined
+          ? !semanticBindingEffectFollowsRead(
+              binding,
+              beforeInvocation!,
+              node,
+              state.parentsByNode,
+            )
+          : observesCapturedWrite(binding, capturePoint, node, state),
       )
       .map(({ path }) => path),
   );
   for (const escape of binding.escapedPaths) {
     // Escapes only invalidate object references; other lattice values survive.
     if (projected.status !== "object" && projected.status !== "array") break;
+    if (
+      beforeCall &&
+      (escape.node === beforeInvocation ||
+        (escape.node !== undefined &&
+          semanticBindingEffectFollowsRead(
+            binding,
+            beforeInvocation!,
+            escape.node,
+            state.parentsByNode,
+          )))
+    )
+      continue;
     if (
       !observesCapturedEscape(
         binding,
