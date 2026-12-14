@@ -412,7 +412,7 @@ it.each([false, true])(
         expect(scope.hasPending).toBe(true);
         expect(scope.root?.handle.fd).toBeGreaterThanOrEqual(0);
         await scope.retryCleanup();
-        expect(failure.cleanupLeases[0]?.released).toBe(true);
+        expect(failure.cleanupLeases?.[0]?.released).toBe(true);
       }
       expect(scope.closeCalls).toBe(2);
       expect(scope.root?.handle.fd).toBe(-1);
