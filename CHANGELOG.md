@@ -4,7 +4,7 @@
 
 ### Features
 
-- Inspect and search raw file offsets offline, retaining observed matches and unknown context when a later read or cancellation interrupts the search. [#8879](https://github.com/morluto/rea/pull/8879). Thanks @Ercaner1988.
+- Inspect and search raw file offsets offline, retaining observed matches and unknown context when a later read or cancellation interrupts the search. [#8879](https://github.com/morluto/rea/pull/8879). Thanks @Ercaner1988. Preserve completed byte observations when final file checks fail.
 
 - Inspect Amiga Hunk load files and extract stored code/data offline, preserving later hunks across file-level debug records. [#14932](https://github.com/morluto/rea/pull/14932). Thanks @mvanhorn.
 

@@ -83,7 +83,9 @@ it("reports surrounding hex lines at their absolute offsets", async () => {
       pattern: "50 45 00 00",
       context_lines: 1,
     });
-    const lines = report.matches[0]!.context.split("\n");
+    const context = report.matches[0]?.context;
+    if (typeof context !== "string") throw new Error("Expected match context");
+    const lines = context.split("\n");
     expect(lines.map((line) => line.slice(0, 8))).toEqual([
       "00000060",
       "00000070",
@@ -99,9 +101,10 @@ it("reports surrounding hex lines at their absolute offsets", async () => {
       max_matches: 1,
       context_lines: 3,
     });
-    expect(first.matches[0]?.context.split("\n")[0]?.slice(0, 8)).toBe(
-      "00000000",
-    );
+    const firstContext = first.matches[0]?.context;
+    if (typeof firstContext !== "string")
+      throw new Error("Expected match context");
+    expect(firstContext.split("\n")[0]?.slice(0, 8)).toBe("00000000");
   } finally {
     await service.close();
   }
@@ -835,6 +838,84 @@ describe.each(["read-failure", "cancel", "context-failure"] as const)(
             expect(result.error._tag).toBe("AnalysisCancelledError");
             expect(result.error.cause).toBe(reason);
           }
+          failClose = false;
+          await service.close();
+          expect(result.error.cleanupIncomplete).toBe(false);
+          expect(result.error.partialObservation).toBe(evidence);
+        } finally {
+          failClose = false;
+          await service.close();
+        }
+      },
+    );
+  },
+);
+
+describe.each(["final-stat", "cancel"] as const)(
+  "completed inspection after %s",
+  (mode) => {
+    it.each([false, true])(
+      "retains completed bytes through final checks (close fails: %s)",
+      async (closeFails) => {
+        const path = await fileWith("rea-raw-final-check-", 16, [
+          [4, [0, 1, 2, 3, 4, 5, 6, 7]],
+        ]);
+        const controller = new AbortController();
+        const reason = { request: "stop after completed read" };
+        const failure = new Error("final stat failed");
+        let failClose = closeFails;
+        const service = new RawBytesService({
+          stat,
+          open: async (...args) => {
+            const file = await open(...args);
+            const metadata = await file.stat({ bigint: true });
+            const read = file.read.bind(file);
+            const close = file.close.bind(file);
+            let readCompleted = false;
+            vi.spyOn(file, "read").mockImplementation(async (...readArgs) => {
+              const result = await read(...readArgs);
+              if (!readCompleted) {
+                readCompleted = true;
+                if (mode === "final-stat")
+                  vi.spyOn(file, "stat").mockRejectedValueOnce(failure);
+                else
+                  vi.spyOn(file, "stat").mockImplementationOnce(async () => {
+                    controller.abort(reason);
+                    return metadata;
+                  });
+              }
+              return result;
+            });
+            vi.spyOn(file, "close").mockImplementation(async () => {
+              if (failClose) throw new Error("close still owned");
+              await close();
+            });
+            return file;
+          },
+        });
+        try {
+          const result = await service.inspect(
+            { path, offset: 4, length: 8 },
+            { signal: controller.signal },
+          );
+          if (result.ok) throw new Error("Expected finalization failure");
+          const evidence = result.error.partialObservation;
+          const report = inspectRawBytesSchema.parse(
+            parseEvidence(evidence).normalized_result,
+          );
+          expect(report).toMatchObject({
+            artifact: { path, bytes: 16 },
+            window: { offset: 4, length: 8 },
+            data_hex: "0001020304050607",
+          });
+          const primary = result.error.cleanupPrimary ?? result.error;
+          expect(primary._tag).toBe(
+            mode === "cancel"
+              ? "AnalysisCancelledError"
+              : "AnalysisOutputError",
+          );
+          expect(primary.cause).toBe(mode === "cancel" ? reason : failure);
+          expect(result.error.cleanupIncomplete).toBe(closeFails);
           failClose = false;
           await service.close();
           expect(result.error.cleanupIncomplete).toBe(false);

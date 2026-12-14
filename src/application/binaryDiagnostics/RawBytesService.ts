@@ -417,6 +417,7 @@ export class RawBytesService {
               observePartial = observe;
             },
           );
+          observePartial = () => result;
           if (
             !sameRegularFileState(initial, await file.stat({ bigint: true })) ||
             !sameRegularFileState(

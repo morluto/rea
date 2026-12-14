@@ -1,3 +1,4 @@
+// distinct-adapter: CLI checks path/flag forwarding and exit status; MCP checks advertised annotations and structured errors.
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { expect } from "vitest";
@@ -106,10 +107,13 @@ cliTest(
       next_offset: 192,
     });
     expect(
-      page.matches.map(({ offset, context }) => ({
-        offset,
-        lines: context.split("\n").map((line) => line.split(":", 1)[0]),
-      })),
+      page.matches.map(({ offset, context }) => {
+        if (context === null) throw new Error("Expected match context");
+        return {
+          offset,
+          lines: context.split("\n").map((line) => line.split(":", 1)[0]),
+        };
+      }),
     ).toEqual([{ offset: 120, lines: ["00000060", "00000070", "00000080"] }]);
   },
 );

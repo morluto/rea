@@ -1,9 +1,16 @@
 import { expect, it } from "vitest";
 
-import { toolContract } from "../toolContracts.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "./binaryDiagnosticsToolContracts.js";
 
-const inspect = toolContract("inspect_raw_bytes");
-const search = toolContract("search_raw_bytes");
+const contractNamed = (name: "inspect_raw_bytes" | "search_raw_bytes") => {
+  const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
+    (candidate) => candidate.name === name,
+  );
+  if (contract === undefined) throw new Error("Expected raw-byte contract");
+  return contract;
+};
+const inspect = contractNamed("inspect_raw_bytes");
+const search = contractNamed("search_raw_bytes");
 
 it("explains the difference between a raw file offset and a program memory address", () => {
   for (const contract of [inspect, search]) {
