@@ -63,6 +63,7 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
     script,
     snapshot: { name: "capture", contents: "existing" },
     diskFullMessage: "No space left on device",
+    probeArguments: ["plugins"],
   });
   const provider = new TsharkCaptureProvider(
     {
