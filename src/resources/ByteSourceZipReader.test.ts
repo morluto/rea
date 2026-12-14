@@ -7,7 +7,9 @@ it("keeps ZIP source EOF clamping distinct from an out-of-range offset", async (
     bufferByteSource(Buffer.from([1, 2, 3, 4])),
     "/sample.zip",
   );
-  expect(await reader.readUint8Array(2, 4)).toEqual(Buffer.from([3, 4]));
+  expect(
+    Buffer.from(await reader.readUint8Array(2, 4)).equals(Buffer.from([3, 4])),
+  ).toBe(true);
   expect(await reader.readUint8Array(4, 4)).toHaveLength(0);
   await expect(reader.readUint8Array(5, 1)).rejects.toMatchObject({
     reason: "malformed",
