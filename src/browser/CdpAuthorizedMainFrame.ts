@@ -2,7 +2,7 @@ import type { BrowserObservationOperation } from "../domain/browserObservationEr
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import {
   cdpOriginScopeRefusal,
-  formatObservedScopeUrl,
+  type CdpScopeRefusalFrame,
 } from "./CdpOriginScopeError.js";
 import type { CdpConnection } from "./CdpConnection.js";
 import { classifyCdpFrameUrl } from "./CdpCaptureDocuments.js";
@@ -36,7 +36,7 @@ export const authorizedMainFrame = async ({
   initial,
   document,
 }: AuthorizedMainFrameOptions): Promise<CdpFrameTree> => {
-  let lastObservedUrl: string | undefined;
+  let frame: CdpScopeRefusalFrame | undefined;
   for (let attempt = 0; attempt < 80; attempt += 1) {
     const tree =
       attempt === 0 && initial !== undefined
@@ -48,14 +48,14 @@ export const authorizedMainFrame = async ({
         throw new BrowserObservationError(operation, "target_changed");
     }
     const observed = tree.root.url;
-    lastObservedUrl =
-      observed.kind === "missing" ? undefined : observed.scopeUrl;
+    frame = {
+      allowedOrigins,
+      observedUrl: observed.kind === "missing" ? undefined : observed.scopeUrl,
+      unreachableUrl: tree.root.unreachableUrl,
+    };
     const facts = classifyCdpFrameUrl(observed, allowedOrigins);
     if (facts.scope === "outside_policy")
-      throw cdpOriginScopeRefusal(operation, {
-        observedUrl: lastObservedUrl,
-        unreachableUrl: tree.root.unreachableUrl,
-      });
+      throw cdpOriginScopeRefusal(operation, { frame });
     if (facts.scope === "approved" && observed.kind === "invalid_fragment")
       throw new BrowserObservationError(operation, "protocol_error");
     if (facts.url !== undefined) return tree;
@@ -63,10 +63,5 @@ export const authorizedMainFrame = async ({
     // Keep the bounded startup retry even when the fragment is malformed.
     await delayWithCancellation(25, operation, signal);
   }
-  throw new BrowserObservationError(operation, "target_not_allowed", {
-    detail:
-      lastObservedUrl !== undefined
-        ? `The current document (${formatObservedScopeUrl(lastObservedUrl)}) did not enter the permitted HTTP(S) origin scope.`
-        : "The current document did not report a URL in the permitted HTTP(S) origin scope.",
-  });
+  throw cdpOriginScopeRefusal(operation, { frame });
 };

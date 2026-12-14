@@ -85,11 +85,14 @@ export const captureCdpScreenshot = async (
     beforeFacts.scope === "unsupported"
   )
     throw cdpOriginScopeRefusal(screenshotOperation, {
-      observedUrl:
-        beforeObservation.kind === "missing"
-          ? undefined
-          : beforeObservation.scopeUrl,
-      unreachableUrl: before.root.unreachableUrl,
+      frame: {
+        allowedOrigins: origins,
+        observedUrl:
+          beforeObservation.kind === "missing"
+            ? undefined
+            : beforeObservation.scopeUrl,
+        unreachableUrl: before.root.unreachableUrl,
+      },
     });
   if (beforeObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
@@ -119,7 +122,10 @@ export const captureCdpScreenshot = async (
       throw new BrowserObservationError(screenshotOperation, "target_changed");
     if (navigation.leftScope)
       throw cdpOriginScopeRefusal(screenshotOperation, {
-        observedUrl: navigation.leftScopeUrl,
+        frame: {
+          allowedOrigins: origins,
+          observedUrl: navigation.leftScopeUrl,
+        },
       });
     if (navigation.invalidIdentity)
       throw new BrowserObservationError(screenshotOperation, "protocol_error");
@@ -191,11 +197,14 @@ export const captureCdpScreenshot = async (
     afterFacts.scope === "unsupported"
   )
     throw cdpOriginScopeRefusal(screenshotOperation, {
-      observedUrl:
-        afterObservation.kind === "missing"
-          ? undefined
-          : afterObservation.scopeUrl,
-      unreachableUrl: after.root.unreachableUrl,
+      frame: {
+        allowedOrigins: origins,
+        observedUrl:
+          afterObservation.kind === "missing"
+            ? undefined
+            : afterObservation.scopeUrl,
+        unreachableUrl: after.root.unreachableUrl,
+      },
     });
   if (afterObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
