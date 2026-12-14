@@ -678,8 +678,8 @@ it.each([
     args: { select: "*" },
     failedFirst: false,
   },
-  { path: "/api/items", tool: "get_api_items", args: {}, failedFirst: true },
-  { path: "/api/items", tool: "get_api_items", args: {}, failedFirst: false },
+  { path: "/api/items", tool: "get_items", args: {}, failedFirst: true },
+  { path: "/api/items", tool: "get_items", args: {}, failedFirst: false },
 ])(
   "serves a successful checked list for $path when failedFirst=$failedFirst",
   ({ path, tool, args, failedFirst }) => {
