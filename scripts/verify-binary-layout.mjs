@@ -1347,7 +1347,21 @@ try {
           assert.equal(error.details.reported_limits, null);
           assert.ok(JSON.stringify(error).includes("limit report unavailable"));
         }
-        assert.ok(error.remediation.action.includes("file-size"));
+        const selectedLimit = error.details.limit;
+        if (selectedLimit !== undefined) {
+          assert.equal(selectedLimit.control_kind, "parameter");
+          assert.equal(selectedLimit.parameter, "producer_limits.file_bytes");
+          assert.equal(selectedLimit.applies_at, "next_call");
+          assert.ok(
+            error.remediation.action.includes(
+              selectedLimit.cli_flag ?? selectedLimit.parameter,
+            ),
+          );
+        } else {
+          assert.ok(error.remediation.action.includes("file-size"));
+          assert.ok(error.remediation.action.includes("signal alone"));
+          assert.ok(JSON.stringify(error).includes("SIGXFSZ"));
+        }
         cases++;
       }
       assert.deepEqual(await readFile(sectionHeavyPath), sectionHeavy);
