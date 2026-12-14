@@ -363,8 +363,7 @@ export const supportsPostgrestFilter = (
     !known.some(
       (value) => typeof value === "number" && !Number.isInteger(value),
     ) &&
-    filter.operator !== "like" &&
-    filter.operator !== "ilike"
+    !("tokens" in filter)
   ) {
     const targets = filter.operator === "in" ? filter.values : [filter.value];
     if (targets.some((value) => !/^[+-]?\d+$/u.test(value.trim())))
