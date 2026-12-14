@@ -1,4 +1,5 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
+import { projectRokuPackageView } from "./rokuPackageView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -255,6 +256,7 @@ const retainedViewProjectors: {
   recover_protobuf_descriptors: projectProtobufDescriptorsView,
   inventory_managed_features: projectManagedFeatureInventoryView,
   inspect_oci_image_layout: projectOciImageLayoutView,
+  inspect_roku_package: projectRokuPackageView,
   frida_session_status: projectFridaSessionStatusView,
   gdb_console: projectCommandObservationView,
   inspect_with_objdump: projectCommandObservationView,
