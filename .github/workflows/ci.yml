@@ -839,8 +839,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        uses: ./.github/actions/npm-cache
+      - run: npm ci --omit=dev --omit=optional --ignore-scripts
       - name: Verify fixtures from a clean checkout
         run: npm run verify:fixtures
+      - name: Verify a rebuild preserves caller files
+        shell: bash
+        run: |
+          printf '%s\n' 'keep this file' > build/conformance/user-notes.txt
+          printf '%s\n' '{}' > build/conformance/manifest.json
+          npm run verify:fixtures
+          test "$(cat build/conformance/user-notes.txt)" = 'keep this file'
 
   windows-native-build:
     name: Build bundled Windows x64 native controls
