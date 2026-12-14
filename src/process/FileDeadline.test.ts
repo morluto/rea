@@ -59,3 +59,33 @@ it("rearms an early timer and interrupts stalled work at the deadline", async ()
     vi.useRealTimers();
   }
 });
+
+it("interrupts all live steps after earlier file steps finish", async () => {
+  const owner = new AbortController();
+  const task = fileDeadline(owner.signal, undefined);
+  try {
+    await task.run(async () => "done");
+    const stall = () => new Promise<void>(() => {});
+    const first = task.run(stall);
+    const second = task.run(stall);
+    owner.abort();
+    const stopped = { status: "interrupted", by: "cancellation" };
+    expect(await Promise.all([first, second])).toEqual([stopped, stopped]);
+  } finally {
+    task.release();
+  }
+});
+
+it("observes cancellation inside the step factory", async () => {
+  const owner = new AbortController();
+  const task = fileDeadline(owner.signal, undefined);
+  try {
+    const result = await task.run(() => {
+      owner.abort();
+      return new Promise<void>(() => {});
+    });
+    expect(result).toEqual({ status: "interrupted", by: "cancellation" });
+  } finally {
+    task.release();
+  }
+});
