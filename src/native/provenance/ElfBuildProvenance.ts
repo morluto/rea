@@ -1,3 +1,8 @@
+import {
+  visitArmAttributeSubsections,
+  visitAeabiScopes,
+} from "../../domain/armAttributeFraming.js";
+import { ok } from "../../domain/result.js";
 import { readLeb128, ULEB64 } from "../../domain/leb128.js";
 import { elfSectionFitsFile } from "../../domain/native/elfImage.js";
 import {
@@ -522,31 +527,26 @@ const readAeabiSubsection = (
   end: number,
 ): boolean => {
   let readFileScope = false;
-  let inner = start;
-  while (inner < end) {
-    const scope = new AttributeCursor(bytes, inner, end);
-    const tag = scope.uleb();
-    if (scope.at + 4 > end)
-      throw truncatedInput(
-        ATTRIBUTES_FORMAT,
-        "Attribute scope header is truncated",
-        {
-          offset: scope.at,
-        },
-      );
-    const size = u32(scope.at);
-    const scopeEnd = inner + size;
-    if (size < 5 || scopeEnd > end)
-      throw malformedInput(
-        ATTRIBUTES_FORMAT,
-        `Attribute scope at file offset ${String(inner)} declares size ${String(size)} past the subsection`,
-      );
-    if (tag === 1) {
-      readFileAttributes(bytes, scope.at + 4, scopeEnd, sink);
-      readFileScope = true;
-    }
-    inner = scopeEnd;
-  }
+  const framed = visitAeabiScopes(
+    start,
+    end,
+    {
+      u32,
+      uleb: (at, scopeEnd) => {
+        const cursor = new AttributeCursor(bytes, at, scopeEnd);
+        const value = cursor.uleb();
+        return { value, next: cursor.at };
+      },
+    },
+    ({ scope, start: attributesStart, end: scopeEnd }) => {
+      if (scope === 1) {
+        readFileAttributes(bytes, attributesStart, scopeEnd, sink);
+        readFileScope = true;
+      }
+      return ok(undefined);
+    },
+  );
+  if (!framed.ok) throw malformedInput(ATTRIBUTES_FORMAT, framed.error);
   return readFileScope;
 };
 
@@ -579,35 +579,22 @@ const readArmAttributesSection = (
     ATTRIBUTES_FORMAT,
   );
   const u32 = (at: number) => reader.u32(at);
-  if (bytes[section.offset] !== 0x41)
-    return provenanceStatus(
-      "arm_attributes",
-      "malformed",
-      "The section does not start with format version 'A'.",
-    );
-  let at = section.offset + 1;
   let readAny = false;
   try {
-    while (at + 4 <= end) {
-      const length = u32(at);
-      if (length < 5 || at + length > end)
-        throw malformedInput(
-          ATTRIBUTES_FORMAT,
-          `Subsection at file offset ${String(at)} declares length ${String(length)} past the section`,
-        );
-      const vendor = new AttributeCursor(bytes, at + 4, at + length);
-      if (vendor.ntbs() === "aeabi")
-        readAny =
-          readAeabiSubsection({ bytes, u32, sink }, vendor.at, at + length) ||
-          readAny;
-      at += length;
-    }
-    if (at !== end)
-      throw truncatedInput(
-        ATTRIBUTES_FORMAT,
-        `${String(end - at)} trailing bytes at file offset ${String(at)} cannot hold a subsection header`,
-        { offset: at },
-      );
+    const framed = visitArmAttributeSubsections(
+      bytes,
+      section.offset,
+      end,
+      u32,
+      ({ vendor, start, end: subsectionEnd }) => {
+        if (vendor === "aeabi")
+          readAny =
+            readAeabiSubsection({ bytes, u32, sink }, start, subsectionEnd) ||
+            readAny;
+        return ok(undefined);
+      },
+    );
+    if (!framed.ok) throw malformedInput(ATTRIBUTES_FORMAT, framed.error);
   } catch (cause: unknown) {
     return provenanceStatus("arm_attributes", "malformed", errorMessage(cause));
   }

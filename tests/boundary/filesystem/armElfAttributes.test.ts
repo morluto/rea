@@ -1,3 +1,7 @@
+import {
+  armAttributeScopeCases,
+  armAttributeScopes,
+} from "../../fixtures/armAttributeScopes.js";
 import { expect, it, vi } from "vitest";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -607,3 +611,24 @@ it.each([
     );
   },
 );
+
+it.each(armAttributeScopeCases)(
+  "validates $name before admitting the architecture",
+  async ({ valid, tail }) => {
+    const target = await resolveArm(armFixture(armAttributeScopes(tail)));
+    if (target.format !== "elf") throw new Error("Expected an ELF target");
+    expect(target.arm.cpuArch).toBe(valid ? 10 : null);
+    expect(target.arm.cpuArchProfile).toBe(valid ? "A" : null);
+  },
+);
+
+it("invalidates the architecture when a later vendor is malformed", async () => {
+  const attributes = Buffer.concat([
+    armAttributeScopes([]),
+    Buffer.from([8, 0, 0, 0, 98, 97, 100, 33]),
+  ]);
+  const target = await resolveArm(armFixture(attributes));
+  if (target.format !== "elf") throw new Error("Expected an ELF target");
+  expect(target.arm.cpuArch).toBeNull();
+  expect(target.arm.cpuArchProfile).toBeNull();
+});

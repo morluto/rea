@@ -1,3 +1,7 @@
+import {
+  armAttributeScopeCases,
+  armAttributeScopes,
+} from "../../../tests/fixtures/armAttributeScopes.js";
 import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -612,4 +616,50 @@ it("counts shared physical ELF metadata once without hiding unreadable siblings"
   expect(source(report, "elf_comment")?.status).toBe("not_examined");
   expect(source(report, "arm_attributes")?.status).toBe("malformed");
   expect(report.coverage.status).toBe("partial");
+});
+
+describe("shared AEABI framing", () => {
+  it.each(armAttributeScopeCases)(
+    "preserves earlier facts and reports $name coverage",
+    ({ valid, tail }) => {
+      const report = read(
+        elfProvenanceFixture([
+          {
+            name: ".ARM.attributes",
+            type: 0x70000003,
+            data: armAttributeScopes(tail),
+          },
+        ]),
+      );
+      expect(source(report, "arm_attributes")?.status).toBe(
+        valid ? "read" : "malformed",
+      );
+      expect(
+        report.findings
+          .filter((row) => row.source === "arm_attributes")
+          .map((row) => [row.name, row.value]),
+      ).toEqual([
+        ["Tag_CPU_arch", "10"],
+        ["Tag_CPU_arch_profile", "65"],
+      ]);
+    },
+  );
+
+  it("keeps a readable vendor's facts when a later vendor is malformed", () => {
+    const attributes = Buffer.concat([
+      armAttributeScopes([]),
+      Buffer.from([8, 0, 0, 0, 98, 97, 100, 33]),
+    ]);
+    const report = read(
+      elfProvenanceFixture([
+        { name: ".ARM.attributes", type: 0x70000003, data: attributes },
+      ]),
+    );
+    expect(source(report, "arm_attributes")?.status).toBe("malformed");
+    expect(
+      report.findings.some(
+        (row) => row.name === "Tag_CPU_arch" && row.value === "10",
+      ),
+    ).toBe(true);
+  });
 });
