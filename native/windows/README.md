@@ -231,7 +231,7 @@ Windows adapter uses that fact with numeric sharing/lock codes 32/33 to retain
 a retryable private-runtime failure, including after successful native
 authority caching. Missing allocation evidence, other codes, and opaque error
 text do not establish a safe retry. Analysis errors propagate the producer's
-retry disposition through JavaScript, source-map and WABT workflows; transient
+retry disposition through JavaScript, source-map and wasm-tools workflows; transient
 failures report `category: unavailable` and retain the original reason.
 Incomplete cleanup blocks an operation retry until its owned resources settle.
 The close-stage retry is separate from allocation and analysis retries: it

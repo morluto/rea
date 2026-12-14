@@ -257,7 +257,7 @@ explicit path or endpoint and do not need it.
   Evidence limits. Use a summary and retained views for large results where
   supported.
 
-  - WebAssembly with WABT. `inspect_wasm_artifact`.
+  - WebAssembly with wasm-tools. `inspect_wasm_artifact`.
     [WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md).
   - APK signing declarations. `inspect_apk_signature`.
     [APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md).
