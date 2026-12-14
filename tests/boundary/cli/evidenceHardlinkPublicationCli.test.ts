@@ -69,6 +69,9 @@ cliTest.for([
     expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({
       hardlink_failure: code,
     });
-    expect((await readdir(root)).sort()).toEqual(["marker.json", "source.json"]);
+    expect((await readdir(root)).sort()).toEqual([
+      "marker.json",
+      "source.json",
+    ]);
   },
 );
