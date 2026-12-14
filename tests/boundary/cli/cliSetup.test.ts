@@ -320,7 +320,7 @@ describe("manual connector approval", () => {
       const { home, environment } = await manualConnectorFixture();
       const { output, exitCode } = await runSetupInTty(
         home,
-        ["--client", "grok_bot"],
+        ["--quick", "--client", "grok_bot"],
         approved,
         environment,
       );
@@ -500,7 +500,7 @@ describe("TTY setup dry run", () => {
     const home = await createTestTempDirectory("rea-cli-setup-scoped-");
     const { output } = await runSetupInTty(
       home,
-      ["--client", "codex", "--skill=false"],
+      ["--quick", "--client", "codex", "--skill=false"],
       false,
     );
 
