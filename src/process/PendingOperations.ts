@@ -50,7 +50,7 @@ export class PendingOperations<Key, Value> {
         options.timeoutMs < 0 ||
         options.timeoutMs > MAX_NODE_TIMER_DELAY_MS)
     )
-      throw new RangeError("Pending operation timeout is outside the timer range");
+      throw new RangeError("Invalid pending operation timeout");
 
     return new Promise((resolve, reject) => {
       const onAbort =

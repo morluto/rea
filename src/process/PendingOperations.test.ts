@@ -1,6 +1,6 @@
-import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { getEventListeners } from "node:events";
 import { expect, it, vi } from "vitest";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { PendingOperations } from "./PendingOperations.js";
 
 it("drains every pending reply even if one failure projection throws", async () => {
