@@ -26,9 +26,11 @@ are the size in longwords.
 Each hunk is then a block: `HUNK_CODE` (`0x3E9`), `HUNK_DATA` (`0x3EA`) or
 `HUNK_BSS` (`0x3EB`), followed by relocation tables (`HUNK_RELOC32`,
 `HUNK_RELOC32SHORT`, `HUNK_DREL32`), optional `HUNK_SYMBOL` and `HUNK_DEBUG`
-blocks, and `HUNK_END`. Bits 29-31 on a block type (advisory, chip, fast) are
-masked, so the type is still recognized. Load-file memory comes from the
-header size word, not from those bits. In a load file, `HUNK_DREL32`
+blocks, and `HUNK_END`. Memory bits 30-31 are ignored when identifying a
+load-file block; load-file memory comes from the header size word. Bit 29
+marks an advisory record: its length-prefixed opaque payload is skipped
+without consuming a hunk, even when the remaining bits name a code block.
+Bounded file-level `HUNK_DEBUG` records are also accepted between hunks. In a load file, `HUNK_DREL32`
 (`0x3F7`) uses the same 16-bit count, target and offset words as
 `HUNK_RELOC32SHORT`, padded to a longword. The kind stays `drel32`.
 `HUNK_RELOC32` uses 32-bit words.
@@ -123,7 +125,7 @@ Anything else leaves coverage `unknown` and keeps the facts that still hold:
 - trailing bytes after the last hunk;
 - a header problem (first hunk after last, a block past the listed hunks, or
   the file ending before every listed hunk);
-- a relocation, symbol, debug or end block with no open hunk.
+- a relocation, symbol or end block with no open hunk.
 
 ## What this does not do
 

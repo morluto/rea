@@ -1205,8 +1205,10 @@ it("skips advisory records without consuming or changing hunks", () => {
       expect(file.entries).toHaveLength(1);
       const entry = file.entries[0];
       expect(
-        bytes.subarray(entry?.byteOffset, (entry?.byteOffset ?? 0) + 4),
-      ).toEqual(CODE);
+        bytes
+          .subarray(entry?.byteOffset, (entry?.byteOffset ?? 0) + 4)
+          .equals(CODE),
+      ).toBe(true);
       expect(file.hunks[0]?.debug).toBe(false);
     }
     const object = Buffer.concat([
