@@ -83,6 +83,7 @@ export const resolveUvPythonPath = (
     const output = execFileSync(uvBinary, ["python", "find"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      killSignal: "SIGKILL",
       timeout: timeout.data,
       env: environment as NodeJS.ProcessEnv,
     }).trim();

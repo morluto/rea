@@ -102,7 +102,7 @@ it("uses the default deadline and permits a slower successful lookup when raised
   expect(execution.run).toHaveBeenLastCalledWith(
     process.execPath,
     ["python", "find"],
-    expect.objectContaining({ timeout: 8_000 }),
+    expect.objectContaining({ timeout: 8_000, killSignal: "SIGKILL" }),
   );
 });
 
@@ -139,3 +139,48 @@ it("bypasses discovery for an explicit interpreter", () => {
   expect(execution.find).not.toHaveBeenCalled();
   expect(execution.run).not.toHaveBeenCalled();
 });
+
+it.skipIf(process.platform === "win32")(
+  "terminates discovery when its process ignores SIGTERM",
+  async () => {
+    const { execFileSync } =
+      await vi.importActual<typeof import("node:child_process")>(
+        "node:child_process",
+      );
+    execution.find.mockReturnValue(process.execPath);
+    let output = "";
+    let terminationSignal: string | null | undefined;
+    execution.run.mockImplementation((_path, _args, options) => {
+      try {
+        return execFileSync(
+          process.execPath,
+          [
+            "-e",
+            "process.on('SIGTERM',()=>{});process.stdout.write('ready\\n');setTimeout(()=>{process.stdout.write('late\\n');process.exit(0)},2000)",
+          ],
+          options,
+        );
+      } catch (cause: unknown) {
+        if (
+          typeof cause === "object" &&
+          cause !== null &&
+          "signal" in cause &&
+          (typeof cause.signal === "string" || cause.signal === null)
+        )
+          terminationSignal = cause.signal;
+        if (typeof cause === "object" && cause !== null && "stdout" in cause) {
+          if (typeof cause.stdout === "string") output = cause.stdout;
+          else if (Buffer.isBuffer(cause.stdout))
+            output = cause.stdout.toString();
+        }
+        throw cause;
+      }
+    });
+    expect(resolveUvPythonPath({}, process.platform, 750)).toEqual({
+      ok: false,
+      error: { kind: "timeout", timeoutMs: 750 },
+    });
+    expect(output).toContain("ready");
+    expect(terminationSignal).toBe("SIGKILL");
+  },
+);
