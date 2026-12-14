@@ -510,17 +510,19 @@ are not inspected. See
 ## YARA rule matches
 
 Use `inspect_yara_matches` when the caller supplies YARA rule files and asks
-which rules match one explicit local file. It runs the installed `yara` command
-(`REA_YARA_COMMAND` or `yara` on `PATH`) with an argument list, never a shell,
+which rules match one explicit local file. It runs the installed YARA command
+(`REA_YARA_COMMAND`, else `yara`, else YARA-X `yr` on `PATH`; `implementation`
+says which) with an argument list, never a shell,
 and needs no `open_binary`. REA ships no rules and downloads nothing; do not
 write or fetch rules unless asked. The CLI equivalent is
 `inspect-yara-matches PATH --rule-paths RULE`. Cite the file SHA-256 and each
 rule file SHA-256 with the matched rules, tags, meta, and string offsets.
-`data` is yara's display text; read `length` bytes at `file_offset` for exact
+`data` is the implementation's display text; read `length` bytes at `file_offset` for exact
 bytes. `coverage.status: "partial"` means string matches beyond `max_matches`
 are counted but unlisted; raise `max_matches` to list them. A compile error is
 `invalid_request` naming the rule file; fix the rule rather than retrying. A
-missing command is `capability_unavailable`. Absent rules did not match; that
+missing command is `capability_unavailable`; a yr scan error fails the call
+rather than returning partial matches. Absent rules did not match; that
 says nothing about why. See
 [YARA rule matches](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
 
