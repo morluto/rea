@@ -97,16 +97,18 @@ without executing tests or building. A missing Git base reports how to fetch
 it or select another revision.
 
 Source typechecking needs no compiled runtime or generated test metadata.
-Typecheck, runtime compilation, and Frida binding verification share
-`scripts/run-typescript.mjs`. The pinned tsrs package supplies Linux x64/arm64
-(GNU and musl) and macOS x64/arm64 compilers. Windows and other unsupported hosts
-retain the existing stable official TypeScript compiler. Its upstream version
-can differ from tsrs, so both compiler tasks hash the selected package and version
-through `scripts/run-turbo.mjs` before cache lookup. Outputs from different
-compilers occupy different cache entries. Repository npm scripts and focused-test
-preparation use that entrypoint; a raw Turbo compiler task without matching
-identity fails instead of publishing an ambiguous successful cache entry.
-A missing binary on a supported host also fails without silently falling back.
+The `compile` task emits JavaScript with the pinned TypeScript 7 compiler,
+`--noCheck` and LF line endings on every standard build host. It still
+reports syntax errors. Run `npm run typecheck` to check types, including tests
+and scripts. The build alone does not check types. Termux keeps its separate
+TypeScript 5.9 build because TypeScript 7 has no Android binary.
+
+Typechecking and Frida binding verification use `scripts/run-typescript.mjs`.
+The pinned tsrs package checks Linux x64/arm64 (GNU and musl) and macOS
+x64/arm64. Windows and other hosts use the official TypeScript checker.
+`scripts/run-turbo.mjs` resolves the checker before cache lookup. Only the
+`typecheck` task hashes that identity. A missing binary or a raw Turbo
+typecheck with a stale identity still fails.
 
 Development verifiers load their shared command, terminal and file owners from
 source using Node's in-process TypeScript transformation. A single process-lifetime
@@ -772,6 +774,15 @@ then goldens captured from real producers. Keep module tests for distinct
 failures or semantics that stronger workflows cannot reliably reproduce.
 Paths, compiled imports, and suite names do not establish test depth.
 
+Keep one public workflow per feature. When both `<name>Cli.test.ts` and
+`<name>Mcp.test.ts` under `tests/` are needed, explain the adapter-specific
+behavior in either file with a line comment such as
+`// distinct-adapter: CLI checks exit codes while MCP checks session cleanup.`
+The architecture guard matches basenames across directories. After consolidating
+an existing pair or documenting its distinct behavior, run
+`node scripts/verify/architecture-guards.mjs --shrink-baselines` to retire it
+from the baseline.
+
 Prune tests that mirror implementation details or duplicate a stronger claim.
 Before deleting a distinct regression, identify the replacement scenario and
 assertions. Preserve malformed formats, cancellation, cleanup, permissions,
@@ -1326,6 +1337,9 @@ project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
 Source and built blobs have separate labels to prevent merge collisions.
+Fast built-dependent shards log completed module counts and up to five of the
+oldest active files every 30 seconds. Look for `[test-shard]` in an interrupted
+job's log. This progress is available before Vitest writes its blob report.
 Each test job emits a blob report; the merge job produces JUnit and JSON diagnostics, a module timing
 report, plus aggregate coverage during full qualification. It retains available
 reports even when a shard fails, uploads available diagnostics, and writes the
@@ -1439,14 +1453,13 @@ rebuilds misses. A restore prefix with the same platform and toolchain permits
 partial task reuse when one generator's inputs change; Turbo still invalidates
 that generator's entry. Native outputs are not stored in this cache.
 
-The build job stages and uploads `rea-build-cache` when a selected POSIX native
-package, Apple artifact, or reusable provider job consumes it. Portable test
-shards download `rea-test-runtime`. Documentation checks restore the
-cross-run Turbo cache. Windows jobs
-(`windows-curated` and Windows `package-e2e`) compile with `typescript` rather
-than Linux's accelerated `tsrs` checker, so they restore and publish a separate
-Windows `.turbo/cache/` family (`rea-windows-build-v1-Windows-X64-*`, pruned to
-two generations by `cache-retention.mjs`). `windows-native-build` caches
+The build job stages and uploads `rea-build-cache` when a native package,
+Windows curated, Apple artifact or reusable provider job consumes it.
+Portable test shards download `rea-test-runtime`. Documentation checks restore
+the cross-run Turbo cache. Windows package and capability jobs download the
+same portable build as POSIX jobs. Only the Windows capabilities job keeps a
+separate cache for the official compiler's typecheck in
+`.turbo/windows-typecheck/`. `windows-native-build` caches
 cross-compiled MinGW outputs keyed by source/fixture hashes, runner
 `ImageOS`/`ImageVersion`, and UTC date (bounding lifetime to 24 hours so
 upstream toolchain updates refresh daily) while running
