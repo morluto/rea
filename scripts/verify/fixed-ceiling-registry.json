@@ -260,6 +260,13 @@
       "reason": "Token estimation must materialize one complete JSON Lines record as a JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/cutter/CutterBridgeClient.ts": {
+    "\"The Cutter descriptor discovery allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Bounds the descriptor candidates read before a Cutter command can select its session. The discovery count has no runtime control."
+    }
+  },
   "src/deb/DebPackageProvider.ts": {
     "DEB_PACKAGE_FIXED_ALLOWANCES[cause.allowance]": {
       "class": "forwarding",
