@@ -209,7 +209,7 @@ selected by exact category path, or one of its struct, union or enum members
 
 | `source`                | What it reads                                                                                                  |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `listing-typed-data`    | Defined data of the type, or of a type containing it, through Ghidra's defined-data type search                |
+| `listing-typed-data`    | Defined data of the type, or of a type containing it, and incoming references to that data                     |
 | `function-signature`    | Return types, parameters and variables of the type, and field tokens in those functions' decompiled C          |
 | `requested-procedure`   | Field tokens in the decompiled C of the function `procedure` selected when its signature does not use the type |
 | `decompiler-discovered` | Field tokens in the decompiled C of a function examined only because `discover_types` was true                 |
@@ -227,7 +227,7 @@ behavior. Enum members match constant tokens the decompiler typed as the enum.
 Switch case labels on an operand typed as the enum also count. Defined enum
 values are searched for the selected member, including values stored outside
 functions. Signed and unsigned bit-field extractions are reads; memory and
-register bit-field insertions are writes. Incoming listing references use
+register bit-field insertions emitted as named field tokens are writes. Ghidra\ncan lower a struct return to untyped arithmetic without a named field token;\nsuch a field use is not recovered, even when every candidate was examined.\nIncoming listing references use
 Ghidra's read/write flags; an unclassified reference is unknown access, while
 the defined data itself is a declaration. Entry-point metadata without a
 concrete source address is not a reference row.

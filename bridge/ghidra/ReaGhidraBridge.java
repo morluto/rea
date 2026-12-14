@@ -2498,7 +2498,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         result.add("next_cursor", end < ordered.size() ? GSON.toJsonTree(Integer.toString(end)) : JsonNull.INSTANCE);
         result.add("coverage", coverage);
         List<String> limitations = new ArrayList<>(List.of(
-            "Rows come from defined listing data, applied function signatures and variables, and decompiled C of the examined functions. A field access in a function that was not examined, or that the decompiler did not type as the selected type, is not reported; no rows with incomplete coverage is not evidence that nothing uses the type.",
+            "Rows come from defined listing data, applied function signatures and variables, and decompiled C of the examined functions. A field access in a function that was not examined, or that the decompiler did not type as the selected type, is not reported; no rows with incomplete coverage is not evidence that nothing uses the type. Even complete coverage cannot recover field uses lowered to untyped arithmetic instead of named field tokens.",
             "access is read, write or read-write when the field address reaches a LOAD or STORE in the decompiler's p-code; bit-field extraction is read and insertion is write. Other address flows are address-of, typed data, parameters, locals and return types are declaration, and unclassified uses are unknown. It describes this decompilation, not runtime behavior."
         ));
         if (!discover)

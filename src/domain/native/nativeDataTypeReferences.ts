@@ -103,7 +103,7 @@ export const nativeDataTypeReferencesSchema = z
             "The member matched, or the type name for a whole-type use",
           ),
         source: nativeTypeReferenceSourceSchema.describe(
-          "listing-typed-data: defined data; function-signature: a function whose applied signature or variables use the type; requested-procedure: the function procedure selected, examined although its signature does not use the type; decompiler-discovered: a function examined only by type discovery",
+          "listing-typed-data: defined data and incoming references to it; function-signature: a function whose applied signature or variables use the type; requested-procedure: the function procedure selected, examined although its signature does not use the type; decompiler-discovered: a function examined only by type discovery",
         ),
       }),
     ),
