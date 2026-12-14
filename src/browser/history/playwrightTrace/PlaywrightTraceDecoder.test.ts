@@ -1,10 +1,13 @@
+import {
+  playwrightTraceLimits,
+  playwrightTraceSchema,
+} from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { projectAnalysisError } from "../../../domain/analysisErrorProjection.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, open } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { ArtifactResourceScope } from "../../../resources/ArtifactResourceScope.js";
 import { PlaywrightTraceDecoder } from "./PlaywrightTraceDecoder.js";
-import { playwrightTraceSchema } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { playwrightTraceFixture } from "../../../../tests/fixtures/playwrightTrace.js";
 import { createTestTempDirectory } from "../../../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -15,13 +18,24 @@ import { join } from "node:path";
 import { analysisRefusalRemediation } from "../../../domain/analysisRefusal.js";
 import { ZIP_ZSTANDARD_WINDOW_CEILING } from "../../../resources/ZipArtifactReader.js";
 
+const withTraceResources = async (
+  run: (resources: ArtifactResourceScope) => Promise<void>,
+): Promise<void> => {
+  const resources = new ArtifactResourceScope();
+  try {
+    await run(resources);
+  } finally {
+    await resources.close();
+  }
+};
+
 it("imports real v10 recorder text with per-stream identity and resource presence, preserving source bytes", async () => {
   const fixture = await playwrightTraceFixture({ resources: true });
   const bytes = await readFile(fixture.path);
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (!result.ok) throw result.error;
     const report = playwrightTraceSchema.parse(result.value);
@@ -63,9 +77,7 @@ it("imports real v10 recorder text with per-stream identity and resource presenc
       true,
     );
     expect((await readFile(fixture.path)).equals(bytes)).toBe(true);
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 const header =
@@ -92,10 +104,10 @@ it("keeps failed-request status sentinels unknown without losing recorded respon
         .map((row) => JSON.stringify(row))
         .join("\n") + "\n",
   });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (!result.ok) throw result.error;
     const report = playwrightTraceSchema.parse(result.value);
@@ -133,9 +145,7 @@ it("keeps failed-request status sentinels unknown without losing recorded respon
         .filter((row) => row.code === "partial-event")
         .map((row) => row.line),
     ).toEqual([1, 2, 3, 4, 5, 10]);
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 const before =
@@ -156,10 +166,10 @@ it("retains valid siblings of malformed records and exposes exact producer lines
     trace: header + '{"type":"console","text":NaN}\n' + before,
     network: "",
   });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (!result.ok) throw result.error;
     expect(result.value.events).toHaveLength(1);
@@ -173,9 +183,7 @@ it("retains valid siblings of malformed records and exposes exact producer lines
     );
     expect(result.value.source_coverage.interpretation).toBe("partial");
     expect(JSON.stringify(result.value)).not.toContain("u:p@");
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("requires an unambiguous v10 profile for each trace and paired network stream", async () => {
@@ -197,10 +205,10 @@ it("requires an unambiguous v10 profile for each trace and paired network stream
       { path: "duplicate-key.network", contents: network },
     ],
   });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (!result.ok) throw result.error;
     const { events, streams, members, diagnostics, source_coverage } =
@@ -229,9 +237,7 @@ it("requires an unambiguous v10 profile for each trace and paired network stream
       ]),
     );
     expect(source_coverage.interpretation).toBe("partial");
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("refuses other declared trace versions with verified archive identity", async () => {
@@ -240,20 +246,21 @@ it("refuses other declared trace versions with verified archive identity", async
     network: "",
   });
   const bytes = await readFile(fixture.path);
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (result.ok) throw new Error("Expected version refusal");
-    expect(result.error._tag).toBe("AnalysisUnsupportedTargetError");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "unsupported", format: "playwright-trace" },
+    });
     expect(
       playwrightTraceSchema.parse(result.error.partialObservation).artifact
         .sha256,
     ).toBe(createHash("sha256").update(bytes).digest("hex"));
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("preserves opaque pre-cancellation without reading or claiming a source snapshot", async () => {
@@ -264,6 +271,7 @@ it("preserves opaque pre-cancellation without reading or claiming a source snaps
   try {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       "/unused.zip",
+      playwrightTraceLimits(),
       controller.signal,
     );
     if (result.ok) throw new Error("Expected cancellation");
@@ -280,10 +288,10 @@ it("keeps unsafe numeric literals exact instead of rounding recorded times", asy
     header +
     '{"type":"before","callId":"large","class":"Frame","method":"goto","startTime":9007199254740993,"params":{"url":"https://example.test/"}}\n';
   const fixture = await playwrightTraceFixture({ trace, network: "" });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (!result.ok) throw result.error;
     expect(result.value.events[0]?.time).toBeNull();
@@ -291,9 +299,7 @@ it("keeps unsafe numeric literals exact instead of rounding recorded times", asy
       pointer: "/startTime",
       literal: "9007199254740993",
     });
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("refuses oversized physical lines before parsing their representation", async () => {
@@ -306,17 +312,15 @@ it("refuses oversized physical lines before parsing their representation", async
     }) +
     "\n";
   const fixture = await playwrightTraceFixture({ trace, network: "" });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (result.ok) throw new Error("Expected line capacity refusal");
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     expect(resources.hasPending).toBe(false);
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("rejects a sparse over-budget archive before hashing or expansion", async () => {
@@ -324,18 +328,16 @@ it("rejects a sparse over-budget archive before hashing or expansion", async () 
   const file = await open(fixture.path, "r+");
   await file.truncate(256 * 1024 * 1024 + 1);
   await file.close();
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (result.ok) throw new Error("Expected archive admission refusal");
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     expect(result.error.partialObservation).toBeUndefined();
     expect(resources.hasPending).toBe(false);
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("bounds JSON node expansion even when many tokens fit inside a small physical line", async () => {
@@ -347,15 +349,19 @@ it("bounds JSON node expansion even when many tokens fit inside a small physical
     }) +
     "\n";
   const fixture = await playwrightTraceFixture({ trace, network: "" });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (result.ok) throw new Error("Expected node admission refusal");
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     expect(projectAnalysisError(result.error).details).toMatchObject({
-      refusal: { limit: 131072, unit: "parser nodes" },
+      // Parser nodes are facts_bytes / 256, so that field recovers them.
+      limit: {
+        parameter: "trace_limits.facts_bytes",
+        effective_value: 32 * 1024 * 1024,
+      },
       reported_limits: {
         boundary: "parser-nodes",
         maximum: 131072,
@@ -363,9 +369,7 @@ it("bounds JSON node expansion even when many tokens fit inside a small physical
       },
     });
     expect(resources.hasPending).toBe(false);
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("distinguishes ambiguous and missing archive resource references", async () => {
@@ -406,10 +410,10 @@ it("distinguishes ambiguous and missing archive resource references", async () =
   }
   expect(changed).toBe(1);
   await writeFile(fixture.path, bytes);
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const result = await new PlaywrightTraceDecoder(resources).inspect(
       fixture.path,
+      playwrightTraceLimits(),
     );
     if (!result.ok) throw result.error;
     expect(
@@ -442,9 +446,7 @@ it("distinguishes ambiguous and missing archive resource references", async () =
       interpretation: "partial",
       recording_completeness: "unknown",
     });
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("names the ZIP decoder window for a large-window recorder stream", async () => {
@@ -456,9 +458,11 @@ it("names the ZIP decoder window for a large-window recorder stream", async () =
     path,
     zstandardZipFixture(content, { compressed, name: "trace.trace" }),
   );
-  const resources = new ArtifactResourceScope();
-  try {
-    const result = await new PlaywrightTraceDecoder(resources).inspect(path);
+  await withTraceResources(async (resources) => {
+    const result = await new PlaywrightTraceDecoder(resources).inspect(
+      path,
+      playwrightTraceLimits(),
+    );
     if (result.ok) throw new Error("Expected decoder window refusal");
     const projected = projectAnalysisError(result.error);
     expect(projected.code).toBe("resource_constraint");
@@ -475,9 +479,7 @@ it("names the ZIP decoder window for a large-window recorder stream", async () =
         ceiling: ZIP_ZSTANDARD_WINDOW_CEILING,
       }),
     );
-  } finally {
-    await resources.close();
-  }
+  });
 });
 
 it("validates malformed syntax, duplicate keys, and nesting limits inside skipped trace events", async () => {
@@ -504,10 +506,10 @@ it("validates malformed syntax, duplicate keys, and nesting limits inside skippe
     trace: '{"type":"frame-snapshot","snapshot":{"ok":true}}\n' + before,
     network: "",
   });
-  const resources = new ArtifactResourceScope();
-  try {
+  await withTraceResources(async (resources) => {
     const malformedResult = await new PlaywrightTraceDecoder(resources).inspect(
       skippedMalformed.path,
+      playwrightTraceLimits(),
     );
     if (!malformedResult.ok) throw malformedResult.error;
     expect(malformedResult.value.events).toHaveLength(1);
@@ -517,6 +519,7 @@ it("validates malformed syntax, duplicate keys, and nesting limits inside skippe
 
     const dupResult = await new PlaywrightTraceDecoder(resources).inspect(
       skippedDuplicate.path,
+      playwrightTraceLimits(),
     );
     if (!dupResult.ok) throw dupResult.error;
     expect(dupResult.value.events).toHaveLength(1);
@@ -526,12 +529,26 @@ it("validates malformed syntax, duplicate keys, and nesting limits inside skippe
 
     const depthResult = await new PlaywrightTraceDecoder(resources).inspect(
       skippedOverDepth.path,
+      playwrightTraceLimits(),
     );
     if (depthResult.ok) throw new Error("Expected nesting-depth refusal");
     expect(depthResult.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(depthResult.error.limit).toMatchObject({
+      parameter: "trace_limits.nesting_depth",
+      effective_value: 64,
+    });
+    const raisedDepth = await new PlaywrightTraceDecoder(resources).inspect(
+      skippedOverDepth.path,
+      playwrightTraceLimits({ nesting_depth: 66 }),
+    );
+    if (!raisedDepth.ok) throw raisedDepth.error;
+    expect(raisedDepth.value.diagnostics).not.toContainEqual(
+      expect.objectContaining({ code: "malformed-record" }),
+    );
 
     const firstLineResult = await new PlaywrightTraceDecoder(resources).inspect(
       skippedFirstLine.path,
+      playwrightTraceLimits(),
     );
     if (!firstLineResult.ok) throw firstLineResult.error;
     expect(firstLineResult.value.events).toEqual([]);
@@ -541,7 +558,41 @@ it("validates malformed syntax, duplicate keys, and nesting limits inside skippe
         expect.objectContaining({ code: "unknown-stream-version" }),
       ]),
     );
-  } finally {
-    await resources.close();
-  }
+  });
+});
+
+it("projects a deep network record under the raised trace_limits.nesting_depth", async () => {
+  const base = await playwrightTraceFixture();
+  const [first] = base.network.split("\n").filter(Boolean);
+  const record = JSON.parse(first!) as { snapshot: Record<string, unknown> };
+  // An extension nested past the 64-level default, inside an otherwise
+  // ordinary resource snapshot.
+  let deep: unknown = 0;
+  for (let level = 0; level < 66; level++) deep = [deep];
+  record.snapshot._deep = deep;
+  const fixture = await playwrightTraceFixture({
+    trace: base.trace,
+    network: `${JSON.stringify(record)}\n`,
+  });
+  await withTraceResources(async (resources) => {
+    const refused = await new PlaywrightTraceDecoder(resources).inspect(
+      fixture.path,
+      playwrightTraceLimits(),
+    );
+    if (refused.ok) throw new Error("Expected nesting-depth refusal");
+    expect(refused.error.limit).toMatchObject({
+      parameter: "trace_limits.nesting_depth",
+    });
+    const raised = await new PlaywrightTraceDecoder(resources).inspect(
+      fixture.path,
+      playwrightTraceLimits({ nesting_depth: 80 }),
+    );
+    if (!raised.ok) throw raised.error;
+    expect(raised.value.diagnostics).not.toContainEqual(
+      expect.objectContaining({ code: "malformed-record" }),
+    );
+    expect(
+      raised.value.events.filter((event) => event.kind === "network"),
+    ).toHaveLength(1);
+  });
 });

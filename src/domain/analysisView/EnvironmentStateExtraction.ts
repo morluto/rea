@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { StateRecordChronology } from "./StateRecordChronology.js";
 import { jsonByteLength } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -45,6 +46,7 @@ import {
   type StateToolFacts,
   type StateType,
   type StateView,
+  requestLine,
 } from "./environmentStateRules.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import {
@@ -96,9 +98,6 @@ interface ObservedMembership {
   readonly ids: Set<string>;
   capacity: number;
 }
-
-const requestLine = (record: StateRecordFacts): string =>
-  record.path + (record.query ?? "");
 
 /** The member names of the object at a pointer, none when it holds no object. */
 const memberNames = (body: JsonValue, pointer: string): string[] => {
@@ -239,7 +238,12 @@ export class EnvironmentStateExtraction {
     for (const [index, plan] of this.#plans.entries()) {
       const split = withoutVariants(plan, {
         shapeOf: (record) => shapes.get(record.ordinal),
-        queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
+        queryOf: (ordinal) => {
+          const record = this.#byOrdinal.get(ordinal);
+          return record !== undefined && succeeded(record)
+            ? record.query
+            : undefined;
+        },
         position: (ordinal) => this.#chronology.positions.get(ordinal)!,
         retain: (bytes) => this.#retain(bytes),
         checkpoint: () => this.#budget.checkpoint(),
@@ -292,7 +296,12 @@ export class EnvironmentStateExtraction {
             this.#withRequestBody(ordinal, use),
           emptyResponse: (ordinal) => this.#budget.emptyResponse(ordinal),
           retain: (bytes) => this.#retain(bytes),
-          queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
+          queryOf: (ordinal) => {
+            const record = this.#byOrdinal.get(ordinal);
+            return record !== undefined && succeeded(record)
+              ? record.query
+              : undefined;
+          },
         },
       }),
     };
@@ -844,6 +853,12 @@ export class EnvironmentStateExtraction {
       },
       volatileOf: (type) => this.#volatileOf(type),
       idField: (type) => this.#identity.get(type)!.field,
+      queryOf: (ordinal) => {
+        const record = this.#byOrdinal.get(ordinal);
+        return record !== undefined && succeeded(record)
+          ? record.query
+          : undefined;
+      },
     };
   }
 
@@ -859,9 +874,7 @@ export class EnvironmentStateExtraction {
       for (const entity of this.#merged.values()) {
         if (markedDeleted(entity.fields)) continue;
         const key = environmentCollectionKey(entity.type, entity.collection);
-        const members = this.#collections.get(key);
-        if (members === undefined) this.#collections.set(key, [entity]);
-        else members.push(entity);
+        appendToMapList(this.#collections, key, entity);
       }
     }
     return (

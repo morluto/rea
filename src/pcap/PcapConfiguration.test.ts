@@ -13,7 +13,7 @@ import {
   selectWiresharkTool,
   wiresharkExecutableIdentity,
 } from "./PcapConfiguration.js";
-import { parseCapinfosOutput, parseTsharkJsonOutput } from "./PcapOutput.js";
+import { parseCapinfosOutput, prepareTsharkBaseOutput } from "./PcapOutput.js";
 
 describe("resolvePcapTools", () => {
   it("prefers absolute environment paths for both tools", () => {
@@ -161,7 +161,7 @@ describe("locateWiresharkTool", () => {
 });
 
 describe("parseWiresharkVersion", () => {
-  it("admits Wireshark 4.x banners for either tool and rejects other majors", () => {
+  it("admits Wireshark 4.x and 5.x banners for either tool and rejects other majors", () => {
     expect(
       parseWiresharkVersion(
         "\nTShark (Wireshark) 4.6.9 (Git v4.6.9 packaged as 4.6.9-1)\n",
@@ -172,9 +172,25 @@ describe("parseWiresharkVersion", () => {
       parseWiresharkVersion("Capinfos (Wireshark) 4.0.17\n", "capinfos"),
     ).toBe("Capinfos (Wireshark) 4.0.17");
     expect(parseWiresharkVersion("tcpdump 4.99.4\n", "tshark")).toBeNull();
-    expect(() =>
-      parseWiresharkVersion("TShark (Wireshark) 3.6.2\n", "tshark"),
-    ).toThrow(/requires Wireshark 4\.x/u);
+    expect(
+      parseWiresharkVersion(
+        "TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "tshark",
+      ),
+    ).toBe("TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    expect(
+      parseWiresharkVersion(
+        "Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "capinfos",
+      ),
+    ).toBe("Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    for (const banner of [
+      "TShark (Wireshark) 3.6.2\n",
+      "TShark (Wireshark) 6.0.0\n",
+    ])
+      expect(() => parseWiresharkVersion(banner, "tshark")).toThrow(
+        /requires Wireshark 4\.x or 5\.x/u,
+      );
   });
 });
 
@@ -356,9 +372,10 @@ const PARTIAL_TSHARK_JSON = JSON.stringify([
   },
 ]);
 
-describe("parseTsharkJsonOutput", () => {
+describe("prepareTsharkBaseOutput", () => {
   it("projects endpoints, DNS, TLS SNI, protocols, and HTTP URIs", async () => {
-    const result = await parseTsharkJsonOutput(PARTIAL_TSHARK_JSON);
+    const { fallback: result } =
+      await prepareTsharkBaseOutput(PARTIAL_TSHARK_JSON);
     expect(result.endpoints).toEqual(
       expect.arrayContaining([
         { address: "192.168.1.1", port: null, packet_count: 3 },
@@ -398,7 +415,9 @@ describe("parseTsharkJsonOutput", () => {
         },
       },
     }));
-    const result = await parseTsharkJsonOutput(JSON.stringify(packets));
+    const { fallback: result } = await prepareTsharkBaseOutput(
+      JSON.stringify(packets),
+    );
     expect(result.endpoints).toHaveLength(11);
     expect(result.endpointCount).toBe(11); // 10 src + 1 dst
   });
@@ -411,7 +430,7 @@ describe("parseTsharkJsonOutput", () => {
     "[null]",
     '[{"_source":{"layers":{"ip.src":[3]}}}]',
   ])("rejects malformed producer output %s", async (text) => {
-    await expect(parseTsharkJsonOutput(text)).rejects.toMatchObject({
+    await expect(prepareTsharkBaseOutput(text)).rejects.toMatchObject({
       _tag: "AnalysisProtocolError",
     });
   });

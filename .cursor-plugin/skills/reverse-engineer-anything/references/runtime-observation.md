@@ -20,11 +20,13 @@ Close each persistent session with its matching tool. `close_frida_session`
 unloads scripts and detaches; it does not kill the target. A still-paused spawn
 is resumed only after instrumentation cleanup is confirmed. GDB and Rizin close
 can detach a live inferior and let it continue only after verifying its durable
-output terminal. When disposition or cleanup is unresolved, preserve the owned
-session and reported recovery; do not assume that closing the debugger terminated
-the target. Process capture and LLDB call observation instead own their launched
-processes and report their termination/cleanup outcome. Cancellation is not proof
-that cleanup completed.
+output terminal. When a Rizin command transport cannot resynchronize, close
+instead terminates the owned debugger and reports the target's state and output
+route as unknown; the target may still be running. When disposition or cleanup
+is unresolved, preserve the owned session and reported recovery; do not assume
+that closing the debugger terminated the target. Process capture and LLDB call
+observation instead own their launched processes and report their
+termination/cleanup outcome. Cancellation is not proof that cleanup completed.
 
 Unrestricted GDB/Rizin commands and relevant start/close operations retire an
 active binary-analysis session in the same MCP server. Close an active Ghidra
@@ -117,6 +119,18 @@ passive browser/Electron Evidence exist. Prefer captured-source digest identity;
 report path/digest disagreement as a mismatch and preserve ambiguity. Explicit
 path mappings are inference inputs and never broaden filesystem or CDP authority.
 A bundle observed at runtime does not prove every contained module executed.
+
+## Hidden or covered browser windows
+
+An existing browser keeps its own background scheduling. When its window is
+minimized or covered, Chromium can mark the page hidden, pause
+`requestAnimationFrame` and throttle timers. Passive captures, including
+screenshots, can succeed while animation positions, canvas frames and
+time-driven text are stale. Page visibility is unknown from these results.
+Repeated unchanged captures from a background window leave the cause unknown.
+Before interpreting timing, ask the user to bring the window to the foreground
+and capture again. Until then, report the observed content and flag possible
+background throttling.
 
 ## Fiddler Everywhere traffic debugging
 

@@ -222,7 +222,11 @@ describe("failedCaptureError", () => {
   it("keeps a typed failure as the cleanup primary", () => {
     const failure = new AnalysisInputError(
       "capture_desktop_application",
-      { userMessage: "bad input", conformsToInputContract: true },
+      {
+        userMessage: "bad input",
+        remediationAction: "Correct the input.",
+        conformsToInputContract: true,
+      },
       [],
     );
     const error = failedCaptureError(failure, [

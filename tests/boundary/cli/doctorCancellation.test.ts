@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { observeOwnedProcessGroups } from "../../../src/process/ProcessOwnershipObservation.js";
@@ -139,9 +140,7 @@ setTimeout(() => process.exit(99), 20000);
         });
       } else {
         // Do not invent a group owner from the probe PID.
-        expect(() => process.kill(observed.pid, 0)).toThrowError(
-          expect.objectContaining({ code: "ESRCH" }),
-        );
+        expect(await processHasStopped(observed.pid)).toBe(true);
       }
       expect(result, stderr).toEqual({ code: expected, signal: null });
     } finally {

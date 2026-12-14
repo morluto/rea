@@ -1,3 +1,4 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
  * The TOON, JSON, YAML and JSON Lines encodings and the Markdown layout are
  * adapted from Incur's Formatter.
@@ -27,7 +28,8 @@ import { edgeSpan } from "../kernel/trimEdges.js";
 import { encode as encodeToon } from "@toon-format/toon";
 
 import type { CliOutputFormat } from "./cliOutput.js";
-import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -40,10 +42,6 @@ export interface CliDelimitedOutputOptions {
 }
 
 type DelimitedScalar = string | number | boolean | null | undefined;
-
-/** UTF-8 cannot encode a lone UTF-16 surrogate without replacing it. */
-export const hasUnpairedSurrogate = (value: string): boolean =>
-  /[\ud800-\udfff]/u.test(value);
 
 /** Check selected output, including keys, before using a non-JSON text format. */
 export const containsUnpairedSurrogate = (value: unknown): boolean => {
@@ -140,20 +138,6 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
-/** Text that already holds a JSON object or array is re-indented, not quoted. */
-const formatJson = (value: unknown): string => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("["))
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-      } catch {
-        // Not JSON after all; encode it as a JSON string below.
-      }
-  }
-  return stringifyJson(value, 2);
-};
-
 const formatDocument = (
   value: unknown,
   format: "toon" | "json" | "yaml" | "jsonl",
@@ -161,7 +145,7 @@ const formatDocument = (
   if (value === undefined) return "";
   switch (format) {
     case "json":
-      return formatJson(value);
+      return stringifyJson(value, 2);
     case "yaml":
       return loadYaml().stringify(value);
     case "jsonl":
@@ -173,6 +157,11 @@ const formatDocument = (
   }
 };
 
+const DELIMITED_SURROGATE_MESSAGE =
+  "CSV/TSV cannot preserve unpaired UTF-16 surrogates in UTF-8 output; use JSON.";
+const DELIMITED_FORMULA_MESSAGE =
+  "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.";
+
 /** Validate a complete row page before the caller writes any output. */
 export const prepareDelimitedOutput = (
   rows: unknown,
@@ -180,47 +169,29 @@ export const prepareDelimitedOutput = (
   { fields, metadata }: CliDelimitedOutputOptions,
 ): Result<PreparedDelimitedOutput, AnalysisInputError> => {
   const operation =
-    typeof metadata.command === "string"
-      ? metadata.command
-      : "render-cli-delimited-output";
+    typeof metadata.command === "string" ? metadata.command : undefined;
+  const invalid = (path: readonly string[], message: string) =>
+    err(delimitedOutputInputError(path, message, operation));
   if (!isPlainObjectArray(rows))
-    return err(
-      delimitedOutputInputError(
-        ["--filter-output"],
-        Array.isArray(rows)
-          ? "CSV/TSV output requires every selected row to be a plain object."
-          : "The selected output path does not contain a row array.",
-        operation,
-      ),
+    return invalid(
+      ["--filter-output"],
+      Array.isArray(rows)
+        ? "CSV/TSV output requires every selected row to be a plain object."
+        : "The selected output path does not contain a row array.",
     );
   if (fields.length === 0)
-    return err(
-      delimitedOutputInputError(
-        ["--columns"],
-        "CSV/TSV output requires at least one explicitly selected field.",
-        operation,
-      ),
+    return invalid(
+      ["--columns"],
+      "CSV/TSV output requires at least one explicitly selected field.",
     );
 
   const encodedHeaders: string[] = [];
   for (const field of fields) {
     if (hasUnpairedSurrogate(field))
-      return err(
-        delimitedOutputInputError(
-          ["--columns"],
-          "CSV/TSV cannot preserve unpaired UTF-16 surrogates in UTF-8 output; use JSON.",
-          operation,
-        ),
-      );
+      return invalid(["--columns"], DELIMITED_SURROGATE_MESSAGE);
     if (isSpreadsheetFormula(field))
-      return err(
-        delimitedOutputInputError(
-          ["--columns", field],
-          "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.",
-          operation,
-        ),
-      );
-    encodedHeaders.push(encodeDelimitedText(field, format));
+      return invalid(["--columns", field], DELIMITED_FORMULA_MESSAGE);
+    encodedHeaders.push(encodeDelimitedScalar(field, format));
   }
 
   const preparedRows: DelimitedScalar[][] = [];
@@ -235,29 +206,14 @@ export const prepareDelimitedOutput = (
         typeof value !== "boolean" &&
         !(typeof value === "number" && Number.isFinite(value))
       )
-        return err(
-          delimitedOutputInputError(
-            ["--columns", field],
-            "CSV/TSV cells must be scalar values; nested objects and arrays are not flattened.",
-            operation,
-          ),
+        return invalid(
+          ["--columns", field],
+          "CSV/TSV cells must be scalar values; nested objects and arrays are not flattened.",
         );
       if (typeof value === "string" && isSpreadsheetFormula(value))
-        return err(
-          delimitedOutputInputError(
-            ["--columns", field],
-            "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.",
-            operation,
-          ),
-        );
+        return invalid(["--columns", field], DELIMITED_FORMULA_MESSAGE);
       if (typeof value === "string" && hasUnpairedSurrogate(value))
-        return err(
-          delimitedOutputInputError(
-            ["--columns", field],
-            "CSV/TSV cannot preserve unpaired UTF-16 surrogates in UTF-8 output; use JSON.",
-            operation,
-          ),
-        );
+        return invalid(["--columns", field], DELIMITED_SURROGATE_MESSAGE);
       preparedRow.push(value);
     }
     preparedRows.push(preparedRow);
@@ -277,10 +233,7 @@ export const delimitedOutputInputError = (
   path: readonly (string | number)[],
   message: string,
   operation = "render-cli-delimited-output",
-): AnalysisInputError =>
-  new AnalysisInputError(operation, { userMessage: message }, [
-    { path, reason: "invalid_value", message },
-  ]);
+): AnalysisInputError => invalidAnalysisInputValue(operation, path, message);
 
 /** Stream a page after its rows and cells have been validated and snapshotted. */
 export function* formatDelimitedOutputParts({
@@ -305,10 +258,6 @@ const encodeDelimitedScalar = (
 ): string => {
   if (value === null || value === undefined) return "";
   const text = String(value);
-  return encodeDelimitedText(text, format);
-};
-
-const encodeDelimitedText = (text: string, format: "csv" | "tsv"): string => {
   const needsQuotes =
     format === "csv" ? /[",\r\n]/u.test(text) : /["\t\r\n]/u.test(text);
   return needsQuotes ? `"${text.replace(/"/gu, '""')}"` : text;
@@ -355,6 +304,13 @@ const escapeInlineSyntax = (
     ? match
     : match.replace(/./g, "\\$&");
 
+const markdownTableEntities: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  ":": "&#58;",
+};
+
 const escapeTableCell = (value: string): string =>
   value
     .replace(
@@ -365,20 +321,10 @@ const escapeTableCell = (value: string): string =>
     .replace(/[\\|`*[\]~{}#]|_+/g, escapeInlineSyntax)
     // Encode renderer-extension introducers at the same boundary as HTML
     // characters. Generated entities must not themselves be re-escaped.
-    .replace(/[&<>:]|;(?=-?[)(])/g, (character) => {
-      switch (character) {
-        case "&":
-          return "&amp;";
-        case "<":
-          return "&lt;";
-        case ">":
-          return "&gt;";
-        case ":":
-          return "&#58;";
-        default:
-          return "&#59;";
-      }
-    })
+    .replace(
+      /[&<>:]|;(?=-?[)(])/g,
+      (character) => markdownTableEntities[character] ?? "&#59;",
+    )
     .replace(/([xXB8]-)\)/g, "$1&#41;")
     .replace(/\r\n|\r|\n/g, "<br>");
 
@@ -427,28 +373,20 @@ const renderTable = (
   if (headers.length === 0) return "";
   const escapedHeaders = headers.map(encodeMarkdownTableCell);
   const widths = escapedHeaders.map((header) => header.length);
+  // Both callers give this renderer fresh rows to use as scratch space.
   for (const row of rows) {
     for (let index = 0; index < escapedHeaders.length; index += 1) {
-      const width = encodeMarkdownTableCell(row[index] ?? "").length;
-      if (width > widths[index]!) widths[index] = width;
+      const cell = encodeMarkdownTableCell(row[index] ?? "");
+      row[index] = cell;
+      if (cell.length > widths[index]!) widths[index] = cell.length;
     }
   }
 
-  const pad = (value: string, index: number): string =>
-    value.padEnd(widths[index]!);
-  const lines = [
-    `| ${escapedHeaders.map(pad).join(" | ")} |`,
-    `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`,
-  ];
-  for (const row of rows) {
-    lines.push(
-      `| ${escapedHeaders
-        .map((_, index) =>
-          pad(encodeMarkdownTableCell(row[index] ?? ""), index),
-        )
-        .join(" | ")} |`,
-    );
-  }
+  const pad = (value: string, index: number) => value.padEnd(widths[index]!);
+  const renderRow = (row: string[]) => `| ${row.map(pad).join(" | ")} |`;
+  const separator = `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`;
+  const lines = [renderRow(escapedHeaders), separator];
+  for (const row of rows) lines.push(renderRow(row));
   return lines.join("\n");
 };
 
@@ -469,14 +407,9 @@ const formatKeyValueTable = (value: Record<string, unknown>): string =>
 const formatObjectTable = (
   items: readonly Record<string, unknown>[],
 ): string => {
-  const headers: string[] = [];
-  const seen = new Set<string>();
-  for (const item of items)
-    for (const key of Object.keys(item))
-      if (!seen.has(key)) {
-        seen.add(key);
-        headers.push(key);
-      }
+  const keys = new Set<string>();
+  for (const item of items) for (const key of Object.keys(item)) keys.add(key);
+  const headers = [...keys];
   if (headers.length === 0) return markdownCell(items);
   return renderTable(
     headers,
@@ -492,44 +425,20 @@ const formatMarkdown = (
   value: unknown,
   path: readonly string[] = [],
 ): string => {
-  if (value === undefined) return "";
-  if (isScalar(value)) {
-    if (path.length === 0) return escapeMarkdownText(String(value));
-    return `${markdownHeading(path)}${escapeMarkdownText(String(value))}`;
-  }
+  const section = (text: string): string =>
+    path.length === 0 ? text : `${markdownHeading(path)}${text}`;
+  if (value === undefined && path.length === 0) return "";
+  if (isScalar(value)) return section(escapeMarkdownText(String(value)));
   if (Array.isArray(value)) {
-    if (isObjectArray(value)) {
-      const table = formatObjectTable(value);
-      return path.length === 0 ? table : `${markdownHeading(path)}${table}`;
-    }
-    return formatMarkdown(markdownCell(value), path);
+    if (isObjectArray(value)) return section(formatObjectTable(value));
+    const cell = markdownCell(value);
+    return path.length === 0
+      ? formatMarkdown(cell)
+      : section(escapeMarkdownText(cell));
   }
-
   const object = value as Record<string, unknown>;
-  const entries = Object.entries(object);
-  if (path.length === 0 && isFlatObject(object))
-    return formatKeyValueTable(object);
-
-  const needsHeadings =
-    path.length > 0 ||
-    entries.length > 1 ||
-    entries.some(([, child]) => !isScalar(child));
-  if (!needsHeadings) return formatKeyValueTable(object);
-
-  return entries
-    .map(([key, child]) => {
-      const childPath = [...path, key];
-      const heading = markdownHeading(childPath);
-      if (isScalar(child))
-        return `${heading}${escapeMarkdownText(String(child))}`;
-      if (isObjectArray(child)) return `${heading}${formatObjectTable(child)}`;
-      if (isRecord(child)) {
-        const nested = child as Record<string, unknown>;
-        return isFlatObject(nested)
-          ? `${heading}${formatKeyValueTable(nested)}`
-          : formatMarkdown(nested, childPath);
-      }
-      return `${heading}${escapeMarkdownText(markdownCell(child))}`;
-    })
+  if (isFlatObject(object)) return section(formatKeyValueTable(object));
+  return Object.entries(object)
+    .map(([key, child]) => formatMarkdown(child, [...path, key]))
     .join("\n\n");
 };

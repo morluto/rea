@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
+import { validateRepository } from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -67,7 +68,7 @@ export async function collectJobTimingsBatch({
     }
     try {
       const response = await apiJson(
-        `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
+        `repos/${identity}/actions/workflows/${workflow.id}/runs?status=completed&exclude_pull_requests=true&created=%3E%3D${encodeURIComponent(cutoff)}&per_page=${String(MAX_RUNS_PER_WORKFLOW)}&page=1`,
         env,
         started,
         now,
@@ -206,17 +207,6 @@ function selectionShadowCost(jobs) {
   return { measuredSeconds, unknownJobs };
 }
 
-function validateRepository(repository) {
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
-  return repository;
-}
-
 async function apiJson(endpoint, env, started, now) {
   const timeout = Math.max(
     1,
@@ -255,12 +245,8 @@ async function writeManifest(outputDirectory, manifest, started, now, env) {
 }
 
 async function appendBatchSummary(summaryPath, manifest, manifestPath) {
-  const collected = manifest.runs.filter(
-    ({ status }) => status === "collected",
-  ).length;
-  const failed = manifest.runs.filter(
-    ({ status }) => status === "error",
-  ).length;
+  const { collectedRuns: collected } = manifest.coverage;
+  const failed = manifest.runs.length - collected;
   const shadows = manifest.runs.flatMap((run) =>
     run.selectionShadow ? [run.selectionShadow] : [],
   );

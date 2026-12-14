@@ -148,20 +148,19 @@ cliTest(
     expect(parseEvidence(retained.structuredContent).evidence_id).toBe(
       mcpEvidence.evidence_id,
     );
+    const missingId = `ev_${"0".repeat(64)}`;
     const missing = await harness.client.callTool({
       name: schema.name,
       arguments: {
         ...references,
-        left: {
-          kind: "retained-evidence",
-          evidence_id: `ev_${"0".repeat(64)}`,
-        },
+        left: { kind: "retained-evidence", evidence_id: missingId },
       },
     });
     expect(missing.isError).toBe(true);
-    expect(parseMcpToolError(missing).error.code).toBe(
-      "evidence_integrity_mismatch",
-    );
+    expect(parseMcpToolError(missing).error).toMatchObject({
+      code: "invalid_request",
+      details: { evidence_id: missingId, reason: "missing" },
+    });
     const summary = await harness.client.callTool({
       name: "inspect_analysis_view",
       arguments: {

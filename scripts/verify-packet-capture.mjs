@@ -1,34 +1,45 @@
 #!/usr/bin/env node
-import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
+import {
+  assertCanonicalOutput,
+  canonicalOutputSchema,
+} from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
+import { captureAddressSpaceVerifier } from "./lib/capture-verifier-address-space.mjs";
 import {
   requireMcpEvidenceBundle,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { estimateTokenCount } from "tokenx";
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFile, writeFile, readdir, mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  createVerifierRun,
+  completeVerifierRun,
+  assertVerifierCleanupComplete,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "linux")
   throw new Error(
     "Real packet capture verification requires Linux with util-linux prlimit.",
   );
 if (!isAbsolute(process.env.REA_TSHARK_COMMAND ?? ""))
-  throw new Error("Supply absolute REA_TSHARK_COMMAND for TShark 4.x.");
+  throw new Error("Supply absolute REA_TSHARK_COMMAND for TShark 4.x or 5.x.");
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
@@ -37,19 +48,22 @@ const root = await VerifierFixture.open({
 });
 const path = join(root.path, "network with spaces.pcap");
 const bluetooth = join(root.path, "bluetooth.pcap");
-const execute = promisify(execFile);
+const commands = await createVerifierCommands();
 const environment = {
   ...process.env,
   TMPDIR: root.path,
   TMP: root.path,
   TEMP: root.path,
 };
-const client = new Client({ name: "packet-capture-verifier", version: "1" });
-const transport = new StdioClientTransport({
+const client = completeEvidenceClient(
+  new Client({ name: "packet-capture-verifier", version: "1" }),
+);
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
+  arguments: [entrypoint, "mcp"],
+  hostEnvironment: environment,
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 
 // Independently synthesize PCAP bytes; no external captures or device access.
@@ -102,22 +116,20 @@ const source = pcap(1, [
 const bluetoothSource = pcap(187, [Buffer.from("01030c00", "hex")]);
 let cases = 0;
 const discoveryMeasurements = [];
-const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
-  .split("\n")
-  .find((line) => line.startsWith("Max address space "))
-  ?.trim()
-  .match(/^Max address space\s+(\S+)\s+(\S+)\s+bytes$/u);
-assert.ok(inheritedAddressSpace);
-const expectedAddressSpace = Math.min(
-  1073741824,
-  ...inheritedAddressSpace
-    .slice(1)
-    .map((value) => (value === "unlimited" ? Infinity : Number(value))),
+const verifyAddressSpace = await captureAddressSpaceVerifier(
+  process.env.REA_TSHARK_COMMAND,
+  process.env.REA_TSHARK_PRLIMIT_COMMAND,
 );
 
 // The root is removed only after the client and transport confirm.
 root.releaseAfter(() => client.close());
 root.releaseAfter(() => transport.close());
+root.releaseAfter(() => commands.close());
+let verifier;
+root.releaseAfter(async () => {
+  verifier = await completeVerifierRun(run);
+  assertVerifierCleanupComplete(verifier.process_lineage);
+});
 await withVerifierFixture(root, async () => {
   await writeFile(path, source);
   await writeFile(bluetooth, bluetoothSource);
@@ -134,35 +146,14 @@ await withVerifierFixture(root, async () => {
       name: tool.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(tool.name),
-        response.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, tool, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "inspect_packet_capture"),
     );
     const report = evidence.normalized_result;
-    assert.equal(
-      report.artifact.sha256,
-      createHash("sha256")
-        .update(await readFile(input.path))
-        .digest("hex"),
-    );
+    assert.equal(report.artifact.sha256, await sha256File(input.path));
     assert.equal(report.hardware_acquisition, "not-performed");
-    assert.equal(report.limits.address_space_bytes, expectedAddressSpace);
-    assert.equal(report.tool.configured_path, process.env.REA_TSHARK_COMMAND);
-    assert.equal(
-      report.resource_limiter.configured_path,
-      process.env.REA_TSHARK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit",
-    );
-    assert.ok(
-      report.resource_limiter.arguments.includes(
-        `--as=${expectedAddressSpace}:${expectedAddressSpace}`,
-      ),
-    );
+    verifyAddressSpace(report);
     assert.equal(report.configuration, "private-empty-personal-profile");
     const flags = Object.entries(input)
       .filter(([key]) => key !== "path")
@@ -178,7 +169,7 @@ await withVerifierFixture(root, async () => {
       );
     const cli = JSON.parse(
       (
-        await execute(
+        await commands.exec(
           process.execPath,
           [
             entrypoint,
@@ -290,7 +281,7 @@ await withVerifierFixture(root, async () => {
   assert.ok(pcapAjv.validateSchema(canonicalOutputSchema(pcapTool.name)));
   for (const capturePath of [path, bluetooth]) {
     const capinfosOutput = (
-      await execute(
+      await commands.exec(
         process.env.REA_CAPINFOS_COMMAND ?? "capinfos",
         ["-M", "-S", "--", capturePath],
         {
@@ -335,18 +326,20 @@ await withVerifierFixture(root, async () => {
     ).normalized_result;
     assert.equal(summary.summary.capture_start, expectedCaptureStart);
     assert.equal(summary.summary.capture_end, expectedCaptureEnd);
-    assert.equal(
-      summary.summary.target.sha256,
-      createHash("sha256")
-        .update(await readFile(capturePath))
-        .digest("hex"),
-    );
+    assert.equal(summary.summary.target.sha256, await sha256File(capturePath));
     const cli = parseEvidence(
       JSON.parse(
         (
-          await execute(
+          await commands.exec(
             process.execPath,
-            [entrypoint, "inspect-pcap-capture", capturePath, "--json"],
+            [
+              entrypoint,
+              ...(await completeEvidenceCliArguments([
+                "inspect-pcap-capture",
+                capturePath,
+                "--json",
+              ])),
+            ],
             { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
           )
         ).stdout,
@@ -410,7 +403,7 @@ await withVerifierFixture(root, async () => {
   const nativeProfile = join(root.path, "native-profile");
   await mkdir(nativeProfile);
   const native = (
-    await execute(process.env.REA_TSHARK_COMMAND, ["-G", "fields"], {
+    await commands.exec(process.env.REA_TSHARK_COMMAND, ["-G", "fields"], {
       env: { ...environment, WIRESHARK_CONFIG_DIR: nativeProfile },
       timeout: 30000,
       maxBuffer: 32 * 1024 * 1024,
@@ -432,13 +425,7 @@ await withVerifierFixture(root, async () => {
       name: discovery.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(discovery.name),
-        response.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, discovery, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "inspect_packet_fields"),
     );
@@ -481,6 +468,8 @@ await withVerifierFixture(root, async () => {
       returned: expectedPage.length,
       has_more:
         Math.max(0, expectedMatches.length - offset) > expectedPage.length,
+      // Verified selections fit one page; the page budget is covered by boundary tests.
+      record_budget_reached: false,
     });
     discoveryMeasurements.push({
       input,
@@ -522,7 +511,7 @@ await withVerifierFixture(root, async () => {
     );
     const cli = JSON.parse(
       (
-        await execute(
+        await commands.exec(
           process.execPath,
           [entrypoint, "inspect-packet-fields", ...flags, "--format", "json"],
           { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
@@ -550,7 +539,7 @@ console.log(
       host: `${process.platform}/${process.arch}`,
       scope:
         "real TShark CLI/MCP; synthetic Ethernet/IPv4/UDP/DNS and Bluetooth HCI PCAP; no hardware acquisition",
-      ...(await completeVerifierRun(run)),
+      ...verifier,
     },
     null,
     2,

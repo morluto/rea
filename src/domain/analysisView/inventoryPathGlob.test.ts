@@ -26,6 +26,10 @@ describe("inventory path globs", () => {
     ["**", "a", true],
     ["a/**/**/x.so", "a/x.so", true],
     ["*/**", "a", false],
+    ["a/**/b/c", "a/b/x/b/c", true],
+    ["a/**/b/**/c", "a/b/x/b/c", true],
+    ["a/**/b/**", "a/b", false],
+    ["a/**/b/**", "a/b/x", true],
     ["lib/*", "lib/x/y", false],
     ["é?.txt", "é\u{1F600}.txt", true],
   ])("%s against %s is %s", (glob, path, expected) => {

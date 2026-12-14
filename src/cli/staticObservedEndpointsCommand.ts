@@ -50,9 +50,7 @@ export const registerStaticObservedEndpointsCommand = (
       return publishCliAnalysisEvidence(result, {
         operation,
         signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
+        ...delivery,
         sourceEvidence: sources,
       });
     },

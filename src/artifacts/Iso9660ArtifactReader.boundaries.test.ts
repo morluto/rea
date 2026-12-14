@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
@@ -9,10 +7,14 @@ import {
   DEFAULT_ISO9660_READER_LIMITS,
   type Iso9660ReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { buildIso9660Image } from "../domain/iso9660/iso9660.fixture.js";
+import {
+  bothEndian16,
+  bothEndian32,
+  buildIso9660Image,
+} from "../domain/iso9660/iso9660.fixture.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 vi.mock("node:timers/promises", async (importOriginal) => {
   const timers = await importOriginal<typeof import("node:timers/promises")>();
@@ -21,14 +23,8 @@ vi.mock("node:timers/promises", async (importOriginal) => {
 
 const SECTOR = 2048;
 
-const fixture = async (bytes: Buffer): Promise<string> => {
-  const path = join(
-    await createTestTempDirectory("rea-iso9660-boundary-"),
-    "image.iso",
-  );
-  await writeFile(path, bytes);
-  return path;
-};
+const fixture = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-iso9660-boundary-", "image.iso", bytes);
 
 const inventory = async (
   bytes: Buffer,
@@ -59,15 +55,12 @@ const image = () =>
     ],
   });
 
-const bothEndian16 = (bytes: Buffer, at: number, value: number): void => {
-  bytes.writeUInt16LE(value, at);
-  bytes.writeUInt16BE(value, at + 2);
-};
-
-const bothEndian32 = (bytes: Buffer, at: number, value: number): void => {
-  bytes.writeUInt32LE(value, at);
-  bytes.writeUInt32BE(value, at + 4);
-};
+const multiExtentImage = () =>
+  buildIso9660Image({
+    files: [
+      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
+    ],
+  });
 
 const rejectsAt = async (
   bytes: Buffer,
@@ -259,11 +252,7 @@ it.each([
 ] as const)(
   "keeps a section whose %s flag differs out of the multi-extent file",
   async (_flag, bit) => {
-    const { bytes, layout } = buildIso9660Image({
-      files: [
-        { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-      ],
-    });
+    const { bytes, layout } = multiExtentImage();
     // The first section is an associated (or hidden) file missing its final
     // section; the next record is the ordinary file's.
     const first = layout.primaryRecords.get("file")!;
@@ -285,15 +274,41 @@ it("reports an unterminated multi-extent file at its last flags byte", async () 
   await rejectsAt(bytes, "malformed", first + 25, "file_flags");
 });
 
-it("rejects a nonzero padding byte after an even-length identifier", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [{ path: "ab", bytes: Buffer.from("x") }],
-  });
-  // "ab;1" has four bytes, so a padding byte follows it.
-  const offset = layout.primaryRecords.get("ab")! + 33 + 4;
-  bytes[offset] = 0x20;
-  await rejectsAt(bytes, "malformed", offset, "padding_field");
-});
+it.each([
+  ["primary", 4],
+  ["joliet", 8],
+] as const)(
+  "lists a record in the %s tree whose padding byte after an even-length identifier is not zero",
+  async (tree, identifierBytes) => {
+    const { bytes, layout } = buildIso9660Image({
+      joliet: tree === "joliet",
+      files: [
+        { path: "ab", bytes: Buffer.from("x") },
+        { path: "cd", bytes: Buffer.from("yz") },
+      ],
+    });
+    // "ab;1" has four bytes, or eight as UCS-2, so a padding byte follows it.
+    const records =
+      tree === "joliet" ? layout.jolietRecords : layout.primaryRecords;
+    bytes[records.get("ab")! + 33 + identifierBytes] = 0x20;
+    const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+    const rows = new Map(
+      snapshot.occurrences.map((row) => [row.logical_path, row]),
+    );
+    // The tree holding the nonzero byte is the one walked.
+    const root = rows.get(".")?.format_metadata;
+    expect(root).toMatchObject({ name_source: tree });
+    // The record and the one after it are listed and read.
+    for (const [listed, size] of [
+      ["ab", 1],
+      ["cd", 2],
+    ] as const)
+      expect(rows.get(listed)).toMatchObject({
+        declared_size: size,
+        hash_status: "verified",
+      });
+  },
+);
 
 it("rejects an odd final record before the sector padding", async () => {
   const { bytes, layout } = buildIso9660Image({
@@ -395,6 +410,10 @@ it("reads a Joliet surrogate pair and rejects an unpaired surrogate at its unit"
   const high = layout.jolietRecords.get(name)! + 33 + 2;
   bytes.writeUInt16BE(0x63, high + 2);
   await rejectsAt(bytes, "malformed", high, "file_identifier");
+  // Restore the pair and put an isolated low surrogate after it.
+  bytes.writeUInt16BE(0xde00, high + 2);
+  bytes.writeUInt16BE(0xdfff, high + 4);
+  await rejectsAt(bytes, "malformed", high + 4, "file_identifier");
 });
 
 it.each([true, false])(
@@ -428,13 +447,148 @@ it.each([0xd800, 0xdfff])(
   },
 );
 
-it("fails a both-endian directory record disagreement as malformed", async () => {
-  const { bytes, layout } = image();
-  bytes.writeUInt32BE(9, layout.primaryRecords.get("top.txt")! + 14);
-  await expect(inventory(bytes)).rejects.toMatchObject({
-    reason: "malformed",
-    message: expect.stringContaining("data_length"),
+it.each(["top.txt", "dir"])(
+  "lists %s by its little-endian data length when the big-endian copy disagrees",
+  async (path) => {
+    const { bytes, layout } = image();
+    const record = layout.primaryRecords.get(path)!;
+    const length = bytes.readUInt32LE(record + 10);
+    bytes.writeUInt32BE(length + 9, record + 14);
+    const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+    const rows = new Map(
+      snapshot.occurrences.map((row) => [row.logical_path, row]),
+    );
+    expect(rows.get(path)).toMatchObject({ declared_size: length });
+    expect(rows.get(path)?.limitations).toContain(
+      `ISO 9660 directory record at byte ${String(record)} stores data_length ${String(length)} in its little-endian half and ${String(length + 9)} in its big-endian copy; the entry uses the little-endian value, and which half is correct is unknown.`,
+    );
+    // The rest of the tree, below the directory too, is still listed and read.
+    for (const [listed, size] of [
+      ["top.txt", 3],
+      ["dir/inner/file.bin", 7],
+    ] as const)
+      expect(rows.get(listed)).toMatchObject({
+        declared_size: size,
+        hash_status: "verified",
+      });
+  },
+);
+
+it.each([false, true])(
+  "retains both mandatory-record disagreements in an empty tree (Joliet=%s)",
+  async (joliet) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const start = layout.directoryBlocks.get("")! * SECTOR;
+    const expected: string[] = [];
+    for (const [role, record] of [
+      [".", start],
+      ["..", start + bytes[start]!],
+    ] as const) {
+      const length = bytes.readUInt32LE(record + 10);
+      bytes.writeUInt32BE(length + 1, record + 14);
+      expected.push(
+        `ISO 9660 directory record at byte ${String(record)} stores data_length ${String(length)} in its little-endian half and ${String(length + 1)} in its big-endian copy; the ${role} record in directory "/" uses the little-endian value, and which half is correct is unknown.`,
+      );
+    }
+    const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+    expect(snapshot.occurrences.map((row) => row.logical_path)).toEqual(["."]);
+    expect(snapshot.coverage.status).toBe(joliet ? "unknown" : "complete");
+    expect(
+      snapshot.limitations.filter((line) =>
+        line.startsWith("ISO 9660 directory record at byte"),
+      ),
+    ).toEqual(expected);
+  },
+);
+
+it.each([false, true])(
+  "keeps nested mandatory-record warnings separate from file entries (Joliet=%s)",
+  async (joliet) => {
+    const { bytes, layout } = buildIso9660Image({
+      joliet,
+      files: [
+        { path: "dir/file.txt", bytes: Buffer.from("inside") },
+        { path: "clean.txt", bytes: Buffer.from("clean") },
+      ],
+    });
+    const start = layout.directoryBlocks.get("dir")! * SECTOR;
+    const parent = start + bytes[start]!;
+    if (joliet) {
+      // xorriso's permitted Joliet parent record can describe this directory.
+      bothEndian32(bytes, parent + 2, bytes.readUInt32LE(start + 2));
+      bothEndian32(bytes, parent + 10, bytes.readUInt32LE(start + 10));
+    }
+    const expected: string[] = [];
+    for (const [role, record] of [
+      [".", start],
+      ["..", parent],
+    ] as const) {
+      const length = bytes.readUInt32LE(record + 10);
+      bytes.writeUInt32BE(length + 1, record + 14);
+      expected.push(
+        `ISO 9660 directory record at byte ${String(record)} stores data_length ${String(length)} in its little-endian half and ${String(length + 1)} in its big-endian copy; the ${role} record in directory "dir" uses the little-endian value, and which half is correct is unknown.`,
+      );
+    }
+    const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+    expect(
+      snapshot.limitations.filter((line) =>
+        line.startsWith("ISO 9660 directory record at byte"),
+      ),
+    ).toEqual(expected);
+    const rows = new Map(
+      snapshot.occurrences.map((row) => [row.logical_path, row]),
+    );
+    for (const path of ["dir/file.txt", "clean.txt"]) {
+      expect(rows.get(path)?.hash_status).toBe("verified");
+      expect(
+        rows
+          .get(path)
+          ?.limitations.filter((line) => line.includes("data_length")),
+      ).toEqual([]);
+    }
+  },
+);
+
+it("names each disagreeing section of a multi-extent file and none of the next file", async () => {
+  const { bytes, layout } = buildIso9660Image({
+    files: [
+      {
+        path: "big.bin",
+        bytes: Buffer.alloc(SECTOR + 9, 1),
+        extents: [SECTOR, 9],
+      },
+      { path: "next.txt", bytes: Buffer.from("next") },
+    ],
   });
+  const first = layout.primaryRecords.get("big.bin")!;
+  const second = first + bytes[first]!;
+  for (const record of [first, second])
+    bytes.writeUInt32BE(bytes.readUInt32LE(record + 10) + 1, record + 14);
+  const snapshot = await scanCanonicalArtifactInventory(await fixture(bytes));
+  const rows = new Map(
+    snapshot.occurrences.map((row) => [row.logical_path, row]),
+  );
+  const disagreements = (path: string) =>
+    rows
+      .get(path)
+      ?.limitations.filter((line) =>
+        line.startsWith("ISO 9660 directory record at byte"),
+      );
+  const disagreement = (record: number, length: number) =>
+    `ISO 9660 directory record at byte ${String(record)} stores data_length ${String(length)} in its little-endian half and ${String(length + 1)} in its big-endian copy; the entry uses the little-endian value, and which half is correct is unknown.`;
+  expect(rows.get("big.bin")).toMatchObject({
+    declared_size: SECTOR + 9,
+    hash_status: "verified",
+  });
+  expect(disagreements("big.bin")).toEqual([
+    disagreement(first, SECTOR),
+    disagreement(second, 9),
+  ]);
+  expect(rows.get("next.txt")).toMatchObject({
+    declared_size: 4,
+    hash_status: "verified",
+  });
+  expect(disagreements("next.txt")).toEqual([]);
 });
 
 it("fails a directory that points back at an ancestor as a cycle", async () => {
@@ -597,11 +751,7 @@ it("enforces configurable descriptor_count, record_count, and directory_bytes li
 });
 
 it("rejects a directory as the final section of a file", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [
-      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-    ],
-  });
+  const { bytes, layout } = multiExtentImage();
   const first = layout.primaryRecords.get("file")!;
   bytes[first + bytes[first]! + 25] = 2;
   await expect(inventory(bytes)).rejects.toMatchObject({
@@ -654,11 +804,7 @@ it("rejects an interleaved file whose gaps carry it past the declared volume", a
 });
 
 it("reports the record of the section whose extent is invalid", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [
-      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-    ],
-  });
+  const { bytes, layout } = multiExtentImage();
   const second =
     layout.primaryRecords.get("file")! +
     bytes[layout.primaryRecords.get("file")!]!;
@@ -744,11 +890,7 @@ const longChain = () => {
 };
 
 it("checks a continuing extent before reading the final section", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [
-      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-    ],
-  });
+  const { bytes, layout } = multiExtentImage();
   const first = layout.primaryRecords.get("file")!;
   bothEndian32(bytes, first + 2, 0xffffffff);
   const second = first + bytes[first]!;

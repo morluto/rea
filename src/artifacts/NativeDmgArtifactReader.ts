@@ -40,6 +40,7 @@ import {
 } from "./NativeDmgOwnership.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 const HDIUTIL = "/usr/bin/hdiutil";
 const HDIUTIL_COMMAND_TIMEOUT_MS = 120_000;
 /**
@@ -123,6 +124,16 @@ class NativeDmgCommandFailure extends ArtifactReaderFailure {
       // Only hdiutil verify classifies a DMG failure as integrity.
       integrityCheck:
         failure.reason === "integrity" ? "image-checksum" : undefined,
+      // hdiutil's own verdict that the bytes are not a disk image it reads.
+      parseFailure:
+        failure.reason === "unsupported"
+          ? {
+              kind: "unsupported",
+              format: "dmg",
+              detail: message,
+              undecodedContent: false,
+            }
+          : undefined,
     });
     this.processNotStarted = options?.processNotStarted ?? false;
     this.verifyDiagnostic = failure.verifyDiagnostic;
@@ -215,7 +226,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
   #attachMayHaveMounted = false;
   #ownershipUncertainty: string | undefined;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #activeDirectoryOperations = new Set<Promise<unknown>>();
   #verificationProbeHandle: OwnedFileHandle | undefined;
   #checksumAbsent = false;
@@ -292,13 +303,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
 
   close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= this.#closeOwnedResources().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeOwnedResources());
   }
 
   async #closeOwnedResources(): Promise<void> {
@@ -551,14 +556,14 @@ export class NativeDmgArtifactReader implements ArtifactReader {
         parsed = parseNativeDmgAttachOutput(attached.stdout);
       } catch (cause: unknown) {
         throw new ArtifactReaderFailure(
-          "format",
+          "io",
           "hdiutil returned a malformed attachment plist",
           { cause },
         );
       }
       if (parsed["system-entities"].length === 0)
         throw new ArtifactReaderFailure(
-          "format",
+          "io",
           "hdiutil returned no attached devices",
         );
       this.#attachOutput = parsed;
@@ -668,7 +673,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
       return parseNativeDmgInfo(info.stdout);
     } catch (cause: unknown) {
       throw new ArtifactReaderFailure(
-        "format",
+        "io",
         "hdiutil info -plist returned malformed image inventory",
         { cause },
       );
@@ -1018,7 +1023,7 @@ const verifyFailureReason = (
     // hdiutil follows AppleLanguages, so en-GB and en-AU spell it "recognised".
     case "image not recognized":
     case "image not recognised":
-      return "format";
+      return "unsupported";
     case "invalid checksum":
     case "image data corrupted":
       return "integrity";

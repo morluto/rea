@@ -2,7 +2,7 @@ import {
   desktopViewPolicy,
   desktopViewPolicyInputSchema,
 } from "./desktopViewPolicy.js";
-import { jsonValueValidationIssue } from "../jsonValue.js";
+import { jsonValueValidationIssue, type JsonValue } from "../jsonValue.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,6 +15,12 @@ import {
 } from "./stateFormats.js";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
+
+const expectedElement = (
+  name: string,
+  children: JsonValue[],
+  attributes: Record<string, string> = {},
+) => ({ name, attributes, children });
 
 describe("detectStateFormat", () => {
   it("recognises JSON scalars with mixed-case suffixes and still validates their syntax", () => {
@@ -276,19 +282,11 @@ describe("captured data safety and fidelity", () => {
         '<a>\n  <b> x </b><c xml:space="preserve">  </c><d>\n  </d>\n</a>',
       ),
     ).toEqual({
-      root: {
-        name: "a",
-        attributes: {},
-        children: [
-          { name: "b", attributes: {}, children: [" x "] },
-          {
-            name: "c",
-            attributes: { "xml:space": "preserve" },
-            children: ["  "],
-          },
-          { name: "d", attributes: {}, children: ["\n  "] },
-        ],
-      },
+      root: expectedElement("a", [
+        expectedElement("b", [" x "]),
+        expectedElement("c", ["  "], { "xml:space": "preserve" }),
+        expectedElement("d", ["\n  "]),
+      ]),
       truncated: false,
     });
   });
@@ -297,52 +295,38 @@ describe("captured data safety and fidelity", () => {
     expect(
       xmlView("<p>Meet on <s>Sunday</s> <s>evening</s>.<q>\n  <s/>\n</q></p>"),
     ).toEqual({
-      root: {
-        name: "p",
-        attributes: {},
-        children: [
-          "Meet on ",
-          { name: "s", attributes: {}, children: ["Sunday"] },
-          " ",
-          { name: "s", attributes: {}, children: ["evening"] },
-          ".",
-          {
-            name: "q",
-            attributes: {},
-            children: [{ name: "s", attributes: {}, children: [] }],
-          },
-        ],
-      },
+      root: expectedElement("p", [
+        "Meet on ",
+        expectedElement("s", ["Sunday"]),
+        " ",
+        expectedElement("s", ["evening"]),
+        ".",
+        expectedElement("q", [expectedElement("s", [])]),
+      ]),
       truncated: false,
     });
   });
 
   it("drops only XML whitespace as formatting: a no-break space between elements is text", () => {
-    const b = { name: "b", attributes: {}, children: [] };
+    const b = expectedElement("b", []);
     const between = (text: string) => `<a><b/>${text}<b/></a>`;
 
     expect(
       xmlView(`<r>${[" ", "\u0085", "﻿", "\t\r\n "].map(between).join("")}</r>`),
     ).toEqual({
-      root: {
-        name: "r",
-        attributes: {},
-        children: [
-          ...[" ", "\u0085", "﻿"].map((text) => ({
-            name: "a",
-            attributes: {},
-            children: [b, text, b],
-          })),
-          { name: "a", attributes: {}, children: [b, b] },
-        ],
-      },
+      root: expectedElement("r", [
+        ...[" ", "\u0085", "﻿"].map((text) =>
+          expectedElement("a", [b, text, b]),
+        ),
+        expectedElement("a", [b, b]),
+      ]),
       truncated: false,
     });
   });
 
   it("keeps whitespace runs a leaf's comments separate", () => {
     expect(xmlView("<a> <!--x--> <!--y--> </a>")).toEqual({
-      root: { name: "a", attributes: {}, children: [" ", " ", " "] },
+      root: expectedElement("a", [" ", " ", " "]),
       truncated: false,
     });
   });

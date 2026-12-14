@@ -11,7 +11,10 @@ import {
   TOOL_CONTRACTS,
 } from "../../src/contracts/toolContracts.js";
 import { QLOG_CAPTURE_PROVIDER_IDENTITY } from "../../src/browser/history/CaptureProviderIdentities.js";
-import { HARMONY_APPLICATION_PROVIDER } from "../../src/domain/investigationProviders.js";
+import {
+  ANDROID_APPLICATION_PROVIDER,
+  HARMONY_APPLICATION_PROVIDER,
+} from "../../src/domain/investigationProviders.js";
 import {
   WEB_MODULE_TRACE_PROVIDER,
   WEB_SOURCE_LOCATION_PROVIDER,
@@ -91,6 +94,15 @@ describe("whole canonical contract groups", () => {
 });
 
 describe("static capability provider declarations", () => {
+  it("attributes retained APK comparisons only to the Android application workflow", () => {
+    const owners = catalog(CAPABILITY_DECLARATIONS).filter(({ capabilities }) =>
+      capabilities.includes("compare_android_declarations"),
+    );
+    expect(owners.map(({ id }) => id)).toEqual([
+      ANDROID_APPLICATION_PROVIDER.id,
+    ]);
+  });
+
   it("reports the actual trace, Harmony and qlog provenance without changing their public operations", () => {
     const providers = catalog(CAPABILITY_DECLARATIONS);
     for (const [identity, operation] of [

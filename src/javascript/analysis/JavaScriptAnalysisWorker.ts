@@ -11,9 +11,8 @@ import {
 } from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../domain/analysisResourceLimits.js";
 import {
+  artifactFileCleanupError,
   ArtifactResourceScope,
-  ArtifactReaderFailure,
-  bindArtifactFileCleanup,
 } from "../../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import {
@@ -59,8 +58,10 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
+import type { ProcessInspectionDiagnostic } from "../../process/ProcessOwnership.js";
 import { ok, err, type Result } from "../../domain/result.js";
 import { javaScriptRuntime } from "../../domain/runtimeVersion.js";
 import {
@@ -83,7 +84,7 @@ import { prepareProcessOwnershipInspection } from "../../process/ProcessOwnershi
 import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import {
   readJavaScriptAnalysisTransfer,
-  javaScriptForwardedTransferRemediation,
+  javaScriptForwardedTransferRecovery,
   javaScriptTransferRetentionBytes,
 } from "./JavaScriptAnalysisTransfer.js";
 import {
@@ -98,7 +99,7 @@ import {
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
-  javaScriptCheckpointCeilingRemediation,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerMessageSchema,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
@@ -426,9 +427,16 @@ export class JavaScriptAnalysisWorker {
           "transport",
           `Source identity for ${file.path} exceeds the ${String(DEFAULTS.protocolBytes)}-byte worker request ceiling. This release has no runtime override.`,
           { worker_request_bytes: DEFAULTS.protocolBytes },
-          {
-            remediationAction: `This release has no runtime override for the ${String(DEFAULTS.protocolBytes)}-byte JavaScript worker request ceiling. Raising max_heap_mb does not raise it. Repeating the unchanged request fails the same way.`,
-          },
+          fixedAllowanceOptions(
+            "The JavaScript worker request frame allowance",
+            "bytes",
+            {
+              limit: DEFAULTS.protocolBytes,
+              unit: "bytes",
+              narrowing:
+                "Analyze a source whose identity frame fits the allowance; raising max_heap_mb does not raise it.",
+            },
+          ),
         );
       const stdin = supervisor.launch.process.stdin;
       if (stdin === undefined || stdin === null)
@@ -550,6 +558,7 @@ export class JavaScriptAnalysisWorker {
                 module_retention_estimate_bytes: moduleEstimate,
               },
               {
+                measuredExhaustion: true,
                 remediationAction: `Use the retained static facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
               },
             ),
@@ -590,6 +599,7 @@ export class JavaScriptAnalysisWorker {
                   graph_records: descriptor.graph_records,
                 },
                 {
+                  measuredExhaustion: true,
                   remediationAction: `Use the retained static and module facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
                 },
               ),
@@ -681,32 +691,21 @@ export class JavaScriptAnalysisWorker {
     if (
       this.#applicationProjectionFailure !== undefined ||
       this.#revokedStaticProjections.length > 0
-    )
+    ) {
+      const projectionFields = {
+        ...(this.#applicationProjectionFailure === undefined
+          ? {}
+          : {
+              applicationProjectionFailure: this.#applicationProjectionFailure,
+            }),
+        ...(this.#revokedStaticProjections.length === 0
+          ? {}
+          : { revokedStaticProjections: this.#revokedStaticProjections }),
+      };
       return result.ok
-        ? ok({
-            ...result.value,
-            ...(this.#applicationProjectionFailure === undefined
-              ? {}
-              : {
-                  applicationProjectionFailure:
-                    this.#applicationProjectionFailure,
-                }),
-            ...(this.#revokedStaticProjections.length === 0
-              ? {}
-              : { revokedStaticProjections: this.#revokedStaticProjections }),
-          })
-        : err({
-            ...result.error,
-            ...(this.#applicationProjectionFailure === undefined
-              ? {}
-              : {
-                  applicationProjectionFailure:
-                    this.#applicationProjectionFailure,
-                }),
-            ...(this.#revokedStaticProjections.length === 0
-              ? {}
-              : { revokedStaticProjections: this.#revokedStaticProjections }),
-          });
+        ? ok({ ...result.value, ...projectionFields })
+        : err({ ...result.error, ...projectionFields });
+    }
     return result;
   }
 
@@ -752,6 +751,7 @@ export class JavaScriptAnalysisWorker {
           this.#lastFailure,
           cause.cleanupResources,
           cause.processId,
+          cause.inspection,
         );
         cause.bindCleanupFailure(error);
         throw error;
@@ -885,6 +885,7 @@ export class JavaScriptAnalysisWorker {
         "The parent's remaining heap cannot safely decode the completed JavaScript static checkpoint",
         { ...this.#limits(), checkpoint_bytes: bytes },
         {
+          measuredExhaustion: true,
           remediationAction: JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
         },
       );
@@ -936,6 +937,7 @@ export class JavaScriptAnalysisWorker {
               `Expanded application relationships for ${reservation.path} were omitted to retain static facts for later sources`,
               { parent_result_budget_bytes: this.#retained.maximum },
               {
+                measuredExhaustion: true,
                 remediationAction: `Read the retained static facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
               },
             ),
@@ -983,6 +985,7 @@ export class JavaScriptAnalysisWorker {
           application_projection_required_bytes: expandedBytes,
         },
         {
+          measuredExhaustion: true,
           remediationAction: `Read the complete static facts on the file node or analyze fewer source files. Expanded application relationships exceed the parent result budget. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
         },
       );
@@ -1004,6 +1007,7 @@ export class JavaScriptAnalysisWorker {
         parent_result_budget_exhausted: true,
       },
       {
+        measuredExhaustion: true,
         remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
       },
     );
@@ -1356,22 +1360,20 @@ export class JavaScriptAnalysisWorker {
     if (response.reason === "resource") {
       const reported = response.limits;
       const limits = { ...this.#limits(), ...reported };
-      const transferRemediation =
-        javaScriptForwardedTransferRemediation(reported);
       const checkpointBytes = reported?.checkpoint_limit_bytes;
-      const checkpointRemediation =
-        typeof checkpointBytes === "number"
-          ? javaScriptCheckpointCeilingRemediation(checkpointBytes)
-          : undefined;
       const parentBudget =
         reported?.semantic_result_budget_bytes !== undefined ||
         reported?.parent_result_budget_bytes !== undefined;
-      const remediationAction =
-        transferRemediation ??
-        checkpointRemediation ??
-        (parentBudget
-          ? JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION
-          : undefined);
+      const recovery =
+        javaScriptForwardedTransferRecovery(reported) ??
+        (typeof checkpointBytes === "number"
+          ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
+          : parentBudget
+            ? {
+                measuredExhaustion: true,
+                remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
+              }
+            : undefined);
       // The member-mutation allowance names its own setting; worker heap
       // and other remediation do not admit the same source.
       if (reportsJavaScriptMemberMutationRefusal(reported))
@@ -1386,7 +1388,7 @@ export class JavaScriptAnalysisWorker {
         response.resource ?? "memory",
         response.message,
         limits,
-        remediationAction === undefined ? undefined : { remediationAction },
+        recovery,
       );
     }
     return new AnalysisOutputError(
@@ -1432,6 +1434,7 @@ export class JavaScriptAnalysisWorker {
         this.#lastFailure,
         cause.cleanupResources,
         cause.processId,
+        cause.inspection,
       );
       cause.bindCleanupFailure(error);
       return error;
@@ -1443,16 +1446,8 @@ export class JavaScriptAnalysisWorker {
         : cancellation.capturedOutput === undefined
           ? cancellation.retainCapturedOutput(this.#captured())
           : cancellation;
-    if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-      const error = new ProviderCleanupError(
-        PROVIDER,
-        cause.cleanup.resources,
-        { reason: cause.cleanup.reason },
-        { operation: OPERATION, cause },
-      );
-      bindArtifactFileCleanup(cause, error);
-      return error;
-    }
+    const fileCleanup = artifactFileCleanupError(cause, PROVIDER, OPERATION);
+    if (fileCleanup !== undefined) return fileCleanup;
     if (
       cause instanceof AnalysisError &&
       (deadline === undefined || this.#phase === "startup")
@@ -1511,6 +1506,7 @@ export class JavaScriptAnalysisWorker {
     ],
     processId: number | null = this.#runtime.supervisor?.launch.process.pid ??
       null,
+    inspection?: ProcessInspectionDiagnostic,
   ): ProviderCleanupError {
     return new ProviderCleanupError(
       PROVIDER,
@@ -1518,6 +1514,14 @@ export class JavaScriptAnalysisWorker {
       {
         reason,
         worker_pid: processId,
+        ...(inspection === undefined
+          ? {}
+          : {
+              inspection: {
+                ...inspection,
+                arguments: [...inspection.arguments],
+              },
+            }),
         ...(original === undefined
           ? {}
           : {
@@ -1534,6 +1538,9 @@ export class JavaScriptAnalysisWorker {
       },
       {
         operation: OPERATION,
+        ...(inspection === undefined
+          ? {}
+          : { remediationAction: inspection.remediation_action }),
         ...(original === undefined ? {} : { cleanupPrimary: original }),
         cause: new Error(
           reason,
@@ -1548,7 +1555,13 @@ export class JavaScriptAnalysisWorker {
     const stopped = await this.#runtime.stop();
     if (stopped.status === "incomplete") {
       this.#resetState();
-      const error = this.#cleanupError(stopped.reason, original);
+      const error = this.#cleanupError(
+        stopped.reason,
+        original,
+        undefined,
+        undefined,
+        stopped.cleanupResult?.inspection,
+      );
       this.#runtime.bindCleanupFailure(error);
       return error;
     }
