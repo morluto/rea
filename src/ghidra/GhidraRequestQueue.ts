@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -40,7 +41,7 @@ interface QueuedRequest {
   readonly parameters: JsonValue;
   readonly options: GhidraRequestOptions;
   readonly resolve: (result: GhidraQueuedRequestResult) => void;
-  readonly onAbort: (() => void) | undefined;
+  abortListener: Disposable | undefined;
 }
 
 /** FIFO that admits one Ghidra Program request at a time. */
@@ -67,22 +68,19 @@ export class GhidraRequestQueue {
     if (options.signal?.aborted === true)
       return Promise.resolve(err(this.#cancelled(options.signal)));
     return new Promise((resolve) => {
-      let entry: QueuedRequest;
-      const onAbort =
-        options.signal === undefined
-          ? undefined
-          : () =>
-              this.#rejectQueued(entry, err(this.#cancelled(options.signal)));
-      entry = {
+      const entry: QueuedRequest = {
         method,
         parameters,
         options,
         resolve,
-        onAbort,
+        abortListener: undefined,
       };
       this.#queue.push(entry);
-      if (onAbort !== undefined)
-        options.signal?.addEventListener("abort", onAbort, { once: true });
+      const { signal } = options;
+      if (signal !== undefined)
+        entry.abortListener = addAbortListener(signal, () =>
+          this.#rejectQueued(entry, err(this.#cancelled(signal))),
+        );
       this.#drain();
     });
   }
@@ -181,7 +179,8 @@ export class GhidraRequestQueue {
         closeSession(true);
       }, interruption.grace.graceMs);
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     try {
       let result: GhidraQueuedRequestResult;
       try {
@@ -244,7 +243,7 @@ export class GhidraRequestQueue {
       );
     } finally {
       clearTimeout(grace);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     }
   }
 
@@ -287,7 +286,7 @@ export class GhidraRequestQueue {
   }
 
   #release(entry: QueuedRequest): void {
-    if (entry.options.signal !== undefined && entry.onAbort !== undefined)
-      entry.options.signal.removeEventListener("abort", entry.onAbort);
+    entry.abortListener?.[Symbol.dispose]();
+    entry.abortListener = undefined;
   }
 }
