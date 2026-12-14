@@ -30,6 +30,15 @@ _BRIDGE_MAX_REQUEST_BYTES_SETTING = "REA_BRIDGE_MAX_REQUEST_BYTES"
 DEFAULT_BRIDGE_MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MINIMUM_BRIDGE_MAX_REQUEST_BYTES = 7464
 MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536870887
+# Until a connection proves the token, its frame stays small. The client
+# opens every connection with a health request carrying a 64-character hex
+# token, so 4 KiB leaves ample room while keeping an unauthenticated peer
+# from making the bridge buffer or parse a full-size request. This mirrors
+# the Cutter bridge hello ceiling. The request envelope itself is unchanged:
+# the token is read from the parsed frame, so field order and spacing stay
+# whatever the client sent, and parsing is bounded by this ceiling until
+# authentication succeeds.
+PREAUTH_FRAME_MAX_BYTES = 4 * 1024
 
 
 def _bridge_max_request_bytes_constraint():
@@ -220,7 +229,16 @@ class InvalidRequestError(Exception):
 
 
 class SelectorNotFoundError(InvalidRequestError):
-    """A valid selector did not resolve in the current Hopper document."""
+    """A valid selector did not resolve in the current Hopper document.
+
+    ``selector`` records how the selector resolved: its caller value, whether
+    Hopper matched it as a symbol, an address, or the cursor, and the resolved
+    address. An unresolved name has no address.
+    """
+
+    def __init__(self, message, selector=None):
+        super().__init__(message)
+        self.selector = selector
 
 
 EXHAUSTIVE_ANALYSIS_METHODS = frozenset(
@@ -461,7 +479,10 @@ def _address_selection(document, value=None):
             try:
                 address = int(value, 16)
             except ValueError as error:
-                raise SelectorNotFoundError("Unknown Hopper address or name: %s" % value) from error
+                raise SelectorNotFoundError(
+                    "Unknown Hopper address or name: %s" % value,
+                    {"value": value, "source": "unresolved"},
+                ) from error
     if not 0 <= address < 0xFFFFFFFFFFFFFFFF:
         raise InvalidRequestError("Address is outside Hopper's usable unsigned 64-bit range: %s" % value)
     return address, source
@@ -482,7 +503,13 @@ def _procedure(document, value=None):
     address, source = _address_selection(document, value)
     result = _segment(document, address).getProcedureAtAddress(address)
     if result is None:
-        raise SelectorNotFoundError("No procedure exists at the requested address")
+        selector = {"value": value, "source": source, "address": _hex(address)}
+        if source == "symbol":
+            raise SelectorNotFoundError(
+                "Name %s resolves to %s, which is not inside a Hopper procedure" % (value, _hex(address)),
+                selector,
+            )
+        raise SelectorNotFoundError("No procedure exists at %s" % _hex(address), selector)
     if source == "symbol" and address != result.getEntryPoint():
         raise InvalidRequestError(
             "Symbol %s at %s is inside procedure %s at %s; select its entry name/address or use resolve_containing_procedure for explicit containment"
@@ -634,11 +661,78 @@ def _resolve_procedure_identity(document, address, containing, identities):
     return identity
 
 
+NON_PROCEDURE_BODY = {
+    "available": False,
+    "reason": "The address is outside every Hopper procedure, such as an import address-table slot, an imported name or a data label; it has no procedure body",
+}
+
+
+def _incoming_target(document, value):
+    """Select a procedure, or an address outside every procedure, for incoming references.
+
+    Only an explicit address selects a non-procedure target. A name outside
+    every procedure still fails as a procedure selector: REA's shared selector
+    owner resolves names and asks again by address, so each provider resolves
+    one name the same way.
+    """
+    try:
+        return _procedure(document, value), None
+    except SelectorNotFoundError as error:
+        selector = error.selector
+        if selector is None or selector.get("source") != "address":
+            raise
+        return None, int(selector["address"], 16)
+
+
+def _address_identity(document, address):
+    return {
+        "address": _hex(address),
+        "name": _name_at_address(document, address) or _hex(address),
+        "symbol": None,
+        "classification": None,
+        "body": dict(NON_PROCEDURE_BODY),
+    }
+
+
+def _address_reference_sources(document, address):
+    """Hopper's recorded references to one address, in address order."""
+    return sorted(
+        {source for source in _segment(document, address).getReferencesOfAddress(address) if source not in BAD_ADDRESSES}
+    )
+
+
+def _address_references(document, address):
+    target = _address_identity(document, address)
+    containing = {}
+    identities = {}
+    items = []
+    for source in _address_reference_sources(document, address):
+        items.append({
+            "source_address": _hex(source),
+            "target_address": _hex(address),
+            "source_procedure": _resolve_procedure_identity(document, source, containing, identities),
+            "target_procedure": None,
+            "kind": _unavailable("Hopper reports reference sources, but not detailed reference flags"),
+        })
+    return {
+        "procedure": target, "direction": "incoming",
+        "reference_kinds_available": False,
+        "unresolved_calls": [],
+        "references": items,
+        "target_kind": "address",
+    }
+
+
 def _procedure_references(document, params):
-    procedure = _procedure(document, params.get("procedure"))
     direction = params.get("direction", "outgoing")
     if direction not in ("incoming", "outgoing"):
         raise InvalidRequestError("direction must be incoming or outgoing")
+    if direction == "incoming":
+        procedure, address = _incoming_target(document, params.get("procedure"))
+        if procedure is None:
+            return _address_references(document, address)
+    else:
+        procedure = _procedure(document, params.get("procedure"))
     addresses = _instruction_addresses(procedure)
     segment = procedure.getSegment()
     edges = set()
@@ -703,7 +797,9 @@ def _caller_scan_target(document, params):
 
 
 def _caller_base(document, params):
-    procedure = _procedure(document, params.get("procedure"))
+    procedure, address = _incoming_target(document, params.get("procedure"))
+    if procedure is None:
+        return _address_caller_base(document, address)
     callers = []
     size = 0
     complete = True
@@ -718,6 +814,32 @@ def _caller_base(document, params):
         **_caller_target_data(procedure),
         "callers": sorted(callers, key=lambda value: int(value, 16)),
         "callers_complete": complete,
+    }
+
+
+def _address_caller_base(document, address):
+    """Callers of an address outside every procedure: the procedures containing its references."""
+    entries = set()
+    size = 0
+    complete = True
+    containing = {}
+    identities = {}
+    for source in _address_reference_sources(document, address):
+        identity = _resolve_procedure_identity(document, source, containing, identities)
+        if identity is None or identity["address"] in entries:
+            continue
+        size += len(identity["address"]) + 4
+        if size > CALLER_SCAN_ALLOWANCE_BYTES:
+            complete = False
+            break
+        entries.add(identity["address"])
+    return {
+        "target": _address_identity(document, address),
+        "instructions": [],
+        "instructions_complete": True,
+        "callers": sorted(entries, key=lambda value: int(value, 16)),
+        "callers_complete": complete,
+        "target_kind": "address",
     }
 
 
@@ -1550,21 +1672,34 @@ def _serve_connection(connection):
     """Serve one capability-authenticated NDJSON connection."""
     file = connection.makefile("rwb")
     should_stop = False
+    connection_authenticated = False
     try:
         while True:
             # Bound the read itself. The payload budget excludes LF, so permit
             # one additional byte for the delimiter while still refusing an
-            # oversized unterminated peer without waiting for EOF.
-            line = file.readline(MAX_REQUEST_BYTES + 1)
+            # oversized unterminated peer without waiting for EOF. Before the
+            # connection authenticates, the ceiling is the small preauth
+            # frame instead of the full request budget.
+            frame_limit = (
+                MAX_REQUEST_BYTES if connection_authenticated
+                else PREAUTH_FRAME_MAX_BYTES
+            )
+            line = file.readline(frame_limit + 1)
             if not line:
                 break
-            if not line.endswith(b"\n"):
-                message = (
-                    "Bridge request exceeds the %d-byte payload limit. %s"
-                    % (MAX_REQUEST_BYTES, _bridge_max_request_bytes_recovery())
-                    if len(line) > MAX_REQUEST_BYTES
-                    else "Incomplete bridge request frame"
-                )
+            if not line.endswith(b"\n") or len(line) > frame_limit + 1:
+                if not connection_authenticated and len(line) > PREAUTH_FRAME_MAX_BYTES:
+                    message = (
+                        "Bridge authentication frame exceeds the %d-byte limit"
+                        % PREAUTH_FRAME_MAX_BYTES
+                    )
+                elif len(line) > MAX_REQUEST_BYTES:
+                    message = (
+                        "Bridge request exceeds the %d-byte payload limit. %s"
+                        % (MAX_REQUEST_BYTES, _bridge_max_request_bytes_recovery())
+                    )
+                else:
+                    message = "Incomplete bridge request frame"
                 _write_message(file, {"id": 0, "error": _safe_diagnostic(
                     InvalidRequestError(message)
                 )})
@@ -1573,6 +1708,9 @@ def _serve_connection(connection):
             authenticated = False
             should_stop = False
             try:
+                # The frame ceiling above bounds this parse until the token
+                # check below succeeds, so an unauthenticated peer cannot
+                # choose how much JSON work the bridge does.
                 try:
                     request = json.loads(line.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -1593,6 +1731,7 @@ def _serve_connection(connection):
                 ):
                     raise PermissionError("Invalid bridge capability")
                 authenticated = True
+                connection_authenticated = True
                 # The connection grace period only bounds unauthenticated idle
                 # clients. Native analysis and a connected owner's idle time
                 # remain unbounded after capability validation.
@@ -1635,7 +1774,9 @@ def _serve_connection(connection):
                 ) else 0
                 response = {"id": response_id, "error": diagnostic}
             _write_message(file, response)
-            if should_stop:
+            # An admitted owner can recover from later request errors. A
+            # rejected initial frame releases the listener for the owner.
+            if should_stop or not connection_authenticated:
                 break
     except (ConnectionError, OSError):
         # A lost client cannot confirm document closure or revoke this run.
@@ -1680,7 +1821,11 @@ def _safe_diagnostic(error):
         message = str(error)
     else:
         message = "%s: Hopper bridge operation failed" % type(error).__name__
-    return {"code": -32000, "message": message, "type": diagnostic_type}
+    diagnostic = {"code": -32000, "message": message, "type": diagnostic_type}
+    selector = getattr(error, "selector", None)
+    if diagnostic_type == "selector_not_found" and selector is not None:
+        diagnostic["selector"] = selector
+    return diagnostic
 
 
 def _run():

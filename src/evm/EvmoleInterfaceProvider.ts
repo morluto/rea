@@ -1,3 +1,5 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
   capturedProviderOutput,
@@ -33,7 +35,7 @@ import {
   readStableArtifact,
   ArtifactResourceScope,
   ArtifactReaderFailure,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   bindArtifactFileCleanup,
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
@@ -51,12 +53,11 @@ import {
 import {
   type AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisUnsupportedTargetError,
-  AnalysisInputError,
+  AnalysisTargetFailureError,
   AnalysisOutputError,
   cancelledBy,
-  carriedReason,
   type AbortedSignal,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { isAbortOf } from "../process/SignalAbort.js";
 import {
@@ -94,7 +95,10 @@ import {
   EVM_WORKER_HEAP_MIB,
   EVM_FILE_SIZE_FAILURE_EXIT,
 } from "./EvmoleRelease.js";
-import { EVMOLE_PROVIDER_IDENTITY } from "./EvmoleProviderIdentity.js";
+import {
+  EVMOLE_PROVIDER_IDENTITY,
+  EVMOLE_VERSION,
+} from "./EvmoleProviderIdentity.js";
 import { decodeEvmBytecodeCarrier } from "./EvmBytecodeCarrier.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -113,6 +117,8 @@ const abortedFailure = (
   );
 const HOST_REQUIREMENT =
   "Initial real-verified offline EVM interface profile supports Linux x64 only.";
+const HOST_REMEDIATION =
+  "Run inspect_evm_interface on a Linux x64 host with caller-supplied util-linux prlimit (/usr/bin/prlimit or REA_EVM_PRLIMIT_COMMAND); no setting enables it on this host.";
 
 /** The EVM interface profile runs only on Linux x64; discovery and execution share this check. */
 export const evmHostSupported = (
@@ -141,6 +147,7 @@ type EvmLimiterSelection = {
 type EvmLimiterUnavailable = EvmLimiterSelection & {
   readonly code: ProviderRejectionCode;
   readonly reason: string;
+  readonly remediation: string;
   readonly cause: unknown;
 };
 
@@ -179,7 +186,9 @@ const selectEvmLimiter = async (
     return ok({ path, diagnostics });
   } catch (cause: unknown) {
     throwIfAborted();
-    if (cause instanceof EvmAdmissionError)
+    if (cause instanceof EvmAdmissionError) {
+      const reason = `Selected util-linux prlimit path ${path} ${cause.code === "prlimit_not_absolute" ? "is not an absolute executable regular file" : "is not an absolute executable regular file (not a regular file)"}.`;
+      const remediation = `Set REA_EVM_PRLIMIT_COMMAND to an absolute executable regular file for caller-supplied util-linux prlimit (currently selected: ${path}).`;
       return err({
         path,
         code: "not_configured",
@@ -188,23 +197,20 @@ const selectEvmLimiter = async (
           code: cause.code,
           ...cause.detail,
         },
-        reason: `Set REA_EVM_PRLIMIT_COMMAND to an absolute executable regular file for caller-supplied util-linux prlimit. The selected path ${path} ${cause.code === "prlimit_not_absolute" ? "is not absolute" : "is not a regular file"}.`,
+        reason,
+        remediation,
         cause,
       });
-    const systemCode =
-      cause instanceof Error &&
-      "code" in cause &&
-      typeof cause.code === "string"
-        ? cause.code
-        : undefined;
+    }
+    const systemCode = systemCodeFromError(cause);
     const permissionDenied = systemCode === "EACCES" || systemCode === "EPERM";
     const missing = systemCode === "ENOENT" || systemCode === "ENOTDIR";
     const recovery = permissionDenied
-      ? "Grant execute permission and filesystem access to the selected file, or set REA_EVM_PRLIMIT_COMMAND to an accessible absolute executable regular file for util-linux prlimit."
+      ? `Grant execute permission and filesystem access to ${path}, or set REA_EVM_PRLIMIT_COMMAND to an accessible absolute executable regular file for caller-supplied util-linux prlimit.`
       : missing
-        ? "Set REA_EVM_PRLIMIT_COMMAND to an existing absolute executable regular file for util-linux prlimit."
-        : "Check the selected file and filesystem access, or set REA_EVM_PRLIMIT_COMMAND to an accessible absolute executable regular file for util-linux prlimit.";
-    const reason = `Offline EVM interface inspection requires caller-supplied util-linux prlimit: ${path}; ${errorMessage(cause)}. ${recovery}`;
+        ? `Set REA_EVM_PRLIMIT_COMMAND to an existing absolute executable regular file for caller-supplied util-linux prlimit (${path} was not found).`
+        : `Check ${path} and filesystem access, or set REA_EVM_PRLIMIT_COMMAND to an accessible absolute executable regular file for caller-supplied util-linux prlimit.`;
+    const reason = `Offline EVM interface inspection requires caller-supplied util-linux prlimit: ${path}; ${errorMessage(cause)}.`;
     return err({
       path,
       code: missing ? "executable_missing" : "runtime_unavailable",
@@ -213,6 +219,7 @@ const selectEvmLimiter = async (
         ...(systemCode === undefined ? {} : { system_code: systemCode }),
       },
       reason,
+      remediation: recovery,
       cause,
     });
   }
@@ -241,8 +248,7 @@ export const evmLimiterAvailability = async (
         status: "unavailable",
         code: selected.error.code,
         reason: selected.error.reason,
-        // The limiter owner does not yet author a separate repair (#8508).
-        remediation: selected.error.reason,
+        remediation: selected.error.remediation,
         diagnostics: selected.error.diagnostics,
       };
 };
@@ -250,7 +256,7 @@ export const evmLimiterAvailability = async (
 const replySchema = z.discriminatedUnion("ok", [
   z.strictObject({
     ok: z.literal(true),
-    version: z.literal("0.9.3"),
+    version: z.literal(EVMOLE_VERSION),
     bytecode: z.strictObject({
       sha256: z.string().regex(/^[a-f0-9]{64}$/),
       bytes: z.int().nonnegative(),
@@ -261,7 +267,7 @@ const replySchema = z.discriminatedUnion("ok", [
   }),
   z.strictObject({
     ok: z.literal(false),
-    reason: z.enum(["format", "decoder", "output-limit", "unsupported"]),
+    reason: z.enum(["malformed", "decoder", "output-limit", "unsupported"]),
     message: z.string(),
   }),
 ]);
@@ -403,11 +409,7 @@ const evmReplyCompletionFailure = (
 ): AnalysisError => {
   const cancellation =
     cause.reason === "cancelled"
-      ? cancelledBy(
-          OPERATION,
-          carriedReason(artifactFileCancellationCause(cause)),
-          { capturedOutput },
-        )
+      ? artifactFileCancellationError(OPERATION, cause, { capturedOutput })
       : undefined;
   if (cause.cleanup === undefined) {
     if (cancellation !== undefined) return cancellation;
@@ -435,7 +437,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
   #resourceScopeLease: AnalysisCleanupLease | undefined;
   #tail: Promise<void> = Promise.resolve();
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #pendingCleanup: PendingEvmCleanup | undefined;
 
   #artifactScopeLease(): AnalysisCleanupLease {
@@ -572,7 +574,10 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           EVMOLE_PROVIDER_IDENTITY.id,
           OPERATION,
           HOST_REQUIREMENT,
-          { userMessage: HOST_REQUIREMENT },
+          {
+            userMessage: HOST_REQUIREMENT,
+            remediationAction: HOST_REMEDIATION,
+          },
         );
       const selectedLimiter = await selectEvmLimiter(
         environment,
@@ -584,7 +589,10 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           EVMOLE_PROVIDER_IDENTITY.id,
           OPERATION,
           HOST_REQUIREMENT,
-          { userMessage: HOST_REQUIREMENT },
+          {
+            userMessage: HOST_REQUIREMENT,
+            remediationAction: HOST_REMEDIATION,
+          },
         );
       if (!selectedLimiter.ok) {
         limiter = selectedLimiter.error.path;
@@ -596,6 +604,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
             cause: selectedLimiter.error.cause,
             diagnostics: selectedLimiter.error.diagnostics,
             userMessage: selectedLimiter.error.reason,
+            remediationAction: selectedLimiter.error.remediation,
           },
         );
       }
@@ -718,11 +727,10 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           cause instanceof ArtifactReaderFailure &&
           cause.reason === "cancelled"
         ) {
-          const failure = cancelledBy(
-            OPERATION,
-            carriedReason(artifactFileCancellationCause(cause)),
-            { capturedOutput, ...(cleanup === undefined ? {} : { cleanup }) },
-          );
+          const failure = artifactFileCancellationError(OPERATION, cause, {
+            capturedOutput,
+            ...(cleanup === undefined ? {} : { cleanup }),
+          });
           if (cause instanceof ArtifactReaderFailure)
             bindArtifactFileCleanup(cause, failure);
           throw failure;
@@ -755,20 +763,25 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
       }
       if (!reply.ok) {
         if (reply.reason === "unsupported")
-          throw new AnalysisUnsupportedTargetError(
+          throw unsupportedTarget(
             OPERATION,
             input.path,
+            "evm-bytecode",
             reply.message,
             { capturedOutput },
           );
-        if (reply.reason === "format")
-          throw new AnalysisInputError(OPERATION, { capturedOutput }, [
+        // The worker rejected the selected bytecode, not the request.
+        if (reply.reason === "malformed")
+          throw new AnalysisTargetFailureError(
+            OPERATION,
+            input.path,
             {
-              path: ["path"],
-              reason: "invalid_format",
-              message: reply.message,
+              kind: "malformed",
+              format: "evm-bytecode",
+              detail: reply.message,
             },
-          ]);
+            { capturedOutput },
+          );
         if (reply.reason === "output-limit")
           throw evmReplyBudgetFailure(
             reply.message,
@@ -1079,8 +1092,8 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#tail
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      this.#tail.then(async () => {
         const [retirement, artifacts] = await Promise.allSettled([
           this.#retire(),
           this.#artifactScopeLease().release(),
@@ -1118,12 +1131,8 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           failure.bindCleanupDependencies(failures);
           throw failure;
         }
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   #closedError(): AnalysisCapabilityUnavailableError {

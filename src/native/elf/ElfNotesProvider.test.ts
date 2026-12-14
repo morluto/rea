@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
@@ -10,7 +11,6 @@ import {
 import { ElfNotesService } from "../../application/binaryDiagnostics/ElfNotesService.js";
 import {
   AnalysisCancelledError,
-  AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -59,9 +59,6 @@ const inspect = async (
     await service.close();
   }
 };
-
-const zstdByteFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
 
 it("projects a Zstandard frame-cap on section names as an adjustable limit", async () => {
   const root = await createTestTempDirectory("rea-elf-note-zstd-frames-");
@@ -132,22 +129,18 @@ it("cancels a many-frame compressed section-name table", async () => {
 });
 
 describe("ELF note provider failures", () => {
-  it("reports a note table past the end of the file as invalid input", async () => {
+  it("refuses a note table past the end of the file as a malformed target", async () => {
     const root = await createTestTempDirectory("rea-elf-note-past-end-");
     const path = join(root, "program");
     await writeFile(path, elfNoteTablePastEnd());
     const result = await inspect(path);
-    if (result.ok) throw new Error("Expected invalid input");
-    expect(result.error).toBeInstanceOf(AnalysisInputError);
+    if (result.ok) throw new Error("Expected a malformed target");
+    // The image's bytes, not the request, are at fault.
     expect(result.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [
-        {
-          path: ["path"],
-          reason: "invalid_format",
-          message: expect.stringContaining("leaves the artifact"),
-        },
-      ],
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_elf_notes",
+      path,
+      failure: { kind: "malformed", format: "elf" },
     });
   });
 
@@ -167,7 +160,6 @@ describe("ELF note provider failures", () => {
       boundary: "note_text_bytes",
       maximum: bytes.length,
     });
-    expect(error.message).toMatch(/byte budget/u);
     const projected = projectAnalysisError(error);
     expect(projected.retryable).toBe(false);
     // The ceiling is the image length plus decoded section names; this
@@ -198,8 +190,10 @@ describe("ELF note provider failures", () => {
     expect(error.resource).toBe("file-size");
     const projected = projectAnalysisError(error);
     expect(projected.retryable).toBe(false);
-    expect(projected.remediation.action).toContain("max_file_bytes");
-    expect(projected.remediation.action).not.toMatch(/available host memory/u);
+    expect(projected.details?.reported_limits).toEqual({
+      boundary: "max_file_bytes",
+      maximum: 64,
+    });
   });
 
   it("reports and admits compressed names through max_file_bytes", async () => {
@@ -227,9 +221,6 @@ describe("ELF note provider failures", () => {
       },
       retryable: false,
     });
-    expect(projectAnalysisError(refused.error).remediation.action).toContain(
-      "max_file_bytes",
-    );
 
     const admitted = await inspect(path, {
       max_file_bytes: minimumMaxFileBytes,

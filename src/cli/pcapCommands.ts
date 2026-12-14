@@ -5,15 +5,15 @@ import type { Logger } from "pino";
 import { createPcapAnalysisService } from "../application/ProviderOperationServices.js";
 import { createPcapAnalysisProvider } from "../composition/pcap.js";
 import { PCAP_TOOL_CONTRACTS } from "../contracts/pcap/pcapToolContracts.js";
-import type { PcapOperation } from "../domain/pcap/pcapAnalysis.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
   inspectWithService,
-  type EvidenceInspectionService,
+  bindProviderInspection,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
+import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 
 /** Expose the same explicit pcap requests through one-shot CLI commands. */
 export const registerPcapCommands = (
@@ -26,11 +26,7 @@ export const registerPcapCommands = (
 ): void => {
   const pcap = createPcapAnalysisService(provider);
   // Each command releases the shared provider's tools when it finishes.
-  const service =
-    (operation: PcapOperation) => (): EvidenceInspectionService => ({
-      inspect: (input, options) => pcap.execute(operation, input, options),
-      close: () => provider.close(),
-    });
+  const service = bindProviderInspection(pcap, provider);
   registerContractCommand(
     cli,
     logger,
@@ -50,8 +46,10 @@ export const registerPcapCommands = (
         "Inspect one pcap/pcapng capture: endpoints, DNS, TLS SNI, and protocol distribution",
       positionals: ["path"],
       callerPaths: ["path"],
+      jsonText: ["producer_limits"],
       fields: {
         path: { description: "Local pcap or pcapng capture file to inspect" },
+        producer_limits: { description: PRODUCER_LIMITS_HELP },
       },
       omit: {
         detail:

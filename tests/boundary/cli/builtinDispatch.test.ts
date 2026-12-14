@@ -117,10 +117,9 @@ it.for([false, true])(
           tokenLimit: undefined,
           tokenOffset: undefined,
         },
+        false,
       );
-    expect(Number(render(true))).toBe(
-      estimateTokenCount(render(false).trimEnd()),
-    );
+    expect(Number(render(true))).toBe(estimateTokenCount(render(false)));
   },
 );
 
@@ -154,7 +153,11 @@ cliTest(
           "--mcp",
           ...declarations,
           "--token-limit",
-          "22",
+          String(
+            estimateTokenCount(
+              'code: MCP_MODE_REMOVED\nmessage: "Per-command [REDACTED]',
+            ),
+          ),
         ],
       });
     const control = await run([]);
@@ -210,6 +213,7 @@ it.for([false, true])(
         tokenLimit: 5,
         tokenOffset: 1000,
       },
+      false,
     );
     expect(output).toMatch(/\[truncated: showing tokens (\d+)–\1 of \1\]/u);
     expect(output).not.toContain("nextOffset");

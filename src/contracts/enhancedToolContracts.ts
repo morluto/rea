@@ -41,7 +41,7 @@ const enhanced = <
     description,
     kind: "enhanced",
     ...(ENHANCED_CLI_CONTRACTS.has(name) ? { cli: true as const } : {}),
-    requiresActiveTarget: true,
+    availability: "active-target",
     inputSchema,
     outputSchema: requireOutputSchema(enhancedOutputSchemas, name),
     examples: examplesFor(name, inputSchema),
@@ -70,7 +70,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "batch_decompile",
     providerUiNetworkEvidenceEffects,
-    "Decompile an explicit list of procedure symbols/addresses in input order, with one provider read active per batch. Returns per-item pseudocode, unavailable or error outcomes and aggregate counts; input selectors and observed canonical procedure identities remain separate. Null pseudocode is unavailable, without an inferred capability or retry reason; failed counts include unavailable items. detail summary retains the batch for inspect_analysis_view item/body pages; complete includes every body. Per-function limits do not bound the whole batch.",
+    "Decompile an explicit list of procedure symbols/addresses in input order, with one provider read active per batch. Returns per-item pseudocode, unavailable or error outcomes and aggregate counts; input selectors and observed canonical procedure identities remain separate. Null pseudocode is unavailable, without an inferred capability or retry reason; failed counts include unavailable items. Select detail summary to retain the batch for inspect_analysis_view item/body pages; omitted detail is complete within the agent result budget, else the retained summary. Per-function limits do not bound the whole batch.",
     enhancedInputSchemas.batch_decompile.extend({
       detail: analysisDetailSchema,
     }),
@@ -85,7 +85,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
       }),
       { ...providerRemoteEffects, changesUiState: true },
     ),
-    "Export pseudocode for all or selected analyzed functions to a directory; returns a manifest/index, with bodies kept in files. Existing output requires resume with matching target, provider, profile and layout; verified files are skipped and conflicts preserved. External functions produce no file. Item failures do not stop others; cancellation keeps written files. retry_failed: independent_fresh retries only provider-reported function failures when supported, retaining each attempt and its limitations; independent attempts may use different analysis context. layout dwarf falls back to address filenames when compilation-unit paths are unavailable. Select limit/resume to fit the whole client deadline; per-function limits do not bound the export.",
+    "Export pseudocode for all or selected analyzed functions to a directory; returns a manifest/index, with bodies kept in files. Function files use resume-stable .c naming that does not establish C syntax; headers and index records retain provider-reported pseudocode language, representation, and source when established. Existing output requires resume with matching target, provider, profile and layout; verified files are skipped and conflicts preserved. External functions produce no file. Item failures do not stop others; cancellation keeps written files. retry_failed: independent_fresh retries only provider-reported function failures when supported, retaining each attempt and its limitations; independent attempts may use different analysis context. layout dwarf falls back to address filenames when compilation-unit paths are unavailable. Select limit/resume to fit the whole client deadline; per-function limits do not bound the export.",
     enhancedInputSchemas.decompile_all,
   ),
   enhanced(
@@ -105,7 +105,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "find_xrefs_to_name",
     evidenceEffects,
-    "Find references to an exact analyzed symbol name: resolves the name, then returns its address and referencing addresses. name_not_found means lookup is unresolved, not that a reference search found none or the target lacks the symbol. Use limit and offset to page observed addresses in provider order. A provider cap or unknown completeness leaves total_xrefs unknown. Use inspect_native_instruction for typed incoming references where supported. Kuna lacks the required general name inventory; xrefs can resolve names its inventory knows.",
+    "Find references to an analyzed symbol name: resolves an exact observed name, then an import by its imported or library-qualified name (resolved_name reports the provider's spelling), then the provider's procedure lookup, and returns the address and referencing addresses. A library-qualified name the provider reports without its library stays unresolved with candidates. name_not_found means lookup is unresolved, not that a reference search found none or the target lacks the symbol. Use limit and offset to page observed addresses in provider order. A provider cap or unknown completeness leaves total_xrefs unknown. Use inspect_native_instruction for typed incoming references where supported. Kuna lacks a general name inventory, so names resolve through its procedure lookup.",
     enhancedInputSchemas.find_xrefs_to_name,
   ),
   enhanced(
@@ -121,8 +121,10 @@ export const ENHANCED_TOOL_CONTRACTS = [
       toolEffects({ mutatesSession: true, idempotent: false }),
       providerRemoteEffects,
     ),
-    "Search procedure/string inventories for the complete literal query, then query xrefs at matched start addresses. Interior-byte references are not searched; empty results or truncated: false never establish no references. Containment refusals preserve an unavailable owner, and reference kinds remain unknown. For typed incoming procedure references use procedure_references, comparing target addresses for exact-entry matches. detail summary retains matches/references/unknowns for inspect_analysis_view kind native-feature-trace.",
-    enhancedInputSchemas.trace_feature.extend({ detail: analysisDetailSchema }),
+    "Search procedure/string inventories for the complete literal query, then query xrefs at matched start addresses. Interior-byte references are not searched; empty results or truncated: false never establish no references. Containment refusals preserve an unavailable owner, and reference kinds remain unknown. For typed incoming procedure references use procedure_references, comparing target addresses for exact-entry matches. Select detail summary to retain matches/references/unknowns for inspect_analysis_view kind native-feature-trace; omitted detail is complete within the agent result budget, else the retained summary.",
+    enhancedInputSchemas.trace_feature.extend({
+      detail: analysisDetailSchema,
+    }),
   ),
   enhanced(
     "trace_call_path",

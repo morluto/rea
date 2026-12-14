@@ -47,6 +47,7 @@ import {
   parseJavaScriptApplicationGraph,
   type JavaScriptApplicationGraph,
 } from "../../../../src/domain/javascript/javascriptApplicationGraph.js";
+import { compareJavaScriptApplicationVersions } from "../../../../src/domain/javascript/javascriptApplicationVersionComparison.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import {
   createJavaScriptSemanticGraph,
@@ -54,7 +55,10 @@ import {
   javaScriptSemanticGraphSchema,
   type JavaScriptSemanticGraph,
 } from "../../../../src/domain/javascript/javascriptSemanticGraph.js";
-import { writeJavaScriptArtifactFixture } from "../../../fixtures/javascriptArtifactApplication.js";
+import {
+  fixtureDirectory,
+  writeJavaScriptArtifactFixture,
+} from "../../../fixtures/javascriptArtifactApplication.js";
 import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
 
 it("does not let a known-absent optional import erase another application's page", async () => {
@@ -91,6 +95,154 @@ it("does not let a known-absent optional import erase another application's page
         source_node_id === role?.node_id && relation === "maps_to",
     ),
   ).toHaveLength(1);
+});
+
+const expectUnavailableRendererMapping = (
+  graph: JavaScriptApplicationGraph,
+): void => {
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(1);
+  const role = roles[0];
+  if (role === undefined) throw new Error("Missing renderer");
+  expect(role.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolved_path: null,
+          resolution_status: "unavailable",
+        }),
+      }),
+    ]),
+  );
+  expect(
+    graph.edges.filter(
+      ({ source_node_id, relation }) =>
+        source_node_id === role.node_id && relation === "maps_to",
+    ),
+  ).toEqual([]);
+};
+
+const moduleFactRoles = (graph: JavaScriptApplicationGraph): string[] =>
+  graph.nodes.flatMap(({ observations }) =>
+    observations.flatMap(({ properties }) => {
+      const role = properties.semantic_role;
+      return role === "source-module" || role === "export-binding"
+        ? [role]
+        : [];
+    }),
+  );
+
+it("returns static and application facts without semantic analysis in structure-only mode", async () => {
+  const root = await createTestTempDirectory("rea-structure-only-");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ main: "main.cjs" }),
+    "main.cjs":
+      'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html"); module.exports = { open() { return w; } };',
+    "index.html": "valid page",
+  });
+  const result = await reconstructJavaScriptArtifact({
+    input_path: root,
+    format: "directory",
+    semantic_analysis: "structure-only",
+  });
+  // Application structure is still derived from static facts.
+  expect(
+    result.graph.nodes.some(({ kind }) => kind === "electron-renderer"),
+  ).toBe(true);
+  expect(result.statistics.parse_failures).toBe(0);
+  // No semantic content beyond module scaffolding, and the omission is stated.
+  expect(
+    result.semantic_graph.nodes.every(({ kind }) => kind === "module"),
+  ).toBe(true);
+  expect(result.semantic_graph.relations).toEqual([]);
+  expect(
+    result.limitations.some((text) => text.includes("structure-only")),
+  ).toBe(true);
+  // Skipped semantic facts stay partial in structured coverage, including the
+  // application graph that would otherwise claim the missing exports examined.
+  expect(result.semantic_graph.coverage).toMatchObject({
+    status: "partial",
+    truncated: false,
+    omitted_nodes: null,
+    omitted_relations: null,
+  });
+  expect(moduleFactRoles(result.graph)).toEqual([]);
+  expect(result.graph.coverage).toEqual({
+    status: "partial",
+    truncated: false,
+    omitted_count: null,
+    limits: [],
+  });
+  const complete = await reconstructJavaScriptArtifact({
+    input_path: root,
+    format: "directory",
+  });
+  expect(
+    complete.semantic_graph.nodes.some(({ kind }) => kind !== "module"),
+  ).toBe(true);
+  expect(complete.semantic_graph.relations.length).toBeGreaterThan(0);
+  expect(
+    complete.limitations.some((text) => text.includes("structure-only")),
+  ).toBe(false);
+  expect(complete.graph.coverage).toEqual({
+    status: "complete",
+    truncated: false,
+    omitted_count: 0,
+    limits: [],
+  });
+  const roles = moduleFactRoles(complete.graph);
+  expect(roles).toContain("source-module");
+  expect(roles).toContain("export-binding");
+  const moduleNodeIds = new Set(
+    complete.graph.nodes.flatMap((node) =>
+      node.observations.some(({ properties }) => {
+        const role = properties.semantic_role;
+        return role === "source-module" || role === "export-binding";
+      })
+        ? [node.node_id]
+        : [],
+    ),
+  );
+  const comparison = compareJavaScriptApplicationVersions({
+    left: {
+      evidenceId: `ev_${"1".repeat(64)}`,
+      rootArtifactSha256: complete.root_artifact_sha256,
+      graph: complete.graph,
+    },
+    right: {
+      evidenceId: `ev_${"2".repeat(64)}`,
+      rootArtifactSha256: result.root_artifact_sha256,
+      graph: result.graph,
+    },
+    leftNativeEvidence: [],
+    rightNativeEvidence: [],
+  });
+  expect(comparison.coverage).toEqual({
+    status: "partial",
+    left_graph_status: "complete",
+    right_graph_status: "partial",
+    left_graph_omitted_count: 0,
+    right_graph_omitted_count: null,
+  });
+  const moduleItems = comparison.items.filter(
+    (item) =>
+      item.left_node_id !== null && moduleNodeIds.has(item.left_node_id),
+  );
+  expect(moduleItems.length).toBeGreaterThan(0);
+  expect(moduleItems).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        status: "unknown",
+        right_node_id: null,
+        dimensions: ["availability", "coverage"],
+      }),
+    ]),
+  );
+  expect(moduleItems.every((item) => item.status === "unknown")).toBe(true);
+  expect(comparison.items.some((item) => item.status === "removed")).toBe(
+    false,
+  );
+  expect(comparison.summary.removed).toBe(0);
 });
 
 it.each([
@@ -294,28 +446,7 @@ it.each(["unselected", "unavailable"] as const)(
         partial,
         (await analyzeArtifactFiles(partial)).analysis,
       );
-      const roles = graph.nodes.filter(
-        ({ kind }) => kind === "electron-renderer",
-      );
-      expect(roles).toHaveLength(1);
-      const role = roles[0];
-      if (role === undefined) throw new Error("Missing renderer");
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: null,
-              resolution_status: "unavailable",
-            }),
-          }),
-        ]),
-      );
-      expect(
-        graph.edges.filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role.node_id && relation === "maps_to",
-        ),
-      ).toEqual([]);
+      expectUnavailableRendererMapping(graph);
     } finally {
       await reader.close();
     }
@@ -361,28 +492,7 @@ it("keeps imported loadFile ownership unknown across an application projection o
           : file,
       ),
     });
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expectUnavailableRendererMapping(graph);
   } finally {
     await reader.close();
   }
@@ -840,28 +950,7 @@ it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the
       partial,
       (await analyzeArtifactFiles(partial)).analysis,
     );
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expectUnavailableRendererMapping(graph);
   } finally {
     await reader.close();
   }
@@ -1686,12 +1775,6 @@ const reconstructAsarArchive = async (
     expect.arrayContaining([...expectedNodes]),
   );
   return result;
-};
-
-const fixtureDirectory = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-javascript-artifact-");
-  await writeJavaScriptArtifactFixture(root);
-  return root;
 };
 
 for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {

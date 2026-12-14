@@ -1,3 +1,4 @@
+import type { RetainedResourceScope } from "../resources/index.js";
 import type { AnalysisWorkScope } from "./AnalysisWorkScope.js";
 import type { AnalysisObservation } from "../domain/analysisObservation.js";
 import type { ProviderInspectionScope } from "./ProviderInspectionScope.js";
@@ -14,6 +15,7 @@ import type { AnalysisCapabilityUnavailableError } from "../domain/analysisError
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
+import type { EngineCloseReport } from "../domain/engineCloseReport.js";
 import type {
   Evidence,
   EvidenceAuthority,
@@ -26,25 +28,53 @@ import {
   type PseudocodeAbsence,
 } from "../domain/native/pseudocodeAbsence.js";
 import {
+  pseudocodeRepresentationSchema,
+  type PseudocodeRepresentation,
+} from "../domain/native/pseudocodeRepresentation.js";
+import {
   analysisSourceDescriptorSchema,
   type AnalysisSourceDescriptor,
 } from "../domain/analysisSource.js";
 import type { ProgressReporter } from "./ProgressReporter.js";
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { ProcessLineageObservation } from "../process/ProcessOwnership.js";
-import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
+import type {
+  ProviderOperationHealth,
+  ProviderRequestCallerState,
+} from "../domain/providerOperationHealth.js";
 import type { ProviderReleaseVerification } from "../domain/providerReleaseVerification.js";
 import {
   relationshipCoverageSchema,
   type RelationshipCoverage,
 } from "../domain/relationshipCoverage.js";
 
+/**
+ * How many functions one decompile request names in `upcomingDecompiles`,
+ * its own first. A provider that prepares them together retains that many
+ * results at most, so a larger window would only discard work. This is a
+ * batching size, not an analysis limit, and a provider is free to ignore it.
+ */
+export const UPCOMING_DECOMPILES_WINDOW = 32;
+
 export interface ExecutionOptions {
+  /** Request available export-body facts with the procedure inventory. */
+  readonly includeExportBodyMetadata?: true;
   /** Ephemeral state shared only by one composed workflow. */
   readonly workScope?: AnalysisWorkScope;
-  /** A single CLI answer bound to its isolated target, not a persistent default document. */
-  readonly snapshotContext?: "one-shot-target";
+  /**
+   * A caller's own read of the bound target, not a workflow-internal read:
+   * `one-shot-target` is a single CLI answer bound to its isolated target, and
+   * `session-target` is a direct tool call on the session's active target.
+   * Neither names a persistent default document.
+   */
+  readonly snapshotContext?: "one-shot-target" | "session-target";
   readonly signal?: AbortSignal;
+  /**
+   * Procedures a composed workflow will decompile next, this request's own
+   * first. Advisory: a provider may prepare them together, and every later
+   * request still returns its own result or failure.
+   */
+  readonly upcomingDecompiles?: readonly string[];
   /** Bundle facts from the current target admission, even when a client is reused. */
   readonly bundleExecutableProvenance?: BundleExecutableProvenance | null;
   readonly progress?: ProgressReporter;
@@ -81,6 +111,8 @@ export interface AnalysisExecution extends AnalysisObservation {
   readonly provider: ProviderIdentity;
   /** Provider-observed cause of a null pseudocode result, when known. */
   readonly pseudocodeAbsence?: PseudocodeAbsence;
+  /** Provider-reported language or representation facts for pseudocode, when established. */
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   /**
    * Compact provider-owned facts for this execution. This is not an Evidence
    * record and is not restored by snapshot replay; consumers must treat its
@@ -89,6 +121,13 @@ export interface AnalysisExecution extends AnalysisObservation {
   readonly sourceDescriptor?: AnalysisSourceDescriptor;
   /** Session-issued identity of the committed record consumed by this execution. */
   readonly evidenceId?: string;
+  /**
+   * The entries of `limitations` that describe the provider session rather
+   * than this call. `limitations` still holds them, so a consumer that
+   * ignores this field keeps the full text. A session owner may state them
+   * once and reference a retained session-context record afterwards.
+   */
+  readonly sessionLimitations?: readonly string[];
   /** Result-specific veto of snapshot replay; Evidence remains retainable. */
   readonly cachePolicy?: "live";
   /**
@@ -124,10 +163,13 @@ export interface AnalysisExecution extends AnalysisObservation {
 export interface CreateAnalysisExecutionOptions {
   readonly rawResult?: unknown;
   readonly pseudocodeAbsence?: PseudocodeAbsence;
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   readonly sourceDescriptor?: AnalysisSourceDescriptor;
   readonly analysisProfile?: AnalysisProfileCommitment;
   readonly cachePolicy?: "live";
   readonly limitations?: readonly string[];
+  /** Entries of `limitations` that describe the session, not this call. */
+  readonly sessionLimitations?: readonly string[];
   readonly relationshipCoverage?: RelationshipCoverage;
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
@@ -176,6 +218,13 @@ export function createAnalysisExecution(
             options.pseudocodeAbsence,
           ),
         }),
+    ...(options.pseudocodeRepresentation === undefined
+      ? {}
+      : {
+          pseudocodeRepresentation: pseudocodeRepresentationSchema.parse(
+            options.pseudocodeRepresentation,
+          ),
+        }),
     ...(options.sourceDescriptor === undefined
       ? {}
       : {
@@ -190,6 +239,9 @@ export function createAnalysisExecution(
       ? {}
       : { analysisProfile: structuredClone(options.analysisProfile) }),
     limitations: [...(options.limitations ?? [])],
+    ...(options.sessionLimitations === undefined
+      ? {}
+      : { sessionLimitations: [...options.sessionLimitations] }),
     ...(options.relationshipCoverage === undefined
       ? {}
       : {
@@ -232,6 +284,19 @@ export interface AnalysisOperationPort {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>>;
+  /** Look up a snapshot-replayed observation for an exact query without running the provider. */
+  lookupCachedExecution?(
+    operation: AnalysisOperation,
+    parameters: Readonly<Record<string, JsonValue>>,
+    options?: Pick<ExecutionOptions, "snapshotContext">,
+  ): AnalysisExecution | undefined;
+  /** Retain Evidence and snapshot replay for an execution answered under a resolved selector. */
+  retainResolvedExecution?(
+    operation: AnalysisOperation,
+    parameters: Readonly<Record<string, JsonValue>>,
+    execution: AnalysisExecution,
+    options?: Pick<ExecutionOptions, "snapshotContext">,
+  ): Result<AnalysisExecution, AnalysisError>;
 }
 
 /** Retained provider-process observation attributed to its producing provider. */
@@ -247,7 +312,7 @@ export interface ProviderRequestActivitySnapshot {
     readonly requestId: number;
     readonly operation: string;
     readonly elapsedMs: number;
-    readonly callerState: "waiting" | "cancelled";
+    readonly callerState: ProviderRequestCallerState;
   } | null;
   readonly queuedRequests: number;
 }
@@ -268,14 +333,22 @@ export interface AnalysisClient extends AnalysisOperationPort {
   reuseReadiness?(): "ready" | "blocked" | "unknown";
   /** Current operational health for the active provider bridge. */
   operationHealthSnapshot?(): ProviderOperationHealth | undefined;
-  /** Close owned resources and retain failed cleanup for a later retry. */
+  /**
+   * What closing now would report as engine state released unsaved, without
+   * closing. Only a close reports it, so other transitions refuse to release it.
+   */
+  unsavedCloseReport?(): EngineCloseReport | null;
+  /**
+   * Close owned resources and retain failed cleanup for a later retry. A
+   * report names engine state the close released without persisting it.
+   */
   close(
     options?: Pick<ExecutionOptions, "progress"> & {
       readonly retainDocument?: boolean;
       /** Report each owned cleanup failure as soon as its owner observes it. */
       readonly onCleanupFailure?: (failure: AnalysisError) => void;
     },
-  ): Promise<Result<null, AnalysisError>>;
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>>;
 }
 
 /** Per-client identity allocated before any provider side effect starts. */
@@ -283,18 +356,7 @@ export interface AnalysisClientContext {
   readonly runId: string;
 }
 
-/** One lifecycle owner for retained resources and abortable inspection work. */
-export interface RetainedResourceScope {
-  retain(
-    owner: {
-      close(): Promise<void>;
-      /** Complete labels authored by this exact owner; the display label is only a fallback. */
-      readonly cleanupResources?: readonly string[] | undefined;
-    },
-    resource: string,
-  ): void;
-  run<T>(operation: () => Promise<T>): Promise<T>;
-}
+export type { RetainedResourceScope };
 
 export interface ProviderIdentity {
   readonly id: string;

@@ -204,6 +204,7 @@ it("preserves cross-file typed errors and explicit worker choices", async () => 
   const diagnostics: string[][] = [];
   const typedEnvironment = {
     ...process.env,
+    OXLINT_TSGOLINT_PATH: undefined,
     PATH: [join(repository, "node_modules", ".bin"), process.env.PATH]
       .filter((path) => path !== undefined)
       .join(delimiter),
@@ -263,6 +264,15 @@ it("preserves cross-file typed errors and explicit worker choices", async () => 
   expect(corrected.error).toBeUndefined();
   expect(corrected.status, corrected.stderr).toBe(0);
   expect(corrected.stdout).toContain("0 errors, 1 warnings");
+
+  const missingBackend = join(root, "missing-typed-lint-backend");
+  const overridden = invokeWithEnvironment(root, "typed-lint", {
+    ...typedEnvironment,
+    OXLINT_TSGOLINT_PATH: missingBackend,
+  });
+  expect(overridden.error).toBeUndefined();
+  expect(overridden.status).toBe(1);
+  expect(overridden.stderr).toContain(missingBackend);
 });
 
 it("excludes translation staging while retaining authored website errors", async () => {
@@ -464,4 +474,19 @@ it("limits typed diagnostics to selected files and runs full typed lint for over
   const traversal = runChanged(["../outside.ts"]);
   expect(traversal.status).toBe(1);
   expect(traversal.stderr).toContain("Invalid changed file path");
+});
+
+it("clears stale typed diagnostics when changed-file selection fails", async () => {
+  const root = await fixture();
+  const directory = join(root, ".cache/static-checks");
+  await mkdir(directory, { recursive: true });
+  const report = join(directory, "typed-oxlint.json");
+  await writeFile(report, "{}");
+  const result = invokeWithEnvironment(root, "typed-lint-changed", {
+    ...process.env,
+    CI_TYPED_LINT_FILES: JSON.stringify(["missing.ts"]),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("missing.ts");
+  await expect(access(report)).rejects.toMatchObject({ code: "ENOENT" });
 });

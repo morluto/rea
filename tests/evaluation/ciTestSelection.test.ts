@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -18,14 +18,14 @@ const group = fileURLToPath(
   new URL("../../scripts/ci/test-group.mjs", import.meta.url),
 );
 
-const selectedEnvironment = (...files: string[]) => ({
+const selectedEnvironment = (shards: number, ...files: string[]) => ({
   ...process.env,
   CI_TEST_SELECTION: JSON.stringify({
     version: 3,
     mode: "selected",
     reason: "Explicitly selected test files",
     files,
-    shards: 1,
+    shards,
   }),
 });
 
@@ -41,6 +41,9 @@ const plan = (files: readonly string[], sources: Record<string, string>) =>
         new Map(paths.map((path) => [path, sources[path] ?? ""])),
     },
   });
+
+const expectFullPlan = (result: ReturnType<typeof plan>, reason: string) =>
+  expect(result).toMatchObject({ mode: "full", reason });
 
 const selectedFiles = (result: ReturnType<typeof plan>) =>
   (result.mode === "selected" ? result.files : []).toSorted();
@@ -70,7 +73,9 @@ it("selects a registry guard when a named test changes or moves", () => {
     "tests/boundary/providers/sampleRegistryProviderCatalog.test.ts";
   const moved = "tests/boundary/providers/sampleRegistryMoved.test.ts";
   const guard = "tests/evaluation/sampleRegistryGuard.test.ts";
+  const inventory = "tests/boundary/filesystem/ciTestProjects.test.ts";
   const sources = {
+    [inventory]: "",
     "tests/support/lifecycleRegistry.ts": `export const paths = ["${registered}"];`,
     "tests/support/lifecycleCoverage.ts":
       'export { paths } from "./lifecycleRegistry.js";',
@@ -80,10 +85,41 @@ it("selects a registry guard when a named test changes or moves", () => {
   expect(
     selectedFiles(plan([registered], { ...sources, [registered]: "" })),
   ).toEqual([registered, guard]);
-  expect(selectedFiles(plan([registered], sources))).toEqual([guard]);
+  expect(selectedFiles(plan([registered], sources))).toEqual([
+    inventory,
+    guard,
+  ]);
   expect(
     selectedFiles(plan([registered, moved], { ...sources, [moved]: "" })),
-  ).toEqual([moved, guard]);
+  ).toEqual([inventory, moved, guard]);
+});
+
+it("runs the inventory owner, not the complete suite, when a change only removes tests", () => {
+  const owner = "tests/boundary/filesystem/ciTestProjects.test.ts";
+  const removed = "src/domain/Removed.test.ts";
+  const sources = {
+    [owner]: "",
+    "src/domain/Scans.test.ts": "readdirSync(here);",
+    "src/domain/Kept.test.ts": 'import "./Kept.js";',
+    "src/application/Scans.test.ts": "readdirSync(here);",
+  };
+  const result = plan([removed], sources);
+  expect(selectedFiles(result)).toEqual(["src/domain/Scans.test.ts", owner]);
+  expect(result.reason).toBe("Affected tests: 1 inventory, 1 beside");
+  // The same path, still tracked, is an edited test and runs itself.
+  expect(selectedFiles(plan([removed], { ...sources, [removed]: "" }))).toEqual(
+    [removed],
+  );
+  const { [owner]: _missing, ...withoutOwner } = sources;
+  expectFullPlan(
+    plan([removed], withoutOwner),
+    `Missing test owner ${owner} for ${removed}`,
+  );
+  // A removal does not narrow an input that cannot be traced.
+  expectFullPlan(
+    plan([removed, "src/process/Shared.ts"], sources),
+    "Shared boundary: src/process/Shared.ts",
+  );
 });
 
 it("selects a leaf adapter's tests by its name and directory across test projects", () => {
@@ -117,6 +153,8 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/server/recovery.js";',
+    "tests/boundary/mcp/joined.test.ts":
+      'import "../../../src/server/recovery.js"; join("scripts", "rea.mjs");',
     // Starts it but imports nothing from that owner, or imports it in process.
     "tests/boundary/mcp/unrelated.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/domain/Value.js";',
@@ -129,6 +167,7 @@ it("selects tests that start the built runtime beside a changed presentation own
   expect(selectedFiles(plan(["src/server/Core.ts"], sources))).toEqual([
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/helper.test.ts",
+    "tests/boundary/mcp/joined.test.ts",
   ]);
   // Other owners keep import tracing only.
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
@@ -157,6 +196,8 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
           "scripts/lib/module-layers.baseline.json",
           ".git-blame-ignore-revs",
           "scripts/verify/baselines/some-guard.json",
+          "scripts/verify/fixed-ceiling-registry.json",
+          "scripts/verify/untyped-budget-refusal-baseline.json",
           "scripts/verify/advertised-schemas/tools/tool.json",
         ],
         sources,
@@ -180,10 +221,10 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
     selectedFiles(plan([".github/ISSUE_TEMPLATE/bug_report.yml"], sources)),
   ).toEqual(["tests/boundary/filesystem/issueTemplate.test.ts"]);
   // Authored code under docs/ stays untraced so it falls back to the full suite.
-  expect(plan(["docs/.vitepress/config.ts"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: docs/.vitepress/config.ts",
-  });
+  expectFullPlan(
+    plan(["docs/.vitepress/config.ts"], sources),
+    "Input is not traced to tests: docs/.vitepress/config.ts",
+  );
   expect(plan(["scripts/verify/baselines/x.json"], sources)).toMatchObject({
     mode: "full",
   });
@@ -198,10 +239,15 @@ it("selects tests under shared-boundary directories and declared fixture owners,
   expect(
     selectedFiles(plan(["src/process/OwnedCommand.test.ts"], sources)),
   ).toEqual(["src/process/OwnedCommand.test.ts"]);
-  expect(plan(["src/process/OwnedCommand.ts"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Shared boundary: src/process/OwnedCommand.ts",
-  });
+  expectFullPlan(
+    plan(["src/process/OwnedCommand.ts"], sources),
+    "Shared boundary: src/process/OwnedCommand.ts",
+  );
+  // Boundary tests pin refusal codes without importing their classifier.
+  expectFullPlan(
+    plan(["src/domain/analysisErrorClassification.ts"], sources),
+    "Error classification: src/domain/analysisErrorClassification.ts",
+  );
   expect(
     selectedFiles(
       plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], sources),
@@ -216,15 +262,203 @@ it("selects tests under shared-boundary directories and declared fixture owners,
     ),
   ).toEqual(["tests/boundary/cli/cliContractSchemaParity.test.ts"]);
   // If an explicit fixture owner is missing or renamed, selection fails closed.
-  expect(
+  expectFullPlan(
     plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], {
       "src/process/OwnedCommand.test.ts": "",
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Missing test owner tests/boundary/cli/cliParityGoldens.test.ts for tests/fixtures/cli-parity/error-unknown-command.txt",
-  });
+    "Missing test owner tests/boundary/cli/cliParityGoldens.test.ts for tests/fixtures/cli-parity/error-unknown-command.txt",
+  );
+});
+
+it("selects adapter and packaging tests for every owned bridge group and fails closed otherwise", () => {
+  const packagedTests = [
+    "tests/boundary/process/packageTarListing.test.ts",
+    "tests/boundary/process/packedBridgeVerification.test.ts",
+    "tests/conformance/package/packedTarListing.test.ts",
+  ];
+  const sources: Record<string, string> = {
+    "src/ghidra/GhidraRawProfileDigest.test.ts": "",
+    "tests/boundary/providers/ghidra/ghidraLauncher.test.ts": "",
+    "tests/boundary/filesystem/ghidraBridgeSources.test.ts": "",
+    "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts": "",
+    "tests/boundary/providers/hopper/hopperBookmarks.test.ts": "",
+    "src/ida/IdaHexRaysProtocol.test.ts": "",
+    "tests/boundary/providers/ida/idaQuery.test.ts": "",
+    "src/cutter/CutterBridge.test.ts": "",
+    "tests/boundary/providers/CutterBridgeClient.test.ts": "",
+    "src/android/AndroidMetadata.test.ts": "",
+    "tests/boundary/android/jadxBridge.test.ts": "",
+    "src/desktop/BuildComputerController.test.ts": "",
+    "tests/boundary/providers/agentEnvCapture.test.ts": "",
+    "tests/boundary/web/mitmproxyCapture.test.ts": "",
+    "src/native/NativeUi.test.ts": "",
+    "tests/boundary/native/lldbTracer.test.ts": "",
+    "tests/boundary/process/darwinProcessRunTokenReader.test.ts": "",
+    "tests/boundary/native/PwndbgCoreContext.test.ts": "",
+    "tests/boundary/mcp/recordedCrashMcp.test.ts": "",
+    "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts": "",
+    "tests/boundary/binaryDiagnostics/binaryLayoutCli.test.ts": "",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts": "",
+    "tests/boundary/process/packedBridgeVerification.test.ts": "",
+    "tests/boundary/process/packageTarListing.test.ts": "",
+    "tests/conformance/package/packedTarListing.test.ts": "",
+    "tests/boundary/providers/adb/adbBugreport.test.ts": "",
+  };
+  const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
+    [
+      "bridge/ghidra/ReaGhidraBridge.java",
+      [
+        ...packagedTests,
+        "src/ghidra/GhidraRawProfileDigest.test.ts",
+        "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
+        "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+      ],
+    ],
+    [
+      "bridge/hopper_bridge.py",
+      [
+        ...packagedTests,
+        "tests/boundary/providers/hopper/hopperBookmarks.test.ts",
+        "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
+      ],
+    ],
+    [
+      "bridge/test_hopper_bridge.py",
+      [
+        "tests/boundary/providers/hopper/hopperBookmarks.test.ts",
+        "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
+      ],
+    ],
+    [
+      "bridge/ida/hexrays_queries.py",
+      [
+        ...packagedTests,
+        "src/ida/IdaHexRaysProtocol.test.ts",
+        "tests/boundary/providers/ida/idaQuery.test.ts",
+      ],
+    ],
+    [
+      "bridge/cutter/rea_bridge.py",
+      [
+        ...packagedTests,
+        "src/cutter/CutterBridge.test.ts",
+        "tests/boundary/providers/CutterBridgeClient.test.ts",
+      ],
+    ],
+    [
+      "bridge/android/ReaJadxBridge.java",
+      [
+        ...packagedTests,
+        "src/android/AndroidMetadata.test.ts",
+        "tests/boundary/android/jadxBridge.test.ts",
+      ],
+    ],
+    [
+      "bridge/agentenv/capture.py",
+      [
+        ...packagedTests,
+        "src/desktop/BuildComputerController.test.ts",
+        "tests/boundary/providers/agentEnvCapture.test.ts",
+      ],
+    ],
+    [
+      "bridge/mitmproxy/capture.py",
+      [...packagedTests, "tests/boundary/web/mitmproxyCapture.test.ts"],
+    ],
+    [
+      "bridge/native/ReaNativeUI.swift",
+      [
+        ...packagedTests,
+        "src/native/NativeUi.test.ts",
+        "tests/boundary/native/PwndbgCoreContext.test.ts",
+        "tests/boundary/native/lldbTracer.test.ts",
+        "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+      ],
+    ],
+    [
+      "bridge/native/rea_lldb_tracer.py",
+      [
+        ...packagedTests,
+        "src/native/NativeUi.test.ts",
+        "tests/boundary/native/PwndbgCoreContext.test.ts",
+        "tests/boundary/native/lldbTracer.test.ts",
+        "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+      ],
+    ],
+    [
+      "bridge/process/ProcessRunTokenReader.swift",
+      [
+        ...packagedTests,
+        "tests/boundary/process/darwinProcessRunTokenReader.test.ts",
+      ],
+    ],
+    [
+      "bridge/pwndbg/core_context.py",
+      [
+        ...packagedTests,
+        "tests/boundary/mcp/recordedCrashMcp.test.ts",
+        "tests/boundary/native/PwndbgCoreContext.test.ts",
+      ],
+    ],
+    [
+      "bridge/pwntools/layout.py",
+      [
+        ...packagedTests,
+        "tests/boundary/binaryDiagnostics/binaryLayoutCli.test.ts",
+        "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+        "tests/boundary/mcp/recordedCrashMcp.test.ts",
+      ],
+    ],
+    [
+      "bridge/nativeaot/NativeAotDirectory.java",
+      [
+        "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
+        "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+        "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+      ],
+    ],
+  ];
+  for (const [bridgeFile, expected] of cases)
+    expect(selectedFiles(plan([bridgeFile], sources)), bridgeFile).toEqual(
+      [...expected].toSorted(),
+    );
+
+  const omit = (target: string) =>
+    Object.fromEntries(
+      Object.entries(sources).filter(([path]) => path !== target),
+    );
+  // Missing a declared packaging owner fails closed to the full suite.
+  expectFullPlan(
+    plan(
+      ["bridge/ghidra/ReaGhidraBridge.java"],
+      omit("tests/boundary/process/packedBridgeVerification.test.ts"),
+    ),
+    "Missing test owner tests/boundary/process/packedBridgeVerification.test.ts for bridge/ghidra/ReaGhidraBridge.java",
+  );
+  // Missing a declared non-packaging owner also fails closed to the full suite.
+  expectFullPlan(
+    plan(
+      ["bridge/process/ProcessRunTokenReader.swift"],
+      omit("tests/boundary/process/darwinProcessRunTokenReader.test.ts"),
+    ),
+    "Missing test owner tests/boundary/process/darwinProcessRunTokenReader.test.ts for bridge/process/ProcessRunTokenReader.swift",
+  );
+  expectFullPlan(
+    plan(
+      ["bridge/cutter/rea_bridge.py"],
+      omit("tests/boundary/providers/CutterBridgeClient.test.ts"),
+    ),
+    "Missing test owner tests/boundary/providers/CutterBridgeClient.test.ts for bridge/cutter/rea_bridge.py",
+  );
+  // Unowned or non-code bridge inputs remain untraced and fail closed.
+  expectFullPlan(
+    plan(["bridge/ghidra/notes.txt"], sources),
+    "Input is not traced to tests: bridge/ghidra/notes.txt",
+  );
+  expectFullPlan(
+    plan(["bridge/unknown/helper.py"], sources),
+    "Input is not traced to tests: bridge/unknown/helper.py",
+  );
 });
 
 it("includes the declared integration test for managed pointer row changes", () => {
@@ -239,10 +473,10 @@ it("includes the declared integration test for managed pointer row changes", () 
     direct,
     owner,
   ]);
-  expect(plan([changed], sources)).toMatchObject({
-    mode: "full",
-    reason: `Missing test owner ${owner} for ${changed}`,
-  });
+  expectFullPlan(
+    plan([changed], sources),
+    `Missing test owner ${owner} for ${changed}`,
+  );
 });
 
 it("traces shared script modules to their tests and falls back for other consumers", () => {
@@ -282,47 +516,38 @@ it("traces shared script modules to their tests and falls back for other consume
     "tests/boundary/providers/dotnet/conformance.test.ts",
     "tests/boundary/providers/dotnet/pe.test.ts",
   ]);
-  expect(
+  expectFullPlan(
     plan(["scripts/fixtures/managed/pe.mjs"], {
       ...fixtureSources,
       "package.json":
         '{"scripts":{"fixtures:pe":"node scripts/fixtures/managed/pe.mjs"}}',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: package.json uses scripts/fixtures/managed/pe.mjs",
-  });
+    "Script consumer is not traced: package.json uses scripts/fixtures/managed/pe.mjs",
+  );
   // A build script, configuration or package script that loads it is untraced.
-  expect(
+  expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
       "scripts/build.mjs": 'import { x } from "./lib/wrapper.mjs";',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: scripts/build.mjs uses scripts/lib/wrapper.mjs",
-  });
-  expect(
+    "Script consumer is not traced: scripts/build.mjs uses scripts/lib/wrapper.mjs",
+  );
+  expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
       "package.json": '{"scripts":{"x":"node scripts/lib/shared.mjs"}}',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: package.json uses scripts/lib/shared.mjs",
-  });
+    "Script consumer is not traced: package.json uses scripts/lib/shared.mjs",
+  );
   // A module no test reaches runs everything, even beside a selected change.
   for (const files of [
     ["scripts/lib/unused.mjs"],
     ["scripts/lib/unused.mjs", "tests/boundary/filesystem/other.test.ts"],
   ])
-    expect(plan(files, sources)).toMatchObject({
-      mode: "full",
-      reason: "No test reaches shared script module: scripts/lib/unused.mjs",
-    });
+    expectFullPlan(
+      plan(files, sources),
+      "No test reaches shared script module: scripts/lib/unused.mjs",
+    );
   // Verifier source loads are module edges, and a test that starts a reached
   // verifier by path is selected without importing it.
   const loaded = {
@@ -378,30 +603,50 @@ it("traces shared script modules to their tests and falls back for other consume
       }),
     ),
   ).toEqual(["tests/boundary/mcp/card.test.ts"]);
-  expect(
+  expectFullPlan(
     plan(["tests/fixtures/unreferenced.bin"], {
       "tests/fixtures/unreferenced.bin": "raw",
       "tests/boundary/mcp/unrelated.test.ts": 'import "../../../src/a.js";',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: tests/fixtures/unreferenced.bin",
-  });
-  expect(
+    "Input is not traced to tests: tests/fixtures/unreferenced.bin",
+  );
+  expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
       "scripts/ci/scopes.mjs": 'import "../lib/shared.mjs";',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
-  });
+    "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
+  );
   // Other scripts remain untraced inputs.
-  expect(plan(["scripts/build.mjs"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: scripts/build.mjs",
-  });
+  expectFullPlan(
+    plan(["scripts/build.mjs"], sources),
+    "Input is not traced to tests: scripts/build.mjs",
+  );
+});
+
+it("requires the complete fixture path on direct and transitive consumer edges", () => {
+  const fixture = "tests/fixtures/card.json";
+  const helper = "tests/fixtures/loadCard.ts";
+  const direct = "tests/boundary/filesystem/card.test.ts";
+  const indirect = "tests/boundary/filesystem/helper.test.ts";
+  const reference = (path: string) => `readFileSync(${JSON.stringify(path)});`;
+  const sources = {
+    [fixture]: "{}",
+    [direct]: reference(`${fixture}.txt`),
+    [helper]: reference(`${fixture} (v2).json`),
+    [indirect]: 'import "../../fixtures/loadCard.js";',
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  for (const consumer of [direct, helper]) {
+    expect(
+      selectedFiles(
+        plan([fixture], { ...sources, [consumer]: reference(fixture) }),
+      ),
+    ).toEqual([direct, indirect]);
+  }
 });
 
 it("traces JavaScript fixture modules transitively through JS and TS helpers", () => {
@@ -460,7 +705,22 @@ it("parses only well-formed plans and derives the selected shard count", () => {
   expect(plan(Object.keys(overCapFiles), overCapFiles)).toMatchObject({
     mode: "full",
     reason: "401 affected test files exceed the 400-file selection cap",
+    shadowFiles: Object.keys(overCapFiles).sort(),
   });
+  for (const count of [600, 601]) {
+    const paths = Array.from(
+      { length: count },
+      (_, i) => `src/feature-${String(i)}.test.ts`,
+    );
+    const result = plan(
+      paths,
+      Object.fromEntries(paths.map((path) => [path, ""])),
+    );
+    expect(result.mode).toBe("full");
+    expect("shadowFiles" in result).toBe(count === 600);
+  }
+  const unknown = { ...overCapFiles, "tests/no-owner/extra.test.ts": "" };
+  expect(plan(Object.keys(unknown), unknown)).not.toHaveProperty("shadowFiles");
   const full = { version: 3, mode: "full", reason: "Shared" };
   expect(testShards("fast", parseTestSelection(full))).toHaveLength(12);
   expect(testShards("full", parseTestSelection(full))).toHaveLength(12);
@@ -490,6 +750,7 @@ it("parses only well-formed plans and derives the selected shard count", () => {
 
 it("runs only a shard the plan defines", async () => {
   const environment = selectedEnvironment(
+    1,
     "tests/evaluation/reasonMarker.test.ts",
     "tests/evaluation/recordPredicateGuard.test.ts",
   );
@@ -534,7 +795,7 @@ it.each([
 ])("rejects a case filter in a selected shard: %j", async (...filter) => {
   await expect(
     execute(process.execPath, [group, "selected", "1/1", ...filter], {
-      env: selectedEnvironment("tests/evaluation/reasonMarker.test.ts"),
+      env: selectedEnvironment(1, "tests/evaluation/reasonMarker.test.ts"),
     }),
   ).rejects.toMatchObject({
     stderr: expect.stringContaining(
@@ -543,29 +804,41 @@ it.each([
   });
 });
 
-it("runs every selected case and still permits developer name and tag filters", async () => {
+it("runs each selected file on one shard and still permits developer case filters", async () => {
   const exact = fileURLToPath(
     new URL("../../scripts/run-exact-tests.mjs", import.meta.url),
   );
   const file = "tests/evaluation/reasonMarker.test.ts";
+  const files = [file, "tests/evaluation/recordPredicateGuard.test.ts"];
   const root = await createTestTempDirectory("rea-selected-cases-");
-  const selectedReport = join(root, "selected.json");
-  await execute(
-    process.execPath,
-    [
-      group,
-      "selected",
-      "1/1",
-      "--reporter=json",
-      `--outputFile.json=${selectedReport}`,
-    ],
-    { env: selectedEnvironment(file) },
+  const passedByFile = new Map<string, number>();
+  for (const index of [1, 2]) {
+    const report = join(root, `selected-${index}.json`);
+    await execute(
+      process.execPath,
+      [
+        group,
+        "selected",
+        `${index}/2`,
+        "--reporter=json",
+        `--outputFile.json=${report}`,
+      ],
+      { env: selectedEnvironment(2, ...files) },
+    );
+    const selected = JSON.parse(await readFile(report, "utf8")) as {
+      numPassedTests: number;
+      testResults: { name: string }[];
+    };
+    expect(selected).toMatchObject({ numPendingTests: 0, numFailedTests: 0 });
+    expect(selected.testResults).toHaveLength(1);
+    for (const { name } of selected.testResults)
+      passedByFile.set(resolve(name), selected.numPassedTests);
+  }
+  expect([...passedByFile.keys()].toSorted()).toEqual(
+    files.map((path) => resolve(path)).toSorted(),
   );
-  const selected = JSON.parse(await readFile(selectedReport, "utf8")) as {
-    numPassedTests: number;
-  };
-  expect(selected).toMatchObject({ numPendingTests: 0, numFailedTests: 0 });
-  expect(selected.numPassedTests).toBeGreaterThan(1);
+  const selectedCases = passedByFile.get(resolve(file))!;
+  expect(selectedCases).toBeGreaterThan(1);
 
   const devReport = join(root, "developer.json");
   await execute(process.execPath, [
@@ -581,6 +854,6 @@ it("runs every selected case and still permits developer name and tag filters", 
   const dev: unknown = JSON.parse(await readFile(devReport, "utf8"));
   expect(dev).toMatchObject({
     numPassedTests: 1,
-    numPendingTests: selected.numPassedTests - 1,
+    numPendingTests: selectedCases - 1,
   });
 });

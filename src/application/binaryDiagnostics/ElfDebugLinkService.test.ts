@@ -1,3 +1,4 @@
+import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { resolvedAnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -5,12 +6,12 @@ import { expect, it } from "vitest";
 import { ElfDebugLinkService } from "./ElfDebugLinkService.js";
 import { ELF_DEBUG_LINK_PROVIDER } from "../../domain/investigationProviders.js";
 import {
+  DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
   DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
   deriveDebugFileLookupPaths,
   ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
-  MAX_ELF_DEBUG_CANDIDATE_BYTES,
   ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
   ELF_DEBUG_LINK_LIMITATIONS,
   type ElfDebugLink,
@@ -57,6 +58,7 @@ const report: ElfDebugLink = {
   candidate: null,
   verification: null,
   coverage: { status: "complete", examined_sections: 0 },
+  limitation_codes: ["standing_caveats"],
   limitations: [...ELF_DEBUG_LINK_LIMITATIONS],
 };
 
@@ -170,6 +172,10 @@ it("rejects a report whose type name, lookup paths, or verification disagree", a
   const interrupted: ElfDebugLink = {
     ...linked,
     candidate: interruptedCandidate,
+    limitation_codes: [
+      ...linked.limitation_codes,
+      "candidate_comparison_incomplete",
+    ],
     limitations: [
       ...linked.limitations,
       ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
@@ -223,11 +229,15 @@ it("rejects a report whose type name, lookup paths, or verification disagree", a
       ...interrupted,
       candidate: {
         ...interruptedCandidate,
-        bytes: MAX_ELF_DEBUG_CANDIDATE_BYTES + 1,
+        bytes: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES + 1,
       },
     },
     {
       ...interrupted,
+      limitation_codes: [
+        ...interrupted.limitation_codes,
+        "candidate_unreadable" as const,
+      ],
       limitations: [
         ...interrupted.limitations,
         ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
@@ -266,6 +276,7 @@ it("rejects an unreadable-candidate verdict without its limitation", async () =>
         reason: "candidate_unreadable",
       },
     },
+    limitation_codes: [...report.limitation_codes, "cannot_verify"],
     limitations: [
       ...ELF_DEBUG_LINK_LIMITATIONS,
       ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
@@ -279,30 +290,31 @@ it("rejects an unreadable-candidate verdict without its limitation", async () =>
   if (result.ok)
     throw new Error("Expected missing unreadable-candidate limitation to fail");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
+
+  // Typed limitation_codes drive validation rather than prose matching.
+  const reworded = await serviceFor({
+    ...report,
+    limitations: ["Custom standing caveat prose."],
+  }).inspect({ path: report.artifact.path });
+  expect(reworded.ok).toBe(true);
+
+  const missingCode = await serviceFor({
+    ...report,
+    limitation_codes: [],
+  }).inspect({ path: report.artifact.path });
+  expect(missingCode).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisOutputError),
+  });
 });
 
 it("retains a completed observation if the caller cancels while the provider completes", async () => {
-  const controller = new AbortController();
-  const reason = { request: "late elf debug link cancellation" };
-  const service = new ElfDebugLinkService({
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const late = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
+  const evidence = await lateCancellationEvidence(
+    report,
+    "late elf debug link cancellation",
+    (inspect) => new ElfDebugLinkService({ identity, inspect }),
   );
-  expect(late).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisCancelledError" },
-  });
-  if (late.ok) throw new Error("Expected late cancellation");
-  expect(late.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(late.error.cause).toBe(reason);
-  expect(parseEvidence(late.error.partialObservation)).toMatchObject({
+  expect(evidence).toMatchObject({
     operation: "inspect_elf_debug_link",
     confidence: "observed",
     subject: { identity: { format: "elf", architecture: "x86_64" } },
@@ -350,8 +362,9 @@ it("keeps caller Evidence after retained cleanup releases and reveals the primar
     path: report.artifact.path,
     candidate_path: "/artifacts/prog.debug",
   };
-  const partial = {
+  const partial: ElfDebugLink = {
     ...report,
+    limitation_codes: [...report.limitation_codes, "candidate_read_incomplete"],
     limitations: [
       ...report.limitations,
       ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
@@ -384,4 +397,93 @@ it("keeps caller Evidence after retained cleanup releases and reveals the primar
   expect(after).toEqual(before);
   expect(after.parameters).toEqual(parameters);
   expect(after.normalized_result).toEqual(partial);
+});
+
+it("enforces max_candidate_bytes bounds and accepts candidates above 4 GiB when raised", async () => {
+  const withoutCandidate = await new ElfDebugLinkService({
+    identity,
+    inspect: () => Promise.resolve(ok(report)),
+  }).inspect({ path: report.artifact.path, max_candidate_bytes: 1024 });
+  if (withoutCandidate.ok)
+    throw new Error(
+      "Expected max_candidate_bytes without candidate_path to fail",
+    );
+  expect(withoutCandidate.error).toBeInstanceOf(AnalysisInputError);
+
+  const largeBytes = DEFAULT_ELF_DEBUG_CANDIDATE_BYTES + 1;
+  const largeCandidate: ElfDebugLink = {
+    ...report,
+    candidate: {
+      path: "/artifacts/prog.debug",
+      sha256: "b".repeat(64),
+      bytes: largeBytes,
+      format: "elf64",
+      byte_order: "little",
+      debug_info: "unknown",
+      symtab: "unknown",
+    },
+    verification: {
+      status: "cannot_verify",
+      reason: "no_comparable_identity",
+      crc32: {
+        status: "unavailable",
+        expected_hex: null,
+        observed_hex: null,
+        reason: "debuglink_crc_absent",
+      },
+      build_id: {
+        status: "unavailable",
+        binary_hex: null,
+        candidate_hex: null,
+        reason: "binary_build_id_absent",
+      },
+    },
+    limitation_codes: [
+      ...report.limitation_codes,
+      "candidate_prefix_only",
+      "cannot_verify",
+    ],
+    limitations: [...report.limitations, "streamed"],
+  };
+  const service = new ElfDebugLinkService({
+    identity,
+    inspect: () => Promise.resolve(ok(largeCandidate)),
+  });
+  const rejected = await service.inspect({
+    path: report.artifact.path,
+    candidate_path: "/artifacts/prog.debug",
+  });
+  if (rejected.ok)
+    throw new Error("Expected >4 GiB candidate rejected at default budget");
+  expect(rejected.error).toBeInstanceOf(AnalysisOutputError);
+
+  const smallerCandidate: ElfDebugLink = {
+    ...largeCandidate,
+    candidate: { ...largeCandidate.candidate!, bytes: 32 },
+  };
+  const rejectedLowerBudget = await new ElfDebugLinkService({
+    identity,
+    inspect: () => Promise.resolve(ok(smallerCandidate)),
+  }).inspect({
+    path: report.artifact.path,
+    candidate_path: "/artifacts/prog.debug",
+    max_candidate_bytes: 16,
+  });
+  if (rejectedLowerBudget.ok)
+    throw new Error(
+      "Expected candidate exceeding explicit lower max_candidate_bytes to be rejected",
+    );
+  expect(rejectedLowerBudget.error).toBeInstanceOf(AnalysisOutputError);
+
+  const accepted = await service.inspect({
+    path: report.artifact.path,
+    candidate_path: "/artifacts/prog.debug",
+    max_candidate_bytes: largeBytes,
+  });
+  if (!accepted.ok) throw accepted.error;
+  expect(accepted.value.parameters).toEqual({
+    path: report.artifact.path,
+    candidate_path: "/artifacts/prog.debug",
+    max_candidate_bytes: largeBytes,
+  });
 });

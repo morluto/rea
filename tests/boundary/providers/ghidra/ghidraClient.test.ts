@@ -1,5 +1,6 @@
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyBytes.js";
+import type { GhidraCancelGrace } from "../../../../src/config/ghidraCancelGrace.js";
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
 import { fixtureDosLoadImage } from "../../../../src/ghidra/GhidraLoadImage.fixture.js";
 import { jsonValueSchema } from "../../../../src/domain/jsonValue.js";
@@ -10,6 +11,7 @@ import {
 } from "../../../../src/domain/analysisErrorCore.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../../support/sha256.js";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import {
@@ -27,6 +29,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import pino from "pino";
 import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
 import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
+import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
 import { phaseArrival, phaseGate } from "../../../support/lifecycleHarness.js";
 import type { Logger } from "pino";
 import type { ProgressUpdate } from "../../../../src/ports/ProgressReporter.js";
@@ -44,7 +47,12 @@ import {
   GhidraLaunchError,
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import type { GhidraDiagnostic } from "../../../../src/ghidra/GhidraClientTypes.js";
-import type { GhidraLauncher } from "../../../../src/ghidra/GhidraLauncher.js";
+import type {
+  GhidraLauncher,
+  GhidraLaunchSession,
+} from "../../../../src/ghidra/GhidraLauncher.js";
+import type { UniversalMachOSlice } from "../../../../src/domain/binaryTargetTypes.js";
+import { fat } from "../../../../src/domain/binaryTarget.fixture.js";
 import type { ProviderProcessHandle } from "../../../../src/process/ProviderProcess.js";
 import type { GhidraTransportKind } from "../../../../src/ghidra/GhidraTransport.js";
 import {
@@ -58,6 +66,7 @@ import {
   ghidraFixturePath as fixturePath,
 } from "./ghidraClient.fixture.js";
 import { waitFor } from "../../../support/testWait.js";
+import { expectRemoved } from "../../../support/expectRemoved.js";
 
 const PROFILE_DIGEST = "a".repeat(64);
 const PROVIDER_VERSION = "12.2";
@@ -120,17 +129,27 @@ const preExitedProcessLauncher = (options: {
 };
 
 const clients: GhidraClient[] = [];
+/**
+ * The `hang_tools` bridge never answers a cancel, so these cases only wait
+ * out the grace before the fallback; the floor keeps that wait short.
+ */
+const UNANSWERED_GRACE: GhidraCancelGrace = { graceMs: 100, source: "setting" };
+
 const clientFor = (
   launcher: GhidraLauncher,
   options: {
     readonly startupTimeoutMs?: number;
+    readonly readStartupTimeoutMs?: () => number;
     readonly onDiagnostic?: (event: GhidraDiagnostic) => void;
     readonly transport?: GhidraTransportKind;
     readonly runId?: string;
     readonly logger?: Logger;
     readonly targetPath?: string;
     readonly targetSha256?: string;
+    readonly universalSlice?: UniversalMachOSlice;
+    readonly universalContainerImport?: boolean;
     readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
+    readonly cancelGrace?: GhidraCancelGrace;
   } = {},
 ): GhidraClient => {
   const client = new GhidraClient({
@@ -141,8 +160,20 @@ const clientFor = (
     providerVersion: PROVIDER_VERSION,
     profileDigest: PROFILE_DIGEST,
     startupTimeoutMs: options.startupTimeoutMs ?? 1_000,
+    ...(options.readStartupTimeoutMs === undefined
+      ? {}
+      : { readStartupTimeoutMs: options.readStartupTimeoutMs }),
     ...(options.runId === undefined ? {} : { runId: options.runId }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
+    ...(options.universalSlice === undefined
+      ? {}
+      : { universalSlice: options.universalSlice }),
+    ...(options.universalContainerImport === undefined
+      ? {}
+      : { universalContainerImport: options.universalContainerImport }),
+    ...(options.cancelGrace === undefined
+      ? {}
+      : { cancelGrace: options.cancelGrace }),
     ...(options.bridgeMaxReplyBytes === undefined
       ? {}
       : { bridgeMaxReplyBytes: options.bridgeMaxReplyBytes }),
@@ -207,9 +238,7 @@ it("reports unknown startup work and stops notifications when cancellation relea
   ]);
   await client.close();
   await expect(waitForChildExit(child, 5_000)).resolves.toBe(true);
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectRemoved(launcher.runtimeRoots[0]);
   await vi.advanceTimersByTimeAsync(30_000);
   expect(updates).toHaveLength(1);
 });
@@ -458,8 +487,6 @@ it("hashes snapshot section ranges in the same pass as the whole-file digest", a
     await client.close();
   });
   const bytes = readFileSync(fixturePath);
-  const digest = (chunk: Buffer): string =>
-    createHash("sha256").update(chunk).digest("hex");
   const result = await client.hashTargetSnapshotRanges([
     { start: 0, end: 4 },
     { start: 4, end: bytes.length },
@@ -1053,9 +1080,7 @@ it.each(
     expect(client.isReady()).toBe(false);
     await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
     expect(launcher.requests).toEqual(["ping", "shutdown"]);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   },
 );
 
@@ -1068,6 +1093,47 @@ it("does not classify a later remote error as an identity admission failure", as
   expect(result.error.remoteCode).toBe("import_identity_mismatch");
   expect(result.error.cause).not.toBeInstanceOf(GhidraAdmissionError);
   expect(client.isReady()).toBe(true);
+});
+
+describe("GhidraClient universal Mach-O slice", () => {
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "completes the handshake under the digest Ghidra records (container import: %s)",
+    async (universalContainerImport) => {
+      const bytes = fat([0x01000007, 0x0100000c]);
+      const universalSlice = { offset: 80, size: 32 };
+      const directory = await createTestTempDirectory("rea-ghidra-slice-");
+      const targetPath = join(directory, "universal");
+      await writeFile(targetPath, bytes);
+      const sessions: GhidraLaunchSession[] = [];
+      const fixture = new FixtureLauncher();
+      const client = clientFor(
+        {
+          launch: (session) => {
+            sessions.push(session);
+            return fixture.launch(session);
+          },
+        },
+        {
+          targetPath,
+          targetSha256: createHash("sha256").update(bytes).digest("hex"),
+          universalSlice,
+          universalContainerImport,
+        },
+      );
+      const container = createHash("sha256").update(bytes).digest("hex");
+      const slice = createHash("sha256")
+        .update(bytes.subarray(80, 112))
+        .digest("hex");
+      expect(await client.start()).toMatchObject({ ok: true });
+      expect(sessions).toMatchObject([
+        {
+          targetSha256: universalContainerImport ? container : slice,
+          ...(universalContainerImport ? { targetSourceSha256: slice } : {}),
+          targetFileOffsetBase: 80,
+        },
+      ]);
+    },
+  );
 });
 
 describe("GhidraClient", () => {
@@ -1328,9 +1394,7 @@ it.skipIf(process.platform === "win32")(
       );
       if (socketRoot === undefined)
         throw new Error("Expected a separate socket root");
-      await expect(
-        access(launcher.runtimeRoots[0] ?? ""),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expectRemoved(launcher.runtimeRoots[0]);
       await expect(access(socketRoot.path)).resolves.toBeUndefined();
       const retry = await client.start();
       if (retry.ok) throw new Error("Restart lost the retained socket root");
@@ -1424,9 +1488,7 @@ it("retains startup failure and cleans up when lineage observation rejects", asy
   const child = launcher.processes[0];
   if (child === undefined) throw new Error("fixture child was not launched");
   await expect(waitForChildExit(child, 5_000)).resolves.toBe(true);
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectRemoved(launcher.runtimeRoots[0]);
   expect(client.isReady()).toBe(false);
   await expect(client.start()).resolves.toMatchObject({ ok: true });
   expect(launcher.processes).toHaveLength(2);
@@ -1461,9 +1523,7 @@ it("cleans up when the final waiter cancels during lineage observation", async (
     error: { kind: "cancelled" },
   });
   await expect(waitForChildExit(child, 5_000)).resolves.toBe(true);
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectRemoved(launcher.runtimeRoots[0]);
   await expect(client.callToolIfReady("list_strings", {})).resolves.toBe(
     undefined,
   );
@@ -1516,9 +1576,7 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   const child = launcher.processes[0];
   if (child === undefined) throw new Error("fixture child was not launched");
   await expect(waitForChildExit(child, 5_000)).resolves.toBe(true);
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectRemoved(launcher.runtimeRoots[0]);
 });
 
 it("applies one startup deadline and removes the private runtime", async () => {
@@ -1534,13 +1592,157 @@ it("applies one startup deadline and removes the private runtime", async () => {
 
   expect(result).toMatchObject({
     ok: false,
-    error: { kind: "timeout", timeoutMs: 30 },
+    error: {
+      kind: "timeout",
+      timeoutMs: 30,
+      diagnostics: { elapsed_ms: expect.any(Number) },
+    },
   });
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  if (!result.ok)
+    expect(result.error.diagnostics.elapsed_ms).toBeGreaterThanOrEqual(30);
+  await expectRemoved(launcher.runtimeRoots[0]);
   await client.close();
   await expect(waitForExit(child)).resolves.toBe(true);
+});
+
+it.skipIf(process.platform === "win32")(
+  "keeps the observed startup expiry while a target copy finishes",
+  async () => {
+    const launch = vi.fn<GhidraLauncher["launch"]>();
+    const client = clientFor({ launch }, { startupTimeoutMs: 250 });
+    const probe = await open(fixturePath, "r");
+    const prototype = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const original = prototype.read;
+    const snapshotRead = phaseGate<FileHandle>();
+    const read = vi
+      .spyOn(prototype, "read")
+      .mockImplementationOnce(async function (
+        this: FileHandle,
+        ...args: Parameters<FileHandle["read"]>
+      ) {
+        await snapshotRead.hold(this);
+        return Reflect.apply(original, this, args);
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const pending = client.start();
+    try {
+      const source = await snapshotRead.reached(pending, "startup target copy");
+      await vi.advanceTimersByTimeAsync(250);
+      await vi.advanceTimersByTimeAsync(50);
+      snapshotRead.release();
+      await expect(pending).resolves.toMatchObject({
+        ok: false,
+        error: {
+          kind: "timeout",
+          timeoutMs: 250,
+          diagnostics: { elapsed_ms: 250 },
+        },
+      });
+      expect(source.fd).toBe(-1);
+      expect(launch).not.toHaveBeenCalled();
+    } finally {
+      snapshotRead.release();
+      try {
+        await pending;
+      } finally {
+        vi.useRealTimers();
+        read.mockRestore();
+        await client.close();
+      }
+    }
+  },
+);
+
+it("returns an elapsed startup again until its deadline changes or the client closes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  let deadlineMs = 30;
+  const launch = vi.fn<GhidraLauncher["launch"]>();
+  const client = clientFor(
+    { launch },
+    {
+      startupTimeoutMs: 30,
+      readStartupTimeoutMs: () => deadlineMs,
+    },
+  );
+  const elapse = async () => {
+    const fixture = new FixtureLauncher("silent");
+    launch.mockImplementationOnce((session) => fixture.launch(session));
+    const pending = client.start();
+    await awaitAcknowledgement(
+      fixture.started,
+      pending,
+      "silent fixture spawn",
+    );
+    await vi.advanceTimersByTimeAsync(deadlineMs);
+    return waitFor(() => pending);
+  };
+
+  const first = await elapse();
+  expect(first).toMatchObject({
+    ok: false,
+    error: { kind: "timeout", timeoutMs: 30 },
+  });
+  // The same target, profile and deadline would run it out again.
+  const repeated = await client.start();
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(repeated).toEqual(first);
+
+  deadlineMs = 40;
+  await expect(elapse()).resolves.toMatchObject({
+    ok: false,
+    error: { kind: "timeout", timeoutMs: 40 },
+  });
+  expect(launch).toHaveBeenCalledTimes(2);
+
+  await client.close();
+  await expect(elapse()).resolves.toMatchObject({
+    ok: false,
+    error: { kind: "timeout", timeoutMs: 40 },
+  });
+  vi.useRealTimers();
+  expect(launch).toHaveBeenCalledTimes(3);
+});
+
+it("forgets an elapsed startup that a close interrupted during its cleanup", async () => {
+  const fixture = new FixtureLauncher("silent");
+  const elapsedCleanup = phaseGate();
+  let launches = 0;
+  const launcher: GhidraLauncher = {
+    launch: async (session) => {
+      const launched = await fixture.launch(session);
+      if (!launched.ok) return launched;
+      const held = ++launches === 1;
+      return ok({
+        ...launched.value,
+        cleanup: async () => {
+          if (held) await elapsedCleanup.hold();
+          const child = launched.value.process;
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill("SIGKILL");
+          await waitForChildExit(child, 5_000);
+          return { cleaned: true as const, signaled: true };
+        },
+      });
+    },
+  };
+  const client = clientFor(launcher, { startupTimeoutMs: 200 });
+  const pending = client.start();
+  await elapsedCleanup.reached(pending, "elapsed startup cleanup");
+  // The deadline already decided this startup; close lands during cleanup.
+  const closing = client.close();
+  elapsedCleanup.release();
+  const elapsed = await pending;
+  expect(elapsed).toMatchObject({ ok: false, error: { kind: "timeout" } });
+  await expect(closing).resolves.toEqual({ ok: true, value: null });
+
+  // The close is the caller's retry: the next start launches again instead
+  // of returning the failure the interrupted cleanup could have recorded.
+  const retry = await client.start();
+  if (elapsed.ok || retry.ok) throw new Error("Expected startup failures");
+  expect(retry.error).not.toBe(elapsed.error);
+  expect(retry.error.kind).toBe("timeout");
+  expect(fixture.runtimeRoots).toHaveLength(2);
 });
 
 it("cancels startup promptly and leaves no project or process", async () => {
@@ -1554,9 +1756,7 @@ it("cancels startup promptly and leaves no project or process", async () => {
   const result = await pending;
 
   expect(result).toMatchObject({ ok: false, error: { kind: "cancelled" } });
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectRemoved(launcher.runtimeRoots[0]);
   await client.close();
   await expect(waitForExit(process_)).resolves.toBe(true);
 });
@@ -1594,7 +1794,7 @@ describe("GhidraClient runtime removal failures", () => {
       const launcher = new FixtureLauncher(
         stage === "active cancellation" ? "hang_tools" : "success",
       );
-      const client = clientFor(launcher);
+      const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
       await expect(client.start()).resolves.toMatchObject({ ok: true });
       const runtimeRoot = launcher.runtimeRoots[0] ?? "";
       // Without write permission its entries cannot be removed.
@@ -1666,9 +1866,7 @@ describe("GhidraClient cleanup and diagnostics", () => {
     await Promise.all([client.close(), client.close()]);
     await client.close();
 
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
     const process_ = launcher.processes[0];
     expect(exited(process_)).toBe(true);
     if (process_ === undefined)
@@ -1693,13 +1891,11 @@ describe("GhidraClient cleanup and diagnostics", () => {
       transport: HOST_TRANSPORT,
       endpoint_path: launcher.endpointPaths[0],
       project_root: join(launcher.runtimeRoots[0] ?? "", "project"),
-      process_id: expect.any(Number),
+      process_id: child.pid,
       exit_code: child.exitCode,
       run_id: "11111111-1111-4111-8111-111111111111",
     });
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   });
 
   it("bounds long-lived launcher diagnostics without interrupting the session", async () => {
@@ -1744,9 +1940,7 @@ describe("GhidraClient cleanup and diagnostics", () => {
 
     await client.close();
     expect(exited(launcher.processes[0])).toBe(true);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   });
 
   it("retains actionable diagnostics without retaining its token", async () => {
@@ -2065,9 +2259,7 @@ describe("GhidraClient shutdown diagnostics", () => {
       }),
     );
     expect(logs.join("")).not.toContain(launcher.tokens[0]);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
     await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
   });
 
@@ -2108,9 +2300,7 @@ describe("GhidraClient shutdown diagnostics", () => {
         );
       }
       expect(logs.join("")).not.toContain(launcher.tokens[0]);
-      await expect(
-        access(launcher.runtimeRoots[0] ?? ""),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expectRemoved(launcher.runtimeRoots[0]);
       await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
     },
   );
@@ -2203,9 +2393,7 @@ it("retains the identity refusal when cancellation arrives during final startup 
       code: "import_identity_mismatch",
     });
     expect(client.isReady()).toBe(false);
-    await expect(access(fixture.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(fixture.runtimeRoots[0]);
   }, [
     () => identityRefusalCleanup.release(),
     async () => {
@@ -2362,7 +2550,7 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
   "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
   async (reason) => {
     const launcher = new FixtureLauncher("hang_tools");
-    const client = clientFor(launcher);
+    const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
     await expect(client.start()).resolves.toMatchObject({ ok: true });
     const activeController = new AbortController();
     const active = client.callTool(
@@ -2404,13 +2592,19 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
     expect(result.error.cancellation?.reason).toBe(reason);
     await expect(waiting).resolves.toMatchObject({
       ok: false,
-      error: { kind: "process" },
+      error: {
+        kind: "process",
+        message: expect.stringContaining(
+          "REA_GHIDRA_CANCEL_GRACE_MS is 100 ms (source launch environment",
+        ),
+      },
     });
     expect(launcher.requests).not.toContain("list_procedures");
+    // The bridge was asked to stop the decompile and never answered, so the
+    // session closed once the grace period elapsed.
+    expect(launcher.requests).toContain("cancel");
     expect(await waitForExit(launcher.processes[0])).toBe(true);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   },
 );
 
@@ -2457,9 +2651,7 @@ it("preserves the observed protocol failure when cancellation interrupts request
     failure_output: { complete: false },
   });
   expect(await waitForExit(launcher.processes[0])).toBe(true);
-  await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectRemoved(launcher.runtimeRoots[0]);
 });
 
 it.each([null, "caller stopped", new Error("caller stopped")])(
@@ -2493,9 +2685,7 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
     expect(result.error.kind).toBe("cancelled");
     expect(result.error.cancellation?.reason).toBe(reason);
     expect(await waitForExit(launcher.processes[0])).toBe(true);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   },
 );
 
@@ -2538,9 +2728,7 @@ it.each([
     if (mode === "import_identity_unavailable")
       expect(result.error.cause).toMatchObject({ code: mode });
     expect(await waitForExit(launcher.processes[0])).toBe(true);
-    await expect(access(launcher.runtimeRoots[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.runtimeRoots[0]);
   },
 );
 
@@ -2783,7 +2971,7 @@ describe("GhidraClient operation progress heartbeats", () => {
     expect(fastUpdates).toEqual([]);
 
     const launcher = new FixtureLauncher("hang_tools");
-    const client = clientFor(launcher);
+    const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
     await expect(client.start()).resolves.toMatchObject({ ok: true });
 
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -2826,5 +3014,74 @@ describe("GhidraClient operation progress heartbeats", () => {
     });
     await vi.advanceTimersByTimeAsync(15_000);
     expect(updates).toHaveLength(2);
+  });
+});
+
+describe("GhidraClient active request interruption", () => {
+  it.each([
+    "interruptible_tools",
+    "interruptible_tools_reply_success",
+  ] as const)(
+    "keeps the session and queued requests when the bridge answers the cancel (%s)",
+    async (mode) => {
+      const launcher = new FixtureLauncher(mode);
+      const client = clientFor(launcher);
+      await expect(client.start()).resolves.toMatchObject({ ok: true });
+      const controller = new AbortController();
+      const reason = new Error("caller stopped");
+      const active = client.callTool(
+        "procedure_pseudo_code",
+        { document: null, procedure: "fixture_main" },
+        { signal: controller.signal },
+      );
+      await waitFor(() =>
+        expect(launcher.requests).toContain("procedure_pseudo_code"),
+      );
+      const queued = client.callTool("list_segments", {});
+      controller.abort(reason);
+
+      const result = await active;
+      if (result.ok) throw new Error("Expected active cancellation");
+      expect(result.error.kind).toBe("cancelled");
+      expect(result.error.cancellation?.reason).toBe(reason);
+      expect(result.error.cleanupFailure).toBeUndefined();
+      await expect(queued).resolves.toMatchObject({ ok: true });
+      // The fixture answers the cancelled request twice; the late copy is
+      // ignored and the same process serves the next request.
+      await expect(client.callTool("list_segments", {})).resolves.toMatchObject(
+        { ok: true },
+      );
+      expect(launcher.requests.filter((method) => method === "cancel")).toEqual(
+        ["cancel"],
+      );
+      expect(launcher.processes).toHaveLength(1);
+      expect(exited(launcher.processes[0])).toBe(false);
+      expect(client.isReady()).toBe(true);
+      await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+      expect(await waitForExit(launcher.processes[0])).toBe(true);
+    },
+  );
+
+  it("closes the session without a cancel frame for an operation that is not interruptible", async () => {
+    const launcher = new FixtureLauncher("hang_tools");
+    const client = clientFor(launcher);
+    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const controller = new AbortController();
+    const active = client.callTool(
+      "set_address_name",
+      { document: null, address: "0x1000", name: "renamed" },
+      { signal: controller.signal },
+    );
+    await waitFor(() =>
+      expect(launcher.requests).toContain("set_address_name"),
+    );
+    controller.abort("caller stopped");
+    await expect(active).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "cancelled" },
+    });
+    expect(launcher.requests).not.toContain("cancel");
+    expect(await waitForExit(launcher.processes[0])).toBe(true);
+    expect(client.isReady()).toBe(false);
   });
 });

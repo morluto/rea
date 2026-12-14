@@ -33,6 +33,8 @@ export interface OneShotCliHost {
   /** Status reported after a recovered failure when the reader has closed stdout. */
   readonly closedStdoutStatus: number;
   writeStdout(text: string): void;
+  /** Wait for raw output written by this host. */
+  finishStdout?(): Promise<void>;
   writeStderr(text: string): void;
   stdoutClosed(): boolean;
   /** Status the process would report if it ended now. */
@@ -164,7 +166,9 @@ export const runOneShotCli = async (
 
   // Loaded only now: the documents above answer without the command catalog.
   const { loadCliRuntime } = await import("./cliLoader.js");
-  const runtime = await loadCliRuntime(global, environment, savedDefaults);
+  const runtime = await loadCliRuntime(global, environment, savedDefaults, {
+    finalizeJavaScriptAnalysis: true,
+  });
   host.ownCliResources(runtime.closeCliResources);
   const { createCliResultOutput, cliOutputCancellationStatus } =
     await import("./cli/cliResultOutput.js");
@@ -172,6 +176,7 @@ export const runOneShotCli = async (
   const resultOutput = createCliResultOutput(
     outputOptions,
     host.resultDestination,
+    host.finishStdout,
   );
   try {
     await runtime.createCli(resultOutput).serve([...cliArguments], {

@@ -15,7 +15,11 @@ import {
   type JavaScriptApplicationGraph,
 } from "../../domain/javascript/javascriptApplicationGraph.js";
 import type { JavaScriptArtifactAnalysis } from "./JavaScriptArtifactAnalysisTypes.js";
-import type { JavaScriptArtifactFileSet } from "../../domain/javascript/javascriptArtifactFiles.js";
+import {
+  hermesBytecodeLimitation,
+  javaScriptApplicationInputPresence,
+  type JavaScriptArtifactFileSet,
+} from "../../domain/javascript/javascriptArtifactFiles.js";
 import { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
 import {
   HTML_INLINE_SCRIPT_LOCATION_COVERAGE_LIMIT,
@@ -318,6 +322,7 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
     context.snapshot.coverage.status !== "complete" ||
     (context.fileSet.source_selection?.unselected_files ?? 0) > 0 ||
     context.fileSet.unavailable_relevant_files.length > 0 ||
+    context.fileSet.files.some(({ kind }) => kind === "hermes-bytecode") ||
     context.analysis.files.some(
       ({ analysis_failure, application_projection_failure }) =>
         analysis_failure !== undefined ||
@@ -371,6 +376,12 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
       );
     return partialApplicationCoverage([], nestedArchiveWasOpaque ? null : 0);
   }
+  // Structure-only keeps static and Electron facts and does not build
+  // source-module or export-binding nodes. The omitted node count is unknown
+  // without semantic analysis. Complete coverage would let a comparison treat
+  // those unchanged bindings as removed.
+  if (context.analysis.semantic_analysis === "structure-only")
+    return partialApplicationCoverage([], null);
   return completeApplicationCoverage();
 };
 
@@ -394,6 +405,18 @@ const semanticResourceLimits = (
     ...new Set(semanticResourceBounds(context).map(({ limit }) => limit)),
   ].sort();
 
+/** Complete traversal found no entries, so there was nothing to analyze. */
+const EMPTY_INPUT_LIMITATION =
+  "No JavaScript inputs were found: the complete inventory contains no files. Select the directory or .asar that holds the application sources; for a desktop installation directory, call inspect_desktop_application or audit_release_exposure.";
+
+const emptyInputLimitations = (
+  context: JavaScriptArtifactGraphContext,
+): readonly string[] =>
+  javaScriptApplicationInputPresence(context.fileSet, context.snapshot) ===
+  "empty"
+    ? [EMPTY_INPUT_LIMITATION]
+    : [];
+
 const graphLimitations = (
   context: JavaScriptArtifactGraphContext,
   coverage: "complete" | "partial" | "unknown" | "unavailable",
@@ -413,9 +436,15 @@ const graphLimitations = (
           `Caller-selected source analysis leaves ${String(context.fileSet.source_selection?.unselected_files)} inventoried files outside analysis scope. Inventory identity covers the complete artifact; relationships through unselected sources remain unknown.`,
         ]),
     ...context.snapshot.limitations,
-    ...context.snapshot.integrity_contradictions.map(
-      ({ logical_path: path }) =>
-        `Artifact integrity metadata contradicts observed bytes at ${path}; the observed bytes are untrusted.`,
+    ...emptyInputLimitations(context),
+    ...context.fileSet.files.flatMap(({ kind, path }) =>
+      kind === "hermes-bytecode" ? [hermesBytecodeLimitation(path)] : [],
+    ),
+    ...context.snapshot.integrity_contradictions.map((contradiction) =>
+      "signing_explanation" in contradiction &&
+      contradiction.signing_explanation !== undefined
+        ? `Artifact integrity metadata contradicts observed bytes at ${contradiction.logical_path}; removing the Authenticode certificate table restores the declared SHA-256 (signed after packing), but the observed bytes remain untrusted.`
+        : `Artifact integrity metadata contradicts observed bytes at ${contradiction.logical_path}; the observed bytes are untrusted.`,
     ),
     ...selfReferenceOmissions(
       relationshipOmissions.selfImports,

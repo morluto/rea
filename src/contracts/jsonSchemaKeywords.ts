@@ -1,4 +1,5 @@
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 export const schemaMaps = new Set([
   "$defs",
   "definitions",
@@ -39,24 +40,7 @@ export const schemaSubschemas = (
     return [];
   });
 
-/** Assign an own data property without triggering `__proto__` prototype mutation. */
-export const setOwnSchemaProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  if (key === "__proto__") {
-    Object.defineProperty(target, key, {
-      value,
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  } else {
-    target[key] = value;
-  }
-};
-
+/** Map child schemas, copying the map only when a child changes. */
 const mapSchemaMap = (
   mapValue: Record<string, unknown>,
   keyword: string,
@@ -69,7 +53,7 @@ const mapSchemaMap = (
     const mapped = map(child, keyword);
     if (mapped !== child) {
       if (out === undefined) out = { ...mapValue };
-      setOwnSchemaProperty(out, name, mapped);
+      setJsonProperty(out, name, mapped);
     }
   }
   return out ?? mapValue;
@@ -117,7 +101,7 @@ export const mapSchemaChildren = (
     }
     if (nextValue !== value) {
       if (out === undefined) out = { ...schema };
-      setOwnSchemaProperty(out, keyword, nextValue);
+      setJsonProperty(out, keyword, nextValue);
     }
   }
   return out ?? schema;

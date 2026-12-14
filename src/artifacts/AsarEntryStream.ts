@@ -3,11 +3,8 @@ import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.j
 import { Readable } from "node:stream";
 
 import { ArtifactReaderFailure } from "../resources/index.js";
-import {
-  assertAsarReadActive,
-  asarCancellationFailure,
-  asarFailure,
-} from "./AsarFailure.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
+import { asarCancellationFailure, asarFailure } from "./AsarFailure.js";
 
 const ASAR_READ_CHUNK_BYTES = 256 * 1024;
 
@@ -38,12 +35,14 @@ export const readValidatedAsarRange = (
     ended = true;
     output.destroy(asarFailure(archivePath, `read ${entryPath}`, cause));
   };
+  const cancelIfAborted = (): boolean => {
+    if (!signal?.aborted) return false;
+    fail(asarCancellationFailure(signal.reason));
+    return true;
+  };
   const pump = async (): Promise<void> => {
     while (remaining > 0 && !ended && !output.destroyed) {
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
-        return;
-      }
+      if (cancelIfAborted()) return;
       const length = Math.min(ASAR_READ_CHUNK_BYTES, remaining);
       const buffer = Buffer.allocUnsafe(length);
       readState = "pending";
@@ -73,23 +72,12 @@ export const readValidatedAsarRange = (
       remaining -= bytesRead;
       const chunk =
         bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
-        return;
-      }
+      if (cancelIfAborted()) return;
       const wantMore = output.push(chunk);
-      if (output.destroyed) return;
+      if (output.destroyed || cancelIfAborted()) return;
       if (remaining === 0) {
-        if (signal?.aborted) {
-          fail(asarCancellationFailure(signal.reason));
-          return;
-        }
         ended = true;
         output.push(null);
-        return;
-      }
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
         return;
       }
       if (!wantMore) break;
@@ -110,15 +98,6 @@ export const readValidatedAsarRange = (
   });
   if (signal?.aborted) onAbort();
   return output;
-};
-
-/** Close an ASAR file handle before honoring cancellation of an empty member. */
-export const closeAsarHandle = async (
-  close: () => Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> => {
-  await close();
-  assertAsarReadActive(signal);
 };
 
 /** Validate and contextualize bytes read from one ASAR member source. */
@@ -157,8 +136,7 @@ export const readValidatedAsarEntry = (
           if (next.done) break;
           const chunk: unknown = next.value;
           if (!Buffer.isBuffer(chunk) && !(chunk instanceof Uint8Array))
-            throw new ArtifactReaderFailure(
-              "format",
+            throw invariantViolation(
               `ASAR entry did not return bytes: ${entryPath}`,
             );
           const coverage = source.readCoverage();

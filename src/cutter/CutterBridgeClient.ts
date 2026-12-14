@@ -5,16 +5,15 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
+  artifactFileCleanupError,
   ArtifactResourceScope,
   ArtifactReaderFailure,
   withArtifactRegularFile,
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
-  bindArtifactFileCleanup,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   assertArtifactReadActive,
 } from "../resources/index.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { isUtf8 } from "node:buffer";
 import {
   AnalysisCapabilityUnavailableError,
@@ -37,6 +36,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type {
   AnalysisLimit,
   AnalysisSettingsReader,
@@ -836,14 +836,23 @@ export class CutterBridgeClient {
       throw new AnalysisResourceConstraintError(
         "cutter_command",
         "transport",
-        `Cutter descriptor discovery exceeded its candidate budget of ${String(MAX_DESCRIPTOR_CANDIDATES)} descriptors; no command was sent. This release has no runtime override.`,
+        `Cutter descriptor discovery exceeded its candidate budget of ${String(MAX_DESCRIPTOR_CANDIDATES)} descriptors; no command was sent.`,
         {
           max_descriptor_candidates: MAX_DESCRIPTOR_CANDIDATES,
           bridge_directory: this.#directory,
         },
         {
           requestSent: false,
-          remediationAction: `Reduce the number of Cutter bridge descriptors in the bridge directory. This budget of ${String(MAX_DESCRIPTOR_CANDIDATES)} descriptors has no runtime override. Descriptor files above ${String(MAX_DESCRIPTOR_BYTES)} bytes are skipped, and at most ${String(DISCOVERY_CONCURRENCY)} descriptors are probed at once; those caps also have no runtime override.`,
+          ...fixedAllowanceOptions(
+            "The Cutter descriptor discovery allowance",
+            "count",
+            {
+              limit: MAX_DESCRIPTOR_CANDIDATES,
+              unit: "descriptors",
+              narrowing:
+                "Reduce the number of candidates in the configured Cutter bridge directory while keeping the selected session's descriptor.",
+            },
+          ),
         },
       );
     if (loaded.error !== undefined)
@@ -856,14 +865,23 @@ export class CutterBridgeClient {
       (candidate) => candidate.session_id === sessionId,
     );
     if (descriptor === undefined)
-      throw new AnalysisInputError("cutter_command", undefined, [
+      throw new AnalysisInputError(
+        "cutter_command",
         {
-          path: ["session_id"],
-          reason: "invalid_value",
-          message:
-            "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
+          userMessage: "This Cutter bridge session is unavailable or stale.",
+          remediationAction:
+            "Call list_cutter_sessions and retry with an available session_id.",
+          conformsToInputContract: true,
         },
-      ]);
+        [
+          {
+            path: ["session_id"],
+            reason: "invalid_value",
+            message:
+              "Cutter bridge session is unavailable or stale; list sessions again and select an available session.",
+          },
+        ],
+      );
     return descriptor;
   }
 
@@ -1314,14 +1332,8 @@ const discoveryFailure = (
     );
   }
   if (!(cause instanceof ArtifactReaderFailure)) return cause;
-  if (cause.cleanup !== undefined) {
-    const cleanup = new ProviderCleanupError(
-      "cutter",
-      cause.cleanup.resources,
-      { reason: cause.cleanup.reason },
-      { operation, cause },
-    );
-    bindArtifactFileCleanup(cause, cleanup);
+  const cleanup = artifactFileCleanupError(cause, "cutter", operation);
+  if (cleanup !== undefined) {
     const outcome =
       cause instanceof ArtifactFileCleanupFailure
         ? cause.fileCleanupFailure.outcome
@@ -1341,9 +1353,6 @@ const discoveryFailure = (
     return analysisErrorWithCleanupDependencies(original, cleanup, operation);
   }
   if (cause.reason === "cancelled")
-    return cancelledBy(
-      operation,
-      carriedReason(artifactFileCancellationCause(cause)),
-    );
+    return artifactFileCancellationError(operation, cause);
   return cause;
 };

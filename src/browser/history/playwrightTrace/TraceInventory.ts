@@ -1,18 +1,16 @@
-import { digestCanonicalValue } from "../../../domain/canonicalDigest.js";
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { Budget } from "../../../domain/budget.js";
 import { AnalysisResourceConstraintError } from "../../../domain/analysisErrorCore.js";
 import type { ArtifactEntry } from "../../../resources/index.js";
 import {
-  PLAYWRIGHT_TRACE_LIMITS,
   PLAYWRIGHT_TRACE_OPERATION,
+  playwrightTraceLimitRecovery,
+  type PlaywrightTraceLimits,
   type PlaywrightTrace,
   type TraceEvent,
   type TraceMember,
   type TraceStream,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
-
-export const traceIdentity = (prefix: string, value: unknown) =>
-  `${prefix}_${digestCanonicalValue(value)}`;
 
 /** Retain only bounded producer facts; ZIP directory occurrences own member identity. */
 export class TraceInventory {
@@ -21,8 +19,13 @@ export class TraceInventory {
   readonly events: TraceEvent[] = [];
   readonly diagnostics: PlaywrightTrace["diagnostics"] = [];
   readonly #paths = new Map<string, TraceMember[]>();
-  readonly #facts = new Budget(PLAYWRIGHT_TRACE_LIMITS.factsBytes);
-  constructor(readonly artifact: PlaywrightTrace["artifact"]) {}
+  readonly #facts: Budget;
+  constructor(
+    readonly artifact: PlaywrightTrace["artifact"],
+    readonly limits: PlaywrightTraceLimits,
+  ) {
+    this.#facts = new Budget(limits.facts_bytes);
+  }
   reserve(bytes: number): void {
     this.#facts.charge(
       bytes,
@@ -30,12 +33,9 @@ export class TraceInventory {
         new AnalysisResourceConstraintError(
           PLAYWRIGHT_TRACE_OPERATION,
           "memory",
-          "Trace facts exceed the 32 MiB retained representation allowance.",
-          { retained_fact_allowance: PLAYWRIGHT_TRACE_LIMITS.factsBytes },
-          {
-            remediationAction:
-              "Select a smaller complete recorder chunk; fields and reply pagination do not increase parser allowances.",
-          },
+          `Trace facts exceed the ${String(this.limits.facts_bytes)}-byte retained representation allowance.`,
+          { retained_fact_allowance: this.limits.facts_bytes },
+          playwrightTraceLimitRecovery("facts_bytes", this.limits),
         ),
     );
   }
@@ -52,7 +52,7 @@ export class TraceInventory {
           12,
     );
     const row: TraceMember = {
-      member_id: traceIdentity("trace_member", [
+      member_id: prefixedCanonicalId("trace_member", [
         this.artifact.sha256,
         entry.adapterKey,
       ]),
@@ -85,7 +85,7 @@ export class TraceInventory {
     message: string,
   ): void {
     const row = {
-      diagnostic_id: traceIdentity("trace_diagnostic", [
+      diagnostic_id: prefixedCanonicalId("trace_diagnostic", [
         this.artifact.sha256,
         member?.member_id ?? null,
         line,
@@ -153,7 +153,10 @@ export class TraceInventory {
     });
     return {
       kind: "playwright-trace",
-      trace_id: traceIdentity("playwright_trace", [this.artifact.sha256, 10]),
+      trace_id: prefixedCanonicalId("playwright_trace", [
+        this.artifact.sha256,
+        10,
+      ]),
       decoder_profile: "playwright-trace-v10",
       artifact: this.artifact,
       ordering: "per-stream-source-order-only",

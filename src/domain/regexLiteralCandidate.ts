@@ -1,3 +1,5 @@
+import { hexDigitValue } from "../kernel/hexDigitValue.js";
+
 const MAX_QUANTIFIED_REPEAT = 64;
 
 const SYNTAX_ESCAPES = new Set([
@@ -43,11 +45,6 @@ interface GroupFrame {
   readonly afterGroupIndex: number;
   readonly inline: boolean;
 }
-
-const isHexDigit = (code: number): boolean =>
-  (code >= 0x30 && code <= 0x39) ||
-  (code >= 0x41 && code <= 0x46) ||
-  (code >= 0x61 && code <= 0x66);
 
 const isEligibleCodePoint = (
   codePoint: number,
@@ -129,27 +126,12 @@ const parseQuantifier = (
 ): Quantifier => {
   if (start >= end) return { min: 1, max: 1, nextIndex: start };
   const ch = pattern[start];
-  if (ch === "?") {
+  if (ch === "?" || ch === "*" || ch === "+")
     return {
-      min: 0,
-      max: 1,
+      min: ch === "+" ? 1 : 0,
+      max: ch === "?" ? 1 : Infinity,
       nextIndex: consumeLazyModifier(pattern, start + 1, end),
     };
-  }
-  if (ch === "*") {
-    return {
-      min: 0,
-      max: Infinity,
-      nextIndex: consumeLazyModifier(pattern, start + 1, end),
-    };
-  }
-  if (ch === "+") {
-    return {
-      min: 1,
-      max: Infinity,
-      nextIndex: consumeLazyModifier(pattern, start + 1, end),
-    };
-  }
   if (ch === "{") {
     const match = /^\{(\d+)(?:,(\d*))?\}/u.exec(pattern.slice(start, end));
     if (match !== null) {
@@ -170,16 +152,20 @@ const parseQuantifier = (
   return { min: 1, max: 1, nextIndex: start };
 };
 
-const parseHex4 = (
+const parseFixedHex = (
   pattern: string,
   start: number,
   end: number,
+  width: 2 | 4,
 ): number | undefined => {
-  if (start + 4 > end) return undefined;
-  for (let offset = 0; offset < 4; offset += 1) {
-    if (!isHexDigit(pattern.charCodeAt(start + offset))) return undefined;
+  if (start + width > end) return undefined;
+  let value = 0;
+  for (let offset = 0; offset < width; offset += 1) {
+    const digit = hexDigitValue(pattern.charCodeAt(start + offset));
+    if (digit < 0) return undefined;
+    value = value * 16 + digit;
   }
-  return Number.parseInt(pattern.slice(start, start + 4), 16);
+  return value;
 };
 
 const parseEscape = (
@@ -194,15 +180,9 @@ const parseEscape = (
   const control = CONTROL_ESCAPES[next];
   if (control !== undefined)
     return { codePoint: control, nextIndex: start + 2 };
-  if (next === "x" && start + 4 <= end) {
-    const hi = pattern.charCodeAt(start + 2);
-    const lo = pattern.charCodeAt(start + 3);
-    if (isHexDigit(hi) && isHexDigit(lo)) {
-      return {
-        codePoint: Number.parseInt(pattern.slice(start + 2, start + 4), 16),
-        nextIndex: start + 4,
-      };
-    }
+  if (next === "x") {
+    const codePoint = parseFixedHex(pattern, start + 2, end, 2);
+    if (codePoint !== undefined) return { codePoint, nextIndex: start + 4 };
   }
   if (next === "u") {
     if (pattern[start + 2] === "{") {
@@ -214,7 +194,7 @@ const parseEscape = (
         };
       }
     }
-    const first = parseHex4(pattern, start + 2, end);
+    const first = parseFixedHex(pattern, start + 2, end, 4);
     if (first !== undefined) {
       if (
         first >= 0xd800 &&
@@ -222,7 +202,7 @@ const parseEscape = (
         pattern[start + 6] === "\\" &&
         pattern[start + 7] === "u"
       ) {
-        const second = parseHex4(pattern, start + 8, end);
+        const second = parseFixedHex(pattern, start + 8, end, 4);
         if (second !== undefined && second >= 0xdc00 && second <= 0xdfff) {
           return {
             codePoint: ((first - 0xd800) << 10) + (second - 0xdc00) + 0x10000,
@@ -276,10 +256,15 @@ const parseGroupHeader = (
   return { bodyStart: afterOpen + 1, extractable: false };
 };
 
+// Nested alternation branches recurse; past this depth extraction abandons
+// the branch instead of growing the call stack with pattern nesting.
+const MAX_ALTERNATION_DEPTH = 24;
+
 const collectRequiredRuns = (
   pattern: string,
   groups: GroupIndex,
   caseSensitive: boolean,
+  depth: number = 0,
 ): readonly string[] => {
   const runs: string[] = [];
   const frames: GroupFrame[] = [];
@@ -321,12 +306,40 @@ const collectRequiredRuns = (
         bodyEnd,
       );
       const quantifier = parseQuantifier(pattern, bodyEnd + 1, limit);
-      if (
-        !extractable ||
-        groups.groupHasAlt[index] === 1 ||
-        quantifier.min === 0
-      ) {
+      if (!extractable || quantifier.min === 0) {
         flush();
+        index = quantifier.nextIndex;
+        continue;
+      }
+      if (groups.groupHasAlt[index] === 1) {
+        if (depth >= MAX_ALTERNATION_DEPTH) {
+          flush();
+          index = quantifier.nextIndex;
+          continue;
+        }
+        // Every branch must guarantee the segment for it to stay required.
+        const branches = splitTopLevelAlternatives(
+          pattern.slice(bodyStart, bodyEnd),
+        );
+        const runSets = branches.map((branch) =>
+          collectRequiredRuns(
+            branch,
+            analyzeRegexGroups(branch),
+            caseSensitive,
+            depth + 1,
+          ),
+        );
+        const common = runSets.some((runs) => runs.length === 0)
+          ? undefined
+          : longestCommonLiteral(runSets);
+        // The common segment floats inside each branch, so it cannot join
+        // neighbouring literals; it is only guaranteed on its own.
+        flush();
+        if (
+          common !== undefined &&
+          Array.from(common).length >= MIN_ALTERNATION_LITERAL_CODE_POINTS
+        )
+          runs.push(common);
         index = quantifier.nextIndex;
         continue;
       }
@@ -379,6 +392,81 @@ const collectRequiredRuns = (
   return runs;
 };
 
+const MAX_COMMON_LITERAL_CODE_POINTS = 1024;
+
+// An alternation-common segment is only worth a provider round trip when it
+// can prune; a single shared code point matches nearly every value.
+const MIN_ALTERNATION_LITERAL_CODE_POINTS = 2;
+
+/** Split by top-level `|`, honouring escapes, classes and group nesting. */
+const splitTopLevelAlternatives = (pattern: string): readonly string[] => {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let index = 0;
+  while (index < pattern.length) {
+    const ch = pattern[index]!;
+    if (ch === "\\") {
+      index += 2;
+      continue;
+    }
+    if (ch === "[") {
+      index = skipCharClass(pattern, index + 1, pattern.length);
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (ch === "|" && depth === 0) {
+      parts.push(pattern.slice(start, index));
+      start = index + 1;
+    }
+    index += 1;
+  }
+  parts.push(pattern.slice(start));
+  return parts;
+};
+
+// Total substring probes across all runs; past this the extraction falls
+// back to the full inventory instead of blocking the calling thread.
+const MAX_COMMON_LITERAL_PROBES = 8192;
+
+/** Longest substring of `candidate` (by code point) present in some run of each set. */
+const longestCommonLiteral = (
+  runSets: readonly (readonly string[])[],
+): string | undefined => {
+  const [first, ...rest] = runSets;
+  if (first === undefined) return undefined;
+  const restRuns = rest;
+  let best: string | undefined;
+  let bestLength = 0;
+  let probes = 0;
+  for (const run of first) {
+    // generation-cap: candidate search work is bounded; longer runs still yield a valid shorter common literal.
+    const points = Array.from(run).slice(0, MAX_COMMON_LITERAL_CODE_POINTS);
+    // Probe decreasing lengths over the first run's substrings by start offset.
+    for (let length = points.length; length > bestLength; length -= 1) {
+      let found: string | undefined;
+      for (let offset = 0; offset + length <= points.length; offset += 1) {
+        probes += 1;
+        if (probes > MAX_COMMON_LITERAL_PROBES) return best;
+        const probe = points.slice(offset, offset + length).join("");
+        if (
+          restRuns.every((runs) => runs.some((other) => other.includes(probe)))
+        ) {
+          found = probe;
+          break;
+        }
+      }
+      if (found !== undefined) {
+        best = found;
+        bestLength = length;
+        break;
+      }
+    }
+  }
+  return best;
+};
+
 /**
  * Extract the longest contiguous literal substring that every match of a valid
  * ECMAScript `/u` (or `/iu`) regular expression is guaranteed to contain, or
@@ -395,7 +483,25 @@ export const extractRequiredRegexLiteral = (
     return undefined;
   }
   const groups = analyzeRegexGroups(pattern);
-  if (groups.topLevelHasAlt) return undefined;
+  if (groups.topLevelHasAlt) {
+    // A literal is safe only when every alternative guarantees it: collect
+    // each branch's required runs and keep their longest common substring.
+    const runSets: (readonly string[])[] = [];
+    for (const alternative of splitTopLevelAlternatives(pattern)) {
+      const runs = collectRequiredRuns(
+        alternative,
+        analyzeRegexGroups(alternative),
+        caseSensitive,
+      );
+      if (runs.length === 0) return undefined;
+      runSets.push(runs);
+    }
+    const common = longestCommonLiteral(runSets);
+    return common !== undefined &&
+      Array.from(common).length >= MIN_ALTERNATION_LITERAL_CODE_POINTS
+      ? common
+      : undefined;
+  }
   let longest = "";
   for (const run of collectRequiredRuns(pattern, groups, caseSensitive)) {
     if (run.length > longest.length) longest = run;
