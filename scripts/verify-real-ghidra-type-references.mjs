@@ -51,6 +51,17 @@ BitsAlias *alias_pointer = &alias_bits;
 BitsAlias alias_array[2] = { { 2, 3, -1 }, { 1, 4, -2 } };
 struct AliasHolder { unsigned prefix; BitsAlias inner; };
 struct AliasHolder nested_alias = { 7, { 2, 3, -1 } };
+struct AliasHolder holders[2] = { { 4, { 2, 3, -1 } }, { 5, { 1, 4, -2 } } };
+struct AliasHolder holder_matrix[2][2] = {
+  { { 6, { 2, 3, -1 } }, { 7, { 1, 4, -2 } } },
+  { { 8, { 2, 3, -1 } }, { 9, { 1, 4, -2 } } }
+};
+__attribute__((noinline)) unsigned read_holder_low(void) { return holders[0].inner.low; }
+struct DiscoveryLeaf { unsigned value; };
+struct DiscoveryHolder { unsigned prefix; struct DiscoveryLeaf inner; };
+struct DiscoveryLeaf discovery_leaf = { 17 };
+struct DiscoveryHolder discovery_holders[2] = { { 3, { 19 } }, { 4, { 23 } } };
+__attribute__((noinline)) unsigned read_nested_discovery(void) { return discovery_holders[0].inner.value; }
 __attribute__((noinline)) unsigned read_alias_global(void) { return alias_bits.low; }
 typedef enum Mode ModeAlias;
 volatile ModeAlias alias_busy = BUSY, alias_idle = IDLE;
@@ -284,6 +295,47 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     ),
     "nested typedef fields retain their actual address",
   );
+  assert.ok(nested.size_bytes > 0);
+  for (const name of ["holders", "holder_matrix"]) {
+    const base = BigInt(address(name));
+    const first = "0x" + (base + BigInt(inner.offset_bytes)).toString(16);
+    assert.ok(
+      aliasFields.references.some(
+        (row) =>
+          row.address === first &&
+          row.source === "listing-typed-data" &&
+          row.access === "declaration",
+      ),
+      "nested first array element field for " + name,
+    );
+    for (const skipped of [1, ...(name === "holder_matrix" ? [2] : [])]) {
+      const later =
+        "0x" +
+        (
+          base +
+          BigInt(skipped * nested.size_bytes) +
+          BigInt(inner.offset_bytes)
+        ).toString(16);
+      assert.equal(
+        aliasFields.references.some(
+          (row) =>
+            row.address === later &&
+            row.source === "listing-typed-data" &&
+            row.access === "declaration",
+        ),
+        false,
+        "later array element stays outside representative coverage for " + name,
+      );
+    }
+  }
+  assert.ok(
+    aliasFields.references.some(
+      (row) =>
+        row.procedure?.name.endsWith("read_holder_low") &&
+        row.source === "listing-typed-data",
+    ),
+    "incoming nested array field reference survives",
+  );
   assert.ok(
     aliasFields.references.some(
       (row) =>
@@ -305,6 +357,29 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     ),
     "listing references seed type discovery",
   );
+  assert.equal(discoveredAlias.coverage.functions_skipped_budget, 0);
+  assert.equal(discoveredAlias.coverage.functions_failed, 0);
+  assert.equal(
+    discoveredAlias.coverage.functions_examined,
+    discoveredAlias.coverage.candidate_functions,
+  );
+  const discoveryType = await call("inspect_native_data_type", {
+    address: address("discovery_leaf"),
+  });
+  const withoutDiscovery = await call("find_native_type_references", {
+    type: discoveryType.id,
+    field: "value",
+  });
+  assert.equal(withoutDiscovery.coverage.candidate_functions, 0);
+  const withDiscovery = await call("find_native_type_references", {
+    type: discoveryType.id,
+    field: "value",
+    discover_types: true,
+  });
+  assert.equal(withDiscovery.coverage.candidate_functions, 1);
+  assert.equal(withDiscovery.coverage.functions_examined, 1);
+  assert.equal(withDiscovery.coverage.functions_failed, 0);
+  assert.equal(withDiscovery.coverage.functions_skipped_budget, 0);
   report.typedefDeclarations = {
     struct: true,
     enum: true,
@@ -313,6 +388,8 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     arrayRepresentative: true,
     nonzeroFieldOffset: true,
     nestedAddress: true,
+    nestedArrayRepresentative: true,
+    multidimensionalArrayRepresentative: true,
     incomingAndDiscovery: true,
   };
   const signed = await call("find_native_type_references", {

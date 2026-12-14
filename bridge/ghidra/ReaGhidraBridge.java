@@ -2624,10 +2624,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 }
             }
         }
-        if (data.getBaseDataType() instanceof ghidra.program.model.data.Array) return;
-        for (int i = 0; i < data.getNumComponents(); i++) {
+        if (representative == null) return;
+        for (int i = 0; i < representative.getNumComponents(); i++) {
             monitor.checkCancelled();
-            Data component = data.getComponent(i);
+            Data component = representative.getComponent(i);
             if (component != null)
                 collectListingFieldReferences(rows, component, declared, fieldName, scope);
         }
